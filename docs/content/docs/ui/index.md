@@ -1,53 +1,101 @@
 ---
 title: ViteHub UI
-description: "Console-ready Vue components for chat, sessions, Agent runs, and code views."
+description: "Build UI that people and Agents use: ui-sdk parts with the kit, UI specs that an Agent sends, and the live page that an Agent works."
 navigation.title: Overview
 navigation.order: 1
 navigation.group: Start
-icon: i-ph-squares-four-light
+icon: i-lucide-layout-grid
 ---
 
-`@vite-hub/ui` is the Vue and Nuxt component layer for the ViteHub Console. Start with a complete Console block, then connect your own data.
+An Agent meets UI in three ways. It builds UI as code, sends UI as a spec, or works the live page that a person has open. ViteHub UI gives each way one owner.
 
-The package owns presentation, layout, and interaction defaults. Your app owns transport, persistence, and authorization. Every example uses synthetic data, makes no network requests, and shows the source below the live preview.
+| Way | What you use |
+| --- | --- |
+| [Build UI as code](#build-ui-as-code) | ui-sdk parts from `@ui-sdk/vue`, plus `@vite-hub/kit` for the parts and styles that ui-sdk does not have |
+| [Send UI as a spec](#send-ui-as-a-spec) | The Agent UI catalog in `vite-hub/agent/ui`, paired with forms from `@vite-hub/forms` |
+| [Work the live page](#work-the-live-page) | The `page()` Capability, with `connectPage()` from `vite-hub/agent/page` |
 
-## A Console with the defaults
+## Build UI as code
 
-Select an Invocation to read its messages, tool calls, and result. The inspector shows its configuration and activity. This example uses the package styles and built-in layouts.
+Import each part from its `@ui-sdk/vue` entry. Every part handles behavior, focus, keyboard navigation, and ARIA, and has no styles. `@vite-hub/kit` adds the parts that ui-sdk does not have, today `TagsInput`, and a style family for every part.
 
-::component-preview{name="InvocationDashboardBlock" flush reset}
-::
+```vue [app/components/RenameDialog.vue]
+<script setup lang="ts">
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+} from "@ui-sdk/vue/dialog"
+import { Field, FieldLabel } from "@ui-sdk/vue/field"
+import { Input } from "@ui-sdk/vue/input"
+</script>
 
-[Install the package](/docs/ui/installation), then copy the [Invocation dashboard](/docs/ui/blocks/invocation-dashboard), [Chat app](/docs/ui/blocks/chat-app), or [Code review](/docs/ui/blocks/code-review) into your application. Each block explains how to connect real data.
+<template>
+  <Dialog>
+    <DialogTrigger>Rename</DialogTrigger>
+    <DialogContent>
+      <DialogTitle>Rename the project</DialogTitle>
+      <Field>
+        <FieldLabel>Project name</FieldLabel>
+        <Input default-value="Apollo" />
+      </Field>
+    </DialogContent>
+  </Dialog>
+</template>
+```
 
-## Components
+Read [Get started](/docs/ui/get-started) to install the parts and styles.
 
-::ui-component-gallery
-- **Console:** [Chat app](/docs/ui/blocks/chat-app), [Invocation dashboard](/docs/ui/blocks/invocation-dashboard), [Code review](/docs/ui/blocks/code-review)
-- **Chat:** [Chat](/docs/ui/chat), [Chat message](/docs/ui/chat-message), [Message parts](/docs/ui/message-parts), [Markdown](/docs/ui/markdown), [Chat prompt](/docs/ui/chat-prompt), [Session](/docs/ui/session)
-- **Agent work:** [Invocation list](/docs/ui/invocation-list), [Invocation](/docs/ui/invocation), [Invocation inspector](/docs/ui/invocation-inspector), [Timeline](/docs/ui/timeline), [Capability inspector](/docs/ui/capability-inspector), [Tool list](/docs/ui/tool-list), [Trace](/docs/ui/trace), [Diff](/docs/ui/diff), [Code view](/docs/ui/code-view), [File tree](/docs/ui/file-tree)
-- **Utilities:** [Attachments](/docs/ui/attachments), [Message scroller](/docs/ui/message-scroller)
-::
+## Send UI as a spec
 
-## What each layer owns
+An Agent can reply with UI instead of text, such as an approval card. It writes a [json-render](https://json-render.dev) spec, and `vite-hub/agent/ui` checks it against the catalog of parts that it may send:
 
-| Concern | Owner |
-| ------- | ----- |
-| Message contracts and transport | AI SDK or your ViteHub Agent route |
-| Scroll intent and message jumps | ViteHub headless Vue primitives |
-| Tokens and basic controls | Nuxt UI |
-| Chat, sessions, Agent inspection, Markdown, and attachments | ViteHub UI |
-| Diffs and path-first file trees | Pierre |
+```json [approval.json]
+{
+  "root": "card",
+  "elements": {
+    "card": {
+      "type": "Card",
+      "props": { "title": "Deploy acme/web" },
+      "children": ["approve"]
+    },
+    "approve": {
+      "type": "Button",
+      "props": { "label": "Approve", "variant": "primary" },
+      "on": {
+        "press": { "action": "event", "params": { "name": "deploy.approve" } }
+      }
+    }
+  }
+}
+```
 
-The package does not send messages. Use `useChat()` from `@ai-sdk/vue` or the ViteHub wrapper from `vite-hub/agent/vue`, then pass its reactive values to the components.
+A spec has no inputs of its own. To ask for values, a `Form` names a form from `@vite-hub/forms`, so one schema makes the web form, the MCP elicitation, and the Slack modal. [Agent UI](/docs/agents/ui) shows how to define the catalog, check a spec, and render it. See also [one schema on every surface](/docs/forms/server-api#one-schema-on-every-surface) and [Forms in Vue](/docs/forms/vue).
 
-## Entry points
+## Work the live page
 
-| Import                    | Use it for                                                                     |
-| ------------------------- | ------------------------------------------------------------------------------ |
-| `@vite-hub/ui`            | Styled components, composables, display helpers, and Pierre diff helpers.      |
-| `@vite-hub/ui/agent-*`    | One styled component entry point, such as `@vite-hub/ui/agent-chat`.            |
-| `@vite-hub/ui/headless`   | Message scroller primitives without styles or Nuxt UI.                         |
-| `@vite-hub/ui/nuxt`       | The Nuxt module. It installs Nuxt UI, registers components, and loads the CSS. |
-| `@vite-hub/ui/vite`       | The Vite plugin for Vue applications. It configures Nuxt UI and Comark.        |
-| `@vite-hub/ui/styles.css` | The package stylesheet. Load it after Tailwind CSS and Nuxt UI.                |
+The `page()` Capability lets a server Agent read and change the page that a person has open, through ui-sdk's agent bridge. You set which parts it may not touch and which steps need approval:
+
+```ts [server/agents/settings.ts]
+import { defineAgent } from "vite-hub/agent"
+import { page } from "vite-hub/agent/capabilities"
+import { webChat } from "vite-hub/channels/adapters"
+
+export default defineAgent({
+  capabilities: [page({ requireApproval: [{ label: "Save changes" }] })],
+  channels: { web: webChat() },
+  driver: { model: "openai/gpt-5" },
+})
+```
+
+Read [Page](/docs/agents/capabilities/page) for client setup, undo, and the security model.
+
+## Next
+
+- [Get started](/docs/ui/get-started) installs the parts and styles, renders a field, and connects the page.
+- [Where does it belong?](/docs/ui/where-does-it-belong) maps each UI layer to its owner and tests.
+- [From Reka UI](/docs/ui/from-reka-ui) and [From Nuxt UI](/docs/ui/from-nuxt-ui) migrate an app to ui-sdk parts.
+- [AI components](/docs/ui/ai-components) covers chat, sessions, Agent runs, and code views on Nuxt UI. Try the [live Chat App demo](/docs/ui/blocks/chat-app) to see a Console-style chat layout in action.
+- [Playground](/playground?template=ui) lets you edit a Vue app with ui-sdk parts in the browser.
+- [Import paths](/docs/reference/import-paths) lists every entry of `vite-hub/agent/ui`, `vite-hub/agent/page`, and `vite-hub/forms`.

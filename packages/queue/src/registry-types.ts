@@ -1,9 +1,9 @@
-import { mkdir, writeFile } from "node:fs/promises"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { dirname, relative, resolve } from "pathe"
 
 import type { DiscoveredQueueDefinition } from "./types.ts"
 
-export function createQueueTypes(file: string, definitions: DiscoveredQueueDefinition[], importBase = "@vite-hub/queue"): string {
+function createQueueTypes(file: string, definitions: DiscoveredQueueDefinition[], importBase = "@vite-hub/queue"): string {
   const entries = definitions.map((definition) => {
     const path = relative(dirname(file), definition.handler)
     const specifier = path.startsWith(".") ? path : `./${path}`
@@ -22,6 +22,5 @@ export function createQueueTypes(file: string, definitions: DiscoveredQueueDefin
 
 export async function writeQueueTypes(root: string, definitions: DiscoveredQueueDefinition[], importBase = "@vite-hub/queue"): Promise<void> {
   const file = resolve(root, ".vitehub/queue.d.ts")
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, createQueueTypes(file, definitions, importBase), "utf8")
+  await writeFileIfChanged(file, createQueueTypes(file, definitions, importBase))
 }

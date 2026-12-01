@@ -1,25 +1,33 @@
+import { invariant } from "@vite-hub/internal/invariant"
+import "./channel-extensions.ts"
+import { isChatGPTGateway } from "@vite-hub/gateways/internal"
 import { agentEnvIdentity, createAgentEnvIdentity } from "./internal/env-identity.ts"
-import { readWorkflowJournalName } from "./internal/workflow-journal-name.ts"
+import { agentInvocationName } from "./internal/agent-invocation-name.ts"
+import { withForgeAccess } from "./internal/forge-access.ts"
 import type { AgentPresetConfig, AgentPresetOptions, ConfiguredAgentDefinition } from "./agent-presets.ts"
 export type { AgentPresetConfig, AgentPresetOptions, ConfiguredAgentDefinition } from "./agent-presets.ts"
 import { invocationUsageWithAuxiliaryCalls } from "./internal/auxiliary-usage.ts"
+import { hasChatMessageHeaders, stripEchoedChatMessageMetadata } from "./internal/chat-message-header.ts"
 import { agentLayerMetadata, createConfiguredAgentDefinition, rememberAgentLayerOptions, resolveAgentLayerOptions } from "./agent-layers.ts"
-import { readDiscoveredAgentName } from "./internal/discovered-agent-name.ts"
+import { readDiscoveredAgentIdentity, readDiscoveredAgentName } from "./internal/discovered-agent-name.ts"
+import { agentParentNames } from "./internal/agent-definition-identity.ts"
+import { agentHostCapabilities } from "./internal/host-capabilities.ts"
 import { agentDefinitionSourceSymbol } from "./internal/agent-definition-source.ts"
-import { asUnknownBoundary, hasRuntimeType, isCallableMember, isRuntimeObject, isRuntimeRecord } from "./internal/runtime-type.ts"
-import { Diagnostic } from "nostics"
-import agentRegistry from "#vitehub/agent/registry"
+import { asUnknownBoundary, isRuntimeObject, isRuntimeRecord } from "./internal/runtime-type.ts"
+import agentRegistry, { loadAgentHost } from "#vitehub/agent/registry"
 import { acquireAgentCapacity, configureAgentCapacity, inspectAgentCapacity } from "./internal/agent-capacity.ts"
-import { normalizeAgentDriver } from "./internal/agent-driver.ts"
+import { assertProviderExecutionOptions, normalizeAgentDriver, normalizeAgentDriverCapacity } from "./internal/agent-driver.ts"
+import { providerAgentRuntime } from "./internal/provider-driver-runtime.ts"
+import type { ProviderAgentRuntimeLoader } from "./internal/provider-driver-runtime.ts"
 import { createAgentHealthHandler } from "./health.ts"
 import { agentOutputEventObserverContextKey, progressSummaryOutputContextKey, type AgentOutputEventObserver } from "./internal/agent-output-events.ts"
 import { openAgentInvocationLifecycle, type AgentInvocationLifecycle } from "./internal/invocation-lifecycle.ts"
 import { cloneWithPropertyDescriptors, toReadableAsyncIterableStream } from "./internal/stream-result.ts"
 import { createBoundedTextAccumulator } from "./internal/bounded-text.ts"
 import { validateAgentOutput } from "./internal/agent-structured-output.ts"
-import { loadAgentWorkflowModule, loadAgentWorkflowRuntimeStateModule } from "./internal/workflow-runtime-loaders.ts"
+import { loadAgentWorkflowModule, loadAgentWorkflowRuntimeStateModule, loadInstalledAgentWorkflowRuntimeStateModule } from "./internal/workflow-runtime-loaders.ts"
 import { cloneWorkflowJsonValue, portableWorkflowCapabilityMask, workflowBytesToBase64 } from "./internal/workflow-portability.ts"
-import { agentErrorDetails, agentErrorMessage, isError, toAgentPublicError } from "./agent-error.ts"
+import { agentErrorDetails, agentErrorMessage, toAgentPublicError } from "./agent-error.ts"
 import { agentChannelDeliveryOwnershipVerifier, agentChannelDeliveryTracker, agentChannelDeliveryWorkflowContextKey, isAgentChannelDeliveryWorkflowBinding } from "./internal/channel-delivery.ts"
 import { channelDeliveryHandlers, channelMessageContextKey } from "./internal/channel-delivery-handlers.ts"
 import {
@@ -30,6 +38,7 @@ import { agentInvocationInputSupport, sendAgentInvocationInput } from "./interna
 import { agentInvocationCancellationDriver, isAgentInvocationAbortError, markAgentInvocationCancellationFailure } from "./internal/invocation-cancellation.ts"
 import type { AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
 import { withAgentInvocationResponseOwner } from "./internal/agent-invocation-response-owner.ts"
+import { channelItemRetryFailure, installAgentChannelItemReservation, type RetryableChannelItemContext } from "./internal/channel-item-reservation.ts"
 import {
   createReactionDeliveryEffectIntent,
   defineFinishEffect,
@@ -38,17 +47,26 @@ import {
 } from "./delivery-effects.ts"
 
 export { defineFinishEffect } from "./delivery-effects.ts"
-import { createExecutionContext, createRuntimeContext, createTraceEventLog, deriveTraceRuns, getViteHubErrorShape, isTraceContentAttributeKey, normalizeRuntimeDiagnosticError, traceEventsToOpenTelemetryLogRecords, traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime"
+import { createExecutionContext, createRuntimeContext, createTraceEventLog, deriveTraceRuns, getViteHubErrorShape, normalizeRuntimeDiagnosticError } from "@vite-hub/runtime"
+import { createExecutionBudget } from "@vite-hub/runtime/internal/execution-budget"
+import { isTraceContentAttributeKey, traceEventsToOpenTelemetryLogRecords, traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime/internal/trace"
 import { isAmbiguousAgentWorkflowStartFailure } from "./internal/workflow-start.ts"
-import { agentTelemetryWorkspaceSources, getAgentTelemetryConfiguration, safeAgentTelemetryMetadata, setAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
-import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { withAgentRuntimeMemo } from "./runtime/context.ts"
+import { installAgentRunners, type RunAgentInlineOptions } from "./internal/agent-run.ts"
+import { agentRunError, type AgentErrorCode } from "./run-errors.ts"
+import type { Result } from "@vite-hub/runtime"
+import type { UIMessage, UIMessageStreamOnEndCallback } from "ai"
+import { agentTelemetryWorkspaceSources, getAgentTelemetryConfiguration, observeAgentWorkspaceRevision, safeAgentTelemetryMetadata, setAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
+import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { getAgentInvocationRecoveryWorkflowName } from "@vite-hub/internal/agent-workflow"
 import { parseStandardSchema } from "@vite-hub/internal/http-request"
-import { agentResultKind, agentStreamErrorSymbol, agentToolStreamDefaults, appendLatestFinalText, finalTextFromAgentOutput, hasTraceableStreamResult, isAsyncIterable, resolveAgentUsageRecord, streamAgentOutputToEvents, toAgentRunResult, toAgentStreamEvent, usageRecordFromStreamChunk } from "./agent-output.ts"
+import { agentResultKind, agentStreamErrorSymbol, agentToolStreamDefaults, appendLatestFinalText, finalTextFromAgentOutput, hasTraceableStreamResult, isAsyncIterable, resolveAgentUsageRecord, resolveAgentUsageRecordDuringStream, streamAgentOutputToEvents, toAgentRunResult, toAgentStreamEvent, usageRecordFromStreamChunk } from "./agent-output.ts"
 import { defineChatCapability, durableChatErrorFallbackTimeout, getAgentChatContext, getChatCapabilityOptions, isDurableChatErrorFallbackEffect, resolveChatMessageContextInstructions, resolveChatMessageRunMetadata, resolveDurableChatErrorFallbackIntents } from "./chat-trigger.ts"
+import { budget as budgetCapability } from "./capabilities/budget.ts"
 import { agentWorkflowExecutionContextKey } from "./internal/workflow-execution.ts"
-import { consumeParsedAgentWorkflowInput } from "./internal/workflow-parsed-input.ts"
+import { consumeParsedAgentWorkflowInput, transferParsedAgentWorkflowInput } from "./internal/workflow-parsed-input.ts"
 import { parsedAgentMessageMetaState, parseAgentMessageMeta, withParsedAgentMessageMeta } from "./internal/message-meta.ts"
+import { namedAgentChannels } from "./internal/named-channels.ts"
 import type { ParsedAgentMessageMetaState } from "./internal/message-meta.ts"
 import {
   bindMessageChannelInstructions,
@@ -60,40 +78,29 @@ import {
 } from "./internal/channels.ts"
 import type { MessageChannelTitleDeliveryAttempt } from "./internal/channels.ts"
 import {
-  discord as builtInDiscord,
-  github as builtInGitHub,
-  http as builtInHttp,
   channelHasCustomTitleEffect,
   messageChannelSupportsTitleEffect,
   messageChannelDeliveredReplyBody,
   messageChannelReplyBody,
   messageChannelTitleSupportContextKey,
-  slack as builtInSlack,
-  teams as builtInTeams,
-  telegram as builtInTelegram,
-  webChat as builtInWebChat,
-  githubChannelIdentity,
+  normalizeAgentChannelInput,
 } from "./channels.ts"
 import { registerMessageChannelDeferredReplyTrace, setChatFinalReplyText, setChatFinishDirectReplyTrace, setChatFinishPrimaryReplyTrace } from "./internal/chat-finish-delivery.ts"
 import { agentInvocationCallbackContextValues, agentInvocationConfigurationUpdatedContextKey, agentInvocationRunId, agentInvocationWorkflowBinding, createAgentInvocationContextStore } from "./invocation-context.ts"
 import { agentInvocationCallerAbortSignal, copyAgentInvocationCallerAbortSignal, markAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
+import { retainedUserMessages } from "./internal/input-attachments.ts"
 import { bindAgentRunEvents, type AgentRunEventPublisher } from "./run-events.ts"
-import { AgentInvocationClaimConflict, bindAgentInvocations, exclusiveAgentInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, type AgentInvocationJournal, type AgentInvocationWorkflowBinding } from "./invocations.ts"
-import { isAttachmentPart, materializeMessageAttachmentData, type AgentMessagePhase, type Message } from "./messages.ts"
+import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, resolveAgentInvocationsSetting, resolveFallbackAgentInvocations, type AgentInvocationsSetting } from "./invocations/app.ts"
+import { bindAgentInvocations, exclusiveAgentInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
+import { type AgentMessagePhase, type Message, createMessage, isArrayBufferValue, isAttachmentBlob, isAttachmentPart, isUint8ArrayValue, materializeMessageAttachmentData } from "./messages.ts"
 import {
   createFallbackAgentInvoker,
-  hasUnreplayableAgentInputContext,
+  agentInvokerInputReplayProvenance,
   hasResolvedAgentInvokerInput,
   normalizeAgentInvokerOptions,
   portableResolvedAgentInvokerInput,
   resolveAgentInvoker,
 } from "./invoker.ts"
-import {
-  parseScheduledAgentTurnInput,
-  scheduledAgentChannelIdsContextKey,
-  scheduledAgentNameContextKey,
-  scheduledAgentTurnContextKey,
-} from "./internal/scheduled-turn.ts"
 import { finalChannelOutputContextKey, finalChannelOutputSelectedSymbol, hasOnlyPortableAgentWorkflowCapabilities, requireAgentWorkflowContextKey, responseTitleFallbackContextKey } from "./internal/final-channel-output.ts"
 import { synthesizedAgentOutputSymbol } from "./internal/synthesized-agent-output.ts"
 import {
@@ -105,6 +112,7 @@ import {
 import {
   applyCapabilityToolTransforms,
   applyOutputRenderers,
+  assertInvocationCapabilities,
   createAgentInvocationExtensions,
   normalizeCapabilities,
   resolveAgentCapabilities,
@@ -114,9 +122,11 @@ import {
   withCapabilityCleanup,
   withResponseCleanup,
 } from "./capability-runtime.ts"
-import type { AgentCapabilityRegistries, CapabilityCleanupOutcome, ResolvedAgentFinishExtensionProvider, ResolvedAgentOutputExtensionProvider } from "./capability-runtime.ts"
+import type { AgentCapabilityRegistries, AgentFinishDeliveryReminder, CapabilityCleanupOutcome, ResolvedAgentFinishExtensionProvider, ResolvedAgentOutputExtensionProvider } from "./capability-runtime.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
-import { cancellableAsyncIterableSource, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, isUIMessageStreamResult, normalizeUiMessageStream, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
+import { readProviderStatusError } from "./internal/provider-status-error.ts"
+import { isResponse } from "./internal/response.ts"
+import { cancellableAsyncIterableSource, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, isUIMessageStreamResult, normalizeUiMessageStream, normalizeUIMessageStreamResponse, trackUIMessageStreamFinish, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
 import {
   applyAgentToolPolicies,
   withAgentToolStepReporting,
@@ -132,18 +142,23 @@ import {
   traceAgentInvocationCancelled,
   traceAgentInvocationError,
   traceAgentChannelDeliveryEffect,
+  traceAgentChannelDeliveryReminder,
+  traceAgentEvent,
   traceAgentInvocationFinish,
   traceAgentInvocationStart,
 } from "./trace.ts"
 import { runObservedAgentHook } from "./hooks.ts"
+import { activeAgentInvocationScope, agentInvocationLinkAttributes, runInAgentInvocationScope } from "./internal/invocation-scope.ts"
+import type { AgentInvocationScope } from "./internal/invocation-scope.ts"
 import {
   resolveAgentTriggerInvocation as resolveAgentTriggerInvocationWithResolvedContext,
-  resolveAgentTriggers as resolveAgentTriggersWithResolvedContext,
   runAgentTriggerWith,
   streamAgentTriggerWith,
 } from "./trigger-runtime.ts"
 import {
+  isColocatedAgentInstructionsBuildSource,
   isWorkspaceAgentOptions,
+  rememberDeclaredAgentWorkspace,
   resolveWorkspaceAgentDefaultInstructions,
   resolveWorkspaceInstructionBindings,
   workspaceAgentOwnsWorkspaceDefinition,
@@ -183,14 +198,37 @@ import type {
   AgentChannelDeliveryFinishEffectContext,
   AgentDataCarrier,
   AgentDataOutputCarrier,
+  AgentBudgetOptions,
   AgentRunInputContextValues,
   AgentInterceptHandler,
   AgentDefinition,
   AgentDriver,
-  BuiltInAgentDriver,
-  BuiltInAgentDriverName,
+  ClaudeCodeDriver,
   ClaudeCodeDriverOptions,
+  CodexDriver,
   CodexDriverOptions,
+  GeminiDriver,
+  AntigravityDriver,
+  OpenCodeDriver,
+  CursorDriver,
+  GrokDriver,
+  PiDriver,
+  KimiDriver,
+  KiroDriver,
+  FxDriver,
+  MuseDriver,
+  AcpDriver,
+  GeminiDriverOptions,
+  AntigravityDriverOptions,
+  OpenCodeDriverOptions,
+  CursorDriverOptions,
+  GrokDriverOptions,
+  PiDriverOptions,
+  KimiDriverOptions,
+  KiroDriverOptions,
+  FxDriverOptions,
+  MuseDriverOptions,
+  AcpDriverOptions,
   AgentDriverContribution,
   AgentDriverKind,
   CustomAgentDriver,
@@ -205,7 +243,6 @@ import type {
   AgentHookObserverHooks,
   AgentInvoker,
   AgentInvokerOptions,
-  AgentInvokerProfile,
   AgentModelDriver,
   AgentOutputDefinition,
   AgentModelResolver,
@@ -217,6 +254,7 @@ import type {
   AgentRunResult,
   AgentRuntimeConfig,
   AgentRuntimeContext,
+  AgentRuntimeContextInput,
   AgentSettings,
   WorkspaceAgentWorkspaceConfig,
   AgentStaticCapabilitiesList,
@@ -232,6 +270,7 @@ import type {
   AgentUsage,
   AgentUsageRecord,
   AgentWorkflowRuntimeBinding,
+  ExternalAgentOptions,
   MaybePromise,
   ResolvedAgentTriggerDefinition,
   ResolvedAgentRuntimeContext,
@@ -258,12 +297,16 @@ import type {
 import type { WorkflowHandle } from "@vite-hub/workflow"
 import type { OpenTelemetryLogRecordView, OpenTelemetrySpanView, TraceActivityContext, TraceEventLogEntry } from "@vite-hub/runtime"
 
-export { agentInvocationId, agentInvocationRerunInput } from "./invocations.ts"
+export { agentInvocationId } from "./invocations.ts"
+export { agentInvocationRerunInput } from "./invocation-rerun.ts"
+export { invocationPageChanges } from "./invocations/page-changes.ts"
+export type { InvocationPageApproval, InvocationPageChange } from "./invocations/page-changes.ts"
 
 export type {
   AgentInvocationAnnotationValue,
   AgentInvocationCancelResult,
   AgentInvocationDeleteOutcome,
+  AgentInvocationGetOptions,
   AgentInvocationListOptions,
   AgentInvocationListResult,
   AgentInvocationObservationOptions,
@@ -273,11 +316,13 @@ export type {
   AgentInvocationRecordStatus,
   AgentInvocationRerunInput,
   AgentInvocationRerunUnavailableReason,
-  AgentInvocationRetentionOptions,
   AgentInvocationSummary,
   AgentInvocations,
   AgentInvocationStore,
 } from "./invocations.ts"
+export type { AgentRetentionDuration, AgentRetentionDurationUnit, AgentRetentionPolicy, AgentRetentionSize, AgentRetentionSizeUnit } from "./retention.ts"
+export { getAgentInvocations } from "./invocations/app.ts"
+export type { AgentInvocationsDefault, AgentInvocationsDefaultJournal, AgentInvocationsSetting, AgentInvocationsStoreName, AgentInvocationsStoreOptions } from "./invocations/app.ts"
 
 export type {
   AgentInvocationControlOutcome,
@@ -308,7 +353,7 @@ export type {
   AgentAdapterMetadataContext,
   AgentAdapterResult,
   AgentAdapterRunContext,
-  AgentActor,
+  AgentInvoker,
   AgentCapabilities,
   AgentCapabilitiesInput,
   AgentCapabilitiesList,
@@ -320,11 +365,25 @@ export type {
   AgentChannelDeliveryEventInput,
   AgentChannelDeliveryEventType,
   AgentChannelDeliveryInspection,
+  AgentChannelDeliveryRejection,
   AgentChannelDeliveryStatus,
   AgentCallSettingsInstrumentation,
   AgentCallSettingsInstrumentationContext,
   BuiltInAgentDriver,
   BuiltInAgentDriverName,
+  ClaudeCodeDriver,
+  CodexDriver,
+  GeminiDriver,
+  AntigravityDriver,
+  OpenCodeDriver,
+  CursorDriver,
+  GrokDriver,
+  PiDriver,
+  KimiDriver,
+  KiroDriver,
+  FxDriver,
+  MuseDriver,
+  AcpDriver,
   AgentCapabilityHandle,
   AgentCapabilityContext,
   AgentCapabilityDefinition,
@@ -375,6 +434,7 @@ export type {
   AgentChatMessage,
   AgentChatMessageHookArgs,
   AgentChatOptions,
+  AgentChatWrapUpOptions,
   AgentChatPlatformAdapter,
   AgentChatPlatformResolver,
   AgentChatPlatformsResolver,
@@ -398,7 +458,9 @@ export type {
   AgentChannelMessageOf,
   AgentChannelReplyCalls,
   AgentChannelTriggerContext,
+  AgentChannelTriggerDefinition,
   AgentDefinitionHooks,
+  AgentDurableChannelTriggerContext,
   AgentGitHubMessageCalls,
   AgentChannels,
   AgentDeliveryArtifact,
@@ -421,6 +483,7 @@ export type {
   AgentAskQuestions,
   AgentAskQuestionsResolver,
   AgentDriver,
+  ExternalAgentOptions,
   AgentDriverAdaptiveCapacityOptions,
   AgentDriverCapacityOptions,
   AgentDriverCapacityQueueOptions,
@@ -444,7 +507,6 @@ export type {
   AgentInputHook,
   AgentInterceptContext,
   AgentInterceptHandler,
-  AgentIntegrationOption,
   AgentHookObserver,
   AgentHookObserverEvent,
   AgentHookObserverHooks,
@@ -457,11 +519,8 @@ export type {
   AgentInvocationContextValues,
   AgentInvocationHooks,
   AgentInvocationReference,
-  AgentIntegrationsOptions,
-  AgentInvoker,
   AgentInvokerMeta,
   AgentInvokerOptions,
-  AgentInvokerProfile,
   AgentInvokerResolveContext,
   AgentMessageChannelSettings,
   AgentMessageConcurrency,
@@ -479,7 +538,10 @@ export type {
   AgentModelInstrumentation,
   AgentModelResolver,
   AgentModelInstrumentationContext,
-  AgentModuleOptions,
+  AgentChannelsOptions,
+  AgentModelsEmulateSeed,
+  AgentModelsOptions,
+  AgentOptions,
   AgentOutputExtensionEvent,
   AgentOutputExtensionProvider,
   AgentOutputRenderer,
@@ -488,6 +550,7 @@ export type {
   AgentRegistry,
   AgentRegistryModule,
   AgentRunContext,
+  AgentRunActivity,
   AgentRunCallbackContext,
   AgentRunDriver,
   AgentRunHandler,
@@ -496,12 +559,11 @@ export type {
   AgentRunMetadata,
   AgentRunResult,
   AgentRuntime,
-  AgentBoxDefinition,
-  AgentGitHub,
-  AgentGitHubAccess,
+  AgentSandboxDefinition,
   AgentRuntimeBinding,
   AgentRuntimeConfig,
   AgentRuntimeContext,
+  AgentRuntimeContextInput,
   AgentRuntimeHooks,
   AgentRuntimeName,
   AgentUsage,
@@ -513,9 +575,8 @@ export type {
   AgentWebhookRegistrationDefinition,
   AgentChannelWebhookRegistrationDefinition,
   AgentWorkflowRuntimeBinding,
-  AgentSandboxProviderOptions,
-  AgentSchedulerProviderOptions,
   AgentSettings,
+  AgentShutdownOptions,
   AgentSourceProvenance,
   AgentToolDefinition,
   AgentToolSchema,
@@ -523,6 +584,9 @@ export type {
   AgentToolTransform,
   AgentToolPolicyContext,
   AgentToolPolicyDecision,
+  AgentCloudflareStateProviderOptions,
+  AgentMemoryStateProviderOptions,
+  AgentSqlStateProviderOptions,
   AgentStateProviderOptions,
   AgentTelemetry,
   AgentTelemetryContentOptions,
@@ -533,7 +597,10 @@ export type {
   AgentToolInspection,
   AgentTriggerContext,
   AgentTriggerDefinition,
+  AgentTriggerAcceptedInvocation,
   AgentTriggerFailedEvent,
+  AgentTriggerPrepareResult,
+  AgentTriggerTask,
   AgentTriggerInvokeResult,
   AgentTriggerRunInvokeResult,
   AgentToolResolver,
@@ -541,6 +608,7 @@ export type {
   AgentToolStep,
   AgentWaitUntil,
   AgentProviderCredentialContext,
+  AgentProviderReadinessCheck,
   AgentProviderStatus,
   AgentProviderUsageLimits,
   AgentProviderCredentialResolver,
@@ -556,7 +624,21 @@ export type {
   ClaudeCodeDriverOptions,
   CodexDriverOptions,
   CodexReasoningEffort,
+  GeminiDriverOptions,
+  AntigravityDriverOptions,
+  OpenCodeDriverOptions,
+  CursorDriverOptions,
+  GrokDriverOptions,
+  PiDriverOptions,
+  KimiDriverOptions,
+  KiroDriverOptions,
+  FxDriverOptions,
+  MuseDriverOptions,
+  AcpDriverOptions,
+  OpenAICompatibleAgentDriverOptions,
+  SignInAgentDriverOptions,
   CodexReasoningSummary,
+  CodexWorkspaceWriteAccess,
   CustomAgentDriver,
   DiscoveredAgentDefinition,
   MaybePromise,
@@ -571,18 +653,7 @@ export type {
   WorkspaceAgentWorkspaceConfig,
 } from "./types.ts"
 
-export {
-  createAgentInspectionMetadata,
-  materializeAgentInspectionSourceMetadata,
-  resolveAgentInspectionMetadata,
-  workspaceAgentOwnsWorkspaceDefinition,
-  workspaceDefinitionFromOptions,
-} from "./workspace-agent.ts"
-
-export {
-  agentInvokerContextKey,
-  defineAgentInvoker,
-} from "./invoker.ts"
+export { defineAgentInvoker } from "./invoker.ts"
 
 export type {
   WorkspaceAgentDefinition,
@@ -603,11 +674,6 @@ export type {
   ToolInvocationState,
 } from "./messages.ts"
 
-export {
-  agentChatContextKey,
-  getAgentChatContext,
-} from "./chat-trigger.ts"
-
 export type {
   AgentChannelContext,
   AgentChatContext,
@@ -615,6 +681,8 @@ export type {
 } from "./chat-trigger.ts"
 
 const syntheticWorkspaceRun = Symbol.for("vitehub.syntheticWorkspaceRun")
+// The Agent Dev Loop sets this on an Agent that runs one Capability CLI command directly.
+const capabilityCliRunSurface = Symbol.for("vitehub.capabilityCliRunSurface")
 const baseAgentResolve = Symbol.for("vitehub.baseAgentResolve")
 const baseAgentModel = Symbol.for("vitehub.baseAgentModel")
 const baseAgentDriverKind = Symbol.for("vitehub.baseAgentDriverKind")
@@ -791,12 +859,14 @@ interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> {
   requestUrl?: string
   parsedMessageMeta?: ParsedAgentMessageMetaState
   resolvedInvoker?: boolean
+  resolvedInvokerReplay?: ReturnType<typeof agentInvokerInputReplayProvenance>
   run?: Partial<AgentRunMetadata>
   trace?: AgentRuntimeContext["trace"]
   runtime?: AgentRuntimeContext["runtime"]
   runtimeConfig?: AgentRuntimeConfig
 }
 interface AgentWorkflowRun<TOutput = unknown> {
+  error?: { code?: string, message: string, name?: string }
   id: string
   metadata?: unknown
   payload?: unknown
@@ -805,7 +875,6 @@ interface AgentWorkflowRun<TOutput = unknown> {
   status: "cancelled" | "completed" | "failed" | "queued" | "running" | "unknown"
 }
 type AgentWorkflowOutput<TOutput> = TOutput extends Response ? AgentRunResult : TOutput | AgentRunResult
-type AgentDrainedOutput<TOutput> = TOutput extends Response ? AgentRunResult : TOutput | AgentRunResult
 interface StartedAgentWorkflow<CALL_OPTIONS = unknown, TOutput = unknown> {
   activity?: ActiveAgentActivity
   handle: WorkflowHandle<AgentWorkflowInvocationPayload<CALL_OPTIONS>, TOutput>
@@ -816,7 +885,6 @@ interface StartedAgentWorkflow<CALL_OPTIONS = unknown, TOutput = unknown> {
 export interface ScheduleRunContextLike {
   attemptId?: string
   id: string
-  input?: unknown
   runId?: string
   scheduleId?: string
   scheduledAt: Date
@@ -827,9 +895,31 @@ export interface ScheduleRunContextLike {
 /** Options supplied by trusted invocation code; callable tools are never persisted as input. */
 export interface RunAgentOptions<TTools extends Record<string, AgentToolDefinition<any, any>> = Record<string, AgentToolDefinition<any, any>>> {
   tools?: TTools
+  /**
+   * Agent Capabilities for this Invocation only. They follow the Agent's own Capabilities and do not change the
+   * Agent Definition. They are not the host values in `runtimeContext.capabilities`.
+   */
+  capabilities?: readonly AgentCapabilityDefinition[]
+  /**
+   * Host Runtime Context for this Invocation, such as `getRuntimeContext(event)` in a route. It is not
+   * `input.context`, which holds the Invocation context values that instructions and hooks read.
+   * Inside a running host, an Invocation already gets the runtime capabilities that the generated routes give
+   * Agents; `runtimeContext.capabilities` overrides them key by key. When `runtimeContext.waitUntil` is set, the
+   * host keeps background work alive. Otherwise `runAgent()` waits for background work before it returns.
+   */
+  runtimeContext?: Partial<AgentRuntimeContextInput>
   schedule?: ScheduleRunContextLike
-  /** Consume streamed output and finish its lifecycle before resolving. */
-  output?: "drained"
+}
+
+/** Options of `streamAgent()`. */
+export interface StreamAgentOptions {
+  /** `"events"` (default) returns typed Agent events. `"ui-message-stream"` returns an AI SDK UI message stream `Response`. */
+  output?: "events" | "ui-message-stream"
+  /**
+   * Host Runtime Context for this Invocation, such as `getRuntimeContext(event)` in a route. Set its `waitUntil`
+   * so that the host keeps background work alive while the caller reads the stream.
+   */
+  runtimeContext?: Partial<AgentRuntimeContextInput>
 }
 
 type InvocationToolSchemaOutput<TSchema> = TSchema extends StandardSchemaV1<unknown, infer TOutput> ? TOutput : unknown
@@ -858,11 +948,6 @@ type IdentityRuntimeContext<TRuntimeConfig extends AgentRuntimeConfig = AgentRun
   [agentEnvIdentity]?: AgentRuntimeContext["agentIdentity"]
 }
 
-// Name journal records like the Console lists them: explicit name, host identity, then discovered file name.
-function agentInvocationName(agent: { name?: string }, context: Pick<AgentRuntimeContext, "agentIdentity">): string | undefined {
-  return agent.name || context.agentIdentity?.name || readWorkflowJournalName(context, agent) || readDiscoveredAgentName(agent)
-}
-
 interface DefaultAgentWorkflowRuntimeBinding extends AgentWorkflowRuntimeBinding {
   discoveryDefault: true
 }
@@ -871,21 +956,26 @@ function withAgentIdentityOwner<TRuntimeConfig extends AgentRuntimeConfig>(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
   context: IdentityRuntimeContext<TRuntimeConfig>,
 ): IdentityRuntimeContext<TRuntimeConfig> {
-  if (agent.github && !context.githubIdentity) context = { ...context, githubIdentity: agent.github }
+  // Every Invocation of an Agent with a github() Channel App gets its forge access. A caller's forge access stays.
+  context = withForgeAccess(agent.channels, context)
   // Only reuse identity for the same Definition. An unnamed child cannot inherit its parent's grants.
   const owner = context[agentIdentityOwner]
   if (owner === agent) return context
+  // A caller outside the host routes, such as a developer route, runs a discovered Agent with its host identity.
+  const hostIdentity = owner || context.agentIdentity ? undefined : readDiscoveredAgentIdentity(agent)
+  if (hostIdentity) context = { ...context, agentIdentity: hostIdentity }
   // Keep host discovery separate from the identity minted for Connection access.
-  const discovered = context[agentWorkflowDiscovery] ?? Boolean(context.agentIdentity)
+  const discovered = hostDiscovered(context)
   context = { ...context, [agentWorkflowDiscovery]: discovered }
   const name = agent.name || readDiscoveredAgentName(agent)
   if (!name) return { ...context, agentIdentity: !owner ? context.agentIdentity : undefined, [agentIdentityOwner]: agent, [agentEnvIdentity]: undefined }
-  const envIdentity = createAgentEnvIdentity({ ...(!owner ? context.agentIdentity : {}), name })
+  const parents = agentParentNames(agent, name)
+  const envIdentity = createAgentEnvIdentity({ ...(!owner ? context.agentIdentity : {}), name }, name, parents)
   return {
     ...context,
     // Host identity controls routing and attribution; Env authority belongs to the Definition.
     agentIdentity: !owner && context.agentIdentity
-      ? createAgentEnvIdentity(context.agentIdentity, name)
+      ? createAgentEnvIdentity(context.agentIdentity, name, parents)
       : agent.name ? envIdentity : undefined,
     [agentEnvIdentity]: envIdentity,
     [agentIdentityOwner]: agent,
@@ -893,11 +983,11 @@ function withAgentIdentityOwner<TRuntimeConfig extends AgentRuntimeConfig>(
 }
 
 function hasAgentDefinition(value: unknown): value is AgentDefinition {
-  return hasRuntimeType(value, "object")
+  return typeof value === "object"
     && value !== null
     && "resolve" in value
     // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-    && hasRuntimeType((value as { resolve?: unknown }).resolve, "function")
+    && typeof (value as { resolve?: unknown }).resolve === "function"
 }
 
 function resolveAgentWorkflowRuntimeBinding<
@@ -909,12 +999,16 @@ function resolveAgentWorkflowRuntimeBinding<
   return agent.runtime && agent.runtime.kind === "workflow" ? agent.runtime : undefined
 }
 
+/** Whether the host discovered the running Agent, so its Workflow name selects the discovered Workflow. */
+function hostDiscovered(context: IdentityRuntimeContext): boolean {
+  return context[agentWorkflowDiscovery] ?? Boolean(context.agentIdentity)
+}
+
 function canDispatchAgentWorkflow(
   binding: AgentWorkflowRuntimeBinding | undefined,
   context: IdentityRuntimeContext,
 ): binding is AgentWorkflowRuntimeBinding {
-  const discovered = context[agentWorkflowDiscovery] ?? Boolean(context.agentIdentity)
-  return Boolean(binding && (!("discoveryDefault" in binding) || (discovered && context.agentIdentity)))
+  return Boolean(binding && (!("discoveryDefault" in binding) || (hostDiscovered(context) && context.agentIdentity)))
 }
 
 function resolveAgentWorkflowName<TRuntimeConfig extends AgentRuntimeConfig>(
@@ -925,10 +1019,10 @@ function resolveAgentWorkflowName<TRuntimeConfig extends AgentRuntimeConfig>(
   const definition = hasAgentDefinition(agent) ? agent : undefined
   const name = binding.name || ("discoveryDefault" in binding ? context.agentIdentity?.name : definition?.name || context.agentIdentity?.name)
   if (name) return name
-  throw agentDiagnostics.AGENT_R0421({ message: "[vitehub] Agent runtime workflow() requires a name when invoked directly. A stable Workflow Definition target requires workflow(\"name\")." })
+  throw agentDiagnostics.AGENT_R0421({ message: "[vitehub] Agent runtime agentWorkflow() requires a name when invoked directly. A stable Workflow Definition target requires agentWorkflow(\"name\")." })
 }
 
-async function deferAgentWorkflowRecovery<TPayload, TResult>(
+async function startAgentWorkflowRecovery<TPayload, TResult>(
   handle: WorkflowHandle<TPayload, TResult>,
   payload: TPayload,
   options: { id?: string },
@@ -936,7 +1030,8 @@ async function deferAgentWorkflowRecovery<TPayload, TResult>(
   let failure: unknown
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      await handle.defer(payload, options)
+      const [error] = await handle.start(payload, options)
+      if (error) throw error
       return
     }
     catch (error) {
@@ -965,7 +1060,12 @@ async function getAgentWorkflowHandle<
 
   const { createWorkflow } = await loadAgentWorkflowModule()
   const { getInlineWorkflowDefinitions, getWorkflowRuntimeRegistry, loadWorkflowDefinition, registerInlineWorkflowDefinition } = await loadAgentWorkflowRuntimeStateModule()
-  const registered = (reuseRegistry && getWorkflowRuntimeRegistry()?.[name]) || (agentWorkflowNames.has(name) && getInlineWorkflowDefinitions().has(name))
+  const registry = getWorkflowRuntimeRegistry()
+  const discoveredWorkflow = registry && Object.hasOwn(registry, name) ? registry[name] : undefined
+  if (discoveredWorkflow && !reuseRegistry && !recovery) {
+    throw agentDiagnostics.AGENT_R0422({ message: `[vitehub] Workflow name ${JSON.stringify(name)} belongs to a discovered Agent. Another Agent cannot use it. Give this Agent its own name with agentWorkflow("other-name"), or run the discovered Agent.` })
+  }
+  const registered = (reuseRegistry && discoveredWorkflow) || (agentWorkflowNames.has(name) && getInlineWorkflowDefinitions().has(name))
   if (registered) {
     const definition = await loadWorkflowDefinition(name)
     if (Boolean(definition?.internalAgentInvocationRecovery) !== recovery) {
@@ -978,9 +1078,9 @@ async function getAgentWorkflowHandle<
       handler: async (workflowContext) => {
         const { runAgentWorkflowDefinition } = await import("./runtime/workflow.ts")
         // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        return await runAgentWorkflowDefinition(agent as never, workflowContext as never, runAgentInline as never) as AgentWorkflowOutput<TOutput>
+        return await runAgentWorkflowDefinition(agent as never, workflowContext as never, runAgentInlineWithContext as never) as AgentWorkflowOutput<TOutput>
       },
-      options: { rootStep: false },
+      rootStep: false,
     })
   }
   const handle = registered || recovery
@@ -989,8 +1089,8 @@ async function getAgentWorkflowHandle<
     : createWorkflow<AgentWorkflowInvocationPayload<CALL_OPTIONS>, AgentWorkflowOutput<TOutput>>(name, async (workflowContext) => {
         const { runAgentWorkflowDefinition } = await import("./runtime/workflow.ts")
         // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        return await runAgentWorkflowDefinition(agent as never, workflowContext as never, runAgentInline as never) as AgentWorkflowOutput<TOutput>
-      }, { rootStep: false })
+        return await runAgentWorkflowDefinition(agent as never, workflowContext as never, runAgentInlineWithContext as never) as AgentWorkflowOutput<TOutput>
+      }, { internalAgentWorkflow: true, rootStep: false })
   agentWorkflowNames.add(name)
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
   handles.set(cacheKey, handle as WorkflowHandle<AgentWorkflowInvocationPayload, unknown>)
@@ -1006,17 +1106,17 @@ async function portableAgentWorkflowRunId(runId: string): Promise<string> {
   return `${generatedPrefix}${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")}`
 }
 
-async function portableWorkflowMessages(messages: Message[]): Promise<Message[]> {
-  const materialized = await materializeMessageAttachmentData(messages)
+async function portableWorkflowMessages(messages: Message[], optionalImage?: (message: Message) => boolean): Promise<Message[]> {
+  const materialized = await materializeMessageAttachmentData(messages, optionalImage)
   return await Promise.all(materialized.map(async message => ({
     ...message,
     parts: await Promise.all(message.parts.map(async (part) => {
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
       if (!isAttachmentPart(part)) return cloneWorkflowJsonValue(part) as typeof part
       let data = part.data
-      if (data instanceof Blob) data = await data.arrayBuffer()
-      if (data instanceof ArrayBuffer) data = new Uint8Array(data)
-      const portable = data instanceof Uint8Array
+      if (isAttachmentBlob(data)) data = new Uint8Array(await data.arrayBuffer())
+      if (isArrayBufferValue(data)) data = new Uint8Array(data)
+      const portable = isUint8ArrayValue(data)
         ? { ...part, data: `data:${part.mediaType};base64,${workflowBytesToBase64(data)}` }
         : part
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
@@ -1025,14 +1125,25 @@ async function portableWorkflowMessages(messages: Message[]): Promise<Message[]>
   })))
 }
 
-export async function portableAgentWorkflowInput<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>): Promise<AgentRunInput<CALL_OPTIONS>> {
+export async function portableAgentWorkflowInput<CALL_OPTIONS>(input: AgentRunInput<CALL_OPTIONS>, messageId?: string): Promise<AgentRunInput<CALL_OPTIONS>> {
   const workflowInput = { ...portableResolvedAgentInvokerInput(input) }
   delete workflowInput.abortSignal
   if (input.context?.[requireAgentWorkflowContextKey] === true) delete workflowInput.timeout
-  if (workflowInput.messages) workflowInput.messages = await portableWorkflowMessages(workflowInput.messages)
-  if (workflowInput.message && !hasRuntimeType(workflowInput.message, "string")) [workflowInput.message] = await portableWorkflowMessages([workflowInput.message])
-  if (Array.isArray(workflowInput.prompt)) workflowInput.prompt = await portableWorkflowMessages(workflowInput.prompt)
   const delivery = workflowInput.context?.[agentChannelDeliveryWorkflowContextKey]
+  if (workflowInput.messages) {
+    const messages = workflowInput.messages
+    const currentIndex = messageId ? messages.findIndex(message => message.id === messageId) : messages.findLastIndex(message => message.role === "user")
+    const history = new Set<Message>()
+    if (isAgentChannelDeliveryWorkflowBinding(delivery) && delivery.state === "chat" && currentIndex > 0) {
+      const queued = new Set(retainedUserMessages(messages, messageId))
+      for (const message of messages.slice(0, currentIndex)) {
+        if (message.role === "user" && !queued.has(message)) history.add(message)
+      }
+    }
+    workflowInput.messages = await portableWorkflowMessages(messages, message => history.has(message))
+  }
+  if (workflowInput.message && typeof workflowInput.message !== "string") [workflowInput.message] = await portableWorkflowMessages([workflowInput.message])
+  if (Array.isArray(workflowInput.prompt)) workflowInput.prompt = await portableWorkflowMessages(workflowInput.prompt)
   if (isAgentChannelDeliveryWorkflowBinding(delivery) && isRuntimeObject(delivery.steer) && isRuntimeObject(delivery.steer.lock)) {
     const { lock } = delivery.steer
     // State adapters may return RPC objects; only the lock fields cross runtimes.
@@ -1054,12 +1165,18 @@ export async function portableAgentWorkflowInput<CALL_OPTIONS>(input: AgentRunIn
   return cloneWorkflowJsonValue(workflowInput) as AgentRunInput<CALL_OPTIONS>
 }
 
-export async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>, context: AgentRuntimeContext<TRuntimeConfig>): Promise<AgentInvocationJournal<TRuntimeConfig> | undefined> {
+async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>, context: AgentRuntimeContext<TRuntimeConfig> & RetryableChannelItemContext): Promise<AgentInvocationJournal<TRuntimeConfig> | undefined> {
   if (!agent.invocations) return
-  const journal = await bindAgentInvocations(agent.invocations, { ...context, run: { ...context.run, runId: context.run?.runId || createTraceId(), annotations: pendingAgentInvocationAnnotations(context.run?.annotations) } }, { agentName: agentInvocationName(agent, context), recoverPending: true })
+  await loadAgentHost()
+  const journal = await bindAgentInvocations(agent.invocations, { ...context, run: { ...context.run, runId: context.run?.runId || createTraceId(), annotations: pendingAgentInvocationAnnotations(context.run?.annotations) } }, {
+    agentName: agentInvocationName(agent, context),
+    enforcement: "strict",
+    recoverPending: true,
+    ...(context[channelItemRetryFailure] ? { reopenFailed: "retry-pending" } : {}),
+  })
   if (journal?.claimStatus !== "owned") {
-    if (journal?.claimStatus === "conflict") throw new AgentInvocationClaimConflict()
-    throw new Error("Could not acquire the Invocation execution claim.")
+    if (journal?.claimStatus === "conflict") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
+    throw agentDiagnostics.AGENT_INVOCATION_CLAIM_UNAVAILABLE()
   }
   const binding = resolveAgentWorkflowRuntimeBinding<TRuntimeConfig>(agent)
   if (!journal.createdNew) {
@@ -1071,42 +1188,46 @@ export async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntim
       // even when legacy metadata cannot show whether dispatch was accepted.
       if (!canDispatchAgentWorkflow(binding, context)) {
         if (binding || dispatch) {
-          if (dispatch && await journal.confirmWorkflowDispatch(dispatch)) throw new AgentInvocationClaimConflict()
-          throw new AgentInvocationClaimConflict()
+          if (dispatch && await journal.confirmWorkflowDispatch(dispatch)) throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
+          throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
         }
         return journal
       }
       const workflowName = resolveAgentWorkflowName(agent, binding, context)
-      const recoveryConfig = (await loadAgentWorkflowRuntimeStateModule()).getWorkflowRuntimeConfig()
+      const recoveryState = "discoveryDefault" in binding
+        ? await loadInstalledAgentWorkflowRuntimeStateModule()
+        : await loadAgentWorkflowRuntimeStateModule()
+      const recoveryConfig = recoveryState ? recoveryState.getWorkflowRuntimeConfig() : false
       // Discovery-default agents fall back to inline execution when Workflow
-      // is disabled. There is no provider run to inspect in this case, so keep
+      // is disabled or not installed. There is no provider run to inspect in this case, so keep
       // the claimed reservation for the inline retry path.
       if (recoveryConfig === false && "discoveryDefault" in binding) return journal
-      const handle = await getAgentWorkflowHandle<TRuntimeConfig, unknown, unknown>(agent, workflowName, Boolean(context.agentIdentity))
+      const handle = await getAgentWorkflowHandle<TRuntimeConfig, unknown, unknown>(agent, workflowName, hostDiscovered(context))
       // Legacy reservations lack dispatch intent and may already have been accepted.
-      if (!dispatch && recoveryConfig && recoveryConfig.provider === "vercel") throw new AgentInvocationClaimConflict()
-      if (dispatch && (dispatch.provider !== (recoveryConfig && recoveryConfig.provider) || dispatch.name !== workflowName)) {
-        throw new Error("Workflow dispatch identity changed; replay cannot safely submit this Invocation again.")
+      if (!dispatch && recoveryConfig && recoveryConfig.driver === "vercel") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
+      if (dispatch && (dispatch.provider !== (recoveryConfig && recoveryConfig.driver) || dispatch.name !== workflowName)) {
+        throw agentDiagnostics.AGENT_WORKFLOW_REPLAY_UNSAFE({ reason: "Workflow dispatch identity changed" })
       }
-      if ((recoveryConfig && recoveryConfig.provider) === "vercel" && dispatch) {
+      if ((recoveryConfig && recoveryConfig.driver) === "vercel" && dispatch) {
         if (!dispatch.id) {
-          throw new Error("Workflow dispatch acknowledgement is unknown; replay cannot safely submit this Invocation again.")
+          throw agentDiagnostics.AGENT_WORKFLOW_REPLAY_UNSAFE({ reason: "Workflow dispatch acknowledgement is unknown" })
         }
       }
-      const providerId = (recoveryConfig && recoveryConfig.provider) === "vercel" && dispatch?.id ? dispatch.id : recoveryConfig && recoveryConfig.provider === "cloudflare" ? await portableAgentWorkflowRunId(stableId) : stableId
-      const accepted = await handle.getRun(providerId)
+      const providerId = (recoveryConfig && recoveryConfig.driver) === "vercel" && dispatch?.id ? dispatch.id : recoveryConfig && recoveryConfig.driver === "cloudflare" ? await portableAgentWorkflowRunId(stableId) : stableId
+      const [acceptedError, accepted] = await handle.getRun(providerId)
+      if (acceptedError) throw acceptedError
       if (accepted.status !== "unknown") {
-        if (!await journal.confirmWorkflowDispatch()) throw new Error("Could not confirm the accepted Workflow Invocation.")
-        throw new AgentInvocationClaimConflict()
+        if (!await journal.confirmWorkflowDispatch()) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "confirm the accepted Workflow Invocation" })
+        throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
       }
       // A missing marker is ambiguous for legacy reservations. Only an explicit
       // false means the provider call was never attempted; an attempted or
       // unknown marker must stay pending until the provider can be reconciled.
       if (await journal.getWorkflowDispatchAttempted() !== false) {
-        throw new Error("Workflow dispatch acknowledgement is unknown; replay cannot safely submit this Invocation again.")
+        throw agentDiagnostics.AGENT_WORKFLOW_REPLAY_UNSAFE({ reason: "Workflow dispatch acknowledgement is unknown" })
       }
-      if ((recoveryConfig && recoveryConfig.provider) === "vercel" && dispatch) {
-        throw new Error("The acknowledged Workflow run is unavailable; replay cannot safely submit this Invocation again.")
+      if ((recoveryConfig && recoveryConfig.driver) === "vercel" && dispatch) {
+        throw agentDiagnostics.AGENT_WORKFLOW_REPLAY_UNSAFE({ reason: "The acknowledged Workflow run is unavailable" })
       }
     } catch (error) {
       await journal.releaseClaim()
@@ -1114,6 +1235,21 @@ export async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntim
     }
   }
   return journal
+}
+installAgentChannelItemReservation(reserveAgentChannelItem)
+
+/** The Agent Dev Loop marks the copy of an Agent whose `run` runs a Workspace command instead of the Driver. */
+const workspaceCommandRun = Symbol.for("vitehub.agentWorkspaceCommandRun")
+
+/**
+ * An Agent with `driver: "external"` runs outside the app. Fail before ViteHub writes an activity or a journal record.
+ * A Dev Loop Workspace command (`vitehub agent dev "!cmd"`) does not start the Driver, so it can still use the Workspace.
+ */
+function assertAgentRunsInApp(agent: unknown, context: Pick<AgentRuntimeContext, "agentIdentity">): void {
+  if (!hasAgentDefinition(agent) || Reflect.get(agent, workspaceCommandRun) === true) return
+  // SAFETY: defineBaseAgent sets this private Driver kind on every Agent Definition.
+  if ((agent as { [baseAgentDriverKind]?: AgentDriverKind })[baseAgentDriverKind] !== "external") return
+  throw agentDiagnostics.AGENT_EXTERNAL_DRIVER_RUN({ agent: agentInvocationName(agent, context) ?? "agent" })
 }
 
 async function runAgentAsWorkflow<
@@ -1126,8 +1262,9 @@ async function runAgentAsWorkflow<
   input: AgentRunInput<CALL_OPTIONS>,
   options: { fresh?: boolean, onInputHandoff?: () => void } = {},
 ): Promise<StartedAgentWorkflow<CALL_OPTIONS, AgentWorkflowOutput<TOutput>> | undefined> {
+  assertAgentRunsInApp(agent, context)
   const binding = resolveAgentWorkflowRuntimeBinding<TRuntimeConfig>(agent)
-  const cloudflareEnv = context.cloudflare?.env || getCloudflareEnv(context)
+  const cloudflareEnv = context.cloudflare?.env || getActiveCloudflareEnv()
   if (!canDispatchAgentWorkflow(binding, context)) return undefined
   // SAFETY: Replay sets this private boolean marker on its runtime; other runtimes may omit it.
   const exclusive = (context as AgentRuntimeContext & { [exclusiveAgentInvocation]?: boolean })[exclusiveAgentInvocation] === true
@@ -1137,14 +1274,14 @@ async function runAgentAsWorkflow<
   const ensureActivity = async () => {
     if (!exclusive || replayReserved) return
     const journal = hasAgentDefinition(agent)
-      ? await bindAgentInvocations(agent.invocations, { ...context, run: { ...context.run, runId: context.run?.runId || createTraceId(), annotations: pendingAgentInvocationAnnotations(context.run?.annotations) } }, { agentName: agentInvocationName(agent, context), recoverPending: true,
+      ? await bindAgentInvocations(agent.invocations, { ...context, run: { ...context.run, runId: context.run?.runId || createTraceId(), annotations: pendingAgentInvocationAnnotations(context.run?.annotations) } }, { agentName: agentInvocationName(agent, context), enforcement: "strict", recoverPending: true,
           // SAFETY: Channel dispatch installs the trusted private handoff token before running its Agent.
           replaceClaimToken: (context as AgentRuntimeContext & { [inheritedAgentInvocationClaim]?: string })[inheritedAgentInvocationClaim],
         })
       : undefined
     if (journal?.claimStatus !== "owned") {
-      if (journal?.claimStatus === "conflict") throw new AgentInvocationClaimConflict()
-      throw new Error("Could not acquire the Invocation execution claim.")
+      if (journal?.claimStatus === "conflict") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
+      throw agentDiagnostics.AGENT_INVOCATION_CLAIM_UNAVAILABLE()
     }
     replayJournal = journal
     replayReserved = true
@@ -1168,9 +1305,12 @@ async function runAgentAsWorkflow<
       console.error(new AggregateError([error, journalError], "[vitehub] Agent Workflow preparation and invocation journaling failed."))
     }
   }
-  let workflowRuntimeState: Awaited<ReturnType<typeof loadAgentWorkflowRuntimeStateModule>>
+  let workflowRuntimeState: Awaited<ReturnType<typeof loadInstalledAgentWorkflowRuntimeStateModule>>
   try {
-    workflowRuntimeState = await loadAgentWorkflowRuntimeStateModule()
+    // A discovered Agent uses Workflow only when the app installs it. agentWorkflow() requires it.
+    workflowRuntimeState = "discoveryDefault" in binding
+      ? await loadInstalledAgentWorkflowRuntimeStateModule()
+      : await loadAgentWorkflowRuntimeStateModule()
   }
   catch (error) {
     await ensureActivity()
@@ -1178,15 +1318,16 @@ async function runAgentAsWorkflow<
     await recordPreparationFailure(error)
     throw error
   }
+  if (!workflowRuntimeState) return undefined
   let workflowConfig = workflowRuntimeState.getWorkflowRuntimeConfig()
   let activateCloudflareWorkflow = false
   if ("discoveryDefault" in binding && workflowConfig === undefined) {
     if (input.context?.[requireAgentWorkflowContextKey] !== true || !cloudflareEnv) return undefined
-    workflowConfig = { provider: "cloudflare" }
+    workflowConfig = { driver: "cloudflare" }
     activateCloudflareWorkflow = true
   }
   if ("discoveryDefault" in binding && workflowConfig === false) return undefined
-  if (input.context?.[requireAgentWorkflowContextKey] === true && workflowConfig && workflowConfig.provider === "cloudflare") {
+  if (input.context?.[requireAgentWorkflowContextKey] === true && workflowConfig && workflowConfig.driver === "cloudflare") {
     if (!cloudflareEnv) return undefined
     if (!exclusive) await activity?.update("queued")
     try {
@@ -1213,7 +1354,7 @@ async function runAgentAsWorkflow<
   if ("discoveryDefault" in binding && hasNonportableCapabilities) return undefined
 
   await ensureActivity()
-  if (exclusive || !(input.context?.[requireAgentWorkflowContextKey] === true && workflowConfig && workflowConfig.provider === "cloudflare")) {
+  if (exclusive || !(input.context?.[requireAgentWorkflowContextKey] === true && workflowConfig && workflowConfig.driver === "cloudflare")) {
     await activity?.update("queued")
   }
   let workflowName: string
@@ -1223,8 +1364,8 @@ async function runAgentAsWorkflow<
   let parsedInputData = false
   try {
     workflowName = resolveAgentWorkflowName(agent, binding, context)
-    handle = await getAgentWorkflowHandle<TRuntimeConfig, CALL_OPTIONS, TOutput>(agent, workflowName, Boolean(context.agentIdentity))
-    // ponytail: AbortSignal is live process state and cannot cross a durable Workflow payload.
+    handle = await getAgentWorkflowHandle<TRuntimeConfig, CALL_OPTIONS, TOutput>(agent, workflowName, hostDiscovered(context))
+    // AbortSignal is live process state and cannot cross a durable Workflow payload.
     parsedInput = hasAgentDefinition(agent)
       ? await withParsedAgentMessageMeta<TRuntimeConfig, CALL_OPTIONS>(agent, input, context.run)
       : input
@@ -1239,7 +1380,7 @@ async function runAgentAsWorkflow<
         parsedInputData = false
       }
     }
-    workflowInput = await portableAgentWorkflowInput(parsedInput)
+    workflowInput = await portableAgentWorkflowInput(parsedInput, context.run?.messageId)
   }
   catch (error) {
     await recordPreparationFailure(error)
@@ -1265,7 +1406,7 @@ async function runAgentAsWorkflow<
     // Headers and bodies may contain webhook credentials and remain process-local by design.
     ...(context.request ? { requestUrl: context.request.url } : {}),
     ...(parsedMessageMeta !== undefined ? { parsedMessageMeta } : {}),
-    ...(hasResolvedAgentInvokerInput(input) ? { resolvedInvoker: true } : {}),
+    ...(hasResolvedAgentInvokerInput(input) ? { resolvedInvoker: true, resolvedInvokerReplay: agentInvokerInputReplayProvenance(input) } : {}),
     runtime: context.runtime,
     runtimeConfig: resolvedContext.runtimeConfig,
     ...(inheritedRun ? { run: inheritedRun } : {}),
@@ -1303,9 +1444,9 @@ async function runAgentAsWorkflow<
     ? `${context.run.runId}:${channelDeliveryBinding.steer.claimId}${options.fresh ? `:${crypto.randomUUID()}` : ""}`
     : context.run?.runId
   const workflowRunId = context.run?.runId && (!options.fresh || durableChannelDelivery)
-    ? exclusive && (workflowConfig && workflowConfig.provider) === "vercel"
+    ? exclusive && (workflowConfig && workflowConfig.driver) === "vercel"
       ? undefined
-      : workflowConfig && workflowConfig.provider === "cloudflare"
+      : workflowConfig && workflowConfig.driver === "cloudflare"
       ? await portableAgentWorkflowRunId(workflowProviderRunId ?? context.run.runId)
       : workflowProviderRunId ?? context.run.runId
     : undefined
@@ -1316,10 +1457,10 @@ async function runAgentAsWorkflow<
       const recoveryHandle = await getAgentWorkflowHandle<TRuntimeConfig, CALL_OPTIONS, TOutput>(
         agent,
         getAgentInvocationRecoveryWorkflowName(handle.name),
-        Boolean(context.agentIdentity),
+        hostDiscovered(context),
         true,
       )
-      await workflowRuntimeState.runWithWorkflowRuntimeEvent(workflowEvent, () => deferAgentWorkflowRecovery(recoveryHandle, {
+      await workflowRuntimeState.runWithWorkflowRuntimeEvent(workflowEvent, () => startAgentWorkflowRecovery(recoveryHandle, {
         invocationRecovery: {
           ...(agentInvocationName(agent, context) ? { agentName: agentInvocationName(agent, context) } : {}),
           runId,
@@ -1327,7 +1468,7 @@ async function runAgentAsWorkflow<
           workflowName,
         },
         ...(context.trace ? { trace: context.trace } : {}),
-      }, (workflowConfig && workflowConfig.provider) === "vercel" ? {} : { id: recoveryId }))
+      }, (workflowConfig && workflowConfig.driver) === "vercel" ? {} : { id: recoveryId }))
       return true
     }
     catch {
@@ -1342,11 +1483,11 @@ async function runAgentAsWorkflow<
     try {
       await replayJournal.watchCancellation(invocationCancellationDriver(agent))
       replayJournal.abortSignal.throwIfAborted()
-      if (!await replayJournal.prepareWorkflowDispatch({ name: workflowName, provider: (workflowConfig && workflowConfig.provider) || "unknown" })) {
-        throw new Error("Could not persist the Workflow dispatch intent.")
+      if (!await replayJournal.prepareWorkflowDispatch({ name: workflowName, provider: (workflowConfig && workflowConfig.driver) || "unknown" })) {
+        throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "persist the Workflow dispatch intent" })
       }
       payload.invocationClaimToken = await replayJournal.handoffClaim({ workflowDispatch: true })
-      if (!payload.invocationClaimToken) throw new Error("Could not transfer the Invocation execution claim.")
+      if (!payload.invocationClaimToken) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "transfer the Invocation execution claim" })
     }
     catch (error) {
       await recordPreparationFailure(error)
@@ -1357,29 +1498,31 @@ async function runAgentAsWorkflow<
     // Storage handoff can yield after cancellation was requested. Check the
     // journal signal at the last possible point before accepting the run.
     replayJournal?.abortSignal.throwIfAborted()
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-    run = await workflowRuntimeState.runWithWorkflowRuntimeEvent(workflowEvent, () => handle.run(
+    const [error, started] = await workflowRuntimeState.runWithWorkflowRuntimeEvent(workflowEvent, () => handle.start(
       payload,
       workflowRunId ? { id: workflowRunId } : {},
-    )) as AgentWorkflowRun<AgentWorkflowOutput<TOutput>>
+    ))
+    if (error) throw error
+    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    run = started as AgentWorkflowRun<AgentWorkflowOutput<TOutput>>
   }
   catch (error) {
     const status = invocationFailureWasCancelled(error, input.abortSignal) || invocationFailureWasCancelled(error, replayJournal?.abortSignal) ? "cancelled" : "failed"
     await activity?.update(status, error)
-    const ambiguous = Boolean(replayJournal && (workflowConfig && workflowConfig.provider) === "vercel" && inputHandedOff)
+    const ambiguous = Boolean(replayJournal && (workflowConfig && workflowConfig.driver) === "vercel" && inputHandedOff)
       || isAmbiguousAgentWorkflowStartFailure(error)
     const failedRunId = !options.fresh && context.run?.runId
       ? context.run.runId
       : workflowRunId || (ambiguous ? undefined : createTraceId())
     if (hasAgentDefinition(agent) && failedRunId) {
       const recoveryAccepted = !ambiguous
-        || !(workflowConfig && workflowConfig.provider === "cloudflare" && workflowRunId)
+        || !(workflowConfig && workflowConfig.driver === "cloudflare" && workflowRunId)
         || (Boolean(agent.invocations) && await deferRecovery(workflowRunId, failedRunId))
       if (recoveryAccepted) {
         const invocationJournal = await bindAgentInvocations(agent.invocations, {
           ...context,
           run: { ...context.run, runId: failedRunId },
-        }, { agentName: agentInvocationName(agent, context), deferClaim: ambiguous, terminalTakeover: true })
+        }, { agentName: agentInvocationName(agent, context), deferClaim: ambiguous, executionMode: "workflow", terminalTakeover: true })
         if (!ambiguous) await invocationJournal?.finish(status, error)
       }
     }
@@ -1393,13 +1536,13 @@ async function runAgentAsWorkflow<
       ? await agent.invocations.getByRunId(context.run.runId, agentInvocationName(agent, context))
       : undefined
     if (record?.annotations?.[pendingAgentInvocationAnnotation] !== false) {
-      throw new Error("Could not confirm the Workflow Invocation dispatch.")
+      throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "confirm the Workflow Invocation dispatch" })
     }
   }
   if (run.status === "cancelled" || run.status === "completed" || run.status === "failed") {
     await activity?.update(
       run.status,
-      run.status === "failed" ? run.metadata : undefined,
+      run.status === "failed" ? run.error : undefined,
       run.status === "completed" ? finalTextFromAgentOutput(run.result) : undefined,
     )
   }
@@ -1422,7 +1565,7 @@ async function runAgentAsWorkflow<
     invocationJournal = await bindAgentInvocations(agent.invocations, {
       ...context,
       run: { ...context.run, runId: options.fresh && !durableChannelDelivery ? run.id : context.run?.runId ?? run.id },
-    }, { agentName: agentInvocationName(agent, context), deferClaim: true, terminalTakeover: true })
+    }, { agentName: agentInvocationName(agent, context), deferClaim: true, executionMode: "workflow", terminalTakeover: true })
     if (snapshot?.status === "cancelled" || snapshot?.status === "completed" || snapshot?.status === "failed") {
       await invocationJournal?.finish(snapshot.status, snapshot.error)
     }
@@ -1434,7 +1577,7 @@ async function runAgentAsWorkflow<
 function resolveRegistryModule<TContext extends AgentRuntimeContext>(
   module: AgentRegistryModule<TContext>,
 ): AgentInput<TContext> | undefined {
-  return hasRuntimeType(module, "object") && module !== null && "default" in module
+  return typeof module === "object" && module !== null && "default" in module
     // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
     ? module.default as AgentInput<TContext> | undefined
     // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
@@ -1478,7 +1621,7 @@ function channelDeliveryEffectHandlers<TRuntimeConfig extends AgentRuntimeConfig
   }
   const handlers = channel[channelDeliveryHandlers]?.[intent.kind]
   if (!handlers) return []
-  return hasRuntimeType(handlers, "function") ? [handlers] : [...handlers]
+  return typeof handlers === "function" ? [handlers] : [...handlers]
 }
 
 /** Read the trigger's message data and validate it with the Channel's `message.data` schema. */
@@ -1502,13 +1645,13 @@ function channelMessageMethodHandler<TRuntimeConfig extends AgentRuntimeConfig>(
   method: AgentChannelMessageMethod<TRuntimeConfig>,
 ): (context: AgentChannelMessageContext<TRuntimeConfig>, ...args: unknown[]) => unknown {
   // SAFETY: Message method arguments come from the typed handle or from a delivery intent for the same method name.
-  return (hasRuntimeType(method, "function") ? method : method.handler) as (context: AgentChannelMessageContext<TRuntimeConfig>, ...args: unknown[]) => unknown
+  return (typeof method === "function" ? method : method.handler) as (context: AgentChannelMessageContext<TRuntimeConfig>, ...args: unknown[]) => unknown
 }
 
 /** Restore reply artifacts that intent creation moved out of the reply input. */
 function channelMessageIntentInput(intent: AgentChannelDeliveryEffectIntent): unknown {
   if (intent.kind !== "reply" || !intent.artifacts?.length || isAsyncIterable(intent.payload)) return intent.payload
-  if (hasRuntimeType(intent.payload, "string")) return { artifacts: intent.artifacts, markdown: intent.payload }
+  if (typeof intent.payload === "string") return { artifacts: intent.artifacts, markdown: intent.payload }
   const input = isRuntimeRecord(intent.payload) ? { ...intent.payload } : {}
   input.artifacts = intent.artifacts
   return input
@@ -1547,9 +1690,9 @@ function agentActivityTasks(value: unknown): AgentActivityTask[] | undefined {
   if (!isRuntimeRecord(value) || !Array.isArray(value.plan)) return
   return value.plan.flatMap((item) => {
     if (!isRuntimeRecord(item)) return []
-    const title = [item.step, item.title, item.description].find(value => hasRuntimeType(value, "string") && value.trim())
-    if (!hasRuntimeType(title, "string")) return []
-    const rawStatus = hasRuntimeType(item.status, "string") ? item.status.replaceAll(/[^a-z]/gi, "").toLowerCase() : "pending"
+    const title = [item.step, item.title, item.description].find(value => typeof value === "string" && value.trim())
+    if (typeof title !== "string") return []
+    const rawStatus = typeof item.status === "string" ? item.status.replaceAll(/[^a-z]/gi, "").toLowerCase() : "pending"
     const status = rawStatus === "completed" || rawStatus === "complete" || rawStatus === "done"
       ? "completed"
       : rawStatus === "inprogress" || rawStatus === "running" || rawStatus === "active"
@@ -1638,7 +1781,7 @@ function createActiveAgentActivity<TRuntimeConfig extends AgentRuntimeConfig>(
         await publish("waiting")
       }
       else if (event.type === "data-agent-input" && isRuntimeRecord(event.data) && event.data.status === "requested") {
-        const requestId = hasRuntimeType(event.data.requestId, "string") ? event.data.requestId : undefined
+        const requestId = typeof event.data.requestId === "string" ? event.data.requestId : undefined
         if (requestId) pendingInputRequests.add(`input:${requestId}`)
         await publish("waiting")
       }
@@ -1647,7 +1790,7 @@ function createActiveAgentActivity<TRuntimeConfig extends AgentRuntimeConfig>(
         await publish(pendingInputRequests.size ? "waiting" : "running")
       }
       else if (event.type === "data-agent-input" && isRuntimeRecord(event.data) && event.data.status === "resolved") {
-        const requestId = hasRuntimeType(event.data.requestId, "string") ? event.data.requestId : undefined
+        const requestId = typeof event.data.requestId === "string" ? event.data.requestId : undefined
         if (requestId) pendingInputRequests.delete(`input:${requestId}`)
         await publish(pendingInputRequests.size ? "waiting" : "running")
       }
@@ -1707,6 +1850,7 @@ async function applyChannelDeliveryEffectIntents<
   for (const intent of intents) {
     const handlers = active ? channelDeliveryEffectHandlers(active.channel, intent) : []
     const metadata = {
+      ...(active?.channelId ? { "channel.effect.channel": active.channelId } : {}),
       "channel.effect.intent": intent.intent,
       "channel.effect.kind": intent.kind,
       "channel.effect.supported": handlers.length > 0,
@@ -1911,7 +2055,7 @@ async function dryRunDeliveryIntent(intent: AgentChannelDeliveryEffectIntent): P
   if (!isAsyncIterable(intent.payload)) return intent
   let text = ""
   for await (const chunk of intent.payload) {
-    if (hasRuntimeType(chunk, "string") && text.length < 16 * 1024) text += chunk.slice(0, 16 * 1024 - text.length)
+    if (typeof chunk === "string" && text.length < 16 * 1024) text += chunk.slice(0, 16 * 1024 - text.length)
   }
   return { ...intent, payload: text }
 }
@@ -1964,7 +2108,7 @@ async function callChannelMessageMethod<
   data: unknown,
   args: unknown[],
 ): Promise<unknown> {
-  const read = !hasRuntimeType(method, "function")
+  const read = typeof method !== "function"
   const traceIntent: AgentChannelDeliveryEffectIntent = { kind: name }
   const metadata = {
     "channel.effect.content": channelMessageCallContent(name, args),
@@ -2018,40 +2162,18 @@ async function callChannelMessageMethod<
   }
 }
 
-export { applyAgentToolPolicies, withAgentToolStepReporting } from "./tool-runtime.ts"
 export { inspectAgentTools } from "./tool-inspection.ts"
 export { defineCapability } from "./capability-runtime.ts"
 export { agentWithSkills } from "./internal/colocated-agent-skills.ts"
-export { isResolvedAgentTriggerHandledInvocation, verifyAgentWebhookRequest } from "./trigger-runtime.ts"
+export type { AgentSkillFiles } from "./internal/colocated-agent-skills.ts"
+export { activeProviderSandbox, agentSettings, recordProviderCheckout, withoutForgeAccess } from "./composition.ts"
+export type { ProviderSandboxSession } from "./composition.ts"
 export type { AgentWebhookVerificationResult, ResolvedAgentTriggerHandledInvocation, ResolvedAgentTriggerInvocation, ResolvedAgentTriggerInvocationResult } from "./trigger-runtime.ts"
-export * from "./messages.ts"
-export { ask } from "./ask.ts"
-export type {
-  AskAnswer,
-  AskAnswers,
-  AskChanceAnswer,
-  AskChanceCriteria,
-  AskChanceQuestion,
-  AskChoiceAnswer,
-  AskChoiceCriteria,
-  AskChoiceLabels,
-  AskChoiceQuestion,
-  AskEntry,
-  AskIfQuestion,
-  AskJson,
-  AskQuestion,
-  AskQuestions,
-  AskScoreAnswer,
-  AskScoreCriteria,
-  AskScoreQuestion,
-  AskSwitchQuestion,
-} from "./ask.ts"
-export {
-  agentInvocationStreamRoute,
-  createAgentInvocationStreamResponse,
-  readAgentInvocationStream,
-} from "./invocation-stream.ts"
+export { createMessage, deserializeMessages, getMessageText, isAttachmentPart, resolveAttachmentData, serializeMessages } from "./messages.ts"
+export type * from "./messages.ts"
+export { createAgentInvocationStreamResponse, readAgentInvocationStream } from "./invocation-stream.ts"
 export type { AgentInvocationStreamErrorEvent, AgentInvocationStreamEvent } from "./invocation-stream.ts"
+export type { AgentErrorCode } from "./run-errors.ts"
 export type { AgentDevLoopAgentSummary, AgentDevLoopDiscoveryResponse } from "./invocation-stream.ts"
 
 export type {
@@ -2070,67 +2192,40 @@ function resolveCapabilityCliRunSurface(definition: Pick<AgentDefinition, "cli">
 }
 
 function normalizeAgentChannels<TRuntimeConfig extends AgentRuntimeConfig>(
-  inputs: AgentChannelInputs<TRuntimeConfig> | undefined,
+  inputs: AgentChannelInputs<TRuntimeConfig> | readonly string[] | undefined,
 ): AgentChannels<TRuntimeConfig> | undefined {
-  if (!inputs) return inputs
+  if (!inputs) return undefined
+  if (Array.isArray(inputs)) {
+    return namedAgentChannels<TRuntimeConfig>(inputs, (value, name) => {
+      const channel = normalizeAgentChannelInput<TRuntimeConfig>(value)
+      if (!isAgentChannelDefinition<TRuntimeConfig>(channel)) {
+        throw agentDiagnostics.AGENT_R0425({ message: `[vitehub] server/channels/${name} must default-export defineChannel() from vite-hub/channels.` })
+      }
+      if (capabilitiesContributeWorkspace(channel.capabilities)) {
+        throw agentDiagnostics.AGENT_R0425({ message: `[vitehub] The Channel "${name}" adds an Agent Workspace, which ViteHub must see in the Agent file. List it inline: channels: { ${name}: channel }.` })
+      }
+      return channel
+    })
+  }
   let channels: AgentChannels<TRuntimeConfig> | undefined
   for (const [id, input] of Object.entries(inputs)) {
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-    const value = input as unknown
-    if (hasRuntimeType(value, "object") && value && "kind" in value && hasRuntimeType(value.kind, "string")) continue
-    const channel = hasRuntimeType(input, "function")
-      ? (() => {
-          const resolved = input()
-          if (resolved && hasRuntimeType(resolved, "object") && "kind" in resolved) return resolved
-          // SAFETY: Each built-in constructor validates the callback configuration selected by its channel key.
-          return id === "discord" ? builtInDiscord<TRuntimeConfig>(resolved as never)
-            // SAFETY: The constructor validates the GitHub callback configuration.
-            : id === "github" ? builtInGitHub<TRuntimeConfig>(resolved as never)
-              // SAFETY: The constructor validates the HTTP callback configuration.
-              : id === "http" ? builtInHttp<TRuntimeConfig>(resolved as never)
-                // SAFETY: The constructor validates the Slack callback configuration.
-                : id === "slack" ? builtInSlack<TRuntimeConfig>(resolved as never)
-                  // SAFETY: The constructor validates the Teams callback configuration.
-                  : id === "teams" ? builtInTeams<TRuntimeConfig>(resolved as never)
-                    // SAFETY: The constructor validates the Telegram callback configuration.
-                    : id === "telegram" ? builtInTelegram<TRuntimeConfig>(resolved as never)
-                      // SAFETY: The constructor validates the web chat callback configuration.
-                      : id === "webChat" ? builtInWebChat<TRuntimeConfig>(resolved as never)
-                        : undefined
-        })()
-      : id === "discord"
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        ? builtInDiscord<TRuntimeConfig>(input as never)
-        : id === "github"
-          // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          ? builtInGitHub<TRuntimeConfig>(input as never)
-          : id === "http"
-            // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-            ? builtInHttp<TRuntimeConfig>(input as never)
-            : id === "slack"
-              // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-              ? builtInSlack<TRuntimeConfig>(input as never)
-              : id === "teams"
-                // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-                ? builtInTeams<TRuntimeConfig>(input as never)
-                : id === "telegram"
-                  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-                  ? builtInTelegram<TRuntimeConfig>(input as never)
-                  : id === "webChat"
-                    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-                    ? builtInWebChat<TRuntimeConfig>(input as never)
-                    : undefined
-    if (!channel || !hasRuntimeType(channel, "object") || !hasRuntimeType(channel.kind, "string")) {
-      throw agentDiagnostics.AGENT_R0425({ message: hasRuntimeType(input, "function")
+    if (isAgentChannelDefinition(input)) continue
+    const channel: unknown = typeof input === "function" ? input() : normalizeAgentChannelInput<TRuntimeConfig>(input)
+    if (!isAgentChannelDefinition<TRuntimeConfig>(channel)) {
+      throw agentDiagnostics.AGENT_R0425({ message: typeof input === "function"
         ? `[vitehub] Channel factory "${id}" must return an Agent Channel definition.`
-        : `[vitehub] Channel "${id}" must be an Agent Channel definition or use a built-in Channel name.` })
+        : `[vitehub] Channel "${id}" must be a Channel from defineChannel() in vite-hub/channels, or an adapter from vite-hub/channels/adapters, such as webChat() or telegram({ ... }).` })
     }
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+    // SAFETY: Factories are replaced by the definitions they return below.
     channels ||= { ...inputs } as AgentChannels<TRuntimeConfig>
     channels[id] = channel
   }
-  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  // SAFETY: Every entry is an Agent Channel definition when no factory needed a call.
   return channels || (inputs as AgentChannels<TRuntimeConfig>)
+}
+
+function isAgentChannelDefinition<TRuntimeConfig extends AgentRuntimeConfig>(value: unknown): value is AgentChannelDefinition<TRuntimeConfig> {
+  return isRuntimeRecord(value) && typeof value.kind === "string"
 }
 
 function capabilitiesContributeWorkspace(capabilities: unknown): boolean {
@@ -2163,51 +2258,53 @@ function agentRequiresWritableWorkspace(options: {
     .some(channel => capabilitiesRequireWritableWorkspace(channel.capabilities))
 }
 
-/** Check Agent Box combinations that cannot run the provider inside the Box. */
-function validateAgentBox(
-  box: unknown,
-  driver: { readonly credentialProfile?: unknown, readonly credentials?: unknown, readonly kind: string, readonly launch?: unknown, readonly toolchain?: unknown },
+/** Check Agent Sandbox combinations that cannot run the provider inside the Sandbox. */
+function validateAgentSandbox(
+  sandbox: unknown,
+  driver: { readonly credentialProfile?: unknown, readonly credentials?: unknown, readonly kind: string, readonly gateway?: unknown, readonly launch?: unknown, readonly toolchain?: unknown },
   options: { hasWorkspace: boolean },
 ) {
-  if (!hasRuntimeType(box, "object") || box === null || !("runtime" in box) || box.runtime === undefined) {
-    throw agentDiagnostics.AGENT_R0954({ message: "[vitehub] defineAgent({ box }) requires a Box definition with a runtime." })
+  if (isChatGPTGateway(driver.gateway)) throw agentDiagnostics.AGENT_R1015()
+  if (typeof sandbox !== "object" || sandbox === null || !("runtime" in sandbox) || sandbox.runtime === undefined) {
+    throw agentDiagnostics.AGENT_R0954({ message: "[vitehub] defineAgent({ sandbox }) requires a Sandbox definition with a runtime." })
   }
   if (driver.kind !== "provider") {
-    throw agentDiagnostics.AGENT_R0955({ message: "[vitehub] defineAgent({ box }) requires a built-in provider Driver such as { kind: \"codex\" } or { kind: \"claude-code\" }." })
+    throw agentDiagnostics.AGENT_R0955({ message: "[vitehub] defineAgent({ sandbox }) requires a built-in provider Driver such as { kind: \"codex\" } or { kind: \"claude-code\" }." })
   }
   if (driver.launch !== undefined) {
-    throw agentDiagnostics.AGENT_R0956({ message: "[vitehub] defineAgent({ box }) cannot be combined with driver.launch. The Box starts the provider." })
+    throw agentDiagnostics.AGENT_R0956({ message: "[vitehub] defineAgent({ sandbox }) cannot be combined with driver.launch. The Sandbox starts the provider." })
   }
   if (driver.credentials !== undefined || driver.credentialProfile !== undefined) {
-    throw agentDiagnostics.AGENT_R0957({ message: "[vitehub] defineAgent({ box }) cannot be combined with driver.credentials or driver.credentialProfile. Write provider credentials with box.home.files or box.env." })
+    throw agentDiagnostics.AGENT_R0957({ message: "[vitehub] defineAgent({ sandbox }) cannot be combined with driver.credentials or driver.credentialProfile. Write provider credentials with sandbox.home.files or sandbox.env." })
   }
   if (driver.toolchain !== undefined) {
-    throw agentDiagnostics.AGENT_R0972({ message: "[vitehub] defineAgent({ box }) cannot be combined with driver.toolchain. Declare box.toolchain so the Box provisions it." })
+    throw agentDiagnostics.AGENT_R0972({ message: "[vitehub] defineAgent({ sandbox }) cannot be combined with driver.toolchain. Declare sandbox.toolchain so the Sandbox provisions it." })
   }
   if (options.hasWorkspace) {
-    throw agentDiagnostics.AGENT_R0958({ message: "[vitehub] defineAgent({ box }) cannot be combined with an Agent Workspace. Use box.checkout or box.cwd for the provider working tree." })
+    throw agentDiagnostics.AGENT_R0958({ message: "[vitehub] defineAgent({ sandbox }) cannot be combined with an Agent Workspace. Use sandbox.checkout or sandbox.cwd for the provider working tree." })
   }
   const navigator: unknown = Reflect.get(globalThis, "navigator")
   const userAgent = isRuntimeObject(navigator) ? Reflect.get(navigator, "userAgent") : undefined
   if (Reflect.get(globalThis, "Deno") !== undefined || userAgent === "Cloudflare-Workers") {
-    throw agentDiagnostics.AGENT_R0959({ message: "[vitehub] defineAgent({ box }) requires a Node.js host. Workers and Deno hosts cannot start provider Drivers." })
+    throw agentDiagnostics.AGENT_R0959({ message: "[vitehub] defineAgent({ sandbox }) requires a Node.js host. Workers and Deno hosts cannot start provider Drivers." })
   }
 }
 
 function defineBaseAgent<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
-  TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
+  TInvokerProfile extends AgentInvoker = AgentInvoker,
   TOutput = unknown,
 >(
   options: AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, AgentInvocationContextValues, AgentCapabilitiesInput<TRuntimeConfig, WorkspaceName, CALL_OPTIONS> | undefined, TOutput>,
 ): AgentDefinition<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, AgentInvocationContextValues, TOutput> {
   const driver = normalizeAgentDriver(options)
-  const { box, capabilities, cli, description, hooks, invocations, messages, name, runtime = defaultAgentWorkflowRuntime(), runEvents, uiMessageStream, version, workspace } = options
+  const { sandbox, capabilities, cli, description, hooks, invocations, messages, name, runEvents, uiMessageStream, version, workspace } = options
+  if (driver.kind === "external" && options.runtime) throw agentDiagnostics.AGENT_EXTERNAL_DRIVER_RUNTIME()
+  const runtime = options.runtime ?? (driver.kind === "external" ? false : defaultAgentWorkflowRuntime())
   const channels = normalizeAgentChannels(options.channels)
-  const github = options.github ?? githubChannelIdentity(channels)
   const run = driver.kind === "run" || driver.kind === "ask" ? driver.run : undefined
-  const capabilitiesResolver = hasRuntimeType(capabilities, "function")
+  const capabilitiesResolver = typeof capabilities === "function"
     // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
     ? capabilities as AgentCapabilitiesResolver<TRuntimeConfig, WorkspaceName, CALL_OPTIONS>
     : undefined
@@ -2220,28 +2317,45 @@ function defineBaseAgent<
     throw agentDiagnostics.AGENT_R0426({ message: "[vitehub] defineAgent({ channels }) cannot be combined with the chat() capability. Move chat options to defineAgent({ messages, channels })." })
   }
   const chat = chatCapability || channelChat
+  const configuredBudget = options.budget && (options.budget.tokens !== undefined || options.budget.usd !== undefined
+    ? (() => {
+        const { capacity: _capacity, ...budgetOptions } = options.budget
+        return budgetCapability(budgetOptions)
+      })()
+    : options.budget.capacity === undefined
+      ? budgetCapability(options.budget)
+      : undefined)
   const normalizedCapabilities = channelChat
     // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-    ? [...baseCapabilities, defineChatCapability(channelChat) as AgentCapabilityDefinition<TRuntimeConfig>]
-    : baseCapabilities
+    ? [...baseCapabilities, defineChatCapability(channelChat) as AgentCapabilityDefinition<TRuntimeConfig>, ...(configuredBudget ? [configuredBudget] : [])]
+    : [...baseCapabilities, ...(configuredBudget ? [configuredBudget] : [])]
   if (!workspace) validateAgentCapabilityComposition(normalizedCapabilities, {
     driverKind: driver.kind,
     hasWorkspace: false,
   })
   // Capabilities and Channels that contribute a Workspace reach this point through createWorkspaceAgentDefinition.
-  if (box !== undefined) validateAgentBox(box, driver, { hasWorkspace: Boolean(workspace) })
+  if (driver.kind === "provider") assertProviderExecutionOptions(driver.provider, { ...driver, sandbox })
+  if (sandbox !== undefined) validateAgentSandbox(sandbox, driver, { hasWorkspace: Boolean(workspace) })
+  const modelGateway = driver.kind === "model" ? driver.gateway : undefined
+  const inheritedModel: AgentModelResolver<TRuntimeConfig> | undefined = driver.kind === "model"
+    ? modelGateway
+      ? async context => (await import("./internal/chatgpt-model.ts")).chatgptLanguageModel(modelGateway, String(driver.model), context)
+      : driver.model
+    : undefined
   let providerAdapter: Promise<AgentAdapter<CALL_OPTIONS>> | undefined
   const resolveBaseAgent: BaseAgentResolver<TRuntimeConfig, CALL_OPTIONS> = async (context) => {
     const resolvedAdapter = driver.kind === "model"
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
       ? (await import("./ai-sdk.ts")).createAiSdkAdapter({
           execution: driver.execution,
+          gateway: driver.gateway,
           instructions: driver.instructions,
           model: driver.model,
         } as never) as AgentAdapter<CALL_OPTIONS>
       : driver.kind === "provider"
-          ? await (providerAdapter ??= import("#vitehub/agent/provider-agent").then(module => module.createProviderAgentAdapter<CALL_OPTIONS, TRuntimeConfig>({
-            box,
+          ? await (providerAdapter ??= driver.runtime().then(module => module.createProviderAgentAdapter<CALL_OPTIONS, TRuntimeConfig>({
+            sandbox,
+            agentId: driver.agentId,
             credentialProfile: driver.credentialProfile,
             credentials: driver.credentials,
             cwd: driver.cwd,
@@ -2257,15 +2371,21 @@ function defineBaseAgent<
             reasoningEffort: driver.reasoningEffort,
             reasoningSummary: driver.reasoningSummary,
             requirements: driver.requirements,
+            sessionLog: driver.sessionLog,
             sessionStorePath: driver.sessionStorePath,
             toolchain: driver.toolchain,
-          })))
+            workspaceWrite: driver.workspaceWrite,
+          })).catch((error: unknown) => {
+            // A failed load lets the next Invocation try again.
+            providerAdapter = undefined
+            throw error
+          }))
         : undefined
     if (!resolvedAdapter) {
       throw agentDiagnostics.AGENT_R0427({ message: "[vitehub] Agent Driver is required unless the agent uses driver.run." })
     }
     const resolvedContext = createResolvedRuntimeContext(context)
-    return isCallableMember(resolvedAdapter)
+    return typeof resolvedAdapter === "function"
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
       ? await (resolvedAdapter as AgentAdapterFactory<TRuntimeConfig, CALL_OPTIONS>)(resolvedContext)
       : resolvedAdapter
@@ -2274,7 +2394,7 @@ function defineBaseAgent<
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
   const definition = {
     [baseAgentDriver]: driver,
-    ...(driver.kind === "model" ? { [baseAgentModel]: driver.model } : {}),
+    ...(driver.kind === "model" ? { [baseAgentModel]: inheritedModel } : {}),
     [baseAgentDriverKind]: driver.kind,
     ...(driver.output ? { [baseAgentOutput]: driver.output } : {}),
     ...(options.data ? { [baseAgentData]: options.data } : {}),
@@ -2282,8 +2402,8 @@ function defineBaseAgent<
     ...(capabilitiesResolver ? { [baseAgentCapabilitiesResolver]: capabilitiesResolver } : {}),
     [baseAgentResolve]: resolveBaseAgent,
     health: options.health || { handler: (request: Request, healthOptions?: Record<string, unknown>) => createAgentHealthHandler(definition)(request, healthOptions) },
-    box,
-    ...(github ? { github } : {}),
+    sandbox,
+    ...(options.budget ? { budget: options.budget } : {}),
     channels,
     chat,
     cli,
@@ -2302,12 +2422,13 @@ function defineBaseAgent<
     ...(normalizedCapabilities.length ? { capabilities: normalizedCapabilities } : {}),
     async status(context, statusOptions) {
       const checkedAt = new Date().toISOString()
-      if (driver.kind !== "provider") return { agent: name ?? "agent", checkedAt, stale: false, readiness: "unsupported" }
-      if (box) return { agent: name ?? "agent", checkedAt, stale: false, readiness: "unsupported", reason: "Provider inspection inside an Agent Box is not supported." }
-      const { inspectAgentProvider } = await import("#vitehub/agent/provider-agent")
+      const agentName = name ?? context.agentIdentity?.name ?? "agent"
+      if (driver.kind !== "provider") return { agent: agentName, checkedAt, stale: false, readiness: "unsupported" }
+      if (sandbox) return { agent: agentName, checkedAt, stale: false, readiness: "unsupported", reason: "Provider inspection inside an Agent Sandbox is not supported." }
+      const { inspectAgentProvider } = await driver.runtime()
       return inspectAgentProvider(driver, {
         ...createAgentCallbackContext(withAgentIdentityOwner(definition, context)),
-        agentIdentity: { name: name ?? context.agentIdentity?.name ?? "agent" },
+        agentIdentity: { name: agentName },
         context: createAgentInvocationContextStore(),
         purpose: "inspection",
         abortSignal: statusOptions?.abortSignal,
@@ -2332,7 +2453,9 @@ function defineBaseAgent<
     [baseAgentDefinitionHealth]: { value: options.health ? undefined : definition.health },
     [baseAgentDefinitionStatus]: { value: definition.status },
   })
-  configureAgentCapacity(definition, driver.capacity)
+  configureAgentCapacity(definition, options.budget?.capacity === undefined
+    ? driver.capacity
+    : normalizeAgentDriverCapacity(options.budget.capacity))
   Object.defineProperty(definition, "__vitehubAgentSettings", {
     value: channels === options.channels ? options : { ...options, channels },
   })
@@ -2342,7 +2465,8 @@ function defineBaseAgent<
   return definition
 }
 
-export function workflow(name?: string): AgentWorkflowRuntimeBinding {
+/** Run the Agent as a durable Workflow, optionally with a named Workflow definition. */
+export function agentWorkflow(name?: string): AgentWorkflowRuntimeBinding {
   return {
     kind: "workflow",
     ...(name ? { name } : {}),
@@ -2361,20 +2485,37 @@ function createSyntheticWorkspaceRun<
   definition: AgentDefinition<TRuntimeConfig, CALL_OPTIONS, any, any, TOutput>,
 ): NonNullable<AgentDefinition<TRuntimeConfig, CALL_OPTIONS>["run"]> {
   const run: NonNullable<AgentDefinition<TRuntimeConfig, CALL_OPTIONS>["run"]> = async (context) => {
-    let release = await acquireAgentCapacity(definition, context.input.abortSignal)
+    // Keep the budget passed to the invocation context owned by this synthetic
+    // run, including unconstrained runs where the context's default is used.
+    const executionBudget = createExecutionBudget({
+      ...(context.input.executionBudget || {}),
+      ...(context.input.timeout !== undefined && context.input.executionBudget?.deadlineAt === undefined ? { deadlineAt: Date.now() + context.input.timeout } : {}),
+      signal: context.input.abortSignal,
+    })
+    const invocationInput = {
+      ...context.input,
+      abortSignal: context.input.abortSignal ? AbortSignal.any([context.input.abortSignal, executionBudget.signal]) : executionBudget.signal,
+    }
+    transferParsedAgentWorkflowInput(context.input, invocationInput)
+    markAgentInvocationCallerAbortSignal(invocationInput, agentInvocationCallerAbortSignal(context.input))
+    let release: (() => void) | undefined
+    let budgetDeferred = false
+    const disposeBudget = () => executionBudget?.dispose()
     try {
+      context = { ...context, input: invocationInput }
+      release = await acquireAgentCapacity(definition, invocationInput.abortSignal)
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
       const adapter = await resolveAgentForRun<TRuntimeConfig, CALL_OPTIONS>(definition as never, context)
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      const invocationContext = await createAgentInvocationContext(definition as never, context as never, context.input)
+      const invocationContext = await createAgentInvocationContext(definition as never, context as never, context.input, "run", undefined, undefined, undefined, executionBudget)
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
       const result = await adapter.generate(toAgentAdapterRunContext(invocationContext) as never)
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      const textOutput = hasRuntimeType(result, "object") && result && "text" in result && hasRuntimeType((result as { text?: unknown }).text, "string")
+      const textOutput = typeof result === "object" && result && "text" in result && typeof (result as { text?: unknown }).text === "string"
         // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
         ? (result as { text: string }).text
         : undefined
-      if (textOutput !== undefined && result && hasRuntimeType(result, "object")) {
+      if (textOutput !== undefined && result && typeof result === "object") {
         const eagerStreams: AsyncIterable<unknown>[] = []
         // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
         for (const property of ["stream", "fullStream", "textStream"] as const) {
@@ -2386,28 +2527,29 @@ function createSyntheticWorkspaceRun<
         await Promise.allSettled([...new Set(eagerStreams)].map(stream => cancellableAsyncIterableSource(stream).cancel()))
       }
       const output = textOutput ?? result
-      if (!release) return output
       if (output instanceof Response) {
         if (!output.body) return output
         const finish = release
-        const response = await withResponseCleanup(output, async () => finish(), { abortSignal: context.input.abortSignal })
+        const response = await withResponseCleanup(output, async () => { disposeBudget(); finish?.() }, { abortSignal: context.input.abortSignal })
+        budgetDeferred = true
         release = undefined
         return response
       }
       if (isAsyncIterable(output)) {
         const finish = release
         const source = cancellableAsyncIterableSource(output)
-        const streamed = withCapabilityCleanup(source.stream, async () => finish(), {
+        const streamed = withCapabilityCleanup(source.stream, async () => { disposeBudget(); finish?.() }, {
           abortSignal: context.input.abortSignal,
           cancelOnAbort: source.cancel,
         })
+        budgetDeferred = true
         release = undefined
         // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        return hasRuntimeType((output as ReadableStream<unknown>).getReader, "function")
+        return typeof (output as ReadableStream<unknown>).getReader === "function"
           ? toReadableAsyncIterableStream(streamed)
           : streamed
       }
-      if (output && hasRuntimeType(output, "object")) {
+      if (output && typeof output === "object") {
         const capacityRelease = release
         const sources = new Set<ReturnType<typeof cancellableAsyncIterableSource>>()
         const preservedStreams = new Map<AsyncIterable<unknown>, AsyncIterable<unknown>>()
@@ -2417,7 +2559,8 @@ function createSyntheticWorkspaceRun<
           finished = true
           context.input.abortSignal?.removeEventListener("abort", onAbort)
           await Promise.allSettled([...sources].filter(source => source !== completedSource).map(source => source.cancel(reason)))
-          capacityRelease()
+          capacityRelease?.()
+          disposeBudget()
         }
         const onAbort = () => void finish(context.input.abortSignal?.reason).catch(() => {})
         const wrapStream = (stream: AsyncIterable<unknown>) => {
@@ -2431,7 +2574,7 @@ function createSyntheticWorkspaceRun<
             cancelOnAbort: source.cancel,
           })
           // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          const preserved = hasRuntimeType((stream as ReadableStream<unknown>).getReader, "function")
+          const preserved = typeof (stream as ReadableStream<unknown>).getReader === "function"
             ? toReadableAsyncIterableStream(wrapped)
             : wrapped
           preservedStreams.set(stream, preserved)
@@ -2522,6 +2665,7 @@ function createSyntheticWorkspaceRun<
           else context.input.abortSignal?.addEventListener("abort", onAbort, { once: true })
           const preserved = resultWithPreservedProperties(output, descriptors)
           release = undefined
+          budgetDeferred = true
           return preserved
         }
       }
@@ -2529,6 +2673,7 @@ function createSyntheticWorkspaceRun<
     }
     finally {
       release?.()
+      if (!budgetDeferred) disposeBudget()
     }
   }
   return Object.assign(run, { [syntheticWorkspaceRun]: true })
@@ -2549,13 +2694,7 @@ type AgentCapabilitiesOption<
 >
 
 type ValidateStaticAgentCapability<TCapability> =
-  TCapability extends AgentCapabilityDefinition
-    ? TCapability
-    : Extract<keyof TCapability, symbol> extends never
-      ? never
-      : TCapability[Extract<keyof TCapability, symbol>] extends true
-        ? TCapability
-        : never
+  TCapability extends AgentCapabilityDefinition ? TCapability : never
 
 type ValidateStaticAgentCapabilities<TCapabilities> =
   TCapabilities extends readonly unknown[]
@@ -2566,39 +2705,95 @@ type ValidateStaticAgentCapabilities<TCapabilities> =
       : { readonly [TIndex in keyof TCapabilities]: ValidateStaticAgentCapability<TCapabilities[TIndex]> }
     : TCapabilities
 
-type ProviderDriver<
-  Name extends BuiltInAgentDriverName,
-  TOutput,
-> = Extract<BuiltInAgentDriver<unknown, TOutput>, { kind: Name }>
+// Only the provider Driver factories reference the provider runtime, so apps that never call one do not bundle it.
+// One promise for every load, so an Invocation and its concurrent title run share one module instance. A failed load
+// lets the next Invocation try again.
+let providerAgentRuntimeModule: ReturnType<ProviderAgentRuntimeLoader> | undefined
+const loadProviderAgentRuntime: ProviderAgentRuntimeLoader = () => providerAgentRuntimeModule ??= import("#vitehub/agent/provider-agent").catch((error: unknown) => {
+  providerAgentRuntimeModule = undefined
+  throw error
+})
 
-function providerDriver<Name extends BuiltInAgentDriverName, TOutput>(
-  name: Name,
-  options: CodexDriverOptions<TOutput> | ClaudeCodeDriverOptions<TOutput>,
-): ProviderDriver<Name, TOutput> {
-  // SAFETY: The discriminant is added here and the option union is selected by the public wrapper.
-  return { ...options, kind: name } as ProviderDriver<Name, TOutput>
-}
-
+/** Run the Agent with Codex. Codex starts as a local process, so the Agent needs a Node.js host. */
 export function codexDriver<TOutput = unknown>(
   options: CodexDriverOptions<TOutput> = {},
-): ProviderDriver<"codex", TOutput> {
-  return providerDriver("codex", options)
+): CodexDriver<unknown, TOutput> {
+  return { ...options, kind: "codex", [providerAgentRuntime]: loadProviderAgentRuntime }
 }
 
+/** Run the Agent with Claude Code. Claude Code starts as a local process, so the Agent needs a Node.js host. */
 export function claudeCodeDriver<TOutput = unknown>(
   options: ClaudeCodeDriverOptions<TOutput> = {},
-): ProviderDriver<"claude-code", TOutput> {
-  return providerDriver("claude-code", options)
+): ClaudeCodeDriver<unknown, TOutput> {
+  return { ...options, kind: "claude-code", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/**
+ * Run the Agent with Gemini CLI over ACP. ViteHub installs the CLI from the ACP registry unless `providerSettings.binaryPath` names an installed copy.
+ * With a gateway, set `model` to a model the gateway serves. Needs a Node.js host.
+ */
+export function geminiDriver<TOutput = unknown>(options: GeminiDriverOptions<TOutput> = {}): GeminiDriver<unknown, TOutput> {
+  return { ...options, kind: "gemini", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with Antigravity, which signs in to its own service. Needs a Node.js host. */
+export function antigravityDriver<TOutput = unknown>(options: AntigravityDriverOptions<TOutput> = {}): AntigravityDriver<unknown, TOutput> {
+  return { ...options, kind: "antigravity", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with OpenCode. With a gateway, set `model` to a model the gateway serves. Needs a Node.js host. */
+export function opencodeDriver<TOutput = unknown>(options: OpenCodeDriverOptions<TOutput> = {}): OpenCodeDriver<unknown, TOutput> {
+  return { ...options, kind: "opencode", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with Cursor, which signs in with `CURSOR_API_KEY`. Needs a Node.js host. */
+export function cursorDriver<TOutput = unknown>(options: CursorDriverOptions<TOutput> = {}): CursorDriver<unknown, TOutput> {
+  return { ...options, kind: "cursor", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with Grok, which signs in to its own service. Needs a Node.js host. */
+export function grokDriver<TOutput = unknown>(options: GrokDriverOptions<TOutput> = {}): GrokDriver<unknown, TOutput> {
+  return { ...options, kind: "grok", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with Pi. With a gateway, set `model` to a model the gateway serves. Needs a Node.js host. */
+export function piDriver<TOutput = unknown>(options: PiDriverOptions<TOutput> = {}): PiDriver<unknown, TOutput> {
+  return { ...options, kind: "pi", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with Kimi Code over ACP. With a gateway, set `model` to a model the gateway serves. Needs a Node.js host. */
+export function kimiDriver<TOutput = unknown>(options: KimiDriverOptions<TOutput> = {}): KimiDriver<unknown, TOutput> {
+  return { ...options, kind: "kimi", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with Kiro, which signs in to its own service. Needs a Node.js host. */
+export function kiroDriver<TOutput = unknown>(options: KiroDriverOptions<TOutput> = {}): KiroDriver<unknown, TOutput> {
+  return { ...options, kind: "kiro", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with FX, which signs in to its own service. Needs a Node.js host. */
+export function fxDriver<TOutput = unknown>(options: FxDriverOptions<TOutput> = {}): FxDriver<unknown, TOutput> {
+  return { ...options, kind: "fx", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with Muse, which signs in to its own service. Needs a Node.js host. */
+export function museDriver<TOutput = unknown>(options: MuseDriverOptions<TOutput> = {}): MuseDriver<unknown, TOutput> {
+  return { ...options, kind: "muse", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with any agent in the ACP registry, such as `acpDriver({ agentId: "cline" })`. The agent signs in to its own service. Needs a Node.js host. */
+export function acpDriver<TOutput = unknown>(options: AcpDriverOptions<TOutput>): AcpDriver<unknown, TOutput> {
+  return { ...options, kind: "acp", [providerAgentRuntime]: loadProviderAgentRuntime }
 }
 
 type AgentInvokerProfileOf<TOptions> = "invoker" extends keyof TOptions
   ? NonNullable<TOptions["invoker"]> extends AgentInvokerOptions<any, any, infer TProfile, any>
     ? TProfile
-    : AgentInvokerProfile
-  : AgentInvokerProfile
+    : AgentInvoker
+  : AgentInvoker
 
 type AgentDefinitionLike = { resolve: (...args: never[]) => unknown }
-type AgentDefinitionConstraint = AgentDefinition<AgentRuntimeConfig, unknown, AgentInvokerProfile, AgentInvocationContextValues, unknown, unknown, unknown, unknown, unknown>
+type AgentDefinitionConstraint = AgentDefinition<AgentRuntimeConfig, unknown, AgentInvoker, AgentInvocationContextValues, unknown, unknown, unknown, unknown, unknown>
 
 type ConfiguredOptionsRecord<TOptions> = [Extract<TOptions, readonly unknown[] | ((...args: never[]) => unknown)
   | Promise<unknown> | Date | Map<unknown, unknown> | Set<unknown> | RegExp | URL | URLSearchParams | Headers | FormData | Blob | Request | Response | EventTarget
@@ -2611,13 +2806,9 @@ type ConfiguredPresetSelection<TDefinition, TParent> =
   | ({ extends: TParent | readonly [TParent, AgentPresetOptions<NoInfer<ConfiguredAgentOptions<TDefinition>>>], options?: never } & AgentPresetConfig<NoInfer<TDefinition>>)
   | ({ extends: TParent, options?: AgentPresetOptions<NoInfer<ConfiguredAgentOptions<TDefinition>>> } & { [K in keyof AgentPresetConfig<NoInfer<TDefinition>>]?: never })
 
-type ConfiguredNamedPresetSelection<TDefinition> =
-  | ({ options?: never } & AgentPresetConfig<NoInfer<TDefinition>>)
-  | ({ options?: AgentPresetOptions<NoInfer<ConfiguredAgentOptions<TDefinition>>> } & { [K in keyof AgentPresetConfig<NoInfer<TDefinition>>]?: never })
-
 // Infer Workspace values and all spread keys separately so union members cannot hide unsupported settings.
 type ConfiguredAgentWorkspaceOptions<TOptions, TDefinition, TKeys extends PropertyKey> = TOptions & Partial<Record<TKeys, unknown>> & Record<
-  Exclude<TKeys, keyof ConfiguredAgentSettings<TDefinition> | (TDefinition extends { configKey: infer TKey extends string } ? TKey : never) | "preset" | "presets" | "extends" | "options">, never>
+  Exclude<TKeys, keyof ConfiguredAgentSettings<TDefinition> | (TDefinition extends { configKey: infer TKey extends string } ? TKey : never) | "extends" | "options">, never>
 
 type ConfiguredAgentSettings<TDefinition> = TDefinition extends AgentDefinition<infer TRuntimeConfig, infer TCallOptions, infer TInvoker, infer TContext, infer TOutput, infer TDataInput, unknown, unknown, unknown>
   ? AgentSettings<TRuntimeConfig, TCallOptions, TInvoker, TContext, AgentCapabilitiesInput<TRuntimeConfig>, TOutput, AgentDriver<TRuntimeConfig, TCallOptions, TContext, TOutput>, TDefinition extends AgentDataOutputCarrier<infer TData> ? TData : unknown, never, TDataInput>
@@ -2653,6 +2844,8 @@ type LayerOutputFor<TDefinition, TIntercept, TDriver = never> = LayerOutput<TDef
 
 type LayerDefinition<TDefinition, TDataInput, TData, TIntercept, TReplace extends boolean, TDriver = never> = TDefinition extends AgentDefinition<infer TRuntimeConfig, infer TCallOptions, infer TInvoker, infer TContext, infer _TOutput, infer _TDataInput, infer _TDriverOutput, unknown, unknown>
   ? Omit<TDefinition, keyof AgentDefinition> & AgentDefinition<TRuntimeConfig, TCallOptions, TInvoker, TContext, LayerOutput<TDefinition, TIntercept, TReplace, TDriver>, TDataInput, [TDriver] extends [never] ? _TDriverOutput : LayerDriverOutput<TDefinition, TDriver>, TData, LayerInterceptOutput<TDefinition, TIntercept, TReplace>>
+    // The layer replaces `channels` with the generic type, so keep the parent's declared Channels in the state.
+    & (TDefinition extends { [configuredAgentWorkspace]: unknown } ? {} : { [configuredAgentWorkspace]: ConfiguredWorkspaceState<TDefinition> })
   : never
 
 type ConfiguredLayerSettings<TDefinition, TSchema, TIntercept, TDriver> = ConfiguredAgentSettings<LayerDefinition<TDefinition, LayerDataInput<TDefinition, TSchema>, LayerData<TDefinition, TSchema>, TIntercept, [TIntercept] extends [never] ? false : true, TDriver>>
@@ -2680,7 +2873,57 @@ declare const configuredAgentWorkspace: unique symbol
 
 type ConfiguredWorkspaceState<TDefinition> = TDefinition extends { [configuredAgentWorkspace]: infer TState }
   ? TState
-  : { workspace: TDefinition extends { __vitehubWorkspaceAgent: true } ? true : false, capabilities: undefined, channels: {} }
+  : { workspace: TDefinition extends { __vitehubWorkspaceAgent: true } ? true : false, capabilities: undefined, channels: TDefinition extends { readonly channels: infer TChannels } ? TChannels : undefined }
+
+// Drop the index signature of AgentChannels, so only Channels with a declared name remain.
+type DeclaredChannelInputs<TChannels> = { [K in keyof TChannels as K extends string ? string extends K ? never : K : never]: TChannels[K] }
+
+// defineAgent() calls Channel factories and normalizes `defineChannel()` values to Agent Channel definitions.
+type DeclaredAgentChannel<TInput> = [TInput] extends [never]
+  ? AgentChannelDefinition
+  : TInput extends (...args: never[]) => infer TChannel
+    ? TChannel
+    : TInput extends { kind: string } | undefined ? TInput : AgentChannelDefinition
+
+type KnownChannelKeys<TChannels> = TChannels extends object ? keyof DeclaredChannelInputs<TChannels> : never
+
+type RequiredChannelKeys<TChannels, TKey = KnownChannelKeys<TChannels>> = TKey extends PropertyKey
+  ? [TChannels] extends [Record<TKey, unknown>] ? TKey : never
+  : never
+
+type RequiredNamedChannelKeys<TNames extends readonly string[], TName = TNames[number]> = number extends TNames["length"] ? never : TName extends string
+  ? {} extends Record<TName, unknown> ? never
+    : true extends { [TIndex in keyof TNames]-?: [TNames[TIndex]] extends [TName] ? true : false }[number] ? TName : never
+  : never
+
+type ChannelInputMap<TChannels> = TChannels extends readonly string[]
+  ? Record<RequiredNamedChannelKeys<TChannels>, AgentChannelDefinition> & Partial<Record<TChannels[number], AgentChannelDefinition>>
+  : TChannels
+
+type ChannelInputAt<TChannels, TKey> = TChannels extends object ? TKey extends keyof TChannels ? TChannels[TKey] : never : never
+
+type MergedChannelInput<TParent, TChild, TKey> = TKey extends RequiredChannelKeys<TChild>
+  ? ChannelInputAt<TChild, TKey>
+  : ChannelInputAt<TParent, TKey> | ChannelInputAt<TChild, TKey>
+
+type MergeChannelInputMaps<TParent, TChild, TKeys = KnownChannelKeys<TParent | TChild>, TRequired = RequiredChannelKeys<TParent> | RequiredChannelKeys<TChild>, TIndex = ChannelInputAt<TParent | TChild, string>> = {
+  [TKey in Extract<TKeys, TRequired & PropertyKey>]: Exclude<MergedChannelInput<TParent, TChild, TKey>, undefined>
+} & {
+  [TKey in Exclude<Extract<TKeys, PropertyKey>, TRequired>]?: MergedChannelInput<TParent, TChild, TKey>
+} & ([TIndex] extends [never] ? unknown : Partial<Record<string, TIndex>>)
+
+type MergeConfiguredChannels<TParent, TChild, TChildMap = ChannelInputMap<TChild>> = [TChildMap] extends [undefined]
+  ? TParent
+  : ([TParent] extends [undefined] ? MergeChannelInputMaps<undefined, NonNullable<TChildMap>> : MergeChannelInputMaps<TParent, TChildMap>)
+    | (undefined extends TParent & TChildMap ? undefined : never)
+
+type ChannelOptionsInput<TOptions, TChannels> = "channels" extends keyof TOptions ? TOptions["channels"] : TChannels
+
+type WithDeclaredAgentChannels<TDefinition, TChannels, TDeclared = DeclaredChannelInputs<NonNullable<TChannels>>> = [keyof TDeclared] extends [never]
+  ? TDefinition
+  : Omit<TDefinition, "channels"> & {
+      readonly channels: { readonly [TKey in keyof TDeclared]: DeclaredAgentChannel<TDeclared[TKey]> } | (undefined extends TChannels ? undefined : never)
+    }
 
 type ConfiguredCapabilityMembers<TCapabilities> = TCapabilities extends readonly (infer TCapability)[] ? TCapability : never
 
@@ -2713,18 +2956,18 @@ type MergeConfiguredWorkspaceState<TDefinition, TWorkspace, TCapabilities, TChan
     ? {
         workspace: TWorkspace extends WorkspaceAgentWorkspaceConfig ? true : TExplicit
         capabilities: MergeConfiguredCapabilities<TParentCapabilities, TCapabilities>
-        channels: TChannels extends object ? Omit<TParentChannels, keyof TChannels> & TChannels : TParentChannels
+        channels: MergeConfiguredChannels<TParentChannels, TChannels>
       }
     : never
 
 type ConfiguredAgentWorkspace<TDefinition, TWorkspace, TCapabilities, TChannels,
   TState = MergeConfiguredWorkspaceState<TDefinition, TWorkspace, TCapabilities, TChannels>> =
   TState extends { workspace: infer TExplicit, capabilities: infer TMergedCapabilities, channels: infer TMergedChannels }
-    ? ([TExplicit] extends [true]
+    ? WithDeclaredAgentChannels<[TExplicit] extends [true]
         ? ConfiguredWorkspaceDefinition<Omit<TDefinition, typeof configuredAgentWorkspace>, TCapabilities>
-        : true extends ConfiguredCapabilitiesWorkspace<TMergedCapabilities> | ConfiguredChannelsWorkspace<TMergedChannels>
+        : true extends ConfiguredCapabilitiesWorkspace<TMergedCapabilities> | ConfiguredChannelsWorkspace<DeclaredChannelInputs<TMergedChannels>>
           ? ConfiguredWorkspaceDefinition<Omit<AgentDefinitionFromWorkspace<TDefinition>, typeof configuredAgentWorkspace>, TCapabilities>
-          : ConfiguredContextDefinition<Omit<AgentDefinitionFromWorkspace<TDefinition>, typeof configuredAgentWorkspace>, TCapabilities>)
+          : ConfiguredContextDefinition<Omit<AgentDefinitionFromWorkspace<TDefinition>, typeof configuredAgentWorkspace>, TCapabilities>, TMergedChannels>
       & { [configuredAgentWorkspace]: TState }
     : never
 
@@ -2745,152 +2988,12 @@ type ConfiguredWorkspaceDefinition<TDefinition, TCapabilities = ConfiguredAgentS
   : never
 
 export interface DefineAgent {
-  <
-    const TPreset extends string,
-    TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-    CALL_OPTIONS = unknown,
-    const TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
-    TContextValues extends object = AgentInvocationContextValues,
-    const TWorkspace extends WorkspaceAgentWorkspaceConfig | undefined = undefined,
-    TOutput = unknown,
-    TParent extends WorkspaceAgentDefinition<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TInvokerProfile, TContextValues, any, TOutput, unknown, unknown, unknown, unknown> = WorkspaceAgentDefinition<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TInvokerProfile, TContextValues, any, TOutput, unknown, unknown, unknown, unknown>,
-    const TChannels extends AgentSettings<TRuntimeConfig>["channels"] = undefined,
-    TSchema extends StandardSchemaV1<any, any> | undefined = undefined,
-    TIntercept = never,
-    const TDriver extends Partial<AgentDriver> = {},
-  >(
-    options: Omit<Partial<AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, AgentCapabilitiesInput<TRuntimeConfig>, LayerOutputFor<TParent, TIntercept, TDriver>, AgentDriver<TRuntimeConfig, CALL_OPTIONS, TContextValues, LayerOutputFor<TParent, TIntercept, TDriver>>, LayerData<TParent, TSchema>, TIntercept, LayerDataInput<TParent, TSchema>>>, "driver" | "workspace" | "data" | "intercept" | "channels" | "hooks"> & {
-      preset: TPreset
-      presets: Record<NoInfer<TPreset>, TParent & { options?: never }> & Record<string, unknown>
-      extends?: never
-      driver?: TDriver & Partial<AgentDriver<TRuntimeConfig, CALL_OPTIONS, TContextValues>>
-      channels?: TChannels
-      hooks?: ConfiguredAgentHooks<NoInfer<TParent>, TChannels, LayerData<TParent, TSchema>, LayerOutputFor<TParent, TIntercept, TDriver>>
-      data?: TSchema
-      intercept?: AgentInterceptHandler<TRuntimeConfig, CALL_OPTIONS, TContextValues, LayerData<TParent, TSchema>, TIntercept>
-      workspace?: WorkspaceAgentWorkspaceConfig
-    },
-  ): ConfiguredAgentWorkspace<WorkspaceAgentDefinition<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TInvokerProfile, TContextValues, AgentCapabilitiesInput<TRuntimeConfig>, LayerOutput<TParent, TIntercept, [TIntercept] extends [never] ? false : true, TDriver>, LayerDataInput<TParent, TSchema>, LayerData<TParent, TSchema>, LayerDriverOutput<TParent, TDriver>, LayerInterceptOutput<TParent, TIntercept, [TIntercept] extends [never] ? false : true>> & LayerDefinition<TParent, LayerDataInput<TParent, TSchema>, LayerData<TParent, TSchema>, TIntercept, [TIntercept] extends [never] ? false : true, TDriver>, TWorkspace, undefined, TChannels>
-
-  <
-    const TPreset extends string,
-    TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-    CALL_OPTIONS = unknown,
-    const TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
-    TContextValues extends object = AgentInvocationContextValues,
-    const TWorkspace extends WorkspaceAgentWorkspaceConfig | undefined = undefined,
-    TOutput = unknown,
-    TParent extends AgentDefinition<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, TOutput, unknown, unknown, unknown, unknown> = AgentDefinition<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, TOutput, unknown, unknown, unknown, unknown>,
-    const TChannels extends AgentSettings<TRuntimeConfig>["channels"] = undefined,
-    TSchema extends StandardSchemaV1<any, any> | undefined = undefined,
-    TIntercept = never,
-    const TDriver extends Partial<AgentDriver> = {},
-  >(
-    options: Omit<Partial<AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, AgentCapabilitiesInput<TRuntimeConfig>, LayerOutputFor<TParent, TIntercept, TDriver>, AgentDriver<TRuntimeConfig, CALL_OPTIONS, TContextValues, LayerOutputFor<TParent, TIntercept, TDriver>>, LayerData<TParent, TSchema>, TIntercept, LayerDataInput<TParent, TSchema>>>, "driver" | "workspace" | "data" | "intercept" | "channels" | "hooks"> & {
-      preset: TPreset
-      presets: Record<NoInfer<TPreset>, TParent & { options?: never }> & Record<string, unknown>
-      extends?: never
-      driver?: TDriver & Partial<AgentDriver<TRuntimeConfig, CALL_OPTIONS, TContextValues>>
-      channels?: TChannels
-      hooks?: ConfiguredAgentHooks<NoInfer<TParent>, TChannels, LayerData<TParent, TSchema>, LayerOutputFor<TParent, TIntercept, TDriver>>
-      data?: TSchema
-      intercept?: AgentInterceptHandler<TRuntimeConfig, CALL_OPTIONS, TContextValues, LayerData<TParent, TSchema>, TIntercept>
-      workspace: WorkspaceAgentWorkspaceConfig
-    },
-  ): ConfiguredAgentWorkspace<ConfiguredWorkspaceDefinition<LayerDefinition<TParent, LayerDataInput<TParent, TSchema>, LayerData<TParent, TSchema>, TIntercept, [TIntercept] extends [never] ? false : true, TDriver>>, TWorkspace, undefined, TChannels>
-
-  <
-    const TPreset extends string,
-    TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-    CALL_OPTIONS = unknown,
-    const TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
-    TContextValues extends object = AgentInvocationContextValues,
-    const TWorkspace extends WorkspaceAgentWorkspaceConfig | undefined = undefined,
-    TOutput = unknown,
-    const TPresets extends Record<string, AgentDefinitionConstraint> = Record<string, AgentDefinitionConstraint>,
-    const TChannels extends AgentSettings<TRuntimeConfig>["channels"] = undefined,
-    TSchema extends StandardSchemaV1<any, any> | undefined = undefined,
-    TIntercept = never,
-    const TDriver extends Partial<AgentDriver> = {},
-  >(
-    options: Omit<Partial<AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, AgentCapabilitiesInput<TRuntimeConfig>, LayerOutputFor<TPresets[TPreset], TIntercept, TDriver>, AgentDriver<TRuntimeConfig, CALL_OPTIONS, TContextValues, LayerOutputFor<TPresets[TPreset], TIntercept, TDriver>>, LayerData<TPresets[TPreset], TSchema>, TIntercept, LayerDataInput<TPresets[TPreset], TSchema>>>, "driver" | "workspace" | "data" | "intercept" | "channels" | "hooks"> & {
-      preset: TPreset
-      presets: TPresets & Record<NoInfer<TPreset>, AgentDefinition<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, TOutput, unknown, unknown, unknown, unknown> & { options?: never }>
-      extends?: never
-      driver?: TDriver & Partial<AgentDriver<TRuntimeConfig, CALL_OPTIONS, TContextValues>>
-      channels?: TChannels
-      hooks?: ConfiguredAgentHooks<NoInfer<TPresets[TPreset]>, TChannels, LayerData<TPresets[TPreset], TSchema>, LayerOutputFor<TPresets[TPreset], TIntercept, TDriver>>
-      data?: TSchema
-      intercept?: AgentInterceptHandler<TRuntimeConfig, CALL_OPTIONS, TContextValues, LayerData<TPresets[TPreset], TSchema>, TIntercept>
-      workspace?: TWorkspace
-    },
-  ): ConfiguredAgentWorkspace<TWorkspace extends WorkspaceAgentWorkspaceConfig
-    ? ConfiguredWorkspaceDefinition<LayerDefinition<TPresets[TPreset], LayerDataInput<TPresets[TPreset], TSchema>, LayerData<TPresets[TPreset], TSchema>, TIntercept, [TIntercept] extends [never] ? false : true, TDriver>>
-    : LayerDefinition<TPresets[TPreset], LayerDataInput<TPresets[TPreset], TSchema>, LayerData<TPresets[TPreset], TSchema>, TIntercept, [TIntercept] extends [never] ? false : true, TDriver>, TWorkspace, undefined, TChannels>
-
-  <
-    TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-    const TPreset extends string = string,
-    CALL_OPTIONS = unknown,
-    const TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
-    const TCapabilities extends AgentStaticCapabilitiesList<TRuntimeConfig> | undefined = undefined,
-    TContextValues extends object = AgentCapabilitiesInvocationContextValues<TCapabilities>,
-    const TWorkspace extends WorkspaceAgentWorkspaceConfig | undefined = undefined,
-    TOutput = unknown,
-  >(
-    options: Omit<Partial<AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, AgentCapabilitiesOption<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TCapabilities>, TOutput>>, "driver" | "workspace"> & {
-      preset: TPreset
-      presets: Record<NoInfer<TPreset>, AgentDefinition<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, TOutput, unknown, TOutput, unknown, unknown> & { __vitehubWorkspaceAgent: true, options?: never }> & Record<string, unknown>
-      extends?: never
-      driver?: Partial<AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, AgentCapabilitiesOption<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TCapabilities>, TOutput>["driver"]>
-      workspace?: WorkspaceAgentWorkspaceConfig
-    } & ValidateWorkspaceAgentOptions<{ workspace?: WorkspaceAgentWorkspaceConfig, capabilities?: TCapabilities }>,
-  ): WorkspaceAgentDefinition<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TInvokerProfile, TContextValues, AgentCapabilitiesOption<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TCapabilities>, TOutput>
-
-  <
-    TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-    const TPreset extends string = string,
-    CALL_OPTIONS = unknown,
-    const TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
-    const TCapabilities extends AgentStaticCapabilitiesList<TRuntimeConfig> | undefined = undefined,
-    TContextValues extends object = AgentCapabilitiesInvocationContextValues<TCapabilities>,
-    const TWorkspace extends WorkspaceAgentWorkspaceConfig | undefined = undefined,
-    TOutput = unknown,
-  >(
-    options: Omit<Partial<AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, AgentCapabilitiesOption<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TCapabilities>, TOutput>>, "driver" | "workspace"> & {
-      preset: TPreset
-      presets: Record<NoInfer<TPreset>, AgentDefinition<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, TOutput, unknown, unknown, unknown, unknown> & { options?: never }> & Record<string, unknown>
-      extends?: never
-      driver?: Partial<AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, AgentCapabilitiesOption<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TCapabilities>, TOutput>["driver"]>
-      workspace: WorkspaceAgentWorkspaceConfig
-    } & ValidateWorkspaceAgentOptions<{ workspace: WorkspaceAgentWorkspaceConfig, capabilities?: TCapabilities }>,
-  ): WorkspaceAgentDefinition<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TInvokerProfile, TContextValues, AgentCapabilitiesOption<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TCapabilities>, TOutput>
-
-  <
-    TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-    const TPreset extends string = string,
-    CALL_OPTIONS = unknown,
-    const TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
-    const TCapabilities extends AgentStaticCapabilitiesList<TRuntimeConfig> | undefined = undefined,
-    TContextValues extends object = AgentCapabilitiesInvocationContextValues<TCapabilities>,
-    const TWorkspace extends WorkspaceAgentWorkspaceConfig | undefined = undefined,
-    TOutput = unknown,
-  >(
-    options: Omit<Partial<AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, AgentCapabilitiesOption<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TCapabilities>, TOutput>>, "driver" | "workspace"> & {
-      preset: TPreset
-      presets: Record<NoInfer<TPreset>, AgentDefinition<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, TOutput, unknown, unknown, unknown, unknown> & { options?: never }> & Record<string, unknown>
-      extends?: never
-      driver?: Partial<AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, AgentCapabilitiesOption<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TCapabilities>, TOutput>["driver"]>
-      workspace?: TWorkspace
-    } & ValidateWorkspaceAgentOptions<{ workspace?: TWorkspace, capabilities?: TCapabilities }>,
-  ): TWorkspace extends WorkspaceAgentWorkspaceConfig
-    ? WorkspaceAgentDefinition<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TInvokerProfile, TContextValues, AgentCapabilitiesOption<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TCapabilities>, TOutput>
-    : AgentDefinition<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, TOutput>
+  (options: ExternalAgentOptions): AgentDefinition
 
   <
     TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
     CALL_OPTIONS = unknown,
-    const TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
+    const TInvokerProfile extends AgentInvoker = AgentInvoker,
     TContextValues extends object = AgentInvocationContextValues,
     TOutput = unknown,
     TParent extends WorkspaceAgentDefinition<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TInvokerProfile, TContextValues, any, TOutput, unknown, unknown, unknown, unknown> = WorkspaceAgentDefinition<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TInvokerProfile, TContextValues, any, TOutput, unknown, unknown, unknown, unknown>,
@@ -2898,6 +3001,7 @@ export interface DefineAgent {
     TSchema extends StandardSchemaV1<any, any> | undefined = undefined,
     TIntercept = never,
     const TDriver extends Partial<AgentDriver> = {},
+    const TChannelOptions extends { channels?: unknown } = {},
   >(
     options: Omit<Partial<AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, AgentCapabilitiesInput<TRuntimeConfig>, LayerOutputFor<TParent, TIntercept, TDriver>, AgentDriver<TRuntimeConfig, CALL_OPTIONS, TContextValues, LayerOutputFor<TParent, TIntercept, TDriver>>, LayerData<TParent, TSchema>, TIntercept, LayerDataInput<TParent, TSchema>>>, "driver" | "workspace" | "data" | "intercept" | "channels" | "hooks"> & {
       extends: TParent & { options?: never }
@@ -2907,13 +3011,13 @@ export interface DefineAgent {
       data?: TSchema
       intercept?: AgentInterceptHandler<TRuntimeConfig, CALL_OPTIONS, TContextValues, LayerData<TParent, TSchema>, TIntercept>
       workspace?: WorkspaceAgentWorkspaceConfig
-    },
-  ): ConfiguredAgentWorkspace<ConfiguredWorkspaceDefinition<LayerDefinition<TParent, LayerDataInput<TParent, TSchema>, LayerData<TParent, TSchema>, TIntercept, [TIntercept] extends [never] ? false : true, TDriver>>, undefined, undefined, TChannels>
+    } & TChannelOptions,
+  ): ConfiguredAgentWorkspace<ConfiguredWorkspaceDefinition<LayerDefinition<TParent, LayerDataInput<TParent, TSchema>, LayerData<TParent, TSchema>, TIntercept, [TIntercept] extends [never] ? false : true, TDriver>>, undefined, undefined, ChannelOptionsInput<TChannelOptions, TChannels>>
 
   <
     TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
     CALL_OPTIONS = unknown,
-    const TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
+    const TInvokerProfile extends AgentInvoker = AgentInvoker,
     TContextValues extends object = AgentInvocationContextValues,
     TOutput = unknown,
     TParent extends AgentDefinition<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, TOutput, unknown, unknown, unknown, unknown> = AgentDefinition<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, TOutput, unknown, unknown, unknown, unknown>,
@@ -2921,6 +3025,7 @@ export interface DefineAgent {
     TSchema extends StandardSchemaV1<any, any> | undefined = undefined,
     TIntercept = never,
     const TDriver extends Partial<AgentDriver> = {},
+    const TChannelOptions extends { channels?: unknown } = {},
   >(
     options: Omit<Partial<AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues, AgentCapabilitiesInput<TRuntimeConfig>, LayerOutputFor<TParent, TIntercept, TDriver>, AgentDriver<TRuntimeConfig, CALL_OPTIONS, TContextValues, LayerOutputFor<TParent, TIntercept, TDriver>>, LayerData<TParent, TSchema>, TIntercept, LayerDataInput<TParent, TSchema>>>, "driver" | "workspace" | "data" | "intercept" | "channels" | "hooks"> & {
       extends: TParent & { options?: never }
@@ -2930,42 +3035,18 @@ export interface DefineAgent {
       data?: TSchema
       intercept?: AgentInterceptHandler<TRuntimeConfig, CALL_OPTIONS, TContextValues, LayerData<TParent, TSchema>, TIntercept>
       workspace?: WorkspaceAgentWorkspaceConfig
-    },
-  ): ConfiguredAgentWorkspace<LayerDefinition<TParent, LayerDataInput<TParent, TSchema>, LayerData<TParent, TSchema>, TIntercept, [TIntercept] extends [never] ? false : true, TDriver>, undefined, undefined, TChannels>
+    } & TChannelOptions,
+  ): ConfiguredAgentWorkspace<LayerDefinition<TParent, LayerDataInput<TParent, TSchema>, LayerData<TParent, TSchema>, TIntercept, [TIntercept] extends [never] ? false : true, TDriver>, undefined, undefined, ChannelOptionsInput<TChannelOptions, TChannels>>
 
   <TOptions extends object, TDefinition extends AgentDefinitionConstraint, const TConfigKey extends string = never>(options: {
-    configKey?: TConfigKey & (TConfigKey extends keyof AgentSettings | "preset" | "presets" | "extends" | "options" | "configure" | "configKey" | "resolve" | "run" | "constructor" | "prototype" ? never : unknown)
+    configKey?: TConfigKey & (TConfigKey extends keyof AgentSettings | "extends" | "preset" | "presets" | "options" | "configure" | "configKey" | "resolve" | "run" | "constructor" | "prototype" ? never : unknown)
     options: TOptions & ConfiguredOptionsRecord<TOptions>
     configure: (options: TOptions) => TDefinition
   }): ConfiguredAgentDefinition<TOptions, TDefinition, TConfigKey>
 
   <
-    TPresets extends Record<string, AgentDefinitionConstraint>,
-    const TPreset extends keyof TPresets & string,
-    const TWorkspace extends { workspace?: WorkspaceAgentWorkspaceConfig } = {},
-    const TKeys extends PropertyKey = never,
-    const TCapabilities extends ConfiguredAgentSettings<NoInfer<Extract<TPresets[TPreset], ConfiguredAgentDefinition<object, AgentDefinitionConstraint>>>>["capabilities"] = undefined,
-    const TChannels extends ConfiguredAgentSettings<NoInfer<Extract<TPresets[TPreset], ConfiguredAgentDefinition<object, AgentDefinitionConstraint>>>>["channels"] = undefined,
-    TSchema extends StandardSchemaV1<any, any> | undefined = undefined,
-    TIntercept = never,
-    const TDriver extends Partial<AgentDriver> = {},
-  >(options:
-    Omit<Partial<ConfiguredLayerSettings<NoInfer<TPresets[TPreset]>, TSchema, TIntercept, TDriver>>, "driver" | "workspace" | "capabilities" | "channels" | "data" | "intercept" | "hooks"> & {
-      preset: TPreset
-      presets: TPresets & Record<TPreset, ConfiguredAgentDefinition<any, AgentDefinitionConstraint>>
-      extends?: never
-      driver?: TDriver & Partial<AgentDriver>
-      hooks?: ConfiguredAgentHooks<NoInfer<TPresets[TPreset]>, TChannels, LayerData<TPresets[TPreset], TSchema>, LayerOutputFor<TPresets[TPreset], TIntercept, TDriver>>
-      data?: TSchema
-      intercept?: AgentInterceptHandler<AgentRuntimeConfig, unknown, AgentInvocationContextValues, LayerData<NoInfer<TPresets[TPreset]>, TSchema>, TIntercept>
-      capabilities?: TCapabilities
-      channels?: TChannels
-    } & ConfiguredNamedPresetSelection<TPresets[TPreset]> & ConfiguredAgentWorkspaceOptions<TWorkspace, TPresets[TPreset], TKeys>
-  ): ConfiguredAgentDefinition<ConfiguredAgentOptions<Extract<TPresets[TPreset], ConfiguredAgentDefinition<object, AgentDefinitionConstraint>>>, ConfiguredAgentWorkspace<LayerDefinition<TPresets[TPreset], LayerDataInput<TPresets[TPreset], TSchema>, LayerData<TPresets[TPreset], TSchema>, TIntercept, [TIntercept] extends [never] ? false : true, TDriver>, TWorkspace["workspace"], TCapabilities, TChannels>>
-
-  <
     TDefinition extends ConfiguredAgentDefinition<object, AgentDefinitionLike>,
-    const TWorkspace extends { workspace?: WorkspaceAgentWorkspaceConfig } = {},
+    const TWorkspace extends { workspace?: WorkspaceAgentWorkspaceConfig, channels?: unknown } = {},
     const TKeys extends PropertyKey = never,
     const TCapabilities extends ConfiguredAgentSettings<NoInfer<TDefinition>>["capabilities"] = undefined,
     const TChannels extends ConfiguredAgentSettings<NoInfer<TDefinition>>["channels"] = undefined,
@@ -2981,13 +3062,13 @@ export interface DefineAgent {
       capabilities?: TCapabilities
       channels?: TChannels
     } & ConfiguredPresetSelection<TDefinition, TDefinition> & ConfiguredAgentWorkspaceOptions<TWorkspace, TDefinition, TKeys>
-  ): ConfiguredAgentDefinition<TDefinition["options"], ConfiguredAgentWorkspace<LayerDefinition<TDefinition, LayerDataInput<TDefinition, TSchema>, LayerData<TDefinition, TSchema>, TIntercept, [TIntercept] extends [never] ? false : true, TDriver>, TWorkspace["workspace"], TCapabilities, TChannels>, TDefinition extends { configKey: infer TKey extends string } ? TKey : never>
+  ): ConfiguredAgentDefinition<TDefinition["options"], ConfiguredAgentWorkspace<LayerDefinition<TDefinition, LayerDataInput<TDefinition, TSchema>, LayerData<TDefinition, TSchema>, TIntercept, [TIntercept] extends [never] ? false : true, TDriver>, TWorkspace["workspace"], TCapabilities, ChannelOptionsInput<TWorkspace, TChannels>>, TDefinition extends { configKey: infer TKey extends string } ? TKey : never>
 
   <
     TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
     Name extends WorkspaceName = WorkspaceName,
     CALL_OPTIONS = unknown,
-    const TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
+    const TInvokerProfile extends AgentInvoker = AgentInvoker,
     const TCapabilities extends AgentStaticCapabilitiesList<TRuntimeConfig, Name> | undefined = readonly AgentCapabilityDefinition<TRuntimeConfig, Name>[] | undefined,
     TOutput = unknown,
     const TChannels extends AgentSettings<TRuntimeConfig>["channels"] = undefined,
@@ -3006,7 +3087,7 @@ export interface DefineAgent {
       TData,
       TIntercept,
       TDataInput
-    >, "hooks"> = Omit<WorkspaceAgentOptions<
+    >, "hooks" | "driver"> = Omit<WorkspaceAgentOptions<
       TRuntimeConfig,
       Name,
       CALL_OPTIONS,
@@ -3018,15 +3099,15 @@ export interface DefineAgent {
       TData,
       TIntercept,
       TDataInput
-    >, "hooks">,
+    >, "hooks" | "driver">,
   >(
     options: TOptions & { channels?: TChannels, hooks?: AgentDefinitionHooks<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, AgentChannelMessageOf<TChannels>, TData>, capabilities?: AgentCapabilitiesOption<TRuntimeConfig, Name, CALL_OPTIONS, TCapabilities>, driver: CustomAgentDriver<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput>, data?: StandardSchemaV1<TDataInput, TData>, intercept?: AgentInterceptHandler<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TData, TIntercept> } & ValidateWorkspaceAgentOptions<TOptions>,
-  ): ConfiguredAgentWorkspace<WorkspaceAgentDefinition<TRuntimeConfig, Name, CALL_OPTIONS, AgentInvokerProfileOf<TOptions>, AgentCapabilitiesInvocationContextValues<TCapabilities>, AgentCapabilitiesOption<TRuntimeConfig, Name, CALL_OPTIONS, TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, TDataInput, TData, TOutput, AgentInterceptOutput<TIntercept>>, TOptions["workspace"], TCapabilities, TChannels>
+  ): ConfiguredAgentWorkspace<WorkspaceAgentDefinition<TRuntimeConfig, Name, CALL_OPTIONS, AgentInvokerProfileOf<TOptions>, AgentCapabilitiesInvocationContextValues<TCapabilities>, AgentCapabilitiesOption<TRuntimeConfig, Name, CALL_OPTIONS, TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, TDataInput, TData, TOutput, AgentInterceptOutput<TIntercept>>, TOptions["workspace"], TCapabilities, ChannelOptionsInput<TOptions, TChannels>>
   <
     TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
     Name extends WorkspaceName = WorkspaceName,
     CALL_OPTIONS = unknown,
-    const TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
+    const TInvokerProfile extends AgentInvoker = AgentInvoker,
     const TCapabilities extends AgentStaticCapabilitiesList<TRuntimeConfig, Name> | undefined = readonly AgentCapabilityDefinition<TRuntimeConfig, Name>[] | undefined,
     TOutput = unknown,
     const TChannels extends AgentSettings<TRuntimeConfig>["channels"] = undefined,
@@ -3045,7 +3126,7 @@ export interface DefineAgent {
       TData,
       TIntercept,
       TDataInput
-    >, "hooks"> = Omit<WorkspaceAgentOptions<
+    >, "hooks" | "driver"> = Omit<WorkspaceAgentOptions<
       TRuntimeConfig,
       Name,
       CALL_OPTIONS,
@@ -3057,20 +3138,21 @@ export interface DefineAgent {
       TData,
       TIntercept,
       TDataInput
-    >, "hooks">,
+    >, "hooks" | "driver">,
   >(
     options: TOptions & { channels?: TChannels, hooks?: AgentDefinitionHooks<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, AgentChannelMessageOf<TChannels>, TData>, capabilities?: AgentCapabilitiesOption<TRuntimeConfig, Name, CALL_OPTIONS, TCapabilities>, driver: AgentDriver<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput>, data?: StandardSchemaV1<TDataInput, TData>, intercept?: AgentInterceptHandler<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TData, TIntercept> } & ValidateWorkspaceAgentOptions<TOptions>,
-  ): ConfiguredAgentWorkspace<WorkspaceAgentDefinition<TRuntimeConfig, Name, CALL_OPTIONS, AgentInvokerProfileOf<TOptions>, AgentCapabilitiesInvocationContextValues<TCapabilities>, AgentCapabilitiesOption<TRuntimeConfig, Name, CALL_OPTIONS, TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, TDataInput, TData, TOutput, AgentInterceptOutput<TIntercept>>, TOptions["workspace"], TCapabilities, TChannels>
+  ): ConfiguredAgentWorkspace<WorkspaceAgentDefinition<TRuntimeConfig, Name, CALL_OPTIONS, AgentInvokerProfileOf<TOptions>, AgentCapabilitiesInvocationContextValues<TCapabilities>, AgentCapabilitiesOption<TRuntimeConfig, Name, CALL_OPTIONS, TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, TDataInput, TData, TOutput, AgentInterceptOutput<TIntercept>>, TOptions["workspace"], TCapabilities, ChannelOptionsInput<TOptions, TChannels>>
   <
     TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
     CALL_OPTIONS = unknown,
-    const TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
+    const TInvokerProfile extends AgentInvoker = AgentInvoker,
     const TCapabilities extends AgentStaticCapabilitiesList<TRuntimeConfig> | undefined = readonly AgentCapabilityDefinition<TRuntimeConfig>[] | undefined,
     TOutput = unknown,
     const TChannels extends AgentSettings<TRuntimeConfig>["channels"] = undefined,
     TData = unknown,
     TIntercept = never,
     TDataInput = TData,
+    const TChannelOptions extends { channels?: unknown } = {},
   >(
     options: Omit<AgentSettings<
       TRuntimeConfig,
@@ -3083,18 +3165,19 @@ export interface DefineAgent {
       TData,
       TIntercept,
       TDataInput
-    >, "hooks"> & { hooks?: AgentDefinitionHooks<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, AgentChannelMessageOf<TChannels>, TData>, capabilities?: AgentCapabilitiesOption<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TCapabilities>, workspace?: never, channels?: TChannels },
-  ): ConfiguredAgentWorkspace<AgentDefinition<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, TDataInput, TOutput, TData, AgentInterceptOutput<TIntercept>>, undefined, TCapabilities, TChannels>
+    >, "hooks"> & { hooks?: AgentDefinitionHooks<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, AgentChannelMessageOf<TChannels>, TData>, capabilities?: AgentCapabilitiesOption<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TCapabilities>, workspace?: never, channels?: TChannels } & TChannelOptions,
+  ): ConfiguredAgentWorkspace<AgentDefinition<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, TDataInput, TOutput, TData, AgentInterceptOutput<TIntercept>>, undefined, TCapabilities, ChannelOptionsInput<TChannelOptions, TChannels>>
   <
     TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
     CALL_OPTIONS = unknown,
-    const TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
+    const TInvokerProfile extends AgentInvoker = AgentInvoker,
     const TCapabilities extends AgentStaticCapabilitiesList<TRuntimeConfig> | undefined = readonly AgentCapabilityDefinition<TRuntimeConfig>[] | undefined,
     TOutput = unknown,
     const TChannels extends AgentSettings<TRuntimeConfig>["channels"] = undefined,
     TData = unknown,
     TIntercept = never,
     TDataInput = TData,
+    const TChannelOptions extends { channels?: unknown } = {},
   >(
     options: Omit<AgentSettings<
       TRuntimeConfig,
@@ -3107,12 +3190,12 @@ export interface DefineAgent {
       TData,
       TIntercept,
       TDataInput
-    >, "hooks"> & { hooks?: AgentDefinitionHooks<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, AgentChannelMessageOf<TChannels>, TData>, capabilities?: AgentCapabilitiesOption<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TCapabilities>, workspace?: never, channels?: TChannels },
-  ): ConfiguredAgentWorkspace<AgentDefinition<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, TDataInput, TOutput, TData, AgentInterceptOutput<TIntercept>>, undefined, TCapabilities, TChannels>
+    >, "hooks"> & { hooks?: AgentDefinitionHooks<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, AgentChannelMessageOf<TChannels>, TData>, capabilities?: AgentCapabilitiesOption<TRuntimeConfig, WorkspaceName, CALL_OPTIONS, TCapabilities>, workspace?: never, channels?: TChannels } & TChannelOptions,
+  ): ConfiguredAgentWorkspace<AgentDefinition<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, TDataInput, TOutput, TData, AgentInterceptOutput<TIntercept>>, undefined, TCapabilities, ChannelOptionsInput<TChannelOptions, TChannels>>
   <
     TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
     CALL_OPTIONS = unknown,
-    const TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
+    const TInvokerProfile extends AgentInvoker = AgentInvoker,
     const TCapabilities extends AgentStaticCapabilitiesList<TRuntimeConfig> | undefined = readonly AgentCapabilityDefinition<TRuntimeConfig>[] | undefined,
     TOutput = unknown,
     TData = unknown,
@@ -3135,7 +3218,7 @@ export interface DefineAgent {
   <
     TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
     CALL_OPTIONS = unknown,
-    const TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
+    const TInvokerProfile extends AgentInvoker = AgentInvoker,
     const TCapabilities extends AgentStaticCapabilitiesList<TRuntimeConfig> | undefined = readonly AgentCapabilityDefinition<TRuntimeConfig>[] | undefined,
     TOutput = unknown,
     TData = unknown,
@@ -3162,7 +3245,7 @@ function createWorkspaceAgentDefinition<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   Name extends WorkspaceName = WorkspaceName,
   CALL_OPTIONS = unknown,
-  TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
+  TInvokerProfile extends AgentInvoker = AgentInvoker,
   TOutput = unknown,
 >(
   options: WorkspaceAgentOptions<TRuntimeConfig, Name, CALL_OPTIONS, TInvokerProfile, AgentInvocationContextValues, AgentCapabilitiesInput<TRuntimeConfig, Name, CALL_OPTIONS> | undefined, TOutput>,
@@ -3199,17 +3282,21 @@ function createWorkspaceAgentDefinition<
 }
 
 // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-export const defineAgent: DefineAgent = ((options: unknown) => {
+const defineAgentDefinition: DefineAgent = ((options: unknown) => {
   // SAFETY: The layer owner only supplies settings from an existing Agent Definition.
-  const configured = createConfiguredAgentDefinition(options, settings => defineAgent(settings as never))
+  const configured = createConfiguredAgentDefinition(options, settings => defineAgentDefinition(settings as never))
   if (configured) return configured
+  // Named lists follow the same per-key layering rules as inline Channel records.
+  if (isRuntimeRecord(options) && Array.isArray(options.channels)) {
+    options = { ...options, channels: normalizeAgentChannels(options.channels) }
+  }
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
   const agentOptions = resolveAgentLayerOptions(options, settings => {
     const channels = normalizeAgentChannels(settings.channels)
     settings.channels = channels
     return isWorkspaceAgentOptions(settings) || agentContributesWorkspace({ capabilities: settings.capabilities, channels })
   }, name => {
-    throw new TypeError(`[vitehub] Unknown Agent preset "${name}". Import the preset definition and pass it to extends.`)
+    throw agentDiagnostics.AGENT_PRESET_UNKNOWN({ name })
   }) as AgentSettings
   const channels = normalizeAgentChannels(agentOptions.channels)
   const name = agentOptions.name?.trim()
@@ -3243,19 +3330,88 @@ export const defineAgent: DefineAgent = ((options: unknown) => {
   return rememberAgentLayerOptions(definition, normalizedOptions, agentOptions)
 }) as DefineAgent
 
+function inheritsDisabledInvocations(parent: unknown): boolean {
+  return Object(parent) === parent && Reflect.get(Object(parent), agentInvocationsDisabledKey) === true
+}
+
+// SAFETY: The journal setting is resolved before the Agent definition normalization above.
+export const defineAgent: DefineAgent = ((options: Parameters<DefineAgent>[0]) => {
+  const setting: AgentInvocationsSetting | undefined = options.invocations
+  const invocations = resolveAgentInvocationsSetting(setting)
+  let agentOptions = options
+  if (setting !== invocations) {
+    const { invocations: _setting, ...rest } = options
+    agentOptions = invocations ? { ...rest, invocations } : rest
+  }
+  const agent = defineAgentDefinition(agentOptions as never)
+  rememberDeclaredAgentWorkspace(agent, options)
+  const disabled = setting === false || (setting === undefined && agent.invocations === undefined
+    && (inheritsDisabledInvocations(agent) || ("extends" in options && inheritsDisabledInvocations(options.extends))))
+  if (!disabled) Reflect.deleteProperty(agent, agentInvocationsDisabledKey)
+  if (!disabled && agent.invocations !== undefined) {
+    Reflect.deleteProperty(agent, agentInvocationsFallbackKey)
+    return agent
+  }
+
+  // Without its own journal, the Agent records in the app-wide journal that the generated server installs.
+  let assignedInvocations: AgentInvocations | undefined
+  if (disabled) Object.defineProperty(agent, agentInvocationsDisabledKey, { configurable: true, enumerable: false, value: true })
+  Object.defineProperty(agent, agentInvocationsFallbackKey, {
+    configurable: true,
+    enumerable: false,
+    get() {
+      return assignedInvocations === undefined
+    },
+  })
+  Object.defineProperty(agent, "invocations", {
+    configurable: true,
+    enumerable: false,
+    get() {
+      if (assignedInvocations || disabled) return assignedInvocations
+      return resolveFallbackAgentInvocations()
+    },
+    set(value: AgentInvocations | undefined) {
+      assignedInvocations = value
+    },
+  })
+  return agent
+}) as DefineAgent
+
 export function agentWithColocatedInstructions<Agent>(agent: Agent, instructions?: string): Agent {
   if (instructions === undefined || !hasAgentDefinition(agent)) return agent
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
   const settings = (agent as AgentDefinition & { __vitehubAgentSettings?: AgentSettings }).__vitehubAgentSettings
   if (!settings) return agent
   const driver = normalizeAgentDriver(settings)
-  if (driver.kind === "run" || driver.kind === "ask") return agent
+  if (driver.kind === "run" || driver.kind === "ask" || driver.kind === "external") return agent
+  // An explicitly declared Workspace instruction Source remains authoritative for
+  // Provider Drivers, even when a colocated instructions.md is present.
+  const workspaceOptions = (agent as AgentDefinition & {
+    __vitehubWorkspaceAgentOptions?: { workspace?: unknown }
+  }).__vitehubWorkspaceAgentOptions
+  // Normalized Sources (the settings Workspace and the definition's own Sources) also hold the
+  // instructions.md build Source that a source root derives. That one is not explicit: the
+  // Provider Driver gets the document as instructions instead. Authored options hold only what
+  // the author declared.
+  const hasExplicitWorkspaceInstructions = (value: unknown, normalized: boolean): boolean => {
+    if (typeof value !== "object" || !isRuntimeRecord(value)) return false
+    const sources = isRuntimeRecord(value.sources) ? value.sources : value
+    return (Object.hasOwn(sources, "__vitehubAgentInstructions")
+      && !(normalized && isColocatedAgentInstructionsBuildSource(sources.__vitehubAgentInstructions)))
+      || (isRuntimeRecord(value.workspace) && hasExplicitWorkspaceInstructions(value.workspace, normalized))
+  }
+  const explicitWorkspaceInstructions = hasExplicitWorkspaceInstructions(workspaceOptions?.workspace, false)
+    || hasExplicitWorkspaceInstructions(settings.workspace, true)
+    || hasExplicitWorkspaceInstructions((agent as AgentDefinition & { sources?: unknown }).sources, true)
+  if (driver.kind === "provider" && explicitWorkspaceInstructions) return agent
   const configured = driver.instructions
-  const template = configured && hasRuntimeType(configured, "object") && !Array.isArray(configured)
+  const template = configured && typeof configured === "object" && !Array.isArray(configured)
     && "template" in configured && !("mode" in configured)
     ? configured
     : undefined
-  if (template ? template.content !== undefined : configured !== undefined || settings.workspace) return agent
+  // A model Driver with a Workspace reads the document from AGENTS.md in the Workspace.
+  // A Provider Driver gets it as Driver instructions, so the Workspace stores no copy.
+  if (template ? template.content !== undefined : configured !== undefined || (settings.workspace && driver.kind !== "provider")) return agent
   const resolvedInstructions = template ? { ...template, content: instructions } : instructions
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
   const definition = defineAgent({
@@ -3269,8 +3425,10 @@ export function agentWithColocatedInstructions<Agent>(agent: Agent, instructions
   delete decorations.__vitehubAgentSettings
   // The rebuilt workspace definition owns the newly filled instruction template.
   delete decorations.__vitehubWorkspaceAgentOptions
+  // It also owns its Sources: a Provider Driver with instructions needs no AGENTS.md Source.
+  if (decorations.__vitehubWorkspaceAgent) delete decorations.sources
   const originalRun: unknown = decorations.run?.value
-  if (hasRuntimeType(originalRun, "function") && syntheticWorkspaceRun in originalRun) delete decorations.run
+  if (typeof originalRun === "function" && syntheticWorkspaceRun in originalRun) delete decorations.run
   // Keep custom lifecycle properties, but regenerate closures over the rebuilt definition.
   for (const [property, marker] of [["health", baseAgentDefinitionHealth], ["status", baseAgentDefinitionStatus]] as const) {
     // SAFETY: Agent definitions are object values, so this assertion is required for reflective property access.
@@ -3299,7 +3457,7 @@ export function agentWithColocatedInstructions<Agent>(agent: Agent, instructions
   return definition
 }
 
-export async function resolveAgent<TContext extends AgentRuntimeContext>(
+async function resolveAgent<TContext extends AgentRuntimeContext>(
   agent: AgentInput<TContext>,
   context: TContext,
 ): Promise<AgentAdapter> {
@@ -3327,7 +3485,8 @@ async function resolveAgentForRun<
   return await resolveAgent(agent, context) as AgentAdapter<CALL_OPTIONS>
 }
 
-export async function getAgentFromRegistry<TContext extends AgentRuntimeContext>(
+/** Load an Agent Definition from the generated registry by its discovered name. */
+export async function loadAgent<TContext extends AgentRuntimeContext>(
   name: string,
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
   registry: AgentRegistry<TContext> = agentRegistry as AgentRegistry<TContext>,
@@ -3343,15 +3502,6 @@ export async function getAgentFromRegistry<TContext extends AgentRuntimeContext>
   }
 
   return agent
-}
-
-export async function resolveAgentTriggers<
-  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
->(
-  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
-): Promise<Record<string, ResolvedAgentTriggerDefinition<TRuntimeConfig>>> {
-  return await resolveAgentTriggersWithResolvedContext(agent, createResolvedRuntimeContext(context))
 }
 
 export async function resolveAgentTriggerInvocation<
@@ -3382,9 +3532,50 @@ export async function runAgentTrigger<
   triggerId: string,
   input: TInput,
 ): Promise<Response | AgentRunResult | unknown> {
-  return await runAgentTriggerWith<TRuntimeConfig, TInput, CALL_OPTIONS>(runAgent, agent, createResolvedRuntimeContext(context), triggerId, input)
+  return await runAgentTriggerWith<TRuntimeConfig, TInput, CALL_OPTIONS>(runAgentWithContext, agent, createResolvedRuntimeContext(await withAgentHostCapabilities(context)), triggerId, input)
 }
 
+export interface StreamAgentTriggerOptions<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+> {
+  onInvocation?: (invocation: ResolvedAgentTriggerInvocation<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void>
+  output?: "events" | "ui-message-stream"
+}
+
+export interface StreamAgentTriggerUIMessageStreamOptions<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+  TMessage extends UIMessage = UIMessage,
+> extends StreamAgentTriggerOptions<TRuntimeConfig, CALL_OPTIONS> {
+  output?: "ui-message-stream"
+  originalMessages?: TMessage[]
+  onFinish?: UIMessageStreamOnEndCallback<TMessage>
+}
+
+export function streamAgentTrigger<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  TInput = unknown,
+  CALL_OPTIONS = unknown,
+>(
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
+  context: AgentRuntimeContext<TRuntimeConfig>,
+  triggerId: string,
+  input: TInput,
+  options: StreamAgentTriggerOptions<TRuntimeConfig, CALL_OPTIONS> & { output: "events" },
+): Promise<Response | AsyncIterable<StreamEvent>>
+export function streamAgentTrigger<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  TInput = unknown,
+  CALL_OPTIONS = unknown,
+  TMessage extends UIMessage = UIMessage,
+>(
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
+  context: AgentRuntimeContext<TRuntimeConfig>,
+  triggerId: string,
+  input: TInput,
+  options?: StreamAgentTriggerUIMessageStreamOptions<TRuntimeConfig, CALL_OPTIONS, TMessage>,
+): Promise<Response>
 export async function streamAgentTrigger<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   TInput = unknown,
@@ -3394,31 +3585,89 @@ export async function streamAgentTrigger<
   context: AgentRuntimeContext<TRuntimeConfig>,
   triggerId: string,
   input: TInput,
-  options: {
-    onInvocation?: (invocation: ResolvedAgentTriggerInvocation<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void>
-    output?: "events" | "ui-message-stream"
-  } = {},
-): Promise<Response | AsyncIterable<StreamEvent> | unknown> {
-  return await streamAgentTriggerWith<TRuntimeConfig, TInput, CALL_OPTIONS>(streamAgent, agent, createResolvedRuntimeContext(context), triggerId, input, options)
+  options: StreamAgentTriggerOptions<TRuntimeConfig, CALL_OPTIONS> & Omit<StreamAgentTriggerUIMessageStreamOptions<TRuntimeConfig, CALL_OPTIONS>, "output"> = {},
+): Promise<Response | AsyncIterable<StreamEvent>> {
+  const output = options.output ?? "ui-message-stream"
+  return await streamAgentTriggerWith<TRuntimeConfig, TInput, CALL_OPTIONS, Response | AsyncIterable<StreamEvent>>(
+    async (executionAgent, executionContext, runInput, runOptions) => {
+      const result = await streamAgentInlineWithContext(executionAgent, executionContext, runInput, runOptions)
+      if (output === "events") return isResponse(result) ? result : toAgentEventStream(result)
+      if (options.onFinish) {
+        const response = isResponse(result) ? result : undefined
+        const stream = isUIMessageStreamResponse(response) ? uiMessageStreamFromResponse(response)
+          : result instanceof ReadableStream ? result
+            : isAsyncIterable(result) ? ReadableStream.from(result) : undefined
+        if (stream) {
+          const headers = new Headers(response?.headers)
+          headers.delete("content-length")
+          headers.delete("content-encoding")
+          return createAgentUIMessageStreamResponse({
+            headers,
+            status: response?.status,
+            statusText: response?.statusText,
+            stream: await trackUIMessageStreamFinish(stream, options.originalMessages, options.onFinish, runInput.abortSignal),
+          })
+        }
+      }
+      return toUIMessageStreamResponse(result)
+    },
+    agent,
+    createResolvedRuntimeContext(await withAgentHostCapabilities(context)),
+    triggerId,
+    input,
+    { onInvocation: options.onInvocation, output },
+  )
+}
+
+async function withAgentHostCapabilities<TRuntimeConfig extends AgentRuntimeConfig>(context: AgentRuntimeContext<TRuntimeConfig>): Promise<AgentRuntimeContext<TRuntimeConfig>> {
+  await loadAgentHost()
+  const hostCapabilities = agentHostCapabilities()
+  return hostCapabilities ? { ...context, capabilities: { ...hostCapabilities, ...context.capabilities } } : context
 }
 
 function hasCustomRun<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS>(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, unknown, CALL_OPTIONS>,
 ): agent is AgentDefinition<TRuntimeConfig, any> & { run: NonNullable<AgentDefinition<TRuntimeConfig, CALL_OPTIONS>["run"]> } {
   return hasAgentDefinition(agent)
-    && hasRuntimeType(agent.run, "function")
+    && typeof agent.run === "function"
     && !(syntheticWorkspaceRun in agent.run)
 }
 
-interface RunAgentInlineOptions {
-  output?: "raw" | "rendered"
-  tools?: AgentToolSet
+function isSettledAgentResult(result: unknown): boolean {
+  if (isResponse(result)) return false
+  if (isAsyncIterable(result) || hasTraceableStreamResult(result) || isUIMessageStreamResult(result)) return false
+  return true
+}
+
+function deliveryReminderTranscript<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS>(
+  invocation: AgentInvocationContext<TRuntimeConfig, CALL_OPTIONS>,
+  transcript: Message[] | undefined,
+  previousText: string | undefined,
+  instruction: string,
+): Message[] {
+  const messages = transcript ?? (invocation.messages.length ? [...invocation.messages] : invocation.prompt ? [createMessage({ role: "user", text: invocation.prompt })] : [])
+  if (previousText) messages.push(createMessage({ role: "assistant", text: previousText }))
+  messages.push(createMessage({ role: "user", text: instruction }))
+  return messages
+}
+
+function deliveryReminderUsageAttributes(result: unknown): Record<string, number> {
+  const usageRecord = toAgentRunResult(result).usageRecord
+  if (!usageRecord) return {}
+  const usage = usageRecord.usage
+  const attributes: Record<string, number> = {}
+  for (const [key, value] of Object.entries(usage ?? {})) {
+    if (typeof value === "number") attributes[`channel.delivery.reminder.previous.usage.${key}`] = value
+  }
+  return attributes
 }
 
 type AgentInvocationContext<
   TRuntimeConfig extends AgentRuntimeConfig,
   CALL_OPTIONS,
 > = AgentRunContext<TRuntimeConfig, CALL_OPTIONS> & {
+  executionBudget?: ReturnType<typeof createExecutionBudget>
+  executionBudgetActive: boolean
   activity?: ActiveAgentActivity
   channels?: AgentChannels<TRuntimeConfig>
   close: () => Promise<void>
@@ -3428,6 +3677,8 @@ type AgentInvocationContext<
   driverContributions: AgentDriverContribution[]
   finalOutputRenderers: AgentCapabilityRegistries["finalOutputRenderers"]
   finishDeliveryEffectProviders: AgentChannelDeliveryFinishEffect[]
+  finishDeliveryReminderProviders: AgentFinishDeliveryReminder[]
+  deliveryReminderRunner?: (result: unknown) => Promise<unknown>
   finishExtensionProviders: ResolvedAgentFinishExtensionProvider[]
   errorHook?: (event: AgentErrorHookEvent<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void | AgentChannelDeliveryFinishEffectResult>
   finishHook?: (event: AgentFinishHookEvent<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void | AgentChannelDeliveryFinishEffectResult>
@@ -3445,7 +3696,6 @@ type AgentInvocationContext<
   telemetryScheduler: AgentTelemetryScheduler
   instructions?: string
   startedAt: number
-  actor: AgentInvoker
   invoker: AgentInvoker
   handledResponse?: Response
   /** Output returned by `defineAgent({ intercept })`. The Driver does not run. */
@@ -3457,6 +3707,16 @@ type AgentInvocationContext<
   workspaceMaterializationPaths: readonly string[]
   workspaceMode: AgentCapabilityMode
   invocationJournal?: AgentInvocationJournal<TRuntimeConfig>
+}
+
+function executionBudgetHasConstraints(input: { executionBudget?: { deadlineAt?: number, maxInputBytes?: number, maxOutputBytes?: number, maxRetries?: number, maxToolCalls?: number }, timeout?: number }) {
+  const budget = input.executionBudget
+  return input.timeout !== undefined
+    || budget?.deadlineAt !== undefined
+    || budget?.maxInputBytes !== undefined
+    || budget?.maxOutputBytes !== undefined
+    || budget?.maxRetries !== undefined
+    || budget?.maxToolCalls !== undefined
 }
 
 function toAgentAdapterRunContext<
@@ -3479,7 +3739,7 @@ function toAgentAdapterRunContext<
 
 async function resolveRegisteredAgentWorkspaceDefinition(name: string): Promise<WorkspaceDefinition | undefined> {
   try {
-    return await (await import("@vite-hub/workspace")).resolveRegisteredWorkspaceDefinition(name)
+    return await (await import("@vite-hub/workspace/runtime")).resolveRegisteredWorkspaceDefinition(name)
   }
   catch (error) {
     if (getViteHubErrorShape(error)?.code === "WORKSPACE_NOT_FOUND") return undefined
@@ -3534,7 +3794,7 @@ function resolveOwnedAgentWorkspaceDefinition(
   configured: WorkspaceDefinition | undefined,
 ): WorkspaceDefinition | undefined {
   const resolved = configured ? { ...configured, name } : undefined
-  if (!hasRuntimeType(agent, "object") || agent === null) return resolved
+  if (typeof agent !== "object" || agent === null) return resolved
   const definitions = ownedAgentWorkspaceDefinitions.get(agent) || new Map<string, WorkspaceDefinition>()
   const existing = definitions.get(name)
   if (existing) return existing
@@ -3543,7 +3803,7 @@ function resolveOwnedAgentWorkspaceDefinition(
 }
 
 function ownedAgentWorkspaceKey(agent: unknown): object {
-  if (!isRuntimeObject(agent)) throw agentDiagnostics.AGENT_R0432({ message: "[vitehub] Owned Agent Workspace state requires an object owner." })
+  invariant(isRuntimeObject(agent), "every caller checks that the Workspace owner is an object first")
   return agent
 }
 
@@ -3757,7 +4017,7 @@ type AgentTelemetryMessageContentClass = "inputs" | "instructions" | "outputs"
 
 function agentTelemetryMessageContentClass(value: unknown): AgentTelemetryMessageContentClass | undefined {
   try {
-    if (!value || !hasRuntimeType(value, "object")) return
+    if (!value || typeof value !== "object") return
     // SAFETY: The guarded record is read only to classify its finite public role contract.
     const role = (value as { role?: unknown }).role
     if (role === "user") return "inputs"
@@ -3794,7 +4054,7 @@ function agentTelemetryAttributeForContent(
     const messages = agentTelemetryMessagesForContent(value, policy)
     return messages ? { selected: true, value: messages } : undefined
   }
-  if (key === "input.message" && !hasRuntimeType(value, "string")) {
+  if (key === "input.trigger.message" || (key === "input.message" && typeof value !== "string")) {
     const contentClass = agentTelemetryMessageContentClass(value)
     return contentClass !== undefined && policy[contentClass] === true
       ? { selected: true, value }
@@ -3828,7 +4088,7 @@ function agentTelemetryMetadataForContent(
       return selected === undefined ? [] : [selected]
     })
   }
-  if (!value || !hasRuntimeType(value, "object")) return value
+  if (!value || typeof value !== "object") return value
   return Object.fromEntries(Object.entries(value).flatMap(([key, child]) => {
     const childPath = path ? `${path}.${key}` : key
     const contentClass = agentTelemetryContentClass(childPath)
@@ -3878,7 +4138,7 @@ function withAgentTelemetryContentAttributes(
   })
   const allowedKeys = new Set(allowedEntries.map(([key]) => key))
   const omitted = Array.isArray(safe?.["content.omitted"])
-    ? safe["content.omitted"].filter(key => !hasRuntimeType(key, "string") || !allowedKeys.has(key))
+    ? safe["content.omitted"].filter(key => typeof key !== "string" || !allowedKeys.has(key))
     : undefined
   return {
     ...safeAttributes,
@@ -4050,7 +4310,7 @@ async function exportAgentTelemetryTraces<TRuntimeConfig extends AgentRuntimeCon
       await registration.exporter({ agent: { ...(name ? { name } : {}), ...(agent.version ? { version: agent.version } : {}) }, run: runtime.run, runtime, signal: "traces", spans })
     }
     catch (error) {
-      throw new AgentTelemetryCapabilityError(capabilityId, error)
+      throw agentTelemetryCapabilityError(capabilityId, error)
     }
   }))
   throwAgentTelemetryFailures(exports)
@@ -4089,7 +4349,7 @@ async function exportAgentTelemetryLogs<TRuntimeConfig extends AgentRuntimeConfi
       const conversionEvents = anchor && anchor.sequence <= afterSequence ? [anchor, ...events] : events
       const currentRecords = (records: OpenTelemetryLogRecordView[]) => records.filter(record => {
         const sequence = record.attributes?.["vitehub.event.sequence"]
-        return hasRuntimeType(sequence, "number") && sequence > afterSequence
+        return typeof sequence === "number" && sequence > afterSequence
       })
       const metadataRecords = currentRecords(traceEventsToOpenTelemetryLogRecords(conversionEvents, { content: "metadata" }))
       const records = registration.content && agentTelemetryUsesContent(registration)
@@ -4112,7 +4372,7 @@ async function exportAgentTelemetryLogs<TRuntimeConfig extends AgentRuntimeConfi
         })
       }
       catch (error) {
-        throw new AgentTelemetryCapabilityError(capabilityId, error)
+        throw agentTelemetryCapabilityError(capabilityId, error)
       }
       afterSequence = events.at(-1)!.sequence
       cursors.set(item, afterSequence)
@@ -4168,7 +4428,7 @@ async function exportAgentTelemetryConfiguration<TRuntimeConfig extends AgentRun
       })
     }
     catch (error) {
-      throw new AgentTelemetryCapabilityError(capabilityId, error)
+      throw agentTelemetryCapabilityError(capabilityId, error)
     }
     configurationDelivered.add(item)
   }))
@@ -4181,19 +4441,13 @@ function throwAgentTelemetryFailures(exports: PromiseSettledResult<void>[]): voi
   if (failures.length > 1) throw new AggregateError(failures, "Multiple Agent telemetry exports failed.")
 }
 
-class AgentTelemetryCapabilityError extends Diagnostic {
-  readonly capabilityId: string
+function agentTelemetryCapabilityError(capabilityId: string, cause: unknown) {
+  return Object.assign(agentDiagnostics.AGENT_R0890({ cause, message: `[vitehub] Capability "${capabilityId}" telemetry export failed.` }), { capabilityId })
+}
 
-  constructor(capabilityId: string, cause: unknown) {
-    super({
-      cause,
-      code: "AGENT_R0890",
-      docs: "https://vitehub.dev/docs/reference/errors-diagnostics#agent-diagnostics",
-      why: `[vitehub] Capability "${capabilityId}" telemetry export failed.`,
-    }, AgentTelemetryCapabilityError)
-    this.name = "AgentTelemetryCapabilityError"
-    this.capabilityId = capabilityId
-  }
+/** The Capability id of an `AGENT_R0890` telemetry export error. */
+function telemetryCapabilityId(error: unknown): string | undefined {
+  return isRuntimeRecord(error) && error.code === "AGENT_R0890" && typeof error.capabilityId === "string" ? error.capabilityId : undefined
 }
 
 function reportAgentTelemetryFailure<TRuntimeConfig extends AgentRuntimeConfig>(
@@ -4203,14 +4457,15 @@ function reportAgentTelemetryFailure<TRuntimeConfig extends AgentRuntimeConfig>(
   invocationId: string,
   phase: "live" | "terminal",
 ): void {
-  const failure = error instanceof AgentTelemetryCapabilityError ? error.cause : error
+  const capabilityId = telemetryCapabilityId(error)
+  const failure = capabilityId !== undefined && error instanceof Error ? error.cause : error
   const name = agentInvocationName(agent, runtime)
   const capabilityIds = error instanceof AggregateError
-    ? error.errors.flatMap(item => item instanceof AgentTelemetryCapabilityError ? [item.capabilityId] : [])
+    ? error.errors.flatMap(item => telemetryCapabilityId(item) ?? [])
     : []
   console.error({
     agent: { ...(name ? { name } : {}), ...(agent.version ? { version: agent.version } : {}) },
-    ...(error instanceof AgentTelemetryCapabilityError ? { capability_id: error.capabilityId } : {}),
+    ...(capabilityId !== undefined ? { capability_id: capabilityId } : {}),
     ...(capabilityIds.length ? { capability_ids: capabilityIds } : {}),
     component: "@vite-hub/agent",
     error: normalizeRuntimeDiagnosticError(failure, { includeStack: true }),
@@ -4345,7 +4600,9 @@ async function parseAgentInputData<TInput extends AgentRunInput<unknown>>(
 ): Promise<TInput> {
   const schema = definition?.[baseAgentData]
   if (!schema) return input
-  return copyAgentInvocationCallerAbortSignal(input, { ...input, data: await parseStandardSchema(schema, input.data, "Agent input data") })
+  const parsed = { ...input, data: await parseStandardSchema(schema, input.data, "Agent input data") }
+  transferParsedAgentWorkflowInput(input, parsed)
+  return copyAgentInvocationCallerAbortSignal(input, parsed)
 }
 
 // Controller cancellation is internal unless the caller supplied its own signal.
@@ -4359,9 +4616,17 @@ async function createAgentInvocationContext<
   invocationKind: "run" | "stream" = "run",
   invocationJournal?: AgentInvocationJournal<TRuntimeConfig>,
   invocationTools?: AgentToolSet,
+  invocationCapabilities: readonly AgentCapabilityDefinition[] = [],
+  executionBudget: ReturnType<typeof createExecutionBudget> | undefined = executionBudgetHasConstraints(input)
+    ? createExecutionBudget({
+        ...(input.executionBudget || {}),
+        ...(input.timeout !== undefined && input.executionBudget?.deadlineAt === undefined ? { deadlineAt: Date.now() + input.timeout } : {}),
+        signal: input.abortSignal,
+      })
+    : undefined,
 ): Promise<AgentInvocationContext<TRuntimeConfig, CALL_OPTIONS>> {
   const startedAt = Date.now()
-  const replayHasContext = hasUnreplayableAgentInputContext(input.context)
+  const replayHasContext = agentInvokerInputReplayProvenance(input).hasContext
   const replayCallerAbortSignal = agentInvocationCallerAbortSignal(input)
   // Preparation can replace or mutate input. Replay must retain the caller's input metadata.
   const replayInput = {
@@ -4397,11 +4662,13 @@ async function createAgentInvocationContext<
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
   const internalDefinition = definition as AgentDefinitionWithBaseResolve<TRuntimeConfig, CALL_OPTIONS> | undefined
   const capabilitiesResolver = internalDefinition?.[baseAgentCapabilitiesResolver]
-  const activeChannel = activeAgentChannel(definition?.channels, invocationContext, context.run)?.channel
+  const activeChannelContext = activeAgentChannel(definition?.channels, invocationContext, context.run)
+  const activeChannel = activeChannelContext?.channel
   const channelCapabilities = activeChannel?.capabilities || []
   const initialTelemetry = agentCapabilityTelemetry([
     ...(definition?.capabilities || []),
     ...channelCapabilities,
+    ...invocationCapabilities,
   ])
   const initialTelemetryUsesContent = initialTelemetry.some(({ registration }) => agentTelemetryUsesContent(registration))
   const mayResolveContentTelemetry = capabilitiesResolver !== undefined
@@ -4439,8 +4706,6 @@ async function createAgentInvocationContext<
       invocationContext,
       activeChannel,
     )
-    invocationContext.set(scheduledAgentChannelIdsContextKey, Object.keys(definition?.channels || {}), { overwrite: true })
-    invocationContext.set(scheduledAgentNameContextKey, context.agentIdentity?.name ?? definition?.name, { overwrite: true })
     // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
     const colocatedSkills = (definition as AgentDefinitionWithBaseResolve<TRuntimeConfig, CALL_OPTIONS> | undefined)?.[colocatedAgentSkillsSymbol]
     invocationContext.set(colocatedAgentSkillsContextKey, colocatedSkills, { overwrite: true })
@@ -4450,7 +4715,6 @@ async function createAgentInvocationContext<
       invocationContext,
       input,
       context.run,
-      invocationContext.get(scheduledAgentTurnContextKey) === true,
     )
     if (context.run && invocationContext.get("agent.trigger")?.id === "chat.message") {
       const run = resolveChatMessageRunMetadata(context.run, invoker, input.messages || [])
@@ -4491,12 +4755,13 @@ async function createAgentInvocationContext<
       }
     }
 
+    const normalizedInvocationCapabilities = normalizeCapabilities(invocationCapabilities) as AgentCapabilityDefinition<TRuntimeConfig>[]
+    assertInvocationCapabilities(normalizedInvocationCapabilities)
     const invocationResolvedCapabilities = capabilitiesResolver
       ? await resolveAgentCapabilityDefinitions(capabilitiesResolver, {
           ...agentInvocationCallbackContextValues(invocationContext),
           ...callbackContext,
           abortSignal: input.abortSignal,
-          actor: invoker,
           context: invocationContext,
           driver: { kind: driverKind },
           input,
@@ -4509,6 +4774,7 @@ async function createAgentInvocationContext<
       ...invocationResolvedCapabilities,
       ...(definition?.capabilities || []),
       ...channelCapabilities,
+      ...normalizedInvocationCapabilities,
     ]) as AgentCapabilityDefinition<TRuntimeConfig>[]
     failureTelemetry = agentCapabilityTelemetry(resolvedCapabilityDefinitions)
     const resolvedTelemetryUsesContent = failureTelemetry.some(({ registration }) => agentTelemetryUsesContent(registration))
@@ -4536,7 +4802,7 @@ async function createAgentInvocationContext<
     const registeredWorkspaceDefinition = workspaceName
       ? await resolveRegisteredAgentWorkspaceDefinition(workspaceName)
       : undefined
-    if (workspaceName && ownsWorkspaceDefinition && hasRuntimeType(workspaceDefinition, "object") && workspaceDefinition !== null) {
+    if (workspaceName && ownsWorkspaceDefinition && typeof workspaceDefinition === "object" && workspaceDefinition !== null) {
       await awaitOwnedAgentWorkspaceRegistration(workspaceDefinition, workspaceName)
     }
     const usesRegisteredOwnedDefinition = Boolean(
@@ -4554,13 +4820,13 @@ async function createAgentInvocationContext<
         : mergeAgentWorkspaceDefinition(workspaceName, registeredWorkspaceDefinition, configuredDefinitionForMerge)
       : undefined
     if (workspaceName && ownsWorkspaceDefinition && resolvedWorkspaceDefinition && !registeredWorkspaceDefinition) {
-      if (resolvedWorkspaceDefinition && hasRuntimeType(workspaceDefinition, "object") && workspaceDefinition !== null) {
+      if (resolvedWorkspaceDefinition && typeof workspaceDefinition === "object" && workspaceDefinition !== null) {
         resolvedWorkspaceDefinition = await registerOwnedAgentWorkspaceDefinition(workspaceDefinition, workspaceName, resolvedWorkspaceDefinition)
       }
       else {
         resolvedWorkspaceDefinition = await registerResolvedAgentWorkspaceDefinition(workspaceName, resolvedWorkspaceDefinition)
       }
-      if (resolvedWorkspaceDefinition && hasRuntimeType(workspaceDefinition, "object") && workspaceDefinition !== null) {
+      if (resolvedWorkspaceDefinition && typeof workspaceDefinition === "object" && workspaceDefinition !== null) {
         setOwnedAgentWorkspaceDefinition(workspaceDefinition, workspaceName, resolvedWorkspaceDefinition)
       }
     }
@@ -4632,11 +4898,12 @@ async function createAgentInvocationContext<
       ? await resolveReadiness()
       : undefined
     if (readiness?.readiness === "unavailable" && !readiness.stale) {
-      throw agentDiagnostics.AGENT_R0726({ message: readiness.reason || "The provider is unavailable." })
+      throw readProviderStatusError(readiness) ?? agentDiagnostics.AGENT_R0726({ message: readiness.reason || "The provider is unavailable." })
     }
     // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
     const preparingCapabilities = resolveAgentCapabilities(capabilityOptions, runtimeContext, input, workspace as never, workspaceMode, {
       context: invocationContext,
+      executionBudget,
       deferPreparation: Boolean(internalDefinition?.[baseAgentIntercept]),
       driverKind,
       driver: agentDriver,
@@ -4645,11 +4912,12 @@ async function createAgentInvocationContext<
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
       model: agentModel as never,
       resolveCapabilityCli,
+      trackInputData: internalDefinition?.[baseAgentData] !== undefined,
       workspaceDefinition: resolvedWorkspaceDefinition,
     })
     const knownUnavailable = (capabilities: Awaited<typeof preparingCapabilities>) => resolveReadiness().then(status => {
       if (status?.readiness === "unavailable" && !status.stale) {
-        const error = agentDiagnostics.AGENT_R0726({ message: status.reason || "The provider is unavailable." })
+        const error = readProviderStatusError(status) ?? agentDiagnostics.AGENT_R0726({ message: status.reason || "The provider is unavailable." })
         // Input preparation owns resources even when provider preflight fails.
         const cleanup = capabilities.close()
         context.waitUntil?.(cleanup)
@@ -4686,7 +4954,6 @@ async function createAgentInvocationContext<
       const observedHooks = definition?.hooks as AgentHookObserverHooks | undefined
       const hookContext = () => ({
         ...callbackContext,
-        actor: invoker,
         context: invocationContext,
         // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
         input: capabilities.input as AgentRunInput<CALL_OPTIONS>,
@@ -4703,11 +4970,24 @@ async function createAgentInvocationContext<
         }
         await validateCapabilityInput(false)
         if (intercept) {
+          const channelMessage = capabilities.input.data === undefined && !internalDefinition?.[baseAgentData] && activeChannelContext
+            ? await channelMessageData(
+              activeChannelContext.channel,
+              activeChannelContext.channelId,
+              invocationContext,
+              invocationContext.get("agent.trigger")?.source === "channel",
+            )
+            : undefined
           const value = await runObservedAgentHook(observedHooks, {
             name: "agent:intercept",
             owner: "agent",
             phase: "input",
-          }, () => intercept({ ...hookContext(), data: capabilities.input.data }))
+          }, () => intercept({
+            ...hookContext(),
+            data: capabilities.input.data === undefined && channelMessage !== undefined
+              ? channelMessage
+              : capabilities.input.data,
+          }))
           if (value !== undefined) intercepted = { value }
         }
       }
@@ -4744,9 +5024,10 @@ async function createAgentInvocationContext<
     else {
       try {
         const collisions = Object.keys(invocationTools || {}).filter(name => Object.hasOwn(capabilities.tools || {}, name))
-        if (collisions.length) throw new Error(`[vitehub] Invocation tool name already exists: ${collisions.join(", ")}.`)
+        if (collisions.length) throw agentDiagnostics.AGENT_INVOCATION_TOOL_NAME_TAKEN({ names: collisions })
         const availableTools = invocationTools ? { ...capabilities.tools, ...invocationTools } : capabilities.tools
-        transformed = resolveCapabilityCli
+        // Tool transforms shape the model-facing tools. A direct Capability CLI run has no model.
+        transformed = definition && Reflect.get(definition, capabilityCliRunSurface) === true
           ? { tools: availableTools, originalNames: new Map(Object.keys(availableTools || {}).map(name => [name, name])) }
           : await applyCapabilityToolTransforms(availableTools, capabilities.toolTransforms)
       }
@@ -4769,7 +5050,8 @@ async function createAgentInvocationContext<
     const sourceResolvedWorkspaceDefinition = invocationContext.get("workspace.sourceResolution.definition")
     const activeWorkspaceDefinition = capabilities.workspaceDefinition || sourceResolvedWorkspaceDefinition || resolvedWorkspaceDefinition
     const configuredWorkspace = workspaceOptions?.workspace
-    const workspaceAutoCommit = configuredWorkspace && hasRuntimeType(configuredWorkspace, "object") && !("name" in configuredWorkspace)
+    const workspaceAutoCommit = configuredWorkspace && typeof configuredWorkspace === "object"
+      && !(Object.hasOwn(configuredWorkspace, "name") && typeof configuredWorkspace.name === "string")
       ? configuredWorkspace.commit
       : undefined
     const workspaceInstructions = workspaceOptions && activeWorkspace
@@ -4806,6 +5088,10 @@ async function createAgentInvocationContext<
       ...tool,
       ...(toolOwners.has(transformed.originalNames.get(tool.name) ?? tool.name) ? { capabilityId: toolOwners.get(transformed.originalNames.get(tool.name) ?? tool.name) } : {}),
     }))
+    // Provider Drivers record the revision materialized by their Workspace Session after Source setup.
+    const workspaceRevision = (capabilities.registries.telemetry.length || invocationJournal) && activeWorkspace && driverKind !== "provider"
+      ? await observeAgentWorkspaceRevision(activeWorkspace)
+      : undefined
     if (capabilities.registries.telemetry.length || invocationJournal) await setAgentTelemetryConfiguration(invocationContext, {
       agent: {
         ...(definition?.name ? { name: definition.name } : {}),
@@ -4838,6 +5124,7 @@ async function createAgentInvocationContext<
             workspace: {
               mode: workspaceMode,
               ...(activeWorkspaceDefinition.name ? { name: activeWorkspaceDefinition.name } : {}),
+              ...(workspaceRevision ? { ref: workspaceRevision.ref, revision: workspaceRevision.id } : {}),
               ...(activeWorkspaceDefinition.sources ? { sources: agentTelemetryWorkspaceSources(activeWorkspaceDefinition.sources) } : {}),
             },
           }
@@ -4854,10 +5141,11 @@ async function createAgentInvocationContext<
 
     const invocation = {
       ...callbackContext,
-      actor: invoker,
       channels: definition?.channels,
       close: capabilities.close,
       context: invocationContext,
+      executionBudget,
+      executionBudgetActive: executionBudget !== undefined,
       deliveryEffectIntents: capabilities.registries.deliveryEffectIntents,
       durableErrorFallbackTimeout: (() => {
         const options = getChatCapabilityOptions(definition?.capabilities || [])
@@ -4868,6 +5156,7 @@ async function createAgentInvocationContext<
       driverContributions: capabilities.driverContributions,
       finalOutputRenderers: capabilities.registries.finalOutputRenderers,
       finishDeliveryEffectProviders: capabilities.registries.finishDeliveryEffectProviders,
+      finishDeliveryReminderProviders: capabilities.registries.finishDeliveryReminderProviders,
       finishExtensionProviders: capabilities.registries.finishExtensionProviders,
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
       errorHook: definition?.hooks?.["agent:error"] as never,
@@ -4888,7 +5177,7 @@ async function createAgentInvocationContext<
       outputExtensionProviders: capabilities.registries.outputExtensionProviders,
       output: internalDefinition?.[baseAgentOutput],
       outputRenderers: capabilities.registries.outputRenderers,
-      prompt: hasRuntimeType(capabilities.input.prompt, "string") ? capabilities.input.prompt : undefined,
+      prompt: typeof capabilities.input.prompt === "string" ? capabilities.input.prompt : undefined,
       providerTools: capabilities.registries.providerTools,
       run: context.run,
       runtimeContext,
@@ -4912,8 +5201,9 @@ async function createAgentInvocationContext<
     invocationContext.set("agent.finishHook", Boolean(invocation.finishHook), { overwrite: true })
     capabilityPreparationPending = false
     await invocationContext.get(agentInvocationConfigurationUpdatedContextKey)?.()
+    const parentAttributes = await linkAgentInvocationParent(invocation)
     await traceAgentInvocationStart(toTraceContext(invocation), replayInput, replayHasContext,
-      capabilities.input.abortSignal !== input.abortSignal ? true : replayCallerAbortSignal)
+      capabilities.input.abortSignal !== input.abortSignal ? true : replayCallerAbortSignal, parentAttributes)
     try {
       await applyChannelDeliveryEffectIntents(invocation, invocation.deliveryEffectIntents)
     }
@@ -4994,6 +5284,8 @@ type InvocationRunContext<
   driverContributions?: AgentDriverContribution[]
   durableErrorFallbackTimeout?: number
   finishDeliveryEffectProviders: AgentChannelDeliveryFinishEffect[]
+  finishDeliveryReminderProviders: AgentFinishDeliveryReminder[]
+  deliveryReminderRunner?: (result: unknown) => Promise<unknown>
   finishExtensionProviders: ResolvedAgentFinishExtensionProvider[]
   finalOutputRenderers: AgentCapabilityRegistries["finalOutputRenderers"]
   errorHook?: (event: AgentErrorHookEvent<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void | AgentChannelDeliveryFinishEffectResult>
@@ -5005,7 +5297,6 @@ type InvocationRunContext<
   output?: AgentOutputDefinition
   outputExtensionProviders: ResolvedAgentOutputExtensionProvider[]
   startTask?: Promise<void>
-  actor: AgentInvoker
   invoker: AgentInvoker
   runtimeContext: ResolvedAgentRuntimeContext<TRuntimeConfig>
   run?: AgentRunContext<TRuntimeConfig, CALL_OPTIONS>["run"]
@@ -5034,6 +5325,89 @@ function toTraceContext<
     run: context.run,
     runtime: context.runtimeContext,
   }
+}
+
+/** The scope in which an Invocation runs its Driver and outcome hooks. An Invocation started in it becomes a child. */
+function agentInvocationScope<
+  TRuntimeConfig extends AgentRuntimeConfig,
+  CALL_OPTIONS,
+>(invocation: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>): AgentInvocationScope {
+  const journal = invocation.invocationJournal
+  return {
+    ...(invocation.telemetryAgent.name ? { agentName: invocation.telemetryAgent.name } : {}),
+    ...(journal
+      ? {
+          journal: {
+            id: journal.id,
+            // The trace ID before the journal derives the stored ID from it, so a child derives the same stored ID.
+            get traceId() { return journal.context.trace?.id },
+          },
+        }
+      : {}),
+    ...(invocation.run?.runId ? { runId: invocation.run.runId } : {}),
+    trace: async event => await traceAgentEvent(toTraceContext(invocation), event),
+  }
+}
+
+const agentInvocationParents = new WeakMap<object, AgentInvocationScope>()
+
+/**
+ * Links an Invocation to the one whose Driver or outcome hook started it. The parent records
+ * `agent.invocation.child.start`, and the returned `agent.invocation.parent.*` attributes go on the child's
+ * `agent.invocation.start`.
+ */
+async function linkAgentInvocationParent<
+  TRuntimeConfig extends AgentRuntimeConfig,
+  CALL_OPTIONS,
+>(invocation: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>): Promise<Record<string, string>> {
+  const parent = activeAgentInvocationScope()
+  if (!parent) return {}
+  agentInvocationParents.set(invocation, parent)
+  await parent.trace({
+    attributes: {
+      ...agentInvocationLinkAttributes(agentInvocationScope(invocation), "agent.invocation.child"),
+      "gen_ai.operation.name": "invoke_agent",
+      ...(invocation.telemetryAgent.name ? { "gen_ai.agent.name": invocation.telemetryAgent.name } : {}),
+    },
+    name: "agent.invocation.child.start",
+    type: "run",
+  })
+  return agentInvocationLinkAttributes(parent, "agent.invocation.parent")
+}
+
+/** Records the outcome of a child Invocation on its parent as `agent.invocation.child.finish`. */
+async function traceAgentInvocationChildFinish<
+  TRuntimeConfig extends AgentRuntimeConfig,
+  CALL_OPTIONS,
+>(
+  invocation: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>,
+  status: "cancelled" | "completed" | "failed",
+  durationMs: number,
+  error?: unknown,
+): Promise<void> {
+  const parent = agentInvocationParents.get(invocation)
+  if (!parent) return
+  await parent.trace({
+    attributes: {
+      ...agentInvocationLinkAttributes(agentInvocationScope(invocation), "agent.invocation.child"),
+      "agent.invocation.child.durationMs": durationMs,
+      "agent.invocation.child.status": status,
+      ...(error !== undefined ? { "error.message": agentErrorMessage(error) } : {}),
+      "gen_ai.operation.name": "invoke_agent",
+      ...(invocation.telemetryAgent.name ? { "gen_ai.agent.name": invocation.telemetryAgent.name } : {}),
+    },
+    name: "agent.invocation.child.finish",
+    type: status === "failed" ? "error" : "run",
+  })
+}
+
+/** A structured result that `result.text` cannot carry, such as `driver.ask` answers: a plain object or an array. */
+function agentStructuredResult(result: unknown, text: string | undefined): unknown {
+  if (text !== undefined || result === undefined) return undefined
+  if (Array.isArray(result)) return result
+  if (!isRuntimeRecord(result)) return undefined
+  const prototype: unknown = Object.getPrototypeOf(result)
+  return prototype === Object.prototype || prototype === null ? result : undefined
 }
 
 
@@ -5065,6 +5439,30 @@ function maybeTraceAgentStream<
   })()
 }
 
+function immediateAgentUsageRecord(
+  value: unknown,
+  run: Partial<AgentRunMetadata> | undefined,
+): ReturnType<typeof usageRecordFromStreamChunk> {
+  if (!value || typeof value !== "object") return
+  // SAFETY: The runtime object guard establishes a record-shaped value for property inspection.
+  const record = value as Record<string, unknown>
+  // SAFETY: The runtime object guard establishes a record-shaped candidate before reading `then`.
+  const isPending = (candidate: unknown): candidate is PromiseLike<unknown> =>
+    Boolean(candidate && typeof candidate === "object" && typeof (candidate as Record<string, unknown>).then === "function")
+  const usageRecord = record.usageRecord
+  if (usageRecord && !isPending(usageRecord)) {
+    const resolved = usageRecordFromStreamChunk({ type: "usage", usageRecord }, value, run)
+    if (resolved) return resolved
+  }
+  for (const usage of [record.usage, record.totalUsage]) {
+    if (usage && !isPending(usage)) {
+      const resolved = usageRecordFromStreamChunk({ type: "finish", usage }, value, run)
+      if (resolved) return resolved
+    }
+  }
+  return immediateAgentUsageRecord(record.raw, run)
+}
+
 function withEagerStreamUsageExtensions<
   TRuntimeConfig extends AgentRuntimeConfig,
   CALL_OPTIONS,
@@ -5076,21 +5474,20 @@ function withEagerStreamUsageExtensions<
   const providers = context.finishExtensionProviders.filter(provider => provider.eager)
   if (!providers.length) return stream
   return (async function* () {
-    for await (const chunk of stream) {
-      const usageRecord = usageRecordFromStreamChunk(chunk, result)
-      if (!usageRecord) {
-        yield chunk
-        continue
-      }
-      const usage = { ...usageRecord }
+    let extensionsRun = false
+    let sourceCompleted = false
+    // Finish extensions enrich the record they receive, so callers yield the returned record.
+    const runExtensions = async (usageRecord: ReturnType<typeof usageRecordFromStreamChunk>) => {
+      if (!usageRecord || extensionsRun) return usageRecord
+      extensionsRun = true
+      const usage = usageRecord ? { ...usageRecord } : undefined
       const eventBase = {
-        actor: context.actor,
         input: context.input,
         invoker: context.invoker,
         invocation: {
           durationMs: Date.now() - context.startedAt,
           ...(context.run ? { run: context.run } : {}),
-          usage,
+          ...(usage ? { usage } : {}),
         },
         result,
         runtime: context.runtimeContext,
@@ -5098,32 +5495,79 @@ function withEagerStreamUsageExtensions<
       } satisfies Omit<AgentFinishEvent<TRuntimeConfig, CALL_OPTIONS>, "extensions">
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
       await createAgentInvocationExtensions(eventBase as never, providers)
-      if (chunk && hasRuntimeType(chunk, "object")) {
-        const prototype = Object.getPrototypeOf(chunk)
-        if (prototype !== Object.prototype && prototype !== null) {
-          if (Object.isExtensible(chunk)) {
-            try {
-              Object.defineProperty(chunk, "usageRecord", {
-                configurable: true,
-                enumerable: true,
-                value: usage,
-                writable: true,
-              })
-              yield chunk
-              continue
-            }
-            catch {
-              // Preserve the custom chunk and emit the canonical record separately.
-            }
+      return usage
+    }
+
+    try {
+      for await (const chunk of stream) {
+        const usageRecord = usageRecordFromStreamChunk(chunk, result)
+        if (!usageRecord) {
+          if (isRuntimeRecord(chunk) && chunk.type === "finish") {
+            const fallbackUsage = await runExtensions(await resolveAgentUsageRecordDuringStream(result, context.run))
+            if (fallbackUsage) yield { type: "usage", usageRecord: fallbackUsage }
           }
           yield chunk
-          yield { type: "usage", usageRecord: usage }
           continue
         }
-        yield { ...chunk, usageRecord: usage }
-        continue
+        const usage = { ...await runExtensions(usageRecord) }
+        if (chunk && typeof chunk === "object") {
+          const prototype = Object.getPrototypeOf(chunk)
+          if (prototype !== Object.prototype && prototype !== null) {
+            if (Object.isExtensible(chunk)) {
+              try {
+                Object.defineProperty(chunk, "usageRecord", {
+                  configurable: true,
+                  enumerable: true,
+                  value: usage,
+                  writable: true,
+                })
+                yield chunk
+                continue
+              }
+              catch {
+                // Preserve the custom chunk and emit the canonical record separately.
+              }
+            }
+            yield chunk
+            yield { type: "usage", usageRecord: usage }
+            continue
+          }
+          yield { ...chunk, usageRecord: usage }
+          continue
+        }
+        yield { type: "usage", usageRecord: usage }
       }
-      yield { type: "usage", usageRecord: usage }
+      sourceCompleted = true
+    }
+    catch (error) {
+      if (!extensionsRun) {
+        // Preserve source errors without waiting for unrelated provider promises.
+        try {
+          const usageRecord = immediateAgentUsageRecord(result, context.run)
+          if (usageRecord) await runExtensions(usageRecord)
+        }
+        catch {
+          // Preserve the original source error.
+        }
+      }
+      throw error
+    }
+    finally {
+      if (!extensionsRun) {
+        const immediateUsage = !sourceCompleted && result && typeof result === "object" && "usageRecord" in result
+          ? usageRecordFromStreamChunk({ type: "usage", usageRecord: result.usageRecord }, result, context.run)
+          : undefined
+        const usageRecord = immediateUsage ?? (sourceCompleted
+          ? await resolveAgentUsageRecord(result, context.run)
+          : undefined)
+        // Consumer cancellation can close the source before a usage record is
+        // available. Do not run finish extensions with undefined usage in that
+        // case: finish hooks may perform side effects or reject cancellation.
+        if (usageRecord) {
+          const enrichedUsage = await runExtensions(usageRecord)
+          if (sourceCompleted && enrichedUsage) yield { type: "usage", usageRecord: enrichedUsage }
+        }
+      }
     }
   })()
 }
@@ -5156,7 +5600,7 @@ function withEagerUiMessageStreamUsageExtensions<
 }
 
 function withStreamResultProperties<T extends AsyncIterable<StreamEvent>>(stream: T, result: unknown): T {
-  if (!hasRuntimeType(stream, "object") || stream === null || !hasRuntimeType(result, "object") || result === null) return stream
+  if (typeof stream !== "object" || stream === null || typeof result !== "object" || result === null) return stream
   Object.defineProperties(stream, Object.fromEntries(["usage", "usageRecord"].map(key => [key, {
     configurable: true,
     enumerable: true,
@@ -5167,11 +5611,11 @@ function withStreamResultProperties<T extends AsyncIterable<StreamEvent>>(stream
 }
 
 function resultWithStreamedText(result: unknown, text: string): unknown {
-  if (!text || hasRuntimeType(result, "string")) return result
-  if (result && hasRuntimeType(result, "object") && !(result instanceof Response)) {
+  if (!text || typeof result === "string") return result
+  if (result && typeof result === "object" && !(result instanceof Response)) {
     const descriptor = Object.getOwnPropertyDescriptor(result, "text")
     const current = descriptor && "value" in descriptor ? descriptor.value : undefined
-    if (hasRuntimeType(current, "string") && current) return result
+    if (typeof current === "string" && current) return result
     if (!Object.isExtensible(result)) {
       return { ...toAgentRunResultWithInheritedProperties(result), raw: result, text }
     }
@@ -5199,8 +5643,8 @@ function resultWithStreamedText(result: unknown, text: string): unknown {
   return { raw: result, text }
 }
 
-function toAgentRunResultWithInheritedProperties(result: unknown): AgentRunResult {
-  if (!result || !hasRuntimeType(result, "object")) return toAgentRunResult(result)
+function toAgentRunResultWithInheritedProperties(result: unknown, readInherited = true): AgentRunResult {
+  if (!result || typeof result !== "object") return toAgentRunResult(result)
   let normalized: AgentRunResult
   try {
     normalized = toAgentRunResult(result)
@@ -5208,12 +5652,13 @@ function toAgentRunResultWithInheritedProperties(result: unknown): AgentRunResul
   catch {
     normalized = { raw: result }
   }
+  if (!readInherited) return normalized
   for (const key of ["artifacts", "finishReason", "text", "usage", "usageRecord", "warnings"] as const) {
     if (normalized[key] !== undefined) continue
     try {
       if (!Reflect.has(result, key)) continue
       const value = Reflect.get(result, key)
-      if (key === "text" && !hasRuntimeType(value, "string")) continue
+      if (key === "text" && typeof value !== "string") continue
       // SAFETY: The key list is limited to writable AgentRunResult properties.
       normalized[key] = value as never
     }
@@ -5226,10 +5671,10 @@ function toAgentRunResultWithInheritedProperties(result: unknown): AgentRunResul
 
 function resultWithUsageRecord(result: unknown, usageRecord: Extract<StreamEvent, { type: "usage" }>["usageRecord"] | undefined): unknown {
   if (!usageRecord || result instanceof Response) return result
-  if (!result || !hasRuntimeType(result, "object")) {
+  if (!result || typeof result !== "object") {
     return {
       raw: result,
-      ...(hasRuntimeType(result, "string") && result ? { text: result } : {}),
+      ...(typeof result === "string" && result ? { text: result } : {}),
       usage: usageRecord.usage,
       usageRecord,
     }
@@ -5256,17 +5701,17 @@ function resultWithUsageRecord(result: unknown, usageRecord: Extract<StreamEvent
 }
 
 function assignResolvedUsageRecord(result: unknown, usageRecord: AgentUsageRecord | undefined): void {
-  if (!usageRecord || !result || !hasRuntimeType(result, "object") || result instanceof Response || !Object.isExtensible(result)) return
+  if (!usageRecord || !result || typeof result !== "object" || result instanceof Response || !Object.isExtensible(result)) return
   try {
     const assignable = (property: "usage" | "usageRecord") => {
       const descriptor = Object.getOwnPropertyDescriptor(result, property)
-      return !descriptor || ("value" in descriptor ? descriptor.writable === true : hasRuntimeType(descriptor.set, "function"))
+      return !descriptor || ("value" in descriptor ? descriptor.writable === true : typeof descriptor.set === "function")
     }
     if (!assignable("usage") || !assignable("usageRecord")) return
     Reflect.set(result, "usageRecord", usageRecord)
     const currentUsage = Reflect.get(result, "usage")
     const replaceUsage = currentUsage === undefined
-      || (hasRuntimeType(currentUsage, "object") && currentUsage !== null && hasRuntimeType(Reflect.get(currentUsage, "then"), "function"))
+      || (typeof currentUsage === "object" && currentUsage !== null && typeof Reflect.get(currentUsage, "then") === "function")
     if (replaceUsage && usageRecord.usage) Reflect.set(result, "usage", usageRecord.usage)
   }
   catch {
@@ -5278,7 +5723,7 @@ function nonBlockingPendingAsyncIterableSource(stream: AsyncIterable<unknown>): 
   settleCancellation: (reason?: unknown) => Promise<void>
 } {
   let readableCancelTask: Promise<void> | undefined
-  const readableReader = isRuntimeRecord(stream) && hasRuntimeType(stream.getReader, "function")
+  const readableReader = isRuntimeRecord(stream) && typeof stream.getReader === "function"
     // SAFETY: The runtime guard establishes the ReadableStream reader contract used below.
     ? stream.getReader() as ReadableStreamDefaultReader<unknown>
     : undefined
@@ -5343,7 +5788,7 @@ function nonBlockingPendingAsyncIterableSource(stream: AsyncIterable<unknown>): 
 
 function resultWithResolvedUsageRecord(result: unknown, usageRecord: AgentUsageRecord | undefined): unknown {
   if (!usageRecord || result instanceof Response) return result
-  if (!result || !hasRuntimeType(result, "object")) return resultWithUsageRecord(result, usageRecord)
+  if (!result || typeof result !== "object") return resultWithUsageRecord(result, usageRecord)
   const prototype = Object.getPrototypeOf(result)
   if (prototype !== Object.prototype && prototype !== null) {
     if (Object.isExtensible(result)) {
@@ -5400,7 +5845,7 @@ function resultWithResolvedUsageRecord(result: unknown, usageRecord: AgentUsageR
 }
 
 function resultWithPreservedProperties(result: unknown, descriptors: PropertyDescriptorMap): object {
-  if (!isRuntimeObject(result)) throw agentDiagnostics.AGENT_R0433({ message: "[vitehub] Preserving Agent result properties requires an object result." })
+  invariant(isRuntimeObject(result), "every caller passes an object result that has stream properties")
   const prototype = Object.getPrototypeOf(result)
   if (prototype !== Object.prototype && prototype !== null && Object.isExtensible(result)) {
     try {
@@ -5415,7 +5860,7 @@ function resultWithPreservedProperties(result: unknown, descriptors: PropertyDes
 }
 
 function definedObjectProperties(value: unknown): Record<string, unknown> {
-  if (!value || !hasRuntimeType(value, "object")) return {}
+  if (!value || typeof value !== "object") return {}
   try {
     return Object.fromEntries(Object.entries(Object.getOwnPropertyDescriptors(value))
       .filter(([, descriptor]) => descriptor.enumerable && "value" in descriptor && descriptor.value !== undefined)
@@ -5428,7 +5873,7 @@ function definedObjectProperties(value: unknown): Record<string, unknown> {
 
 function definedObjectPropertiesWithInherited(value: unknown, keys: readonly string[]): Record<string, unknown> {
   const properties = definedObjectProperties(value)
-  if (!value || !hasRuntimeType(value, "object")) return properties
+  if (!value || typeof value !== "object") return properties
   for (const key of keys) {
     if (properties[key] !== undefined) continue
     try {
@@ -5444,9 +5889,9 @@ function definedObjectPropertiesWithInherited(value: unknown, keys: readonly str
 }
 
 function normalizedAgentUsage(value: unknown): AgentUsage | undefined {
-  if (!value || !hasRuntimeType(value, "object")) return undefined
+  if (!value || typeof value !== "object") return undefined
   try {
-    if (hasRuntimeType(Reflect.get(value, "then"), "function")) return undefined
+    if (typeof Reflect.get(value, "then") === "function") return undefined
   }
   catch {
     // Ignore provider then getters that cannot be read during usage normalization.
@@ -5497,7 +5942,7 @@ function mergedAgentUsageScalars(...values: (AgentUsage | undefined)[]): AgentUs
     if (!value) continue
     for (const key of ["inputTokens", "outputTokens", "totalTokens"] as const) {
       const tokens = value[key]
-      if (!hasRuntimeType(tokens, "number") || !Number.isFinite(tokens)) continue
+      if (typeof tokens !== "number" || !Number.isFinite(tokens)) continue
       usage[key] = tokens
       if (key === "totalTokens") latestTotalIndex = index
       else latestComponentIndex = index
@@ -5519,7 +5964,7 @@ function mergedFiniteNumberObjects(...values: unknown[]): Record<string, number>
   const merged: Record<string, number> = {}
   for (const value of values) {
     for (const [key, item] of Object.entries(mergedReadableObjects(value))) {
-      if (hasRuntimeType(item, "number") && Number.isFinite(item)) merged[key] = item
+      if (typeof item === "number" && Number.isFinite(item)) merged[key] = item
     }
   }
   return merged
@@ -5528,7 +5973,7 @@ function mergedFiniteNumberObjects(...values: unknown[]): Record<string, number>
 function mergedReadableObjects(...values: unknown[]): Record<string, unknown> {
   return Object.assign({}, ...values.map((value) => {
     const properties = definedObjectProperties(value)
-    if (!value || !hasRuntimeType(value, "object")) return properties
+    if (!value || typeof value !== "object") return properties
     let source: object | null = value
     while (source && source !== Object.prototype) {
       let descriptors: PropertyDescriptorMap
@@ -5590,10 +6035,10 @@ async function resultWithStreamedTextAndUsage(
 ): Promise<unknown> {
   if (result instanceof Response) return result
   const streamedUsageRecord = usageRecord ?? fallbackUsageRecord
-  const hasDeferredUsage = hasRuntimeType(result, "object") && result !== null && ["usage", "totalUsage"].some((property) => {
+  const hasDeferredUsage = typeof result === "object" && result !== null && ["usage", "totalUsage"].some((property) => {
     try {
       const value = Reflect.get(result, property)
-      if (!isRuntimeObject(value) || !hasRuntimeType(Reflect.get(value, "then"), "function")) return false
+      if (!isRuntimeObject(value) || typeof Reflect.get(value, "then") !== "function") return false
       void Promise.resolve(value).catch(() => {})
       return true
     }
@@ -5601,10 +6046,10 @@ async function resultWithStreamedTextAndUsage(
       return false
     }
   })
-  if (hasRuntimeType(result, "object") && result !== null && (isAsyncIterable(result)
+  if (typeof result === "object" && result !== null && (isAsyncIterable(result)
     || hasTraceableStreamResult(result)
     || ((streamedUsageRecord !== undefined || hasDeferredUsage) && isUIMessageStreamResult(result)))) {
-    const normalized = toAgentRunResultWithInheritedProperties(result)
+    const normalized = toAgentRunResultWithInheritedProperties(result, resolveUsage)
     const sourceUsageRecord = definedObjectPropertiesWithInherited(result, ["usageRecord"]).usageRecord
     const sourceUsageRecordProperties = mergedUsageRecords(sourceUsageRecord)
     const fallbackUsageRecordProperties = mergedUsageRecords(fallbackUsageRecord)
@@ -5621,7 +6066,7 @@ async function resultWithStreamedTextAndUsage(
         // Ignore provider totalUsage getters that cannot be read during finalization.
       }
     }
-    if (resolvedUsage && hasRuntimeType(resolvedUsage, "object")) {
+    if (resolvedUsage && typeof resolvedUsage === "object") {
       let then: unknown
       try {
         then = Reflect.get(resolvedUsage, "then")
@@ -5629,7 +6074,7 @@ async function resultWithStreamedTextAndUsage(
       catch {
         // Keep normalizing readable usage fields when a provider exposes an unreadable then getter.
       }
-      if (hasRuntimeType(then, "function")) {
+      if (typeof then === "function") {
         const pendingUsage = Symbol("pending usage")
         try {
           resolvedUsage = await Promise.race([
@@ -5743,11 +6188,11 @@ function withStreamedResult(
   let finalizedUsageRecord: AgentUsageRecord | undefined
   return {
     async finishResult(resultOverride: unknown = result, resolveUsage = true) {
-      const resolvedFallbackUsageRecord = hasRuntimeType(fallbackUsageRecord, "function")
+      const resolvedFallbackUsageRecord = typeof fallbackUsageRecord === "function"
         ? await fallbackUsageRecord(resolveUsage)
         : fallbackUsageRecord
       const finishResult = await resultWithStreamedTextAndUsage(resultOverride, explicitTextPhaseSeen ? finalText : unphasedText, usageRecord, resolvedFallbackUsageRecord, resolveUsage)
-      finalizedUsageRecord = finishResult && hasRuntimeType(finishResult, "object")
+      finalizedUsageRecord = finishResult && typeof finishResult === "object"
         ? toAgentRunResult(finishResult).usageRecord
         : undefined
       return finishResult
@@ -5765,7 +6210,7 @@ function withStreamedResult(
             toolName: event.name,
           })
         }
-        const explicitlyPhasedTextChunk = chunk && hasRuntimeType(chunk, "object")
+        const explicitlyPhasedTextChunk = chunk && typeof chunk === "object"
           // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
           && "phase" in chunk && (chunk as { phase?: unknown }).phase !== undefined
           // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
@@ -5782,7 +6227,7 @@ function withStreamedResult(
           }
           else if (!explicitTextPhaseSeen && event.phase === undefined) unphasedText += event.text
         }
-        const attachedUsageRecord = chunk && hasRuntimeType(chunk, "object") && "usageRecord" in chunk
+        const attachedUsageRecord = chunk && typeof chunk === "object" && "usageRecord" in chunk
           // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
           ? (chunk as { usageRecord?: AgentUsageRecord }).usageRecord
           : undefined
@@ -5790,6 +6235,13 @@ function withStreamedResult(
           ? event.usageRecord
           : attachedUsageRecord ?? usageRecordFromStreamChunk(chunk, result) ?? usageRecord
         yield chunk
+        // A normalized stream terminates after a fatal event. Preserve the
+        // public stream contract by closing the consumer-facing event stream
+        // with a finish marker without pulling any later source chunks.
+        if (event?.type === "error" && !event.recoverable) {
+          yield { type: "finish" }
+          return
+        }
       }
     })(),
   }
@@ -5810,6 +6262,9 @@ async function finishStreamAgentInvocation<
     await lifecycle.finish(outcome)
     return
   }
+  if (context.deliveryReminderRunner) {
+    result = await context.deliveryReminderRunner(result)
+  }
   let finishResult: unknown
   let finishUsage: AgentUsageRecord | undefined
   try {
@@ -5818,7 +6273,7 @@ async function finishStreamAgentInvocation<
       : await resolveFinishUsageRecord(context, result)
     finishUsage = usageRecord
     const resolvedResult = context.output ? result : resultWithResolvedUsageRecord(result, usageRecord)
-    if (usageRecord && resolvedResult !== result && result && hasRuntimeType(result, "object") && Object.isExtensible(result)) {
+    if (usageRecord && resolvedResult !== result && result && typeof result === "object" && Object.isExtensible(result)) {
       try {
         Object.defineProperty(result, "usageRecord", {
           configurable: true,
@@ -5847,7 +6302,7 @@ async function finishStreamAgentInvocation<
   if (outcome.usageResolved) finishOutcome.usageResolved = true
   await lifecycle.finish(finishOutcome)
   assignResolvedUsageRecord(result, finishUsage)
-  const rawDescriptor = result && hasRuntimeType(result, "object")
+  const rawDescriptor = result && typeof result === "object"
     ? Object.getOwnPropertyDescriptor(result, "raw")
     : undefined
   if (rawDescriptor && "value" in rawDescriptor && rawDescriptor.value !== result) {
@@ -5980,14 +6435,14 @@ type AgentInvocationFinishOutcome =
 function finishOutcomeFromCleanup(outcome: { completed?: boolean, failed: false } | { error: unknown, failed: true }, result?: unknown): AgentInvocationFinishOutcome {
   if (outcome.failed) return { error: outcome.error, status: "error" }
   if (outcome.completed !== false) return { result, status: "success" }
-  const usage = result && hasRuntimeType(result, "object")
+  const usage = result && typeof result === "object"
     ? toAgentRunResult(result).usageRecord
     : undefined
   return { result, status: "cancelled", usage, usageResolved: true }
 }
 
 function isWritableWorkspaceFacade(workspace: unknown): workspace is WritableWorkspaceFacade {
-  return Boolean(workspace && hasRuntimeType(workspace, "object") && "diff" in workspace && "snapshot" in workspace)
+  return Boolean(workspace && typeof workspace === "object" && "diff" in workspace && "snapshot" in workspace)
 }
 
 function hasWorkspaceAutoCommit<
@@ -6021,7 +6476,7 @@ async function commitWorkspaceChanges<
   if (workspaceAutoCommitDisabled(context.workspaceDefinition, context.workspaceAutoCommit)) return
 
   const diff = await context.workspace.diff()
-  const { isWorkspaceConflict, resolveWorkspaceAutoCommit } = await import("@vite-hub/workspace")
+  const [{ isWorkspaceConflict }, { resolveWorkspaceAutoCommit }] = await Promise.all([import("@vite-hub/workspace"), import("@vite-hub/workspace/internal/workspace")])
   const commit = resolveWorkspaceAutoCommit(
     workspaceDefinitionWithAutoCommitRules(context.workspaceDefinition, context.workspaceAutoCommit),
     diff,
@@ -6052,7 +6507,7 @@ async function applyFinalOutputRenderers<
 
 function assertDeliveryEffectIntent(value: unknown): asserts value is AgentChannelDeliveryEffectIntent {
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  if (!value || !hasRuntimeType(value, "object") || !hasRuntimeType((value as { kind?: unknown }).kind, "string") || !(value as { kind: string }).kind.trim()) {
+  if (!value || typeof value !== "object" || typeof (value as { kind?: unknown }).kind !== "string" || !(value as { kind: string }).kind.trim()) {
     throw agentDiagnostics.AGENT_R0434({ message: "[vitehub] Channel finish delivery effect resolvers must return an effect intent with a non-empty kind." })
   }
 }
@@ -6076,11 +6531,18 @@ async function resolveFinishDeliveryEffectIntents<
 ): Promise<AgentChannelDeliveryEffectIntent[]> {
   const intents: AgentChannelDeliveryEffectIntent[] = []
   const finishContext = createFinishDeliveryEffectContext(event, context)
+  let firstError: unknown
   for (const provider of providers) {
-    const intent = hasRuntimeType(provider, "function") ? await provider(finishContext, event) : provider
-    if (!intent) continue
-    appendDeliveryEffectIntent(intents, intent)
+    try {
+      const intent = typeof provider === "function" ? await provider(finishContext, event) : provider
+      if (!intent) continue
+      appendDeliveryEffectIntent(intents, intent)
+    }
+    catch (error) {
+      firstError ??= error
+    }
   }
+  if (firstError !== undefined) throw firstError
   return intents
 }
 
@@ -6173,7 +6635,7 @@ function createFinishDeliveryEffectContext<
   const result = event.result === undefined ? undefined : toAgentRunResult(event.result)
   const active = activeAgentChannel(context.channels, context.context, context.run)
   const reply: AgentChannelDeliveryFinishEffectContext<TRuntimeConfig, CALL_OPTIONS>["reply"] = (input, options = {}) => {
-    const inputArtifacts = hasRuntimeType(input, "object") && input !== null && "artifacts" in input
+    const inputArtifacts = typeof input === "object" && input !== null && "artifacts" in input
       ? input.artifacts
       : undefined
     return createReplyDeliveryEffectIntent(input, {
@@ -6183,7 +6645,6 @@ function createFinishDeliveryEffectContext<
   }
   return {
     ...context.runtimeContext,
-    actor: context.actor,
     ...(active ? { channel: active.channel } : {}),
     context: context.context,
     ...(event.error !== undefined ? { error: event.error } : {}),
@@ -6254,7 +6715,7 @@ function activeFinishDeliveryEffectProviders<
   if (!context.finishDeliveryEffectProviders.length) return []
   const active = createFinishDeliveryEffectContext(event, context)
   return context.finishDeliveryEffectProviders.filter((provider) => {
-    if (!hasRuntimeType(provider, "function") || !provider.active) return true
+    if (typeof provider !== "function" || !provider.active) return true
     return provider.active(active)
   })
 }
@@ -6276,14 +6737,14 @@ function provisionalFinishEvent<
 
 function hasTitleDeliveryEffectProvider(providers: readonly AgentChannelDeliveryFinishEffect[]): boolean {
   return providers.some((provider) => {
-    if (hasRuntimeType(provider, "function")) return provider.kind === "title"
+    if (typeof provider === "function") return provider.kind === "title"
     const effects = Array.isArray(provider) ? provider : [provider]
     return effects.some(effect => effect.kind === "title")
   })
 }
 
 function hasDeferredFinishDeliveryEffectProvider(providers: readonly AgentChannelDeliveryFinishEffect[]): boolean {
-  return providers.some(provider => hasRuntimeType(provider, "function") && (provider.kind === undefined || Boolean(provider.active)))
+  return providers.some(provider => typeof provider === "function" && (provider.kind === undefined || Boolean(provider.active)))
 }
 
 async function prepareProvisionalTitleDeliverySupport<
@@ -6419,7 +6880,6 @@ async function finishAgentInvocation<
       const eventBase = {
         ...(failed ? { error } : {}),
         ...(details ? { errorMessage: details.message } : {}),
-        actor: context.actor,
         input: context.input,
         invoker: context.invoker,
         invocation: {
@@ -6432,7 +6892,7 @@ async function finishAgentInvocation<
         },
         ...(result !== undefined ? { result } : {}),
         runtime: context.runtimeContext,
-        ...(text !== undefined ? { text } : {}),
+        ...(text !== undefined ? { text: hasChatMessageHeaders(context.input.messages) ? stripEchoedChatMessageMetadata(text) : text } : {}),
         toolResults: [...context.toolResults],
       } satisfies Omit<AgentFinishEvent<TRuntimeConfig, CALL_OPTIONS>, "extensions">
       const provisionalEvent = provisionalFinishEvent(context, eventBase)
@@ -6460,7 +6920,7 @@ async function finishAgentInvocation<
         : context.finishExtensionProviders.filter(provider => provider.eager)
       if (hasOutcomeConsumer || finishExtensionProviders.length) {
         if (hasDurableFailureDelivery) {
-          if (!durableFailureDeadline) throw agentDiagnostics.AGENT_R0436({ message: "Durable failure delivery requires a deadline" })
+          invariant(durableFailureDeadline, "durableFailureDeadline is set whenever hasDurableFailureDelivery is true")
           const fallbackEvent = provisionalFinishEvent(context, eventBase)
           const fallbackProviders = await runFinishActivity(
             deliveryActivity,
@@ -6522,7 +6982,7 @@ async function finishAgentInvocation<
           },
         )
         if (hasDurableFailureDelivery) {
-          if (!durableFailureDeadline) throw agentDiagnostics.AGENT_R0437({ message: "Durable failure delivery requires a deadline" })
+          invariant(durableFailureDeadline, "durableFailureDeadline is set whenever hasDurableFailureDelivery is true")
           await runFinishActivity(
             deliveryActivity,
             async () => {
@@ -6550,11 +7010,12 @@ async function finishAgentInvocation<
             owner: "agent",
             phase: failed ? "error" : "finish",
           }, async () => {
-            outcomeHookResult = failed
+            // An Invocation that the hook starts, such as `runAgent()` in `agent:finish`, becomes a child of this one.
+            outcomeHookResult = await runInAgentInvocationScope(agentInvocationScope(context), async () => failed
               // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
               ? await outcomeHook?.(await createAgentErrorHookEvent(hookFinishEvent, hookContext) as never)
               // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-              : await outcomeHook?.(await createAgentFinishHookEvent(hookFinishEvent, hookContext) as never)
+              : await outcomeHook?.(await createAgentFinishHookEvent(hookFinishEvent, hookContext) as never))
           })
           if (outcomeHookResult && !hookContext.input.abortSignal?.aborted) {
             const outcomeHookIntents: AgentChannelDeliveryEffectIntent[] = []
@@ -6586,6 +7047,7 @@ async function finishAgentInvocation<
       await traceAgentInvocationFinish(toTraceContext(context), {
         "invocation.durationMs": durationMs,
         ...(context.intercepted ? { "agent.intercepted": true, "result.output": context.intercepted.value } : {}),
+        ...(!context.intercepted && agentStructuredResult(result, text) !== undefined ? { "result.output": result } : {}),
         "result.hasValue": result !== undefined,
         "result.text": text,
         ...(resultKind !== undefined ? { "result.kind": resultKind } : {}),
@@ -6596,6 +7058,7 @@ async function finishAgentInvocation<
       if (outcomeFailed) await traceFinishError(error, "outcome")
       if (closeError !== undefined) await traceFinishError(closeError, "teardown", teardownActivity)
     }
+    await traceAgentInvocationChildFinish(context, status, durationMs, failed ? error : undefined)
     await context.activity?.update(status, error, text)
     await context.invocationJournal?.finish(status, error)
     if (closeError !== undefined) {
@@ -6615,6 +7078,7 @@ async function finishAgentInvocation<
     if (status === "cancelled") {
       await traceAgentInvocationCancelled(toTraceContext(context))
     }
+    await traceAgentInvocationChildFinish(context, status, durationMs, failed ? error : finishError)
     await context.activity?.update(status, failed ? error : finishError)
     await context.invocationJournal?.finish(status, failed ? error : finishError)
     if (closeError !== undefined && !throwingCloseError) {
@@ -6648,7 +7112,8 @@ async function finalizeAgentInvocationResult<
 ): Promise<Response | AsyncIterable<unknown> | TResult> {
   const shouldWrapOutput = options.holdOutput === true || shouldWrapInvocationOutput(context)
   try {
-    if (result instanceof Response) {
+    result = normalizeUIMessageStreamResponse(result) ?? result
+    if (isResponse(result)) {
       const finalized = await options.finalizeResponse?.(result)
       if (finalized) {
         if (!finalized.deferFinish) {
@@ -6707,7 +7172,7 @@ async function finalizeAgentInvocationResult<
             cancelOnAbort: source.cancel,
           })
           // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          return hasRuntimeType((result as ReadableStream<unknown>).getReader, "function")
+          return typeof (result as ReadableStream<unknown>).getReader === "function"
             ? toReadableAsyncIterableStream(value)
             : value
         }
@@ -6722,7 +7187,7 @@ async function finalizeAgentInvocationResult<
           cancelOnAbort: source.cancel,
         })
         // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        return hasRuntimeType((result as ReadableStream<unknown>).getReader, "function")
+        return typeof (result as ReadableStream<unknown>).getReader === "function"
           ? toReadableAsyncIterableStream(value)
           : value
       }
@@ -6748,7 +7213,7 @@ async function materializeAgentStructuredOutput(
   let streamResult = result
   const streamSources = new Map<AsyncIterable<unknown>, ReturnType<typeof cancellableAsyncIterableSource>>()
   if (!isAsyncIterable(streamResult)) {
-    if (!streamResult || !hasRuntimeType(streamResult, "object")) return result
+    if (!streamResult || typeof streamResult !== "object") return result
     const descriptors: PropertyDescriptorMap = {}
     let hasStream = false
     try {
@@ -6801,7 +7266,7 @@ async function materializeAgentStructuredOutput(
     if (event.type === "error") {
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
       const streamError = (event as typeof event & { [agentStreamErrorSymbol]?: Error & { text?: unknown } })[agentStreamErrorSymbol]
-      const rejectedText = hasRuntimeType(streamError?.text, "string") ? streamError.text : text
+      const rejectedText = typeof streamError?.text === "string" ? streamError.text : text
       if (output && rejectedText !== undefined && streamError?.name === "AI_NoObjectGeneratedError") await validateAgentOutput(output, rejectedText)
       throw streamError ?? agentDiagnostics.AGENT_R0438({ message: event.error })
     }
@@ -6820,7 +7285,9 @@ type AgentInvocationExecutionOptions =
     holdCapacity?: boolean
     onCapacityBypass?: () => void
     onFinish?: (outcome: AgentInvocationFinishOutcome) => void
+    onSessionLog?: (path: string) => void
     tools?: AgentToolSet
+    capabilities?: readonly AgentCapabilityDefinition[]
   }
 
 async function finishPreparedInvocationFailure<
@@ -6873,7 +7340,6 @@ async function deliverUnpreparedWorkflowFailure<TRuntimeConfig extends AgentRunt
     if (abortSignal.aborted || !intents.length) return
     // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
     await applyChannelDeliveryEffectIntents({
-      actor: invoker,
       channels: definition?.channels,
       context: invocationContext,
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
@@ -6896,9 +7362,11 @@ async function createAgentInvocationContextWithWorkflowFailureDelivery<
   kind: "run" | "stream",
   invocationJournal?: AgentInvocationJournal<TRuntimeConfig>,
   invocationTools?: AgentToolSet,
+  invocationCapabilities?: readonly AgentCapabilityDefinition[],
+  executionBudget?: ReturnType<typeof createExecutionBudget>,
 ): Promise<AgentInvocationContext<TRuntimeConfig, CALL_OPTIONS>> {
   try {
-    return await createAgentInvocationContext(definition, context, input, kind, invocationJournal, invocationTools)
+    return await createAgentInvocationContext(definition, context, input, kind, invocationJournal, invocationTools, invocationCapabilities, executionBudget)
   }
   catch (error) {
     try {
@@ -6923,6 +7391,7 @@ async function executeAgentInvocationWithCapacityLease<
   preparedInvocation?: AgentInvocationContext<TRuntimeConfig, CALL_OPTIONS>,
   invocationJournal?: AgentInvocationJournal<TRuntimeConfig>,
   activity?: ActiveAgentActivity,
+  executionBudget?: ReturnType<typeof createExecutionBudget>,
 ): Promise<Response | AsyncIterable<StreamEvent> | unknown> {
   const customRun = hasCustomRun<TRuntimeConfig, CALL_OPTIONS>(agent)
   const definition = hasAgentDefinition(agent)
@@ -6930,10 +7399,10 @@ async function executeAgentInvocationWithCapacityLease<
     ? asUnknownBoundary(agent) as AgentDefinition<TRuntimeConfig, CALL_OPTIONS, any, any, TOutput>
     : undefined
   const invocation = preparedInvocation
-    ?? await createAgentInvocationContextWithWorkflowFailureDelivery(definition, context, input, options.kind, invocationJournal, options.tools)
+    ?? await createAgentInvocationContextWithWorkflowFailureDelivery(definition, context, input, options.kind, invocationJournal, options.tools, options.capabilities, executionBudget)
   invocation.activity = activity
   const shouldHoldInvocationOutput = () => options.holdCapacity === true || shouldWrapInvocationOutput(invocation)
-  const lifecycle = await openAgentInvocationLifecycle<AgentInvocationFinishOutcome>(
+  const lifecycle = openAgentInvocationLifecycle<AgentInvocationFinishOutcome>(
     async (outcome) => {
       try {
         await finishAgentInvocation(invocation, outcome)
@@ -6942,6 +7411,9 @@ async function executeAgentInvocationWithCapacityLease<
       catch (error) {
         options.onFinish?.({ error, status: "error" })
         throw error
+      }
+      finally {
+        executionBudget?.dispose()
       }
     },
   )
@@ -6971,9 +7443,19 @@ async function executeAgentInvocationWithCapacityLease<
     if (options.kind === "run" && !options.renderOutput) adapterContext.nativeStructuredOutput = false
     await invocationJournal?.watchCancellation(invocationCancellationDriver(definition))
     invocation.input.abortSignal?.throwIfAborted()
-    invocationJournal?.driverStarted()
+    // Recheck ownership at the dispatch boundary. The activity update,
+    // adapter preparation, and cancellation setup above may yield while a
+    // renewal confirms a claim loss; do not start a Driver after that loss.
+    if (invocationJournal && !invocationJournal.reusedTerminal && !invocationJournal.dispatchAllowed()) {
+      throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "persist the Invocation running state" })
+    }
+    if (invocationJournal && !invocationJournal.reusedTerminal && !invocationJournal.driverStarted()) {
+      throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "persist the Invocation running state" })
+    }
+    // An Invocation that the Driver starts with `runAgent()` becomes a child of this one.
+    const scope = agentInvocationScope(invocation)
     if (customRun) {
-      result = await agent.run(invocation)
+      result = await runInAgentInvocationScope(scope, () => agent.run(invocation))
     }
     else if (options.kind === "stream"
       && adapter?.stream
@@ -6981,16 +7463,154 @@ async function executeAgentInvocationWithCapacityLease<
         invocation.context.get(finalChannelOutputContextKey) !== true
         || invocation.context.get(progressSummaryOutputContextKey) === true
       )) {
+      const stream = adapter.stream.bind(adapter)
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      result = await adapter.stream(adapterContext as never)
+      result = await runInAgentInvocationScope(scope, () => stream(adapterContext as never))
     }
     else {
+      const generate = adapter!.generate.bind(adapter)
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      result = await adapter!.generate(adapterContext as never)
+      result = await runInAgentInvocationScope(scope, () => generate(adapterContext as never))
     }
   }
   catch (error) {
     return await lifecycle.fail({ error, status: "error" }, error, executionFailureMessage)
+  }
+
+  let reminderTranscript: Message[] | undefined
+  if (invocation.finishDeliveryReminderProviders.length) {
+    try {
+      for (const provider of invocation.finishDeliveryReminderProviders) {
+        while (isSettledAgentResult(result)) {
+          const reminder = provider.next(invocation.context)
+          if (!reminder) break
+          invocation.input.abortSignal?.throwIfAborted()
+          const previousText = finalTextFromAgentOutput(result)?.trim() || undefined
+          reminderTranscript = deliveryReminderTranscript(invocation, reminderTranscript, previousText, reminder.instruction)
+          await traceAgentChannelDeliveryReminder(toTraceContext(invocation), {
+            "capability.id": provider.capabilityId,
+            "channel.delivery.reminder.previous.textLength": previousText?.length ?? 0,
+            "channel.delivery.reminder.tool": provider.tool,
+            "channel.delivery.reminder.turn": reminder.turn,
+            "channel.delivery.reminder.turns": reminder.turns,
+            ...deliveryReminderUsageAttributes(result),
+          })
+          const reminderInput = { ...invocation.input, messages: reminderTranscript, prompt: reminderTranscript }
+          if (customRun) {
+            const original = { input: invocation.input, messages: invocation.messages, prompt: invocation.prompt }
+            invocation.input = reminderInput
+            invocation.messages = reminderTranscript
+            invocation.prompt = undefined
+            try {
+              result = await runInAgentInvocationScope(agentInvocationScope(invocation), () => agent.run(invocation))
+            }
+            finally {
+              invocation.input = original.input
+              invocation.messages = original.messages
+              invocation.prompt = original.prompt
+            }
+          }
+          else {
+            const reminderContext = toAgentAdapterRunContext(invocation)
+            reminderContext.input = reminderInput
+            reminderContext.messages = reminderTranscript
+            reminderContext.prompt = undefined
+            if (options.kind === "run" && !options.renderOutput) reminderContext.nativeStructuredOutput = false
+            result = await runInAgentInvocationScope(agentInvocationScope(invocation), () => adapter!.generate(reminderContext as never))
+          }
+        }
+      }
+    }
+    catch (error) {
+      return await lifecycle.fail({ error, status: "error" }, error, executionFailureMessage)
+    }
+  }
+
+  if (invocation.finishDeliveryReminderProviders.length) {
+    invocation.deliveryReminderRunner = async (settledResult) => {
+      let nextResult = settledResult
+      for (const provider of invocation.finishDeliveryReminderProviders) {
+        // Stream cleanup calls this runner after consuming the stream. The
+        // preserved result can still expose the original async iterable, so
+        // settlement cannot be inferred from its shape at this point.
+        let firstReminder = true
+        let reminderResultSettled = false
+        while (firstReminder || reminderResultSettled || isSettledAgentResult(nextResult)) {
+          const reminder = provider.next(invocation.context)
+          if (!reminder) break
+          firstReminder = false
+          reminderResultSettled = false
+          invocation.input.abortSignal?.throwIfAborted()
+          const previousText = finalTextFromAgentOutput(nextResult)?.trim() || undefined
+          reminderTranscript = deliveryReminderTranscript(invocation, reminderTranscript, previousText, reminder.instruction)
+          await traceAgentChannelDeliveryReminder(toTraceContext(invocation), {
+            "capability.id": provider.capabilityId,
+            "channel.delivery.reminder.previous.textLength": previousText?.length ?? 0,
+            "channel.delivery.reminder.tool": provider.tool,
+            "channel.delivery.reminder.turn": reminder.turn,
+            "channel.delivery.reminder.turns": reminder.turns,
+            ...deliveryReminderUsageAttributes(nextResult),
+          })
+          const reminderInput = { ...invocation.input, messages: reminderTranscript, prompt: reminderTranscript }
+          if (customRun) {
+            const original = { input: invocation.input, messages: invocation.messages, prompt: invocation.prompt }
+            invocation.input = reminderInput
+            invocation.messages = reminderTranscript
+            invocation.prompt = undefined
+            try { nextResult = await runInAgentInvocationScope(agentInvocationScope(invocation), () => agent.run(invocation)) }
+            finally { invocation.input = original.input; invocation.messages = original.messages; invocation.prompt = original.prompt }
+          }
+          else {
+            const reminderContext = toAgentAdapterRunContext(invocation)
+            reminderContext.input = reminderInput
+            reminderContext.messages = reminderTranscript
+            reminderContext.prompt = undefined
+            nextResult = await runInAgentInvocationScope(agentInvocationScope(invocation), () => adapter!.generate(reminderContext as never))
+          }
+          const settled = await settleDeliveryReminderResult(nextResult, customRun, invocation)
+          if (settled) {
+            nextResult = settled.result
+            reminderResultSettled = true
+          }
+        }
+      }
+      return nextResult
+    }
+  }
+
+  async function settleDeliveryReminderResult(
+    value: unknown,
+    custom: boolean,
+    context: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>,
+  ): Promise<{ result: unknown } | undefined> {
+    let stream: AsyncIterable<unknown> | undefined
+    if (isAsyncIterable(value)) {
+      stream = custom ? value : streamAgentOutputToEvents(value)
+    }
+    else if (hasTraceableStreamResult(value)) {
+      stream = streamAgentOutputToEvents(value)
+    }
+    else {
+      const normalized = normalizeUIMessageStreamResponse(value)
+      if (normalized) stream = toReadableAsyncIterableStream(uiMessageStreamFromResponse(normalized))
+    }
+    if (!stream) return
+    const streamed = withStreamedResult(stream, value, undefined, context.toolResults, context.tools)
+    for await (const _chunk of streamed.stream) { /* settle and collect tool results */ }
+    const finished = await streamed.finishResult(value)
+    // `finishResult` preserves an async iterator from the source for callers
+    // that still need to consume it. This reminder result has already been
+    // consumed, so remove that marker before the next bounded turn check.
+    if (isAsyncIterable(finished)) {
+      return { result: { ...finished } }
+    }
+    return { result: finished }
+  }
+
+  if (options.onSessionLog && !customRun && definition && baseAgentDriverKind in definition
+    && definition[baseAgentDriverKind] === "provider"
+    && isRuntimeRecord(result) && typeof result.sessionLog === "string") {
+    options.onSessionLog(result.sessionLog)
   }
 
   if (options.kind === "run"
@@ -6999,7 +7619,7 @@ async function executeAgentInvocationWithCapacityLease<
     && !hasTraceableStreamResult(result)) {
     const text = finalTextFromAgentOutput(result)
     if (text !== undefined && !(result instanceof Response)) {
-      const synthesizedRaw = hasRuntimeType(result, "object") && result !== null
+      const synthesizedRaw = typeof result === "object" && result !== null
         && Object.getOwnPropertyDescriptor(result, synthesizedAgentOutputSymbol)?.value === true
         ? Object.getOwnPropertyDescriptor(result, "raw")?.value
         : undefined
@@ -7011,11 +7631,11 @@ async function executeAgentInvocationWithCapacityLease<
   const outputExtensions = new Map<string, unknown>()
   const rawDriverResult = result
   const rawDriverUsageObserved = isAsyncIterable(result)
-  const rawDriverHasDeferredUsage = rawDriverUsageObserved && hasRuntimeType(rawDriverResult, "object") && rawDriverResult !== null && ["usage", "totalUsage"].some((property) => {
+  const rawDriverHasDeferredUsage = rawDriverUsageObserved && typeof rawDriverResult === "object" && rawDriverResult !== null && ["usage", "totalUsage"].some((property) => {
     try {
       const usage = Reflect.get(rawDriverResult, property)
       if (!isRuntimeObject(usage)) return false
-      if (!hasRuntimeType(Reflect.get(usage, "then"), "function")) return false
+      if (typeof Reflect.get(usage, "then") !== "function") return false
       void Promise.resolve(usage).catch(() => {})
       return true
     }
@@ -7063,7 +7683,7 @@ async function executeAgentInvocationWithCapacityLease<
   }
 
   if (options.kind === "run") {
-    return await finalizeAgentInvocationResult(invocation, lifecycle, result, async (result) => {
+    const finalized = await finalizeAgentInvocationResult(invocation, lifecycle, result, async (result) => {
       const driverUsageRecord = rawDriverUsageObserved ? rawDriverUsageRecord : (hasTraceableStreamResult(result) || isUIMessageStreamResult(result)
         ? undefined
         : await resolveFinishUsageRecord(invocation, result)
@@ -7122,11 +7742,11 @@ async function executeAgentInvocationWithCapacityLease<
             if (finishTask) return await finishTask
             finishTask = (async () => {
               const resolveUsage = !outcome.failed && outcome.completed === true
-              const resolvedDriverUsageRecord = hasRuntimeType(driverUsageFallback, "function")
+              const resolvedDriverUsageRecord = typeof driverUsageFallback === "function"
                 ? await driverUsageFallback(resolveUsage)
                 : driverUsageFallback
               const finishResult = await resultWithStreamedTextAndUsage(preserved, streamedText, streamedUsageRecord, resolvedDriverUsageRecord, resolveUsage)
-              const finishUsageRecord = finishResult && hasRuntimeType(finishResult, "object")
+              const finishUsageRecord = finishResult && typeof finishResult === "object"
                 // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
                 ? (finishResult as { usageRecord?: AgentUsageRecord }).usageRecord
                 : undefined
@@ -7144,7 +7764,7 @@ async function executeAgentInvocationWithCapacityLease<
               else {
                 await finishStreamAgentInvocation(invocation, lifecycle, finishResult, finishOutcomeFromCleanup(outcome), runFailureMessage, outputExtensions)
               }
-              const finalizedUsageRecord = finishResult && hasRuntimeType(finishResult, "object")
+              const finalizedUsageRecord = finishResult && typeof finishResult === "object"
                 ? toAgentRunResult(finishResult).usageRecord
                 : finishUsageRecord
               assignResolvedUsageRecord(preserved, finalizedUsageRecord)
@@ -7345,7 +7965,7 @@ async function executeAgentInvocationWithCapacityLease<
             return await finishTask
           }, { abortSignal: invocation.input.abortSignal, cancelOnAbort: source.cancel })
           // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-          const preservedStream = hasRuntimeType((renderedStream as ReadableStream<unknown>).pipeThrough, "function")
+          const preservedStream = typeof (renderedStream as ReadableStream<unknown>).pipeThrough === "function"
             ? toReadableAsyncIterableStream(value)
             : value
           preservedStreams.set(renderedStream, preservedStream)
@@ -7604,7 +8224,7 @@ async function executeAgentInvocationWithCapacityLease<
           })
         : customRun
           ? hasEagerFinishExtension ? finishResult : final
-          : options.renderOutput ? toAgentRunResult(finishResult) : final
+          : options.renderOutput ? renderedAgentRunResult(toAgentRunResult(finishResult)) : final
       return {
         finishResult: invocation.output ? value : finishResult,
         finishUsage: structuredUsageRecord,
@@ -7622,6 +8242,8 @@ async function executeAgentInvocationWithCapacityLease<
           }
         : {}),
     })
+    if (!customRun && !invocation.output && isRuntimeRecord(finalized)) renderedAgentRunResults.add(finalized)
+    return finalized
   }
 
   return await finalizeAgentInvocationResult(invocation, lifecycle, result, async (result) => {
@@ -7631,7 +8253,7 @@ async function executeAgentInvocationWithCapacityLease<
     const driverUsageFallback = rawDriverUsageObserved ? resolveRawDriverUsageRecord : driverUsageRecord
     const rendered = renderedResult ? result : await applyOutputRenderers(result, invocation.outputRenderers, invocation.outputExtensionProviders, outputExtensions)
     if (options.output === "ui-message-stream") {
-      const projection = hasRuntimeType(definition?.uiMessageStream, "function")
+      const projection = typeof definition?.uiMessageStream === "function"
         ? await definition.uiMessageStream(invocation)
         : definition?.uiMessageStream
       let uiMessageSource: ReturnType<typeof nonBlockingPendingAsyncIterableSource> | undefined
@@ -7722,12 +8344,12 @@ async function executeAgentInvocationWithCapacityLease<
         const rejected = cancellations.find((result): result is PromiseRejectedResult => result.status === "rejected")
         if (rejected) outcome = { error: rejected.reason, failed: true }
         const resolveUsage = !outcome.failed && outcome.completed === true
-        const resolvedDriverUsageRecord = hasRuntimeType(driverUsageFallback, "function")
+        const resolvedDriverUsageRecord = typeof driverUsageFallback === "function"
           ? await driverUsageFallback(resolveUsage)
           : driverUsageFallback
         const finishResult = await resultWithStreamedTextAndUsage(rendered, streamedText || "", streamedUsageRecord, resolvedDriverUsageRecord, resolveUsage)
         if (!outcome.failed && !outcome.completed) {
-          const usage = finishResult && hasRuntimeType(finishResult, "object")
+          const usage = finishResult && typeof finishResult === "object"
             ? toAgentRunResult(finishResult).usageRecord
             : undefined
           await finishStreamAgentInvocation(invocation, lifecycle, finishResult, {
@@ -7739,7 +8361,7 @@ async function executeAgentInvocationWithCapacityLease<
         }
         else {
           const finishOutcome = finishOutcomeFromCleanup(outcome)
-          const usage = finishResult && hasRuntimeType(finishResult, "object")
+          const usage = finishResult && typeof finishResult === "object"
             ? toAgentRunResult(finishResult).usageRecord
             : undefined
           await finishStreamAgentInvocation(invocation, lifecycle, finishResult, finishOutcome.status === "success"
@@ -7781,7 +8403,7 @@ async function executeAgentInvocationWithCapacityLease<
     let isStreamResult = hasTraceableStreamResult(rendered)
     let streamResult = rendered
     const eagerStreamSources = new Map<AsyncIterable<unknown>, ReturnType<typeof cancellableAsyncIterableSource>>()
-    if (isStreamResult && options.holdCapacity === true && rendered && hasRuntimeType(rendered, "object")) {
+    if (isStreamResult && options.holdCapacity === true && rendered && typeof rendered === "object") {
       const descriptors: PropertyDescriptorMap = {}
       let selectedStream = false
       try {
@@ -7882,7 +8504,7 @@ async function executeAgentInvocationWithCapacityLease<
     finalizeResponse: options.output === "ui-message-stream"
       ? async (response) => {
           if (!isUIMessageStreamResponse(response)) return
-          const projection = hasRuntimeType(definition?.uiMessageStream, "function")
+          const projection = typeof definition?.uiMessageStream === "function"
             ? await definition.uiMessageStream(invocation)
             : definition?.uiMessageStream
           const renderedResponseStream = await applyOutputRenderers({
@@ -7955,9 +8577,9 @@ function invocationCancellationDriver(definition: unknown): AgentInvocationCance
   // SAFETY: Agent definition normalization stores the Driver kind and normalized Driver under these internal symbols.
   const internal = definition as { [baseAgentDriver]?: unknown, [baseAgentDriverKind]?: AgentDriverKind } | undefined
   const driver = internal?.[baseAgentDriver]
-  const provider = isRuntimeRecord(driver) && hasRuntimeType(driver.provider, "string") ? driver.provider : undefined
+  const provider = isRuntimeRecord(driver) && typeof driver.provider === "string" ? driver.provider : undefined
   const kind = internal?.[baseAgentDriverKind] ?? "model"
-  const cancellationDriver: { kind: "model" | "provider" | "run", provider?: string } = { kind: kind === "ask" ? "run" : kind }
+  const cancellationDriver: { kind: "model" | "provider" | "run", provider?: string } = { kind: kind === "ask" || kind === "external" ? "run" : kind }
   if (provider) cancellationDriver.provider = provider
   return agentInvocationCancellationDriver(cancellationDriver)
 }
@@ -7972,12 +8594,21 @@ async function executeAgentInvocation<
   input: AgentRunInput<CALL_OPTIONS>,
   options: AgentInvocationExecutionOptions,
 ): Promise<Response | AsyncIterable<StreamEvent> | unknown> {
+  assertAgentRunsInApp(agent, context)
+  await loadAgentHost()
+  // Streamed runs do not pass through withAgentIdentityOwner(), so attach the forge access here.
+  context = withForgeAccess(agent.channels, context)
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
   const definition = hasAgentDefinition(agent) ? agent as object : undefined
   // SAFETY: Replay sets this private boolean marker on its runtime; other runtimes may omit it.
   const exclusive = (context as AgentRuntimeContext & { [exclusiveAgentInvocation]?: boolean })[exclusiveAgentInvocation] === true
   // SAFETY: Only the trusted Workflow worker installs this private claim token.
   const inheritedClaim = (context as AgentRuntimeContext & { [inheritedAgentInvocationClaim]?: string })[inheritedAgentInvocationClaim]
+  // SAFETY: The webhook queue installs this private attempt metadata on its runtime context.
+  const queuedAttempt = (context as AgentRuntimeContext & { [queuedAgentInvocation]?: { reopenFailed: boolean, retryPending: boolean } })[queuedAgentInvocation]
+  const retryChannelItemFailure = (context as RetryableChannelItemContext)[channelItemRetryFailure]
+  // SAFETY: Only the Agent Workflow handler installs this private boolean marker.
+  const workflowAttempt = (context as AgentRuntimeContext & { [agentWorkflowExecutionContextKey]?: boolean })[agentWorkflowExecutionContextKey] === true
   // SAFETY: hasAgentDefinition validated the object before this internal contract assertion.
   let activity = exclusive || inheritedClaim ? undefined : createActiveAgentActivity(definition as AgentDefinition<TRuntimeConfig> | undefined, context)
   await activity?.update("queued")
@@ -8004,17 +8635,31 @@ async function executeAgentInvocation<
         // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
         agentName: agentInvocationName(definition as AgentDefinition, context),
         cancellationDriver: invocationCancellationDriver(definition),
+        executionMode: workflowAttempt ? "workflow" : "inline",
+        // A Workflow turn runs its Driver at most once. A retry must not take over the record of an interrupted Driver.
+        ...(workflowAttempt ? { driverAtMostOnce: true } : {}),
+        // Channel replay depends on the journal claim to prevent duplicate runs.
+        ...(exclusive || inheritedClaim ? { enforcement: "strict" } : {}),
         ...(inheritedClaim ? { replaceClaimToken: inheritedClaim } : {}),
+        ...(queuedAttempt ? { reopenFailed: queuedAttempt.reopenFailed, retryPending: queuedAttempt.retryPending } : {}),
+        ...(retryChannelItemFailure ? { retryPending: retryChannelItemFailure } : {}),
       })
       : undefined
+    // An earlier attempt reached the Driver. A claimed replay keeps its handoff conflict below while another owner holds the claim.
+    if (invocationJournal?.driverInterrupted && (invocationJournal.claimStatus === "owned" || !(exclusive || inheritedClaim))) {
+      const error = Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id: invocationJournal.id }), { isRetryable: false as const })
+      // While the earlier claim is still held, the failed state is written in the background when that claim expires.
+      await invocationJournal.finish("failed", error)
+      throw error
+    }
     if ((exclusive || inheritedClaim) && invocationJournal?.claimStatus !== "owned") {
-      if (invocationJournal?.claimStatus === "conflict") throw new AgentInvocationClaimConflict()
-      throw new Error("Could not acquire the Invocation execution claim.")
+      if (invocationJournal?.claimStatus === "conflict") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
+      throw agentDiagnostics.AGENT_INVOCATION_CLAIM_UNAVAILABLE()
     }
     // SAFETY: Workflow execution installs this private binding on the runtime context before handing off the claimed Invocation.
     if (inheritedClaim && !await invocationJournal?.confirmWorkflowDispatch((context as AgentRuntimeContext & { [agentInvocationWorkflowBinding]?: AgentInvocationWorkflowBinding })[agentInvocationWorkflowBinding])) {
       await invocationJournal?.releaseClaim()
-      throw new Error("Could not confirm the Workflow Invocation handoff.")
+      throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "confirm the Workflow Invocation handoff" })
     }
   }
   catch (error) {
@@ -8031,6 +8676,25 @@ async function executeAgentInvocation<
     }
     markAgentInvocationCallerAbortSignal(input, callerAbortSignal)
   }
+  const executionBudget = executionBudgetHasConstraints(input)
+    ? createExecutionBudget({
+        ...(input.executionBudget || {}),
+        ...(input.timeout !== undefined && input.executionBudget?.deadlineAt === undefined ? { deadlineAt: Date.now() + input.timeout } : {}),
+        signal: input.abortSignal,
+      })
+    : undefined
+  const callerAbortSignal = agentInvocationCallerAbortSignal(input)
+  const budgetInput = {
+    ...input,
+    abortSignal: executionBudget
+      ? input.abortSignal
+        ? AbortSignal.any([input.abortSignal, executionBudget.signal])
+        : executionBudget.signal
+      : input.abortSignal,
+  }
+  markAgentInvocationCallerAbortSignal(budgetInput, callerAbortSignal)
+  transferParsedAgentWorkflowInput(input, budgetInput)
+  input = budgetInput
   let preparedInvocation: AgentInvocationContext<TRuntimeConfig, CALL_OPTIONS> | undefined
   let release: (() => void) | undefined
   try {
@@ -8045,44 +8709,56 @@ async function executeAgentInvocation<
         options.kind,
         invocationJournal,
         options.tools,
+        options.capabilities,
+        executionBudget,
       )
     }
     if (preparedInvocation?.handledResponse) {
       const runningPersisted = await invocationJournal?.running()
       input.abortSignal?.throwIfAborted()
-      if (invocationJournal && !runningPersisted && !invocationJournal.reusedTerminal) throw new Error("Could not persist the Invocation running state.")
+      if (invocationJournal && !invocationJournal.reusedTerminal && ((!runningPersisted && !invocationJournal.startsUnconfirmed()) || (runningPersisted && !invocationJournal.dispatchAllowed()))) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "persist the Invocation running state" })
       await activity?.update("running")
-      return await executeAgentInvocationWithCapacityLease(agent, context, input, options, preparedInvocation, invocationJournal, activity)
+      return await executeAgentInvocationWithCapacityLease(agent, context, input, options, preparedInvocation, invocationJournal, activity, executionBudget)
     }
     release = definition
       ? await acquireAgentCapacity(definition, input.abortSignal)
       : undefined
   }
   catch (error) {
-    if (preparedInvocation) {
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      const workflowExecution = Boolean((context as AgentRuntimeContext & { [agentWorkflowExecutionContextKey]?: boolean })[agentWorkflowExecutionContextKey])
-      await finishPreparedInvocationFailure(preparedInvocation, error, workflowExecution)
+    try {
+      if (preparedInvocation) {
+        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+        const workflowExecution = Boolean((context as AgentRuntimeContext & { [agentWorkflowExecutionContextKey]?: boolean })[agentWorkflowExecutionContextKey])
+        await finishPreparedInvocationFailure(preparedInvocation, error, workflowExecution)
+      }
+      const status = invocationFailureWasCancelled(error, input.abortSignal) ? "cancelled" : "failed"
+      await invocationJournal?.finish(status, error)
+      await activity?.update(status, error)
+      throw error
     }
-    const status = invocationFailureWasCancelled(error, input.abortSignal) ? "cancelled" : "failed"
-    await invocationJournal?.finish(status, error)
-    await activity?.update(status, error)
-    throw error
+    finally {
+      executionBudget?.dispose()
+    }
   }
   if (!release) {
     try {
       const runningPersisted = await invocationJournal?.running()
       input.abortSignal?.throwIfAborted()
-      if (invocationJournal && !runningPersisted && !invocationJournal.reusedTerminal) throw new Error("Could not persist the Invocation running state.")
+      if (invocationJournal && !invocationJournal.reusedTerminal && ((!runningPersisted && !invocationJournal.startsUnconfirmed()) || (runningPersisted && !invocationJournal.dispatchAllowed()))) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "persist the Invocation running state" })
       await activity?.update("running")
       input.abortSignal?.throwIfAborted()
-      return await executeAgentInvocationWithCapacityLease(agent, context, input, options, preparedInvocation, invocationJournal, activity)
+      return await executeAgentInvocationWithCapacityLease(agent, context, input, options, preparedInvocation, invocationJournal, activity, executionBudget)
     }
     catch (error) {
-      const status = invocationFailureWasCancelled(error, input.abortSignal) ? "cancelled" : "failed"
-      await invocationJournal?.finish(status, error)
-      await activity?.update(status, error)
-      throw error
+      try {
+        const status = invocationFailureWasCancelled(error, input.abortSignal) ? "cancelled" : "failed"
+        await invocationJournal?.finish(status, error)
+        await activity?.update(status, error)
+        throw error
+      }
+      finally {
+        executionBudget?.dispose()
+      }
     }
   }
 
@@ -8095,7 +8771,7 @@ async function executeAgentInvocation<
   try {
     const runningPersisted = await invocationJournal?.running()
     input.abortSignal?.throwIfAborted()
-    if (invocationJournal && !runningPersisted && !invocationJournal.reusedTerminal) throw new Error("Could not persist the Invocation running state.")
+    if (invocationJournal && !invocationJournal.reusedTerminal && ((!runningPersisted && !invocationJournal.startsUnconfirmed()) || (runningPersisted && !invocationJournal.dispatchAllowed()))) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "persist the Invocation running state" })
     await activity?.update("running")
     return await executeAgentInvocationWithCapacityLease(agent, context, input, {
       ...options,
@@ -8109,56 +8785,41 @@ async function executeAgentInvocation<
           releaseOnce()
         }
       },
-    }, preparedInvocation, invocationJournal, activity)
+    }, preparedInvocation, invocationJournal, activity, executionBudget)
   }
   catch (error) {
-    const status = invocationFailureWasCancelled(error, input.abortSignal) ? "cancelled" : "failed"
-    await invocationJournal?.finish(status, error)
-    await activity?.update(status, error)
-    releaseOnce()
-    throw error
+    try {
+      const status = invocationFailureWasCancelled(error, input.abortSignal) ? "cancelled" : "failed"
+      await invocationJournal?.finish(status, error)
+      await activity?.update(status, error)
+      releaseOnce()
+      throw error
+    }
+    finally {
+      executionBudget?.dispose()
+    }
   }
 }
 
-export function runAgentInline<
+/** Installed as the internal `runAgentInline()` runner. Returns the raw output and throws failures. */
+async function runAgentInlineWithContext<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
   TOutput = unknown,
   TData = unknown,
 >(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
-  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
-  options: { output: "raw" },
-): Promise<unknown>
-export function runAgentInline<
-  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-  CALL_OPTIONS = unknown,
-  TOutput = unknown,
-  TData = unknown,
->(
-  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
-  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
-  options?: RunAgentInlineOptions,
-): Promise<TOutput | Response>
-export async function runAgentInline<
-  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-  CALL_OPTIONS = unknown,
-  TOutput = unknown,
-  TData = unknown,
->(
-  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
+  context: AgentRuntimeContextInput<TRuntimeConfig>,
   input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
   options: RunAgentInlineOptions = {},
 ): Promise<TOutput | Response> {
-  context = withAgentIdentityOwner(agent, context)
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  return await executeAgentInvocation(agent, context, input, {
+  return await executeAgentInvocation(agent, withAgentIdentityOwner(agent, withAgentRuntimeMemo(context)), input, {
     kind: "run",
     renderOutput: options.output !== "raw",
     tools: options.tools,
+    capabilities: options.capabilities,
+    onSessionLog: options.onSessionLog,
   }) as TOutput
 }
 
@@ -8172,7 +8833,7 @@ function agentInvocationSnapshotFromWorkflow<TOutput>(
       : run.status
   if (!status) return undefined
   return {
-    ...(run.status === "failed" && run.metadata !== undefined ? { error: run.metadata } : {}),
+    ...(run.status === "failed" && run.error !== undefined ? { error: run.error } : {}),
     id: run.id,
     ...(run.result !== undefined ? { output: run.result } : {}),
     status,
@@ -8180,7 +8841,7 @@ function agentInvocationSnapshotFromWorkflow<TOutput>(
 }
 
 function workflowOperationOutcome(error: unknown): "unsupported" | "unavailable" {
-  return hasRuntimeType(error, "object")
+  return typeof error === "object"
     && error !== null
     && "code" in error
     // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
@@ -8208,15 +8869,19 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
   const controllerOptions: BackedAgentInvocationOptions<TOutput | Response> = {
     cancel: async () => {
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      const snapshot = agentInvocationSnapshotFromWorkflow(await handle.cancel(run.id) as AgentWorkflowRun<TOutput>)
+      const [error, cancelled] = await handle.cancel(run.id)
+      if (error) throw error
+      const snapshot = agentInvocationSnapshotFromWorkflow(cancelled as AgentWorkflowRun<TOutput>)
       return await reconcileJournal(snapshot)
     },
     errorOutcome: workflowOperationOutcome,
     id: run.id,
-    inspect: async () => await reconcileJournal(agentInvocationSnapshotFromWorkflow(
+    inspect: async () => {
+      const [error, found] = await handle.getRun(run.id)
+      if (error) throw error
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      await handle.getRun(run.id) as AgentWorkflowRun<TOutput>,
-    )),
+      return await reconcileJournal(agentInvocationSnapshotFromWorkflow(found as AgentWorkflowRun<TOutput>))
+    },
     result: Promise.resolve(run),
   }
   if (settled) {
@@ -8269,7 +8934,7 @@ export async function startAgentInvocation<
   TData = unknown,
 >(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
+  context: AgentRuntimeContextInput<TRuntimeConfig>,
   input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
   options: {
     runId?: string
@@ -8277,7 +8942,8 @@ export async function startAgentInvocation<
     onInputHandoff?: () => void
   } = {},
 ): Promise<AgentInvocationController<TOutput | Response | AgentRunResult, CALL_OPTIONS>> {
-  const invocationContext = withAgentIdentityOwner(agent, context)
+  await loadAgentHost()
+  const invocationContext = withAgentIdentityOwner(agent, withAgentRuntimeMemo(context))
   const workflowContext = invocationContext.run?.activity && !invocationContext.run.activity.runId
     ? {
         ...invocationContext,
@@ -8300,37 +8966,12 @@ export async function startAgentInvocation<
   return createInlineAgentInvocationController(agent, invocationContext, input, options.runId)
 }
 
-export function runAgent<
-  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-  CALL_OPTIONS = unknown,
-  TOutput = unknown,
-  TData = unknown,
->(
-  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
-  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
-): Promise<[Error, null] | [null, TOutput | Response | AgentWorkflowRun<AgentWorkflowOutput<TOutput>>]>
-export function runAgent<
-  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-  CALL_OPTIONS = unknown,
-  TOutput = unknown,
-  TData = unknown,
-  const TSchemas extends Record<string, AgentToolSchema> = Record<string, AgentToolSchema>,
->(
-  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
-  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
-  options: RunAgentOptions<SchemaOwnedInvocationTools<TSchemas>> & { output: "drained", tools: SchemaOwnedInvocationTools<TSchemas> },
-): Promise<[Error, null] | [null, string]>
-export function runAgent<
-  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-  CALL_OPTIONS = unknown,
-  TOutput = unknown,
-  TData = unknown,
-  const TTools extends Record<string, AgentToolDefinition<any, any>> = Record<string, AgentToolDefinition<any, any>>,
->(
-  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
-  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
-  options: RunAgentOptions<TTools> & { output: "drained", tools?: TTools & CheckedInvocationTools<TTools> },
-): Promise<[Error, null] | [null, string]>
+/**
+ * Runs an Agent in this process and waits for its output. It returns `[error, result]`: `result.text` has the final
+ * text, and `result.output` has the Agent output. Streams are consumed before it returns. Pass the host Runtime
+ * Context, such as `getRuntimeContext(event)`, as `runtimeContext`. To start a Workflow run that you inspect or cancel
+ * later, use `startAgentInvocation()`.
+ */
 export function runAgent<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
@@ -8339,34 +8980,9 @@ export function runAgent<
   const TSchemas extends Record<string, AgentToolSchema> = Record<string, AgentToolSchema>,
 >(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
-  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
-  options: RunAgentOptions<SchemaOwnedInvocationTools<TSchemas>> & { output: "drained", tools: SchemaOwnedInvocationTools<TSchemas> },
-): Promise<AgentDrainedOutput<TOutput> | AgentWorkflowRun<AgentWorkflowOutput<TOutput>>>
-export function runAgent<
-  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-  CALL_OPTIONS = unknown,
-  TOutput = unknown,
-  TData = unknown,
-  const TTools extends Record<string, AgentToolDefinition<any, any>> = Record<string, AgentToolDefinition<any, any>>,
->(
-  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
-  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
-  options: RunAgentOptions<TTools> & { output: "drained", tools?: TTools & CheckedInvocationTools<TTools> },
-): Promise<AgentDrainedOutput<TOutput> | AgentWorkflowRun<AgentWorkflowOutput<TOutput>>>
-export function runAgent<
-  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-  CALL_OPTIONS = unknown,
-  TOutput = unknown,
-  TData = unknown,
-  const TSchemas extends Record<string, AgentToolSchema> = Record<string, AgentToolSchema>,
->(
-  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
   input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
   options: RunAgentOptions<SchemaOwnedInvocationTools<TSchemas>> & { tools: SchemaOwnedInvocationTools<TSchemas> },
-): Promise<TOutput | Response | AgentWorkflowRun<AgentWorkflowOutput<TOutput>>>
+): Promise<Result<AgentRunResult<TOutput>, AgentErrorCode>>
 export function runAgent<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
@@ -8375,10 +8991,9 @@ export function runAgent<
   const TTools extends Record<string, AgentToolDefinition<any, any>> = Record<string, AgentToolDefinition<any, any>>,
 >(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
   input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
   options: RunAgentOptions<TTools> & { tools?: TTools & CheckedInvocationTools<TTools> },
-): Promise<TOutput | Response | AgentWorkflowRun<AgentWorkflowOutput<TOutput>>>
+): Promise<Result<AgentRunResult<TOutput>, AgentErrorCode>>
 export function runAgent<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
@@ -8386,21 +9001,9 @@ export function runAgent<
   TData = unknown,
 >(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
-  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
-  options: Omit<RunAgentOptions, "tools"> & { output: "drained", tools?: Record<string, never> },
-): Promise<AgentDrainedOutput<TOutput> | AgentWorkflowRun<AgentWorkflowOutput<TOutput>>>
-export function runAgent<
-  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-  CALL_OPTIONS = unknown,
-  TOutput = unknown,
-  TData = unknown,
->(
-  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
   input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
   options?: Omit<RunAgentOptions, "tools"> & { tools?: Record<string, never> },
-): Promise<TOutput | Response | AgentWorkflowRun<AgentWorkflowOutput<TOutput>>>
+): Promise<Result<AgentRunResult<TOutput>, AgentErrorCode>>
 export async function runAgent<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
@@ -8408,56 +9011,169 @@ export async function runAgent<
   TData = unknown,
 >(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
-  contextOrInput: AgentRuntimeContext<TRuntimeConfig> | AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
-  inputOrOptions?: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>> | RunAgentOptions,
+  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
   options: RunAgentOptions = {},
-): Promise<TOutput | Response | AgentWorkflowRun<AgentWorkflowOutput<TOutput>> | [Error, null] | [null, string | TOutput | Response | AgentWorkflowRun<AgentWorkflowOutput<TOutput>>]> {
-  const standaloneDrainedOptions = inputOrOptions !== undefined
-    && hasRuntimeType(inputOrOptions, "object")
-    && "output" in inputOrOptions
-    && inputOrOptions.output === "drained"
-  const runtimeContextShape = hasRuntimeType(contextOrInput, "object")
-    && "runtime" in contextOrInput
-    && "memo" in contextOrInput
-    && "waitUntil" in contextOrInput
-  const hasContext = arguments.length === 4
-    || (inputOrOptions !== undefined && (
-      runtimeContextShape
-      || !standaloneDrainedOptions
-    ))
-  if (hasContext) {
-    // SAFETY: The three-argument overload requires a Runtime Context as its second argument.
-    return runAgentWithContext(agent, contextOrInput as AgentRuntimeContext<TRuntimeConfig>, inputOrOptions as AgentRunInput<CALL_OPTIONS>, options)
-  }
-  // SAFETY: The Runtime Context overload returned above; the remaining third argument contains invocation options.
-  const standaloneOptions = inputOrOptions as RunAgentOptions | undefined
-  const schedule = standaloneOptions?.schedule
-  const runtime = createRuntimeContext({ runtime: "unknown", run: { runId: schedule?.runId || schedule?.id || createTraceId() } })
-  const context: AgentRuntimeContext<TRuntimeConfig> = {
-    memo: runtime.memo,
-    run: runtime.run,
-    runtime: runtime.runtime,
-    waitUntil: schedule?.waitUntil ?? runtime.waitUntil,
-  }
+): Promise<Result<AgentRunResult<TOutput>, AgentErrorCode>> {
+  let runtime: ReturnType<typeof createInvocationRuntimeContext<TRuntimeConfig>> | undefined
+  const invocationInput = options.schedule ? withScheduleInput(input, options.schedule) : input
   try {
-    const binding = resolveAgentWorkflowRuntimeBinding(agent)
-    const hasInvocationTools = Object.keys(standaloneOptions?.tools || {}).length > 0
-    if (binding && "discoveryDefault" in binding && !hasInvocationTools) {
-      throw agentDiagnostics.AGENT_R0421({ message: "[vitehub] Standalone runAgent() cannot discover an Agent Workflow without a host context. Set runtime: false for inline execution, configure an explicit workflow(\"name\") binding, or use runAgent(agent, runtimeContext, input)." })
-    }
-    if (binding && standaloneOptions?.output === "drained" && !hasInvocationTools) {
-      throw new Error("[vitehub] Drained output requires inline execution; a Workflow returns a run handle.")
-    }
-    // SAFETY: The two-argument overload requires invocation input as its second argument.
-    const result = await runAgentWithContext(agent, context, contextOrInput as AgentRunInput<CALL_OPTIONS>, standaloneOptions)
+    await loadAgentHost()
+    runtime = createInvocationRuntimeContext<TRuntimeConfig>(options.runtimeContext, options.schedule)
+    let sessionLog: string | undefined
+    const output = await runAgentInlineWithContext(agent, runtime.context, invocationInput, {
+      capabilities: options.capabilities,
+      onSessionLog: path => { sessionLog = path },
+      tools: options.tools,
+    })
+    const result = await toPublicAgentRunResult<TOutput>(output)
     await runtime.flushWaitUntil()
-    return [null, standaloneOptions?.output === "drained" ? toAgentRunResult(result).text ?? "" : result]
+    return [undefined, sessionLog === undefined ? result : { ...result, sessionLog }]
   }
   catch (error) {
     // Finish owned background work without replacing the invocation's original failure.
-    await runtime.flushWaitUntil().catch(() => {})
-    return [isError(error) ? error : new Error(agentErrorMessage(error), { cause: error }), null]
+    await runtime?.flushWaitUntil().catch(() => {})
+    return [agentRunError(error, invocationFailureWasCancelled(error, input.abortSignal)), undefined]
   }
+}
+
+/**
+ * Streams an Agent in this process. The default output is an async iterable of typed Agent events.
+ * `output: "ui-message-stream"` returns an AI SDK UI message stream `Response` that a route can return.
+ * The tuple covers the start of the Invocation; errors during stream consumption reach the reader.
+ */
+export function streamAgent<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+  TData = unknown,
+>(
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>> & AgentDataCarrier<TData>,
+  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
+  options: StreamAgentOptions & { output: "ui-message-stream" },
+): Promise<Result<Response, AgentErrorCode>>
+export function streamAgent<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+  TData = unknown,
+>(
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>> & AgentDataCarrier<TData>,
+  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
+  options?: StreamAgentOptions & { output?: "events" },
+): Promise<Result<AsyncIterable<StreamEvent>, AgentErrorCode>>
+export async function streamAgent<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+  TData = unknown,
+>(
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>> & AgentDataCarrier<TData>,
+  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
+  options: StreamAgentOptions = {},
+): Promise<Result<Response | AsyncIterable<StreamEvent>, AgentErrorCode>> {
+  try {
+    await loadAgentHost()
+    const runtime = createInvocationRuntimeContext<TRuntimeConfig>(options.runtimeContext)
+    const output = await streamAgentInlineWithContext(agent, runtime.context, input, { output: options.output })
+    return [undefined, options.output === "ui-message-stream" ? toUIMessageStreamResponse(output) : toAgentEventStream(output)]
+  }
+  catch (error) {
+    return [agentRunError(error, invocationFailureWasCancelled(error, input.abortSignal)), undefined]
+  }
+}
+
+/**
+ * Creates the Runtime Context of a `runAgent()` or `streamAgent()` Invocation from the caller's host values.
+ * Without a caller `waitUntil`, the Invocation owns its background work and `flushWaitUntil()` waits for it.
+ */
+function createInvocationRuntimeContext<TRuntimeConfig extends AgentRuntimeConfig>(
+  callerContext: Partial<AgentRuntimeContextInput> | undefined,
+  schedule?: ScheduleRunContextLike,
+): { context: AgentRuntimeContext<TRuntimeConfig>, flushWaitUntil: () => Promise<void> } {
+  // Inside a running host, an Invocation, such as one a Schedule starts, gets the runtime capabilities
+  // that the generated routes give Agents. Capabilities from the caller override them key by key.
+  const hostCapabilities = agentHostCapabilities()
+  const capabilities = hostCapabilities
+    ? { ...hostCapabilities, ...callerContext?.capabilities }
+    : callerContext?.capabilities
+  // The Schedule owns Invocation work even when the caller also provides a host lifetime.
+  const hostWaitUntil = schedule?.waitUntil ?? callerContext?.waitUntil
+  const runtime = createRuntimeContext({
+    ...callerContext,
+    ...(capabilities ? { capabilities } : {}),
+    // SAFETY: The caller's Runtime Context carries the runtime config of the Agent it runs.
+    runtimeConfig: callerContext?.runtimeConfig as TRuntimeConfig | undefined,
+    runtime: callerContext?.runtime || "unknown",
+    run: {
+      ...callerContext?.run,
+      runId: schedule?.runId || schedule?.id || callerContext?.run?.runId || createTraceId(),
+    },
+    waitUntil: hostWaitUntil,
+  })
+  return {
+    context: {
+      ...callerContext,
+      ...(capabilities ? { capabilities } : {}),
+      // SAFETY: The caller's Runtime Context carries the runtime config of the Agent it runs.
+      runtimeConfig: callerContext?.runtimeConfig as TRuntimeConfig | undefined,
+      memo: runtime.memo,
+      run: runtime.run,
+      runtime: runtime.runtime,
+      waitUntil: runtime.waitUntil,
+    },
+    flushWaitUntil: hostWaitUntil ? async () => {} : async () => await runtime.flushWaitUntil(),
+  }
+}
+
+/** Adds the Schedule run to the Invocation context, where hooks and instructions read `context.schedule`. */
+function withScheduleInput<CALL_OPTIONS, TData>(
+  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, TData>,
+  schedule: ScheduleRunContextLike,
+): AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, TData> {
+  return copyAgentInvocationCallerAbortSignal(input, {
+    ...input,
+    context: {
+      ...input.context,
+      schedule: {
+        id: schedule.id,
+        kind: "schedule",
+        runId: schedule.runId || schedule.id,
+        scheduleId: schedule.scheduleId,
+        scheduledAt: schedule.scheduledAt,
+        target: schedule.target,
+      },
+    },
+  })
+}
+
+/**
+ * Streams and Responses are consumed into a run result with their final text, and a model Driver renders its own
+ * run result. Any other value is the Agent output, such as a `driver.output` schema value, and becomes `output`.
+ */
+async function toPublicAgentRunResult<TOutput>(value: unknown): Promise<AgentRunResult<TOutput>> {
+  if (isDrainableAgentOutput(value)) {
+    // SAFETY: Draining collects the run result while preserving the Driver's output value.
+    const result = await drainAgentRunOutput(value) as AgentRunResult<TOutput>
+    if (isRuntimeRecord(value) && renderedAgentRunResults.has(value)) return result
+    return { ...result, output: value as TOutput }
+  }
+  if (isRuntimeRecord(value) && renderedAgentRunResults.has(value)) return value
+  // SAFETY: A rendered inline Invocation that is not a stream or a Response returns the Agent's TOutput value.
+  return { ...toAgentRunResult(value), output: value as TOutput }
+}
+
+function toAgentEventStream(output: unknown): AsyncIterable<StreamEvent> {
+  // SAFETY: The events output mode emits normalized Agent stream events.
+  return isAsyncIterable(output) ? output as AsyncIterable<StreamEvent> : streamAgentOutputToEvents(output)
+}
+
+function toUIMessageStreamResponse(output: unknown): Response {
+  if (isResponse(output)) return output
+  if (output instanceof ReadableStream) return createAgentUIMessageStreamResponse({ stream: output })
+  if (isAsyncIterable(output)) return createAgentUIMessageStreamResponse({ stream: ReadableStream.from(output) })
+  throw agentDiagnostics.AGENT_UI_STREAM_MISSING()
+}
+
+/** Invocation tools and Capabilities hold functions that a Workflow cannot serialize, so they need an inline run. */
+function requiresInlineInvocation(options: RunAgentOptions | undefined): boolean {
+  return Object.keys(options?.tools || {}).length > 0 || Boolean(options?.capabilities?.length)
 }
 
 async function runAgentWithContext<
@@ -8466,23 +9182,15 @@ async function runAgentWithContext<
   TOutput = unknown,
 >(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
+  runtimeContext: AgentRuntimeContextInput<TRuntimeConfig>,
   input: AgentRunInput<CALL_OPTIONS>,
-  options: RunAgentOptions = {},
+  options: Omit<RunAgentOptions, "runtimeContext"> & { output?: "drained" } = {},
 ): Promise<TOutput | Response | AgentWorkflowRun<AgentWorkflowOutput<TOutput>>> {
+  await loadAgentHost()
+  let context = withAgentRuntimeMemo(runtimeContext)
   if (options.schedule) {
     const schedule = options.schedule
     const runId = schedule.runId || schedule.id
-    // SAFETY: The object check narrows schedule input before reading its optional discriminator.
-    const turn = schedule.input && hasRuntimeType(schedule.input, "object") && (schedule.input as { kind?: unknown }).kind === "agent-turn"
-      ? parseScheduledAgentTurnInput(schedule.input)
-      : undefined
-    const forwardedInput = copyAgentInvocationCallerAbortSignal(input, { ...input })
-    if (turn) {
-      delete forwardedInput.message
-      delete forwardedInput.messages
-      delete forwardedInput.prompt
-    }
     const memoValues = new Map<string, unknown>()
     context = {
       ...context,
@@ -8491,35 +9199,20 @@ async function runAgentWithContext<
         // SAFETY: This value was created for the same memo key by the caller's factory.
         return memoValues.get(key) as never
       },
-      run: { ...context.run, ...turn?.delivery, runId },
+      run: { ...context.run, runId },
       waitUntil: context.waitUntil ?? schedule.waitUntil ?? (() => {}),
     }
-    input = copyAgentInvocationCallerAbortSignal(input, {
-      ...forwardedInput,
-      context: {
-        ...input.context,
-        ...(turn ? { invoker: turn.invoker, [scheduledAgentTurnContextKey]: true } : {}),
-        schedule: {
-          id: schedule.id,
-          kind: "schedule",
-          runId,
-          scheduleId: schedule.scheduleId,
-          scheduledAt: schedule.scheduledAt,
-          target: schedule.target,
-        },
-      },
-      ...(turn ? { prompt: turn.prompt } : {}),
-    })
+    input = withScheduleInput(input, schedule)
   }
   const invocationContext = withAgentIdentityOwner(agent, context)
   const binding = resolveAgentWorkflowRuntimeBinding(agent)
-  const hasInvocationTools = Object.keys(options.tools || {}).length > 0
-  if (hasInvocationTools && binding && !("discoveryDefault" in binding)) {
-    throw new Error("[vitehub] Invocation tools cannot be used with an explicit Agent Workflow. Callable tools require inline execution.")
+  const runsInline = requiresInlineInvocation(options)
+  if (runsInline && binding && !("discoveryDefault" in binding)) {
+    throw agentDiagnostics.AGENT_INLINE_INVOCATION_WORKFLOW({ capabilities: Boolean(options.capabilities?.length) })
   }
   // Discovered Workflows are optional host defaults. Invocation-scoped functions
   // require an inline run because they cannot be serialized into Workflow input.
-  const workflow = hasInvocationTools ? undefined : await runAgentAsWorkflow<TRuntimeConfig, CALL_OPTIONS, TOutput>(agent, invocationContext, input)
+  const workflow = runsInline ? undefined : await runAgentAsWorkflow<TRuntimeConfig, CALL_OPTIONS, TOutput>(agent, invocationContext, input)
   if (workflow) {
     return workflow.run
   }
@@ -8530,15 +9223,27 @@ async function runAgentWithContext<
     await activity?.update(invocationFailureWasCancelled(error, input.abortSignal) ? "cancelled" : "failed", error)
     throw error
   }
-  const result = await runAgentInline(agent, invocationContext, input, { tools: hasInvocationTools ? options.tools : undefined })
+  const result = await runAgentInlineWithContext(agent, invocationContext, input, { tools: runsInline ? options.tools : undefined, capabilities: options.capabilities })
   // SAFETY: The caller requested the rendered output contract, including a collected stream result.
   return options.output === "drained" ? await drainAgentRunOutput(result) as TOutput : result
+}
+
+// Model Driver outputs without a schema do not become typed Agent output.
+const renderedAgentRunResults = new WeakSet<AgentRunResult>()
+
+function renderedAgentRunResult(result: AgentRunResult): AgentRunResult {
+  renderedAgentRunResults.add(result)
+  return result
+}
+
+function isDrainableAgentOutput(result: unknown): boolean {
+  return isResponse(result) || isAsyncIterable(result) || hasTraceableStreamResult(result) || isUIMessageStreamResult(result)
 }
 
 async function drainAgentRunOutput(result: unknown): Promise<unknown> {
   // Draining gives callers the final result only after stream-driven lifecycle
   // work and capacity release complete.
-  if (result instanceof Response) {
+  if (isResponse(result)) {
     return { raw: result, text: await result.text() }
   }
   if (isAsyncIterable(result) || hasTraceableStreamResult(result) || isUIMessageStreamResult(result)) {
@@ -8555,49 +9260,35 @@ async function drainAgentRunOutput(result: unknown): Promise<unknown> {
 
 }
 
-export async function streamAgentInline<
+async function streamAgentInlineWithContext<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
   TData = unknown,
 >(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>> & AgentDataCarrier<TData>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
+  context: AgentRuntimeContextInput<TRuntimeConfig>,
   input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
   options: { output?: "events" | "ui-message-stream" } = {},
-): Promise<Response | AsyncIterable<StreamEvent> | unknown> {
-  return await executeAgentInvocation(agent, context, input, {
+): Promise<unknown> {
+  return await executeAgentInvocation(agent, withAgentIdentityOwner(agent, withAgentRuntimeMemo(context)), input, {
     kind: "stream",
     output: options.output || "events",
   })
 }
 
-export async function streamAgent<
-  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-  CALL_OPTIONS = unknown,
-  TData = unknown,
->(
-  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>> & AgentDataCarrier<TData>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
-  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
-  options: { output?: "events" | "ui-message-stream" } = {},
-): Promise<Response | AsyncIterable<StreamEvent> | unknown> {
-  return await streamAgentInline(agent, context, input, options)
-}
-
-export async function getAgent<TContext extends AgentRuntimeContext>(
-  agent: AgentInput<TContext>,
-  context: TContext,
-): Promise<AgentAdapter> {
-  return await resolveAgent(agent, context)
-}
+installAgentRunners({
+  runAgentInline: runAgentInlineWithContext,
+  runAgentWithContext,
+  streamAgentInline: streamAgentInlineWithContext,
+})
 
 /** Publish a scheduler wait or progress update without creating an invocation. */
 export async function publishAgentActivity(
   agent: Pick<AgentDefinition, 'name' | 'channels'>,
-  options: { channelId: string, target: AgentActivityTarget, activity: AgentActivityUpdate },
+  options: { channelId: string, target: AgentActivityTarget, activity: AgentActivityUpdate, abortSignal?: AbortSignal },
 ): Promise<void> {
   const channel = agent.channels?.[options.channelId]
-  if (!channel?.activity) throw new Error(`Agent channel ${options.channelId} does not support activity.`)
+  if (!channel?.activity) throw agentDiagnostics.AGENT_CHANNEL_ACTIVITY_UNSUPPORTED({ channelId: options.channelId })
   const pending: Promise<unknown>[] = []
   const memoized = new Map<string, unknown>()
   await channel.activity.update({
@@ -8612,6 +9303,7 @@ export async function publishAgentActivity(
     channel,
     target: options.target,
     activity: { agentName: agent.name, ...options.activity },
+    abortSignal: options.abortSignal,
   })
   await Promise.all(pending)
 }

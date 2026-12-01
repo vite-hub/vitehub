@@ -1,23 +1,28 @@
 <script setup lang="ts">
-const title = "Portable Agents for Vite";
+const title = "Server primitives and Agents for Vite apps";
 const description =
-  "Define an Agent in one file. Choose its Driver, Workspace, and Capabilities, then run it across supported hosts.";
+  "ViteHub is an open-source Vite plugin. Use one API for databases, storage, queues, workflows, and AI Agents, and deploy to Cloudflare, Vercel, Netlify, or Node.";
 
-useSeo({
+useSeoMeta({
   title,
   description,
-  type: "website",
+  ogTitle: title,
+  ogDescription: description,
+  ogType: "website",
+  ogUrl: "https://vitehub.dev",
 });
 
-defineOgImage("Landing", {
-  title,
-  description: formatOgDescription(title, description),
-});
+// The home page is a Vue page. `content/index.md` is its Markdown twin for agents.
+useHead({ link: [{ rel: "alternate", type: "text/markdown", href: "https://vitehub.dev/raw/index.md" }] });
 
 useSchemaOrg([
+  defineWebSite({
+    name: "ViteHub",
+    description,
+  }),
   defineOrganization({
     name: "ViteHub",
-    description: "The open-source project that builds portable Agents and Server Primitives for Vite applications.",
+    description: "The open-source server layer for portable Vite applications.",
     url: "https://vitehub.dev",
     logo: "https://vitehub.dev/vitehub-logo.png",
     sameAs: [
@@ -32,9 +37,10 @@ useSchemaOrg([
     operatingSystem: "Cross-platform",
     downloadUrl: "https://www.npmjs.com/package/vite-hub",
     featureList: [
-      "Inspectable Agent Definitions and Capabilities",
-      "Portable Server Primitives for Vite applications",
-      "Provider Output for supported deployment hosts",
+      "One server API for every supported host",
+      "Server primitives for databases, storage, queues, and workflows",
+      "AI Agents defined in one file, with Channels for Slack, Discord, and Telegram",
+      "Inspectable provider output for production",
     ],
     offers: {
       price: 0,
@@ -47,8 +53,8 @@ useSchemaOrg([
 
 <template>
   <UMain class="bg-default text-default">
-    <LandingPrimitives />
     <LandingHero />
+    <LandingPortability />
     <LandingAgentStory />
     <LandingClosing />
   </UMain>

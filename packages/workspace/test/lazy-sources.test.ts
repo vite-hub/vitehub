@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { WorkspaceStore } from "../src/index.ts"
 
-import { normalizeWorkspaceSource, normalizeWorkspaceSources } from "../src/sources/config.ts"
+import { normalizeWorkspaceSource, normalizeWorkspaceSources, workspaceSourceGrantPaths } from "../src/sources/config.ts"
 import { createWorkspaceSourceView, invalidateWorkspaceSourceMaterialization } from "../src/sources/view.ts"
 import { markLiveWorkspaceSource } from "../src/sources/live.ts"
 import { custom, defineWorkspace, github, glob } from "../src/index.ts"
@@ -30,7 +30,11 @@ afterEach(async () => {
   resetWorkspaceRegistry()
   vi.restoreAllMocks()
   vi.useRealTimers()
-  await Promise.all(tempDirs.splice(0).map(path => rm(path, { recursive: true, force: true })))
+  await Promise.all(tempDirs.splice(0).flatMap(path => [
+    rm(path, { recursive: true, force: true }),
+    // A local Workspace store writes its metadata next to the root.
+    rm(`${path}.meta.json`, { force: true }),
+  ]))
 })
 
 describe("lazy sources", () => {
@@ -161,7 +165,7 @@ describe("lazy sources", () => {
   it("rejects unsafe custom file-list paths", () => {
     expect(() => custom({
       files: [{ content: "private", path: "../private.md" }],
-    })).toThrow("Workspace path escapes the workspace root")
+    })).toThrow("is not a relative path inside the Workspace root")
   })
 
   it("exposes source-backed behavior through the source view seam", async () => {
@@ -491,6 +495,9 @@ describe("lazy sources", () => {
           materialize: "startup",
           async getKeys() { return ["child/file.md"] },
           async getItem(key) { return { key, content: key } },
+          ...(local && stage === "abort" ? {
+            async getItems() { return [{ key: "child/file.md", content: "child/file.md" }] },
+          } : {}),
         }),
       },
     }
@@ -503,9 +510,18 @@ describe("lazy sources", () => {
       })
     }
     else vi.spyOn(store, "writeFile").mockRejectedValueOnce(new Error("write failed"))
-    const materialization = createWorkspaceSourceView(definition, store).materializeSources({ abortSignal: abort.signal })
+    let reportFailure!: () => void
+    const failed = new Promise<void>((resolve) => { reportFailure = resolve })
+    const materialization = createWorkspaceSourceView(definition, store).materializeSources({
+      abortSignal: abort.signal,
+      onProgress(event) {
+        if (event.status === "failed") reportFailure()
+      },
+    })
     if (stage === "abort") await expect(materialization).rejects.toThrow("write canceled")
     else await expect(materialization).resolves.toMatchObject({ sources: [{ status: "error", error: "write failed" }] })
+    // Abort rejects the caller before the Source finishes its failure checkpoint.
+    await failed
     vi.restoreAllMocks()
     await expect(store.stat("docs/child")).resolves.toBeUndefined()
     await store.mkdir("docs/child", { recursive: true })
@@ -1048,6 +1064,17 @@ describe("lazy sources", () => {
     ])
   })
 
+  it("ignores inherited mounts for inferred file sources and grants", () => {
+    const options = Object.assign(Object.create({ mount: "private" }), {
+      path: "safe.md",
+      content: "safe\n",
+    })
+    const [resolved] = normalizeWorkspaceSources({ docs: options as never })
+
+    expect(resolved).toMatchObject({ mountPath: "", source: { key: "safe.md", mount: undefined }, probeKeys: ["safe.md"] })
+    expect(workspaceSourceGrantPaths("docs", options as never)).toEqual(["safe.md", ".vitehub/sources/docs.json"])
+  })
+
   it("materializes build sources when a path explicitly requests them", async () => {
     const view = createWorkspaceSourceView({
       name: "build-source-path",
@@ -1151,7 +1178,7 @@ describe("lazy sources", () => {
   it("keeps lazy source roots virtual until first access then materializes the whole source", async () => {
     const getItem = vi.fn(async (key: string) => ({ key, path: key, content: `# ${key}\n` }))
     registerWorkspace("lazy-docs", defineWorkspace({
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         docs: custom({
           materialize: "lazy",
@@ -1442,7 +1469,7 @@ describe("lazy sources", () => {
 
     registerWorkspace("inferred-bulk-item-metadata", defineWorkspace({
       rootDir: root,
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         docs: globSource({ cwd: "docs", include: "*.md", materialize: "lazy" }),
       },
@@ -1574,7 +1601,7 @@ describe("lazy sources", () => {
 
     await expect(view.materializeSources({ sources: ["docs"] })).resolves.toMatchObject({
       sources: [expect.objectContaining({
-        error: expect.stringContaining("Workspace path escapes the workspace root"),
+        error: expect.stringContaining("is not a relative path inside the Workspace root"),
         status: "error",
       })],
     })
@@ -1902,7 +1929,7 @@ describe("lazy sources", () => {
     const active = first.materializeSources({ path: "docs" })
     await materializing
     const read = second.readFile("docs/a.md", { encoding: "utf8" })
-    await Promise.resolve()
+    await new Promise(resolve => setTimeout(resolve, 10))
     expect(getItems).toHaveBeenCalledOnce()
 
     release()
@@ -1992,7 +2019,7 @@ describe("lazy sources", () => {
     const first = createWorkspaceSourceView(definition, store).materializeSources({ path: "docs/a.md" })
     await started
     const second = createWorkspaceSourceView(definition, store).materializeSources({ path: "docs/b.md" })
-    await Promise.resolve()
+    await new Promise(resolve => setTimeout(resolve, 10))
     expect(getItem).toHaveBeenCalledOnce()
 
     release()
@@ -2467,7 +2494,7 @@ describe("lazy sources", () => {
 
     registerWorkspace("lazy-glob-live", defineWorkspace({
       rootDir: root,
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         docs: globSource({ cwd: "docs", include: "*.md", materialize: "lazy" }),
       },
@@ -2488,7 +2515,7 @@ describe("lazy sources", () => {
 
   it("keeps source-backed paths read-only while allowing normal store writes", async () => {
     registerWorkspace("lazy-writes", defineWorkspace({
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         docs: custom({
           materialize: "lazy",
@@ -2511,7 +2538,7 @@ describe("lazy sources", () => {
 
   it("materializes root-mounted lazy source paths before reads and keeps them read-only", async () => {
     registerWorkspace("lazy-root-files", defineWorkspace({
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         rootFiles: custom({
           materialize: "lazy",
@@ -2538,7 +2565,7 @@ describe("lazy sources", () => {
 
   it("rejects root-mounted lazy source mutations before materialization", async () => {
     registerWorkspace("lazy-root-prewrite", defineWorkspace({
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         rootFiles: custom({
           materialize: "lazy",
@@ -2668,7 +2695,7 @@ describe("lazy sources", () => {
   it("removes stale root-mounted lazy source files on refresh", async () => {
     let keys = ["AGENTS.md", "nested/stale.md"]
     registerWorkspace("lazy-root-refresh", defineWorkspace({
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         rootFiles: custom({
           materialize: "lazy",
@@ -2730,7 +2757,7 @@ describe("lazy sources", () => {
   it("materializes root-mounted lazy sources for scoped paths", async () => {
     const getItem = vi.fn(async (key: string) => ({ key, path: key, content: `# ${key}\n` }))
     registerWorkspace("lazy-root-scoped", defineWorkspace({
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         rootFiles: custom({
           materialize: "lazy",
@@ -2784,7 +2811,7 @@ describe("lazy sources", () => {
     const getItem = vi.fn(async (key: string) => ({ key, path: key, content: "hello\n" }))
 
     registerWorkspace("lazy-search", defineWorkspace({
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         docs: custom({
           materialize: "lazy",
@@ -2815,7 +2842,7 @@ describe("lazy sources", () => {
     }))
 
     registerWorkspace("lazy-fallback-search", defineWorkspace({
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         docs: custom({
           materialize: "lazy",
@@ -2943,7 +2970,7 @@ describe("lazy sources", () => {
     }))
 
     registerWorkspace("lazy-cache", defineWorkspace({
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         docs: custom({
           cache: { maxAge: 3600 },
@@ -2962,6 +2989,32 @@ describe("lazy sources", () => {
     vi.setSystemTime(new Date("2026-05-05T12:30:00Z"))
     await expect(workspace.readFile("docs/foo.md")).resolves.toBe("version 1\n")
     expect(getItem).toHaveBeenCalledTimes(1)
+  })
+
+  it("checks cached ownership from one mount listing", async () => {
+    const store = createMemoryWorkspaceStore()
+    const definition = {
+      name: "cached-ownership-list",
+      sources: {
+        docs: custom({
+          cache: { maxAge: 3600 },
+          materialize: "startup",
+          files: [
+            { path: "one.md", content: "one" },
+            { path: "two.md", content: "two" },
+          ],
+        }),
+      },
+    }
+    const view = createWorkspaceSourceView(definition, store)
+    await view.materializeSources()
+    const list = vi.spyOn(store, "list")
+    const stat = vi.spyOn(store, "stat")
+
+    await view.materializeSources()
+
+    expect(list).toHaveBeenCalledWith("docs", { recursive: true })
+    expect(stat.mock.calls.some(([path]) => path === "docs/one.md" || path === "docs/two.md")).toBe(false)
   })
 
   it("refreshes expired cached materialization across Workspace facades", async () => {
@@ -3440,7 +3493,6 @@ describe("lazy sources", () => {
   })
 
   it("fences pending startup materialization before build synchronization resets its mount", async () => {
-    const invalidate = vi.spyOn(await import("../src/sources/view.ts"), "invalidateWorkspaceSourceMaterialization")
     let releaseFirst!: () => void
     const blocked = new Promise<void>((resolve) => { releaseFirst = resolve })
     let firstStarted!: () => void
@@ -3474,8 +3526,10 @@ describe("lazy sources", () => {
     const materializing = view.materializeSources({ sources: ["generated"] })
     await started
     const synchronizing = syncWorkspaceDefinition(definition, store)
-    await expect(Promise.race([synchronizing.then(() => "synced"), Promise.resolve("pending")])).resolves.toBe("pending")
-    await vi.waitFor(() => expect(invalidate).toHaveBeenCalledWith(definition, store, ["generated"]))
+    let synced = false
+    void synchronizing.then(() => { synced = true }, () => { synced = true })
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(synced).toBe(false)
     releaseFirst()
     await expect(materializing).resolves.toMatchObject({
       sources: [expect.objectContaining({ source: "generated", status: "error" })],

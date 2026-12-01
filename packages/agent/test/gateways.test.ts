@@ -5,9 +5,12 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { discoverAgentGatewayEnv } from "../src/channel-env-discovery.ts"
-import { anthropic, cliproxy, cloudflareAccess, defineGateway, litellm, ollama, openai, openrouter, vercel } from "../src/gateways.ts"
-import { createAgentInspectionMetadata, defineAgent } from "../src/index.ts"
+import { anthropic, cliproxy, cloudflare, cloudflareAccess, defineAiGateway, litellm, ollama, openai, openrouter, typesafe, vercel } from "@vite-hub/gateways"
+import { claudeCodeDriver, codexDriver, defineAgent } from "../src/index.ts"
+import { createAgentInspectionMetadata } from "../src/workspace-agent.ts"
+import { languageModel } from "@vite-hub/gateways/ai-sdk"
 import { normalizeAgentDriver } from "../src/internal/agent-driver.ts"
+import { materializeAgentModel } from "../src/internal/agent-model.ts"
 import { resolveAgentDriverGateway } from "../src/internal/agent-gateway.ts"
 
 const context = { purpose: "inspection" } as never
@@ -17,13 +20,13 @@ afterEach(() => {
 })
 
 describe("gateway presets", () => {
-  it("maps each preset to the base URL that each Driver expects", () => {
-    expect(cliproxy({ url: "https://proxy.example/v1/" }).baseURL).toEqual({ "codex": "https://proxy.example/v1", "claude-code": "https://proxy.example" })
-    expect(litellm({ url: "http://litellm:4000" }).baseURL).toEqual({ "codex": "http://litellm:4000/v1", "claude-code": "http://litellm:4000" })
-    expect(ollama({ url: "http://gpu:11434" }).baseURL).toEqual({ "codex": "http://gpu:11434/v1", "claude-code": "http://gpu:11434" })
-    expect(openrouter().baseURL).toEqual({ "codex": "https://openrouter.ai/api/v1", "claude-code": "https://openrouter.ai/api" })
-    expect(vercel().baseURL).toEqual({ "codex": "https://ai-gateway.vercel.sh/codex/v1", "claude-code": "https://ai-gateway.vercel.sh/claude-code" })
-    expect(openai().baseURL).toEqual({ codex: "https://api.openai.com/v1" })
+  it("maps each preset to the base URLs its routes expect", () => {
+    expect(cliproxy({ url: "https://proxy.example/v1/" }).baseURL).toEqual({ "codex": "https://proxy.example/v1", "claude-code": "https://proxy.example", "gemini": "https://proxy.example", "openai-compatible": "https://proxy.example/v1" })
+    expect(litellm({ url: "http://litellm:4000" }).baseURL).toEqual({ "codex": "http://litellm:4000/v1", "claude-code": "http://litellm:4000", "gemini": "http://litellm:4000", "openai-compatible": "http://litellm:4000/v1" })
+    expect(ollama({ url: "http://gpu:11434" }).baseURL).toEqual({ "codex": "http://gpu:11434/v1", "claude-code": "http://gpu:11434", "openai-compatible": "http://gpu:11434/v1" })
+    expect(openrouter().baseURL).toEqual({ "codex": "https://openrouter.ai/api/v1", "claude-code": "https://openrouter.ai/api", "openai-compatible": "https://openrouter.ai/api/v1" })
+    expect(vercel().baseURL).toEqual({ "codex": "https://ai-gateway.vercel.sh/codex/v1", "claude-code": "https://ai-gateway.vercel.sh/claude-code", "openai-compatible": "https://ai-gateway.vercel.sh/v1" })
+    expect(openai().baseURL).toEqual({ "codex": "https://api.openai.com/v1", "openai-compatible": "https://api.openai.com/v1" })
     expect(anthropic().baseURL).toEqual({ "claude-code": "https://api.anthropic.com" })
   })
 
@@ -32,13 +35,13 @@ describe("gateway presets", () => {
   })
 
   it("validates custom gateways", () => {
-    expect(() => defineGateway({ name: "x", baseURL: {} })).toThrow('must set a baseURL for "codex" or "claude-code"')
-    expect(() => defineGateway({ name: "x", baseURL: { codex: "ftp://proxy" }, apiKey: "k" })).toThrow("http or https URL")
-    expect(() => defineGateway({ name: "x", baseURL: { codex: "https://proxy" } })).toThrow("needs apiKey or apiKeyEnv")
-    expect(() => defineGateway({ name: "x", baseURL: { codex: "https://proxy" }, apiKey: "k", headers: { "bad header": "v" } })).toThrow("not a valid HTTP header name")
-    expect(() => defineGateway({ name: "x", baseURL: { codex: "https://proxy" }, apiKey: "k", headers: { Authorization: "v" } })).toThrow("sets the API key with apiKey")
+    expect(() => defineAiGateway({ name: "x", baseURL: {} })).toThrow('must set a baseURL for "codex", "claude-code", "gemini", "openai-compatible"')
+    expect(() => defineAiGateway({ name: "x", baseURL: { codex: "ftp://proxy" }, apiKey: "k" })).toThrow("http or https URL")
+    expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" } })).toThrow("needs apiKey or apiKeyEnv")
+    expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" }, apiKey: "k", headers: { "bad header": "v" } })).toThrow("not a valid HTTP header name")
+    expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" }, apiKey: "k", headers: { Authorization: "v" } })).toThrow("sets the API key with apiKey")
     // SAFETY: This fixture supplies an unknown option to test runtime validation.
-    expect(() => defineGateway({ name: "x", baseURL: { codex: "https://proxy" }, apiKey: "k", url: "https://proxy" } as never)).toThrow("does not support: url")
+    expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" }, apiKey: "k", url: "https://proxy" } as never)).toThrow("does not support: url")
   })
 })
 
@@ -62,6 +65,7 @@ describe("gateway resolution", () => {
       '-c "model_providers.vitehub.name=\\"cliproxy\\""',
       '-c "model_providers.vitehub.base_url=\\"https://proxy.example/v1\\""',
       '-c "model_providers.vitehub.wire_api=\\"responses\\""',
+      '-c "model_providers.vitehub.stream_max_retries=10"',
       '-c "model_providers.vitehub.env_key=\\"VITEHUB_GATEWAY_API_KEY\\""',
       '-c "model_providers.vitehub.env_http_headers={\\"CF-Access-Client-Id\\"=\\"VITEHUB_GATEWAY_HEADER_0\\",\\"CF-Access-Client-Secret\\"=\\"VITEHUB_GATEWAY_HEADER_1\\"}"',
     ].join(" "))
@@ -70,7 +74,7 @@ describe("gateway resolution", () => {
   })
 
   it("sends an x-api-key gateway key as a Codex header", async () => {
-    const gateway = defineGateway({ name: "keyed", baseURL: { codex: "https://keyed.example/v1" }, apiKey: "k", auth: "x-api-key" })
+    const gateway = defineAiGateway({ name: "keyed", baseURL: { codex: "https://keyed.example/v1" }, apiKey: "k", auth: "x-api-key" })
     const resolved = await resolveAgentDriverGateway(gateway, "codex", context)
     expect(resolved.launchArgs).not.toContain("env_key")
     expect(resolved.launchArgs).toContain('env_http_headers={\\"x-api-key\\"=\\"VITEHUB_GATEWAY_API_KEY\\"}')
@@ -184,23 +188,38 @@ describe("gateway Server Env", () => {
       await mkdir(join(root, "server", "agents", "plain"), { recursive: true })
       await writeFile(join(root, "server", "agents", "dev", "agent.ts"), [
         `import { defineAgent } from "vite-hub/agent"`,
-        `import { cliproxy, cloudflareAccess as access } from "vite-hub/agent/gateways"`,
-        `export default defineAgent({ driver: { kind: "codex", gateway: cliproxy({ headers: access() }) } })`,
+        `import { cliproxy, cloudflareAccess as access } from "vite-hub/gateways"`,
+        `export default defineAgent({ driver: codexDriver({ gateway: cliproxy({ headers: access() }) }) })`,
+      ].join("\n"))
+      await mkdir(join(root, "server", "agents", "labels"), { recursive: true })
+      await writeFile(join(root, "server", "agents", "labels", "agent.ts"), [
+        `import { defineAgent } from "vite-hub/agent"`,
+        `import { cloudflare } from "vite-hub/gateways"`,
+        `const gateway = cloudflare()`,
+        `export default defineAgent({ driver: { run: async ({ prompt }) => ({ output: await gateway.ask(prompt, {}) }) } })`,
       ].join("\n"))
       await writeFile(join(root, "server", "agents", "plain", "agent.ts"), [
         `import { defineAgent } from "vite-hub/agent"`,
         `const vercel = () => ({})`,
-        `export default defineAgent({ driver: { kind: "codex", gateway: vercel() } })`,
+        `export default defineAgent({ driver: codexDriver({ gateway: vercel() }) })`,
       ].join("\n"))
 
       expect(discoverAgentGatewayEnv({ rootDir: root })).toEqual({
         cliproxy: {
-          apiKey: { names: ["CLIPROXY_API_KEY"], required: false, secret: true },
-          url: { names: ["CLIPROXY_URL"], required: false, secret: false },
+          apiKey: { names: ["CLIPROXY_API_KEY"], required: false, secret: true, description: expect.any(String) },
+          url: { names: ["CLIPROXY_URL"], required: false, secret: false, description: expect.any(String) },
+        },
+        cloudflare: {
+          accountId: { names: ["CLOUDFLARE_ACCOUNT_ID"], required: false, secret: false, description: expect.any(String) },
+          gatewayId: { names: ["CLOUDFLARE_AI_GATEWAY_ID"], required: false, secret: false, description: expect.any(String) },
+          providerApiKey: { names: ["CLOUDFLARE_AI_GATEWAY_API_KEY"], required: false, secret: true, description: expect.any(String) },
+          slug: { names: ["CLOUDFLARE_AI_GATEWAY_SLUG"], required: false, secret: false, description: expect.any(String) },
+          token: { names: ["CLOUDFLARE_AI_GATEWAY_TOKEN"], required: false, secret: true, description: expect.any(String) },
+          typesafeApiKey: { names: ["TYPESAFE_API_KEY"], required: false, secret: true, description: expect.any(String) },
         },
         cloudflareAccess: {
-          clientId: { names: ["CF_ACCESS_CLIENT_ID"], required: false, secret: true },
-          clientSecret: { names: ["CF_ACCESS_CLIENT_SECRET"], required: false, secret: true },
+          clientId: { names: ["CF_ACCESS_CLIENT_ID"], required: false, secret: true, description: expect.any(String) },
+          clientSecret: { names: ["CF_ACCESS_CLIENT_SECRET"], required: false, secret: true, description: expect.any(String) },
         },
       })
     }
@@ -210,9 +229,51 @@ describe("gateway Server Env", () => {
   })
 })
 
+describe("gateway Server Env from server files", () => {
+  it("declares the presets that any server file uses, such as a Channel that asks a question", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-gateway-env-"))
+    try {
+      await mkdir(join(root, "server", "channels", "airtable"), { recursive: true })
+      await mkdir(join(root, "server", "utils"), { recursive: true })
+      await writeFile(join(root, "server", "channels", "airtable", "duplicates.ts"), [
+        `import { defineChannel } from "vite-hub/channels"`,
+        `import { defineChoices } from "vite-hub/choices"`,
+        `import { vercel } from "vite-hub/gateways"`,
+        `export const duplicates = defineChoices({ gateway: vercel(), groups: { duplicate: { label: "Duplicate", multiple: false, options: [{ value: "yes", label: "Yes" }, { value: "no", label: "No" }] } } })`,
+        `export default defineChannel({})`,
+      ].join("\n"))
+      await writeFile(join(root, "server", "utils", "jev.ts"), [
+        `import { openrouter } from "@vite-hub/gateways"`,
+        `export const jev = openrouter()`,
+      ].join("\n"))
+      await writeFile(join(root, "server", "utils", "plain.ts"), `export const anthropic = () => ({})\nanthropic()\n`)
+      await writeFile(join(root, "server", "utils", "jev.test.ts"), `import { openai } from "vite-hub/gateways"\nopenai()\n`)
+
+      expect(discoverAgentGatewayEnv({ rootDir: root })).toEqual({
+        openrouter: { apiKey: { names: ["OPENROUTER_API_KEY"], required: false, secret: true, description: expect.any(String) } },
+        vercel: {
+          apiKey: { names: ["AI_GATEWAY_API_KEY"], required: false, secret: true, description: expect.any(String) },
+          oidcToken: { names: ["VERCEL_OIDC_TOKEN"], required: false, secret: true, description: expect.any(String) },
+        },
+      })
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+})
+
+describe("AI SDK models through a gateway", () => {
+  it("runs an AI SDK model Driver on languageModel() without the Vercel AI Gateway", async () => {
+    const model = languageModel(openrouter({ apiKey: "k" }), "google/gemini-3-flash")
+    expect(() => defineAgent({ driver: { model } })).not.toThrow()
+    await expect(materializeAgentModel(model, {})).resolves.toBe(model)
+  })
+})
+
 describe("driver.gateway", () => {
   it("replaces inherited Codex credentials and reports the gateway", () => {
-    const parent = defineAgent({ name: "stable", driver: { kind: "codex", credentials: () => "{}" } })
+    const parent = defineAgent({ name: "stable", driver: codexDriver({ credentials: () => "{}" }) })
     const agent = defineAgent({ extends: parent, name: "dev", driver: { gateway: cliproxy({ url: "https://proxy.example", apiKey: "k" }) } })
     const metadata = createAgentInspectionMetadata(agent).config?.driver
     expect(metadata?.provider).toMatchObject({ gateway: "cliproxy" })
@@ -221,23 +282,34 @@ describe("driver.gateway", () => {
   })
 
   it("skips credential-only rules for credentials that a gateway replaces", () => {
-    const parent = defineAgent({ name: "stable", driver: { kind: "codex", credentials: () => "{}", credentialProfile: "stable" } })
+    const parent = defineAgent({ name: "stable", driver: codexDriver({ credentials: () => "{}", credentialProfile: "stable" }) })
     expect(() => defineAgent({
       extends: parent,
       name: "dev",
       driver: { gateway: cliproxy({ url: "https://proxy.example", apiKey: "k" }), providerSettings: { shadowHomePath: "/tmp/codex" }, env: { CODEX_HOME: "/tmp/codex" } },
     })).not.toThrow()
-    const child = defineAgent({ extends: defineAgent({ name: "stable", driver: { kind: "codex", credentials: () => "{}" } }), name: "dev", driver: { gateway: cliproxy({ url: "https://proxy.example", apiKey: "k" }), sessionStorePath: ".vitehub/sessions.db" } })
+    const child = defineAgent({ extends: defineAgent({ name: "stable", driver: codexDriver({ credentials: () => "{}" }) }), name: "dev", driver: { gateway: cliproxy({ url: "https://proxy.example", apiKey: "k" }), sessionStorePath: ".vitehub/sessions.db" } })
     expect(createAgentInspectionMetadata(child).config?.driver.provider).toMatchObject({ gateway: "cliproxy", sessionStore: "sqlite" })
   })
 
   it("rejects a gateway that does not serve the Driver", () => {
-    expect(() => defineAgent({ driver: { kind: "claude-code", gateway: openai() } })).toThrow('Gateway "openai" does not serve the claude-code Driver')
+    // @ts-expect-error The Claude Code Driver type accepts only gateways with a claude-code URL.
+    expect(() => defineAgent({ driver: claudeCodeDriver({ gateway: openai() }) })).toThrow('Gateway "openai" does not serve the claude-code Driver')
+    // @ts-expect-error The Codex Driver type accepts only gateways with a codex URL.
+    expect(() => defineAgent({ driver: codexDriver({ gateway: typesafe({ apiKey: "k" }) }) })).toThrow('Gateway "typesafe" does not serve the codex Driver')
+    // @ts-expect-error cloudflare() serves AI SDK models and ask(), not Drivers.
+    expect(() => defineAgent({ driver: codexDriver({ gateway: cloudflare({ typesafeApiKey: "k" }) }) })).toThrow('Gateway "cloudflare" does not serve the codex Driver')
+  })
+
+  it("routes Driver requests through a gateway that also answers Jev questions", async () => {
+    const gateway = vercel({ apiKey: "gateway-key" })
+    expect(() => defineAgent({ driver: codexDriver({ gateway }) })).not.toThrow()
+    expect((await resolveAgentDriverGateway(gateway, "codex", context)).environment).toEqual({ VITEHUB_GATEWAY_API_KEY: "gateway-key" })
   })
 
   it("rejects driver.env values that the gateway owns", () => {
     expect(() => normalizeAgentDriver({
-      driver: { kind: "claude-code", env: { ANTHROPIC_BASE_URL: "https://other.example" }, gateway: vercel() },
+      driver: claudeCodeDriver({ env: { ANTHROPIC_BASE_URL: "https://other.example" }, gateway: vercel() }),
     })).toThrow("driver.gateway }) sets ANTHROPIC_BASE_URL")
   })
 

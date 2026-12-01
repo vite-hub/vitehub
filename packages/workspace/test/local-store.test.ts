@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { chmod, chown, copyFile, link, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join, normalize } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -46,6 +46,10 @@ function metadataRoot(root: string) {
   return `${root}/.vitehub/file-metadata`
 }
 
+function privateGateFor(path: unknown, gate: string) {
+  return normalize(String(path)).startsWith(join(dirname(gate), `.recovery-${basename(gate)}-`))
+}
+
 describe("reserved Source metadata validation", () => {
   it.each(["bytes", "conditional", "stream"] as const)("rejects invalid Source metadata before %s publication", async (kind) => {
     const store = await createStore()
@@ -80,9 +84,6 @@ afterEach(async () => {
   vi.clearAllMocks()
   await Promise.all(tempDirs.splice(0).flatMap(path => [
     path,
-    `${path}.vitehub-lock`,
-    `${path}.vitehub-locks`,
-    `${path}.vitehub-file-metadata`,
     `${path}.meta.json`,
   ]).map(path => rm(path, { recursive: true, force: true })))
 })
@@ -99,13 +100,12 @@ describe("local workspace store", () => {
 
     const entries = await store.list(prefix)
     expect(entries.map(entry => entry.path)).toEqual(paths.toSorted((a, b) => a.localeCompare(b)))
-    const ancestors = ["packages", "packages/demo", prefix].map(path => `${root}/.vitehub/locks/${createHash("sha256").update(path).digest("hex")}.gate/owner`)
-    const ancestorOpens = vi.mocked(open).mock.calls.filter(([path]) => ancestors.includes(String(path)))
+    const ancestors = ["packages", "packages/demo", prefix].map(path => `${root}/.vitehub/locks/${createHash("sha256").update(path).digest("hex")}.gate`)
+    const ancestorOpens = vi.mocked(open).mock.calls.filter(([path]) => ancestors.some(gate => privateGateFor(path, gate)))
     expect(ancestorOpens).toHaveLength(ancestors.length * 2)
-    // Each file retains its own read registration and cleanup gate.
     for (const path of paths) {
-      const gate = `${root}/.vitehub/locks/${createHash("sha256").update(path).digest("hex")}.gate/owner`
-      expect(vi.mocked(open).mock.calls.filter(([path]) => String(path) === gate)).toHaveLength(2)
+      const gate = `${root}/.vitehub/locks/${createHash("sha256").update(path).digest("hex")}.gate`
+      expect(vi.mocked(open).mock.calls.filter(([path]) => privateGateFor(path, gate))).toHaveLength(2)
     }
   })
 
@@ -230,7 +230,7 @@ describe("local workspace store", () => {
     const paths = Array.from({ length: 12 }, (_, index) => `${root}/docs/${String(index).padStart(2, "0")}.txt`)
     await Promise.all(paths.map(path => writeFile(path, "entry")))
     const actualStat = vi.mocked(stat).getMockImplementation()!
-    const actualMkdir = vi.mocked(mkdir).getMockImplementation()!
+    const actualLstat = vi.mocked(lstat).getMockImplementation()!
     const parentGate = `${root}/.vitehub/locks/${createHash("sha256").update("docs").digest("hex")}.gate`
     let release!: () => void, observed!: () => void, queued!: () => void
     const paused = new Promise<void>(resolve => { release = resolve })
@@ -261,14 +261,12 @@ describe("local workspace store", () => {
     try {
       await reached
       // Make the writer enter its polling delay while the first batch is held.
-      await actualMkdir(parentGate)
+      await mkdir(parentGate)
       externalGateHeld = true
-      vi.mocked(mkdir).mockImplementation(async (...args) => {
-        try { return await actualMkdir(...args) }
-        catch (error) {
-          if (String(args[0]) === parentGate) queued()
-          throw error
-        }
+      vi.mocked(lstat).mockImplementation(async (...args) => {
+        const info = await actualLstat(...args)
+        if (String(args[0]) === parentGate) queued()
+        return info
       })
       removing = store.rm("docs", { recursive: true }).then(() => { removed = true })
       await parentQueued
@@ -284,7 +282,7 @@ describe("local workspace store", () => {
       await Promise.allSettled([listing, removing])
       clock.mockRestore()
       vi.mocked(stat).mockImplementation(actualStat)
-      vi.mocked(mkdir).mockImplementation(actualMkdir)
+      vi.mocked(lstat).mockImplementation(actualLstat)
     }
   })
 
@@ -354,7 +352,7 @@ describe("local workspace store", () => {
     }
   })
 
-  it("keeps a missing target guarded when stale metadata cleanup fails", async () => {
+  it("rolls back an interrupted removal and keeps a restored file without its old metadata", async () => {
     const store = await createStore()
     const root = tempDirs.at(-1)!
     await store.writeFile("missing", { path: "missing", content: "old", metadata: { source: "docs" } })
@@ -371,7 +369,23 @@ describe("local workspace store", () => {
       vi.mocked(rm).mockImplementation(actual.rm)
     }
     await writeFile(`${root}/missing`, "new")
-    await expect(createLocalWorkspaceStore(root).readFile("missing")).rejects.toThrow("Interrupted Workspace removal")
+    const file = await createLocalWorkspaceStore(root).readFile("missing")
+    expect(new TextDecoder().decode(file?.content as Uint8Array)).toBe("new")
+    expect(file?.metadata).toBeUndefined()
+    expect(await readdir(`${root}/.vitehub/file-removals`)).toEqual([])
+  })
+
+  it.each(["filesystem", "process"] as const)("rolls back a removal that a stopped process left before %s-locked listing", async (locks) => {
+    const store = await createStore()
+    const root = tempDirs.at(-1)!
+    await store.writeFile("docs/limits.md", { path: "docs/limits.md", content: "limits", metadata: { source: "docs" } })
+    await mkdir(`${root}/.vitehub/file-removals`, { mode: 0o700 })
+    await writeFile(`${root}/.vitehub/file-removals/${createHash("sha256").update("docs/limits.md").digest("hex")}`, "")
+    const restarted = createLocalWorkspaceStore(root, { locks })
+    await expect(restarted.list("", { recursive: true })).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ path: "docs/limits.md", metadata: undefined })]))
+    await expect(restarted.snapshot()).resolves.toHaveProperty("entries")
+    await expect(restarted.readFile("docs/limits.md")).resolves.toMatchObject({ metadata: undefined })
+    expect(await readdir(`${root}/.vitehub/file-removals`)).toEqual([])
   })
 
   it.each(["file", "directory"])("keeps metadata readable after rejected non-recursive %s removal", async (kind) => {
@@ -401,7 +415,7 @@ describe("local workspace store", () => {
     expect(await readdir(`${root}/.vitehub/file-removals`)).toEqual([])
   })
 
-  it.each([false, true])("rejects restored ownership after interrupted removal, recursive: %s", async (recursive) => {
+  it.each([false, true])("drops restored ownership after interrupted removal, recursive: %s", async (recursive) => {
     const store = await createStore()
     const root = tempDirs.at(-1)!
     const path = recursive ? "docs/file.txt" : "file.txt"
@@ -433,10 +447,10 @@ describe("local workspace store", () => {
       vi.mocked(rm).mockImplementation(actual.rm)
     }
     for (const reader of [store, createLocalWorkspaceStore(root)]) {
-      await expect(reader.readFile(path)).rejects.toThrow("Interrupted Workspace removal")
-      await expect(reader.stat(path)).rejects.toThrow("Interrupted Workspace removal")
-      await expect(reader.list("", { recursive: true })).rejects.toThrow("Interrupted Workspace removal")
-      await expect(reader.snapshot()).rejects.toThrow("Interrupted Workspace removal")
+      await expect(reader.readFile(path)).resolves.toMatchObject({ metadata: undefined })
+      await expect(reader.stat(path)).resolves.toMatchObject({ metadata: undefined })
+      await expect(reader.list("", { recursive: true })).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ path, metadata: undefined })]))
+      await expect(reader.snapshot()).resolves.toHaveProperty("entries")
     }
     await createLocalWorkspaceStore(root).rm(removedPath, { recursive, force: true })
     if (recursive) await mkdir(`${root}/docs`)
@@ -477,12 +491,12 @@ describe("local workspace store", () => {
     const root = tempDirs.at(-1)!
     await mkdir(`${root}/docs/nested`, { recursive: true })
     for (let index = 0; index < 70; index++) await writeFile(`${root}/docs/nested/${index}.txt`, "hello")
-    const { mkdir: actualMkdir } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
+    const { rename: actualRename } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     let collisions = 0
-    vi.mocked(mkdir).mockImplementation(async (path, options) => {
-      try { return await actualMkdir(path, options as Parameters<typeof actualMkdir>[1]) }
+    vi.mocked(rename).mockImplementation(async (from, to) => {
+      try { return await actualRename(from, to) }
       catch (error) {
-        if (String(path).endsWith(".gate") && Reflect.get(Object(error), "code") === "EEXIST") collisions++
+        if (String(to).endsWith(".gate") && ["EEXIST", "ENOTEMPTY"].includes(Reflect.get(Object(error), "code"))) collisions++
         throw error
       }
     })
@@ -493,7 +507,7 @@ describe("local workspace store", () => {
       expect(entries.filter(entry => entry.type === "file")).toHaveLength(70)
       expect(collisions).toBe(0)
     }
-    finally { vi.mocked(mkdir).mockImplementation(actualMkdir) }
+    finally { vi.mocked(rename).mockImplementation(actualRename) }
   })
 
   it("persists file attributes when only the configured root is writable", async () => {
@@ -630,6 +644,21 @@ describe("local workspace store", () => {
     await expect(store.writeFile("nested/file.txt", { path: "nested/file.txt", content: "replacement" })).rejects.toThrow("Untrusted Workspace metadata path")
     expect(await readFile(`${root}/nested/file.txt`, "utf8")).toBe("original")
     expect((await stat(outside)).mode).toBe(before.mode)
+  })
+
+  it.skipIf(process.platform === "win32")("rejects a symlinked removal directory before reading its markers", async () => {
+    const store = await createStore()
+    const root = tempDirs.at(-1)!
+    await store.writeFile("nested/file.txt", { path: "nested/file.txt", content: "original", metadata: { source: "original" } })
+    const outside = `${root}/outside`
+    const marker = createHash("sha256").update("nested").digest("hex")
+    await mkdir(outside)
+    await writeFile(`${outside}/${marker}`, "")
+    await symlink(outside, `${root}/.vitehub/file-removals`)
+    await expect(store.readFile("nested/file.txt")).rejects.toThrow("Untrusted Workspace metadata path")
+    await expect(createLocalWorkspaceStore(root).list("", { recursive: true })).rejects.toThrow("Untrusted Workspace metadata path")
+    expect(await readdir(outside)).toEqual([marker])
+    await expect(readFile(`${metadataRoot(root)}/nested/file.txt/metadata.json`, "utf8")).resolves.toContain("original")
   })
 
   it.skipIf(process.platform === "win32").each(["owner", "public-write", "group-write"])("rejects forged sidecars with untrusted %s", async (condition) => {
@@ -954,8 +983,8 @@ describe("local workspace store", () => {
     if (level !== ".vitehub") await mkdir(`${root}/${path.slice(0, path.lastIndexOf("/"))}`, { recursive: true })
     await symlink(external, `${root}/${path}`)
 
-    await expect(store.readFile("file.txt")).rejects.toThrow("Untrusted Workspace lock path")
-    await expect(store.writeFile("file.txt", { path: "file.txt", content: "new" })).rejects.toThrow("Untrusted Workspace lock path")
+    await expect(store.readFile("file.txt")).rejects.toThrow(/Untrusted Workspace (lock|metadata) path/)
+    await expect(store.writeFile("file.txt", { path: "file.txt", content: "new" })).rejects.toThrow(/Untrusted Workspace (lock|metadata) path/)
     expect((await stat(external)).mode & 0o777).toBe(0o700)
     expect(await readdir(external)).toEqual(["sentinel"])
     expect(await readFile(`${external}/sentinel`, "utf8")).toBe("untouched")
@@ -1157,6 +1186,31 @@ describe("local workspace store", () => {
     })
   })
 
+  it("keeps a gate private until its owner is written", async () => {
+    const store = await createStore()
+    const root = tempDirs.at(-1)!
+    const path = "file.txt"
+    const key = createHash("sha256").update(path).digest("hex")
+    const gate = `${root}/.vitehub/locks/${key}.gate`
+    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
+    let visibleBeforeWrite = false
+    let ownerOpened = false
+    vi.mocked(open).mockImplementation(async (...args) => {
+      const file = await actual.open(...args)
+      if (String(args[0]).endsWith("/owner")) {
+        ownerOpened = true
+        visibleBeforeWrite = await actual.lstat(gate).then(() => true, () => false)
+      }
+      return file
+    })
+    try {
+      await store.writeFile(path, { path, content: "published" })
+      expect(ownerOpened).toBe(true)
+      expect(visibleBeforeWrite).toBe(false)
+    }
+    finally { vi.mocked(open).mockImplementation(actual.open) }
+  })
+
   it.each(["open", "write", "cleanup"])("removes an unacquired gate after owner %s fails", async (failure) => {
     const store = await createStore()
     const root = tempDirs.at(-1)!
@@ -1167,15 +1221,15 @@ describe("local workspace store", () => {
     const gate = `${root}/.vitehub/locks/${key}.gate`
     const error = Object.assign(new Error("owner acquisition failed"), { code: "EIO" })
     vi.mocked(open).mockImplementation(async (...args) => {
-      if (String(args[0]) === `${gate}/owner` && failure === "open") throw error
+      if (privateGateFor(args[0], gate) && failure === "open") throw error
       const file = await actual.open(...args)
-      if (String(args[0]) === `${gate}/owner`) vi.spyOn(file, "writeFile").mockRejectedValueOnce(error)
+      if (privateGateFor(args[0], gate)) vi.spyOn(file, "writeFile").mockRejectedValueOnce(error)
       return file
     })
     if (failure === "cleanup") {
       let failed = false
       vi.mocked(rm).mockImplementation(async (...args) => {
-        if (String(args[0]) === gate && !failed) {
+        if (privateGateFor(args[0], gate) && !failed) {
           failed = true
           throw Object.assign(new Error("gate cleanup failed"), { code: "EIO" })
         }
@@ -1184,6 +1238,7 @@ describe("local workspace store", () => {
     }
     await expect(store.writeFile(path, { path, content: "failed" })).rejects.toThrow(error)
     await expect(actual.stat(gate)).rejects.toMatchObject({ code: "ENOENT" })
+    expect(await actual.readdir(`${root}/.vitehub/locks`)).toEqual([])
     vi.mocked(open).mockImplementation(actual.open)
     vi.mocked(rm).mockImplementation(actual.rm)
     const restarted = createLocalWorkspaceStore(root)
@@ -1222,11 +1277,11 @@ describe("local workspace store", () => {
     await store.writeFile(path, { path, content: "before" })
     const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
     const key = createHash("sha256").update(path).digest("hex")
-    const owner = `${root}/.vitehub/locks/${key}.gate/owner`
+    const gate = `${root}/.vitehub/locks/${key}.gate`
     const heartbeatError = new Error("heartbeat failed")
     vi.mocked(open).mockImplementation(async (...args) => {
       const file = await actual.open(...args)
-      if (kind === "writer" ? String(args[0]) === owner : String(args[0]).startsWith(`${root}/.vitehub/locks/${key}.readers/`)) {
+      if (kind === "writer" ? privateGateFor(args[0], gate) : String(args[0]).startsWith(`${root}/.vitehub/locks/${key}.readers/`)) {
         vi.spyOn(file, "utimes").mockRejectedValue(heartbeatError)
       }
       return file
@@ -1263,7 +1318,7 @@ describe("local workspace store", () => {
       // Expire the marker without a successful renewal, while leaving I/O
       // and contention polling real. Neither gate nor reader may be stolen.
       vi.setSystemTime(Date.now() + 360_000)
-      if (kind === "writer") await expect(stat(owner)).resolves.toBeDefined()
+      if (kind === "writer") await expect(stat(`${gate}/owner`)).resolves.toBeDefined()
       let completed = false
       contender = (kind === "writer"
         ? createLocalWorkspaceStore(root).readFile(path)
@@ -1813,7 +1868,7 @@ describe("local workspace store", () => {
     await expect(afterRemoval.readFile("a.json/b")).resolves.toMatchObject({ metadata: { owner: "b" } })
   })
 
-  it("does not serialize unconditional writes behind the Workspace root lock", async () => {
+  it("stages an unconditional write in the Workspace temp folder before publishing it", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
     tempDirs.push(root)
     const store = createLocalWorkspaceStore(root)
@@ -1831,7 +1886,6 @@ describe("local workspace store", () => {
     const writing = store.writeFile("docs/readme.md", { path: "docs/readme.md", content: "hello" })
     await writingStarted
 
-    await expect(stat(`${root}.vitehub-lock`)).rejects.toMatchObject({ code: "ENOENT" })
     const tempPath = String(vi.mocked(writeFile).mock.calls[0]?.[0])
     expect(tempPath.startsWith(`${root}/.vitehub/tmp/`)).toBe(true)
     await expect(store.list("", { recursive: true })).resolves.not.toEqual(expect.arrayContaining([
@@ -2013,7 +2067,7 @@ describe("local workspace store", () => {
     })
   })
 
-  it("does not serialize unconditional streamed writes behind the Workspace root lock", async () => {
+  it("does not publish an unconditional streamed write before its content finishes", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
     tempDirs.push(root)
     const store = createLocalWorkspaceStore(root)
@@ -2034,7 +2088,6 @@ describe("local workspace store", () => {
     })
     await waiting
 
-    await expect(stat(`${root}.vitehub-lock`)).rejects.toMatchObject({ code: "ENOENT" })
     await expect(store.list("", { recursive: true })).resolves.not.toEqual(expect.arrayContaining([
       expect.objectContaining({ type: "file" }),
     ]))
@@ -2106,7 +2159,7 @@ describe("local workspace store process locks", () => {
   it("passes the lock mode from Workspace store options", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
     tempDirs.push(root)
-    const store = createWorkspaceStoreFromProvider({ name: "docs", store: { provider: "local", root, locks: "process" } })
+    const store = createWorkspaceStoreFromProvider({ name: "docs", store: { driver: "local", root, locks: "process" } })
     await store.writeFile("docs/readme.md", { path: "docs/readme.md", content: "hello" })
     await expect(stat(`${root}/.vitehub/locks`)).rejects.toMatchObject({ code: "ENOENT" })
   })
@@ -2219,7 +2272,7 @@ describe("local workspace store Git ignore", () => {
     expect(paths).toContain("node_modules/pkg/index.js")
     // @ts-expect-error Runtime validation covers untyped configuration.
     expect(() => createLocalWorkspaceStore(root, { ignore: "all" })).toThrow("ignore must be \"git\"")
-    const fromProvider = createWorkspaceStoreFromProvider({ name: "docs", store: { provider: "local", root, ignore: "git" } })
+    const fromProvider = createWorkspaceStoreFromProvider({ name: "docs", store: { driver: "local", root, ignore: "git" } })
     expect((await fromProvider.list("", { recursive: true })).map(entry => entry.path)).not.toContain("dist/out.js")
   })
 

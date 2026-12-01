@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs"
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
 import { afterEach, describe, expect, it } from "vitest"
@@ -65,6 +65,70 @@ async function readOutput(root: string): Promise<string> {
 }
 
 describe("KV Vite output", () => {
+  it("runs the bundled Upstash driver without a runtime SDK import", async () => {
+    const rootDir = await createConsumerRoot()
+    const entry = join(rootDir, "src", "worker.ts")
+    await writeFile(entry, `export { default } from "@vite-hub/kv/runtime/upstash-driver"`)
+    const { build } = await import("vite")
+    await build({
+      appType: "custom",
+      build: {
+        outDir: "dist",
+        rolldownOptions: { output: { entryFileNames: "worker.js" } },
+        ssr: entry,
+      },
+      configFile: false,
+      logLevel: "silent",
+      root: rootDir,
+      ssr: { noExternal: true },
+    })
+
+    await execFileAsync(process.execPath, ["--input-type=module", "--eval", `
+      import assert from "node:assert/strict"
+      import createDriver from "./dist/worker.js"
+
+      const data = new Map()
+      globalThis.fetch = async (_url, init) => {
+        const [command, key, value] = JSON.parse(init.body)
+        if (command === "set") {
+          data.set(key, value)
+          return Response.json({ result: "OK" })
+        }
+        assert.equal(command, "get")
+        return Response.json({ result: data.get(key) })
+      }
+      const driver = createDriver({ driver: "upstash", base: "vitehub:kv:default", url: "https://example.com", token: "test", enableAutoPipelining: false })
+      await driver.setItem("proof", "bundled")
+      assert.equal(data.get("vitehub:kv:default:proof"), "bundled")
+      assert.equal(await driver.getItem("proof"), "bundled")
+      assert.equal(driver.dispose, undefined)
+    `], { cwd: rootDir, env: { ...process.env, NODE_PATH: "" } })
+  })
+
+  it("loads the published runtime and lazy operation handler in Node", async () => {
+    const rootDir = await createConsumerRoot()
+    await execFileAsync(process.execPath, ["--input-type=module", "--eval", `
+      import assert from "node:assert/strict"
+      import { disposeKVStores, kv } from "@vite-hub/kv"
+      // Generated code imports the operations by file path. They are not a package export.
+      const { kvOperations } = await import(${JSON.stringify(new URL("../dist/operations.js", import.meta.url).href)})
+
+      try {
+        const [writeError] = await kv.set("token", "123456")
+        assert.ifError(writeError)
+        const [readError, text] = await kv.get("token", { type: "text" })
+        assert.ifError(readError)
+        assert.equal(text, "123456")
+        const get = kvOperations.find(operation => operation.name === "kv.get")
+        // Loading the lazy handler works; operations require the generated config that this Node consumer omits.
+        await assert.rejects(get.run({ key: "token" }), { code: "KV_DISABLED" })
+      }
+      finally {
+        await disposeKVStores()
+      }
+    `], { cwd: rootDir })
+  })
+
   it("keeps runtime chunks independent of the build-time Vite entry", async () => {
     const distDir = resolve(import.meta.dirname, "../dist")
     const files = (await readdir(distDir, { recursive: true, withFileTypes: true }))
@@ -85,22 +149,23 @@ describe("KV Vite output", () => {
   })
 
   it("serializes provider output finalization after other post hooks", async () => {
-    const plugin = (await import("../src/vite.ts")).hubKv()
+    const plugin = (await import("../src/vite.ts")).hubKV()
 
     expect(plugin.enforce).toBe("post")
     expect(plugin.closeBundle).toMatchObject({ order: "post", sequential: true })
   })
 
-  it("resolves the Cloudflare runtime from the package entry", async () => {
-    const output = await readFile(new URL(`../${"dist"}/vite.js`, import.meta.url), "utf8")
+  it("resolves its runtime files next to the built package entry", async () => {
+    const { kvStorageDriver } = await import(new URL(`../${"dist"}/vite.js`, import.meta.url).href) as typeof import("../src/vite.ts")
 
-    expect(output).toContain(`new URL("./runtime/cloudflare-kv.js", import.meta.url).href`)
+    expect(kvStorageDriver).toBe(fileURLToPath(new URL("../dist/runtime/unstorage-driver.js", import.meta.url)))
+    expect(existsSync(kvStorageDriver)).toBe(true)
   })
 
   it("runs an fs-lite server bundle without the optional Upstash peer", async () => {
     const rootDir = await createConsumerRoot()
     const entry = join(rootDir, "src", "worker.ts")
-    const [{ build }, { hubKv }] = await Promise.all([
+    const [{ build }, { hubKV }] = await Promise.all([
       import("vite"),
       import("../src/vite.ts"),
     ])
@@ -127,10 +192,9 @@ describe("KV Vite output", () => {
         ssr: entry,
       },
       configFile: false,
-      kv: { base: join(rootDir, ".data", "kv"), driver: "fs-lite" },
       logLevel: "silent",
       plugins: [
-        hubKv(),
+        hubKV({ base: join(rootDir, ".data", "kv"), driver: "fs-lite" }),
         {
           name: "missing-upstash-peer",
           resolveId(id) {
@@ -158,13 +222,184 @@ describe("KV Vite output", () => {
     await expect(worker.default()).resolves.toBeNull()
   })
 
-  it("bundles selected runtime config into server output", async () => {
+  it("bundles the unstorage driver over the app's Cloudflare KV store", async () => {
     const rootDir = await createConsumerRoot()
     const entry = join(rootDir, "src", "worker.ts")
-    const [{ build }, { hubKv }] = await Promise.all([
+    const [{ build }, { hubKV }] = await Promise.all([
       import("vite"),
       import("../src/vite.ts"),
     ])
+    await writeFile(entry, [
+      `import { kv } from "@vite-hub/kv"`,
+      `import createKVStorageDriver from ${JSON.stringify(fileURLToPath(new URL("../dist/runtime/unstorage-driver.js", import.meta.url)))}`,
+      `export default async () => {`,
+      `  await createKVStorageDriver({ base: "nitro-cache" }).setItem("nitro:functions:stars.json", "{\\"value\\":42}", { ttl: 5 })`,
+      `  const [error, value] = await kv.get("nitro-cache:nitro:functions:stars.json")`,
+      `  if (error) throw error`,
+      `  return value`,
+      `}`,
+      ``,
+    ].join("\n"))
+
+    await build({
+      appType: "custom",
+      build: {
+        outDir: "dist",
+        rolldownOptions: { input: entry, output: { entryFileNames: "worker.js" } },
+        ssr: entry,
+      },
+      configFile: false,
+      logLevel: "silent",
+      plugins: [hubKV({ driver: "cloudflare", namespaceId: "namespace-id" })],
+      root: rootDir,
+    })
+
+    const output = await readOutput(join(rootDir, "dist"))
+    expect(output).not.toContain(`from "@vite-hub/kv"`)
+    expect(output).not.toContain("#vitehub/kv/config")
+
+    const puts: Array<{ key: string, options?: { expirationTtl?: number } }> = []
+    const values = new Map<string, string>()
+    const env = globalThis as { __env__?: unknown }
+    env.__env__ = {
+      KV: {
+        delete: async (key: string) => { values.delete(key) },
+        get: async (key: string) => values.get(key) ?? null,
+        put: async (key: string, value: string, options?: { expirationTtl?: number }) => {
+          puts.push({ key, options })
+          values.set(key, value)
+        },
+      },
+    }
+    try {
+      // SAFETY: the fixture entry exports the tested async worker as its default export.
+      const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as { default: () => Promise<unknown> }
+      await expect(worker.default()).resolves.toEqual({ value: 42 })
+    }
+    finally {
+      delete env.__env__
+    }
+    expect(puts).toMatchObject([{ key: "nitro-cache:nitro:functions:stars.json", options: { expirationTtl: 60 } }])
+  })
+
+  it("validates generated clear options and clears a named Workers binding by prefix", async () => {
+    const rootDir = await createConsumerRoot()
+    const entry = join(rootDir, "src", "worker.ts")
+    const workersModule = join(rootDir, "src", "workers.mjs")
+    const [{ build }, { hubKV }] = await Promise.all([import("vite"), import("../src/vite.ts")])
+    await writeFile(entry, `export { kv } from '@vite-hub/kv'\n`)
+    await writeFile(workersModule, `
+      const values = new Set(['drafts:1', 'drafts-old:1'])
+      export const env = { KV: {
+        get: async (key) => values.has(key) ? 'true' : null,
+        put: async (key) => { values.add(key) },
+        delete: async (key) => { values.delete(key) },
+        list: async ({ prefix = '' }) => ({
+          keys: [...values].filter(key => key.startsWith(prefix)).map(name => ({ name })),
+          list_complete: true,
+        }),
+      } }
+    `)
+    await build({
+      appType: "custom",
+      build: {
+        outDir: "dist",
+        rolldownOptions: { input: entry, output: { entryFileNames: "worker.js" } },
+        ssr: entry,
+      },
+      configFile: false,
+      logLevel: "silent",
+      plugins: [hubKV({ driver: "cloudflare", namespaceId: "namespace-id" })],
+      root: rootDir,
+    })
+
+    await execFileAsync(process.execPath, ["--input-type=module", "--eval", `
+      import assert from 'node:assert/strict'
+      import { registerHooks } from 'node:module'
+      registerHooks({
+        resolve(specifier, context, nextResolve) {
+          if (specifier === 'cloudflare:workers') return { shortCircuit: true, url: ${JSON.stringify(pathToFileURL(workersModule).href)} }
+          return nextResolve(specifier, context)
+        },
+      })
+      const { kv } = await import('./dist/worker.js')
+      const [error] = await kv.clear('drafts')
+      assert.equal(error?.code, 'KV_INVALID_CLEAR_OPTIONS')
+      assert.deepEqual(await kv.get('drafts:1'), [undefined, true])
+      assert.deepEqual(await kv.get('drafts-old:1'), [undefined, true])
+      assert.deepEqual(await kv.clear({ prefix: 'drafts:' }), [undefined, undefined])
+      assert.deepEqual(await kv.list(), [undefined, { keys: ['drafts-old:1'] }])
+    `], { cwd: rootDir })
+  })
+
+  it("returns KV_INVALID_KEY from a Cloudflare build before the binding sees the key", async () => {
+    const rootDir = await createConsumerRoot()
+    const entry = join(rootDir, "src", "worker.ts")
+    const workersModule = join(rootDir, "src", "workers.mjs")
+    const [{ build }, { hubKV }] = await Promise.all([import("vite"), import("../src/vite.ts")])
+    await writeFile(entry, `export { kv } from '@vite-hub/kv'\n`)
+    await writeFile(workersModule, `
+      export const calls = []
+      export const env = { KV: {
+        get: async (key) => { calls.push(key); return null },
+        put: async (key) => { calls.push(key) },
+        delete: async (key) => { calls.push(key) },
+        list: async () => ({ keys: [], list_complete: true }),
+      } }
+    `)
+    await build({
+      appType: "custom",
+      build: {
+        outDir: "dist",
+        rolldownOptions: { input: entry, output: { entryFileNames: "worker.js" } },
+        ssr: entry,
+      },
+      configFile: false,
+      logLevel: "silent",
+      plugins: [hubKV({ driver: "cloudflare", namespaceId: "namespace-id" })],
+      root: rootDir,
+    })
+
+    await execFileAsync(process.execPath, ["--input-type=module", "--eval", `
+      import assert from 'node:assert/strict'
+      import { registerHooks } from 'node:module'
+      registerHooks({
+        resolve(specifier, context, nextResolve) {
+          if (specifier === 'cloudflare:workers') return { shortCircuit: true, url: ${JSON.stringify(pathToFileURL(workersModule).href)} }
+          return nextResolve(specifier, context)
+        },
+      })
+      const { calls } = await import('cloudflare:workers')
+      const { kv } = await import('./dist/worker.js')
+      const results = [
+        await kv.get('a/../b'),
+        await kv.has(''),
+        await kv.delete('a:.:b'),
+        await kv.set('a/../b', 1),
+        await kv.getMany(['ok', 'a/../b']),
+        await kv.setMany([{ key: 'ok', value: 1 }, { key: '..', value: 2 }]),
+      ]
+      for (const [error, data] of results) {
+        assert.equal(error?.code, 'KV_INVALID_KEY')
+        assert.equal(data, undefined)
+      }
+      assert.deepEqual(calls, [])
+    `], { cwd: rootDir })
+  })
+
+  it("bundles selected runtime config into server output", async () => {
+    const rootDir = await createConsumerRoot()
+    const entry = join(rootDir, "src", "worker.ts")
+    const [{ build }, { hubKV }] = await Promise.all([
+      import("vite"),
+      import("../src/vite.ts"),
+    ])
+    await appendFile(entry, [
+      `export async function atomic() {`,
+      `  return [await kv.getAndDelete("a"), await kv.increment("a"), await kv.setIfAbsent("a", 1), await kv.lock("a").run(async () => 1)]`,
+      `}`,
+      ``,
+    ].join("\n"))
 
     await build({
       appType: "custom",
@@ -177,13 +412,12 @@ describe("KV Vite output", () => {
         ssr: entry,
       },
       configFile: false,
-      kv: {
-        binding: "KV_CUSTOM",
-        driver: "cloudflare-kv-binding",
-        namespaceId: "namespace-id",
-      },
       logLevel: "silent",
-      plugins: [hubKv()],
+      plugins: [hubKV({
+        binding: "KV_CUSTOM",
+        driver: "cloudflare",
+        namespaceId: "namespace-id",
+      })],
       root: rootDir,
     })
 
@@ -194,24 +428,69 @@ describe("KV Vite output", () => {
     expect(output).not.toContain("#vitehub/kv/config")
     expect(output).not.toContain("@upstash/redis")
     expect(output).toContain("cloudflare-kv-binding")
-    expect(output).toContain("Cloudflare KV does not support atomic operations")
-    expect(output).toContain("KV_R0015")
-    expect(output).toContain("KV_R0016")
-    expect(output).toContain("KV_R0017")
-    expect(output).toContain("KV_R0018")
-    expect(output).toMatch(/async getAndDelete\(\)\s*{\s*resolveStoreConfig\(name\);/)
-    expect(output).toMatch(/async increment\(\)\s*{\s*resolveStoreConfig\(name\);/)
+    expect(output).toContain("KV_STORE_NOT_FOUND")
+    expect(output).toContain("KV_UNSUPPORTED_OPERATION")
+    expect(output).toContain("KV_INVALID_LIMIT")
     expect(output).toContain("KV_CUSTOM")
+    // SAFETY: The fixture entry exports the atomic operations of the generated Cloudflare runtime.
+    const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as { atomic: () => Promise<unknown[]> }
+    const unsupported = (operation: string) => [expect.objectContaining({ code: "KV_UNSUPPORTED_OPERATION", message: expect.stringContaining(`kv.${operation}() needs`) }), undefined]
+    expect(await worker.atomic()).toEqual([unsupported("getAndDelete"), unsupported("increment"), unsupported("setIfAbsent"), unsupported("lock")])
   })
 
-  it("bundles generated config into the dev inspection runtime", async () => {
+  it("exports driver lookup from the generated Cloudflare runtime without opening a binding", async () => {
     const rootDir = await createConsumerRoot()
     const entry = join(rootDir, "src", "worker.ts")
-    const [{ build }, { hubKv }] = await Promise.all([
+    const [{ build }, { hubKV }] = await Promise.all([
       import("vite"),
       import("../src/vite.ts"),
     ])
-    await writeFile(entry, 'export { listKVDevStores } from "@vite-hub/kv/runtime/dev"')
+    await writeFile(entry, 'export { getKVStoreDriver } from "@vite-hub/kv"\n')
+
+    await build({
+      appType: "custom",
+      build: {
+        outDir: "dist",
+        rolldownOptions: { output: { entryFileNames: "worker.js" } },
+        ssr: entry,
+      },
+      configFile: false,
+      logLevel: "silent",
+      plugins: [hubKV({ stores: {
+        default: { driver: "cloudflare", namespaceId: "default-id" },
+        sessions: { driver: "cloudflare", namespaceId: "sessions-id" },
+      } })],
+      root: rootDir,
+    })
+
+    // SAFETY: The fixture re-exports this public API from the generated runtime.
+    const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as {
+      getKVStoreDriver: (name?: string) => Promise<string>
+    }
+    await expect(worker.getKVStoreDriver()).resolves.toBe("cloudflare")
+    await expect(worker.getKVStoreDriver("sessions")).resolves.toBe("cloudflare")
+    for (const name of ["missing", "constructor"]) {
+      await expect(worker.getKVStoreDriver(name)).rejects.toMatchObject({
+        code: "KV_STORE_NOT_FOUND",
+        message: `The KV store "${name}" is not configured.`,
+      })
+    }
+  })
+
+  it("rejects inherited store names in the generated Cloudflare runtime", async () => {
+    const rootDir = await createConsumerRoot()
+    const entry = join(rootDir, "src", "worker.ts")
+    const [{ build }, { hubKV }] = await Promise.all([
+      import("vite"),
+      import("../src/vite.ts"),
+    ])
+    await writeFile(entry, [
+      `import { kv } from "@vite-hub/kv"`,
+      `export async function run() {`,
+      `  return kv.store("constructor").get("missing")`,
+      `}`,
+      ``,
+    ].join("\n"))
 
     await build({
       appType: "custom",
@@ -224,20 +503,98 @@ describe("KV Vite output", () => {
         ssr: entry,
       },
       configFile: false,
-      kv: { binding: "KV_CUSTOM", driver: "cloudflare-kv-binding", namespaceId: "namespace-id" },
       logLevel: "silent",
-      plugins: [hubKv()],
+      plugins: [hubKV({ driver: "cloudflare", namespaceId: "namespace-id" })],
+      root: rootDir,
+    })
+
+    // SAFETY: The fixture exports the generated KV runtime operation used by this regression.
+    const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as {
+      run: () => Promise<unknown>
+    }
+    await expect(worker.run()).rejects.toMatchObject({
+      code: "KV_STORE_NOT_FOUND",
+      message: 'The KV store "constructor" is not configured.',
+    })
+  })
+
+  it("returns read-only handles from the generated Cloudflare runtime", async () => {
+    const rootDir = await createConsumerRoot()
+    const entry = join(rootDir, "src", "worker.ts")
+    const [{ build }, { hubKV }] = await Promise.all([
+      import("vite"),
+      import("../src/vite.ts"),
+    ])
+    await writeFile(entry, [
+      `import { kv } from "@vite-hub/kv"`,
+      `export const reader = kv.store("default", { mode: "read" })`,
+      `export const writer = kv.store("default")`,
+      `export function badMode(mode) { return kv.store("default", { mode }) }`,
+      ``,
+    ].join("\n"))
+
+    await build({
+      appType: "custom",
+      build: {
+        outDir: "dist",
+        rolldownOptions: {
+          input: entry,
+          output: { entryFileNames: "worker.js" },
+        },
+        ssr: entry,
+      },
+      configFile: false,
+      logLevel: "silent",
+      plugins: [hubKV({ driver: "cloudflare", namespaceId: "namespace-id" })],
+      root: rootDir,
+    })
+
+    // SAFETY: The fixture exports the generated KV runtime handles used by this regression.
+    const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as {
+      badMode: (mode: unknown) => unknown
+      reader: object
+      writer: object
+    }
+    expect(Object.keys(worker.reader).sort()).toEqual(["get", "getMany", "has", "list"])
+    expect("set" in worker.writer).toBe(true)
+    for (const mode of ["readonly", null]) {
+      expect(() => worker.badMode(mode)).toThrow(expect.objectContaining({ code: "KV_INVALID_STORE_MODE" }))
+    }
+  })
+
+  it("bundles generated config into the dev inspection runtime", async () => {
+    const rootDir = await createConsumerRoot()
+    const entry = join(rootDir, "src", "worker.ts")
+    const [{ build }, { hubKV }] = await Promise.all([
+      import("vite"),
+      import("../src/vite.ts"),
+    ])
+    await writeFile(entry, `export { listKVDevStores } from ${JSON.stringify(fileURLToPath(new URL("../src/runtime/operations.ts", import.meta.url)))}`)
+
+    await build({
+      appType: "custom",
+      build: {
+        outDir: "dist",
+        rolldownOptions: {
+          input: entry,
+          output: { entryFileNames: "worker.js" },
+        },
+        ssr: entry,
+      },
+      configFile: false,
+      logLevel: "silent",
+      plugins: [hubKV({ binding: "KV_CUSTOM", driver: "cloudflare", namespaceId: "namespace-id" })],
       root: rootDir,
     })
 
     const output = await readOutput(join(rootDir, "dist"))
-    // SAFETY: The fixture entry exports the real dev runtime's listKVDevStores function.
+    // SAFETY: The fixture entry exports the real operations runtime's listKVDevStores function.
     const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as {
       listKVDevStores: () => Array<{ driver: string, name: string }>
     }
 
     expect(output).not.toMatch(/import\(["']#vitehub\/kv\/config["']\)/)
-    expect(worker.listKVDevStores()).toEqual([{ driver: "cloudflare-kv-binding", name: "default" }])
+    expect(worker.listKVDevStores()).toEqual([{ driver: "cloudflare", name: "default" }])
   })
 
   it("merges configured Cloudflare KV namespaces into provider output", async () => {
@@ -250,7 +607,7 @@ describe("KV Vite output", () => {
       kv_namespaces: [{ binding: "OLD", id: "old-namespace" }],
       triggers: { crons: ["0 0 * * *"] },
     }, null, 2)}\n`, "utf8")
-    const [{ build }, { hubKv }] = await Promise.all([
+    const [{ build }, { hubKV }] = await Promise.all([
       import("vite"),
       import("../src/vite.ts"),
     ])
@@ -267,13 +624,12 @@ describe("KV Vite output", () => {
         ssr: entry,
       },
       configFile: false,
-      kv: {
-        binding: "SETTINGS",
-        driver: "cloudflare-kv-binding",
-        namespaceId: "11111111111111111111111111111111",
-      },
       logLevel: "silent",
-      plugins: [hubKv()],
+      plugins: [hubKV({
+        binding: "SETTINGS",
+        driver: "cloudflare",
+        namespaceId: "11111111111111111111111111111111",
+      })],
       root: rootDir,
     })
 
@@ -301,7 +657,7 @@ describe("KV Vite output", () => {
     await writeFile(join(rootDir, ".vitehub", "provision.json"), `${JSON.stringify({
       cloudflare: { kv: { default: "22222222222222222222222222222222" } },
     })}\n`, "utf8")
-    const [{ build }, { hubKv }] = await Promise.all([
+    const [{ build }, { hubKV }] = await Promise.all([
       import("vite"),
       import("../src/vite.ts"),
     ])
@@ -318,13 +674,12 @@ describe("KV Vite output", () => {
         ssr: entry,
       },
       configFile: false,
-      kv: {
-        binding: "SETTINGS",
-        driver: "cloudflare-kv-binding",
-        namespaceName: "app-settings",
-      },
       logLevel: "silent",
-      plugins: [hubKv()],
+      plugins: [hubKV({
+        binding: "SETTINGS",
+        driver: "cloudflare",
+        namespaceName: "app-settings",
+      })],
       root: rootDir,
     })
 
@@ -336,7 +691,7 @@ describe("KV Vite output", () => {
     const rootDir = await createConsumerRoot()
     const entry = join(rootDir, "src", "worker.ts")
     const cloudflareOutputRoot = createDefaultCloudflareOutputRoot(rootDir)
-    const [{ build }, { hubKv }] = await Promise.all([
+    const [{ build }, { hubKV }] = await Promise.all([
       import("vite"),
       import("../src/vite.ts"),
     ])
@@ -352,11 +707,6 @@ describe("KV Vite output", () => {
         ssr: entry,
       },
       configFile: false,
-      kv: {
-        binding: "SETTINGS",
-        driver: "cloudflare-kv-binding",
-        namespaceId: "22222222222222222222222222222222",
-      },
       logLevel: "silent",
       plugins: [
         {
@@ -373,7 +723,11 @@ describe("KV Vite output", () => {
             },
           },
         },
-        hubKv(),
+        hubKV({
+          binding: "SETTINGS",
+          driver: "cloudflare",
+          namespaceId: "22222222222222222222222222222222",
+        }),
       ],
       root: rootDir,
     })
@@ -398,7 +752,7 @@ describe("KV Vite output", () => {
       kv_namespaces: [{ binding: "MANUAL", id: "manual-namespace" }],
       triggers: { crons: ["0 0 * * *"] },
     }, null, 2)}\n`, "utf8")
-    const [{ build }, { hubKv }] = await Promise.all([
+    const [{ build }, { hubKV }] = await Promise.all([
       import("vite"),
       import("../src/vite.ts"),
     ])
@@ -415,9 +769,8 @@ describe("KV Vite output", () => {
         ssr: entry,
       },
       configFile: false,
-      kv: { driver: "fs-lite" },
       logLevel: "silent",
-      plugins: [hubKv()],
+      plugins: [hubKV({ driver: "fs-lite" })],
       root: rootDir,
     })
 
@@ -435,7 +788,7 @@ describe("KV Vite output", () => {
     const cloudflareOutputRoot = createDefaultCloudflareOutputRoot(rootDir)
     await mkdir(cloudflareOutputRoot, { recursive: true })
     await writeFile(join(cloudflareOutputRoot, "wrangler.json"), "not-json\n", "utf8")
-    const [{ build }, { hubKv }] = await Promise.all([
+    const [{ build }, { hubKV }] = await Promise.all([
       import("vite"),
       import("../src/vite.ts"),
     ])
@@ -452,9 +805,8 @@ describe("KV Vite output", () => {
         ssr: entry,
       },
       configFile: false,
-      kv: { driver: "fs-lite" },
       logLevel: "silent",
-      plugins: [hubKv()],
+      plugins: [hubKV({ driver: "fs-lite" })],
       root: rootDir,
     })
 
@@ -473,7 +825,7 @@ describe("KV Vite output", () => {
       ],
     }, null, 2)}\n`, "utf8")
     await writeFile(join(cloudflareOutputRoot, kvBindingsFile), `${JSON.stringify(["OLD"], null, 2)}\n`, "utf8")
-    const [{ build }, { hubKv }] = await Promise.all([
+    const [{ build }, { hubKV }] = await Promise.all([
       import("vite"),
       import("../src/vite.ts"),
     ])
@@ -490,13 +842,12 @@ describe("KV Vite output", () => {
         ssr: entry,
       },
       configFile: false,
-      kv: {
-        binding: "NEW",
-        driver: "cloudflare-kv-binding",
-        namespaceId: "new-namespace",
-      },
       logLevel: "silent",
-      plugins: [hubKv()],
+      plugins: [hubKV({
+        binding: "NEW",
+        driver: "cloudflare",
+        namespaceId: "new-namespace",
+      })],
       root: rootDir,
     })
 
@@ -521,7 +872,7 @@ describe("KV Vite output", () => {
       ],
     }, null, 2)}\n`, "utf8")
     await writeFile(join(cloudflareOutputRoot, kvBindingsFile), `${JSON.stringify(["OLD"], null, 2)}\n`, "utf8")
-    const [{ build }, { hubKv }] = await Promise.all([
+    const [{ build }, { hubKV }] = await Promise.all([
       import("vite"),
       import("../src/vite.ts"),
     ])
@@ -538,9 +889,8 @@ describe("KV Vite output", () => {
         ssr: entry,
       },
       configFile: false,
-      kv: { driver: "fs-lite" },
       logLevel: "silent",
-      plugins: [hubKv()],
+      plugins: [hubKV({ driver: "fs-lite" })],
       root: rootDir,
     })
 
@@ -559,7 +909,7 @@ describe("KV Vite output", () => {
       kv_namespaces: [{ binding: "KV", id: "manual-namespace" }],
     }, null, 2)}\n`, "utf8")
     await writeFile(join(cloudflareOutputRoot, kvBindingsFile), `${JSON.stringify(["KV"], null, 2)}\n`, "utf8")
-    const [{ build }, { hubKv }] = await Promise.all([
+    const [{ build }, { hubKV }] = await Promise.all([
       import("vite"),
       import("../src/vite.ts"),
     ])
@@ -576,7 +926,6 @@ describe("KV Vite output", () => {
         ssr: entry,
       },
       configFile: false,
-      kv: { driver: "fs-lite" },
       logLevel: "silent",
       nitro: {
         cloudflare: {
@@ -588,7 +937,7 @@ describe("KV Vite output", () => {
           },
         },
       },
-      plugins: [hubKv()],
+      plugins: [hubKV({ driver: "fs-lite" })],
       root: rootDir,
     }
     // SAFETY: Vite preserves provider-owned Nitro configuration as an open custom field.
@@ -620,10 +969,9 @@ describe("KV source type visibility", () => {
     await writeFile(join(rootDir, "tsconfig.json"), JSON.stringify({
       extends: join(repoRoot, "tsconfig.json"),
       compilerOptions: {
-        baseUrl: repoRoot,
         paths: {
-          "@vite-hub/internal/*": ["packages/internal/src/*.ts"],
-          "@vite-hub/kv": ["packages/kv/src/index.ts"],
+          "@vite-hub/internal/*": [join(repoRoot, "packages/internal/src/*.ts")],
+          "@vite-hub/kv": [join(repoRoot, "packages/kv/src/index.ts")],
         },
         typeRoots: [join(repoRoot, "node_modules", "@types")],
       },
@@ -631,7 +979,7 @@ describe("KV source type visibility", () => {
     }, null, 2))
 
     try {
-      await execFileAsync(resolve(repoRoot, "node_modules/.bin/tsc"), ["--noEmit", "-p", join(rootDir, "tsconfig.json")])
+      await execFileAsync(process.execPath, [join(repoRoot, "test/package-typecheck.mjs"), "--noEmit", "-p", join(rootDir, "tsconfig.json")])
     }
     catch (error) {
       // SAFETY: execFileAsync rejects with the child process stdout and stderr fields used for diagnostics here.

@@ -1,81 +1,98 @@
 ---
 title: Workflows
+layout: landing
 navigation.title: Overview
-description: Start provider-tracked long-running work with run ids, durable state, and optional steps.
+description: Run long tasks in steps, get a run ID at once, and check the status and result later.
 navigation.order: 1
 icon: i-lucide-workflow
 ---
 
-::product-hero{tagline="Start long-running work as a tracked run with an id, status, and result on Cloudflare, Vercel, or OpenWorkflow." hosts="Cloudflare, Vercel, Node, Docker"}
-  :::code-group
-  ```ts [Route]
-  import { runWorkflow } from '@vite-hub/workflow'
+::product-hero{tagline="Run long tasks in steps, then check their status and result later with a run id." hosts="Cloudflare, Vercel, Node, Docker"}
+  :hero-figure{name="workflows"}
+::
 
-  export default defineEventHandler(async (event) => {
-    const body = await readBody<{ email: string }>(event)
+::code-tree
+```ts [server/workflows/onboard-user/01.create-user.ts]
+// Each numbered file in this folder is a step. The steps run
+// in order, and each step gets the result of the step before.
+// Step 1: create the user
+export default async function createUser(input: {
+  email: string
+}) {
+  // Save the user in your database here
+  const id = `user:${input.email}`
+  return { id, email: input.email }
+}
+```
 
-    // A stable id deduplicates the same logical run on providers that accept one.
-    const run = await runWorkflow('onboard-user', body, { id: `onboard:${body.email}` })
+```ts [server/workflows/onboard-user/02.send-welcome.ts]
+// Step 2: send the welcome message
+export default async function sendWelcome(user: {
+  id: string
+  email: string
+}) {
+  return { userId: user.id, welcomeSent: true }
+}
+```
 
-    // Read it later with getWorkflowRun('onboard-user', run.id).
-    return run
-  })
-  ```
+```ts [server/api/onboard.post.ts]
+import { defineEventHandler, readBody } from 'h3'
+import { startWorkflow } from 'vite-hub/workflow'
 
-  ```ts [Definition]
-  import { defineWorkflow } from '@vite-hub/workflow'
+// Start a run and return its id at once
+export default defineEventHandler(async (event) => {
+  const body = await readBody<{ email: string }>(event)
+  if (!body) return new Response('Missing body', { status: 400 })
+  const [error, run] = await startWorkflow('onboard-user', body)
+  if (error) throw error
+  return run
+})
+```
 
-  export default defineWorkflow<{ email: string }>(async ({ payload }) => {
-    const user = await createUser(payload.email)
-    await sendWelcomeEmail(user.email)
+```ts [server/api/runs/[id].get.ts]
+import { defineEventHandler, getRouterParam } from 'h3'
+import { getWorkflowRun } from 'vite-hub/workflow'
 
-    return { userId: user.id }
-  })
-  ```
+// Read the status and result of one run
+export default defineEventHandler(async (event) => {
+  const id = getRouterParam(event, 'id')!
+  const [error, run] = await getWorkflowRun('onboard-user', id)
+  if (error) throw error
+  return run
+})
+```
+::
 
-  ```ts [Status]
-  import { getWorkflowRun } from '@vite-hub/workflow'
+::product-features
+  :::product-feature-item{title="One file or folder per workflow" icon="i-lucide-file-code-2" to="/docs/workflows/configure#define-a-workflow"}
+  Add a file to `server/workflows`. Its name is the workflow name.
+  :::
 
-  export default defineEventHandler((event) => {
-    return getWorkflowRun('onboard-user', getRouterParam(event, 'id')!)
-  })
-  ```
+  :::product-feature-item{title="Split work into steps" icon="i-lucide-list-checks" to="/docs/workflows/get-started#define-the-workflow-steps"}
+  Put numbered files in a workflow folder so durable hosts can retry failed steps.
+  :::
 
-  ```ts [vite.config.ts]
-  import { hubWorkflow } from '@vite-hub/workflow/vite'
-  import { defineConfig } from 'vite'
+  :::product-feature-item{title="Start now, check later" icon="i-lucide-play-circle" to="/docs/workflows/server-api#start-a-run"}
+  `startWorkflow()` starts a run and returns its ID. Your route does not wait for the work.
+  :::
 
-  export default defineConfig({
-    plugins: [hubWorkflow()],
-    workflow: { provider: 'cloudflare' },
-  })
-  ```
+  :::product-feature-item{title="Status and result" icon="i-lucide-activity" to="/docs/workflows/server-api#inspect-a-run"}
+  `getWorkflowRun()` returns the status, whether queued, running, completed, or failed, and the result.
+  :::
+
+  :::product-feature-item{title="Choose where runs live" icon="i-lucide-cloud-cog" to="/docs/workflows/hosts#drivers"}
+  Use Cloudflare, Vercel, or OpenWorkflow with Postgres or SQLite on your own server. Routes stay the same.
+  :::
+
+  :::product-feature-item{title="Clear error codes" icon="i-lucide-circle-alert" to="/docs/workflows/limits-and-errors#structured-errors"}
+  Throw errors with fixed codes that work the same on every host.
   :::
 ::
 
+::agent-only{skill="workflow"}
+Use Workflows for provider-tracked work that can outlive a request and needs durable state, retries, or steps. A run id is the handle for inspection.
 
-::product-features
-  :::product-feature-item{title="One file, one named Workflow" icon="i-lucide-code-2" to="/docs/workflows/configure"}
-  `server/workflows/<name>.ts` gets the payload, run id, and step helpers.
-  :::
+Make each step idempotent and define terminal failure behavior. Keep request handlers small: start the run, return its id, and inspect the run separately.
 
-  :::product-feature-item{title="Start by name, read by id" icon="i-lucide-play-circle" to="/docs/workflows/server-api"}
-  `getWorkflowRun()` returns the status and, when available, the result.
-  :::
-
-  :::product-feature-item{title="Durable steps on Vercel with a native entry" icon="i-lucide-workflow" to="/docs/workflows/configure#add-a-durable-vercel-entry"}
-  A `native` entry runs on Workflow DevKit for durable steps.
-  :::
-
-  :::product-feature-item{title="One error contract on every provider" icon="i-lucide-circle-alert" to="/docs/workflows/limits-and-errors"}
-  Throw `ViteHubError` with a stable `code`; `toJSON()` omits `cause`.
-  :::
-
-  :::product-feature-item{title="Pick the provider and its storage per host" icon="i-lucide-cloud-cog" to="/docs/workflows/hosts"}
-  Cloudflare or Vercel by host; OpenWorkflow with `postgres.url` or `sqlite.path`.
-  :::
-
-  :::product-feature-item{title="Steps survive retries" icon="i-lucide-refresh-cw" to="/docs/workflows/server-api"}
-  Durable steps resume after a worker or provider failure.
-  :::
+Prove start, retry or resume, cancellation, and a terminal result. Inspect provider state instead of assuming the request process owns the run.
 ::

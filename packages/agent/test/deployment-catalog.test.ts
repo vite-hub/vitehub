@@ -6,12 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createServer } from "vite"
 import { parse, string } from "valibot"
 
-import { hubAgent } from "../src/vite.ts"
+import { writeProviderDeploymentOutputs } from "@vite-hub/internal/build/deployment-output"
+
+import { agentRuntimeModule, hubAgent } from "../src/vite.ts"
 import { syncWorkspaceDefinition } from "../../workspace/src/lifecycle.ts"
 import { materializeWorkspaceSources } from "../../workspace/src/sources/materialization.ts"
 import { createLocalWorkspaceStore } from "../../workspace/src/storage/local.ts"
 
 import type { WorkspaceDefinition } from "../../workspace/src/core/types.ts"
+
+vi.mock("@vite-hub/internal/build/deployment-output", async importOriginal => ({
+  ...await importOriginal<typeof import("@vite-hub/internal/build/deployment-output")>(),
+  writeProviderDeploymentOutputs: vi.fn(async () => undefined),
+}))
 
 interface CapturedStateAdapter {
   kind: string
@@ -27,7 +34,6 @@ interface DeploymentRuntimeCapture {
   registeredWorkspaceName?: string
   stateAdapter?: CapturedStateAdapter
   workspaceDefinitions: Record<string, Record<PropertyKey, unknown>>
-  workspaceRegistry: Record<string, () => Promise<{ default?: Record<PropertyKey, unknown> }>>
 }
 
 interface DeploymentRuntimeFixture {
@@ -43,10 +49,20 @@ const runtimeCaptureKey = "__vitehubAgentDeploymentRuntimeCapture"
 
 function deploymentRuntimeModules(): Map<string, string> {
   return new Map([
-    ["@vite-hub/agent/server/internal", [
+    [agentRuntimeModule("server/registry"), `export { resetPublicUrlAgentNames } from ${JSON.stringify(join(import.meta.dirname, "../src/server/registry.ts"))}`],
+    [agentRuntimeModule("server/internal"), [
+      `export { opensLibsqlAgentState } from ${JSON.stringify(join(import.meta.dirname, "../src/internal/agent-state-runtime.ts"))}`,
       `export { decodeColocatedAgentSkills, withColocatedAgentSkills } from ${JSON.stringify(join(import.meta.dirname, "../src/internal/colocated-agent-skills.ts"))}`,
       `export { inheritAgentLayerOptions } from ${JSON.stringify(join(import.meta.dirname, "../src/agent-layers.ts"))}`,
-      `export { markDiscoveredAgentName, resetPublicUrlAgentNames } from ${JSON.stringify(join(import.meta.dirname, "../src/internal/discovered-agent-name.ts"))}`,
+      `export { resolveAgentInspectionMetadata, workspaceAgentOwnsWorkspaceDefinition, workspaceDefinitionFromOptions } from ${JSON.stringify(join(import.meta.dirname, "../src/workspace-agent.ts"))}`,
+      // The generated SQLite-state route builds its webhook warm-up at module load (#2628).
+      `export { createAgentWebhookWarmup } from ${JSON.stringify(join(import.meta.dirname, "../src/server/webhook-warmup.ts"))}`,
+      // The generated route installs the Channel reader for the Console.
+      `export { installChannelsConsoleHost } from ${JSON.stringify(join(import.meta.dirname, "../src/channels-console-host.ts"))}`,
+      `export { markDiscoveredAgentName, resetPublicUrlAgentNames, withDiscoveredAgentName } from ${JSON.stringify(join(import.meta.dirname, "../src/internal/discovered-agent-name.ts"))}`,
+      `export { namedChannelHosts } from ${JSON.stringify(join(import.meta.dirname, "../src/internal/named-channels.ts"))}`,
+      `export { withDeclaredAgentWorkspace } from ${JSON.stringify(join(import.meta.dirname, "../src/workspace-agent.ts"))}`,
+      `export { getStandardContext } from ${JSON.stringify(join(import.meta.dirname, "../../runtime/src/internal/h3.ts"))}`,
       "import { defineAgent } from '@vite-hub/agent'",
       `const capture = () => globalThis.${runtimeCaptureKey}`,
       "function assetText(agent, key) {",
@@ -70,7 +86,7 @@ function deploymentRuntimeModules(): Map<string, string> {
       "  })",
       "}",
       "export const createAgentWebhookRequest = input => new Request(input.url, { ...input, ...(input.body ? { duplex: 'half' } : {}) })",
-      "export const hasChannelChatRoute = () => true",
+      "export const hasChannelChatRoute = agent => agent.description !== 'broken'",
       "export const createChannelChatRouteHandler = agent => async (_request, options) => handle('chat', agent, undefined, options)",
       "export const createChannelWebhookRouteHandler = agent => async (request, webhook, options) => { capture().webhookRequest = { body: await request.text(), signature: request.headers.get('x-hub-signature-256') }; return handle('webhook', agent, webhook, options) }",
       "export const createDiscordGatewayRouteHandler = agent => async (_request, options) => handle('discord', agent, undefined, options)",
@@ -82,33 +98,24 @@ function deploymentRuntimeModules(): Map<string, string> {
       "  return name",
       "}",
     ].join("\n")],
-    ["@vite-hub/agent/state/sqlite", [
+    [agentRuntimeModule("state"), [
       `const capture = globalThis.${runtimeCaptureKey}`,
       "export function createLibsqlAgentState(options) {",
       "  capture.stateAdapter = { kind: 'sqlite', options }",
       "  return capture.stateAdapter",
       "}",
     ].join("\n")],
-    ["@vite-hub/workspace/runtime", [
+    [agentRuntimeModule("internal/workspace/runtime"), [
       `const capture = globalThis.${runtimeCaptureKey}`,
       "export function registerWorkspace(name, definition) { capture.workspaceDefinitions[name] = definition; return definition }",
-      "export function setWorkspaceRuntimeRegistry(workspaceRegistry) { capture.workspaceRegistry = workspaceRegistry }",
     ].join("\n")],
-    ["@vite-hub/agent/server/workspace", [
+    [agentRuntimeModule("server/workspace"), [
       `const capture = globalThis.${runtimeCaptureKey}`,
+      "export function setAgentWorkspaceDefinitions(definitions) { capture.workspaceDefinitions = definitions }",
       "export function registerWorkspace(name, definition) { capture.workspaceDefinitions[name] = definition; return definition }",
-      "export function setWorkspaceRuntimeRegistry(workspaceRegistry) { capture.workspaceRegistry = workspaceRegistry }",
     ].join("\n")],
-    ["@vite-hub/workspace/internal/runtime/hosted", "export function installHostedWorkspaceRuntime() {}"],
-    ["@vite-hub/workspace/internal/runtime/hosted-vercel-blob", "export function installHostedVercelBlobWorkspaceRuntime() {}"],
-    ["h3", [
-      "export const createError = input => Object.assign(new Error(input.statusMessage), input)",
-      "export const defineEventHandler = handler => handler",
-      "export const getRequestHeaders = event => event.headers || {}",
-      "export const getRequestURL = event => new URL(event.url)",
-      "export const getRequestWebStream = event => event.body",
-      "export const getRouterParam = (event, name) => event.params?.[name]",
-    ].join("\n")],
+    [agentRuntimeModule("internal/workspace/internal/runtime/hosted"), "export function installHostedWorkspaceRuntime() {}"],
+    [agentRuntimeModule("internal/workspace/internal/runtime/hosted-vercel-blob"), "export function installHostedVercelBlobWorkspaceRuntime() {}"],
   ])
 }
 
@@ -120,13 +127,15 @@ async function createDeploymentRuntimeFixture(
   declaredWorkspaceName?: string,
   explicitSourceRoot = false,
   explicitInstructions = false,
+  inheritedWorkspaceName = false,
+  providerDriver = false,
 ): Promise<DeploymentRuntimeFixture> {
   const root = await mkdtemp(adapter === "netlify"
     ? join(import.meta.dirname, "fixtures", "deployment-catalog-")
     : join(tmpdir(), "vitehub-agent-deployment-catalog-"))
   const supportRoot = join(root, "server", "agents", ...supportName.split("/"))
   const reviewerRoot = join(root, "server", "agents", "reviewer")
-  const capture: DeploymentRuntimeCapture = { workspaceDefinitions: {}, workspaceRegistry: {} }
+  const capture: DeploymentRuntimeCapture = { workspaceDefinitions: {} }
   const scope = globalThis as typeof globalThis & Record<string, unknown>
   const previousDeno = scope.Deno
   scope[runtimeCaptureKey] = capture
@@ -134,13 +143,14 @@ async function createDeploymentRuntimeFixture(
   await mkdir(join(supportRoot, "workspace"), { recursive: true })
   await mkdir(join(supportRoot, "skills", "review"), { recursive: true })
   await writeFile(join(supportRoot, "agent.ts"), [
-    "import { defineAgent } from '@vite-hub/agent'",
+    "import { codexDriver, defineAgent } from '@vite-hub/agent'",
     "export default defineAgent({",
     "  description: 'support',",
-    "  driver: { model: {} },",
+    providerDriver ? "  driver: codexDriver()," : "  driver: { model: {} },",
     ...(declaredWorkspaceName ? [`  name: ${JSON.stringify(declaredWorkspaceName)},`] : []),
     "  runtime: false,",
     "  workspace: {",
+    ...(inheritedWorkspaceName ? ["    __proto__: { name: 'inherited' },"] : []),
     "    mode: 'write',",
     ...(explicitSourceRoot ? [`    sourceRootDir: ${JSON.stringify(supportRoot)},`] : []),
     ...(explicitInstructions ? ["    sources: { __vitehubAgentInstructions: { content: 'Explicit instructions', materialize: 'startup', mount: '', workspacePath: 'AGENTS.md' } },"] : []),
@@ -156,9 +166,9 @@ async function createDeploymentRuntimeFixture(
   await writeFile(join(reviewerRoot, "agent.ts"), [
     "import { defineAgent, defineCapability } from '@vite-hub/agent'",
     "export default defineAgent({",
-    "  capabilities: ({ abortSignal, actor, agentIdentity, event, request, runtime, waitUntil }) => actor.kind === 'inspection' ? [defineCapability({",
+    "  capabilities: ({ abortSignal, agentIdentity, event, invoker, request, runtime, waitUntil }) => invoker.kind === 'inspection' ? [defineCapability({",
     "    id: 'runtime',",
-    "    metadata: { actor: actor.kind, agent: agentIdentity?.name, hasAbortSignal: Boolean(abortSignal), hasEvent: Boolean(event), hasWaitUntil: typeof waitUntil === 'function', method: request?.method, runtime, token: 'private' },",
+    "    metadata: { invoker: invoker.kind, agent: agentIdentity?.name, hasAbortSignal: Boolean(abortSignal), hasEvent: Boolean(event), hasWaitUntil: typeof waitUntil === 'function', method: request?.method, runtime, token: 'private' },",
     "  })] : [],",
     "  description: 'reviewer',",
     "  driver: { model: {} },",
@@ -172,7 +182,7 @@ async function createDeploymentRuntimeFixture(
   await writeFile(join(brokenRoot, "agent.ts"), [
     "import { defineAgent } from '@vite-hub/agent'",
     "export default defineAgent({",
-    "  capabilities: ({ actor }) => { if (actor.kind === 'inspection') throw new Error('private failure') ; return [] },",
+    "  capabilities: ({ invoker }) => { if (invoker.kind === 'inspection') throw new Error('private failure') ; return [] },",
     "  description: 'broken',",
     "  driver: { run: () => 'ok' },",
     "  runtime: false,",
@@ -193,7 +203,7 @@ async function createDeploymentRuntimeFixture(
       hubAgent({
         providers: {
           state: {
-            provider: "sqlite",
+            driver: "sqlite",
             tablePrefix: "catalog_",
             url: "file:catalog.sqlite",
           },
@@ -215,8 +225,12 @@ async function createDeploymentRuntimeFixture(
     resolve: {
       alias: [
         {
-          find: /^@vite-hub\/agent\/runtime\/workflow$/,
+          find: agentRuntimeModule("runtime/workflow"),
           replacement: join(import.meta.dirname, "..", "src", "runtime", "workflow.ts"),
+        },
+        {
+          find: agentRuntimeModule("index"),
+          replacement: join(import.meta.dirname, "..", "src", "index.ts"),
         },
         {
           find: /^@vite-hub\/agent$/,
@@ -237,7 +251,7 @@ async function createDeploymentRuntimeFixture(
     }
   }
 
-  let route: { default: (input: Record<string, unknown> | Request, context?: Record<string, unknown>) => Promise<Response> }
+  let route: { default: ((request: Request, context?: Record<string, unknown>) => Promise<Response>) & { fetch: (request: Request) => Promise<Response> } }
   try {
     route = await server.ssrLoadModule(join(
       root,
@@ -272,7 +286,7 @@ async function createDeploymentRuntimeFixture(
       const body = method === "GET" || method === "HEAD" ? undefined : "{}"
       if (adapter === "deno") {
         if (!capture.denoHandler) throw new Error("Deno server handler was not registered.")
-        return await capture.denoHandler(new Request(`https://example.com/api/_vitehub/agents/${agent}/${requestedRoute}`, {
+        return await capture.denoHandler(new Request(`https://example.com/_vitehub/agents/${agent}/${requestedRoute}`, {
           ...(body ? { body } : {}),
           headers: { "content-type": "application/json", "x-hub-signature-256": "sha256=original-signature" },
           method,
@@ -280,7 +294,7 @@ async function createDeploymentRuntimeFixture(
       }
       if (adapter === "netlify") {
         return await route.default(
-          new Request(`https://example.com/api/_vitehub/agents/${agent}/${requestedRoute}`, {
+          new Request(`https://example.com/_vitehub/agents/${agent}/${requestedRoute}`, {
             ...(body ? { body } : {}),
             headers: { "content-type": "application/json", "x-hub-signature-256": "sha256=original-signature" },
             method,
@@ -293,52 +307,47 @@ async function createDeploymentRuntimeFixture(
           },
         )
       }
-      const url = new URL(requestedRoute === "alias" ? "https://example.com/api/github/webhook/" : `https://example.com/api/_vitehub/agents/${agent}/${requestedRoute}`)
-      const req = new Request(url, {
+      const url = new URL(requestedRoute === "alias" ? "https://example.com/api/github/webhook/" : `https://example.com/_vitehub/agents/${agent}/${requestedRoute}`)
+      const request = new Request(url, {
         ...(body ? { body } : {}),
         headers: { "content-type": "application/json", "x-hub-signature-256": "sha256=original-signature" },
         method,
       })
-      return await route.default({
-        body,
-        context: {
-          params: { agent, ...(webhook ? { webhook } : {}) },
-          waitUntil(task: Promise<unknown>) {
-            waitUntilTasks.push(task)
-          },
+      // The route is a Fetchable. Outside Nitro, its Standard Context reads the host lifetime from `request.waitUntil`.
+      Object.assign(request, {
+        waitUntil(task: Promise<unknown>) {
+          waitUntilTasks.push(task)
         },
-        headers: { "content-type": "application/json", "x-hub-signature-256": "sha256=original-signature" },
-        method,
-        params: { agent, ...(webhook ? { webhook } : {}) },
-        req,
-        url,
       })
+      return await route.default.fetch(request)
     },
     async workspace(name) {
-      const registered = capture.workspaceDefinitions[name]
-      if (registered) return registered
-      const load = capture.workspaceRegistry[name]
-      if (!load) throw new Error(`Workspace ${name} was not registered.`)
-      const workspace = (await load()).default
-      if (!workspace) throw new Error(`Workspace ${name} has no default definition.`)
+      const workspace = capture.workspaceDefinitions[name]
+      if (!workspace) throw new Error(`Workspace ${name} was not registered.`)
       return workspace
     },
   }
 }
 
+let runtime: DeploymentRuntimeFixture | undefined
+
+beforeEach(() => {
+  vi.stubEnv("VITEHUB_AGENT_STATE_AUTH_TOKEN", "")
+  vi.stubEnv("VITEHUB_AGENT_STATE_URL", "")
+})
+
+afterEach(async () => {
+  await runtime?.close()
+  runtime = undefined
+  vi.unstubAllEnvs()
+})
+
+const unknownAgentMessage = "No Agent has this name. Check the name that you pass to useAgent() or put in the route path."
+const missingChatRouteMessage = "The Agent \"broken\" has no chat route. Add a web chat Channel to it: channels: { web: webChat() }, with webChat from vite-hub/channels/adapters."
+
 describe("generated Agent deployment catalog", () => {
-  let runtime: DeploymentRuntimeFixture | undefined
-
   beforeEach(async () => {
-    vi.stubEnv("VITEHUB_AGENT_STATE_AUTH_TOKEN", "")
-    vi.stubEnv("VITEHUB_AGENT_STATE_URL", "")
     runtime = await createDeploymentRuntimeFixture()
-  })
-
-  afterEach(async () => {
-    await runtime?.close()
-    runtime = undefined
-    vi.unstubAllEnvs()
   })
 
   it("dispatches aliases without router parameters and retains the original body and signature", async () => {
@@ -362,10 +371,12 @@ describe("generated Agent deployment catalog", () => {
       runtime: "vite",
       webhook: "channel",
     })
-    await expect(runtime!.request("missing", "chat")).rejects.toMatchObject({
-      statusCode: 404,
-      statusMessage: "Unknown ViteHub agent.",
-    })
+    const missing = await runtime!.request("missing", "chat")
+    expect(missing.status).toBe(404)
+    await expect(missing.json()).resolves.toEqual({ message: unknownAgentMessage, status: 404 })
+    const withoutChat = await runtime!.request("broken", "chat")
+    expect(withoutChat.status).toBe(404)
+    await expect(withoutChat.json()).resolves.toEqual({ message: missingChatRouteMessage, status: 404 })
   })
 
   it("serves canonical inspection metadata with private error responses", async () => {
@@ -377,7 +388,7 @@ describe("generated Agent deployment catalog", () => {
       capabilities: [{
         id: "runtime",
         metadata: {
-          actor: "inspection",
+          invoker: "inspection",
           agent: "reviewer",
           hasAbortSignal: true,
           hasEvent: true,
@@ -421,8 +432,8 @@ describe("generated Agent deployment catalog", () => {
     runtime = undefined
 
     for (const route of [
-      "/api/_vitehub/agents/[agent]/chat",
-      "/api/_vitehub/agents/[agent]/webhooks/custom",
+      "/_vitehub/agents/[agent]/chat",
+      "/_vitehub/agents/[agent]/webhooks/custom",
     ]) {
       await expect(createDeploymentRuntimeFixture("nitro", "support", route))
         .rejects.toThrow("Agent inspection route conflicts with the generated route")
@@ -430,7 +441,7 @@ describe("generated Agent deployment catalog", () => {
     await expect(createDeploymentRuntimeFixture(
       "nitro",
       "support",
-      "/api/_vitehub/agents/[agent]/discord/gateway",
+      "/_vitehub/agents/[agent]/discord/gateway",
       true,
     )).rejects.toThrow("Agent inspection route conflicts with the generated route")
 
@@ -449,7 +460,7 @@ describe("generated Agent deployment catalog", () => {
   })
 
   it("registers the Workspace definition with colocated instructions and skills", async () => {
-    expect(Object.keys(runtime!.capture.workspaceRegistry)).toEqual(["support"])
+    expect(Object.keys(runtime!.capture.workspaceDefinitions)).toEqual(["support"])
     const workspace = await runtime!.workspace("support")
     const sources = workspace.sources as Record<string, { content: string | Uint8Array }> | undefined
     const skills = Object.fromEntries(Object.entries(sources ?? {}).filter(([key]) => key.startsWith("__vitehubAgentSkill:")))
@@ -479,6 +490,29 @@ describe("generated Agent deployment catalog", () => {
     expect(extended?.description).toBe("Extended")
     expect(extended?.sourceRootDir).toBe(join(runtime!.supportRoot, "workspace"))
     expect(extended?.[Symbol.for("vitehub.agent.colocatedSkills")]).toEqual(skills)
+  })
+
+  it("decorates an owned Workspace with an inherited name in generated deployment output", async () => {
+    await runtime!.close()
+    runtime = await createDeploymentRuntimeFixture("nitro", "support", true, undefined, undefined, false, false, true)
+    const workspace = await runtime.workspace("support")
+
+    expect(workspace.sourceRootDir).toBe(join(runtime.supportRoot, "workspace"))
+    expect(workspace.sources).toMatchObject({
+      __vitehubAgentInstructions: { content: "Support the deployment catalog.\n", workspacePath: "AGENTS.md" },
+      "__vitehubAgentSkill:.agents/skills/review/SKILL.md": { workspacePath: ".agents/skills/review/SKILL.md" },
+    })
+  })
+
+  it("keeps bundled Skills and instructions out of a provider Driver Workspace in generated deployment output", async () => {
+    await runtime!.close()
+    runtime = await createDeploymentRuntimeFixture("nitro", "support", true, undefined, undefined, false, false, false, true)
+    const workspace = await runtime.workspace("support")
+    const skills = runtime.capture.registeredAgent?.[Symbol.for("vitehub.agent.colocatedSkills")] as Record<string, { content: Uint8Array }> | undefined
+
+    expect(Object.keys(workspace.sources ?? {}).filter(key => key.startsWith("__vitehubAgent"))).toEqual([])
+    expect(runtime.capture.registeredAgent?.[Symbol.for("vitehub.baseAgentDriver")]).toMatchObject({ instructions: "Support the deployment catalog.\n", kind: "provider" })
+    expect(new TextDecoder().decode(skills?.["__vitehubAgentSkill:.agents/skills/review/SKILL.md"]?.content)).toBe("# Review\n")
   })
 
   it.each([false, true])("keeps startup instructions with an explicit source root and explicit override %s", async (explicitInstructions) => {
@@ -543,39 +577,11 @@ describe("generated Agent deployment catalog", () => {
     await runtime!.close()
     runtime = await createDeploymentRuntimeFixture("nitro", "support", true, undefined, "support-workspace")
 
-    expect(Object.keys(runtime.capture.workspaceRegistry)).toEqual(["support-workspace"])
+    expect(Object.keys(runtime.capture.workspaceDefinitions)).toEqual(["support-workspace"])
     await runtime.request("support", "webhooks/channel")
     expect(runtime.capture.lastAgent).toBe(runtime.capture.registeredAgent)
     expect(runtime.capture.registeredWorkspaceName).toBe("support-workspace")
     await expect(runtime.workspace("support-workspace")).resolves.toBeDefined()
-  })
-
-  it("executes the same catalog through the Netlify Adapter", async () => {
-    await runtime!.close()
-    vi.stubEnv("VITEHUB_HOSTING", "netlify")
-    runtime = await createDeploymentRuntimeFixture("netlify")
-
-    await expect((await runtime.request("support", "chat")).json()).resolves.toMatchObject({
-      agent: "support",
-      agentIdentity: { name: "support", workspace: "support" },
-      kind: "chat",
-    })
-    await expect((await runtime.request("support", "webhooks/channel")).json()).resolves.toMatchObject({
-      agent: "support",
-      agentIdentity: { name: "support", workspace: "support" },
-      kind: "webhook",
-      webhook: "channel",
-    })
-    await expect((await runtime.request("reviewer", "inspection")).json()).resolves.toMatchObject({
-      capabilities: [{ id: "runtime", metadata: { hasEvent: true, runtime: "vite", token: "[redacted]" } }],
-      name: "reviewer",
-    })
-    expect(Object.keys(runtime.capture.workspaceRegistry)).toEqual(["support"])
-    const workspace = await runtime.workspace("support")
-    const sourceRootDir = parse(string(), workspace.sourceRootDir)
-    await expect(readFile(join(sourceRootDir, "context.md"), "utf8"))
-      .resolves.toBe("Retained Workspace context.\n")
-    expect(runtime.waitUntilTasks).toHaveLength(2)
   })
 
   it("executes the same catalog through the Deno Adapter", async () => {
@@ -598,6 +604,40 @@ describe("generated Agent deployment catalog", () => {
       name: "reviewer",
     })
     expect(await runtime.request("missing", "chat")).toMatchObject({ status: 404 })
-    expect(Object.keys(runtime.capture.workspaceRegistry)).toEqual(["team/support"])
+    await expect((await runtime.request("broken", "chat")).json()).resolves.toMatchObject({ message: missingChatRouteMessage, status: 404 })
+    expect(Object.keys(runtime.capture.workspaceDefinitions)).toEqual(["team/support"])
   })
+})
+
+it("executes the same catalog through the Netlify Adapter", async () => {
+  vi.stubEnv("VITEHUB_HOST", "netlify")
+  vi.mocked(writeProviderDeploymentOutputs).mockClear()
+  runtime = await createDeploymentRuntimeFixture("netlify")
+
+  expect(writeProviderDeploymentOutputs).toHaveBeenCalledWith(expect.objectContaining({
+    netlify: { functions: [expect.objectContaining({ functionName: "vitehub-agent" })] },
+  }))
+  await expect((await runtime.request("support", "chat")).json()).resolves.toMatchObject({
+    agent: "support",
+    agentIdentity: { name: "support", workspace: "support" },
+    kind: "chat",
+  })
+  await expect((await runtime.request("support", "webhooks/channel")).json()).resolves.toMatchObject({
+    agent: "support",
+    agentIdentity: { name: "support", workspace: "support" },
+    kind: "webhook",
+    webhook: "channel",
+  })
+  await expect((await runtime.request("reviewer", "inspection")).json()).resolves.toMatchObject({
+    capabilities: [{ id: "runtime", metadata: { hasEvent: true, runtime: "vite", token: "[redacted]" } }],
+    name: "reviewer",
+  })
+  await expect((await runtime.request("missing", "chat")).json()).resolves.toEqual({ message: unknownAgentMessage, status: 404 })
+  await expect((await runtime.request("broken", "chat")).json()).resolves.toEqual({ message: missingChatRouteMessage, status: 404 })
+  expect(Object.keys(runtime.capture.workspaceDefinitions)).toEqual(["support"])
+  const workspace = await runtime.workspace("support")
+  const sourceRootDir = parse(string(), workspace.sourceRootDir)
+  await expect(readFile(join(sourceRootDir, "context.md"), "utf8"))
+    .resolves.toBe("Retained Workspace context.\n")
+  expect(runtime.waitUntilTasks).toHaveLength(2)
 })

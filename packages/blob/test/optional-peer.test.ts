@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises"
 
 import { describe, expect, it, vi } from "vitest"
 
-import { filesSdkDriverPeers, getFilesSdkPeerInstall } from "../src/internal/files-sdk-peers.ts"
+import { filesSdkDriverPeers, findMissingFilesSdkPeers, getFilesSdkPeerInstall } from "../src/internal/files-sdk-peers.ts"
 import { importOptionalPeer } from "../src/internal/optional-peer.ts"
 import isBuffer from "../src/internal/vercel-is-buffer.ts"
 import retry from "../src/internal/vercel-retry.ts"
@@ -33,8 +33,7 @@ describe("optional peer imports", () => {
 
   it("names the provider peers required by bundled Files SDK adapters", async () => {
     expect(getFilesSdkPeerInstall("azure")).toBe("@azure/identity @azure/storage-blob")
-    expect(getFilesSdkPeerInstall("google-drive")).toBe("@googleapis/drive google-auth-library")
-    expect(getFilesSdkPeerInstall("cloudflare-r2")).toContain("@aws-sdk/client-s3")
+    expect(getFilesSdkPeerInstall("cloudflare")).toContain("@aws-sdk/client-s3")
 
     const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as {
       peerDependencies: Record<string, string>
@@ -45,6 +44,18 @@ describe("optional peer imports", () => {
       expect(manifest.peerDependencies).toHaveProperty(peer)
       expect(manifest.peerDependenciesMeta[peer]?.optional).toBe(true)
     }
+  })
+
+  it("names the driver SDKs that the app has not installed", () => {
+    const resolvePeer = (id: string) => {
+      if (id === "@google-cloud/storage") throw Object.assign(new Error("missing"), { code: "ERR_MODULE_NOT_FOUND" })
+      if (id === "@azure/identity") throw Object.assign(new Error("no root export"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" })
+      return id
+    }
+
+    expect(findMissingFilesSdkPeers(["gcs", "gcs", "azure", "s3", "fs"], resolvePeer))
+      .toEqual([{ driver: "gcs", peers: ["@google-cloud/storage"] }])
+    expect(findMissingFilesSdkPeers(["s3", "azure"])).toEqual([])
   })
 
   it("uses caller-owned imports so package builds can bundle each selected peer", async () => {
@@ -58,7 +69,7 @@ describe("optional peer imports", () => {
     const source = await readFile(new URL("../src/runtime/storage.ts", import.meta.url), "utf8")
 
     const dedicatedProviders = Object.keys(filesSdkDriverPeers)
-      .filter(provider => !["cloudflare-r2", "netlify-blobs", "vercel-blob"].includes(provider))
+      .filter(provider => !["cloudflare", "netlify-blobs", "vercel"].includes(provider))
     for (const provider of dedicatedProviders) {
       expect(source).toMatch(new RegExp(`["']?${provider}["']?\\s*:\\s*["']${provider}["']`))
     }
@@ -278,21 +289,11 @@ describe("package exports", () => {
       exports: Record<string, string | { types: string, default: string }>
     }
     const providers = [
-      "akamai",
       "azure",
-      "box",
-      "digitalocean-spaces",
-      "dropbox",
       "fs",
       "gcs",
-      "google-drive",
-      "hetzner",
       "minio",
-      "onedrive",
       "s3",
-      "storj",
-      "supabase",
-      "uploadthing",
     ]
 
     for (const provider of providers) {

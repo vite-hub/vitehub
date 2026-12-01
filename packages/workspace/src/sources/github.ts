@@ -1,18 +1,18 @@
-import { getActiveCloudflareBinding } from "@vite-hub/internal/runtime/cloudflare-env"
-import { github as createGitHubSource, type GitHubSourceOptions as SourcePackageGitHubSourceOptions } from "@vite-hub/source/github"
+import { forgeEnv, readForgeEnv } from "@vite-hub/internal/forge"
+import { github as createGitHubSource, type GitHubSourceOptions as SourcePackageGitHubSourceOptions } from "@vite-hub/source"
 
+import { matchesAny } from "../core/path.ts"
 import { resolveGitHubIgnore } from "./github-ignore.ts"
 import { prepareWorkspaceSource } from "./preparation.ts"
 import { withWorkspaceRuntimeOptions } from "./runtime-options.ts"
 import { resolveWorkspaceEnv } from "../env.ts"
-import { processEnv, resolveGitHubTokenOption } from "../providers/github/shared.ts"
+import { readGitHubEnvToken } from "../providers/github/shared.ts"
 import type { ExactOptions, WorkspaceSourceRuntimeOptions } from "./runtime-options.ts"
 import type { MaybePromise, WorkspaceSource, WorkspaceSourceResolutionContext } from "../core/types.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 
 type GitHubAuth = NonNullable<SourcePackageGitHubSourceOptions["auth"]>
 type GitHubResolvedSourceOptions = Omit<GitHubSourceOptions, "repo"> & Partial<Pick<GitHubSourceOptions, "repo">>
-const githubTokenEnvNames = ["WORKSPACE_GITHUB_TOKEN", "VITEHUB_WORKSPACE_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"] as const
 
 export interface GitHubSourceOptions extends Omit<SourcePackageGitHubSourceOptions, "auth" | "ignore">, WorkspaceSourceRuntimeOptions {
   auth?: GitHubAuth
@@ -72,6 +72,11 @@ export function github(input: GitHubSourceInput): WorkspaceSource {
       const source = await getSourceForRoot(ctx.rootDir)
       await prepareWorkspaceSource(source, ctx)
     },
+    async checkAccess(ctx) {
+      // Without a token at build, a token that only the deployed app has can still read a private repository.
+      if (!await resolveGitHubAuth(resolvedOptions.auth, ctx.rootDir)) return
+      await (await getSourceForRoot(ctx.rootDir)).resolveRevision?.(ctx)
+    },
     async getKeys(ctx) {
       const source = await getSourceForRoot(ctx.rootDir)
       return await source.getKeys(ctx)
@@ -87,6 +92,21 @@ export function github(input: GitHubSourceInput): WorkspaceSource {
     async getMeta(key, ctx) {
       const source = await getSourceForRoot(ctx.rootDir)
       return await source.getMeta?.(key, ctx)
+    },
+    subset(include) {
+      const { cache, ignore, include: sourceInclude, ref, repo, root } = options
+      const subset = github({ auth: options.auth, cache, ignore, include: [...include], ref, repo, root })
+      if (!sourceInclude) return subset
+      // Keep the subset inside the items this Source holds.
+      const holds = (key: string) => matchesAny(key, typeof sourceInclude === "string" ? sourceInclude : [...sourceInclude])
+      const getKeys = async (ctx: Parameters<WorkspaceSource["getKeys"]>[0]) => (await subset.getKeys(ctx)).filter(holds)
+      return {
+        ...subset,
+        getKeys,
+        async getItems(ctx) {
+          return await Promise.all((await getKeys(ctx)).map(key => subset.getItem(key, ctx)))
+        },
+      }
     },
   }, resolvedOptions)
 }
@@ -159,16 +179,14 @@ function pullRequestSource(value: unknown): { ref?: string, repo?: string } | un
 function createGitHubAuthResolver(auth: GitHubAuth | undefined) {
   if (auth === false) return false
   return async () => {
-    return await resolveExplicitGitHubAuth(auth)
-      || getActiveCloudflareBinding<string>("GITHUB_TOKEN")
-      || processEnv(process.env, ...githubTokenEnvNames)
+    return await resolveExplicitGitHubAuth(auth) || readGitHubEnvToken()
   }
 }
 
 async function resolveGitHubAuth(auth: GitHubAuth | undefined, rootDir: string): Promise<GitHubAuth | undefined> {
   if (auth === false) return false
   return await resolveExplicitGitHubAuth(auth)
-    || resolveGitHubTokenOption({})
+    || readGitHubEnvToken()
     || await resolveGitHubEnvFileToken(rootDir)
     || await resolveGitHubCliToken()
 }
@@ -180,8 +198,8 @@ async function resolveExplicitGitHubAuth(auth: GitHubAuth | undefined): Promise<
 }
 
 async function resolveGitHubEnvFileToken(rootDir: string): Promise<string | undefined> {
-  const env = Object.fromEntries(await Promise.all(githubTokenEnvNames.map(async name => [name, await resolveWorkspaceEnv(rootDir, name)] as const)))
-  return processEnv(env, ...githubTokenEnvNames)
+  const env = Object.fromEntries(await Promise.all(forgeEnv.github.token.names.map(async name => [name, await resolveWorkspaceEnv(rootDir, name)] as const)))
+  return readForgeEnv(forgeEnv.github.token, env)
 }
 
 async function resolveGitHubCliToken(): Promise<string | undefined> {

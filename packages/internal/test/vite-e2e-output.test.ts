@@ -12,6 +12,10 @@ import { collectViteHubCliContribution } from "../src/cli.ts"
 const execFileAsync = promisify(execFile)
 const playgroundDir = resolve(import.meta.dirname, "../../../playground/vite")
 const repoRoot = resolve(playgroundDir, "../..")
+// The repository pins its own Vite+. A global `vp` of another version fails
+// `vp pack` after it has emptied `dist/`.
+// Launch its Node entry directly so Windows needs no shell for a .cmd shim.
+const vp = join(repoRoot, "node_modules", "vite-plus", "bin", "vp")
 const workspacePackages = ["runtime", "shell", "source", "sandbox", "workspace", "agent", "auth", "blob", "cli", "database", "env", "kv", "queue", "schedule", "workflow"] as const
 const tempDirs: string[] = []
 const execMaxBuffer = 16 * 1024 * 1024
@@ -30,6 +34,9 @@ async function createWorkspaceTempDir(prefix: string) {
   }
   const rootDir = await mkdtemp(join(baseDir, prefix))
   tempDirs.push(rootDir)
+  // Provider output keeps a copy of the app's source root: the nearest folder with .git or pnpm-workspace.yaml.
+  // Without this file, every build copies the whole repository.
+  await writeFile(join(rootDir, "pnpm-workspace.yaml"), "packages: []\n")
   return rootDir
 }
 
@@ -103,18 +110,66 @@ async function withEnv<T>(env: Record<string, string>, callback: () => Promise<T
   }
 }
 
+// Sends one Vercel Queue v2beta delivery (binary mode, payload in the body) to a built consumer
+// function in a child process, and returns the marker stages that the consumer reported back.
+async function deliverVercelQueueMessage(consumerFile: string, topic: string, consumer: string, marker: string): Promise<string[]> {
+  const script = `
+import { createServer } from "node:http"
+import { pathToFileURL } from "node:url"
+const markers = []
+const delivery = Promise.withResolvers()
+const callback = createServer((req, res) => {
+  let body = ""
+  req.on("data", chunk => body += chunk)
+  req.on("end", () => {
+    const { marker, stage } = JSON.parse(body)
+    markers.push(\`\${marker}:\${stage}\`)
+    res.setHeader("content-type", "application/json")
+    res.end("{}", stage === "done" ? delivery.resolve : undefined)
+  })
+})
+await new Promise(done => callback.listen(0, "127.0.0.1", done))
+const { default: handler } = await import(pathToFileURL(process.env.CONSUMER_FILE).href)
+const server = createServer(handler)
+await new Promise(done => server.listen(0, "127.0.0.1", done))
+const response = fetch(\`http://127.0.0.1:\${server.address().port}/\`, {
+  method: "POST",
+  headers: {
+    "content-type": "application/json",
+    "ce-type": "com.vercel.queue.v2beta",
+    "ce-vqsqueuename": process.env.QUEUE_TOPIC,
+    "ce-vqsconsumergroup": process.env.QUEUE_CONSUMER,
+    "ce-vqsmessageid": "0-1",
+    "ce-vqsreceipthandle": "receipt-1",
+    "ce-vqsdeliverycount": "1",
+    "ce-vqsregion": "iad1",
+  },
+  body: JSON.stringify({ callbackUrl: \`http://127.0.0.1:\${callback.address().port}/api/tests/queue\`, email: "ava@example.com", marker: process.env.QUEUE_MARKER }),
+})
+await Promise.race([response, delivery.promise])
+console.log(JSON.stringify(markers))
+process.exit(0)
+`
+  // Verify the handler's marker without waiting for the SDK to acknowledge the message with Vercel.
+  const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "-e", script], {
+    env: { ...process.env, CONSUMER_FILE: consumerFile, QUEUE_CONSUMER: consumer, QUEUE_MARKER: marker, QUEUE_TOPIC: topic, VERCEL_REGION: "iad1" },
+    maxBuffer: execMaxBuffer,
+    timeout: 15_000,
+  })
+  return JSON.parse(stdout.trim().split("\n").at(-1)!)
+}
+
 afterAll(async () => {
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
+// One run builds each package of the shared dependency graph once.
 beforeAll(async () => {
-  for (const name of workspacePackages) {
-    await execFileAsync("vp", ["run", "--filter", `@vite-hub/${name}`, "build"], {
-      cwd: repoRoot,
-      env: process.env,
-      maxBuffer: execMaxBuffer,
-    })
-  }
+  await execFileAsync(process.execPath, [vp, "run", "--cache", ...workspacePackages.flatMap(name => ["--filter", `@vite-hub/${name}...`]), "build"], {
+    cwd: repoRoot,
+    env: process.env,
+    maxBuffer: execMaxBuffer,
+  })
 }, 240_000)
 
 describe("unified vite e2e hosted outputs", () => {
@@ -122,7 +177,7 @@ describe("unified vite e2e hosted outputs", () => {
     const rootDir = await createPlaygroundCopy("vitehub-internal-vite-e2e-provision-")
     const env = readLiveSmokeStepEnv("Provision Cloudflare resources")
 
-    expect(env.VITEHUB_HOSTING).toBe("cloudflare")
+    expect(env.VITEHUB_HOST).toBe("cloudflare")
     expect(env.VITEHUB_VITE_MODE).toBe("e2e")
 
     await withEnv(env, async () => {
@@ -136,10 +191,14 @@ describe("unified vite e2e hosted outputs", () => {
     })
   }, 45_000)
 
-  it("keeps the cloudflare artifact provider-pure and preserves hosted bindings", async () => {
+  it("keeps the Cloudflare artifact provider-pure and preserves hosted bindings from config and provision state", async () => {
     const rootDir = await createPlaygroundCopy("vitehub-internal-vite-e2e-cf-")
+    await mkdir(join(rootDir, ".vitehub"), { recursive: true })
+    await writeFile(join(rootDir, ".vitehub", "provision.json"), JSON.stringify({
+      cloudflare: { d1: { analytics: "analytics-d1-id", primary: "primary-d1-id" } },
+    }))
 
-    await execFileAsync("vp", ["build"], {
+    await execFileAsync(process.execPath, [vp, "build"], {
       cwd: rootDir,
       env: {
         ...process.env,
@@ -148,10 +207,10 @@ describe("unified vite e2e hosted outputs", () => {
         TURSO_AUTH_TOKEN: "token",
         TURSO_DATABASE_URL: "libsql://db.example.turso.io",
         TURSO_ANALYTICS_DATABASE_URL: "libsql://analytics.example.turso.io",
-        VITEHUB_D1_ANALYTICS_DATABASE_ID: "analytics-d1-id",
-        VITEHUB_D1_DATABASE_ID: "primary-d1-id",
+        VITEHUB_D1_ANALYTICS_DATABASE_ID: "",
+        VITEHUB_D1_DATABASE_ID: "",
         VITEHUB_CLOUDFLARE_WORKER_NAME: "vitehub-playground-vite",
-        VITEHUB_HOSTING: "cloudflare",
+        VITEHUB_HOST: "cloudflare",
         VITEHUB_VITE_MODE: "e2e",
       },
       maxBuffer: execMaxBuffer,
@@ -206,54 +265,62 @@ describe("unified vite e2e hosted outputs", () => {
     expect(cloudflareConfig.artifacts).toBeUndefined()
   }, 90_000)
 
-  it("uses provision state for cloudflare D1 bindings", async () => {
-    const rootDir = await createPlaygroundCopy("vitehub-internal-vite-e2e-cf-provision-")
+  it("names every Cloudflare resource after the live-smoke scratch prefix", async () => {
+    const prefix = "vitehub-smoke-123"
+    const scratchEnv = {
+      BLOB_BUCKET_NAME: prefix,
+      VITEHUB_CLOUDFLARE_WORKER_NAME: prefix,
+      VITEHUB_CLOUDFLARE_WORKFLOW_NAME: `${prefix}-welcome`,
+      VITEHUB_D1_ANALYTICS_DATABASE_NAME: `${prefix}-analytics`,
+      VITEHUB_D1_DATABASE_NAME: `${prefix}-db`,
+      VITEHUB_HOST: "cloudflare",
+      VITEHUB_KV_NAMESPACE_NAME: `${prefix}-kv`,
+      VITEHUB_QUEUE_NAME_PREFIX: `${prefix}-`,
+      VITEHUB_VITE_MODE: "e2e",
+    }
+    const rootDir = await createPlaygroundCopy("vitehub-internal-vite-e2e-cf-scratch-")
+
+    await withEnv({ ...scratchEnv, KV_NAMESPACE_ID: "" }, async () => {
+      const config = await resolveConfig({ root: rootDir }, "serve", "development")
+      const stepIds = (await collectViteHubCliContribution(config.plugins)).provision.map(step => step.id)
+      expect(stepIds).toEqual(expect.arrayContaining(["blob:cloudflare-r2", "database:cloudflare-d1", "kv:cloudflare-kv", "queue:cloudflare-queues"]))
+    })
+
     await mkdir(join(rootDir, ".vitehub"), { recursive: true })
     await writeFile(join(rootDir, ".vitehub", "provision.json"), `${JSON.stringify({
       cloudflare: {
-        d1: {
-          analytics: "analytics-d1-id",
-          primary: "primary-d1-id",
-        },
+        d1: { analytics: "analytics-d1-id", primary: "primary-d1-id" },
+        kv: { default: "scratch-kv-id" },
       },
     }, null, 2)}\n`)
-
-    await execFileAsync("vp", ["build"], {
+    const { KV_NAMESPACE_ID: _kvNamespaceId, ...env } = process.env
+    await execFileAsync(process.execPath, [vp, "build"], {
       cwd: rootDir,
       env: {
-        ...process.env,
-        BLOB_BUCKET_NAME: "assets",
-        KV_NAMESPACE_ID: "kv-namespace",
+        ...env,
+        ...scratchEnv,
         TURSO_AUTH_TOKEN: "token",
         TURSO_DATABASE_URL: "libsql://db.example.turso.io",
-        TURSO_ANALYTICS_DATABASE_URL: "libsql://analytics.example.turso.io",
-        VITEHUB_CLOUDFLARE_WORKER_NAME: "vitehub-playground-vite",
-        VITEHUB_HOSTING: "cloudflare",
-        VITEHUB_VITE_MODE: "e2e",
       },
       maxBuffer: execMaxBuffer,
     })
 
     const cloudflareConfig = JSON.parse(await readFile(join(rootDir, "dist", "vite", "wrangler.json"), "utf8"))
-
-    expect(cloudflareConfig.d1_databases).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        binding: "DB",
-        database_id: "primary-d1-id",
-        database_name: "vitehub-playground-db",
-      }),
-      expect.objectContaining({
-        binding: "DB_ANALYTICS",
-        database_id: "analytics-d1-id",
-        database_name: "vitehub-playground-analytics",
-      }),
-    ]))
+    expect(cloudflareConfig.name).toBe(prefix)
+    expect(cloudflareConfig.kv_namespaces).toEqual([{ binding: "KV", id: "scratch-kv-id" }])
+    expect(cloudflareConfig.r2_buckets).toContainEqual({ binding: "BLOB", bucket_name: prefix })
+    expect(cloudflareConfig.d1_databases.map((database: { database_name: string }) => database.database_name).sort()).toEqual([`${prefix}-analytics`, `${prefix}-db`])
+    const scratchQueue = `${prefix}-queue--77656c636f6d652d656d61696c`
+    expect(cloudflareConfig.queues.producers).toEqual([expect.objectContaining({ queue: scratchQueue })])
+    expect(cloudflareConfig.queues.consumers).toEqual([expect.objectContaining({ queue: scratchQueue })])
+    expect(cloudflareConfig.workflows).toEqual([expect.objectContaining({ name: `${prefix}-welcome` })])
+    expect(cloudflareConfig.containers).toContainEqual(expect.objectContaining({ name: `${prefix}-sandbox` }))
   }, 90_000)
 
   it("keeps the vercel artifact unified while preserving queue server outputs", async () => {
     const rootDir = await createPlaygroundCopy("vitehub-internal-vite-e2e-vercel-")
 
-    await execFileAsync("vp", ["build"], {
+    await execFileAsync(process.execPath, [vp, "build"], {
       cwd: rootDir,
       env: {
         ...process.env,
@@ -263,13 +330,14 @@ describe("unified vite e2e hosted outputs", () => {
         TURSO_AUTH_TOKEN: "token",
         TURSO_ANALYTICS_DATABASE_URL: "libsql://analytics.example.turso.io",
         TURSO_DATABASE_URL: "libsql://db.example.turso.io",
-        VITEHUB_HOSTING: "vercel",
+        VITEHUB_HOST: "vercel",
         VITEHUB_VITE_MODE: "e2e",
         VITE_SANDBOX_PROJECT_ID: "project-id",
         VITE_SANDBOX_TEAM_ID: "team-id",
         VITE_SANDBOX_TOKEN: "sandbox-token",
       },
       maxBuffer: execMaxBuffer,
+      timeout: 150_000,
     })
 
     const vercelConfig = await readFile(join(rootDir, ".vercel", "output", "config.json"), "utf8")
@@ -289,15 +357,14 @@ describe("unified vite e2e hosted outputs", () => {
     expect(vercelServerContents).toContain("/api/database/analytics")
     expect(vercelServerContents).toContain("/api/blob")
     expect(vercelServerContents).toContain("/api/workflows/welcome")
-    expect(vercelServerContents).toContain("vercel-blob")
-    expect(vercelServerContents).toContain('"access": "private",\n    "driver": "vercel-blob"')
+    expect(vercelServerContents).toMatch(/\baccess["']?\s*:\s*["']private["'],\s*["']?driver["']?\s*:\s*["']vercel["']/)
     expect(vercelServerContents).not.toContain('import("files-sdk")')
     expect(vercelServerContents).not.toContain('import("files-sdk/vercel-blob")')
     expect(vercelServerContents).not.toContain("requires files-sdk")
     expect(vercelServerContents).not.toContain('from "@vercel/blob"')
     expect(vercelServerContents).not.toContain("from '@vercel/blob'")
     expect(vercelServerContents).not.toContain('import("vite")')
-    expect(vercelServerConfig.runtime).toBe("nodejs22.x")
+    expect(vercelServerConfig.runtime).toBe("nodejs24.x")
     expect(vercelConsumerContents).toContain("waitUntil")
     expect(vercelConsumerContents).toContain("handleHostedVercelQueueCallback")
     expect(vercelScheduleContents).toContain("process.env.CRON_SECRET")
@@ -307,12 +374,30 @@ describe("unified vite e2e hosted outputs", () => {
       topic: "topic--77656c636f6d652d656d61696c",
       type: "queue/v2beta",
     })
+    const { consumer, topic } = vercelConsumerConfig.experimentalTriggers[0]
+    expect(await deliverVercelQueueMessage(vercelConsumer, topic, consumer, "vercel-delivery")).toEqual(["vercel-delivery:received", "vercel-delivery:done"])
+
+    const workflowFunctions = join(rootDir, ".vercel", "output", "functions", ".well-known", "workflow", "v1")
+    expect(existsSync(join(workflowFunctions, "flow.func", ".vc-config.json"))).toBe(true)
+    expect(existsSync(join(workflowFunctions, "webhook", "[token].func", ".vc-config.json"))).toBe(true)
+    expect(JSON.parse(vercelConfig).routes).toContainEqual({ src: "^\\/\\.well-known\\/workflow\\/v1\\/webhook\\/([^\\/]+)$", dest: "/.well-known/workflow/v1/webhook/[token]" })
+    expect(vercelServerContents).toContain("workflow//")
+    await execFileAsync(process.execPath, [vercelServer], {
+      cwd: rootDir,
+      env: {
+        ...process.env,
+        BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_offline_contract_test",
+        KV_REST_API_TOKEN: "offline-contract-test",
+        KV_REST_API_URL: "https://localhost.invalid",
+      },
+      timeout: 15_000,
+    })
   }, 180_000)
 
   it("builds the env and chat playground modes", async () => {
     const envRoot = await createPlaygroundCopy("vitehub-internal-vite-env-")
 
-    await execFileAsync("vp", ["build"], {
+    await execFileAsync(process.execPath, [vp, "build"], {
       cwd: envRoot,
       env: {
         ...process.env,
@@ -327,7 +412,7 @@ describe("unified vite e2e hosted outputs", () => {
 
     const chatRoot = await createPlaygroundCopy("vitehub-internal-vite-chat-")
 
-    await execFileAsync("vp", ["build"], {
+    await execFileAsync(process.execPath, [vp, "build"], {
       cwd: chatRoot,
       env: {
         ...process.env,
@@ -344,11 +429,11 @@ describe("unified vite e2e hosted outputs", () => {
   it("writes Netlify agent HTTP function output from the chat playground", async () => {
     const rootDir = await createPlaygroundCopy("vitehub-internal-vite-netlify-agent-")
 
-    await execFileAsync("vp", ["build"], {
+    await execFileAsync(process.execPath, [vp, "build"], {
       cwd: rootDir,
       env: {
         ...process.env,
-        VITEHUB_HOSTING: "netlify",
+        VITEHUB_HOST: "netlify",
         VITEHUB_VITE_MODE: "chat",
       },
       maxBuffer: execMaxBuffer,
@@ -359,11 +444,11 @@ describe("unified vite e2e hosted outputs", () => {
     const config = JSON.parse(await readFile(join(rootDir, ".netlify", "v1", "config.json"), "utf8"))
 
     expect(source).toContain("viteHubAgentNetlifyFunction")
-    expect(functionFile).toContain("export const config = {")
+    expect(functionFile).toMatch(/^export const config = \{|^export \{ vitehubNetlifyFunctionConfig\d* as config \}$/m)
     expect(functionFile).toContain("\"name\": \"vitehub-agent\"")
     expect(functionFile).toContain("\"nodeBundler\": \"esbuild\"")
-    expect(functionFile).toContain("\"/api/_vitehub/agents/:agent/chat\"")
-    expect(functionFile).toContain("\"/api/_vitehub/agents/:agent/webhooks/:webhook\"")
+    expect(functionFile).toContain("\"/_vitehub/agents/:agent/chat\"")
+    expect(functionFile).toContain("\"/_vitehub/agents/:agent/webhooks/:webhook\"")
     expect(config).toEqual({})
   }, 45_000)
 })

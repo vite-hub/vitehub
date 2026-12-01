@@ -1,4 +1,4 @@
-import type { ChannelConnectorMap, ChannelDefinition } from "./types.ts"
+import type { ChannelMessage, ChannelSendOptions } from "./types.ts"
 
 declare global {
   interface ViteHubChannelDefinitionModules {}
@@ -11,13 +11,10 @@ export type ChannelRegistryDefinition<TName extends ChannelDefinitionName>
     ? NonNullable<TDefinition>
     : never
 
-type ResolvedChannelDefinition<TDefinition>
-  = TDefinition extends (...args: any[]) => infer TResolved ? TResolved : TDefinition
+/** The send options of a discovered Channel's adapter. */
+export type ChannelDefinitionSendOptions<TDefinition>
+  = TDefinition extends { adapter: infer TAdapter } ? ChannelSendOptions<TAdapter> : never
 
-export type ChannelDefinitionConnectors<TDefinition>
-  = ResolvedChannelDefinition<TDefinition> extends ChannelDefinition<infer TConnectors, any> ? TConnectors : ChannelConnectorMap
-
-export type ChannelDefinitionDefault<TDefinition>
-  = ResolvedChannelDefinition<TDefinition> extends ChannelDefinition<infer TConnectors, infer TDefault>
-    ? TDefault & keyof TConnectors & string
-    : never
+/** The message of a discovered Channel's adapter. */
+export type ChannelDefinitionMessage<TDefinition>
+  = TDefinition extends { adapter: infer TAdapter } ? ChannelMessage<TAdapter> : never

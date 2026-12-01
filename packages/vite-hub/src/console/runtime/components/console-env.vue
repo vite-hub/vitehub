@@ -1,20 +1,31 @@
 <script setup lang="ts">
-import type { TableColumn, TableRow } from "@nuxt/ui";
+import { CopyButton, Status } from "@vite-hub/ui";
 import type { ServerEnvDescriptionEntry } from "@vite-hub/env";
 import * as v from "valibot";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 
-import { indexEnvStatuses } from "../client/env-status";
-import { requestConsole } from "../client/request";
+import { consoleEnvName, groupConsoleEnv } from "../client/env-groups";
+import { envStatusFix, indexEnvStatuses, parseEnvInspect } from "../client/env-status";
+import type { ConsoleEnvInspect, ConsoleEnvStatus } from "../client/env-status";
+import { ConsoleRequestError, requestConsole, requestConsoleOperation } from "../client/request";
+import { querySelection, queryText, useConsoleQuery } from "../client/route-query";
+import { consoleEmptyDocs, consoleEmptyPrompt, consoleEnvPushPrompt } from "../client/prompts/empty";
 import { rememberConsoleSection } from "../sections";
-import ConsoleFrame from "./console-frame.vue";
+import ConsolePageHeader from "./console-page-header.vue";
+import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleEnvDetails from "./console-env-details.vue";
+import ConsoleState from "./console-state.vue";
+import ConsoleCodeText from "./console-code-text.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import Icon from "./console-icon.vue";
 
 const descriptionSchema = v.object({
   entries: v.array(
     v.object({
       path: v.optional(v.string()),
+      description: v.optional(v.string()),
+      names: v.optional(v.array(v.string())),
       source: v.picklist(["env", "literal", "provider"]),
       provider: v.optional(v.string()),
       secret: v.boolean(),
@@ -23,35 +34,42 @@ const descriptionSchema = v.object({
       type: v.optional(v.string()),
     }),
   ),
-  status: v.optional(
-    v.array(
-      v.object({
-        blocking: v.boolean(),
-        path: v.optional(v.string()),
-        status: v.picklist(["available", "defaulted", "error", "invalid", "missing"]),
-      }),
-    ),
-  ),
 });
-type EnvStatus = NonNullable<v.InferOutput<typeof descriptionSchema>["status"]>[number];
 const props = defineProps<{
   agentsBase: string;
   definitionsBase: string;
   kvBase: string;
   envBase: string;
-  managementBase: string;
   searchBase: string;
   sectionsBase: string;
 }>();
 const entries = ref<readonly ServerEnvDescriptionEntry[]>([]);
-const search = ref("");
-const source = ref("all");
-const selected = ref<ServerEnvDescriptionEntry>();
+const { q: search, source, variable } = useConsoleQuery({
+  q: queryText(),
+  source: queryText({ fallback: "all" }),
+  variable: querySelection(),
+});
+const attentionOnly = ref(false);
+const undisclosed = shallowRef<ServerEnvDescriptionEntry>();
+const selected = computed({
+  get: () => undisclosed.value ?? (variable.value ? entries.value.find((entry) => entry.path === variable.value) : undefined),
+  set: (entry: ServerEnvDescriptionEntry | undefined) => {
+    undisclosed.value = entry && !entry.path ? entry : undefined;
+    if (variable.value === entry?.path) return;
+    variable.value = entry?.path;
+  },
+});
 const loading = ref(true);
-const failed = ref(false);
-// Status is loaded on request because inspection can call providers.
-const statuses = ref<ReadonlyMap<ServerEnvDescriptionEntry, EnvStatus>>();
+const failed = ref<unknown>();
+const inspection = shallowRef<ConsoleEnvInspect>();
+const statuses = computed<ReadonlyMap<ServerEnvDescriptionEntry, ConsoleEnvStatus> | undefined>(() =>
+  inspection.value ? indexEnvStatuses(entries.value, inspection.value.entries) : undefined,
+);
+const fix = computed(() => (inspection.value ? envStatusFix(inspection.value) : undefined));
 const statusFailed = ref(false);
+const checking = ref(false);
+const checkedAt = ref<Date>();
+const statusUnavailable = ref(false);
 let request: AbortController | undefined;
 const detailOpen = computed({
   get: () => Boolean(selected.value),
@@ -71,84 +89,88 @@ const sourceItems = computed(() => [
     .sort()
     .map((label) => ({ label, value: label })),
 ]);
-const rows = computed(() =>
-  entries.value.filter(
+const rows = computed(() => {
+  const query = search.value.trim().toLowerCase();
+  return entries.value.filter(
     (entry) =>
       (source.value === "all" || sourceLabel(entry) === source.value) &&
-      `${entry.path ?? ""} ${sourceLabel(entry)}`
-        .toLowerCase()
-        .includes(search.value.trim().toLowerCase()),
-  ),
-);
-const columns = computed<TableColumn<ServerEnvDescriptionEntry>[]>(() => [
-  { accessorKey: "path", header: "Variable" },
-  ...(statuses.value ? [{ id: "status", header: "Status" }] : []),
-  { id: "type", header: "Type" },
-  { id: "source", header: "Source" },
-  { id: "value", header: "Value" },
-]);
-const statusLabels: Record<EnvStatus["status"], string> = {
+      (!attentionOnly.value || Boolean(statuses.value?.get(entry)?.blocking)) &&
+      `${consoleEnvName(entry) ?? ""} ${sourceLabel(entry)} ${entry.type ?? ""}`.toLowerCase().includes(query),
+  );
+});
+const groups = computed(() => groupConsoleEnv(rows.value));
+const secretCount = computed(() => entries.value.filter((entry) => entry.secret).length);
+const summary = computed(() => {
+  const total = plural(entries.value.length, "variable");
+  if (rows.value.length !== entries.value.length) return `${rows.value.length} of ${total}`;
+  return secretCount.value ? `${total} · ${plural(secretCount.value, "secret")}` : total;
+});
+const blockingCount = computed(() => entries.value.filter((entry) => statuses.value?.get(entry)?.blocking).length);
+const statusLabels: Record<ConsoleEnvStatus["status"], string> = {
   available: "Available",
   defaulted: "Default",
   error: "Provider error",
   invalid: "Invalid",
   missing: "Missing",
 };
-function statusBadge(entry: ServerEnvDescriptionEntry) {
-  const status = statuses.value?.get(entry);
-  if (!status) return undefined;
+function plural(count: number, word: string) {
+  return `${count} ${count === 1 ? word : `${word}s`}`;
+}
+function status(entry: ServerEnvDescriptionEntry) {
+  const value = statuses.value?.get(entry);
+  if (!value) return undefined;
   return {
-    color: status.blocking ? "error" : status.status === "available" ? "success" : "neutral",
-    label: statusLabels[status.status],
+    label: statusLabels[value.status],
+    tone: value.blocking ? "error" : value.status === "available" ? "success" : "neutral",
   } as const;
 }
-function selectRow(_event: Event, row: TableRow<ServerEnvDescriptionEntry>) {
-  selected.value = row.original;
-}
-async function refresh(includeStatus = false) {
+async function refresh() {
   request?.abort();
   const current = new AbortController();
   request = current;
   loading.value = true;
-  failed.value = false;
+  checking.value = true;
+  failed.value = undefined;
   statusFailed.value = false;
+  statusUnavailable.value = false;
+  const status: Promise<{ value: ConsoleEnvInspect } | { error: unknown }> = requestConsoleOperation("env.inspect", {}, { signal: current.signal })
+    .then((value) => ({ value: parseEnvInspect(value) }))
+    .catch((error: unknown) => ({ error }));
   try {
-    const result = v.parse(
-      descriptionSchema,
-      await requestConsole(props.envBase, {
-        query: includeStatus ? { status: 1 } : undefined,
-        signal: current.signal,
-      }),
-    );
+    const result = v.parse(descriptionSchema, await requestConsole(props.envBase, { signal: current.signal }));
     if (current.signal.aborted) return;
     entries.value = result.entries;
-    statuses.value = result.status
-      ? indexEnvStatuses(result.entries, result.status)
-      : undefined;
-    if (!sourceItems.value.some((item) => item.value === source.value)) source.value = "all";
-    selected.value = selected.value
-      ? entries.value.find((entry) => entry.path === selected.value?.path)
-      : undefined;
-  } catch {
+    const answer = await status;
     if (current.signal.aborted) return;
-    if (includeStatus && entries.value.length) {
-      statuses.value = undefined;
-      statusFailed.value = true;
+    checkedAt.value = new Date();
+    if ("value" in answer) inspection.value = answer.value;
+    else {
+      inspection.value = undefined;
+      if (answer.error instanceof ConsoleRequestError && answer.error.status === 404) statusUnavailable.value = true;
+      else statusFailed.value = true;
     }
-    else failed.value = true;
+    if (!blockingCount.value) attentionOnly.value = false;
+    if (!sourceItems.value.some((item) => item.value === source.value)) source.value = "all";
+    if (undisclosed.value && !entries.value.includes(undisclosed.value)) undisclosed.value = undefined;
+  } catch (cause) {
+    if (current.signal.aborted) return;
+    failed.value = cause;
   } finally {
-    if (!current.signal.aborted) loading.value = false;
+    if (!current.signal.aborted) {
+      loading.value = false;
+      checking.value = false;
+    }
   }
 }
+const checkedTime = computed(() => checkedAt.value?.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" }));
 onMounted(() => {
   rememberConsoleSection("env");
-  void refresh(false);
+  void refresh();
 });
 onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
-  <ConsoleFrame active="env" :sections-base="sectionsBase">
     <ConsoleSearch
       :agents-base="agentsBase"
       :definitions-base="definitionsBase"
@@ -156,110 +178,154 @@ onBeforeUnmount(() => request?.abort());
       :search-base="searchBase"
       :sections-base="sectionsBase"
     />
-    <UDashboardPanel id="env" :ui="{ body: 'min-h-0 overflow-hidden p-0 gap-0' }">
-      <template #header>
-        <UDashboardNavbar title="Env" :toggle="false">
-          <template #right>
-            <UButton
-              color="neutral"
-              icon="i-ph-heartbeat-light"
-              label="Check status"
-              size="xs"
-              variant="ghost"
-              :disabled="loading"
-              @click="refresh(true)"
-            />
-            <UTooltip text="Refresh declarations"
-              ><UButton
-                aria-label="Refresh declarations"
-                color="neutral"
-                icon="i-ph-arrows-clockwise-light"
-                size="xs"
-                variant="ghost"
-                :disabled="loading"
-                @click="refresh()"
-            /></UTooltip>
-          </template>
-        </UDashboardNavbar>
-        <div class="flex flex-wrap items-center gap-2 border-b border-default px-4 py-2">
-          <UInput
-            v-model="search"
-            aria-label="Search variables"
-            placeholder="Search variables…"
-            icon="i-ph-magnifying-glass-light"
-            variant="none"
-            class="min-w-40 flex-1"
-          />
-          <span v-if="statusFailed" role="alert" class="text-xs text-error"
-            >Could not check status.</span
-          >
-          <USelect
-            v-if="sourceItems.length > 2"
-            v-model="source"
-            :items="sourceItems"
-            aria-label="Filter by source"
+    <UDashboardPanel id="env">
+      <ConsolePageHeader title="Env" :toggle="false">
+        <template #right>
+          <UButton
+            icon="i-lucide-heart-pulse"
+            label="Check status"
             variant="ghost"
-            class="w-44"
+            data-compact
+            :loading="checking"
+            :disabled="loading"
+            @click="refresh()"
           />
-        </div>
-      </template>
-      <template #body>
-        <main class="min-h-0 flex-1 overflow-auto">
-          <div v-if="failed" role="alert" class="flex items-center gap-3 p-4 text-sm">
-            <span>Could not load environment declarations.</span
-            ><UButton label="Try again" color="neutral" variant="ghost" @click="refresh()" />
-          </div>
-          <p v-else-if="loading" role="status" class="p-4 text-sm text-muted">
-            Loading environment…
-          </p>
-          <UTable
-            v-else
-            :data="rows"
-            :columns="columns"
-            :on-select="selectRow"
-            :empty="entries.length ? 'No matching variables.' : 'No Server Env variables declared.'"
-            :ui="{
-              tr: 'outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary',
-            }"
+        </template>
+      </ConsolePageHeader>
+      <ConsolePageToolbar v-if="entries.length" width="page">
+        <UInput
+          v-model="search"
+          class="w-full sm:w-64"
+          icon="i-lucide-search"
+          placeholder="Filter variables…"
+          aria-label="Filter variables"
+        />
+        <USelect
+          v-if="sourceItems.length > 2"
+          v-model="source"
+          :items="sourceItems"
+          class="w-44"
+          aria-label="Filter by source"
+        />
+        <div class="ms-auto flex items-center gap-3 text-xs text-muted tabular-nums" aria-live="polite">
+          <span v-if="statusFailed" role="alert" class="text-error">Could not check status. Try again.</span>
+          <span v-else-if="statusUnavailable">This app cannot check status. Update vite-hub.</span>
+          <UButton
+            v-else-if="statuses && blockingCount"
+            color="neutral"
+            variant="outline"
+            :class="attentionOnly ? 'bg-elevated' : undefined"
+            :aria-pressed="attentionOnly"
+            @click="attentionOnly = !attentionOnly"
           >
-            <template #path-cell="{ row }"
-              ><span class="font-mono text-xs text-highlighted">{{
-                row.original.path?.replace(/^env\.server\./, "") || "Undisclosed name"
-              }}</span></template
-            >
-            <template #status-cell="{ row }"
-              ><UBadge
-                v-if="statusBadge(row.original)"
-                v-bind="statusBadge(row.original)"
-                size="sm"
-                variant="subtle" /><span v-else class="text-xs text-muted">Unknown</span></template
-            >
-            <template #type-cell="{ row }"
-              ><span class="font-mono text-xs text-muted">{{
-                row.original.type ?? "literal"
-              }}</span></template
-            >
-            <template #source-cell="{ row }"
-              ><span class="text-xs text-muted">{{ sourceLabel(row.original) }}</span></template
-            >
-            <template #value-cell="{ row }"
-              ><span class="text-xs text-muted">{{
-                row.original.secret ? "Secret" : "Server only"
-              }}</span></template
-            >
-          </UTable>
+            <Status :label="`${blockingCount} blocked`" tone="error" />
+          </UButton>
+          <Status v-else-if="statuses" label="All values resolve" tone="success" />
+          <span v-if="checkedTime && !checking && !statusFailed" class="text-dimmed max-sm:hidden">Checked at {{ checkedTime }}</span>
+          <span class="max-sm:hidden">{{ summary }}</span>
+        </div>
+      </ConsolePageToolbar>
+
+      <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <ConsoleState v-if="failed" :error="failed" title="Could not load Env declarations" :retry="() => refresh()" />
+        <div v-else-if="loading && !entries.length" class="vitehub-console-page grid gap-2" aria-busy="true">
+          <USkeleton class="mb-1 h-4 w-32" />
+          <USkeleton v-for="index in 8" :key="index" class="h-10 w-full" />
+        </div>
+        <ConsoleState
+          v-else-if="!entries.length"
+          icon="i-vitehub-env"
+          title="No Server Env declared"
+          description="Each value that the server reads shows here with its status."
+          :prompt="consoleEmptyPrompt('env')"
+          fix="Declare a value under `env.server` in the ViteHub config, such as `vite.config.ts` or `nuxt.config.ts`."
+          :docs="consoleEmptyDocs('env')"
+        />
+        <UEmpty
+          v-else-if="!rows.length"
+          variant="naked"
+          class="my-auto"
+          icon="i-lucide-search"
+          title="No matching variables"
+          :description="attentionOnly && !search.trim() ? 'No values match the filters.' : `No variables match “${search.trim() || source}”.`"
+        />
+        <main v-else class="vitehub-console-page grid gap-6">
+          <UAlert v-if="fix" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="fix.title" :ui="{ description: 'mt-2 grid gap-2 text-default' }">
+            <template #description>
+              <template v-for="step in fix.steps" :key="step.text">
+                <ConsoleCopyPrompt v-if="step.command" :prompt="consoleEnvPushPrompt(step.command)">
+                  <p class="text-pretty"><ConsoleCodeText :text="step.text" /></p>
+                  <div class="flex min-w-0 items-center gap-2 rounded-md border border-default bg-default py-1 ps-3 pe-1">
+                    <code class="min-w-0 flex-1 font-mono text-xs text-highlighted max-sm:wrap-anywhere sm:overflow-x-auto sm:whitespace-nowrap sm:pe-4 sm:mask-r-from-[calc(100%-1rem)]">{{ step.command }}</code>
+                    <CopyButton :value="step.command" size="xs" color="neutral" aria-label="Copy command" />
+                  </div>
+                </ConsoleCopyPrompt>
+                <p v-else class="text-pretty"><ConsoleCodeText :text="step.text" /></p>
+              </template>
+            </template>
+          </UAlert>
+          <section
+            v-for="group in groups"
+            :key="group.name ?? '(undisclosed)'"
+            class="grid gap-2"
+            :aria-label="group.name || (group.name === '' ? 'Other variables' : 'Undisclosed variables')"
+          >
+            <h2 v-if="groups.length > 1" class="flex items-baseline gap-2 px-1 text-xs">
+              <span v-if="group.name" class="font-mono font-medium text-highlighted">{{ group.name }}</span>
+              <span v-else class="font-medium text-highlighted">{{ group.name === "" ? "Other" : "Undisclosed" }}</span>
+              <span class="text-dimmed tabular-nums">{{ group.rows.length }}</span>
+              <span v-if="group.name === undefined" class="text-dimmed">Their declarations do not disclose a name.</span>
+            </h2>
+            <!-- The list does not clip, so the focus ring of a row stays visible. The end rows round their own corners. -->
+            <ul role="list" class="divide-y divide-default rounded-lg border border-default">
+              <li v-for="(row, index) in group.rows" :key="row.entry.path ?? `undisclosed-${index}`" class="first:*:rounded-t-md last:*:rounded-b-md">
+                <button
+                  type="button"
+                  class="group grid min-h-11 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 px-3 py-2 text-start hover:bg-elevated"
+                  data-focus-inset
+                  :aria-current="selected === row.entry ? 'true' : undefined"
+                  @click="selected = row.entry"
+                >
+                  <span class="flex min-w-0 items-center gap-2">
+                    <span v-if="row.name" class="truncate font-mono text-[13px]" :title="consoleEnvName(row.entry)"
+                      ><span class="text-dimmed">{{ row.parent }}</span><span class="text-highlighted">{{ row.name }}</span></span
+                    >
+                    <span v-else class="truncate text-[13px] text-muted">Undisclosed name</span>
+                    <span v-if="!row.entry.required" class="hidden shrink-0 text-xs text-muted sm:inline">Optional</span>
+                    <span v-if="row.entry.secret" class="inline-flex shrink-0 items-center gap-1 text-xs text-muted">
+                      <Icon name="i-lucide-lock" class="size-3" aria-hidden="true" /><span class="max-sm:sr-only">Secret</span>
+                    </span>
+                  </span>
+                  <span class="flex items-center gap-4 text-xs">
+                    <Status v-if="status(row.entry)" class="w-28 max-sm:hidden" v-bind="status(row.entry)" />
+                    <span class="hidden w-36 truncate text-muted sm:block">{{ sourceLabel(row.entry) }}</span>
+                    <Icon name="i-lucide-chevron-right" class="size-3.5 text-dimmed group-hover:text-muted" aria-hidden="true" />
+                  </span>
+                  <Status v-if="status(row.entry)" class="col-span-2 text-xs sm:hidden" v-bind="status(row.entry)" />
+                  <!-- The host variable names in read order. The name that supplied the value is highlighted. -->
+                  <span v-if="row.entry.names?.length" class="col-span-2 flex min-w-0 flex-wrap gap-x-3 font-mono text-xs text-dimmed">
+                    <span
+                      v-for="name in row.entry.names"
+                      :key="name"
+                      :class="statuses?.get(row.entry)?.name === name ? 'text-highlighted' : undefined"
+                      :title="statuses?.get(row.entry)?.name === name ? `${name} supplied the value` : undefined"
+                    >{{ name }}</span>
+                  </span>
+                </button>
+              </li>
+            </ul>
+          </section>
         </main>
-      </template>
+      </div>
     </UDashboardPanel>
     <USlideover
       v-model:open="detailOpen"
-      :title="selected?.path?.replace(/^env\.server\./, '') || 'Variable'"
+      :title="(selected && consoleEnvName(selected)) || 'Undisclosed name'"
       description="Declaration details"
-      :ui="{ description: 'sr-only' }"
+      :ui="{ title: 'font-mono text-sm', description: 'sr-only' }"
     >
       <template #body
-        ><ConsoleEnvDetails v-if="selected" :entry="selected" :endpoint="managementBase"
+        ><ConsoleEnvDetails v-if="selected" :entry="selected" :status="selected && status(selected)" :supplied-by="selected && statuses?.get(selected)?.name"
       /></template>
     </USlideover>
-  </ConsoleFrame>
 </template>

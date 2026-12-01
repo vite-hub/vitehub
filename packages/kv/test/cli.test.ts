@@ -1,18 +1,12 @@
-import { EventEmitter } from "node:events"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Readable, Writable } from "node:stream"
 
 import { describe, expect, it, vi } from "vitest"
 
 import { createKVCliContributor, runKVCli } from "../src/cli.ts"
-import { kvDevHeader, kvDevHeaderValue, kvDevRoute, kvDevRuntimeRoute } from "../src/dev.ts"
-import { kvDevRuntimeUnavailableMessage, registerKVDevEndpoint } from "../src/vite-dev.ts"
-import { hubKv } from "../src/vite.ts"
-
-import type { IncomingMessage, ServerResponse } from "node:http"
-import type { KVDevServer } from "../src/vite-dev.ts"
+import { hubKV } from "../src/vite.ts"
+import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 
 const rootDir = "/app"
 
@@ -33,36 +27,89 @@ function stream() {
 function context(cwd = rootDir) {
   const stdout = stream()
   const stderr = stream()
-  return { context: { cwd, env: {}, rootDir, stderr, stdout }, stderr, stdout }
+  return { context: { cwd, env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" } as NodeJS.ProcessEnv, rootDir, stderr, stdout }, stderr, stdout }
 }
 
-/** Fake dev server: `GET` discovery, then one `POST` operation. */
-function devServer(result: unknown, init: { discovery?: Record<string, unknown>, status?: number } = {}) {
-  return vi.fn(async (_url: string | URL | Request, request?: RequestInit) => request?.method === "POST"
-    ? Response.json(result, { status: init.status ?? 200 })
-    : Response.json(init.discovery ?? { root: rootDir, runtime: "nitro" }))
+function devServer(result: unknown, init: { status?: number } = {}) {
+  return vi.fn(async (_url: string | URL | Request, request?: RequestInit) => {
+    const status = init.status ?? 200
+    if (status < 400) return operationRpcResponse(request?.body, { ok: true, value: result }, { status })
+    const error = (result as { error: { code?: string, message: string } }).error
+    return operationRpcResponse(request?.body, { ok: false, code: error.code ?? "KV_FAILED", message: error.message, status })
+  })
 }
 
-function sentBody(fetch: ReturnType<typeof devServer>): unknown {
-  return JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))
+function sentBody(fetch: ReturnType<typeof devServer>): Record<string, unknown> {
+  const { input, operation } = operationRpcRequest(fetch.mock.calls[0]?.[1]?.body) as { input: Record<string, unknown>, operation: string }
+  return { ...input, operation: operation.replace(/^kv\./, "") }
 }
+
+describe("KV delete confirmation", () => {
+  it.each([{ target: [] }, { target: ["--url", "https://app.example/base/"] }])("refuses an unconfirmed deletion: $target", async ({ target }) => {
+    const output = context()
+    const fetch = devServer({ deleted: true, key: "a", store: "default" })
+    await expect(runKVCli(["delete", "a", ...target], output.context, { fetch })).resolves.toBe(1)
+    expect(output.stderr.output()).toContain("was not confirmed")
+    expect(output.stderr.output()).toContain("--yes")
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("reports a declined confirmation as JSON without sending a request", async () => {
+    const output = context()
+    const fetch = vi.fn()
+    await expect(runKVCli(["delete", "a", "--json", "--url", "https://app.example"], output.context, { confirm: () => false, fetch })).resolves.toBe(1)
+    expect(JSON.parse(output.stdout.output())).toMatchObject({ error: { code: "KV_NOT_CONFIRMED" } })
+    expect(output.stderr.output()).toBe("")
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("asks about the selected object, store and deployment, then sends confirmation", async () => {
+    const output = context()
+    const fetch = devServer({ deleted: true, key: "a", store: "archive" })
+    const confirm = vi.fn(async (_question: string) => true)
+    await expect(runKVCli(["delete", "a", "--store", "archive", "--url", "https://app.example/base/"], output.context, { confirm, fetch })).resolves.toBe(0)
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(confirm.mock.calls[0]?.[0]).toEqual(expect.stringContaining("a"))
+    expect(confirm.mock.calls[0]?.[0]).toEqual(expect.stringContaining("archive"))
+    expect(confirm.mock.calls[0]?.[0]).toEqual(expect.stringContaining("https://app.example/base/"))
+    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("x-vitehub-confirmation")).toBe("confirmed")
+    expect(sentBody(fetch)).toEqual({ operation: "delete", key: "a", store: "archive" })
+  })
+
+  it.each(["--yes", "-y"])("deletes with %s without prompting", async flag => {
+    const output = context()
+    const fetch = devServer({ deleted: true, key: "a", store: "default" })
+    const confirm = vi.fn(() => false)
+    await expect(runKVCli(["delete", "a", flag, "--url", "https://app.example"], output.context, { confirm, fetch })).resolves.toBe(0)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("x-vitehub-confirmation")).toBe("confirmed")
+  })
+
+  it("does not treat a literal --yes after -- as confirmation", async () => {
+    const output = context()
+    const fetch = vi.fn()
+    await expect(runKVCli(["delete", "--", "--yes"], output.context, { fetch })).resolves.toBe(1)
+    expect(output.stderr.output()).toContain("was not confirmed")
+    expect(fetch).not.toHaveBeenCalled()
+  })
+})
 
 describe("KV review regressions", () => {
   it.each([
     { operation: "get", result: { found: true, type: "string", value: "empty key" } },
     { operation: "has", result: { exists: true } },
     { operation: "set", result: { created: true, type: "string" } },
-    { operation: "del", result: { deleted: true } },
+    { operation: "delete", result: { deleted: true } },
   ])("passes an empty key to $operation", async ({ operation, result }) => {
     const output = context()
     const fetch = devServer({ ...result, key: "", store: "default" })
-    await expect(runKVCli([operation, "", ...(operation === "set" ? ["empty key"] : []), "--json"], output.context, { fetch })).resolves.toBe(0)
+    await expect(runKVCli([operation, "", ...(operation === "set" ? ["empty key"] : []), ...(operation === "delete" ? ["--yes"] : []), "--json"], output.context, { fetch })).resolves.toBe(0)
     expect(sentBody(fetch)).toMatchObject({ key: "", operation })
     expect(JSON.parse(output.stdout.output())).toMatchObject({ key: "" })
     expect(output.stderr.output()).toBe("")
   })
 
-  it.each(["get", "has", "set", "del"])("still rejects a missing key for %s", async operation => {
+  it.each(["get", "has", "set", "delete"])("still rejects a missing key for %s", async operation => {
     const output = context()
     const fetch = vi.fn()
     await expect(runKVCli([operation, "--json"], output.context, { fetch })).resolves.toBe(1)
@@ -70,19 +117,7 @@ describe("KV review regressions", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it.each([false, true])("reports interrupted error bodies with JSON %s", async json => {
-    const output = context()
-    const response = new Response(new ReadableStream({ start(controller) { controller.error(new Error("body interrupted")) } }), { status: 500 })
-    const fetch = vi.fn(async (_url: string | URL | Request, request?: RequestInit) => request?.method === "POST" ? response : Response.json({ root: rootDir, runtime: "nitro" }))
-    await expect(runKVCli(["get", "a", ...(json ? ["--json"] : [])], output.context, { fetch })).resolves.toBe(1)
-    if (json) {
-      expect(JSON.parse(output.stdout.output()).error.message).toContain("body interrupted")
-      expect(output.stderr.output()).toBe("")
-    }
-    else expect(output.stderr.output()).toContain("body interrupted")
-  })
-
-  it("applies the request timeout to discovery", async () => {
+  it("applies the request timeout", async () => {
     const output = context()
     const fetch = vi.fn((_url: string | URL | Request, request?: RequestInit) => new Promise<Response>((_resolve, reject) => {
       request?.signal?.addEventListener("abort", () => reject(request.signal?.reason), { once: true })
@@ -94,6 +129,8 @@ describe("KV review regressions", () => {
   })
 
   it.each([
+    ["get", "--json"],
+    ["set", "a", "{", "--json-value", "--json"],
     ["set", "a", "b", "--ttl", "0", "--json"],
     ["set", "a", "@/missing-kv-input-file", "--json"],
     ["set", "a", "--json-value", "--json", "--", "-0"],
@@ -106,12 +143,12 @@ describe("KV review regressions", () => {
     const output = context()
     const fetch = vi.fn()
     await expect(runKVCli(args, output.context, { fetch })).resolves.toBe(1)
-    expect(JSON.parse(output.stdout.output())).toEqual({ error: { message: expect.any(String) } })
+    expect(JSON.parse(output.stdout.output())).toEqual({ error: { code: "KV_CLI_USAGE", fix: "Run `vitehub kv --help` to see the commands and options.", message: expect.any(String) } })
     expect(output.stderr.output()).toBe("")
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it.each(["9007199254740993", '{"nested":[-9007199254740993]}'])("rejects unsafe JSON integers before discovery: %s", async value => {
+  it.each(["9007199254740993", '{"nested":[-9007199254740993]}'])("rejects unsafe JSON integers before it calls the app: %s", async value => {
     const output = context()
     const fetch = vi.fn()
     await expect(runKVCli(["set", "a", value, "--json-value", "--json"], output.context, { fetch })).resolves.toBe(1)
@@ -136,7 +173,7 @@ describe("KV review regressions", () => {
     expect(output.stderr.output()).toBe("No keys on this page.\nMore keys exist. Next page: --cursor next\n")
   })
 
-  it.each(["2147483648", "4294967296", "1e20", "1.5"])("rejects unsupported timeout before discovery: %s", async timeout => {
+  it.each(["2147483648", "4294967296", "1e20", "1.5"])("rejects unsupported timeout before it calls the app: %s", async timeout => {
     const output = context()
     const fetch = vi.fn()
     await expect(runKVCli(["list", "--timeout", timeout, "--json"], output.context, { fetch })).resolves.toBe(1)
@@ -157,7 +194,7 @@ describe("KV review regressions", () => {
     expect(json.stderr.output()).toBe("")
   })
 
-  it.each(["1e-400", '{"rate":1e-400}', '[1e-400]'])("rejects JSON underflow before discovery: %s", async value => {
+  it.each(["1e-400", '{"rate":1e-400}', '[1e-400]'])("rejects JSON underflow before it calls the app: %s", async value => {
     const output = context()
     const fetch = vi.fn()
     await expect(runKVCli(["set", "a", value, "--json-value", "--json"], output.context, { fetch })).resolves.toBe(1)
@@ -166,7 +203,7 @@ describe("KV review regressions", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it.each(["1.0000000000000001", "9007199254740991.1", "0.10000000000000001", "{\"rate\":1.0000000000000001}", "[9007199254740991.1]"])("rejects rounded normal JSON numbers before discovery: %s", async value => {
+  it.each(["1.0000000000000001", "9007199254740991.1", "0.10000000000000001", "{\"rate\":1.0000000000000001}", "[9007199254740991.1]"])("rejects rounded normal JSON numbers before it calls the app: %s", async value => {
     const output = context()
     const fetch = vi.fn()
     await expect(runKVCli(["set", "--json-value", "--json", "--", "rate", value], output.context, { fetch })).resolves.toBe(1)
@@ -174,7 +211,7 @@ describe("KV review regressions", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it.each(["4e-324", "-4e-324", '{"rate":4e-324}', '[-4e-324]', "9e-324"])("rejects rounded JSON subnormals before discovery: %s", async value => {
+  it.each(["4e-324", "-4e-324", '{"rate":4e-324}', '[-4e-324]', "9e-324"])("rejects rounded JSON subnormals before it calls the app: %s", async value => {
     const output = context()
     const fetch = vi.fn()
     await expect(runKVCli(["set", "--json-value", "--json", "--", "a", value], output.context, { fetch })).resolves.toBe(1)
@@ -200,7 +237,7 @@ describe("KV review regressions", () => {
   it("rejects a found get response without type or value", async () => {
     const output = context()
     await expect(runKVCli(["get", "key", "--json"], output.context, { fetch: devServer({ found: true, key: "key", store: "default" }) })).resolves.toBe(1)
-    expect(JSON.parse(output.stdout.output())).toEqual({ error: { message: "The KV Dev response has an invalid result shape." } })
+    expect(JSON.parse(output.stdout.output())).toEqual({ error: { message: "The kv operation answered with an invalid result shape." } })
   })
 
   it("reports invalid binary payloads without throwing", async () => {
@@ -212,21 +249,21 @@ describe("KV review regressions", () => {
   it.each([false, true])("rejects malformed operation responses with json %s", async (json) => {
     const output = context()
     await expect(runKVCli(["list", ...(json ? ["--json"] : [])], output.context, { fetch: devServer({ keys: "invalid", store: "default" }) })).resolves.toBe(1)
-    if (json) expect(JSON.parse(output.stdout.output())).toEqual({ error: { message: "The KV Dev response has an invalid result shape." } })
+    if (json) expect(JSON.parse(output.stdout.output())).toEqual({ error: { message: "The kv operation answered with an invalid result shape." } })
     else expect(output.stderr.output()).toContain("invalid result shape")
   })
 
   it.each([
     ["has", { key: "a", store: "default", exists: "yes" }],
     ["set", { key: "a", store: "default", created: true, type: 1 }],
-    ["del", { key: "a", store: "default", deleted: "yes" }],
+    ["delete", { key: "a", store: "default", deleted: "yes" }],
   ] as const)("rejects malformed %s responses", async (operation, result) => {
     const output = context()
-    await expect(runKVCli([operation, "a", ...(operation === "set" ? ["value"] : []), "--json"], output.context, { fetch: devServer(result) })).resolves.toBe(1)
-    expect(JSON.parse(output.stdout.output())).toEqual({ error: { message: "The KV Dev response has an invalid result shape." } })
+    await expect(runKVCli([operation, "a", ...(operation === "set" ? ["value"] : []), ...(operation === "delete" ? ["--yes"] : []), "--json"], output.context, { fetch: devServer(result) })).resolves.toBe(1)
+    expect(JSON.parse(output.stdout.output())).toEqual({ error: { message: "The kv operation answered with an invalid result shape." } })
   })
 
-  it("emits JSON for discovery failures", async () => {
+  it("emits JSON when the app cannot be reached", async () => {
     const output = context()
     await expect(runKVCli(["list", "--json"], output.context, { fetch: vi.fn(async () => { throw new Error("offline") }) })).resolves.toBe(1)
     expect(JSON.parse(output.stdout.output())).toHaveProperty("error.message")
@@ -237,11 +274,23 @@ describe("KV review regressions", () => {
     const output = context()
     const fetch = devServer({ created: true, key: "a", store: "default", ttl: 1.5, type: "string" })
     await expect(runKVCli(["set", "a", "x", "--ttl", "1.5"], output.context, { fetch })).resolves.toBe(0)
-    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({ ttl: 1.5 })
+    expect(sentBody(fetch)).toMatchObject({ ttl: 1.5 })
   })
 })
 
 describe("vitehub kv", () => {
+  it("sends a call on --url through the Console after vitehub login", async () => {
+    const output = context()
+    const fetch = devServer({ keys: ["a"], limit: 100, prefix: "", store: "default", stores: ["default"] })
+    const consoleRoute = vi.fn(async () => ({ authorization: "Bearer vhk_secret", target: "https://console.example.com/p/a1" }))
+
+    await expect(runKVCli(["list", "--url", "https://app.example.com"], { ...output.context, consoleRoute }, { fetch })).resolves.toBe(0)
+
+    expect(consoleRoute).toHaveBeenCalledWith("https://app.example.com", expect.any(AbortSignal))
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://console.example.com/p/a1/_vitehub/rpc"])
+    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer vhk_secret")
+  })
+
   it("lists keys as lines and as JSON", async () => {
     const result = { cursor: "next", keys: ["users:1", "users:2"], limit: 2, prefix: "users:", store: "default", stores: ["default", "cache"] }
     const human = context()
@@ -251,13 +300,11 @@ describe("vitehub kv", () => {
 
     expect(human.stdout.output()).toBe("users:1\nusers:2\n")
     expect(human.stderr.output()).toBe("More keys exist. Next page: --cursor next\n")
-    const [discovery, operation] = fetch.mock.calls
-    expect(String(discovery?.[0])).toBe(`http://127.0.0.1:4321${kvDevRoute}`)
-    expect(operation?.[1]).toMatchObject({
-      body: JSON.stringify({ operation: "list", limit: 2, prefix: "users:" }),
-      headers: { "content-type": "application/json", [kvDevHeader]: kvDevHeaderValue },
-      method: "POST",
-    })
+    const [call] = fetch.mock.calls
+    expect(String(call?.[0])).toBe("http://127.0.0.1:4321/_vitehub/rpc")
+    expect(call?.[1]).toMatchObject({ method: "POST" })
+    expect(operationRpcRequest(call?.[1]?.body)).toEqual({ operation: "kv.list", input: { limit: 2, prefix: "users:" } })
+    expect(new Headers(call?.[1]?.headers).get("x-vitehub-console")).toBe("1")
 
     const json = context()
     const jsonFetch = devServer(result)
@@ -304,12 +351,12 @@ describe("vitehub kv", () => {
     expect(JSON.parse(absent.stdout.output())).toEqual({ exists: false, key: "a", store: "default" })
   })
 
-  it("prints what set and del changed", async () => {
+  it("prints what set and delete changed", async () => {
     const created = context()
-    const fetch = devServer({ created: true, key: "greeting", notice: "The fs-lite driver ignores TTL. The value does not expire.", store: "default", ttl: 60, type: "string" })
+    const fetch = devServer({ created: true, key: "greeting", notice: "Cloudflare KV rounds the TTL up to 60 seconds.", store: "default", ttl: 60, type: "string" })
     await expect(runKVCli(["set", "greeting", "hello", "--ttl", "60"], created.context, { fetch })).resolves.toBe(0)
     expect(sentBody(fetch)).toEqual({ key: "greeting", operation: "set", ttl: 60, value: "hello" })
-    expect(created.stdout.output()).toBe("Created key greeting in store default (string, TTL 60 s).\nThe fs-lite driver ignores TTL. The value does not expire.\n")
+    expect(created.stdout.output()).toBe("Created key greeting in store default (string, TTL 60 s).\nCloudflare KV rounds the TTL up to 60 seconds.\n")
 
     const updated = context()
     const jsonValue = devServer({ created: false, key: "settings", store: "cache", type: "object" })
@@ -318,15 +365,15 @@ describe("vitehub kv", () => {
     expect(updated.stdout.output()).toBe("Updated key settings in store cache (object).\n")
 
     const deleted = context()
-    await expect(runKVCli(["del", "greeting"], deleted.context, { fetch: devServer({ deleted: true, key: "greeting", store: "default" }) })).resolves.toBe(0)
+    await expect(runKVCli(["delete", "greeting", "--yes"], deleted.context, { fetch: devServer({ deleted: true, key: "greeting", store: "default" }) })).resolves.toBe(0)
     expect(deleted.stdout.output()).toBe("Deleted key greeting from store default.\n")
 
     const unchanged = context()
-    await expect(runKVCli(["del", "greeting"], unchanged.context, { fetch: devServer({ deleted: false, key: "greeting", store: "default" }) })).resolves.toBe(0)
+    await expect(runKVCli(["delete", "greeting", "--yes"], unchanged.context, { fetch: devServer({ deleted: false, key: "greeting", store: "default" }) })).resolves.toBe(0)
     expect(unchanged.stdout.output()).toBe("Key greeting was not found in store default. Deletion completed.\n")
 
     const json = context()
-    await expect(runKVCli(["del", "greeting", "--json"], json.context, { fetch: devServer({ deleted: false, key: "greeting", store: "default" }) })).resolves.toBe(0)
+    await expect(runKVCli(["delete", "greeting", "--json", "--yes"], json.context, { fetch: devServer({ deleted: false, key: "greeting", store: "default" }) })).resolves.toBe(0)
     expect(JSON.parse(json.stdout.output())).toEqual({ deleted: false, key: "greeting", store: "default" })
   })
 
@@ -360,31 +407,19 @@ describe("vitehub kv", () => {
     await expect(runKVCli(["get", "a", "--store=missing", "--json"], json.context, { fetch: devServer(failure, { status: 404 }) })).resolves.toBe(1)
     expect(JSON.parse(json.stdout.output())).toEqual(failure)
 
-    const guard = context()
-    await expect(runKVCli(["list"], guard.context, {
-      fetch: vi.fn(async (_url: string | URL | Request, request?: RequestInit) => request?.method === "POST"
-        ? new Response("Forbidden KV Dev request.", { status: 403 })
-        : Response.json({ root: rootDir, runtime: "nitro" })),
+    const forbidden = context()
+    await expect(runKVCli(["list"], forbidden.context, {
+      fetch: vi.fn(async () => Response.json({ ok: false, code: "INTERNAL_R0023", message: "No access to the kv section.", status: 403 }, { status: 403 })),
     })).resolves.toBe(1)
-    expect(guard.stderr.output()).toBe("Forbidden KV Dev request.\n")
+    expect(forbidden.stderr.output()).toContain("No access to the kv section.")
   })
 
-  it("explains hosts that cannot reach the KV runtime", async () => {
-    const unavailable = context()
-    const fetch = devServer({}, { discovery: { message: kvDevRuntimeUnavailableMessage, root: rootDir, runtime: "unavailable" } })
-    await expect(runKVCli(["list", "--json"], unavailable.context, { fetch })).resolves.toBe(1)
-    expect(fetch).toHaveBeenCalledOnce()
-    expect(JSON.parse(unavailable.stdout.output())).toEqual({
-      error: { code: "KV_DEV_RUNTIME_UNAVAILABLE", message: kvDevRuntimeUnavailableMessage },
-    })
-
+  it("says to start the dev server when none runs for the project", async () => {
     const missing = context()
-    await expect(runKVCli(["list"], missing.context, { fetch: vi.fn(async () => new Response("Not found", { status: 404 })) })).resolves.toBe(1)
-    expect(missing.stderr.output()).toBe([
-      "No Compatible Vite Development Server found at http://localhost:5173.",
-      "`vitehub kv` needs a running Vite + Nitro Development Server with `kv` enabled. Nuxt and plain Vite are not supported.",
-      "",
-    ].join("\n"))
+    missing.context.env = {}
+    await expect(runKVCli(["list"], missing.context, { fetch: vi.fn() })).resolves.toBe(1)
+    expect(missing.stderr.output()).toContain("No dev server is running for /app.")
+    expect(missing.stderr.output()).toContain("vite dev")
   })
 
   it("validates arguments before it calls the server", async () => {
@@ -399,7 +434,7 @@ describe("vitehub kv", () => {
       [["list", "--ttl", "5"], "Unknown option: --ttl."],
       [["get", "a", "--prefix", "x"], "Unknown option: --prefix."],
       [["list", "--store"], "--store needs a value."],
-      [["del", "a", "--store="], "--store needs a nonempty name."],
+      [["delete", "a", "--store="], "--store needs a nonempty name."],
     ]
     for (const [args, message] of cases) {
       const invalid = context()
@@ -409,131 +444,26 @@ describe("vitehub kv", () => {
     }
     const unknown = context()
     await expect(runKVCli(["clear"], unknown.context, { fetch })).resolves.toBe(1)
-    expect(unknown.stderr.output()).toBe("Unknown kv command: clear\nCommands: list, get, has, set, del\n")
+    expect(unknown.stderr.output()).toBe("Unknown kv command: clear\nCommands: list, get, has, set, delete\n")
     expect(fetch).not.toHaveBeenCalled()
   })
 
   it("contributes one feature per command and no clear command", () => {
     const [namespace] = createKVCliContributor().namespaces
     expect(namespace?.name).toBe("kv")
-    expect(namespace?.features.map(feature => feature.name)).toEqual(["list", "get", "has", "set", "del"])
+    expect(namespace?.features.map(feature => feature.name)).toEqual(["list", "get", "has", "set", "delete"])
     expect(namespace?.features.find(feature => feature.name === "set")?.usage).toBe(
       "vitehub kv set <key> <value|@file> [--ttl <seconds>] [--json-value] [--store <name>] [--json] [--url <url>]",
     )
   })
 })
 
-type Middleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => void
-
-function fakeServer(environments?: Record<string, unknown>) {
-  const middlewares: Middleware[] = []
-  const server: KVDevServer = {
-    config: { root: rootDir, server: { port: 5173 } },
-    environments,
-    middlewares: { use: handler => middlewares.push(handler) },
-  }
-  return { middlewares, server }
-}
-
-async function call(middleware: Middleware, init: { body?: string, headers?: Record<string, string>, method: string }) {
-  const req = Object.assign(Readable.from(init.body ? [Buffer.from(init.body)] : []), {
-    headers: { host: "localhost:5173", ...init.headers },
-    method: init.method,
-    url: kvDevRoute,
-  }) as unknown as IncomingMessage
-  const done = new EventEmitter()
-  const chunks: Buffer[] = []
-  const headers: Record<string, string> = {}
-  const res = Object.assign(new Writable({
-    write(chunk, _encoding, callback) {
-      chunks.push(Buffer.from(chunk))
-      callback()
-    },
-    final(callback) {
-      done.emit("end")
-      callback()
-    },
-  }), {
-    setHeader(name: string, value: string) {
-      headers[name] = value
-    },
-    statusCode: 200,
-  })
-  const ended = new Promise(resolve => done.once("end", resolve))
-  middleware(req, res as unknown as ServerResponse, () => done.emit("end"))
-  await ended
-  return { body: Buffer.concat(chunks).toString("utf8"), headers, status: res.statusCode }
-}
-
-const guard = { [kvDevHeader]: kvDevHeaderValue }
-
-describe("KV dev endpoint", () => {
-  it("rejects requests without the guard header or from another origin", async () => {
-    const { middlewares, server } = fakeServer()
-    registerKVDevEndpoint(server)
-
-    expect(await call(middlewares[0]!, { method: "GET" })).toMatchObject({ body: "Forbidden KV Dev request.", status: 403 })
-    expect(await call(middlewares[0]!, { headers: { ...guard, origin: "https://attacker.test" }, method: "GET" })).toMatchObject({ status: 403 })
-    expect(await call(middlewares[0]!, { body: "{}", headers: { ...guard, "content-type": "text/plain" }, method: "POST" })).toMatchObject({ status: 415 })
-    expect(await call(middlewares[0]!, { headers: guard, method: "DELETE" })).toMatchObject({ status: 405 })
-  })
-
-  it("returns 501 on hosts without an in-process Nitro environment", async () => {
-    const { middlewares, server } = fakeServer()
-    registerKVDevEndpoint(server)
-
-    const discovery = await call(middlewares[0]!, { headers: guard, method: "GET" })
-    expect(JSON.parse(discovery.body)).toEqual({ message: kvDevRuntimeUnavailableMessage, root: rootDir, runtime: "unavailable" })
-    const operation = await call(middlewares[0]!, { body: "{\"operation\":\"list\"}", headers: { ...guard, "content-type": "application/json" }, method: "POST" })
-    expect(operation.status).toBe(501)
-    expect(JSON.parse(operation.body)).toMatchObject({ error: { code: "KV_DEV_RUNTIME_UNAVAILABLE" } })
-  })
-
-  it("forwards operations into the Nitro environment under the Nitro base URL", async () => {
-    const dispatchFetch = vi.fn(async (request: Request) => Response.json({ body: await request.text(), url: request.url }))
-    const { middlewares, server } = fakeServer({ nitro: { dispatchFetch } })
-    registerKVDevEndpoint(server, { nitroBaseURL: () => "/app/" })
-
-    expect(JSON.parse((await call(middlewares[0]!, { headers: guard, method: "GET" })).body)).toEqual({ root: rootDir, runtime: "nitro" })
-    const operation = await call(middlewares[0]!, { body: "{\"operation\":\"list\"}", headers: { ...guard, "content-type": "application/json" }, method: "POST" })
-
-    expect(operation.status).toBe(200)
-    expect(operation.headers["cache-control"]).toBe("no-store")
-    expect(JSON.parse(operation.body)).toEqual({ body: "{\"operation\":\"list\"}", url: `http://localhost/app${kvDevRuntimeRoute}` })
-    expect(dispatchFetch.mock.calls[0]?.[0].headers.get(kvDevHeader)).toBe(kvDevHeaderValue)
-  })
-})
-
-describe("hubKv dev handler", () => {
-  type ConfigHook = (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<void>
-
-  function configHook(importBase?: string): ConfigHook {
-    const plugin = hubKv({ base: ".data/kv", driver: "fs-lite" }, importBase ? { importBase } : {})
-    const hook = plugin.config
-    const handler = hook && "handler" in hook ? hook.handler : hook
-    // SAFETY: The test calls the concrete hook with the Vite config fields that it reads.
-    return handler as unknown as ConfigHook
-  }
-
-  it("adds the Nitro route only in serve mode", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-kv-vite-"))
-    try {
-      const build: Record<string, unknown> = { nitro: { handlers: [] }, root }
-      await configHook()(build, { command: "build", mode: "production" })
-      expect(build.nitro).toEqual({ handlers: [] })
-
-      const serve: Record<string, unknown> = { nitro: { baseURL: "/app/", handlers: [] }, root }
-      await configHook("vite-hub/_internal/kv")(serve, { command: "serve", mode: "development" })
-      const handler = join(root, ".vitehub/nitro/kv/dev-handler.ts")
-      expect(serve.nitro).toEqual({ baseURL: "/app/", handlers: [{ handler, route: kvDevRuntimeRoute }], plugins: [] })
-      expect(await readFile(handler, "utf8")).toContain("import { handleKVDevRequest as handleViteHubDevRequest } from \"vite-hub/_internal/kv/runtime/dev\"")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
-  })
-
-  it("contributes the kv CLI namespace", () => {
-    expect(hubKv().vitehub.cli).toEqual(expect.any(Function))
+describe("hubKV", () => {
+  it("contributes the kv operations and the CLI namespace", async () => {
+    const plugin = hubKV()
+    expect(plugin.vitehub.cli).toEqual(expect.any(Function))
+    expect(plugin.vitehub.operations).toEqual([expect.objectContaining({ export: "kvOperations", module: join(import.meta.dirname, "../dist/operations.js") })])
+    const operations = await plugin.vitehub.operations[0]!.load!() as Array<{ name: string }>
+    expect(operations.map(operation => operation.name)).toEqual(["kv.list", "kv.get", "kv.has", "kv.set", "kv.delete"])
   })
 })

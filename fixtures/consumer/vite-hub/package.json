@@ -1,6 +1,7 @@
 {
   "name": "vite-hub-consumer-contract",
   "private": true,
+  "packageManager": "pnpm@10.33.0",
   "type": "module",
   "scripts": {
     "build": "vite build && vite build --ssr server-entry.ts --outDir dist/server",
@@ -9,12 +10,28 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@chat-adapter/telegram": "4.39.0",
-    "vite": "8.2.2",
+    "@chat-adapter/telegram": "4.45.0",
+    "@vite-hub/agent": "*",
+    "@vite-hub/auth": "*",
+    "@vite-hub/blob": "*",
+    "@vite-hub/channels": "*",
+    "@vite-hub/database": "*",
+    "@vite-hub/email": "*",
+    "@vite-hub/markdown-template": "*",
+    "@vite-hub/queue": "*",
+    "@vite-hub/rate-limit": "*",
+    "@vite-hub/sandbox": "*",
+    "@vite-hub/schedule": "*",
+    "@vite-hub/workflow": "*",
+    "@vite-hub/workspace": "*",
+    "better-auth": "1.7.27",
+    "drizzle-orm": "1.0.0-rc.6",
+    "vite": "8.3.8",
     "vite-hub": "*"
   },
   "devDependencies": {
-    "@types/node": "24.13.3",
+    "@types/node": "24.19.2",
+    "drizzle-kit": "1.0.0-rc.6",
     "typescript": "6.0.3"
   },
   "optionalDependencies": {

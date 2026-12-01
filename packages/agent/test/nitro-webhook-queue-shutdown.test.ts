@@ -8,24 +8,30 @@ import { promisify } from "node:util"
 
 import { expect, it } from "vitest"
 
-import { syncPackedWorkspaceDependencies } from "../../internal/test-utils/published-types.js"
+import { packedWorkspacePackages, syncPackedWorkspaceDependencies } from "../../internal/test-utils/published-types.js"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 
 const execFileAsync = promisify(execFile)
 const packageRoot = resolve(import.meta.dirname, "..")
 const workspaceRoot = resolve(packageRoot, "../..")
-const packedPackages = ["agent", "box", "env", "markdown-template", "rate-limit", "runtime", "source", "workflow", "workspace"] as const
+const packedPackages = await packedWorkspacePackages(workspaceRoot, ["agent", "env", "forge", "gateways", "markdown-template", "rate-limit", "runtime", "sandbox", "source", "workflow", "workspace"])
 
 async function runPnpm(args: string[], cwd: string): Promise<void> {
   const npmExecPath = process.env.npm_execpath
-  const command = npmExecPath?.includes("pnpm") ? process.execPath : "corepack"
-  const commandArgs = npmExecPath?.includes("pnpm") ? [npmExecPath, ...args] : ["pnpm", ...args]
-  await execFileAsync(command, commandArgs, {
-    cwd,
-    env: { ...process.env, CI: "true" },
-    killSignal: "SIGKILL",
-    timeout: 60_000,
-  })
+  const command = npmExecPath?.includes("pnpm") ? npmExecPath : "corepack"
+  const commandArgs = npmExecPath?.includes("pnpm") ? args : ["pnpm", ...args]
+  try {
+    await execFileAsync(command, commandArgs, {
+      cwd,
+      env: { ...process.env, CI: "true" },
+      killSignal: "SIGKILL",
+      timeout: 60_000,
+    })
+  }
+  catch (error) {
+    const detail = error && typeof error === "object" && "stderr" in error ? String(error.stderr) : String(error)
+    throw new Error(`Command failed: ${command} ${commandArgs.join(" ")}\n${detail}`, { cause: error })
+  }
 }
 
 async function availablePort(): Promise<number> {
@@ -77,11 +83,12 @@ it("stops a packed Agent webhook queue through Nitro 3 Node shutdown and resumes
         {
           dependencies: {
             ...Object.fromEntries(packedPackages.map(name => [`@vite-hub/${name}`, "workspace:*"])),
+            "drizzle-orm": "1.0.0-rc.6",
             h3: "2.0.1-rc.25",
             nitro: "3.0.260603-beta",
             vite: "8.1.5",
           },
-          packageManager: "pnpm@10.33.0",
+          packageManager: "pnpm@12.21.0",
           private: true,
           type: "module",
         },
@@ -112,7 +119,7 @@ export default defineAgent({
           }),
         },
       },
-      webhooks: { secretToken: false },
+      webhooks: { secret: false },
     }),
   },
   driver: {
@@ -158,7 +165,7 @@ import { hubAgent } from "@vite-hub/agent/vite"
 const root = process.cwd()
 const config = await resolveConfig({
   root,
-  plugins: [hubAgent({ providers: { state: { provider: "sqlite", url: ${JSON.stringify(`file:${statePath}`)} } } })],
+  plugins: [hubAgent({ providers: { state: { driver: "sqlite", url: ${JSON.stringify(`file:${statePath}`)} } } })],
 }, "build")
 const nitro = await createNitro({
   ...config.nitro,
@@ -219,14 +226,17 @@ finally {
         TEST: undefined,
         VITEHUB_QUEUE_PROOF: proofPath,
       },
-      stdio: ["ignore", "ignore", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"],
     })
+    let stdout = ""
+    child.stdout!.setEncoding("utf8")
+    child.stdout!.on("data", chunk => (stdout += chunk))
     let stderr = ""
     child.stderr!.setEncoding("utf8")
     child.stderr!.on("data", chunk => (stderr += chunk))
     const exited = once(child, "exit")
     await requestWhenReady(`http://127.0.0.1:${port}/listeners`)
-    const webhook = await fetch(`http://127.0.0.1:${port}/api/_vitehub/agents/review/webhooks/github`, {
+    const webhook = await fetch(`http://127.0.0.1:${port}/_vitehub/agents/review/webhooks/github`, {
       body: "{}",
       headers: {
         "content-type": "application/json",
@@ -251,8 +261,13 @@ finally {
     ])
 
     expect(listeners).toMatchObject({ sigterm: expect.any(Array) })
-    expect(listeners.sigterm.slice(0, 2)).toEqual(["shutdownWebhookQueues", "listener"])
+    // ViteHub keeps its single stop listener while the server listener is held until drains settle.
+    expect(listeners.sigterm).toContain("stop")
+    expect(listeners.sigterm).not.toContain("shutdownWebhookQueues")
     expect(exit).toEqual([0, null])
+    expect(stdout).toContain('"event":"shutdown.draining"')
+    expect(stdout).toContain('"event":"shutdown.drained"')
+    expect(stdout).toContain('"event":"shutdown.exited"')
     await expect(readFile(proofPath, "utf8")).resolves.toContain("aborted:true")
 
     // The restarted server resumes the re-queued delivery without an inbound request.

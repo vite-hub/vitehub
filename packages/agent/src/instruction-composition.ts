@@ -1,5 +1,10 @@
 import { parseMarkdown } from "comark"
-import binding from "comark/plugins/binding"
+import alert from "comark/plugins/alert"
+import attributes from "comark/plugins/attributes"
+import components from "comark/plugins/components"
+import frontmatter from "comark/plugins/frontmatter"
+import html from "comark/plugins/html"
+import taskList from "comark/plugins/task-list"
 import { renderMarkdownTemplateInternal } from "@vite-hub/markdown-template/internal/composition"
 import { agentDiagnostics, isAgentTypeDiagnostic } from "./agent-diagnostics.ts"
 
@@ -28,17 +33,43 @@ type ComarkElement = [string, ComarkElementAttributes, ...ComarkNode[]]
 type ComarkComment = [null, ComarkElementAttributes, string]
 type ComarkNode = ComarkComment | ComarkElement | string
 
-interface InstructionTemplateTags {
-  prefix: string
-  values: string[]
-}
-
 const contextConditionPathPattern = /^context(?:\.[A-Za-z_$][\w$-]*)+$/
 
 export async function composeInstructionDocument(content: string, options: ComposeInstructionDocumentOptions = {}): Promise<string> {
-  const state = { context: options.context || {}, workspace: options.workspace || {} }
+  const context = options.context || {}
+  const { customInstructions, ...renderContext } = context
+  const state = { context: renderContext, workspace: options.workspace || {} }
+  const customPattern = /\{\{\{\s*context\.customInstructions\s*\}\}\}/g
+  const customPrefix = `VITEHUBCUSTOMINSTRUCTIONS${crypto.randomUUID().replaceAll("-", "")}`
+  const customMatches = [...content.matchAll(customPattern)]
+  let customCount = 0
+  let customMasked = content.replace(customPattern, () => `${customPrefix}${customCount++}END`)
+  const indentedCustomPrefix = `vitehub-indented-custom-${crypto.randomUUID().replaceAll("-", "")}-`
+  const indentedCustomLiterals: string[] = []
+  customMasked = customMasked.replace(/^(?:(?: {4}|\t)[^\n]*(?:\n|$))+/gm, block => block.replace(/\{\{[\s\S]*?data\.context\.customInstructions[\s\S]*?\}\}|:insert\{[^\n]*data\.context\.customInstructions[^\n]*\}/g, match => {
+    indentedCustomLiterals.push(match)
+    return `${indentedCustomPrefix}${indentedCustomLiterals.length - 1}END`
+  }))
+  const rawHtmlPrefix = `vitehub-raw-custom-code-${crypto.randomUUID().replaceAll("-", "")}-`
+  const rawHtmlBlocks: string[] = []
+  customMasked = customMasked.replace(/<(?:code|pre)\b[^>]*>[\s\S]*?<\/(?:code|pre)\s*>/gi, block => {
+    rawHtmlBlocks.push(block)
+    return `${rawHtmlPrefix}${rawHtmlBlocks.length - 1}END`
+  })
+  const customTree = await parseInstructionTemplate(customMasked)
+  const customInCode = instructionTokensInCode(customTree.nodes, customPrefix)
+  for (const index of rawHtmlCodeSlotIndexes(content, customPattern)) customInCode.add(index)
+  if (customInstructions !== undefined && typeof customInstructions !== "string") {
+    throw agentDiagnostics.AGENT_CUSTOM_INSTRUCTIONS_NOT_STRING()
+  }
+  if (hasExecutableCustomInstructionReference(content)) {
+    throw agentDiagnostics.AGENT_CUSTOM_INSTRUCTIONS_REFERENCE_INVALID()
+  }
+  if (customInstructions && customCount === customInCode.size) {
+    throw agentDiagnostics.AGENT_CUSTOM_INSTRUCTIONS_SLOT_MISSING()
+  }
   const coverageMarker = createInstructionCoverageMarker()
-  const marked = await markInstructionCoverage(content, coverageMarker)
+  const marked = await markInstructionCoverage(customMasked, coverageMarker)
 
   try {
     const rendered = await renderMarkdownTemplateInternal(marked, {
@@ -46,11 +77,40 @@ export async function composeInstructionDocument(content: string, options: Compo
       validateFragmentPath: path => path.startsWith("context.") || path.startsWith("workspace."),
       validateConditionPath: path => contextConditionPathPattern.test(path),
     })
-    return await stripMarkedInstructionCoverage(rendered, coverageMarker, options.coverage)
+    let stripped = await stripMarkedInstructionCoverage(rendered, coverageMarker, options.coverage)
+    stripped = stripped.replace(new RegExp(`${rawHtmlPrefix}(\\d+)END`, "g"), (_match, index: string) => rawHtmlBlocks[Number(index)]!)
+    for (const blockMatch of content.matchAll(/<(?:code|pre)\b[^>]*>[\s\S]*?<\/(?:code|pre)\s*>/gi)) {
+      const block = blockMatch[0]
+      if (stripped.includes(block)) continue
+      stripped = stripped.replace(/<(code|pre)([^>]*)>[\s\S]*?<\/\1>/i, block)
+    }
+    stripped = stripped.replace(new RegExp(`${indentedCustomPrefix}(\\d+)END`, "g"), (_match, index: string) => indentedCustomLiterals[Number(index)]!)
+    return stripped.replace(new RegExp(`${customPrefix}(\\d+)END`, "g"), (_match, index: string) =>
+      customInCode.has(Number(index)) ? customMatches[Number(index)]![0] : customInstructions || "")
   }
   catch (error) {
     rethrowInstructionCompositionError(error)
   }
+}
+
+function rawHtmlCodeSlotIndexes(content: string, pattern: RegExp): Set<number> {
+  const found = new Set<number>()
+  const codeBlock = /<(?:code|pre)\b[^>]*>[\s\S]*?<\/(?:code|pre)\s*>/gi
+  let match: RegExpExecArray | null
+  while ((match = codeBlock.exec(content))) {
+    for (const slot of content.slice(match.index, match.index + match[0].length).matchAll(pattern)) {
+      found.add([...content.slice(0, match.index + slot.index).matchAll(pattern)].length - 1)
+    }
+  }
+  return found
+}
+
+function hasExecutableCustomInstructionReference(content: string): boolean {
+  let masked = content.replace(/<(?:code|pre)\b[^>]*>[\s\S]*?<\/(?:code|pre)\s*>/gi, block => " ".repeat(block.length))
+  masked = masked.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[ \t]*$/gm, block => " ".repeat(block.length))
+  masked = masked.replace(/(`+)[\s\S]*?\1/g, match => " ".repeat(match.length))
+  masked = masked.replace(/^(?:(?: {4}|\t)[^\n]*(?:\n|$))+/gm, block => " ".repeat(block.length))
+  return /data\.context\.customInstructions\b/.test(masked)
 }
 
 export function createInstructionCoverage(): InstructionCoverage {
@@ -123,7 +183,7 @@ async function instructionDirectiveLinesInCode(content: string): Promise<Set<num
   const masked = content.replace(/^(\s*)(:{2,}[^\r\n]*)$/gm, (_match, indentation: string) =>
     `${indentation}${prefix}${index++}END`)
   if (!index) return new Set()
-  const { tree } = await parseInstructionTemplate(masked)
+  const tree = await parseInstructionTemplate(masked)
   return instructionTokensInCode(tree.nodes, prefix)
 }
 
@@ -133,10 +193,10 @@ export async function fillInstructionSlot(template: string, content: string): Pr
   const prefix = `VITEHUBINSTRUCTIONSLOT${crypto.randomUUID().replaceAll("-", "")}`
   let count = 0
   const masked = template.replace(pattern, () => `${prefix}${count++}END`)
-  const { tree } = await parseInstructionTemplate(masked)
+  const tree = await parseInstructionTemplate(masked)
   const inCode = instructionTokensInCode(tree.nodes, prefix)
   if (count - inCode.size !== 1) {
-    throw new TypeError("[vitehub] Instruction templates require exactly one {{{ instructions }}} slot outside code.")
+    throw agentDiagnostics.AGENT_INSTRUCTION_SLOT_INVALID()
   }
   let index = 0
   return template.replace(pattern, match => inCode.has(index++) ? match : content)
@@ -180,8 +240,8 @@ async function stripMarkedInstructionCoverage(
     const end = `<!--${coverageMarkerValue(marker, index, "end")}-->`
     if (stripped.includes(start)) recordInstructionCoverage(entry.kind, entry.attributes, coverage)
     stripped = stripped
-      .replace(new RegExp(`${escapeRegExp(start)}(?:\\r?\\n){0,2}`), "")
-      .replace(new RegExp(`(?:\\r?\\n){0,2}${escapeRegExp(end)}`), "")
+      .replace(new RegExp(`${escapeRegExp(start)}(?:\\r?\\n){0,2}`, "g"), "")
+      .replace(new RegExp(`(?:\\r?\\n){0,2}${escapeRegExp(end)}`, "g"), "")
   }
   return cleanMarkdown(stripped)
 }
@@ -212,12 +272,16 @@ function rethrowInstructionCompositionError(error: unknown): never {
     : agentDiagnostics.AGENT_R0447({ message, cause: error })
 }
 
-async function parseInstructionMarkdown(content: string, bindings = false) {
+function defaultPluginsWithoutLinkify() {
+  return [frontmatter(), html(), alert(), taskList(), components(), attributes()]
+}
+
+async function parseInstructionMarkdown(content: string) {
   return await parseMarkdown(content, {
     autoClose: false,
     autoUnwrap: false,
-    linkify: false,
-    plugins: bindings ? [binding()] : [],
+    registerDefaultPlugins: false,
+    plugins: defaultPluginsWithoutLinkify(),
   })
 }
 
@@ -225,19 +289,11 @@ function cleanMarkdown(content: string): string {
   return content.trim()
 }
 
-async function parseInstructionTemplate(content: string, bindings = false) {
-  const tags: InstructionTemplateTags = {
-    prefix: `VITEHUBINSTRUCTIONTAG${crypto.randomUUID().replaceAll("-", "")}`,
-    values: [],
-  }
-  return { tags, tree: await parseInstructionMarkdown(maskInstructionTags(content, tags), bindings) }
-}
-
-function maskInstructionTags(content: string, tags: InstructionTemplateTags): string {
-  return content.replace(/<\/?[A-Za-z][^<>]*>/g, (tag) => {
-    const index = tags.values.push(tag) - 1
-    return `${tags.prefix}${index}END`
-  })
+async function parseInstructionTemplate(content: string) {
+  const prefix = `VITEHUBINSTRUCTIONTAG${crypto.randomUUID().replaceAll("-", "")}`
+  let index = 0
+  const masked = content.replace(/<\/?[A-Za-z][^<>]*>/g, () => `${prefix}${index++}END`)
+  return await parseInstructionMarkdown(masked)
 }
 
 function isInstructionCoverageTag(tag: string): tag is "capability" | "skill" | "source" {

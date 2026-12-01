@@ -1,5 +1,8 @@
-export { defineSchedule, defineScheduleTarget } from "./definition.ts"
-export { schedules, validateRuntimeScheduleCron } from "./runtime/client.ts"
+export { defineSchedule } from "./definition.ts"
+export { runSchedule } from "./run.ts"
+export type { RunScheduleErrorCode, RunScheduleOptions } from "./run.ts"
+export { cancelSchedule, getSchedule, listSchedules, startSchedule } from "./started.ts"
+export type { StartedScheduleErrorCode } from "./started-errors.ts"
 
 export type {
   ScheduleErrorCode,
@@ -16,17 +19,16 @@ export type { ScheduleKVStorage } from "./runtime/kv-storage.ts"
 
 export type {
   DiscoveredScheduleDefinition,
-  RuntimeScheduleCreateInput,
-  RuntimeScheduleMetadata,
-  RuntimeScheduleRecord,
-  RuntimeScheduleStore,
-  RuntimeScheduleUpdateInput,
+  DynamicScheduleName,
   ScheduleRunAttemptRecord,
   ScheduleRunAttemptStatus,
   ScheduleDefinition,
   ScheduleDefinitionInput,
   ScheduleDefinitionRegistry,
   ScheduleHandler,
+  ScheduleName,
+  ScheduleRegistry,
+  ScheduleRegistryState,
   ScheduleRegistryDefinition,
   ScheduleRunContext,
   ScheduleRunError,
@@ -35,10 +37,10 @@ export type {
   ScheduleRunStatus,
   ScheduleRunListOptions,
   ScheduleRunStore,
-  ScheduleTargetName,
-  RegisteredScheduleTargetName,
-  ScheduleTargetInput,
-  ScheduleTargetRegistry,
-  ScheduleTargetDefinition,
-  ScheduleTargetDefinitionInput,
+  StartableScheduleName,
+  StartableScheduleRegistry,
+  StartedSchedule,
+  StartedScheduleStore,
+  StartScheduleOptions,
+  StartScheduleTiming,
 } from "./types.ts"

@@ -1,12 +1,12 @@
-import { defu } from "defu"
 import { createHash } from "node:crypto"
 
 import { workspaceError } from "../core/errors.ts"
-import { decodeFile, normalizeSafeWorkspacePath } from "../core/path.ts"
-import { fetch as fetchSource } from "./fetch.ts"
+import { decodeFile, isWorkspaceBytes, normalizeSafeWorkspacePath } from "../core/path.ts"
+import { url as urlSource } from "./fetch.ts"
 import { getLiveWorkspaceSourcePaths, markLiveWorkspaceSource } from "./live.ts"
 import { resolveGitHubIgnore } from "./github-ignore.ts"
 import { prepareWorkspaceSource } from "./preparation.ts"
+import { ownSourceOption } from "./runtime-options.ts"
 import {
   copyWorkspaceSourceRequestMetadata,
   assertWorkspaceSourceRequestDescriptorKey,
@@ -32,6 +32,7 @@ import type {
   WorkspaceValidateMode,
 } from "../core/types.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
+import { isRecord as isPlainRecord } from "@vite-hub/internal/object"
 
 type WorkspaceSourceFamily = "fetch" | "file" | "github" | "glob" | "mcpResources"
 
@@ -123,21 +124,24 @@ export function normalizeWorkspaceSources(sources: WorkspaceDefinition["sources"
 export function normalizeWorkspaceSource(key: string, input: WorkspaceSourceInput): ResolvedWorkspaceSource {
   const source = toWorkspaceSource(input)
   const mount = normalizeSourceMount(source)
-  const cache = mount.cache ?? normalizeSourceCache(source) ?? false
-  const sync = normalizeSourceSync(source.sync)
-  const mountPath = typeof mount.path === "string" ? mount.path : defaultSourceMountPath(key, source)
+  const cache = ownSourceOption(mount, "cache") ?? normalizeSourceCache(source) ?? false
+  const sync = normalizeSourceSync(ownSourceOption(source, "sync"))
+  const fileKey = fileSourceKey(source)
+  const declaredMountPath = ownSourceOption(mount, "path")
+  const mountPath = typeof declaredMountPath === "string" ? declaredMountPath : fileKey === undefined ? defaultSourceMountPath(key, source) : ""
+  const probeKeys = ownSourceOption(source, "probeKeys")?.length ? ownSourceOption(source, "probeKeys") : fileKey === undefined ? undefined : [fileKey]
   const requestDescriptor = getWorkspaceSourceRequestDescriptor(source)
   if (requestDescriptor) assertWorkspaceSourceRequestDescriptorKey(key)
   return {
     key,
     source,
     mountPath: normalizeSafeWorkspacePath(mountPath, { allowEmpty: true }),
-    materialize: mount.materialize || source.materialize || (cache ? "lazy" : sync ? "none" : "build"),
+    materialize: ownSourceOption(mount, "materialize") || ownSourceOption(source, "materialize") || (cache ? "lazy" : sync ? "none" : "build"),
     cache,
     sync,
-    validate: mount.validate ?? source.validate ?? false,
+    validate: ownSourceOption(mount, "validate") ?? ownSourceOption(source, "validate") ?? false,
     livePaths: getLiveWorkspaceSourcePaths(source),
-    ...(source.probeKeys?.length ? { probeKeys: source.probeKeys } : {}),
+    ...(probeKeys ? { probeKeys } : {}),
     readonly: true,
     requestDescriptor,
     requestOnly: isWorkspaceSourceRequestOnly(source),
@@ -205,23 +209,27 @@ export function sourceMountIntersectsPath(source: Pick<ResolvedWorkspaceSource, 
 }
 
 function normalizeSourceMount(source: WorkspaceSource) {
-  if (typeof source.mount === "string") {
-    return { path: source.mount }
-  }
-  return source.mount || {}
+  const mount = ownSourceOption(source, "mount")
+  if (typeof mount === "string") return { path: mount }
+  return mount || {}
 }
 
 function normalizeSourceCache(source: Pick<WorkspaceSource, "cache">): false | WorkspaceCacheOptions | undefined {
-  if (source.cache === false) return false
-  if (source.cache) return defu(source.cache, {})
+  const cache = ownSourceOption(source, "cache")
+  if (cache === false) return false
+  if (cache) {
+    const normalized: WorkspaceCacheOptions = {}
+    if (Object.hasOwn(cache, "maxAge")) normalized.maxAge = cache.maxAge
+    return normalized
+  }
 }
 
 function normalizeSourceSync(sync: WorkspaceSource["sync"]): false | WorkspaceSourceSyncPolicy {
   if (!sync) return false
   if (sync === true) return { stale: "keep" }
   return {
-    concurrency: sync.concurrency,
-    stale: sync.stale || "keep",
+    concurrency: ownSourceOption(sync, "concurrency"),
+    stale: ownSourceOption(sync, "stale") || "keep",
   }
 }
 
@@ -272,14 +280,14 @@ function inferWorkspaceSource(input: WorkspaceSourceInput): WorkspaceSourceInput
 }
 
 function ambiguousSourceConfiguration(families: WorkspaceSourceFamily[]): Error {
-  return workspaceErrorDiagnostics.WORKSPACE_C0005({ message: `[vitehub] Workspace source configuration is ambiguous. Matched ${families.join(", ")}. A { source: ... } wrapper or custom(...) call makes the source kind explicit.` })
+  return workspaceErrorDiagnostics.WORKSPACE_C0005({ message: `[vitehub] Workspace source configuration is ambiguous. Matched ${families.join(", ")}. A Source helper call, for example github(...) or custom(...), makes the source kind explicit.` })
 }
 
 function createInferredFetchSource(input: WorkspaceSourceInput): WorkspaceSource {
-  if (!isPlainRecord(input)) return fetchSource(input as never)
+  if (!isPlainRecord(input)) return urlSource(input as never)
   const record = input as Record<string, unknown>
   const workspacePath = typeof record.workspacePath === "string" ? record.workspacePath : inferFetchWorkspacePath(record)
-  return fetchSource({ ...input, workspacePath } as never)
+  return urlSource({ ...input, workspacePath } as never)
 }
 
 function createInferredWorkspaceSource(family: WorkspaceSourceFamily, input: WorkspaceSourceInput): WorkspaceSource {
@@ -287,7 +295,11 @@ function createInferredWorkspaceSource(family: WorkspaceSourceFamily, input: Wor
   const livePaths = inferredLivePaths(family, input)
 
   async function loadSource() {
-    sourcePromise ||= loadInferredWorkspaceSource(family, input)
+    // A failed load lets the next call try again.
+    sourcePromise ||= loadInferredWorkspaceSource(family, input).catch((error: unknown) => {
+      sourcePromise = undefined
+      throw error
+    })
     return await sourcePromise
   }
 
@@ -326,6 +338,9 @@ function createInferredWorkspaceSource(family: WorkspaceSourceFamily, input: Wor
     async resolveRevision(ctx) {
       return await (await loadSource()).resolveRevision?.(ctx)
     },
+    async checkAccess(ctx) {
+      await (await loadSource()).checkAccess?.(ctx)
+    },
   }
 
   return livePaths ? markLiveWorkspaceSource(source, livePaths) : source
@@ -334,12 +349,12 @@ function createInferredWorkspaceSource(family: WorkspaceSourceFamily, input: Wor
 function inferredSourceFingerprintOptions(family: WorkspaceSourceFamily, input: WorkspaceSourceInput) {
   if (family === "file" && isPlainRecord(input)) {
     const options: Record<string, unknown> = input
-    if (options.content instanceof Uint8Array) {
+    if (hasOwn(options, "content") && isWorkspaceBytes(options.content)) {
       return {
         ...options,
         get content() {
           const content = options.content
-          return content instanceof Uint8Array ? { sha256: createHash("sha256").update(content).digest("hex") } : content
+          return isWorkspaceBytes(content) ? { sha256: createHash("sha256").update(content).digest("hex") } : content
         },
       }
     }
@@ -364,25 +379,19 @@ async function loadInferredWorkspaceSource(family: WorkspaceSourceFamily, input:
 
 function inferredSourceDefaults(family: WorkspaceSourceFamily, input: WorkspaceSourceInput): Partial<WorkspaceSource> {
   if (!isPlainRecord(input)) {
-    return family === "file" ? { mount: "", probeKeys: [inferredFileSourceKey(input)] } : {}
+    return family === "file" ? { key: inferredFileSourceKey(input) } : {}
   }
 
   if (family === "file") {
-    const mount = typeof input.mount === "object" && input.mount && !("path" in input.mount)
-      ? { ...input.mount, path: "" }
-      : input.mount ?? ""
-    return copySourceRuntimeOptions(input, {
-      mount,
-      probeKeys: [inferredFileSourceKey(input)],
-    })
+    return copySourceRuntimeOptions(input, { key: inferredFileSourceKey(input) })
   }
 
   if (family === "fetch") {
     const workspacePath = inferFetchWorkspacePath(input)
     const mountPath = dirname(workspacePath)
     return copySourceRuntimeOptions(input, {
-      cache: input.cache ?? false,
-      materialize: input.materialize || (input.sync ? "none" : "lazy"),
+      cache: ownSourceOption(input, "cache") as WorkspaceSource["cache"] ?? false,
+      materialize: ownSourceOption(input, "materialize") as WorkspaceSource["materialize"] || (ownSourceOption(input, "sync") ? "none" : "lazy"),
       mount: mountPath,
     })
   }
@@ -393,7 +402,7 @@ function inferredSourceDefaults(family: WorkspaceSourceFamily, input: WorkspaceS
 
   if (family === "mcpResources") {
     return copySourceRuntimeOptions(input, {
-      materialize: input.materialize || (input.sync ? "none" : "lazy"),
+      materialize: ownSourceOption(input, "materialize") as WorkspaceSource["materialize"] || (ownSourceOption(input, "sync") ? "none" : "lazy"),
     })
   }
 
@@ -403,20 +412,20 @@ function inferredSourceDefaults(family: WorkspaceSourceFamily, input: WorkspaceS
 function copySourceRuntimeOptions(input: Record<string, unknown>, defaults: Partial<WorkspaceSource> = {}): Partial<WorkspaceSource> {
   return {
     ...defaults,
-    cache: input.cache as WorkspaceSource["cache"] ?? defaults.cache,
-    materialize: input.materialize as WorkspaceSource["materialize"] ?? defaults.materialize,
-    mount: input.mount as WorkspaceSource["mount"] ?? defaults.mount,
-    probeKeys: input.probeKeys as WorkspaceSource["probeKeys"] ?? defaults.probeKeys,
-    sync: input.sync as WorkspaceSource["sync"] ?? defaults.sync,
-    validate: input.validate as WorkspaceSource["validate"] ?? defaults.validate,
+    cache: ownSourceOption(input, "cache") as WorkspaceSource["cache"] ?? defaults.cache,
+    materialize: ownSourceOption(input, "materialize") as WorkspaceSource["materialize"] ?? defaults.materialize,
+    mount: ownSourceOption(input, "mount") as WorkspaceSource["mount"] ?? defaults.mount,
+    probeKeys: ownSourceOption(input, "probeKeys") as WorkspaceSource["probeKeys"] ?? defaults.probeKeys,
+    sync: ownSourceOption(input, "sync") as WorkspaceSource["sync"] ?? defaults.sync,
+    validate: ownSourceOption(input, "validate") as WorkspaceSource["validate"] ?? defaults.validate,
   }
 }
 
 function inferredFileSourceKey(input: WorkspaceSourceInput): string {
   if (typeof input === "string") return normalizeSafeWorkspacePath(input)
   const options = input as Record<string, unknown>
-  if (typeof options.workspacePath === "string") return normalizeSafeWorkspacePath(options.workspacePath)
-  if (typeof options.path === "string") return normalizeSafeWorkspacePath(options.path)
+  if (hasOwn(options, "workspacePath") && typeof options.workspacePath === "string") return normalizeSafeWorkspacePath(options.workspacePath)
+  if (hasOwn(options, "path") && typeof options.path === "string") return normalizeSafeWorkspacePath(options.path)
   throw workspaceErrorDiagnostics.WORKSPACE_C0006({ message: "[vitehub] file requires a path or workspacePath." })
 }
 
@@ -443,7 +452,7 @@ function inferFetchWorkspacePath(input: Record<string, unknown>) {
 
   const url = input.url instanceof URL ? input.url : new URL(String(input.url))
   if (url.search) {
-    throw workspaceErrorDiagnostics.WORKSPACE_C0007({ message: "[vitehub] fetch() requires an explicit path when the URL includes query parameters." })
+    throw workspaceErrorDiagnostics.WORKSPACE_C0007({ message: "[vitehub] url() requires an explicit path when the URL includes query parameters." })
   }
 
   let path = normalizeSafeWorkspacePath(decodeURI(url.pathname).replace(/^\/+/, ""), { allowEmpty: false })
@@ -451,6 +460,15 @@ function inferFetchWorkspacePath(input: Record<string, unknown>) {
     path = `${path}.${responseType === "json" ? "json" : "txt"}`
   }
   return path
+}
+
+/**
+ * A file Source holds one item. Every file helper and the inferred `"README.md"` or `{ path }` forms set its key, so the
+ * default mount is the same for all of them: the Workspace root, which puts the item at its own path.
+ */
+function fileSourceKey(source: WorkspaceSource): string | undefined {
+  const key = ownSourceOption(source, "key")
+  return source.name === "file" && typeof key === "string" ? normalizeSafeWorkspacePath(key) : undefined
 }
 
 function inferRepositoryMount(repo: unknown) {
@@ -488,17 +506,18 @@ function applyWorkspaceBinding(source: WorkspaceSource, input: WorkspaceSourceIn
   copyDefinedWorkspaceBindingOption(next, input, "materialize")
   copyDefinedWorkspaceBindingOption(next, input, "mount")
   copyDefinedWorkspaceBindingOption(next, input, "probeKeys")
+  copyDefinedWorkspaceBindingOption(next, input, "skills")
   copyDefinedWorkspaceBindingOption(next, input, "sync")
   copyDefinedWorkspaceBindingOption(next, input, "validate")
   return next
 }
 
-function copyDefinedWorkspaceBindingOption<TKey extends "cache" | "materialize" | "mount" | "probeKeys" | "sync" | "validate">(
+function copyDefinedWorkspaceBindingOption<TKey extends "cache" | "materialize" | "mount" | "probeKeys" | "skills" | "sync" | "validate">(
   target: WorkspaceSource,
   input: Record<string, unknown>,
   key: TKey,
 ) {
-  if (input[key] !== undefined) {
+  if (Object.hasOwn(input, key) && input[key] !== undefined) {
     target[key] = input[key] as never
   }
 }
@@ -509,10 +528,6 @@ function isExplicitSourceBinding(input: WorkspaceSourceInput): input is Workspac
 
 function hasSourceMethods(input: Record<string, unknown>) {
   return typeof input.getKeys === "function" && typeof input.getItem === "function"
-}
-
-function isPlainRecord(input: unknown): input is Record<string, unknown> {
-  return !!input && typeof input === "object" && !Array.isArray(input)
 }
 
 function hasOwn(input: Record<string, unknown>, key: string) {

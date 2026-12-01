@@ -1,0 +1,207 @@
+import { hasDefinitionFiles, hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
+import { hostFromNitroPreset, detectHost } from "@vite-hub/internal/deployment"
+import { featureIds, featurePackages, features, featureSupport, formatInstallArgument, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
+import { isRecord } from "@vite-hub/internal/object"
+import { join, resolve } from "pathe"
+
+import type { ConfigForm, JsonValue, ManualReason } from "@vite-hub/internal/config-edit"
+import type { ViteHubHost } from "@vite-hub/internal/deployment"
+import type { FeatureId, HostSupport } from "@vite-hub/internal/features"
+import type { SetupPackageManager, SetupProject } from "./project.ts"
+
+export interface SetupFeatureStatus {
+  id: FeatureId
+  enabled: "on" | "off" | "unknown"
+  /** `config` when the config sets the key, `default` when it does not, `implied` when another feature turns it on. */
+  reason: "config" | "default" | "implied"
+  support: HostSupport | { level: "unknown", detail: string }
+  /** Packages and development packages of an enabled feature that are not installed. */
+  missingPackages: readonly string[]
+  /** The next step, such as the install command of `missingPackages`. */
+  fix?: string
+}
+
+export interface SetupStatus {
+  schemaVersion: 1
+  root: string
+  framework: SetupProject["framework"]
+  config: { file: string, form: ConfigForm } | { file?: string, manual: ManualReason, line?: number }
+  host: { name: ViteHubHost | "unknown", source: "config" | "env" | "default" }
+  packageManager: SetupPackageManager
+  features: readonly SetupFeatureStatus[]
+}
+
+type Enabled = Pick<SetupFeatureStatus, "enabled" | "reason">
+
+const addArgs: Record<SetupPackageManager, { dev: readonly string[], prod: readonly string[] }> = {
+  bun: { dev: ["add", "-d"], prod: ["add"] },
+  npm: { dev: ["install", "-D"], prod: ["install"] },
+  pnpm: { dev: ["add", "-D"], prod: ["add"] },
+  yarn: { dev: ["add", "-D"], prod: ["add"] },
+}
+
+/** Quotes `value` for a POSIX shell when it needs quotes. */
+export function shellQuote(value: string): string {
+  return /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
+}
+
+/** The arguments of the `packageManager` command that installs `packages`, such as `["add", "-D", "drizzle-kit"]`. */
+export function installArgs(packageManager: SetupPackageManager, packages: readonly string[], dev: boolean): string[] {
+  return [...addArgs[packageManager][dev ? "dev" : "prod"], ...packages]
+}
+
+const removeArgs: Record<SetupPackageManager, readonly string[]> = { bun: ["remove"], npm: ["uninstall"], pnpm: ["remove"], yarn: ["remove"] }
+
+/** The arguments of the `packageManager` command that uninstalls `packages`, such as `["remove", "@vite-hub/queue"]`. */
+export function uninstallArgs(packageManager: SetupPackageManager, packages: readonly string[]): string[] {
+  return [...removeArgs[packageManager], ...packages]
+}
+
+export function formatInstallCommand(command: string, args: readonly string[]): string {
+  return [command, ...args].map(formatInstallArgument).join(" ")
+}
+
+export function installCommand(packageManager: SetupPackageManager, prod: readonly string[], dev: readonly string[]): string | undefined {
+  const commands = [
+    ...(prod.length ? [formatInstallCommand(packageManager, installArgs(packageManager, prod, false))] : []),
+    ...(dev.length ? [formatInstallCommand(packageManager, installArgs(packageManager, dev, true))] : []),
+  ]
+  return commands.length ? commands.join(" && ") : undefined
+}
+
+function readHost(project: SetupProject, env: NodeJS.ProcessEnv): SetupStatus["host"] {
+  const config = project.config
+  if (config && !config.ok && config.reason !== "no-vitehub") return { name: "unknown", source: "config" }
+  const site = config?.ok ? config.site : undefined
+  const host = site?.keys.host
+  const fromConfig = host?.kind === "literal" && typeof host.value === "string" ? hostFromNitroPreset(host.value) : undefined
+  if (fromConfig) return { name: fromConfig, source: "config" }
+  if (host || site?.spread) return { name: "unknown", source: "config" }
+  const fromEnv = detectHost(env)
+  return fromEnv ? { name: fromEnv, source: "env" } : { name: "node", source: "default" }
+}
+
+function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: ReadonlySet<FeatureId> | undefined): Enabled {
+  const config = project.config
+  if (!config || (!config.ok && config.reason === "no-vitehub")) return { enabled: "off", reason: "default" }
+  if (!config.ok) return { enabled: "unknown", reason: "config" }
+  const value = config.site.keys[id]
+  if (value?.kind === "expression") return { enabled: "unknown", reason: "config" }
+  if (value) return { enabled: value.value === false ? "off" : "on", reason: "config" }
+  if (config.site.spread) return { enabled: "unknown", reason: "config" }
+  if (features[id].enabledByDefault) return { enabled: "on", reason: "default" }
+  if (withoutDefinitions?.has(id)) return { enabled: "off", reason: "default" }
+  const discovery = features[id].enabledByDiscovery
+  const viteRoot = id === "database" ? config.site.viteRoot : undefined
+  const directories = viteRoot === false ? undefined : viteRoot !== undefined ? [resolve(project.root, viteRoot, "server")]
+    : project.serverDirs ?? (project.framework === "nuxt" ? undefined : [join(project.root, "server")])
+  if (discovery && !directories) return { enabled: "unknown", reason: "default" }
+  const hasDefinitions = id === "database" ? hasServerDatabaseDefinitions : hasDefinitionFiles
+  const discovered = discovery?.some(file => directories?.some(directory => hasDefinitions(join(directory, file))))
+  return { enabled: discovered ? "on" : "off", reason: "default" }
+}
+
+const kvDefaultStoreOption = "kv.stores.default.driver"
+
+function kvStores(value: unknown) {
+  return isRecord(value) && isRecord(value.stores) ? value.stores : undefined
+}
+
+export function missingProviderOption(project: SetupProject, option: string, value?: unknown): string | undefined {
+  const [id, key] = option.split(".") as [string, string]
+  const configured = project.config?.ok ? project.config.site.keys[id] : undefined
+  if (configured?.kind === "expression") return
+  const options = value ?? configured?.value
+  const stores = option === "kv.driver" ? kvStores(options) : undefined
+  if (stores) {
+    const store = stores.default
+    const driver = isRecord(store) ? store.driver : undefined
+    if (driver !== "upstash" && driver !== "redis" && driver !== "database") return kvDefaultStoreOption
+    return
+  }
+  if (!isRecord(options) || !(key in options)) return option
+}
+
+export function rateLimitUsesVercelKV(host: ViteHubHost | "unknown", value: JsonValue | undefined): boolean {
+  const driver = isRecord(value) ? value.driver : undefined
+  return host === "vercel" && (driver === undefined || driver === "auto" || driver === "kv")
+}
+
+function vercelKVPackages(value: JsonValue | undefined): string[] {
+  const options = isRecord(value) && (value.driver !== undefined || value.stores !== undefined) ? value : { driver: "upstash" }
+  return featurePackages("kv", options, "vercel")
+}
+
+export function setupFeaturePackages(id: FeatureId, valueOf: (id: FeatureId) => JsonValue | undefined, host: ViteHubHost | "unknown", enabled: readonly FeatureId[]): string[] {
+  const value = valueOf(id)
+  if (id === "kv" && host === "vercel" && value !== false) return vercelKVPackages(value)
+  const packages = featurePackages(id, value, host, enabled)
+  if (id !== "rateLimit" || !rateLimitUsesVercelKV(host, value)) return packages
+  const kv = valueOf("kv")
+  return kv === false ? packages : [...new Set([...packages, ...vercelKVPackages(kv)])]
+}
+
+function featureFix(project: SetupProject, id: FeatureId, support: SetupFeatureStatus["support"], host: SetupStatus["host"]["name"], missing: { dev: string[], prod: string[] }, providerChosen: boolean): string | undefined {
+  const install = installCommand(project.packageManager, missing.prod.map(installSpecifier), missing.dev.map(installSpecifier))
+  if (install) return install
+  if (support.level === "unsupported") return `Set \`${id}: false\`, or build for another host than ${host}.`
+  if (support.level === "explicit" && !providerChosen) {
+    const option = missingProviderOption(project, support.option)
+    if (option) return `Set \`${option}\` in vitehub() to choose a provider on ${host}.`
+  }
+}
+
+/** What the project enables, on which host, and what each enabled feature still needs. Reads the config without running it. */
+export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, withoutDefinitions?: ReadonlySet<FeatureId>): SetupStatus {
+  const host = readHost(project, env)
+  const enabled = new Map(featureIds.map(id => [id, readEnabled(project, id, withoutDefinitions)]))
+  const on = featureIds.filter(id => enabled.get(id)!.enabled === "on")
+  const keep = featureIds.filter(id => enabled.get(id)!.enabled !== "on" && enabled.get(id)!.reason === "config")
+  const maybeOn = featureIds.filter(id => enabled.get(id)!.enabled !== "off")
+  const disabled = keep.filter(id => enabled.get(id)!.enabled === "off")
+  const definite = impliedFeatures(on, keep)
+  for (const id of impliedFeatures(maybeOn, disabled)) {
+    const state = enabled.get(id)!
+    if (state.enabled === "off" && state.reason === "default") {
+      enabled.set(id, { enabled: definite.includes(id) ? "on" : "unknown", reason: "implied" })
+    }
+  }
+
+  const config: SetupStatus["config"] = !project.config
+    ? { manual: "no-vitehub" }
+    : project.config.ok
+      ? { file: project.configFile!, form: project.config.site.form }
+      : { file: project.configFile!, manual: project.config.reason, ...(project.config.line === undefined ? {} : { line: project.config.line }) }
+
+  const literalValue = (id: FeatureId): JsonValue | undefined => {
+    const value = project.config?.ok ? project.config.site.keys[id] : undefined
+    return value?.kind === "literal" ? value.value : undefined
+  }
+
+  return {
+    config,
+    features: featureIds.map((id) => {
+      const state = enabled.get(id)!
+      const support: SetupFeatureStatus["support"] = host.name === "unknown"
+        ? { level: "unknown", detail: "The config does not statically identify the deployment host." }
+        : featureSupport(id, host.name)
+      const definition = features[id]
+      const literal = literalValue(id)
+      const packages = setupFeaturePackages(id, literalValue, host.name, featureIds.filter(feature => enabled.get(feature)?.enabled === "on"))
+      const missing = state.enabled === "on"
+        ? { dev: definition.devPackages.filter(name => !project.installed(name)), prod: packages.filter(name => !project.installed(name)) }
+        : { dev: [], prod: [] }
+      const providerChosen = id === "workflow" && host.name !== "netlify" && packages.includes("openworkflow")
+      const fix = state.enabled === "on" ? featureFix(project, id, support, host.name, missing, providerChosen) : undefined
+      const resolvedSupport: SetupFeatureStatus["support"] = support.level === "explicit" && support.option === "kv.driver" && kvStores(literal)
+        ? { ...support, option: kvDefaultStoreOption }
+        : support
+      return { id, ...state, missingPackages: [...missing.prod, ...missing.dev], support: resolvedSupport, ...(fix ? { fix } : {}) }
+    }),
+    framework: project.framework,
+    host,
+    packageManager: project.packageManager,
+    root: project.root,
+    schemaVersion: 1,
+  }
+}

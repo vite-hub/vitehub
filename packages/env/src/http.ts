@@ -1,22 +1,29 @@
-import { envBridgeError, sanitizeEnvBridgeError } from "./bridge-error.ts";
+import { envBridgeError, envBridgeErrorBody, sanitizeEnvBridgeError } from "./bridge-error.ts";
 import type { EnvAccessContext, EnvActor, EnvBridge, EnvPermission } from "./bridge.ts";
 
 export interface EnvManagement {
   bridge: EnvBridge;
   authenticate(request: Request): EnvAccessContext | null | Promise<EnvAccessContext | null>;
 }
+/**
+ * Options that server code passes to one management request. A request never sets them.
+ * `allowedOrigin` is a browser origin that the caller already accepted for this request, such as the Console with a
+ * verified bearer token from `console.origins`. The bridge still authenticates the request and checks permissions.
+ */
+export interface EnvBridgeRequestOptions {
+  allowedOrigin?: string;
+}
+
 export type EnvManagementResolver = (
   path: string,
 ) => { key: string; management: EnvManagement } | undefined;
 
 function record(value: unknown): value is Record<string, unknown> {
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Parse untrusted JSON into a non-null object before validating its action-specific fields.
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 function actor(value: unknown): EnvActor {
   if (
     !record(value) ||
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Actor IDs arrive through untrusted HTTP JSON and must be strings before bridge identifier validation.
     typeof value.id !== "string" ||
     (value.kind !== "user" && value.kind !== "agent" && value.kind !== "service")
   )
@@ -64,19 +71,18 @@ function response(value: unknown, status = 200): Response {
 /** Mount only on a server route. resolve selects declared credentials, never arbitrary store keys. */
 export function createEnvBridgeHandler(
   resolve: EnvManagementResolver,
-): (request: Request) => Promise<Response> {
-  return async (request) => {
+): (request: Request, options?: EnvBridgeRequestOptions) => Promise<Response> {
+  return async (request, options = {}) => {
     if (request.method !== "POST") return response({ message: "Method not allowed." }, 405);
     const origin = request.headers.get("origin");
     if (
       origin
-        ? origin !== new URL(request.url).origin
+        ? origin !== new URL(request.url).origin && origin !== options.allowedOrigin
         : !/^Bearer\s+\S+$/i.test(request.headers.get("authorization") ?? "")
     )
       return response({ message: "Request origin is not allowed." }, 403);
     try {
       const input = await body(request);
-      // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Validate the bounded declaration path before passing HTTP input to the configured allowlist resolver.
       if (typeof input.path !== "string" || input.path.length > 256)
         throw envBridgeError("invalid");
       const target = resolve(input.path);
@@ -99,9 +105,7 @@ export function createEnvBridgeHandler(
         }
         case "replace": {
           if (
-            // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Replacement values must be strings; JSON objects and numbers cannot become credentials.
             typeof input.value !== "string" ||
-            // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Conditional replacement accepts only a revision string or explicit null for creation.
             !(input.expectedRevision === null || typeof input.expectedRevision === "string")
           )
             throw envBridgeError("invalid");
@@ -117,7 +121,6 @@ export function createEnvBridgeHandler(
           });
         }
         case "activity": {
-          // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The optional activity cursor is an event ID string, never an arbitrary JSON value.
           if (input.before !== undefined && typeof input.before !== "string")
             throw envBridgeError("invalid");
           return response({ events: await bridge.activity(context, key, input.before) });
@@ -153,7 +156,7 @@ export function createEnvBridgeHandler(
             : safe.code === "ENV_BRIDGE_INVALID"
               ? 400
               : 503;
-      return response({ code: safe.code, message: safe.message }, status);
+      return response(envBridgeErrorBody(safe), status);
     }
   };
 }

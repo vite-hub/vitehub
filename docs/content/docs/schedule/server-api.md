@@ -1,6 +1,6 @@
 ---
 title: Schedule server API
-description: Create, update, run, and inspect Runtime Schedules from server code.
+description: Start Schedules from code, run Static Schedule Definitions on demand, and read Schedule Runs from server code.
 navigation.title: Server API
 navigation.order: 4
 icon: i-lucide-code-2
@@ -10,122 +10,191 @@ icon: i-lucide-code-2
 
 | Import | Use |
 | --- | --- |
-| `defineSchedule` from `@vite-hub/schedule` | Declare a Static Schedule Definition. |
-| `defineScheduleTarget` from `@vite-hub/schedule` | Declare a cronless target for Runtime Schedules. |
-| `schedules`, `validateRuntimeScheduleCron` from `@vite-hub/schedule` or `@vite-hub/schedule/runtime` | Manage Runtime Schedules and validate cron strings. |
-| `executeSchedule`, `executeStaticSchedule`, `executeRuntimeSchedule`, `createScheduleRun` from `@vite-hub/schedule/runtime` | Execute schedules from provider hooks or custom runtime wiring. |
-| `createMemoryRuntimeScheduleStore`, `createKVRuntimeScheduleStore` from `@vite-hub/schedule/runtime` | Configure Runtime Schedule storage. |
-| `createMemoryScheduleRunStore`, `createKVScheduleRunStore` from `@vite-hub/schedule/runtime` | Configure Schedule Run storage. |
-| `setRuntimeScheduleStore`, `setScheduleRunStore`, `setScheduleRuntimeRegistry` from `@vite-hub/schedule/runtime` | Wire custom runtime state. |
-| `installScheduleRuntime` from `@vite-hub/schedule/runtime/driver` | Connect stored Runtime Schedules to a host-owned wake driver. |
-| `createProcessScheduleWakeDriver` from `@vite-hub/schedule/runtime/process` | Scan and wake due Runtime Schedules inside a long-running process. |
-| `createScheduleKVStorage` from `@vite-hub/schedule/runtime` | Adapt a ViteHub KV store to Schedule storage. |
-| `discoverScheduleDefinitions` from `@vite-hub/schedule/vite` | Discover Schedule Definitions in a build integration. |
+| `defineSchedule` from `vite-hub/schedule` | Declare a Static Schedule Definition, or a Definition without `cron` that code starts. |
+| `startSchedule`, `getSchedule`, `listSchedules`, `cancelSchedule` from `vite-hub/schedule` | Start a Definition without `cron` once or on a cron, and read or cancel what you started. |
+| `runSchedule` from `vite-hub/schedule` | Run a Static Schedule Definition now. |
+| `executeSchedule`, `executeStaticSchedule`, `createScheduleRun` from `vite-hub/schedule/runtime` | Execute one occurrence from provider hooks or custom runtime wiring. |
+| `createMemoryScheduleRunStore`, `createKVScheduleRunStore` from `vite-hub/schedule/runtime` | Configure Schedule Run storage. |
+| `setScheduleRunStore` from `vite-hub/schedule/runtime` | Wire custom runtime state. |
+| `installProcessScheduleRuntime` from `vite-hub/schedule/runtime/process` | Run Static Schedule Definitions on their cron inside a long-running process. |
+| `createScheduleKVStorage` from `vite-hub/schedule/runtime` | Adapt a ViteHub KV store to Schedule storage. |
+| `installStartedSchedules`, `runStartedSchedules`, `createKVStartedScheduleStore`, `createMemoryStartedScheduleStore` from `vite-hub/schedule/runtime` | Wire the store and the tick of started Schedules yourself. The generated Nitro plugin does it for you. |
+| `discoverScheduleDefinitions`, `discoverStartableScheduleDefinitions` from `@vite-hub/schedule/vite` | Discover Schedule Definitions in a build integration. |
 | `hubSchedule`, `createScheduleNitroConfig` from `@vite-hub/schedule/vite` | Register discovery and generated provider output. |
+| `installOsSchedule`, `osScheduleStatus`, `uninstallOsSchedule` from `@vite-hub/schedule/os` | [Run a Schedule from an OS timer](/docs/schedule/os-timers) on Linux, macOS, or Windows. |
 
-Schedule Definition, Runtime Schedule, Schedule Run, and Schedule Store types are exported from `@vite-hub/schedule`.
+`vite-hub/schedule` exports the Definition, Run, and Store types. Framework apps import runtime helpers from `vite-hub/schedule/runtime`. The main entry does not load file discovery or its build dependencies.
 
-This is a breaking import change. Move execution, storage, and runtime state helpers from `@vite-hub/schedule` to `@vite-hub/schedule/runtime`. Move `discoverScheduleDefinitions` to `@vite-hub/schedule/vite`. Framework applications use `vite-hub/schedule/runtime` for runtime helpers. Build integrations import discovery from the owner package. The main entry no longer loads file discovery or its build dependencies; helper behavior is unchanged.
+## Start a Schedule from code
 
-## Create recurring Runtime Schedules
+A Static Schedule runs on the cron in its file. When the time comes from your users, such as a reminder that someone asks for in a chat, leave out `cron` and start the Schedule from code.
 
-Runtime Schedules are cron schedules stored by ViteHub. A Runtime Schedule can target only a Runtime Schedule Target that opted into runtime reuse. Set an IANA `timeZone` when the cron must follow local civil time and daylight-saving changes. Omit it to use UTC.
-
-Use `defineScheduleTarget()` when the handler runs only through Runtime Schedules and doesn't need its own build-time cron. These targets don't emit static provider output.
-
-```ts [server/schedules/report.ts]
-import { defineScheduleTarget } from '@vite-hub/schedule'
-
-export default defineScheduleTarget<{ prompt: string }>({
-  async handler({ input }) {
-    if (input) await generateReport(input.prompt)
-  },
-})
-```
-
-`defineSchedule()` remains cron-required and can opt into runtime reuse with `allowRuntimeSchedules`:
-
-```ts [server/schedules/daily-report.ts]
-import { defineSchedule } from '@vite-hub/schedule'
+```ts [server/schedules/reminder.ts] fragment
+import { defineSchedule } from 'vite-hub/schedule'
 
 export default defineSchedule({
-  allowRuntimeSchedules: true,
-  cron: '0 8 * * *',
-  async handler() {
-    await sendDailyReport()
+  async handler({ payload, scheduledAt }) {
+    await sendReminder(payload, scheduledAt)
   },
 })
 ```
 
-Use the `schedules` Runtime Helper from server code.
+The route uses Valibot to validate the request body (`pnpm add valibot`):
 
-```ts [server/api/schedules.post.ts]
-import { schedules } from '@vite-hub/schedule/runtime'
+```ts [server/api/reminders.post.ts]
+import { defineEventHandler, readValidatedBody } from 'h3'
+import { object, parse, string } from 'valibot'
+import { startSchedule } from 'vite-hub/schedule'
+
+export default defineEventHandler(async (event) => {
+  const { at, text } = await readValidatedBody(event, body => parse(object({ at: string(), text: string() }), body))
+  const [error, schedule] = await startSchedule('reminder', { at, payload: { text } })
+  if (error) throw error
+  return { id: schedule.id }
+})
+```
+
+`startSchedule(name, options)` stores the Schedule and returns it. The handler of `name` runs:
+
+- once, at the first minute at or after `at`, when you pass `at`: a `Date` or an ISO 8601 date-time with `Z` or an offset;
+- on each occurrence of `cron` in `timeZone` (UTC by default), when you pass `cron`, until you cancel it.
+
+`startSchedule()` takes a `StartableScheduleName`, the name of a Definition without `cron`, from `.vitehub/schedule.d.ts`. A typo, or the name of a Static Schedule, fails typecheck. A `string` that your code reads at runtime still type-checks.
+
+Pass `at` or `cron`, not both. `payload` is a JSON value that the handler gets as `context.payload`. The run has `scheduleId` set to the id of the started Schedule and `target` set to `name`.
+
+| Function | Returns |
+| --- | --- |
+| `startSchedule(name, { at, payload })` or `startSchedule(name, { cron, timeZone, payload })` | `Result<StartedSchedule>` |
+| `getSchedule(id)` | `Result<StartedSchedule>` |
+| `listSchedules({ name })` | `Result<StartedSchedule[]>`, oldest first. `name` is optional. |
+| `cancelSchedule(id)` | `Result<StartedSchedule>`, the Schedule that it removed. A run that already started finishes. |
+
+Each function returns `[error, data]` and does not throw. A one-time Schedule leaves the store after its run, also when the handler fails. Its run stays in the run history: `vitehub schedule runs list <id>` lists it.
+
+### How started Schedules run
+
+When a Definition has no `cron`, the build adds one more Schedule, `vitehub/started-schedules`, with the cron `* * * * *`. The host wakes it like any Static Schedule: a Cron Trigger on Cloudflare, the Process Runtime on Node. Each wake reads the started Schedules from the store and runs the due ones. On Node with KV off, the Process Runtime keeps started Schedules in memory, so they are lost on restart. Host cron needs `kv`.
+
+- With KV, the store uses one key for each Schedule under `vitehub:schedule/started-schedules/`, or under the `runtime.prefix` that you set. Use persistent KV to keep these keys across restarts and deploys.
+- With the Process Runtime and persistent KV, the first wake after a restart runs the cron minutes that no process checked, within `catchUpMs` (one hour by default). A one-time Schedule whose `at` passed while the process was down runs at the first wake.
+- On Cloudflare, each wake checks its own minute only, because the run history is in memory there. A Cron Trigger that does not fire skips that minute for cron Schedules.
+- Each occurrence has the run id `srun_started_<id>_<time>`. The same Process Runtime does not run an occurrence twice. On Cloudflare, KV is eventually consistent, so a one-time Schedule can run twice when two wakes see it. Use `context.runId` as an idempotency key for side effects that must happen once.
+- The `vitehub/started-schedules` wake records no run of its own. It has a `cron`, so `vitehub schedule run vitehub/started-schedules` and the Console run action check for due Schedules now.
+- On Cloudflare, each wake lists the KV keys of started Schedules once a minute. That is about 43,200 list operations a month, more than the 1,000 a day of the Workers Free plan.
+
+Only the Process Runtime on Node and Nitro builds on Cloudflare are tested. Vercel Hobby runs cron jobs at most once a day, so the minute wake fails its deploy.
+
+### Errors
+
+#### `SCHEDULE_NOT_STARTABLE`
+
+No Schedule Definition without `cron` has that name. A Definition with its own `cron` runs only on that cron. Add `server/schedules/<name>.ts` with `defineSchedule({ handler })` and no `cron`.
+
+#### `SCHEDULE_INVALID_OPTIONS`
+
+The options are not valid: both or neither of `at` and `cron`, a cron that is not five fields, a `timeZone` that is not an IANA name or that comes with `at`, an `at` without a time zone, or a `payload` that is not JSON.
+
+#### `SCHEDULE_NOT_FOUND`
+
+No started Schedule has that id. It ran its last time, someone cancelled it, or it never existed.
+
+#### `SCHEDULE_STORE_MISSING`
+
+The server has no store for started Schedules. The generated Nitro plugin installs it when a Definition has no `cron`. Check that the app builds with Nitro and enables `kv`.
+
+#### `SCHEDULE_STORE_FAILED`
+
+KV failed. `error.cause` has the KV error.
+
+## Run a Definition now
+
+`runSchedule(name)` runs one Static Schedule Definition immediately. It reads the Static Schedule Definitions that ViteHub discovered. A Definition with `manual: false` cannot run this way. Each call creates a new Schedule Run with a `srun_manual_` id, so a manual run never collides with a cron occurrence.
+
+```ts [server/api/reports/run.post.ts]
+import { defineEventHandler } from 'h3'
+import { runSchedule } from 'vite-hub/schedule'
 
 export default defineEventHandler(async () => {
-  return schedules.create({
-    cron: '30 8 * * 1-5',
-    id: 'weekday-report',
-    input: { prompt: 'Summarize yesterday' },
-    target: 'report',
-    timeZone: 'Europe/Copenhagen',
-  })
+  const [error, run] = await runSchedule('daily-report')
+  if (error) throw error
+  return { id: run.id, status: run.status }
 })
 ```
 
-## Runtime Schedule input
+ViteHub writes the discovered names to `.vitehub/schedule.d.ts`. `runSchedule()` takes a `ScheduleName`, a Static Schedule name, so a typo such as `runSchedule('daily-reprot')` fails typecheck. A name that your code reads at runtime as a `string` still type-checks, and an unknown name throws `SCHEDULE_DEFINITION_NOT_FOUND` when the call runs.
 
-| Input | Type | Required | Description |
+Pass `scheduledAt` to run the Definition as if its cron fired at that time: `runSchedule('daily-report', { scheduledAt: '2026-01-31T23:59:00Z' })`. It takes a `Date` or an ISO 8601 date-time with `Z` or an offset. The handler gets it as `scheduledAt`, and the run records it. It defaults to now.
+
+`runSchedule()` returns `[error, run]`. When the handler fails, `run` has `status: 'failed'`, and `error` is `undefined`. `error` is:
+
+- `SCHEDULE_INVALID_SCHEDULED_AT` when `scheduledAt` is not a valid date-time.
+- `SCHEDULE_RUN_STORE_FAILED` when the store of Schedule Runs fails. `error.cause` has the store error. Before retrying, confirm that the handler did not already run or that it is safe to repeat.
+
+A setup error throws: `SCHEDULE_DEFINITION_NOT_FOUND` for an unknown name, and `SCHEDULE_MANUAL_RUN_DISABLED` when the Definition sets `manual: false`.
+
+## Run Static Schedules in a custom Node process
+
+The generated Process Runtime calls `installProcessScheduleRuntime()`. Call it yourself on a long-running host without generated Nitro code:
+
+```ts [server/schedule-runtime.ts]
+import registry from '#vitehub/schedule/registry'
+import { createSqlLeaseStore } from 'vite-hub/runtime'
+import { createKVScheduleRunStore } from 'vite-hub/schedule/runtime'
+import { scheduleKVStorage } from 'vite-hub/schedule/runtime/kv'
+import { installProcessScheduleRuntime } from 'vite-hub/schedule/runtime/process'
+import postgres from 'postgres'
+
+const sql = postgres(process.env.DATABASE_URL!)
+const controller = await installProcessScheduleRuntime({
+  leases: createSqlLeaseStore({ dialect: 'postgresql', query: (text, params) => sql.unsafe(text, params) }),
+  onError: error => console.error(error),
+  registry,
+  scheduleRunStore: createKVScheduleRunStore({ kvStore: scheduleKVStorage }),
+})
+
+process.once('SIGTERM', () => void controller.close())
+```
+
+| Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `cron` | `string` | create only | Five-field cron expression evaluated in `timeZone`, or UTC when `timeZone` is omitted. |
-| `target` | `ScheduleTargetName` | create only | A `defineScheduleTarget()` declaration or Static Schedule Definition that set `allowRuntimeSchedules: true`. |
-| `id` | `string` | No | Stable Runtime Schedule id. ViteHub generates one when omitted. |
-| `enabled` | `boolean` | No | Whether the Runtime Schedule executes. Defaults to `true` on create. |
-| `input` | `unknown` | No | Opaque input passed to the target handler as `context.input`. |
-| `timeZone` | `string` | No | Named IANA time zone used to evaluate the cron expression. Numeric offsets such as `+01:00` are rejected. Defaults to UTC. |
-| `console` | `ScheduleConsoleOptions` | No | `enabled: false` hides the Runtime Schedule in the Console. `dispatch` is stored and shown, but the Console is read-only and does not run Schedules. |
+| `registry` | `ScheduleDefinitionRegistry` | Required | Static Schedule Definitions that this process runs. |
+| `scheduleRunStore` | `ScheduleRunStore` | Required | Stores Schedule Runs. Catch-up after a restart reads the newest cron-triggered run of each Schedule from it. |
+| `onError` | `(error: unknown) => void` | None | Receives handler, store, and `waitUntil` failures. |
+| `intervalMs` | `number` | `60_000` | Milliseconds between two checks, from 1 to 60000. |
+| `concurrency` | `number` | `1` | Maximum number of runs at the same time. |
+| `catchUpMs` | `number` | One hour | How far back the runtime runs minutes that no process checked. `0` disables catch-up. |
+| `leases` | `LeaseStore` | `createMemoryLeaseStore()` | Where processes claim each occurrence, so one process runs it. Give every process the same shared store. The memory store works for one process only. |
+| `prefix` | `string` | `vitehub:schedule` | Namespace for occurrence leases. Use the same prefix as the app's Schedule stores, and a different prefix for each app that shares a Database. |
+| `leaseTtlMs` | `number` | `60_000` | Milliseconds that a process holds an occurrence after it stops renewing it, for example after a crash. Then another process runs it, unless a process finished it. |
 
-`RuntimeScheduleUpdateInput` accepts `cron`, `target`, `enabled`, `input`, and `timeZone`. Create stores an input snapshot. Providing `input` on update replaces the complete snapshot; omitting it preserves the existing value. Schedule does not merge or interpret input, and the configured store must support the value's serialization requirements. Omitting `timeZone` on update preserves the stored zone; set it explicitly to `UTC` to reset UTC evaluation.
+Call `controller.close()` on shutdown. It waits for active runs and their `waitUntil` work, then stops the timer.
 
-Local cron matching follows conventional daylight-saving behavior: a local time missing during a DST gap is skipped, while both distinct instants in a repeated local time during a DST overlap run.
+## See Schedule runs in logs
 
-## Runtime helper methods
+With the evlog Nitro module, added through `vitehub({ observability })` or by hand, each Schedule handler run inside Nitro gets its own evlog event. Standalone provider output runs outside Nitro and does not send these events. Standalone is the default for Deno cron wakes and can also be selected on Cloudflare, Vercel, and Netlify.
 
-| Method | Description |
-| --- | --- |
-| `schedules.create(input)` | Creates a Runtime Schedule. |
-| `schedules.list()` | Lists Runtime Schedules. |
-| `schedules.get(id)` | Reads one Runtime Schedule. |
-| `schedules.update(id, input)` | Updates a Runtime Schedule. |
-| `schedules.delete(id)` | Deletes a Runtime Schedule. |
-| `schedules.enable(id)` | Sets `enabled` to `true`. |
-| `schedules.disable(id)` | Sets `enabled` to `false`. |
-| `schedules.run(id, options?)` | Executes one Runtime Schedule immediately. |
-| `schedules.listRuns()` | Lists Schedule Run records. |
-| `schedules.getRun(id)` | Reads one Schedule Run record. |
-| `schedules.listAttempts(runId)` | Lists attempts for one Schedule Run. |
+A run has no request, so it has no request fields:
 
-One-time delayed execution is not part of the first-version Scheduling vocabulary; use a recurring cron schedule, Queue delay, or Workflow design when that matches the actual behavior.
-
-## Definition-owned target inputs
-
-The Vite Integration writes `.vitehub/schedule.d.ts`. Include it in your TypeScript project. The Nuxt Integration includes it automatically. The generated `ScheduleTargetRegistry` maps eligible names to their definitions. `schedules.create()` checks input against the selected target:
-
-```ts
-const record = await schedules.create({
-  target: "daily-report",
-  cron: "0 9 * * *",
-  input: { prompt: "Summarize yesterday" },
-})
-await schedules.update(record.id, {
-  target: "daily-report",
-  input: { prompt: "Summarize this week" },
-})
-await schedules.update(record.id, { enabled: false })
+```json
+{ "level": "info", "action": "schedule", "message": "Schedule run succeeded", "schedule": { "name": "digest", "source": "static", "scheduledAt": "2026-11-17T08:00:00.000Z", "ms": 412, "outcome": "success" } }
 ```
 
-When an update changes `input`, also supply `target`. When an update changes `target`, supply the new input or `input: undefined` to clear it. An ID alone does not identify a definition type. Stored records can outlive a deployment, so `get()`, `list()`, and `update()` return unknown input. Handler input remains optional; targets must handle records with no input.
+| Field | Meaning |
+| --- | --- |
+| `name` | The Schedule Definition. |
+| `id` | The id of a started Schedule. |
+| `runId`, `attempt` | The run and its attempt number, when the runtime records runs. |
+| `source` | `static` for a cron run, `started` for a started Schedule, `manual` for `runSchedule()`. |
+| `scheduledAt`, `ms` | The time of the occurrence, and how long the handler ran. |
+| `outcome` | `success`, or `failure` with level `error` and the error in the event's `error` field. |
 
-Use `schedules.dynamic.create()` and `schedules.dynamic.update()` when names or stored input come from external data. The dynamic methods validate target eligibility and Schedule fields. They do not validate a target's business input. Validate that data in the application and again in a target that reads durable records.
+A Schedule with the cron `* * * * *` makes 1,440 `info` events a day. To keep fewer, sample them with evlog's `sampling: { rates: { info: 10 } }`. evlog keeps every `error`. The tick that runs started Schedules each minute gets no event. A failure of the runtime itself, such as a lost lease store, is an event with `schedule: { op: "runtime" }`, or `{ op: "started", name, id }` for a started Schedule that could not run. A started Schedule that fails at each tick logs once, until the cause changes. When the handler finishes but the run store fails, the run event says `success` and a second event says `{ op: "record-run" }`. Without evlog, Schedule logs failures to the server console as before, and successful runs only in the run history.
 
-This is a breaking change: include the generated declarations for typed application calls, and move operational calls with unknown names to `schedules.dynamic`. There is no permissive string overload on typed creation.
+## Read Schedule Runs
+
+`getScheduleRunStore()` returns the installed store.
+
+- `listRuns({ scheduleId, idPrefix, limit })` lists runs, newest first. `idPrefix` filters run IDs before `limit`, so the Process Runtime reads only the newest `srun_static_` run for catch-up.
+- `listAttempts(runId)` lists the attempts of one run.
+- In development, `vitehub schedule runs list <name>` and `vitehub schedule runs get <runId>` read the same store.

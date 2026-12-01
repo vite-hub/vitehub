@@ -1,16 +1,23 @@
+import type { ChannelDefinition } from "@vite-hub/channels"
+import type { EnvVariableDeclaration } from "@vite-hub/env"
+import type { ChatGPTGateway } from "@vite-hub/gateways"
 import type { AgentActivity, Message, StreamEvent } from "./messages.ts"
-import type { AskAnswerType, AskQuestion } from "./ask.ts"
+import type { AiGateway, AskAnswerType, AskQuestion } from "@vite-hub/gateways"
 import type { AgentRunEventPublisher, AgentRunEvents } from "./run-events.ts"
-import type { AgentInvocationAnnotationValue, AgentInvocations } from "./invocations.ts"
+import type { AgentInvocationAnnotationValue, AgentInvocationRecord, AgentInvocations } from "./invocations.ts"
+import type { AgentInvocationsSetting } from "./invocations/app.ts"
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
 import type { AgentPublicError } from "./agent-error.ts"
 import type { JSONSchema7 } from "json-schema"
-import type { Adapter, AdapterPostableMessage, IdentityResolver, StateAdapter, TranscriptsConfig } from "chat"
+import type { Adapter, AdapterPostableMessage, CardElement, IdentityResolver, StateAdapter, TranscriptsConfig } from "chat"
 import type { LanguageModel } from "ai"
 import type {
+  Duration,
   MaybePromise,
   MaybeResolvable,
   ExecutionAuthority,
+  ExecutionBudget,
+  ExecutionBudgetOptions,
   Resolvable,
   RuntimeCapabilities,
   RuntimeCapabilityHandle,
@@ -20,27 +27,26 @@ import type {
   OpenTelemetryLogRecordView,
   OpenTelemetrySpanView,
 } from "@vite-hub/runtime"
+
 import type {
   ReadonlyWorkspaceFacade,
   WritableWorkspaceFacade,
   WorkspaceDefinition,
   WorkspaceDefinitionInput,
+  WorkspaceMaterializeMode,
   WorkspaceName,
   WorkspaceRules,
   WorkspaceSourceInput,
 } from "@vite-hub/workspace"
-import type { BoxDefinition, BoxToolchain } from "@vite-hub/box"
+import type { SandboxDefinition, SandboxToolchain } from "@vite-hub/sandbox"
 import type { channelDeliveryHandlers } from "./internal/channel-delivery-handlers.ts"
+import type { ProviderAgentRuntimeLoader, providerAgentRuntime } from "./internal/provider-driver-runtime.ts"
+import type { ProviderHarness } from "./internal/provider-profiles.ts"
 import type { ReplayChannelResult } from "./channel-replay.ts"
-import type {
-  AgentChannelOptions,
-  AgentWebChatChannelOptions,
-  DiscordChannelOptions,
-  GitHubChannelOptions,
-  TelegramChannelOptions,
-} from "./channels.ts"
 
 export type {
+  ExecutionBudget,
+  ExecutionBudgetOptions,
   MaybePromise,
   MaybeResolvable,
   Resolvable,
@@ -56,7 +62,6 @@ export interface AgentWorkflowRuntimeBinding {
   name?: string
 }
 export type AgentWaitUntil = RuntimeWaitUntil
-export type AgentIntegrationOption = "auto" | boolean
 export interface AgentHealthDescriptor {
   handler?: (request: Request, options?: Record<string, unknown>) => MaybePromise<Response>
 }
@@ -65,29 +70,16 @@ export type AgentCapabilities = RuntimeCapabilities
 
 export interface AgentRuntimeConfig {}
 
-/** Box used by a built-in provider Driver. Callbacks resolve once per invocation. */
-export type AgentBoxDefinition<
+/** Sandbox used by a built-in provider Driver. Callbacks resolve once per invocation. */
+export type AgentSandboxDefinition<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
   TContextValues extends object = AgentInvocationContextValues,
-> = BoxDefinition<AgentRunCallbackContext<TRuntimeConfig, CALL_OPTIONS, TContextValues>>
+> = SandboxDefinition<AgentRunCallbackContext<TRuntimeConfig, CALL_OPTIONS, TContextValues>>
 
 export interface AgentHostIdentity {
   readonly name: string
   readonly workspace?: WorkspaceName
-}
-
-export interface AgentGitHubAccess {
-  /** Environment for `gh` and `git`: `GH_TOKEN`, `GITHUB_TOKEN`, a Git credential helper, and the commit identity. */
-  env: Record<string, string>
-  token: string
-}
-
-/** The GitHub identity of an Agent. `createGitHubHost()` from `vite-hub/agent/server/github` returns one. */
-export interface AgentGitHub {
-  access(input?: { repository?: string, signal?: AbortSignal }): Promise<AgentGitHubAccess>
-  /** Login of the identity, when it is known. */
-  identity?(): string | undefined
 }
 
 export interface AgentRuntimeContext<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig>
@@ -95,12 +87,17 @@ export interface AgentRuntimeContext<TRuntimeConfig extends AgentRuntimeConfig =
   agentIdentity?: AgentHostIdentity
   channelDelivery?: AgentChannelDelivery
   cloudflare?: RuntimeHostContext<TRuntimeConfig>["cloudflare"]
-  /** The Agent GitHub identity from `defineAgent({ github })`. */
-  githubIdentity?: AgentGitHub
   toolStepReporter?: (step: AgentToolStep) => MaybePromise<void>
   run?: AgentRunMetadata
   runtime: AgentRuntimeName
 }
+
+/**
+ * Runtime Context that a caller passes as `runtimeContext` to `runAgent()` and `streamAgent()`, and to `startAgentInvocation()`.
+ * ViteHub creates a fresh memo cache for the Invocation when `memo` is absent.
+ */
+export type AgentRuntimeContextInput<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> =
+  Omit<AgentRuntimeContext<TRuntimeConfig>, "memo"> & Partial<Pick<AgentRuntimeContext<TRuntimeConfig>, "memo">>
 
 export type ResolvedAgentRuntimeContext<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> =
   AgentRuntimeContext<TRuntimeConfig> & {
@@ -126,8 +123,6 @@ export interface AgentInvoker<TMeta extends AgentInvokerMeta = AgentInvokerMeta>
   meta?: TMeta
 }
 
-export type AgentActor<TMeta extends AgentInvokerMeta = AgentInvokerMeta> = AgentInvoker<TMeta>
-export type AgentInvokerProfile<TMeta extends AgentInvokerMeta = AgentInvokerMeta> = AgentInvoker<TMeta>
 
 export interface AgentAccessWorkspaceScopeContext<TScopeName extends string = string> {
   all: boolean
@@ -143,17 +138,16 @@ export interface AgentAccessInvocationContextValue<TScopeName extends string = s
 
 declare global {
   interface ViteHubAgentInvocationContextValues {
-    "agent.channels": string[]
     "agent.colocatedSkills": Record<string, WorkspaceSourceInput>
     "agent.invocation.traceId": string
-    "agent.name": string
     "agent.output.eventObserver": (event: StreamEvent) => void
     "agent.output.progressSummary": boolean
-    "agent.schedule.turn": boolean
     "agent.trigger": { channelId?: string, id?: string, name?: string, source?: "capability" | "channel" }
     "channel.delivery.titleDelivered": boolean
-    "chat.channelState": { keyPrefix: string, state: StateAdapter }
+    "chat.channelState": { adapterName?: string, keyPrefix: string, state: StateAdapter }
     "chat.finish": AgentChatFinishExtension
+    /** The page that `page()` works, when the run has no request that names it with the `x-vitehub-page` header. */
+    page: { id: string }
     "vitehub.channel.final-output": boolean
     "vitehub.title.response-fallback": boolean
     "workspace.sourceResolution.definition": WorkspaceDefinition
@@ -164,7 +158,6 @@ declare global {
 
 export interface AgentInvocationContextValues extends ViteHubAgentInvocationContextValues {
   access: AgentAccessInvocationContextValue
-  actor: AgentActor
   "agent.errorHook": boolean
   "agent.finishHook": boolean
   "agent.inspection.configurationUpdated": () => Promise<void>
@@ -178,7 +171,7 @@ export interface AgentInvocationContextValues extends ViteHubAgentInvocationCont
 
 type AgentInvocationCallbackContextKey = {
   [Key in keyof ViteHubAgentInvocationContextValues]: Key extends string
-    ? Key extends "actor" | "chat" | "invoker" | `agent.${string}` | `channel.delivery.${string}` | `chat.${string}` | `workspace.${string}`
+    ? Key extends "chat" | "invoker" | `agent.${string}` | `channel.delivery.${string}` | `chat.${string}` | `workspace.${string}`
       ? never
       : Key
     : never
@@ -207,7 +200,7 @@ export interface AgentInvocationContextStore<TValues extends object = AgentInvoc
 export interface AgentInvokerResolveContext<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
-  TProfile extends AgentInvokerProfile = AgentInvokerProfile,
+  TProfile extends AgentInvoker = AgentInvoker,
   TContextValues extends object = AgentInvocationContextValues,
 > extends AgentCallbackContext<TRuntimeConfig> {
   context: AgentInvocationContextStore<TContextValues>
@@ -221,7 +214,7 @@ export interface AgentInvokerResolveContext<
 export interface AgentInvokerOptions<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
-  TProfile extends AgentInvokerProfile = AgentInvokerProfile,
+  TProfile extends AgentInvoker = AgentInvoker,
   TContextValues extends object = AgentInvocationContextValues,
 > {
   profiles?: readonly TProfile[]
@@ -234,6 +227,8 @@ export interface AgentRunInput<
   TData = unknown,
 > {
   abortSignal?: AbortSignal
+  /** Invocation-owned execution limits. The runtime creates one shared budget for the run. */
+  executionBudget?: Omit<ExecutionBudgetOptions, "signal">
   context?: TContext
   /**
    * Structured Invocation input. `defineAgent({ data })` validates it before Capabilities, hooks, and the Driver run.
@@ -405,6 +400,8 @@ export interface AgentTelemetryConfiguration {
   driver: {
     kind: AgentDriverKind
     model?: {
+      /** `emulate` when `VITEHUB_MODELS=emulate` sends the model requests to the AI emulator. */
+      gateway?: string
       id?: string
       provider?: string
     }
@@ -420,6 +417,9 @@ export interface AgentTelemetryConfiguration {
   workspace?: {
     mode: AgentCapabilityMode
     name?: string
+    /** Retained Workspace head resolved before the Driver starts. */
+    revision?: string
+    ref?: string
     sources?: Array<string | { id: string, repository?: string }>
   }
 }
@@ -436,6 +436,7 @@ export interface AgentChannelDelivery {
 
 export type AgentChannelDeliveryEventType =
   | "accepted"
+  | "acknowledged"
   | "completed"
   | "duplicate"
   | "failed"
@@ -449,14 +450,52 @@ export type AgentChannelDeliveryEventType =
   | "received"
   | "rejected"
   | "retrying"
+  | "steer.deferred"
+  | "superseded"
+  | "trigger.completed"
+  | "trigger.failed"
+  | "trigger.started"
 
 export interface AgentChannelDeliveryEventInput {
   attempt?: number
   error?: string
   messageId?: string
+  /** `trigger.completed`: `"response"` when the trigger answered without an Invocation, `"input"` when it started one. */
+  outcome?: "input" | "response"
+  /**
+   * A `rejected` chat message has one of `AgentChannelDeliveryRejection`. A trigger's answer has its own reason, such
+   * as `ignored(reason)`. On `steer.deferred`, this is why the message could not steer the active run `runId`, such as
+   * `attachments` or `not-invoker`.
+   */
+  reason?: AgentChannelDeliveryRejection | (string & {})
   runId?: string
+  /** The HTTP status of a trigger's answer, or of the answer that acknowledged the webhook. */
+  status?: number
+  /** The trigger that the `trigger.*` event is about. */
+  trigger?: string
   type: AgentChannelDeliveryEventType
 }
+
+/**
+ * Why a chat message started no work:
+ * - `not-addressed`: a group message that does not mention the Agent, in a thread it does not follow.
+ * - `bot-author`: another bot wrote it, and the Channel does not set `allowBots`.
+ * - `unauthorized`: the Channel's access rules refused its author.
+ * - `empty`: it has no text or attachment for the Agent.
+ * - `filtered`: the Channel's `filter` returned false.
+ * - `edit-without-mention`, `edit-already-mentioned`, `edit-in-direct-message`: an edit that does not add the first mention.
+ * - `unhandled`: Chat acknowledged the webhook but called no message handler, such as for an activity that is not a message.
+ */
+export type AgentChannelDeliveryRejection =
+  | "bot-author"
+  | "edit-already-mentioned"
+  | "edit-in-direct-message"
+  | "edit-without-mention"
+  | "empty"
+  | "filtered"
+  | "not-addressed"
+  | "unauthorized"
+  | "unhandled"
 
 export interface AgentChannelDeliveryEvent extends AgentChannelDeliveryEventInput {
   at: string
@@ -464,10 +503,13 @@ export interface AgentChannelDeliveryEvent extends AgentChannelDeliveryEventInpu
   id: string
 }
 
-export type AgentChannelDeliveryStatus = "accepted" | "completed" | "failed" | "queued" | "received" | "rejected" | "retrying" | "running"
+/** `acknowledged`: the provider got its answer, and the outcome of the message comes later. */
+export type AgentChannelDeliveryStatus = "accepted" | "acknowledged" | "completed" | "failed" | "queued" | "received" | "rejected" | "retrying" | "running"
 
 export interface AgentChannelDeliveryInspection extends AgentChannelDelivery {
   events: AgentChannelDeliveryEvent[]
+  /** The Invocation that the delivery started or steered, when it reached one. */
+  invocationId?: string
   status: AgentChannelDeliveryStatus
 }
 
@@ -507,6 +549,8 @@ export interface AgentChannelDeliveryEffectIntentOptions {
 export interface AgentChannelDeliveryReplyPayload {
   artifacts?: readonly PublishedAgentDeliveryArtifact[]
   body?: string
+  /** A Chat SDK card, such as a card with buttons. Chat Channels post it, with the text as the fallback text. */
+  card?: CardElement
   markdown?: string
 }
 
@@ -616,19 +660,50 @@ export interface AgentTriggerRunInvokeResult<CALL_OPTIONS = unknown> {
   message?: unknown
   metadata?: Record<string, unknown>
   run?: AgentRunMetadata
+  /**
+   * Key of one of the trigger's `tasks`. The task runs instead of the Agent that owns the trigger.
+   * The webhook queue stores the key with the accepted input, so a restart runs the same task.
+   */
+  task?: string
   webhook?: AgentWebhookInvocationOwnership<CALL_OPTIONS>
 }
 
 interface AgentWebhookInvocationOwnershipBase {
   concurrencyGroup?: string
   concurrencyTtlMs?: number
-  deliveryId: string
+  /**
+   * Waits `delayMs` before the queued delivery runs. A later delivery with the same `key` replaces a
+   * queued one that has not started, and its own wait starts again. Not available with `busy: "steer"`.
+   */
+  debounce?: { delayMs: number, key: string }
+  /**
+   * Provider delivery ID. It deduplicates retried deliveries. On a Channel trigger, an unset `run.runId` defaults to it
+   * and an unset `run.channelId` to the Channel.
+   *
+   * When a webhook route runs the trigger, it defaults to the SHA-256 (hex) of the raw request body, so a retried
+   * identical body is the same delivery. Set it when the provider sends an event ID, or when two different events can
+   * have the same body.
+   */
+  deliveryId?: string
+  /**
+   * The HTTP answer for an accepted, queued, steered or duplicate delivery, sent after the delivery is admitted.
+   * Defaults to the JSON receipt. Busy and error answers keep their own. Never persisted with a queued delivery.
+   */
+  response?: Response
 }
 
 export type AgentWebhookInvocationOwnership<CALL_OPTIONS = unknown> = AgentWebhookInvocationOwnershipBase & (
-  | { busy: "steer", concurrencyKey: string, concurrencyLimit: number, rehydrate?: () => MaybePromise<AgentWebhookRehydrateResult<CALL_OPTIONS>> }
-  | { busy?: undefined, concurrencyKey?: string, concurrencyLimit: number, rehydrate?: () => MaybePromise<AgentWebhookRehydrateResult<CALL_OPTIONS>> }
-  | { busy?: undefined, concurrencyKey?: string, concurrencyLimit?: undefined, rehydrate?: never }
+  | { busy: "steer", concurrencyKey: string, concurrencyLimit: number, rehydrate?: () => MaybePromise<AgentWebhookRehydrateResult<CALL_OPTIONS>>, serialize?: undefined }
+  | { busy?: undefined, concurrencyKey?: string, concurrencyLimit: number, rehydrate?: () => MaybePromise<AgentWebhookRehydrateResult<CALL_OPTIONS>>, serialize?: undefined }
+  | { busy?: undefined, concurrencyKey?: string, concurrencyLimit?: undefined, rehydrate?: never, serialize?: undefined }
+  | {
+    busy?: "steer"
+    concurrencyKey?: undefined
+    concurrencyLimit?: undefined
+    rehydrate?: () => MaybePromise<AgentWebhookRehydrateResult<CALL_OPTIONS>>
+    /** Queues the delivery and runs it only when no other delivery with this key runs. Same as `{ concurrencyKey: key, concurrencyLimit: 1 }`. */
+    serialize: string
+  }
 )
 
 type AgentWebhookRehydrateResult<CALL_OPTIONS = unknown> =
@@ -640,26 +715,73 @@ export type AgentTriggerInvokeResult<CALL_OPTIONS = unknown> =
   | Response
 
 /**
- * A static secret, a callback, or an object with its own `resolve` method.
- * Inherited `resolve` methods, including class prototype methods, are rejected.
- * Use an object literal or a class field such as `resolve = (context) => secret`.
- * Resolvers must return a string, `false` to disable verification, or `undefined`.
+ * The secret of a webhook registration. A string is the name of the server variable that holds the secret, such as
+ * `"GITHUB_WEBHOOK_SECRET"`, as in Webhooks and Channels. A callback, or an object with its own `resolve` method,
+ * returns the secret for each request. Inherited `resolve` methods, including class prototype methods, are rejected.
+ * Use an object literal or a class field such as `resolve = (context) => secret`. Resolvers must return a string, a
+ * sealed Server Env secret (`{ unseal() }`), `false` to disable verification, or `undefined`. `false` accepts unsigned
+ * requests on purpose.
  */
-export type AgentWebhookSecretToken<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> =
-  MaybeResolvable<string | false | undefined, AgentCallbackContext<TRuntimeConfig>>
+export type AgentWebhookSecret<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> =
+  MaybeResolvable<string | { unseal: () => string } | false | undefined, AgentCallbackContext<TRuntimeConfig>>
 
 export interface AgentWebhookRegistrationDefinition<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> {
+  /**
+   * How long the route can take to answer, in milliseconds from the request's arrival. Defaults to 5000.
+   * `false` waits for admission. Chat message webhooks always wait.
+   *
+   * With durable webhook State, the route stores the verified request at `<scope>inbox:<delivery ID or body SHA-256>`
+   * before `invoke` runs. If admission still runs at the budget, the route answers
+   * `202 { accepted: true, deferred: true, ok: true }` and admission finishes in the background. The provider then
+   * does not get the trigger's own answer, such as `ignored()` or a returned `Response`. The row is removed when
+   * admission settles. At startup, the next process sends a row that did not settle, or that ended in a 5xx, through
+   * the route again with its signature checked again, for at most 3 admissions in total.
+   */
+  ackTimeoutMs?: number | false
   adapter?: string
+  /**
+   * More paths that reach this registration, such as an old URL that a provider still calls. In a Channel module
+   * in `server/channels`, ViteHub reads them from the source, so they must be string literals.
+   */
+  aliases?: string[]
   channelId?: string
   durableState?: boolean
   id?: string
   method?: "POST" | (string & {})
+  /**
+   * The webhook route. In a Channel module in `server/channels`, a `path` makes the Channel serve its own webhooks
+   * without an Agent Definition. ViteHub reads it from the source, so it must be a string literal there.
+   */
   path?: string
   provider: string
-  signature?: "github-sha256" | "stripe-sha256" | (string & {}) | {
-    preset: "stripe-sha256"
-    /** Maximum age of the signed `t` timestamp in integer seconds. Must be finite and non-negative. Defaults to 300. Future timestamps pass the age check. */
-    toleranceSeconds?: number
+  /**
+   * The webhook State and queue scope, used instead of `webhook:<agent>:<origin>:<registration>:`. Set it to the old
+   * scope to keep accepted deliveries, cursors, and Channel State when a Channel moves to another owner, such as a
+   * Channel module in `server/channels`. Trailing colons are optional. Give each registration its own scope: two
+   * registrations with the same scope share one queue and one Channel State.
+   */
+  stateScope?: string
+  /**
+   * How the request proves that the provider sent it. The names follow `defineWebhook({ signature })`. `"bearer"`
+   * compares `Authorization: Bearer <secret>` in constant time, and `secretHeader` defaults to `"authorization"`.
+   * Without `signature`, `secretHeader` carries the secret itself.
+   */
+  signature?: "bearer" | "github" | "stripe" | (string & {}) | {
+    /**
+     * `secretHeader` carries `prefix` followed by the HMAC-SHA256 of the raw body.
+     * `"github"` is `{ type: "hmac-sha256", prefix: "sha256=" }`.
+     */
+    type: "hmac-sha256"
+    /** Digest encoding in the header. Defaults to `"hex"`, compared case-insensitively. */
+    encoding?: "hex" | "base64"
+    /** Text before the digest, such as `"sha256="`. Defaults to no prefix. */
+    prefix?: string
+    /** How `secret` encodes the key. Use `"base64"` for a provider that issues a base64 key. Defaults to `"utf8"`. */
+    secretEncoding?: "utf8" | "base64"
+  } | {
+    type: "stripe"
+    /** Maximum age of the signed `t` timestamp, such as `"10m"`. Defaults to `"5m"`. Future timestamps pass the age check. */
+    tolerance?: Duration
   } | {
     verify: (input: {
       context?: AgentCallbackContext<TRuntimeConfig>
@@ -670,7 +792,11 @@ export interface AgentWebhookRegistrationDefinition<TRuntimeConfig extends Agent
     }) => boolean | Promise<boolean>
   }
   secretHeader?: string
-  secretToken?: AgentWebhookSecretToken<TRuntimeConfig>
+  /**
+   * The name of the server variable that holds the secret, or a function that returns the secret. A secret that
+   * resolves to nothing is a configuration error (HTTP 500) that names the Channel.
+   */
+  secret?: AgentWebhookSecret<TRuntimeConfig>
   url?: string
 }
 
@@ -681,7 +807,7 @@ export interface AgentTriggerContext<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   Name extends WorkspaceName = WorkspaceName,
 > extends AgentCallbackContext<TRuntimeConfig> {
-  actor?: AgentActor
+  invoker?: AgentInvoker
   capability: AgentCapabilityDefinition<TRuntimeConfig, Name>
   trigger: {
     capabilityId: string
@@ -697,11 +823,32 @@ export interface AgentChannelDispatchItem {
   input: unknown
   /** Stable key, such as the provider message ID. The Invocation ID derives from it. */
   key: string
+  /**
+   * Queued dispatch only. The item is skipped with reason `"stale"`, before the trigger runs, unless `version` is
+   * greater than the last version admitted or answered for `key` through the same trigger. The new version commits
+   * with the item's admission. An item whose trigger throws or answers 400 or above does not advance it.
+   */
+  order?: AgentChannelDispatchOrder
+}
+
+/** The position of a dispatch item in the stream of changes to one entity, such as one record. */
+export interface AgentChannelDispatchOrder {
+  /** The entity, such as a record ID. */
+  key: string
+  /** A finite number that grows with each change of `key`, such as a provider sequence number. */
+  version: number
 }
 
 export interface AgentChannelDispatchOptions {
-  /** Record Channel message writes in the trace instead of calling the provider. */
+  /** Record Channel message writes in the trace instead of calling the provider. Not available with `queue`. */
   dryRun?: boolean
+  /**
+   * Admit each item to the webhook queue instead of running it now, as if it arrived as its own webhook delivery.
+   * The trigger must answer with `webhook.deliveryId` and a concurrency limit (or `serialize`). Items are admitted in
+   * order, and the first item that cannot be admitted throws. Available while the Channel's webhook route runs the
+   * calling trigger with a queue-capable State, such as SQLite or libSQL.
+   */
+  queue?: boolean
   /** Trigger of the same Channel that receives each item. */
   trigger: string
 }
@@ -712,28 +859,201 @@ export interface AgentChannelStateBinding {
   state: StateAdapter
 }
 
+/** One key of a Channel's State while `channelState.transaction()` holds its lock. */
+export interface AgentChannelStateTransaction<T = unknown> {
+  /** The full State key: the Channel's `keyPrefix` followed by the transaction key. */
+  readonly key: string
+  /** The saved value when the lock was taken, or `null`. */
+  readonly value: T | null
+  /** Stage a new value. Nothing is written until the transaction commits. */
+  set(value: T): void
+  /** Stage the removal of the key. */
+  delete(): void
+}
+
+export interface AgentChannelStateTransactionOptions {
+  /** Lock lease in milliseconds. Defaults to 60 000. The commit fails, and writes nothing, after the lease expires. */
+  ttlMs?: number
+  /** How long to wait for another holder of the key, in milliseconds. Defaults to 10 000. Then the transaction throws. */
+  waitMs?: number
+}
+
+/** The State of a Channel inside its trigger callbacks. */
+export interface AgentChannelState extends AgentChannelStateBinding {
+  /**
+   * Reads, decides, and writes one key under its lock. `run` gets the saved `value` and stages `set()` or `delete()`.
+   * `key` is relative to `keyPrefix`. A thrown error, or a returned `Response` with status 400 or above, writes nothing.
+   *
+   * Inside `invoke` on the Channel's webhook route, the staged write commits with the queue admission of the returned
+   * invocation. On SQLite and libSQL State this is one transaction, so a crash before admission keeps the old value and
+   * the retried delivery decides again. The write commits at once when the trigger answers below 400 without a queued
+   * delivery, such as with `ignored()`, or when the delivery runs inline. In other places, it commits when `run` returns.
+   * Run at most one transaction per key in one trigger call.
+   *
+   * `T` types the saved value. `R` is inferred from `run`; when `T` is given explicitly, `R` defaults to a trigger result.
+   *
+   * @example
+   * durableState: true,
+   * invoke: (context, change) => context.channelState.transaction<{ version: number }>(`record:${change.id}`, (record) => {
+   *   if (record.value && record.value.version >= change.version) return ignored("stale_update")
+   *   record.set({ version: change.version })
+   *   return { input: { prompt: change.text }, webhook: { deliveryId: change.eventId, serialize: change.id } }
+   * })
+   */
+  transaction<T = unknown, R = AgentTriggerInvokeResult>(
+    key: string,
+    run: (state: AgentChannelStateTransaction<T>) => MaybePromise<R>,
+    options?: AgentChannelStateTransactionOptions,
+  ): Promise<R>
+}
+
+/** One page that a `context.pull()` fetch returns. */
+export interface AgentChannelPullPage<TCursor extends string | number = string | number> {
+  /** The items of the page in provider order. An async iterable loads each item just before its admission. */
+  items: Iterable<AgentChannelDispatchItem> | AsyncIterable<AgentChannelDispatchItem>
+  /** The cursor after this page. It is saved after every item of the page is admitted. */
+  next: TCursor
+  /** The provider has more items after `next`, so the pull fetches again. */
+  more: boolean
+  /**
+   * The cursor of the first item of the page, for providers that number their log. A value other than the requested
+   * cursor is a gap, such as expired history, and the pull throws before it admits the page.
+   */
+  first?: TCursor
+}
+
+export interface AgentChannelPullOptions<TCursor extends string | number = string | number> {
+  /** State key of the saved cursor, relative to `channelState.keyPrefix`. The raw cursor value is stored there. */
+  key: string
+  /** The cursor of the first pull, when no cursor is saved. */
+  initialCursor: TCursor
+  /** Fetches the page that starts at `cursor`. */
+  fetch: (cursor: TCursor, signal?: AbortSignal) => MaybePromise<AgentChannelPullPage<TCursor>>
+  /** Trigger of this Channel that admits each item, as `dispatch(items, { trigger, queue: true })` does. */
+  trigger: string
+  /** Checked before each fetch, before each item, and before the cursor is saved. An abort keeps the saved cursor. */
+  signal?: AbortSignal
+}
+
+export interface AgentChannelPullResult<TCursor extends string | number = string | number> {
+  /** The saved cursor after the pull. */
+  cursor: TCursor
+  /** Pages fetched and saved. */
+  pages: number
+  /** Items newly queued. */
+  queued: number
+  /** Items answered without a queued delivery, already queued, or stale. */
+  skipped: number
+}
+
 export interface AgentChannelTriggerContext<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
 > extends AgentCallbackContext<TRuntimeConfig> {
-  /** The accepted Invocation when a durable webhook delivery is replayed for rehydration. */
-  queuedInvocation?: Pick<AgentTriggerRunInvokeResult, "input" | "run">
-  actor?: AgentActor
+  /**
+   * The accepted Invocation when a durable webhook delivery is replayed for rehydration.
+   * `acceptedAt` is when the queue accepted the delivery, in milliseconds since the epoch.
+   */
+  queuedInvocation?: Pick<AgentTriggerRunInvokeResult, "input" | "run" | "task"> & { acceptedAt?: number, agentName?: string }
+  invoker?: AgentInvoker
   agentCapabilities: readonly AgentCapabilityDefinition<TRuntimeConfig>[]
   agentName?: string
   channel: AgentChannelDefinition<TRuntimeConfig>
-  /** The Channel's State Adapter. Present when a webhook route runs the trigger. */
-  channelState?: AgentChannelStateBinding
+  /** The Channel's State Adapter. Present when a webhook route runs the trigger. Declare `durableState: true` on the trigger to require it. */
+  channelState?: AgentChannelState
   /**
    * Starts one Invocation per item through another trigger of this Channel, for a webhook that carries several messages.
    * Items use the same Invocation IDs as `replayChannel()`, so an item that already has an Invocation is skipped.
+   * With `queue: true`, each item is admitted to the webhook queue instead, and `order` applies.
    */
   dispatch: (items: readonly AgentChannelDispatchItem[], options: AgentChannelDispatchOptions) => Promise<ReplayChannelResult>
+  /**
+   * Drains a provider's change log from the saved cursor. The items of each page are admitted in order through
+   * `trigger` with queued dispatch, so `order` applies. The `next` cursor of the page is saved only after every item
+   * of the page is admitted. A failure or an abort keeps the saved cursor, so the next pull fetches the page again.
+   * A lock on the cursor key serializes pulls. Needs the Channel's State and a queue-capable State.
+   *
+   * @example
+   * invoke: async (context) => {
+   *   await context.pull({
+   *     key: "log-cursor",
+   *     initialCursor: 1,
+   *     trigger: "change",
+   *     async fetch(cursor, signal) {
+   *       const page = await provider.changes({ cursor, signal })
+   *       return {
+   *         items: page.changes.map(change => ({ key: change.id, input: change, order: { key: change.recordId, version: change.sequence } })),
+   *         next: page.cursor,
+   *         more: page.hasMore,
+   *       }
+   *     },
+   *   })
+   *   return ignored("pulled")
+   * }
+   */
+  pull: {
+    (options: AgentChannelPullOptions<number>): Promise<AgentChannelPullResult<number>>
+    (options: AgentChannelPullOptions<string>): Promise<AgentChannelPullResult<string>>
+  }
   trigger: {
     channelId: string
     id: `${string}.${string}`
     name: string
     source: "channel"
   }
+}
+
+/** The context of a Channel trigger with `durableState: true`. `channelState` is always present. */
+export interface AgentDurableChannelTriggerContext<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> extends AgentChannelTriggerContext<TRuntimeConfig> {
+  channelState: AgentChannelState
+}
+
+export type AgentChannelTriggerDefinition<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  TInput = unknown,
+  CALL_OPTIONS = unknown,
+> =
+  | (AgentTriggerDefinition<TRuntimeConfig, WorkspaceName, TInput, CALL_OPTIONS, AgentChannelTriggerContext<TRuntimeConfig>> & { durableState?: false })
+  | (AgentTriggerDefinition<TRuntimeConfig, WorkspaceName, TInput, CALL_OPTIONS, AgentDurableChannelTriggerContext<TRuntimeConfig>> & { durableState: true })
+
+/** The accepted input, run metadata and Invocation reference that `prepare` and a task's `run` receive. */
+export type AgentTriggerAcceptedInvocation<CALL_OPTIONS = unknown> = Pick<AgentTriggerRunInvokeResult<CALL_OPTIONS>, "input" | "run"> & {
+  /**
+   * Present when the delivery has a run ID. It is the Invocation that the accepted input starts:
+   * the task Agent's Invocation for a task with `agent`, otherwise the Invocation of the Agent that owns the trigger.
+   */
+  invocation?: AgentInvocationReference
+}
+
+/**
+ * What `prepare` returns: new input to run, nothing to keep the accepted input, or a handled `Response`.
+ * In the webhook queue, a 2xx or 4xx `Response` such as `ignored()` settles the delivery without an Invocation,
+ * and a 5xx `Response` retries it.
+ */
+export type AgentTriggerPrepareResult<CALL_OPTIONS = unknown> = AgentRunInput<CALL_OPTIONS> | Response | void
+
+/** One task that a trigger's `invoke` selects with `task: name`. Declare exactly one of `agent` or `run`. */
+export interface AgentTriggerTask<
+  TContext = unknown,
+  CALL_OPTIONS = unknown,
+> {
+  /**
+   * The Agent that runs the accepted input. It needs a stable `name`, because the queue stores it with the delivery.
+   * A resolver can return an Agent or its default-export module, such as `() => import('./agent')`, to avoid an import cycle.
+   * An unset `run.origin` of the Invocation defaults to the task key.
+   */
+  agent?: AgentInput | (() => MaybePromise<AgentInput | { default: AgentInput }>)
+  /**
+   * Replaces the trigger's `failed` for this task's queued deliveries, with the same event.
+   * The trigger's `failed` stays the fallback for tasks without one.
+   */
+  failed?: (event: AgentTriggerFailedEvent<CALL_OPTIONS>) => MaybePromise<void>
+  /** Replaces the trigger's `prepare` for this task. A task never runs the trigger's `prepare`. */
+  prepare?: (context: TContext, invocation: AgentTriggerAcceptedInvocation<CALL_OPTIONS>) => MaybePromise<AgentTriggerPrepareResult<CALL_OPTIONS>>
+  /**
+   * Runs the accepted input without an Agent Invocation. A returned `Response` is the handled answer;
+   * any other value completes the delivery. Do not set `agent` with `run`.
+   */
+  run?: (context: TContext, invocation: AgentTriggerAcceptedInvocation<CALL_OPTIONS>) => MaybePromise<unknown>
 }
 
 export interface AgentTriggerDefinition<
@@ -754,7 +1074,27 @@ export interface AgentTriggerDefinition<
   input?: string | StandardSchemaV1<unknown, TInput>
   invoke: (context: TContext, input: TInput) => MaybePromise<AgentTriggerInvokeResult<CALL_OPTIONS>>
   output?: "events" | "ui-message-stream" | (string & {})
+  /**
+   * Runs on the accepted input of an invocation without a task, just before the Agent starts.
+   * The webhook queue runs it after it stores the delivery, on every attempt, so `invoke` can stay fast and side-effect free.
+   * A returned `Response` settles the delivery without an Invocation: see `AgentTriggerPrepareResult`.
+   */
+  prepare?: (context: TContext, invocation: AgentTriggerAcceptedInvocation<CALL_OPTIONS>) => MaybePromise<AgentTriggerPrepareResult<CALL_OPTIONS>>
+  /**
+   * Named units of work that `invoke` selects with `task: name`. A task runs another Agent or a plain `run` function.
+   * The webhook queue stores the task key, the selected Agent name and the accepted JSON input before `prepare`,
+   * so a restart runs the same task without calling `invoke` again.
+   */
+  tasks?: Record<string, AgentTriggerTask<TContext, CALL_OPTIONS>>
   webhooks?: AgentWebhookRegistrationDefinition<TRuntimeConfig>[]
+}
+
+/** A trigger task with its context bound. */
+export interface ResolvedAgentTriggerTask<CALL_OPTIONS = unknown> {
+  agent?: AgentInput
+  failed?: (event: AgentTriggerFailedEvent<CALL_OPTIONS>) => MaybePromise<void>
+  prepare?: (invocation: AgentTriggerAcceptedInvocation<CALL_OPTIONS>) => MaybePromise<AgentTriggerPrepareResult<CALL_OPTIONS>>
+  run?: (invocation: AgentTriggerAcceptedInvocation<CALL_OPTIONS>) => MaybePromise<unknown>
 }
 
 /** One Agent Invocation, as the Console shows it. */
@@ -791,7 +1131,9 @@ export interface ResolvedAgentTriggerDefinition<
   invoke: (input: TInput) => MaybePromise<AgentTriggerInvokeResult<CALL_OPTIONS>>
   name: string
   output?: "events" | "ui-message-stream" | (string & {})
+  prepare?: (invocation: AgentTriggerAcceptedInvocation<CALL_OPTIONS>) => MaybePromise<AgentTriggerPrepareResult<CALL_OPTIONS>>
   source: "capability" | "channel"
+  tasks?: Record<string, ResolvedAgentTriggerTask<CALL_OPTIONS>>
   webhooks?: AgentWebhookRegistrationDefinition<TRuntimeConfig>[]
 }
 
@@ -801,7 +1143,6 @@ export interface AgentRunCallbackContext<
   TContextValues extends object = AgentInvocationContextValues,
   TData = unknown,
 > extends AgentCallbackContext<TRuntimeConfig> {
-  actor: AgentActor
   context: AgentInvocationContextStore<TContextValues>
   input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, TData>
   invoker: AgentInvoker
@@ -830,10 +1171,17 @@ export type AgentInterceptHandler<
   TIntercept = unknown,
 > = (context: AgentInterceptContext<TRuntimeConfig, CALL_OPTIONS, TContextValues, TData>) => MaybePromise<TIntercept | undefined>
 
-export interface AgentRunResult {
+export interface AgentRunResult<TOutput = unknown> {
   artifacts?: readonly PublishedAgentDeliveryArtifact[]
   finishReason?: unknown
+  /**
+   * Output of the Invocation after `runAgent()` consumes its streams: the `driver.output` schema value, the
+   * `driver.ask` answers, the `intercept` value, or the value that a `run` Driver returns.
+   */
+  output?: TOutput
   raw?: unknown
+  /** The provider runtime event log that `driver.sessionLog` named. It outlives the Invocation. */
+  sessionLog?: string
   text?: string
   usage?: unknown
   usageRecord?: AgentUsageRecord
@@ -869,7 +1217,6 @@ export interface AgentFinishEvent<
   TOutput = unknown,
   TData = unknown,
 > {
-  actor: AgentActor
   error?: unknown
   errorMessage?: string
   extensions: AgentFinishExtensions
@@ -989,8 +1336,9 @@ export interface AgentRunContext<
   TContextValues extends object = AgentInvocationContextValues,
 > extends AgentCallbackContext<TRuntimeConfig> {
   adapter?: AgentAdapter<CALL_OPTIONS>
-  actor: AgentActor
   context: AgentInvocationContextStore<TContextValues>
+  /** Shared limits owned by the enclosing Agent Invocation. */
+  executionBudget?: ExecutionBudget
   input: AgentRunInput<CALL_OPTIONS>
   invoker: AgentInvoker
   messages: Message[]
@@ -1019,7 +1367,7 @@ export type AgentToolResolverWithWorkspace<
   | ((context: AgentAdapterMetadataContext<TRuntimeConfig, Name>) => MaybePromise<unknown>)
 
 export type AgentCapabilityMode = "read" | "write"
-export type AgentDriverKind = "ask" | "model" | "provider" | "run"
+export type AgentDriverKind = "ask" | "external" | "model" | "provider" | "run"
 
 export interface AgentCapabilityCliStandardSchemaResultSuccess<T = unknown> {
   issues?: undefined
@@ -1108,7 +1456,7 @@ export interface AgentCapabilityCliExecutionResult<TOutput = unknown> {
 }
 
 export interface AgentCapabilityRequirement {
-  primitive?: "workspace-shell" | "blob" | "db" | "kv" | "mcp" | "sandbox" | "schedule" | "skills" | "workspace" | (string & {})
+  primitive?: "workspace-shell" | "blob" | "db" | "kv" | "mcp" | "sandbox" | "skills" | "workspace" | (string & {})
   workspace?: {
     mode?: AgentCapabilityMode
     paths?: string[]
@@ -1121,6 +1469,8 @@ export interface AgentCapabilityContext<
   Name extends WorkspaceName = WorkspaceName,
 > extends AgentAdapterMetadataContext<TRuntimeConfig, Name> {
   abortSignal?: AbortSignal
+  /** Shared limits owned by the enclosing Agent Invocation. */
+  executionBudget?: ExecutionBudget
   invocation?: { input: AgentCapabilityInputContext, kind?: "run" | "stream" }
   mode?: AgentCapabilityMode
   runtimeContext?: ResolvedAgentRuntimeContext
@@ -1148,12 +1498,20 @@ export interface AgentCapabilityWorkspaceContribution {
   sources?: Record<string, WorkspaceSourceInput>
 }
 
+export interface AgentCapabilityWorkspaceContext<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  Name extends WorkspaceName = WorkspaceName,
+> extends AgentCapabilityContext<TRuntimeConfig, Name> {
+  /** Workspace paths that the Invocation's Driver materializes. */
+  workspaceMaterializationPaths?: readonly string[]
+}
+
 export type AgentCapabilityWorkspaceContributionResolver<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   Name extends WorkspaceName = WorkspaceName,
 > =
   | AgentCapabilityWorkspaceContribution
-  | ((context: AgentCapabilityContext<TRuntimeConfig, Name>) => MaybePromise<AgentCapabilityWorkspaceContribution | false | null | undefined>)
+  | ((context: AgentCapabilityWorkspaceContext<TRuntimeConfig, Name>) => MaybePromise<AgentCapabilityWorkspaceContribution | false | null | undefined>)
 
 export type AgentCapabilityPhase = "configure" | "prepare" | "bind" | "input" | "resolve" | "output" | "close"
 export type AgentCapabilityHookName = `capability:${AgentCapabilityPhase}` | `capability:${AgentCapabilityPhase}:after`
@@ -1260,6 +1618,12 @@ export interface AgentCapabilityDefinition<
   cli?: AgentCapabilityCliResolver<TRuntimeConfig, Name>
   close?: (context: AgentCapabilityRuntimeContext<TRuntimeConfig, Name>) => MaybePromise<void>
   configure?: (context: AgentCapabilityRuntimeContext<TRuntimeConfig, Name>) => MaybePromise<void>
+  /**
+   * Combine this Capability with the parent's Capability of the same `id` when an Agent uses
+   * `defineAgent({ extends })`. Return the Capability that the child uses; it must keep the same `id`.
+   * Without `extend`, the child's Capability replaces the parent's.
+   */
+  extend?: (inherited: AgentCapabilityDefinition<TRuntimeConfig, Name>) => AgentCapabilityDefinition<TRuntimeConfig, Name>
   finish?: AgentFinishExtensionProvider<TRuntimeConfig>
   hooks?: AgentCapabilityHooks<TRuntimeConfig, Name>
   id: string
@@ -1285,7 +1649,6 @@ export type AgentCapabilityInput<
   Name extends WorkspaceName = WorkspaceName,
 > = AgentCapabilityDefinition<TRuntimeConfig, Name>
 
-type AgentExtensionMount = object
 declare const agentStaticCapabilitiesListBrand: unique symbol
 
 export type AgentCapabilitiesList<
@@ -1296,7 +1659,7 @@ export type AgentCapabilitiesList<
 export type AgentStaticCapabilitiesList<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   Name extends WorkspaceName = WorkspaceName,
-> = readonly (AgentCapabilityInput<TRuntimeConfig, Name> | AgentExtensionMount)[] & {
+> = readonly AgentCapabilityInput<TRuntimeConfig, Name>[] & {
   readonly [agentStaticCapabilitiesListBrand]?: true
 }
 
@@ -1346,6 +1709,13 @@ export type AgentAdapterInstructions<
     mode: "replace"
     value: AgentInstructionsContent<TRuntimeConfig, Name>
   }
+  | {
+    /**
+     * Receive the inherited instructions as one document and return the new document.
+     * Without a parent, `inherited` is an empty string.
+     */
+    extend: (inherited: string) => string
+  }
 
 export type AgentInstructionsContent<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
@@ -1385,7 +1755,6 @@ export type AgentModelResolver<
 
 export interface AgentModelInstrumentationContext<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig>
   extends AgentCallbackContext<TRuntimeConfig> {
-  actor: AgentActor
   context: AgentInvocationContextStore
   invoker: AgentInvoker
   model: unknown
@@ -1399,7 +1768,6 @@ export interface AgentCallSettingsInstrumentationContext<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
 > extends AgentCallbackContext<TRuntimeConfig> {
-  actor: AgentActor
   callSettings: Readonly<Record<string, unknown>>
   context: AgentInvocationContextStore
   input: AgentRunInput<CALL_OPTIONS>
@@ -1492,20 +1860,37 @@ export interface AgentProviderUsageLimits {
   unavailable?: { reason: "unsupported" | "probeFailed" }
 }
 
+/** A provider-owned readiness dimension. Unknown means the provider did not expose evidence. */
+export interface AgentProviderReadinessCheck {
+  status: "ready" | "unavailable" | "unknown" | "unsupported"
+  reason?: string
+}
+
 export interface AgentProviderStatus {
   /** Opaque scope for deduplicating shared limits. Never contains the credential itself. */
   account?: { id: string, kind: "credential" | "account" }
   agent: string
-  provider?: "codex" | "claude-code"
+  provider?: BuiltInAgentDriverName
   readiness: "ready" | "unavailable" | "unknown" | "unsupported"
   checkedAt: string
   stale: boolean
+  /**
+   * Set when `VITEHUB_MODELS=emulate` is on and the Driver of this Agent runs on the AI emulator. Under the switch, the
+   * check reads no credentials. A Driver that the emulator cannot run is `unavailable` with a `code` instead.
+   */
+  emulated?: { url: string }
+  /** The diagnostic code that an Invocation fails with, when the check knows it, such as `AGENT_MODELS_EMULATE_ASK_UNSUPPORTED`. */
+  code?: string
   installed?: boolean
   authenticated?: boolean
   /** Commands from `driver.requirements` that the Driver shell cannot find. Present when requirements are checked. */
   missingCommands?: string[]
   reason?: string
   usageLimits?: AgentProviderUsageLimits
+  /** Evidence for the configured model, when the provider reports its model catalogue. */
+  modelCompatibility?: AgentProviderReadinessCheck
+  /** Evidence for workspace or project spending capacity, when the provider reports it. */
+  workspaceCapacity?: AgentProviderReadinessCheck
 }
 
 export interface AgentProviderDriverOptions<
@@ -1524,11 +1909,11 @@ export interface AgentProviderDriverOptions<
     attachments?: AgentAttachmentExecutionOptions
   }
   /**
-   * Send model requests to an LLM proxy or gateway, such as `cliproxy({ url })` from `@vite-hub/agent/gateways`.
+   * Send model requests to an LLM proxy or gateway, such as `cliproxy({ url })` from `vite-hub/gateways`.
    * ViteHub writes the provider configuration and passes the key and headers in the provider environment.
    * A gateway replaces Codex `credentials`.
    */
-  gateway?: AgentDriverGateway
+  gateway?: AiGateway | ChatGPTGateway
   instructions?: AgentAdapterInstructions<TRuntimeConfig>
   launch?: AgentProviderLaunchResolver<TRuntimeConfig>
   model?: string
@@ -1540,16 +1925,25 @@ export interface AgentProviderDriverOptions<
    * Commands the Driver shell needs, such as `git`, `gh`, or `unzip`.
    * `status()` checks them where the Driver runs. With `driver.launch`, a resolver is required
    * and each inspection probe checks commands in its shell before starting the provider.
+   *
+   * In `defineAgent({ extends })`, an array replaces the parent's list and a function receives it:
+   * `requirements: inherited => [...inherited, 'kubectl']`. Without a parent the function receives `[]`.
    */
-  requirements?: readonly string[]
+  requirements?: readonly string[] | ((inherited: readonly string[]) => readonly string[])
+  /**
+   * File for the Driver's NDJSON event log: one meta line, then the events read for the Invocation's turns.
+   * Use a distinct path per Invocation. ViteHub resolves it once, appends to it, and never deletes it.
+   * The result reports it as `sessionLog`. Without it, the log is temporary.
+   */
+  sessionLog?: AgentProviderWorkingDirectoryResolver<TRuntimeConfig>
   /** SQLite file used to persist provider session cursors across process restarts. */
   sessionStorePath?: string
   /**
    * Node.js and package manager pinned by the prepared checkout, with the same declaration as
-   * `box.toolchain`. ViteHub provisions them on this host and puts them first on the PATH of the
-   * provider and every command it starts. With `defineAgent({ box })`, declare `box.toolchain` instead.
+   * `sandbox.toolchain`. ViteHub provisions them on this host and puts them first on the PATH of the
+   * provider and every command it starts. With `defineAgent({ sandbox })`, declare `sandbox.toolchain` instead.
    */
-  toolchain?: BoxToolchain
+  toolchain?: SandboxToolchain
 }
 
 export interface AgentProviderSealedCredential {
@@ -1560,10 +1954,9 @@ export type AgentProviderCredentialValue = string | AgentProviderSealedCredentia
 
 export interface AgentProviderCredentialContext<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
-> extends Omit<AgentAdapterMetadataContext<TRuntimeConfig>, "actor" | "invoker" | "workspace" | "fs"> {
-  /** Inspection has no invocation, actor, or mounted Workspace. */
+> extends Omit<AgentAdapterMetadataContext<TRuntimeConfig>, "invoker" | "workspace" | "fs"> {
+  /** Inspection has no invocation, Invoker, or mounted Workspace. */
   purpose?: "invocation" | "inspection"
-  actor?: AgentAdapterMetadataContext<TRuntimeConfig>["actor"]
   invoker?: AgentAdapterMetadataContext<TRuntimeConfig>["invoker"]
   workspace?: AgentAdapterMetadataContext<TRuntimeConfig>["workspace"]
   fs?: AgentAdapterMetadataContext<TRuntimeConfig>["fs"]
@@ -1586,6 +1979,8 @@ export interface AgentProviderExitContext {
 }
 
 export interface AgentProviderLaunchCommand {
+  /** Prepare the transport before inspection or launch. Runs outside provider probe deadlines; honor cancellation. */
+  prepare?: (context: { abortSignal?: AbortSignal }) => MaybePromise<void>
   /** Host callback after provider shutdown, before Workspace cleanup. Not called by inspection or auxiliary runs. */
   onExit?: (context: AgentProviderExitContext) => MaybePromise<void>
   args?: readonly string[]
@@ -1611,51 +2006,77 @@ export type AgentProviderCredentialResolver<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
 > = MaybeResolvable<AgentProviderCredentialValue, AgentProviderCredentialContext<TRuntimeConfig>>
 
-/**
- * A gateway API key or header value: a string, a sealed Server Env value, or an invocation-time resolver.
- * `undefined` or an empty string fails the invocation, so optional Server Env values can be passed directly.
- */
-export type AgentDriverGatewaySecret = MaybeResolvable<AgentProviderCredentialValue | undefined, AgentProviderCredentialContext>
-
-/**
- * An HTTP endpoint that receives the model requests of a provider Driver, such as an LLM proxy or gateway.
- * Build one with a preset from `@vite-hub/agent/gateways` or with `defineGateway()`.
- */
-export interface AgentDriverGateway {
-  /** Name shown in Agent inspection and diagnostics. */
-  name: string
-  /**
-   * Base URL for each Driver. Codex sends OpenAI Responses requests to `<url>/responses`.
-   * Claude Code sends Anthropic Messages requests to `<url>/v1/messages`.
-   * A Driver without an entry cannot use this gateway. A resolver runs for each invocation, so the URL can come from Server Env.
-   */
-  baseURL: Partial<Record<BuiltInAgentDriverName, MaybeResolvable<string, AgentProviderCredentialContext>>>
-  /** API key. When it is not set, ViteHub reads the first non-empty variable in `apiKeyEnv`. */
-  apiKey?: AgentDriverGatewaySecret
-  /** Process environment variables that supply the API key, in lookup order. */
-  apiKeyEnv?: readonly string[]
-  /** How the gateway receives the API key. `"bearer"` (default) sends `Authorization: Bearer`. `"x-api-key"` sends `x-api-key`. */
-  auth?: "bearer" | "x-api-key"
-  /** Extra request headers, such as Cloudflare Access service-token headers. Values are treated as secrets. */
-  headers?: Record<string, AgentDriverGatewaySecret>
-}
+export type { AiGateway } from "@vite-hub/gateways"
 
 type KnownCodexReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
 /** A non-empty reasoning effort advertised by the selected Codex model. */
 export type CodexReasoningEffort = KnownCodexReasoningEffort | (string & Record<never, never>)
 export type CodexReasoningSummary = "auto" | "concise" | "detailed" | "none"
 
+/**
+ * Access that Codex's `workspace-write` sandbox adds for `permissions: "allow-edits"` and `"allow-edits-unattended"`.
+ * Without it, sandboxed commands have no network and can write only inside the working directory.
+ */
+export interface CodexWorkspaceWriteAccess {
+  /** Let sandboxed commands use the network, for example to download packages. Defaults to `false`. */
+  network?: boolean
+  /**
+   * Let sandboxed commands write the package manager store and caches where the provider runs:
+   * `npm_config_store_dir`, `npm_config_cache_dir`, `~/.local/share/pnpm`, `~/.cache/pnpm`,
+   * `~/.cache/node/corepack`, and `~/.npm`. ViteHub creates missing directories. Defaults to `false`.
+   */
+  packageCaches?: boolean
+}
+
 export interface CodexDriverOptions<TOutput = unknown> extends AgentProviderDriverOptions<AgentRuntimeConfig, TOutput> {
   credentialProfile?: string
   credentials?: AgentProviderCredentialResolver
+  /** A gateway with a `codex` URL, such as `cliproxy()` or `openrouter()`, or `chatgpt()`. */
+  gateway?: AiGateway<{ routes: "codex" }> | ChatGPTGateway
   /** Advanced Codex runtime settings passed to the provider runtime. */
   providerSettings?: Record<string, unknown>
   reasoningEffort?: CodexReasoningEffort
   reasoningSummary?: CodexReasoningSummary
+  /** Network and package cache access for Codex's `workspace-write` sandbox. Other permissions ignore it. */
+  workspaceWrite?: CodexWorkspaceWriteAccess
 }
-export type ClaudeCodeDriverOptions<TOutput = unknown> = AgentProviderDriverOptions<AgentRuntimeConfig, TOutput>
+export interface ClaudeCodeDriverOptions<TOutput = unknown> extends Omit<AgentProviderDriverOptions<AgentRuntimeConfig, TOutput>, "gateway"> {
+  /** A gateway with a `claude-code` URL, such as `cliproxy()` or `anthropic()`. */
+  gateway?: AiGateway<{ routes: "claude-code" }>
+}
 
-export type BuiltInAgentDriverName = "claude-code" | "codex"
+/** Options of a Driver whose harness takes no gateway, because it signs in to its own service. */
+export interface SignInAgentDriverOptions<TOutput = unknown> extends Omit<AgentProviderDriverOptions<AgentRuntimeConfig, TOutput>, "gateway"> {
+  gateway?: never
+}
+
+export interface GeminiDriverOptions<TOutput = unknown> extends Omit<AgentProviderDriverOptions<AgentRuntimeConfig, TOutput>, "gateway"> {
+  /** A gateway with a `gemini` URL, such as `cliproxy()` or `google()`. Gemini CLI then runs in a ViteHub Home and never reads its own sign-in. */
+  gateway?: AiGateway<{ routes: "gemini" }>
+}
+
+/** Options of a Driver whose harness reaches a gateway through its `openai-compatible` URL. `model` is required with a gateway. */
+export interface OpenAICompatibleAgentDriverOptions<TOutput = unknown> extends Omit<AgentProviderDriverOptions<AgentRuntimeConfig, TOutput>, "gateway"> {
+  /** A gateway with an `openai-compatible` URL, such as `cliproxy()` or `openrouter()`. */
+  gateway?: AiGateway<{ routes: "openai-compatible" }>
+}
+
+export type OpenCodeDriverOptions<TOutput = unknown> = OpenAICompatibleAgentDriverOptions<TOutput>
+export type PiDriverOptions<TOutput = unknown> = OpenAICompatibleAgentDriverOptions<TOutput>
+export type KimiDriverOptions<TOutput = unknown> = OpenAICompatibleAgentDriverOptions<TOutput>
+export type AntigravityDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>
+export type CursorDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>
+export type GrokDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>
+export type KiroDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>
+export type FxDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>
+export type MuseDriverOptions<TOutput = unknown> = SignInAgentDriverOptions<TOutput>
+
+export interface AcpDriverOptions<TOutput = unknown> extends SignInAgentDriverOptions<TOutput> {
+  /** The agent's id in the ACP registry, such as `"cline"`. ViteHub installs it unless `providerSettings.binaryPath` names an installed copy. */
+  agentId: string
+}
+
+export type BuiltInAgentDriverName = ProviderHarness
 
 declare const agentDriverCallOptions: unique symbol
 
@@ -1663,10 +2084,60 @@ type AgentDriverCallOptions<CALL_OPTIONS> = {
   readonly [agentDriverCallOptions]?: (options: CALL_OPTIONS) => CALL_OPTIONS
 }
 
+/** The provider runtime loader that only `codexDriver()` and `claudeCodeDriver()` attach. */
+type ProviderAgentRuntimeCarrier = {
+  readonly [providerAgentRuntime]: ProviderAgentRuntimeLoader
+}
+
+/** A Codex Driver. Create it with `codexDriver()`. */
+export type CodexDriver<CALL_OPTIONS = unknown, TOutput = unknown> =
+  AgentDriverCallOptions<CALL_OPTIONS> & ProviderAgentRuntimeCarrier & { kind: "codex" } & CodexDriverOptions<TOutput>
+
+/** A Claude Code Driver. Create it with `claudeCodeDriver()`. */
+export type ClaudeCodeDriver<CALL_OPTIONS = unknown, TOutput = unknown> =
+  AgentDriverCallOptions<CALL_OPTIONS> & ProviderAgentRuntimeCarrier & { kind: "claude-code" } & ClaudeCodeDriverOptions<TOutput>
+
+type HarnessDriver<KIND extends ProviderHarness, OPTIONS, CALL_OPTIONS> =
+  AgentDriverCallOptions<CALL_OPTIONS> & ProviderAgentRuntimeCarrier & { kind: KIND } & OPTIONS
+
+/** A Gemini CLI Driver over ACP. Create it with `geminiDriver()`. */
+export type GeminiDriver<CALL_OPTIONS = unknown, TOutput = unknown> = HarnessDriver<"gemini", GeminiDriverOptions<TOutput>, CALL_OPTIONS>
+/** An Antigravity Driver. Create it with `antigravityDriver()`. */
+export type AntigravityDriver<CALL_OPTIONS = unknown, TOutput = unknown> = HarnessDriver<"antigravity", AntigravityDriverOptions<TOutput>, CALL_OPTIONS>
+/** An OpenCode Driver. Create it with `opencodeDriver()`. */
+export type OpenCodeDriver<CALL_OPTIONS = unknown, TOutput = unknown> = HarnessDriver<"opencode", OpenCodeDriverOptions<TOutput>, CALL_OPTIONS>
+/** A Cursor Driver. Create it with `cursorDriver()`. */
+export type CursorDriver<CALL_OPTIONS = unknown, TOutput = unknown> = HarnessDriver<"cursor", CursorDriverOptions<TOutput>, CALL_OPTIONS>
+/** A Grok Driver. Create it with `grokDriver()`. */
+export type GrokDriver<CALL_OPTIONS = unknown, TOutput = unknown> = HarnessDriver<"grok", GrokDriverOptions<TOutput>, CALL_OPTIONS>
+/** A Pi Driver. Create it with `piDriver()`. */
+export type PiDriver<CALL_OPTIONS = unknown, TOutput = unknown> = HarnessDriver<"pi", PiDriverOptions<TOutput>, CALL_OPTIONS>
+/** A Kimi Code Driver over ACP. Create it with `kimiDriver()`. */
+export type KimiDriver<CALL_OPTIONS = unknown, TOutput = unknown> = HarnessDriver<"kimi", KimiDriverOptions<TOutput>, CALL_OPTIONS>
+/** A Kiro Driver. Create it with `kiroDriver()`. */
+export type KiroDriver<CALL_OPTIONS = unknown, TOutput = unknown> = HarnessDriver<"kiro", KiroDriverOptions<TOutput>, CALL_OPTIONS>
+/** An FX Driver. Create it with `fxDriver()`. */
+export type FxDriver<CALL_OPTIONS = unknown, TOutput = unknown> = HarnessDriver<"fx", FxDriverOptions<TOutput>, CALL_OPTIONS>
+/** A Muse Driver. Create it with `museDriver()`. */
+export type MuseDriver<CALL_OPTIONS = unknown, TOutput = unknown> = HarnessDriver<"muse", MuseDriverOptions<TOutput>, CALL_OPTIONS>
+/** A Driver for any agent in the ACP registry. Create it with `acpDriver({ agentId })`. */
+export type AcpDriver<CALL_OPTIONS = unknown, TOutput = unknown> = HarnessDriver<"acp", AcpDriverOptions<TOutput>, CALL_OPTIONS>
+
+/** A provider Driver from `codexDriver()`, `claudeCodeDriver()`, or another harness factory. The factory carries the provider runtime. */
 export type BuiltInAgentDriver<CALL_OPTIONS = unknown, TOutput = unknown> =
-  | BuiltInAgentDriverName
-  | (AgentDriverCallOptions<CALL_OPTIONS> & { kind: "codex" } & CodexDriverOptions<TOutput>)
-  | (AgentDriverCallOptions<CALL_OPTIONS> & { kind: "claude-code" } & ClaudeCodeDriverOptions<TOutput>)
+  | CodexDriver<CALL_OPTIONS, TOutput>
+  | ClaudeCodeDriver<CALL_OPTIONS, TOutput>
+  | GeminiDriver<CALL_OPTIONS, TOutput>
+  | AntigravityDriver<CALL_OPTIONS, TOutput>
+  | OpenCodeDriver<CALL_OPTIONS, TOutput>
+  | CursorDriver<CALL_OPTIONS, TOutput>
+  | GrokDriver<CALL_OPTIONS, TOutput>
+  | PiDriver<CALL_OPTIONS, TOutput>
+  | KimiDriver<CALL_OPTIONS, TOutput>
+  | KiroDriver<CALL_OPTIONS, TOutput>
+  | FxDriver<CALL_OPTIONS, TOutput>
+  | MuseDriver<CALL_OPTIONS, TOutput>
+  | AcpDriver<CALL_OPTIONS, TOutput>
 
 export interface AgentModelDriver<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
@@ -1680,7 +2151,12 @@ export interface AgentModelDriver<
   execution?: AgentModelExecutionOptions<TRuntimeConfig, CALL_OPTIONS>
   instructions?: AgentAdapterInstructions<TRuntimeConfig>
   kind?: never
-  gateway?: never
+  /**
+   * Run the model on the ChatGPT plan of a Connection: `gateway: chatgpt()` from `vite-hub/gateways`. `model` is then
+   * a model ID from `vitehub connections models chatgpt`. It calls the Responses API over HTTP, so it runs on every
+   * host, including Cloudflare Workers. For another gateway, set `model: languageModel(gateway, id)`.
+   */
+  gateway?: ChatGPTGateway
   launch?: never
   maxRetries?: number
   model: AgentModelResolver<TRuntimeConfig>
@@ -1690,8 +2166,10 @@ export interface AgentModelDriver<
   providerSettings?: never
   reasoningEffort?: never
   reasoningSummary?: never
+  sessionLog?: never
   sessionStorePath?: never
   toolchain?: never
+  workspaceWrite?: never
   run?: never
   sandbox?: never
   sessionKey?: never
@@ -1720,8 +2198,10 @@ export interface AgentRunDriver<
   providerSettings?: never
   reasoningEffort?: never
   reasoningSummary?: never
+  sessionLog?: never
   sessionStorePath?: never
   toolchain?: never
+  workspaceWrite?: never
   run: AgentRunHandler<TRuntimeConfig, CALL_OPTIONS, TContextValues>
   sandbox?: never
   sessionKey?: never
@@ -1743,9 +2223,21 @@ export type AgentAskQuestionsResolver<
   | ((context: AgentRunContext<TRuntimeConfig, CALL_OPTIONS, WorkspaceName, TContextValues>) => MaybePromise<AgentAskQuestions<TOutput>>)
 
 /**
- * Answers typed questions with TypeSafe Jev in one request. The answers are the Invocation output.
+ * Answers typed questions with TypeSafe Jev in bounded requests. The answers are the Invocation output.
  * Jev reads Invocation `data` when present, else the prompt, else the latest user message.
- * Credentials and the model come from the Server Env group `typesafe`, declared with `typesafeEnv()`.
+ * Questions go through `driver.gateway`, an AI gateway from `vite-hub/gateways`. Default: `typesafe()`.
+ *
+ * Each question is recorded in the Invocation's trace as `agent.tool.start` (`tool.input`: the question sent), then
+ * `agent.tool.finish` (`tool.output`: the answer; `ask.answer`: the choice, score, chance or boolean;
+ * `ask.probabilities`, `ask.confidence`, `ask.model`, `tool.durationMs`) or `agent.tool.error` (`tool.error`,
+ * `error.status`, `error.requestId`). All three carry `tool.id` `ask:<key>`, `ask.key`, `ask.type`,
+ * `ask.batch.index`, `ask.batch.count`, `ask.batch.size`, `gen_ai.operation.name: "ask"` and
+ * `gen_ai.provider.name`. Each Jev request adds `agent.usage.recorded` with `usage.model`, `usage.inputTokens`,
+ * `usage.outputTokens`, `usage.totalTokens` and `ask.durationMs`, and adds one call (`model`, `provider`, `usage`) to the
+ * Invocation usage record. `usage.record` on `agent.invocation.finish` and `event.invocation.usage` sum these calls, so
+ * usage summaries count ask runs, and `usage({ pricing })` prices them. The shared state is `input.data` (or the prompt) on
+ * `agent.invocation.start`, and the answers are `result.output` on `agent.invocation.finish`.
+ * No credentials or request headers are recorded.
  */
 export interface AgentAskDriver<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
@@ -1757,9 +2249,13 @@ export interface AgentAskDriver<
   capacity?: AgentDriverCapacityOptions
   credentials?: never
   execution?: never
+  /**
+   * Where the questions go: `typesafe()`, `vercel()`, or `cloudflare()` from `vite-hub/gateways`.
+   * Default: `typesafe()`, which reads `TYPESAFE_API_KEY` from Server Env.
+   */
+  gateway?: AiGateway<{ ask: true }>
   instructions?: never
   kind?: never
-  gateway?: never
   launch?: never
   model?: never
   permissionMode?: never
@@ -1767,12 +2263,31 @@ export interface AgentAskDriver<
   providerSettings?: never
   reasoningEffort?: never
   reasoningSummary?: never
+  sessionLog?: never
   sessionStorePath?: never
   toolchain?: never
+  workspaceWrite?: never
   run?: never
   sandbox?: never
   sessionKey?: never
   workDir?: never
+}
+
+/**
+ * The options of an Agent that a process outside the app runs, such as Codex or Claude Code on a laptop or a CI runner:
+ * `defineAgent({ driver: "external" })`. The Agent has a description, a Workspace, and a journal for the sessions that
+ * you import with `importAgentSession()`, but ViteHub never runs it: `runAgent()`, `streamAgent()`, and
+ * `startAgentInvocation()` fail with `AGENT_EXTERNAL_DRIVER_RUN`.
+ */
+export interface ExternalAgentOptions {
+  description?: string
+  driver: "external"
+  invocations?: AgentInvocationsSetting
+  name?: string
+  /** An external Agent has no runtime. */
+  runtime?: false
+  version?: string
+  workspace?: WorkspaceAgentWorkspaceConfig
 }
 
 export type AgentDriver<
@@ -1832,7 +2347,7 @@ export type AgentDefinitionHooks<
 type AgentSharedSettings<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
-  TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
+  TInvokerProfile extends AgentInvoker = AgentInvoker,
   TContextValues extends object = AgentInvocationContextValues,
   TCapabilities extends AgentCapabilitiesInput<TRuntimeConfig, WorkspaceName, CALL_OPTIONS> | undefined = AgentCapabilitiesInput<TRuntimeConfig, WorkspaceName, CALL_OPTIONS> | undefined,
   TOutput = unknown,
@@ -1840,16 +2355,17 @@ type AgentSharedSettings<
   TIntercept = never,
   TDataInput = TData,
 > = {
-  /** Run the built-in provider Driver inside this Box. Each invocation opens a new Box session. */
-  box?: AgentBoxDefinition<TRuntimeConfig, CALL_OPTIONS, TContextValues>
-  /**
-   * GitHub identity for this Agent. Provider Drivers receive its `access().env`,
-   * and the pull request checkout and `git()` use its token.
-   */
-  github?: AgentGitHub
+  /** Run the built-in provider Driver inside this Sandbox. Each invocation opens a new Sandbox session. */
+  sandbox?: AgentSandboxDefinition<TRuntimeConfig, CALL_OPTIONS, TContextValues>
+  /** Per-invocation token and cost limits. */
+  budget?: AgentBudgetOptions
   health?: AgentHealthDescriptor
   capabilities?: TCapabilities
-  channels?: AgentChannelInputs<TRuntimeConfig>
+  /**
+   * The Channels whose messages this Agent answers: names of Channels in `server/channels`, such as `['slack']`, or
+   * Channels defined inline by name, such as `{ slack: defineChannel({ adapter: slack() }) }`.
+   */
+  channels?: AgentChannelInputs<TRuntimeConfig> | readonly string[]
   cli?: AgentDefinitionCliOptions
   /** Standard Schema for Invocation `data`. ViteHub validates `data` before Capabilities, hooks, and the Driver run. */
   data?: StandardSchemaV1<TDataInput, TData>
@@ -1858,7 +2374,7 @@ type AgentSharedSettings<
   /** Finishes the Invocation before the Driver runs when it returns a value other than `undefined`. */
   intercept?: AgentInterceptHandler<TRuntimeConfig, CALL_OPTIONS, TContextValues, TData, TIntercept>
   invoker?: AgentInvokerOptions<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, TContextValues>
-  invocations?: AgentInvocations
+  invocations?: AgentInvocationsSetting
   messages?: AgentMessageChannelSettings<TRuntimeConfig>
   name?: string
   runtime?: AgentRuntimeBinding
@@ -1871,7 +2387,7 @@ type AgentSharedSettings<
 export type AgentSettings<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
-  TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
+  TInvokerProfile extends AgentInvoker = AgentInvoker,
   TContextValues extends object = AgentInvocationContextValues,
   TCapabilities extends AgentCapabilitiesInput<TRuntimeConfig, WorkspaceName, CALL_OPTIONS> | undefined = AgentCapabilitiesInput<TRuntimeConfig, WorkspaceName, CALL_OPTIONS> | undefined,
   TOutput = unknown,
@@ -1910,7 +2426,7 @@ export interface AgentInterceptOutputCarrier<TOutput = unknown> {
 export interface AgentDefinition<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
-  TInvokerProfile extends AgentInvokerProfile = AgentInvokerProfile,
+  TInvokerProfile extends AgentInvoker = AgentInvoker,
   TContextValues extends object = AgentInvocationContextValues,
   TOutput = unknown,
   TDataInput = unknown,
@@ -1919,8 +2435,9 @@ export interface AgentDefinition<
   TInterceptOutput = TOutput,
 > extends AgentDataCarrier<TDataInput>, AgentDataOutputCarrier<TData>, AgentDriverOutputCarrier<TDriverOutput>, AgentInterceptOutputCarrier<TInterceptOutput> {
   [agentOutputType]?: TOutput
-  box?: AgentBoxDefinition<TRuntimeConfig, CALL_OPTIONS, TContextValues>
-  github?: AgentGitHub
+  sandbox?: AgentSandboxDefinition<TRuntimeConfig, CALL_OPTIONS, TContextValues>
+  /** Per-invocation token and cost limits. */
+  budget?: AgentBudgetOptions
   health?: AgentHealthDescriptor
   capabilities?: AgentCapabilityDefinition<TRuntimeConfig>[]
   channels?: AgentChannels<TRuntimeConfig>
@@ -1951,7 +2468,7 @@ export type AgentInput<
   TContext extends AgentRuntimeContext<any> = AgentRuntimeContext,
   TOutput = unknown,
   CALL_OPTIONS = any,
-  TInvokerProfile extends AgentInvokerProfile = any,
+  TInvokerProfile extends AgentInvoker = any,
 > = AgentDefinition<TContext extends AgentRuntimeContext<infer TRuntimeConfig> ? TRuntimeConfig : AgentRuntimeConfig, CALL_OPTIONS, TInvokerProfile, any, TOutput, unknown, TOutput, unknown, unknown>
 
 export type AgentRegistryModule<TContext extends AgentRuntimeContext<any> = AgentRuntimeContext> =
@@ -1961,32 +2478,41 @@ export type AgentRegistryModule<TContext extends AgentRuntimeContext<any> = Agen
 export type AgentRegistry<TContext extends AgentRuntimeContext<any> = AgentRuntimeContext> =
   Record<string, () => MaybePromise<AgentRegistryModule<TContext>>>
 
-export interface AgentStateProviderOptions {
-  authToken?: string
-  provider?: "auto" | "cloudflare" | "cloudflare-agents" | "libsql" | "memory" | "sqlite" | (string & {})
+/** Agent State in libSQL. `auto` also selects Cloudflare state on Cloudflare when no `url` is set. */
+export interface AgentSqlStateProviderOptions {
+  /**
+   * The libSQL auth token. Declare where it comes from, so the token stays out of the server bundle:
+   * `env({ secret: true, source: env.source("TURSO_AUTH_TOKEN") })`. `VITEHUB_AGENT_STATE_AUTH_TOKEN` wins when it is set.
+   */
+  authToken?: EnvVariableDeclaration
+  driver?: "auto" | "libsql" | "sqlite"
+  /** Persistent file databases default to WAL. Select delete for network-backed volumes. */
+  journalMode?: "wal" | "delete"
   tablePrefix?: string
   url?: string
 }
 
+/** Agent State in a Cloudflare Durable Object. */
+export interface AgentCloudflareStateProviderOptions {
+  driver: "cloudflare"
+}
+
+/** Agent State in process memory. It does not survive a restart. */
+export interface AgentMemoryStateProviderOptions {
+  driver: "memory"
+}
+
+export type AgentStateProviderOptions =
+  | AgentSqlStateProviderOptions
+  | AgentCloudflareStateProviderOptions
+  | AgentMemoryStateProviderOptions
+
 export type ResolvedAgentStateProviderOptions =
-  Omit<AgentStateProviderOptions, "provider"> & { provider: NonNullable<AgentStateProviderOptions["provider"]> }
-
-export interface AgentSchedulerProviderOptions {
-  provider?: "auto" | "cloudflare-agents" | "memory" | (string & {})
-}
-
-export interface AgentSandboxProviderOptions {
-  provider?: "auto" | "cloudflare" | "vercel" | (string & {})
-}
-
-export interface AgentIntegrationsOptions {
-  sandbox?: AgentIntegrationOption
-  workflow?: AgentIntegrationOption
-}
+  | (Omit<AgentSqlStateProviderOptions, "driver"> & { driver: NonNullable<AgentSqlStateProviderOptions["driver"]> })
+  | AgentCloudflareStateProviderOptions
+  | AgentMemoryStateProviderOptions
 
 export interface AgentProvidersOptions {
-  sandbox?: AgentSandboxProviderOptions
-  scheduler?: AgentSchedulerProviderOptions
   state?: AgentStateProviderOptions
 }
 
@@ -2031,31 +2557,78 @@ export interface AgentPreparationOptions {
   workspace: string
   requireNonEmpty?: boolean
   retryDelayMs?: number
-  /** Readiness probe path. Defaults to /api/_vitehub/ready. */
+  /** Readiness probe path. Defaults to /_vitehub/ready. */
   route?: string
 }
 
-export interface AgentModuleOptions {
+export interface AgentShutdownOptions {
+  /**
+   * Default for `VITEHUB_SHUTDOWN_DRAIN_MS`, the shared budget of every ViteHub shutdown drain,
+   * such as inline Chat invocations and active webhook queue deliveries. The variable wins when
+   * it is set. Defaults to 0, which interrupts the work at once.
+   */
+  drainMs?: number
+}
+
+export interface AgentChannelsOptions {
+  /**
+   * In `vite dev`, run the Slack, Discord, Teams, and Telegram Channels on a simulated chat with no provider
+   * credentials. Each Channel's webhook route then accepts AI SDK chat requests and streams the reply.
+   * The plugin sets `VITEHUB_CHANNELS=simulate` in `vite dev` only; the runtime ignores it when `NODE_ENV` is `production`.
+   */
+  simulate?: boolean
+}
+
+/**
+ * The `ai` seed of the AI emulator. The emulator validates it when `vite dev` starts, and a seed that it rejects fails
+ * with `AGENT_EMULATOR_RULES_INVALID`. This type does not import the optional `@emulators/ai` package, so the config
+ * types work without it. `EmulatedModelSeed` from `@vite-hub/agent/test/emulate-models` is the full upstream type.
+ */
+export interface AgentModelsEmulateSeed {
+  /** Scripted rules. Each rule needs an `id`, a `match`, and one of `reply`, `variants`, or `error`. */
+  rules?: readonly object[]
+  /** When `true`, a request that no rule matches fails with the missing rule. */
+  strict?: boolean
+  timing?: object
+  random?: { seed?: number }
+  models?: readonly string[]
+}
+
+export interface AgentModelsOptions {
+  /**
+   * In `vite dev`, start the AI emulator (`@emulators/ai`) on a free loopback port and run every model Driver Agent on
+   * it with no AI key. `true` uses the default answers; a seed object sets the rules.
+   * The plugin sets `VITEHUB_MODELS=emulate` and `VITEHUB_EMULATE_URL` in `vite dev` only. A build does not start the
+   * emulator. It needs the optional packages `@emulators/core` and `@emulators/ai`.
+   */
+  emulate?: boolean | AgentModelsEmulateSeed
+}
+
+export interface AgentOptions {
   /** Prepare startup Workspace sources on a persistent Nitro host. */
   preparation?: AgentPreparationOptions
+  channels?: AgentChannelsOptions
+  models?: AgentModelsOptions
   cli?: false | AgentCliOptions
   execution?: AgentExecution
   eval?: AgentEvalOptions
   imports?: boolean
-  integrations?: AgentIntegrationsOptions
   providers?: AgentProvidersOptions
   routes?: AgentRoutesOptions
   runtime?: AgentRuntime
+  /**
+   * Drain inline Chat invocations when a persistent server stops. ViteHub shutdown runs the
+   * drain on SIGTERM and SIGINT. Set `false` to interrupt them without a drain.
+   */
+  shutdown?: false | AgentShutdownOptions
 }
 
 export interface ResolvedAgentModuleOptions {
   preparation?: AgentPreparationOptions
   execution: AgentExecution
+  shutdown: false | AgentShutdownOptions
   imports: boolean
-  integrations: Required<AgentIntegrationsOptions>
   providers: {
-    sandbox: Required<AgentSandboxProviderOptions>
-    scheduler: Required<AgentSchedulerProviderOptions>
     state: ResolvedAgentStateProviderOptions
   }
   routes: ResolvedAgentRoutesOptions
@@ -2101,7 +2674,13 @@ export interface AgentChatAgentBindingOptions {
   event?: "directMessage"
 }
 
-export type AgentChatTriggerHistory = "none" | { maxAgeMs?: number, maxMessages: number, source: "thread" }
+export type AgentChatTriggerHistory = "none" | {
+  maxAgeMs?: number
+  /** Send this many of the newest history images to the model again. Only images sent within `maxAgeMs` of the current message count. Defaults to 4 for Codex and Claude Code Drivers, and to 0 for other Drivers. */
+  maxImages?: number
+  maxMessages: number
+  source: "thread"
+}
 
 export interface AgentChatSessionOptions {
   idleTimeoutMs?: number
@@ -2173,8 +2752,9 @@ export interface AgentChatStateContext<TRuntimeConfig extends AgentRuntimeConfig
   }
 }
 
+/** A resolver that returns undefined gives the conversation an in-memory State. */
 export type AgentChatStateResolver<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> =
-  MaybeResolvable<StateAdapter, AgentChatStateContext<TRuntimeConfig>>
+  MaybeResolvable<StateAdapter | undefined, AgentChatStateContext<TRuntimeConfig>>
 
 export interface AgentWebhookStateContext<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig>
   extends AgentCallbackContext<TRuntimeConfig> {
@@ -2186,8 +2766,9 @@ export interface AgentWebhookStateContext<TRuntimeConfig extends AgentRuntimeCon
   }
 }
 
+/** A resolver that returns undefined gives the webhook no queue, and its conversation uses the chat State. */
 export type AgentWebhookStateResolver<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> =
-  MaybeResolvable<StateAdapter, AgentWebhookStateContext<TRuntimeConfig>>
+  MaybeResolvable<StateAdapter | undefined, AgentWebhookStateContext<TRuntimeConfig>>
 
 export type AgentChatMessage =
   | AdapterPostableMessage
@@ -2201,7 +2782,7 @@ export type AgentChatSendMessage = (message: AgentChatMessage) => Promise<void>
 
 export type AgentMessageConcurrency = "drop" | "parallel" | "queue" | "reject" | "serial" | "steer" | (string & {})
 
-export type AgentMessageDeliveryKind = "direct" | "mention"
+export type AgentMessageDeliveryKind = "direct" | "mention" | "subscribed"
 
 export type AgentMessageLockScope = "agent" | "channel" | "thread" | (string & {})
 
@@ -2223,25 +2804,51 @@ export interface AgentChatFinishExtension {
   sendMessage: AgentChatSendMessage
 }
 
+export interface AgentChatWrapUpOptions {
+  /** How long before `timeout` to steer the Invocation. Defaults to 120000 (2 minutes). */
+  beforeMs?: number
+  /** The steering text. Defaults to a time check that asks for the final reply now. */
+  prompt?: string
+}
+
 export interface AgentMessageChannelSettings<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> {
   commentary?: "hidden" | "message"
   concurrency?: AgentMessageConcurrency
+  /**
+   * With `concurrency: "steer"`, wait this many milliseconds after the first message of a burst,
+   * then start one handler with every message received in that window. Unset keeps the default behavior.
+   */
+  debounceMs?: number
+  /**
+   * With inline `concurrency: "steer"`, a message from another human in the same thread steers the active
+   * Agent Invocation. The Invocation keeps the invoker of the first message. Defaults to false.
+   */
+  steerFromParticipants?: boolean
   dedupeTtlMs?: number
   delivery?: "automatic" | "manual"
   durable?: boolean
   /**
-   * Add the Console URL of the failed Invocation to each error reply.
+   * Link the Invocation in the Console, for internal users. Error replies get `Details: <Console URL>`,
+   * and an inline loading message gets a `[Details](<Console URL>)` link that stays through commentary updates.
    * Off by default, because the link shows internal details to the people in the conversation.
    */
-  errorConsoleLink?: boolean
+  consoleLink?: boolean
   errorFallbackText?: string | null | ((context: AgentChatErrorHookArgs<TRuntimeConfig> & {
     /** The text ViteHub sends when `errorFallbackText` is not set. */
     defaultText: string
   }) => MaybePromise<string | null | undefined>)
   fallbackStreamingPlaceholderText?: string | readonly string[] | null | ((context: AgentChatAgentHookArgs<TRuntimeConfig>) => MaybePromise<string | null | undefined>)
   final?: {
-    delivery: "new-message"
+    delivery: "new-message" | "placeholder"
   }
+  /** Admit messages from other bots. Chat Channels ignore bot authors by default. The Agent's own messages are always ignored. */
+  allowBots?: boolean
+  /**
+   * Give the Agent a `skip_reply` tool. When the Agent calls it, the Invocation finishes without the final reply
+   * and the loading message is removed. Errors and messages that the Agent sent explicitly are still delivered.
+   * Requires `loading` without `delivery: "manual"`.
+   */
+  allowSilentReply?: boolean
   filter?: AgentMessageFilter<TRuntimeConfig>
   identity?: IdentityResolver
   loading?: {
@@ -2251,6 +2858,8 @@ export interface AgentMessageChannelSettings<TRuntimeConfig extends AgentRuntime
   }
   lockScope?: AgentMessageLockScope
   messageHistory?: unknown
+  /** Accept human replies without a mention only in threads subscribed through this Agent's chat state. Defaults to false. */
+  replyToSubscribedThreads?: boolean
   meta?: StandardSchemaV1<unknown, Record<string, unknown>>
   metaRevision?: string
   sessions?: boolean | AgentChatSessionOptions
@@ -2259,7 +2868,19 @@ export interface AgentMessageChannelSettings<TRuntimeConfig extends AgentRuntime
   streamingUpdateIntervalMs?: number
   threadHistory?: unknown
   timeout?: number
-  transcripts?: TranscriptsConfig
+  /**
+   * Before `timeout` cancels a chat Invocation, steer it to send its final reply with what it found.
+   * On by default for timeouts of 5 minutes or more, 2 minutes before the timeout. `false` turns it off.
+   * Drivers that cannot be steered mid-turn keep only the hard timeout.
+   */
+  wrapUp?: false | AgentChatWrapUpOptions
+  /** IANA time zone for the send time in each message header that the model reads. Defaults to `"UTC"`. An invalid value uses UTC. */
+  timeZone?: string
+  /**
+   * Keep every inbound and outbound message of the Channel in Chat SDK's transcript store. It is on when the Agent State
+   * is durable, and `false` turns it off. A config sets `maxPerUser`, `retention`, and `storeFormatted`.
+   */
+  transcripts?: false | TranscriptsConfig
   triggerHistory?: AgentChatTriggerHistory
   userName?: string
   [key: string]: unknown
@@ -2282,6 +2903,8 @@ export interface AgentActivityUpdate {
 export interface AgentChannelActivityContext<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig>
   extends AgentCallbackContext<TRuntimeConfig> {
   activity: AgentActivityUpdate
+  /** Stop activity publication and provider I/O when this signal aborts. */
+  abortSignal?: AbortSignal
   channel: AgentChannelDefinition<TRuntimeConfig>
   target: AgentActivityTarget
 }
@@ -2465,6 +3088,10 @@ export interface AgentChannelHistory<TItem = unknown> {
   collection: AgentChannelHistoryCollection<TItem>
   /** Returns a stable key for an item, such as the provider message ID. Replay derives the Invocation ID from it. */
   key(item: TItem): string
+  /** Conversation that the item belongs to. Used to group exports and filter them by thread. */
+  thread?(item: TItem): string
+  /** Recover a history item from a retained Invocation without vitehub.channel.key. The journal does not retain raw trigger input or input.context. Return undefined when its identity cannot be recovered. */
+  invocationItem?(invocation: AgentInvocationRecord): MaybePromise<TItem | undefined>
   /** Channel trigger that receives each item. Optional when the Channel has exactly one trigger. */
   trigger?: string
 }
@@ -2478,40 +3105,32 @@ export interface AgentChannelDefinition<TRuntimeConfig extends AgentRuntimeConfi
   /** Past messages that `replayChannel()` and `vitehub channels replay` send through a trigger. */
   history?: AgentChannelHistory
   identity?: IdentityResolver
+  /**
+   * Trusted Markdown that ViteHub adds to the Agent instructions for each Invocation that this Channel starts.
+   * It is read from code when the Invocation runs, so a queued delivery uses the current text.
+   */
+  instructions?: string
   kind: string
   listener?: { kind: "telegram-polling" }
   /** Methods that hooks call through `event.message`. */
   message?: AgentChannelMessageDefinition<TRuntimeConfig>
   messages?: false | AgentMessageChannelSettings<TRuntimeConfig>
   route?: unknown
-  triggers?: Record<string, AgentTriggerDefinition<TRuntimeConfig, WorkspaceName, any, any, AgentChannelTriggerContext<TRuntimeConfig>>>
+  /** Same as `messages.transcripts`, for this Channel. */
+  transcripts?: false | TranscriptsConfig
+  triggers?: Record<string, AgentChannelTriggerDefinition<TRuntimeConfig, any, any>>
   webhooks?: boolean | AgentChannelWebhookRegistrationDefinition<TRuntimeConfig> | AgentChannelWebhookRegistrationDefinition<TRuntimeConfig>[]
 }
 
 export type AgentChannelFactory<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> =
   () => AgentChannelDefinition<TRuntimeConfig>
 
+/** A Channel from `defineChannel()` in `vite-hub/channels`, or an adapter from `vite-hub/channels/adapters`. */
 export type AgentChannelInput<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> =
-  AgentChannelDefinition<TRuntimeConfig> | AgentChannelFactory<TRuntimeConfig>
-
-type AgentBuiltInChannelInput<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> =
-  | AgentChannelInput<TRuntimeConfig>
-  | AgentChannelOptions<TRuntimeConfig>
-  | AgentWebChatChannelOptions<TRuntimeConfig>
-  | DiscordChannelOptions<TRuntimeConfig>
-  | GitHubChannelOptions<TRuntimeConfig>
-  | TelegramChannelOptions<TRuntimeConfig>
+  AgentChannelDefinition<TRuntimeConfig> | AgentChannelFactory<TRuntimeConfig> | ChannelDefinition
 
 export type AgentChannelInputs<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> =
-  Record<string, AgentBuiltInChannelInput<TRuntimeConfig>> & {
-    discord?: AgentChannelInput<TRuntimeConfig> | DiscordChannelOptions<TRuntimeConfig>
-    github?: AgentChannelInput<TRuntimeConfig> | GitHubChannelOptions<TRuntimeConfig>
-    http?: AgentChannelInput<TRuntimeConfig> | AgentChannelOptions<TRuntimeConfig>
-    slack?: AgentChannelInput<TRuntimeConfig> | AgentChannelOptions<TRuntimeConfig>
-    teams?: AgentChannelInput<TRuntimeConfig> | AgentChannelOptions<TRuntimeConfig>
-    telegram?: AgentChannelInput<TRuntimeConfig> | TelegramChannelOptions<TRuntimeConfig>
-    webChat?: AgentChannelInput<TRuntimeConfig> | AgentWebChatChannelOptions<TRuntimeConfig>
-  }
+  Record<string, AgentChannelInput<TRuntimeConfig>>
 
 export type AgentChannels<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig> =
   Record<string, AgentChannelDefinition<TRuntimeConfig>>
@@ -2577,6 +3196,11 @@ export type AgentToolSet = Record<string, AgentToolDefinition>
 
 export interface WorkspaceAgentWorkspaceOptions extends Omit<WorkspaceDefinitionInput, "name"> {
   commit?: boolean | string
+  /**
+   * Default `materialize` mode for every Source in `sources` that does not set its own, including
+   * Sources inherited through `extends`. Sources that Capabilities contribute keep their own mode.
+   */
+  materialize?: WorkspaceMaterializeMode
   mode?: AgentCapabilityMode
   name?: never
 }
@@ -2624,11 +3248,13 @@ export type AgentInspectionValue = boolean | null | number | string | AgentInspe
 
 export interface AgentInspectionCapabilityMetadata {
   id: string
-  metadata: Record<string, AgentInspectionValue>
+  metadata?: Record<string, AgentInspectionValue>
 }
 
 export interface AgentInspectionModelMetadata {
   dynamic?: boolean
+  /** `emulate` when `VITEHUB_MODELS=emulate` sends the model requests to the AI emulator. */
+  gateway?: string
   id?: string
   provider?: string
   transport?: string
@@ -2660,7 +3286,7 @@ export interface AgentInspectionProviderMetadata {
   reasoningEffort?: CodexReasoningEffort
   reasoningSummary?: CodexReasoningSummary
   sessionStore?: "sqlite"
-  toolchain?: BoxToolchain
+  toolchain?: SandboxToolchain
 }
 
 export interface AgentInspectionDriverMetadata {
@@ -2688,7 +3314,7 @@ export interface AgentInspectionMetadata {
   config?: AgentInspectionConfigMetadata
   files?: AgentInspectionFileTreeItem[]
   instructions?: string[]
-  invokerProfiles?: AgentInvokerProfile[]
+  invokerProfiles?: AgentInvoker[]
   name?: string
   tools?: AgentInspectionToolDefinition[]
   version?: string
@@ -2706,6 +3332,8 @@ export interface AgentInspectionWarning {
 export interface AgentAdapterResult {
   finishReason?: unknown
   raw?: unknown
+  /** The provider runtime event log that `driver.sessionLog` named. */
+  sessionLog?: string
   text?: string
   usage?: unknown
   usageRecord?: AgentUsageRecord
@@ -2756,6 +3384,45 @@ export interface AgentUsageRecord {
   usage?: AgentUsage
 }
 
+export interface AgentBudgetTokenLimits {
+  input?: number
+  output?: number
+  total?: number
+}
+
+export interface AgentBudgetOptions {
+  /** Token limits for one Agent Invocation. A number is a total-token limit. */
+  tokens?: number | AgentBudgetTokenLimits
+  /** Maximum estimated or provider-reported cost in US dollars. */
+  usd?: number | string
+  /** Driver admission for concurrent Invocations. This field applies to the top-level Agent option. */
+  capacity?: AgentDriverCapacityOptions
+  /** Report exceedance or reject the completed Invocation. */
+  mode?: "observe" | "enforce"
+  /** Optional pricing resolver used when the provider does not report a cost. */
+  pricing?: false | ((context: {
+    model?: AgentUsageRecord["model"]
+    provider?: AgentUsageRecord["provider"]
+    response?: AgentUsageRecord["response"]
+    run?: Partial<AgentRunMetadata>
+    transport?: AgentUsageRecord["transport"]
+    usage: AgentUsage
+  }) => MaybePromise<{ estimated: boolean, source: string, usd: string } | undefined>)
+  id?: string
+}
+
+export interface AgentBudgetExceeded {
+  actual: number | string
+  limit: number | string
+  metric: "inputTokens" | "outputTokens" | "totalTokens" | "usd"
+}
+
+export interface AgentBudgetSnapshot {
+  exceeded: readonly AgentBudgetExceeded[]
+  limits: AgentBudgetOptions
+  usage?: AgentUsageRecord
+}
+
 /** Verified mounted Sources available to an invocation's instruction resolver. */
 export interface AgentSourceProvenance {
   mount: string
@@ -2772,7 +3439,6 @@ export interface AgentAdapterMetadataContext<
 > extends AgentCallbackContext<TRuntimeConfig>, AgentInvocationCallbackContextValues {
   /** Present after a provider Workspace is prepared; omitted during static inspection. */
   sourceProvenance?: readonly AgentSourceProvenance[]
-  actor: AgentActor
   context: AgentInvocationContextStore
   driver?: {
     kind: AgentDriverKind
@@ -2787,9 +3453,12 @@ export interface AgentAdapterRunContext<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   Name extends WorkspaceName = WorkspaceName,
 > {
-  actor: AgentActor
   close?: () => Promise<void>
   context: AgentInvocationContextStore
+  /** Shared limits owned by the enclosing Agent Invocation. */
+  executionBudget?: ExecutionBudget
+  /** Whether the enclosing Invocation requested execution-budget constraints. */
+  executionBudgetActive?: boolean
   toolStepReporter?: AgentRuntimeContext<TRuntimeConfig>["toolStepReporter"]
   driverContributions?: AgentDriverContribution[]
   hasCapabilityCleanup?: boolean

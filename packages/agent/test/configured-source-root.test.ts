@@ -6,16 +6,19 @@ import { transform } from "esbuild"
 import { expect, it, vi } from "vitest"
 
 import { getAgentLayerOptions, inheritAgentLayerOptions } from "../src/agent-layers.ts"
-import { agentWithSkills, defineAgent, runAgent } from "../src/index.ts"
+import { agentWithSkills, codexDriver, defineAgent } from "../src/index.ts"
+import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { colocatedAgentSkillsSymbol, withColocatedAgentSkills } from "../src/internal/colocated-agent-skills.ts"
 import { hubAgent } from "../src/vite.ts"
 import { workspaceAgentWithSourceRoot, workspaceDefinitionFromOptions } from "../src/workspace-agent.ts"
+
+const model = {} as never
 
 function checkReconfiguredRoot(decorate: typeof workspaceAgentWithSourceRoot) {
   const preset = defineAgent({
     options: { customRoot: true },
     configure: options => defineAgent({
-      driver: "codex",
+      driver: { model },
       workspace: options.customRoot ? { sourceRootDir: "/configured" } : {},
     }),
   })
@@ -62,15 +65,16 @@ it("restores the discovered source root through the generated deployment helper"
 })
 
 it("keeps runtime source-root decoration live before parent discovery", () => {
-  const parent = defineAgent({ driver: "codex", workspace: {} })
+  const parent = defineAgent({ driver: codexDriver(), workspace: {} })
   const child = workspaceAgentWithSourceRoot(defineAgent({ extends: parent }), "/child")
-  const skills = { review: { content: "Review.", workspacePath: "skills/review/SKILL.md" } }
+  const skills = { review: { content: "Review.", workspacePath: ".agents/skills/review/SKILL.md" } }
   withColocatedAgentSkills(parent, skills)
   expect(Reflect.get(child, colocatedAgentSkillsSymbol)).toEqual(skills)
   const manual = workspaceAgentWithSourceRoot(agentWithSkills(parent, { manual: "Manual." }), "/manual")
-  withColocatedAgentSkills(manual, { local: skills.review })
+  const local = { content: "Local.", workspacePath: ".agents/skills/local/SKILL.md" }
+  withColocatedAgentSkills(manual, { local })
   expect(Reflect.get(manual, colocatedAgentSkillsSymbol)).toMatchObject({
-    review: skills.review, local: skills.review,
+    review: skills.review, local,
     "__vitehubAgentSkill:.agents/skills/manual/SKILL.md": { content: "Manual." },
   })
 })
@@ -99,7 +103,7 @@ it("keeps generated colocated skills available to derived definitions", async ()
       mount: ""
       workspacePath: string
     }>) => object
-    const base = defineAgent({ driver: "codex", workspace: {} })
+    const base = defineAgent({ driver: codexDriver(), workspace: {} })
     const encodedSkills = {
       review: {
         content: Buffer.from("Review.").toString("base64"),
@@ -121,7 +125,7 @@ it("keeps generated colocated skills available to derived definitions", async ()
     const discoveredChild = decorate(child, "/child", undefined, undefined)
     expect(Reflect.get(discoveredChild, colocatedAgentSkillsSymbol)).toEqual(Reflect.get(child, colocatedAgentSkillsSymbol))
 
-    const lateParent = defineAgent({ driver: "codex", workspace: {} })
+    const lateParent = defineAgent({ driver: codexDriver(), workspace: {} })
     const lateChild = defineAgent({ extends: lateParent })
     const decoratedLateChild = decorate(lateChild, "/late-child", undefined, undefined)
     decorate(lateParent, "/late-parent", undefined, encodedSkills)
@@ -134,10 +138,10 @@ it("keeps generated colocated skills available to derived definitions", async ()
     const inheritedOnly = defineAgent({ extends: runnable })
     const discoveredInheritedOnly = decorate(inheritedOnly, "/child", undefined, undefined)
     decorate(runnable, "/parent", undefined, encodedSkills)
-    await runAgent(discoveredInheritedOnly as typeof inheritedOnly, { runtime: "unknown", memo: vi.fn(), waitUntil: vi.fn() }, { prompt: "hello" })
+    await runAgentWithContext(discoveredInheritedOnly as typeof inheritedOnly, { runtime: "unknown", memo: vi.fn(), waitUntil: vi.fn() }, { prompt: "hello" })
     expect(seen).toEqual([Reflect.get(runnable, colocatedAgentSkillsSymbol)])
     expect(seen[0]).toMatchObject({ review: { content: new TextEncoder().encode("Review.") } })
-    const manual = agentWithSkills(defineAgent({ driver: "codex", workspace: {} }), { manual: "Manual.", review: "Manual review." })
+    const manual = agentWithSkills(defineAgent({ driver: { model }, workspace: {} }), { manual: "Manual.", review: "Manual review." })
     const manualDiscovered = decorate(manual, "/manual", undefined, {
       ...encodedSkills,
       "__vitehubAgentSkill:.agents/skills/review/SKILL.md": encodedSkills.review,

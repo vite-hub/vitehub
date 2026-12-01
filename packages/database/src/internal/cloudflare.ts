@@ -1,6 +1,85 @@
-import { resolveConfigValue } from "../config-value.ts"
+import { isPlainObject } from "@vite-hub/internal/object"
 
-import type { DatabaseConfigValue, ResolvedDBViteConfig } from "../types.ts"
+import { resolveConfigValue, withConfigValueFallback } from "../config-value.ts"
+import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+
+import type { CloudflareD1BindingConfig, CloudflareD1Projection, DatabaseConfigValue, DatabaseOptions, ResolvedDBViteConfig, RuntimeDrizzleDatabaseConfig } from "../types.ts"
+
+export function cloudflareOptions(
+  options: DatabaseOptions | undefined,
+): CloudflareD1BindingConfig | undefined {
+  if (options === false || !options || options.driver !== "cloudflare") return
+  const value: CloudflareD1BindingConfig = {}
+  if (options.binding !== undefined) value.binding = options.binding
+  if (options.databaseId !== undefined) value.databaseId = options.databaseId
+  if (options.databaseName !== undefined) value.databaseName = options.databaseName
+  if (options.cloudflare?.http !== undefined) value.http = options.cloudflare.http
+  if (options.migrationsTable !== undefined) value.migrationsTable = options.migrationsTable
+  if (options.previewDatabaseId !== undefined) value.previewDatabaseId = options.previewDatabaseId
+  if (options.readReplication !== undefined) value.readReplication = options.readReplication
+  return Object.keys(value).length ? value : undefined
+}
+
+export function mergeCloudflareConfig(
+  defaults: CloudflareD1BindingConfig | undefined,
+  definition: CloudflareD1BindingConfig | undefined,
+  ownsResource = definition?.databaseId !== undefined || definition?.databaseName !== undefined,
+): CloudflareD1BindingConfig | undefined {
+  if (!defaults) return definition
+  if (!definition && !ownsResource) return defaults
+  definition ??= {}
+  const value: CloudflareD1BindingConfig = { ...defaults }
+  if (definition.binding !== undefined) value.binding = definition.binding
+  if (ownsResource) {
+    value.databaseId = definition.databaseId
+    value.databaseName = definition.databaseName
+  }
+  const defaultHttp = defaults.http
+  const definitionHttp = definition.http
+  if (definitionHttp !== undefined) {
+    value.http = definitionHttp !== true && defaultHttp && defaultHttp !== true
+      ? {
+          authToken: definitionHttp.authToken ?? defaultHttp.authToken,
+          url: definitionHttp.url ?? defaultHttp.url,
+        }
+      : definitionHttp
+  }
+  if (definition.migrationsTable !== undefined) value.migrationsTable = definition.migrationsTable
+  if (definition.readReplication !== undefined) value.readReplication = definition.readReplication
+  if (ownsResource || definition.previewDatabaseId !== undefined) value.previewDatabaseId = definition.previewDatabaseId
+  return value
+}
+
+export function resolveRuntimeCloudflareConfig(
+  defaults: CloudflareD1BindingConfig | undefined,
+  definition: CloudflareD1BindingConfig | undefined,
+  options: Partial<CloudflareD1Projection> & { migrationsDir?: string, name: string },
+) {
+  const inheritsResource = options.resource !== "configured" && definition?.databaseId === undefined && definition?.databaseName === undefined
+  const value = mergeCloudflareConfig(defaults, definition, !inheritsResource)
+  if (!value) return
+  const inheritedBinding = options.name === "default" ? defaults?.binding : undefined
+  const binding = options.resource === "opaque" && !inheritsResource
+    ? undefined
+    : definition?.binding?.trim() || options.binding
+      || (inheritsResource || !defaults ? resolveCloudflareD1BindingName(options.name, inheritedBinding) : undefined)
+  const config: CloudflareD1BindingConfig & { migrationsDir?: string } = { ...value, binding }
+  if (inheritsResource || options.resource !== "opaque") config.databaseId = withConfigValueFallback(config.databaseId, options.provisionedId)
+  if (options.migrationsDir) config.migrationsDir = options.migrationsDir
+  return config
+}
+
+/**
+ * Applies the `vite dev` switch between local SQLite and the real D1 database. A Database is remote when its
+ * Definition sets `remote: true` or its D1 config sets `cloudflare.http`. A remote Database queries D1 over HTTP,
+ * with `http: true` unless the config names a proxy. Only modules generated for `vite dev` call this.
+ */
+export function resolveDevRemoteConfig<TConfig extends RuntimeDrizzleDatabaseConfig>(config: TConfig, remote: boolean | undefined): TConfig {
+  const http = config.cloudflare?.http
+  if (remote === false && http) throw databaseErrorDiagnostics.DATABASE_REMOTE_CONFLICT({ database: config.name })
+  if (remote !== true && !http) return config
+  return { ...config, cloudflare: { ...config.cloudflare, http: http ?? true }, remote: true }
+}
 
 interface CloudflareD1ProvisionState {
   cloudflare?: {
@@ -58,21 +137,29 @@ function resolveProvisionedD1Id(provisionState: CloudflareD1ProvisionState | und
   return provisionState?.cloudflare?.d1?.[name]
 }
 
-export function resolveCloudflareD1BindingName(database: string, binding: string | undefined) {
+function resolveNonEmptyConfigValue(value: DatabaseConfigValue | undefined) {
+  const resolved = resolveConfigValue(value)
+  return resolved?.trim() ? resolved : undefined
+}
+
+function resolveBindingName(prefix: string, database: string, binding: string | undefined) {
   const trimmed = typeof binding === "string" ? binding.trim() : ""
   if (trimmed) return trimmed
-  if (database === "default") return "DB"
+  if (database === "default") return prefix
   const suffix = database
     .replace(/[^a-z0-9]+/gi, "_")
     .replace(/^_+|_+$/g, "")
     .replace(/_+/g, "_")
     .toUpperCase()
-  return `DB_${suffix || "DATABASE"}`
+  return `${prefix}_${suffix || "DATABASE"}`
 }
 
-function resolveDatabaseId(config: ResolvedDBViteConfig, name: string, provisionState: CloudflareD1ProvisionState | undefined): string | undefined {
-  return resolveConfigValue(config.databases[name]?.cloudflare?.databaseId)
-    ?? resolveProvisionedD1Id(provisionState, name)
+export function resolveCloudflareD1BindingName(database: string, binding: string | undefined) {
+  return resolveBindingName("DB", database, binding)
+}
+
+export function resolveCloudflareHyperdriveBindingName(database: string, binding: string | undefined) {
+  return resolveBindingName("HYPERDRIVE", database, binding)
 }
 
 function createUnresolvedBinding(
@@ -81,17 +168,18 @@ function createUnresolvedBinding(
   database: CloudflareD1BindingInput,
   reason: CloudflareD1UnresolvedBindingReason,
 ): CloudflareD1UnresolvedBinding {
-  const databaseName = resolveConfigValue(database.databaseName)
-  const previewDatabaseId = resolveConfigValue(database.previewDatabaseId)
-  return {
+  const databaseName = resolveNonEmptyConfigValue(database.databaseName)
+  const previewDatabaseId = resolveNonEmptyConfigValue(database.previewDatabaseId)
+  const unresolved: CloudflareD1UnresolvedBinding = {
     binding,
     database: name,
-    ...(databaseName ? { databaseName } : {}),
     ...(database.migrationsDir ? { migrationsDir: database.migrationsDir } : {}),
     ...(database.migrationsTable ? { migrationsTable: database.migrationsTable } : {}),
     ...(previewDatabaseId ? { previewDatabaseId } : {}),
     reason,
   }
+  if (databaseName?.trim()) unresolved.databaseName = databaseName
+  return unresolved
 }
 
 export function resolveCloudflareD1Binding(
@@ -100,17 +188,20 @@ export function resolveCloudflareD1Binding(
 ): ResolvedCloudflareD1Binding {
   const database = input.database?.trim() || "default"
   const bindingName = resolveCloudflareD1BindingName(database, input.binding)
-  const databaseId = resolveConfigValue(input.databaseId) ?? resolveProvisionedD1Id(options.provisionState, database)
-  const databaseName = resolveConfigValue(input.databaseName)
-  const previewDatabaseId = resolveConfigValue(input.previewDatabaseId)
+  const configuredId = resolveConfigValue(input.databaseId)
+  const databaseId = typeof configuredId !== "undefined"
+    ? (configuredId.trim() ? configuredId : undefined)
+    : resolveProvisionedD1Id(options.provisionState, database)
+  const databaseName = resolveNonEmptyConfigValue(input.databaseName)
+  const previewDatabaseId = resolveNonEmptyConfigValue(input.previewDatabaseId)
 
-  if (!databaseId) {
+  if (!databaseId?.trim()) {
     return {
       bindingName,
       unresolved: createUnresolvedBinding(database, bindingName, input, "missing-database-id"),
     }
   }
-  if (!databaseName) {
+  if (!databaseName?.trim()) {
     return {
       bindingName,
       unresolved: createUnresolvedBinding(database, bindingName, input, "missing-database-name"),
@@ -136,21 +227,32 @@ export function resolveCloudflareD1Bindings(
 ): ResolvedCloudflareD1Bindings {
   const d1Databases: CloudflareD1WranglerBinding[] = []
   const unresolved: CloudflareD1UnresolvedBinding[] = []
+  const bindingDatabases = new Map<string, string>()
 
   for (const name of config.databaseNames) {
     const database = config.databases[name]?.cloudflare
     if (!database) continue
+    // HTTP-backed D1 Definitions use the HTTP runtime and are not emitted as
+    // native Wrangler d1_databases bindings.
+    if (database.http) continue
 
     const projection = resolveCloudflareD1Binding({
       database: name,
       binding: database.binding,
-      databaseId: resolveDatabaseId(config, name, options.provisionState),
+      databaseId: database.databaseId,
       databaseName: database.databaseName,
       migrationsDir: database.migrationsDir,
       migrationsTable: database.migrationsTable,
       previewDatabaseId: database.previewDatabaseId,
-    })
-    if (projection.d1Database) d1Databases.push(projection.d1Database)
+    }, { provisionState: options.provisionState })
+    if (projection.d1Database) {
+      const previous = bindingDatabases.get(projection.bindingName)
+      if (previous) {
+        throw databaseErrorDiagnostics.DATABASE_BINDING_CONFLICT({ binding: projection.bindingName, first: `The Database Definitions "${previous}"`, kind: "D1", second: `"${name}"` })
+      }
+      bindingDatabases.set(projection.bindingName, name)
+      d1Databases.push(projection.d1Database)
+    }
     if (projection.unresolved) unresolved.push(projection.unresolved)
   }
 
@@ -190,4 +292,35 @@ function isCloudflareD1WranglerBinding(value: unknown): value is CloudflareD1Wra
   return typeof binding.binding === "string"
     && typeof binding.database_id === "string"
     && typeof binding.database_name === "string"
+}
+
+export interface CloudflareHyperdriveWranglerBinding {
+  binding: string
+  id: string
+}
+
+/** Lists the Wrangler Hyperdrive bindings of Postgres Definitions that resolve a Hyperdrive id at build time. */
+export function resolveCloudflareHyperdriveBindings(config: ResolvedDBViteConfig): CloudflareHyperdriveWranglerBinding[] {
+  const bindings: CloudflareHyperdriveWranglerBinding[] = []
+  const owners = new Map<string, { database: string, id: string }>()
+  for (const name of config.databaseNames) {
+    const hyperdrive = config.databases[name]?.hyperdrive
+    const id = resolveConfigValue(hyperdrive?.hyperdriveId)?.trim()
+    if (!hyperdrive || !id) continue
+    const previous = owners.get(hyperdrive.binding)
+    if (previous?.id === id) continue
+    if (previous) {
+      throw databaseErrorDiagnostics.DATABASE_BINDING_CONFLICT({ binding: hyperdrive.binding, first: `The Database Definitions "${previous.database}"`, kind: "Hyperdrive", second: `"${name}"` })
+    }
+    owners.set(hyperdrive.binding, { database: name, id })
+    bindings.push({ binding: hyperdrive.binding, id })
+  }
+  return bindings
+}
+
+/** Adds generated Hyperdrive bindings to Wrangler config. A generated binding replaces one with the same name. */
+export function mergeCloudflareHyperdriveBindings(current: unknown, generated: CloudflareHyperdriveWranglerBinding[]): unknown[] {
+  const generatedNames = new Set(generated.map(binding => binding.binding))
+  const kept = Array.isArray(current) ? current.filter(binding => !isPlainObject(binding) || !generatedNames.has(String(binding.binding))) : []
+  return [...kept, ...generated]
 }

@@ -1,61 +1,204 @@
 ---
 title: Runtime and host support
-description: Check which ViteHub contracts exist for each host and how the repository proves them.
+description: Check which ViteHub contracts exist for each host and whether CI tests them live, locally, or not at all.
 navigation.title: Support matrix
 navigation.order: 41
 navigation.group: Choose a target
 icon: i-lucide-table-properties
 ---
 
-Use this page before you claim that a feature works on a host. The first table
-names the provider that each primitive uses on each host. The second table shows
-how the repository proves each host and how fresh that proof is.
-`Package-specific` means support belongs to the named package or generated
-output, not the host as a whole.
+Use this page before you claim that a feature works on a host. Each row is a
+server primitive, an app feature, or a deployment contract, and each column is a
+host. Hover over a cell to see the provider that the host uses and the limits of
+that support. [Test status](#test-status) says what CI checks on each host.
+`Package-specific` means that the app must select the provider explicitly, or
+that support belongs to the named package or generated output, not the host as
+a whole.
 
+The primitive and feature rows come from the ViteHub feature catalog in
+`@vite-hub/internal/features`. A cell says what `vitehub({...})` does when the
+app enables the feature for that host, including requirements from features it
+enables implicitly. Comments and Connections require a hosted
+`database.connection` on Vercel, Netlify, and Deno. The Local Vite column is
+`vite dev` with the default Node host; development with a different host can
+select different providers. The Nitro and UnJS column describes generic Nitro output.
+
+::support-matrix
 ## Server primitives
 
-| Primitive  | Local Vite       | Cloudflare            | Vercel                | Netlify              | Deno           | Nitro and UnJS | Node and self-hosted  |
-| ---------- | ---------------- | --------------------- | --------------------- | -------------------- | -------------- | -------------- | --------------------- |
-| Browser    | Local provider   | Browser Run           | —                     | —                    | —                    | —              | Local provider        |
-| Blob       | `fs`             | R2                    | Vercel Blob           | Netlify Blobs        | S3-compatible  | Host driver    | `fs` or S3-compatible |
-| Database   | SQLite           | D1                    | libSQL or D1 HTTP     | libSQL               | libSQL         | Nuxt D1        | SQLite or libSQL      |
-| Email      | Resend           | Cloudflare Email      | Resend                | Resend               | Resend         | Host driver    | Resend or custom      |
-| KV         | `fs-lite`        | Workers KV            | Upstash Redis         | Upstash Redis        | Deno KV        | Host driver    | `fs-lite` or Upstash  |
-| Queue      | Discovery only   | Cloudflare Queues     | Vercel Queues         | Cloudflare or Vercel | —              | Cloudflare or Vercel | —                     |
-| Rate Limit | `memory`         | Rate Limiting binding | —                     | —                    | —              | Cloudflare     | `memory`              |
-| Realtime   | `memory`         | Durable Objects       | —                     | —                    | —              | Host authority | `memory`              |
-| Sandbox    | Box provider     | Cloudflare Sandbox    | Vercel Sandbox        | Vercel Sandbox       | —              | Cloudflare or Vercel | Box provider          |
-| Schedule   | Local or process | Cron triggers         | Vercel Cron Jobs      | Scheduled functions  | Standalone `Deno.cron` | Provider Wake  | Process runtime       |
-| Workflow   | OpenWorkflow     | Cloudflare Workflows  | Vercel Workflow       | OpenWorkflow         | OpenWorkflow   | Host provider  | OpenWorkflow          |
-| Workspace  | Local or memory  | Artifacts or GitHub   | Vercel Blob or GitHub | GitHub               | GitHub         | Host store     | Local or GitHub       |
+<!-- support-matrix:server-primitives:start -->
+| Primitive | Local Vite | Cloudflare | Vercel | Netlify | Deno | Nitro and UnJS | Node and self-hosted |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Browser | — | Browser Run | — | — | — | — | — |
+| Blob | fs | R2 | Vercel Blob | Netlify Blobs | S3 | Host driver | fs / S3 |
+| Cache | fs-lite | Workers KV | Runtime Cache | KV | Deno KV | Host driver | fs-lite |
+| Database | SQLite | D1 | libSQL / D1 / Postgres | libSQL / D1 / Postgres | libSQL / D1 / Postgres | Nuxt D1 | SQLite / libSQL / Postgres |
+| Email | Log | Cloudflare Email | Resend | Resend | Resend | Host driver | Resend / SMTP / custom |
+| KV | fs-lite | Workers KV | Upstash | Upstash / Redis | Deno KV | Host driver | Redis / Postgres / fs-lite |
+| Queue | Local driver | Queues | Vercel Queues | — | — | Cloudflare / Vercel | Postgres / local driver |
+| Rate Limit | memory | Cloudflare | KV (Upstash) | — | — | Cloudflare / KV | memory, or KV |
+| Realtime | memory | Durable Objects | Redis or Postgres | — | — | Host driver | Postgres or Redis |
+| Sandbox | Docker | CF Sandbox | Vercel Sandbox | Vercel Sandbox | — | Cloudflare / Vercel / Docker | Docker |
+| Schedule | Local / process | Cron triggers | Vercel Cron | Scheduled fn | Deno.cron | Provider Wake | process |
+| Workflow | OpenWorkflow | CF Workflows | Vercel Workflow | OpenWorkflow | OpenWorkflow | Host provider | OpenWorkflow |
+| Workspace | local / memory | Artifacts / GitHub | memory / Blob / GitHub | GitHub | GitHub | Host store | local / GitHub |
+<!-- support-matrix:server-primitives:end -->
 
-Names in this table are concrete built-in providers or adapters. Browser Definitions currently require the Cloudflare preset; local Wrangler can connect to Browser Run with remote mode. Trusted local and self-hosted Node processes can call `createBrowser({ provider: localBrowser({ executablePath }) })`, but Browser Definitions do not select that provider. Email's boolean default selects Cloudflare Email only on the Cloudflare preset; every other host requires the explicit built-in Resend driver or a programmatic custom driver. Realtime production uses Cloudflare Durable Objects or explicitly selected memory on a single-process Node server; distributed Vercel, Netlify, and Deno presets reject memory. A remote provider shown under Netlify, Deno, Nitro, or Node is an explicit package choice, not host inference. Local filesystem and memory options remain single-process development providers.
+## Agents and app features
 
-Local Vite discovers Queue Definitions and generates provider output, but it does not deliver Queue Jobs. Netlify requires an explicit Cloudflare or Vercel Queue Provider because it cannot infer one. Netlify can use an explicit Vercel Sandbox provider when Vercel credentials are configured; the Cloudflare Sandbox provider requires a Cloudflare binding and cannot run on Netlify.
+<!-- support-matrix:application-features:start -->
+| Feature | Local Vite | Cloudflare | Vercel | Netlify | Deno | Nitro and UnJS | Node and self-hosted |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Agent | Nitro | Nitro | Nitro | Nitro | Nitro | Agent routes | Nitro |
+| Auth | Better Auth | Better Auth | Better Auth | Better Auth | Better Auth | Auth route | Better Auth |
+| Channels | Nitro | Nitro | Nitro | Nitro | Nitro | Agent routes | Nitro |
+| Comments | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
+| Connections | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
+| Console | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro routes | Nitro |
+| Env | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro runtime | Nitro |
+| I18n | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 |
+| MCP server | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro route | Nitro |
+| Observability | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog |
+<!-- support-matrix:application-features:end -->
 
-## Deployment and proof
+## Deployment
 
 | Contract                  | Local Vite          | Cloudflare           | Vercel               | Netlify                      | Deno                         | Nitro and UnJS               | Node and self-hosted         |
 | ------------------------- | ------------------- | -------------------- | -------------------- | ---------------------------- | ---------------------------- | ---------------------------- | ---------------------------- |
 | Runtime helpers           | **Available**       | **Package-specific** | **Package-specific** | **Package-specific**         | **Package-specific**         | **Package-specific**         | **Package-specific**         |
 | Local providers           | **Available**       | **Package-specific** | **Package-specific** | **Package-specific**         | **Package-specific**         | **Not provided**             | **Local-only**               |
 | Provision support         | **Not provided**    | **Package-specific** | **Package-specific** | **Not provided**             | **Not provided**             | **Not provided**             | **Not provided**             |
-| Generated Provider Output | — | [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32939970902) (last observed 2026-08-26; stale after 30 days) | [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32939970902) (last observed 2026-08-26; stale after 30 days) | [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32939970902) (last observed 2026-08-26; stale after 30 days) | [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32939970902) (last observed 2026-08-26; stale after 30 days) | [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32939970902) (last observed 2026-08-26; stale after 30 days) | — |
-| Contract tests | [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32939970902) (last observed 2026-08-26; stale after 30 days) | [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32939970902) (last observed 2026-08-26; stale after 30 days) | [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32939970902) (last observed 2026-08-26; stale after 30 days) | [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32939970902) (last observed 2026-08-26; stale after 30 days) | [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32939970902) (last observed 2026-08-26; stale after 30 days) | [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32939970902) (last observed 2026-08-26; stale after 30 days) | [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32939970902) (last observed 2026-08-26; stale after 30 days) |
-| Local Provider Run | — | [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32939970902) (last observed 2026-08-26; stale after 30 days) | [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32939970902) (last observed 2026-08-26; stale after 30 days) | [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32939970902) (last observed 2026-08-26; stale after 30 days) | **Not published** | **Not published** | **Not published** |
-| Live Smoke | — | **Stopped at provision** [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32928943031) (last observed 2026-08-26; stale after 2 days) | **Stopped at provision** [Evidence](https://github.com/vite-hub/vitehub/actions/runs/32928943031) (last observed 2026-08-26; stale after 2 days) | **Not published** | **Not published** | **Not published** | **Not published** |
+::
 
-Cloudflare's nightly target includes nine primitives, including Rate Limit. Vercel targets eight because ViteHub has no native Vercel Rate Limit driver. Browser and Agent routes have contract tests but are outside those deployed runs.
+## Provider notes
+
+The table names built-in providers or adapters.
+
+- **Browser:** Only Cloudflare has a built-in provider, Browser Run. Local Wrangler can reach it in remote mode. On other hosts, Browser Definitions connect to the remote Chromium of `BROWSER_CDP_URL`, or on Node and Docker start the local Chromium of `BROWSER_EXECUTABLE_PATH`. Quick actions need Browser Run. See [Browser hosts](/docs/browser/hosts).
+- **Email:** `email: true` selects Cloudflare Email on the Cloudflare host. On other hosts, `vite dev` keeps each message in the development outbox and sends nothing, and a production build fails with `VITE_HUB_R0089` until you set `email.driver`, such as `resend`.
+- **Realtime:** Production uses Cloudflare Durable Objects on Cloudflare. On Node, `auto` picks Redis with `REDIS_URL` or a Redis `KV_URL`, else Postgres with `REALTIME_POSTGRES_URL` or a Postgres Default Database, else memory in one process. On Vercel, Functions serve the WebSockets and `auto` picks the same way, but it has no memory fallback: without Redis or Postgres the first connection fails with `REALTIME_MISSING_SHARED_BUS`. Netlify and Deno builds with Realtime Definitions fail.
+
+Local Vite delivers Queue Jobs in the dev server through the local driver, which stores jobs in `.vitehub/data/queue`. For every Queue driver, development follows the retry, delay, and size rules of the driver of the build, and `vitehub queue jobs list` shows the jobs. The build still generates the hosted driver output. `vitehub({ queue: true })` fails on Netlify because `queue` has no driver option. Compose `hubQueue({ driver })` to select the Cloudflare or Vercel Queue driver there. `vitehub({ sandboxTask: true })` runs each Sandbox Task in a Docker container on the Node host and in Local Vite, and fails on the Netlify host. Set `sandboxTask: { driver: 'vercel' }` to use Vercel Sandbox with Vercel credentials. Cloudflare Sandbox works only on the Cloudflare host, because it needs a Cloudflare binding.
+
+Workspace on Cloudflare uses the memory store by default, so its state stays in one Worker isolate. Select the Cloudflare Artifacts or GitHub Workspace Store for durable state. On other hosts, `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN` at build time selects Vercel Blob. Without them at build time, Vercel uses process-local memory. On the other hosts, Workspace Definitions without a Workspace `store` or `root` check them at runtime and use local files when they are missing. Realtime on Node and Vercel shares rooms across instances with Redis or Postgres. With `memory`, rooms stay in one process.
+
+When enabled, Workflow defaults to OpenWorkflow on Node and in Local Vite with the `node` preset, and each server runs the OpenWorkflow worker. It uses `OPENWORKFLOW_POSTGRES_URL`, then the app's Postgres Default Database, else a SQLite file on one host. Local Vite uses the SQLite file unless `workflow.remote` is `true`. On Node with Workflow enabled, Agent turns are OpenWorkflow runs: any server's worker executes them, and a queued turn runs after a restart. Deno builds with Workflow enabled require a driver or OpenWorkflow storage. Netlify requires an explicit `workflow.driver`. An explicit `workflow.driver` always wins.
+
+## Test status
+
+The tables show what CI exercises on each host. See the [live smoke runs](https://github.com/vite-hub/vitehub/actions/workflows/live-smoke.yml) for the latest results.
+
+- **Live tested:** a nightly CI job deploys the shared playground to the real host and calls the primitive.
+- **Live tested (markers missing):** the nightly smoke runs, but it does not see the expected job markers.
+- **Tested locally:** CI calls the primitive on a local runtime of the host, such as Wrangler, a Vercel function bridge, or Node. No CI job calls it on the real host.
+- **Experimental:** ViteHub has a provider or output for the host, but no CI run calls the primitive there. Unit tests, mocks, or build-output checks can exist.
+
+| Host | Status | What CI checks |
+| --- | --- | --- |
+| Cloudflare | Live tested | The live smoke calls the nine primitives in the next table. CI on `main` runs the same checks, except Sandbox, on Wrangler. |
+| Vercel | Live tested | The live smoke calls the eight primitives in the next table. CI on `main` runs Database, KV, Schedule, and Workflow on a local function bridge with local Redis and libSQL. |
+| Netlify | Experimental | CI on `main` builds one Agent app and sends one chat request to it through Netlify CLI. No CI run calls a primitive on Netlify. |
+| Deno | Experimental | CI builds one app and starts its Deno server. No CI run calls a primitive on Deno. |
+| Node and self-hosted | Tested locally | Package tests run Node providers, such as Blob `fs`, KV `fs-lite`, the local Queue, and Rate Limit `memory`. Service tests run Database, KV, and Schedule with real Postgres and Redis. No CI job deploys a Node server. |
+
+Local Vite and Nitro and UnJS have no test status. Local Vite is the dev server, and Nitro is integration glue.
+
+On Cloudflare and Vercel, the status changes per primitive. A dash means that the host has no provider for the primitive.
+
+<!-- support-matrix:test-status:start -->
+| Primitive | Cloudflare | Vercel |
+| --- | --- | --- |
+| Browser | Experimental | — |
+| Blob | Live tested | Live tested |
+| Cache | Experimental | Experimental |
+| Database | Live tested | Live tested |
+| Email | Experimental | Experimental |
+| KV | Live tested | Live tested |
+| Queue | Live tested | Live tested (markers missing) |
+| Rate Limit | Live tested | — |
+| Realtime | Experimental | — |
+| Sandbox | Live tested | Live tested |
+| Schedule | Live tested | Live tested |
+| Workflow | Live tested | Live tested |
+| Workspace | Live tested | Live tested |
+<!-- support-matrix:test-status:end -->
+
+The [Vercel Queue live smoke](https://github.com/vite-hub/vitehub/actions/runs/45181386544/job/137716993575) accepted the direct send, but observed neither the direct nor the deferred job marker. Verify both paths on your deployment before relying on Vercel Queue delivery.
+
+Agent routes are not in the live smoke on any host.
+
+### Nuxt
+
+The Nuxt module has its own check. CI packs the ViteHub packages, installs them in one Nuxt app with a row for each package that `vite-hub/nuxt` installs, starts the app, and calls the routes of each row. One job runs it on the Nuxt 5 nightly and one on Nuxt 4.7 with the `nitro` package, so each cell holds for both. Each row runs in four modes: `nuxt build` with the Node server, `nuxt dev`, `nuxt build` with the `cloudflare_module` preset under `wrangler dev`, and `nuxt dev` with the Cloudflare host. `Not tested` means that the mode has a written exemption below. `Not checked yet` means that the package has no row yet.
+
+<!-- support-matrix:nuxt:start -->
+| Package | Node build | Node dev | Cloudflare build | Cloudflare dev |
+| --- | --- | --- | --- | --- |
+| `kv` | Tested | Tested | Tested | Tested |
+| `database` | Tested | Tested | Tested | Tested |
+| `blob` | Tested | Tested | Tested | Tested |
+| `cache` | Tested | Tested | Tested | Tested |
+| `sync` | Tested | Tested | Tested | Tested |
+| `rate-limit` | Tested | Tested | Tested | Tested |
+| `queue` | Tested | Tested | Tested | Tested |
+| `schedule` | Tested | Tested | Tested | Tested |
+| `workflow` | Tested | Tested | Tested | Tested |
+| `sandbox` | Tested | Tested | Not tested | Tested |
+| `realtime` | Tested | Tested | Tested | Tested |
+| `agent` | Tested | Tested | Tested | Tested |
+| `channels` | Tested | Tested | Tested | Tested |
+| `connections` | Tested | Tested | Tested | Tested |
+| `gateways` | Tested | Tested | Tested | Tested |
+| `mcp` | Tested | Tested | Tested | Tested |
+| `choices` | Tested | Tested | Tested | Tested |
+| `source` | Tested | Tested | Tested | Tested |
+| `content` | Tested | Tested | Tested | Tested |
+| `cms` | Tested | Tested | Tested | Tested |
+| `workspace` | Tested | Tested | Tested | Tested |
+| `markdown-template` | Tested | Tested | Tested | Tested |
+| `i18n` | Tested | Tested | Tested | Tested |
+| `seo` | Tested | Tested | Tested | Tested |
+| `web-container` | Tested | Tested | Tested | Tested |
+| `env` | Tested | Tested | Tested | Tested |
+| `email` | Tested | Tested | Tested | Tested |
+| `forms` | Tested | Tested | Tested | Tested |
+| `webhooks` | Tested | Tested | Tested | Tested |
+| `auth` | Tested | Tested | Tested | Tested |
+| `comments` | Tested | Tested | Tested | Tested |
+| `console` | Tested | Tested | Tested | Tested |
+| `logs` | Tested | Tested | Tested | Tested |
+| `observability` | Tested | Tested | Tested | Tested |
+| `bundle` | Tested | Tested | Tested | Tested |
+| `device` | Tested | Tested | Tested | Tested |
+| `forge` | Tested | Tested | Tested | Tested |
+| `shell` | Tested | Tested | Tested | Tested |
+| `browser` | Not tested | Not tested | Tested | Not tested |
+
+Not tested:
+
+- `sandbox`, Cloudflare build: `wrangler dev` does not start the Sandbox Container on a local machine: workerd logs `kj/timer.c++:30: overloaded: operation timed out` and then `exec() cannot be called on a container that is not running`, with rootless Docker and with rootful Docker 29. The repository's local e2e also treats Sandbox as live-only, and the `Sandbox Task Live E2E` job in live-smoke.yml runs it on Cloudflare.
+- `browser`, Node build: Browser Run is a Cloudflare binding. The Node host has no Browser provider, and vite-hub reports Browser as unsupported there.
+- `browser`, Node dev: Browser Run is a Cloudflare binding. The Node host has no Browser provider, and vite-hub reports Browser as unsupported there.
+- `browser`, Cloudflare dev: vite-hub reports Browser as unsupported in dev, and in `nuxt dev` with the Cloudflare preset the content action answers 500. `wrangler dev` on the build output runs the Browser Run binding.
+
+Packages without a row:
+
+- `cli`: The `vitehub` command, which the Database row runs.
+- `docs`: A Nuxt module of its own, `vite-hub/docs/nuxt`, that `vite-hub/nuxt` does not install. It adds Nuxt UI and owns `/sitemap.xml`, `/mcp`, and the trailing-slash rule of the site, so it cannot share the primitives app. packages/docs/test/nuxt-consumer.test.ts builds it in a Nuxt app.
+- `codemods`: Rewrites app source before it moves to ViteHub. It adds nothing to a Nuxt app.
+- `presets`: Agent presets built from the other primitives.
+- `runtime`: The shared error and request contracts of every primitive.
+- `ui`: Vue parts that the other primitives render.
+<!-- support-matrix:nuxt:end -->
 
 ## Qualifications
 
-- **Local Vite:** Active integrations expose their package imports and generated registries. Blob `fs`, KV `fs-lite`, Rate Limit `memory`, and Workspace `local` or `memory` provide local state. A local build can still generate output for an explicit or inferred hosted provider.
-- **Cloudflare:** Blob, Database, KV, Queue, Rate Limit, Sandbox, Schedule, Workflow, and Workspace run in the live playground. Browser and Agent have package-owned output outside the nightly run. Enabled integrations compose the Worker, `wrangler.json`, bindings, callbacks, and runtime modules. ViteHub can provision R2 buckets, D1 databases, KV namespaces, and Cloudflare Queues.
-- **Vercel:** Blob, Database, KV, Queue, Sandbox, Schedule, Workflow, and Workspace run in the live playground. Agent routes have separate package output outside the nightly run. Enabled integrations write Vercel Build Output, functions, routes, cron entries, and runtime modules. ViteHub can create a Blob store and configure the project environment.
-- **Netlify:** Blob uses `netlify-blobs`. Agent HTTP routes and static Schedules write functions under `.netlify/v1/functions`. CI runs the real-project fixture through Netlify CLI. ViteHub does not provide Netlify provisioning or published live proof.
-- **Deno:** Agent chat and webhook routes and KV with `deno-kv` are supported with their documented permissions. A production build stages the Nitro application and package-owned standalone Schedule output under `.output`. Compose Schedule with `hubSchedule({ providerOutput: "standalone" })`; `vitehub({ preset: "deno", schedule: true })` rejects Schedule because the facade does not own that output. ViteHub does not publish live Deno proof.
-- **Nitro and UnJS:** Auth and Agent handlers, the Schedule Nitro bridge, Workspace runtime setup, and Database Nuxt D1 wiring are package-owned integrations. Nitro is integration glue rather than a storage or execution provider. ViteHub does not provide Nitro provisioning or one unified live matrix.
-- **Node and self-hosted:** Server APIs and handlers run when their selected driver supports Node. Blob `fs`, KV `fs-lite`, Rate Limit `memory`, and Workspace `local` or `memory` are single-process providers. ViteHub does not emit one Node deployment bundle, provision a self-hosted plan, or publish one live suite.
+- **Local Vite:** Active integrations expose their imports and generated registries. Blob `fs`, KV `fs-lite`, Rate Limit `memory`, and Workspace `local` or `memory` give local state. A local build can still generate output for an explicit or detected hosted provider.
+- **Cloudflare:** Integrations build the Worker, `wrangler.json`, bindings, callbacks, and runtime modules. Browser and Agent add package-owned output. ViteHub can provision R2 buckets, D1 databases, KV namespaces, and Cloudflare Queues.
+- **Vercel:** Integrations write Vercel Build Output, functions, routes, cron entries, and runtime modules. Agent routes add package-owned output. ViteHub can create a Blob store and set the project environment.
+- **Netlify:** Blob uses `netlify-blobs`. Agent HTTP routes and static Schedules write functions under `.netlify/v1/functions`. There is no Netlify provisioning or live test.
+- **Deno:** Agent chat and webhook routes and KV with `deno-kv` need their documented permissions. A production build stages the Nitro application under `.output`. With `schedule: true`, it adds `Deno.cron` output and a `.output/main.ts` entrypoint that loads it before the server. There is no live Deno test.
+- **Nitro and UnJS:** Auth and Agent handlers, the Schedule Nitro bridge, Workspace runtime setup, and Database Nuxt D1 wiring belong to their packages. Nitro is glue, not a storage or execution provider. There is no Nitro provisioning or unified live matrix.
+- **Node and self-hosted:** Server APIs and handlers run when their driver supports Node. Blob `fs`, KV `fs-lite`, Rate Limit `memory`, and Workspace `local` or `memory` are single-process providers. ViteHub does not emit one Node deployment bundle, provision a self-hosted plan, or publish a live suite.
 
-Local memory and filesystem providers stay single-process after deployment. Generated files remain package-owned and must not be imported by application code.
+Local memory and filesystem providers stay single-process after deployment. Generated files belong to their packages. Do not import them in app code.

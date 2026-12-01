@@ -1,87 +1,109 @@
 ---
 title: Schedule
+layout: landing
 navigation.title: Overview
-description: Declare static cron schedules and manage recurring Runtime Schedules for eligible targets.
+description: Run server code on a schedule as native cron on Cloudflare, Vercel, or Netlify, or inside a long-running Node process.
 navigation.order: 1
 icon: i-lucide-calendar-clock
 ---
 
-::product-hero{tagline="Run server code at cron times from a file that builds to Cloudflare, Vercel, or Deno cron output." hosts="Cloudflare, Vercel, Deno, Node, Docker"}
-  :::code-group
-  ```ts [Definition]
-  import { defineSchedule } from '@vite-hub/schedule'
+::product-hero{tagline="Run server code at set times. One file deploys as cron on your host." hosts="Cloudflare, Vercel, Netlify, Node, Docker"}
+  :hero-figure{name="schedule"}
+::
 
-  export default defineSchedule({
-    cron: '0 8 * * *',
-    async handler({ scheduledAt, waitUntil }) {
-      await sendDailyReport(scheduledAt)
-      waitUntil(recordDelivery())
-    },
-  })
-  ```
+::code-tree{feature="schedule"}
+```ts [server/schedules/daily-report.ts]
+import { defineSchedule } from 'vite-hub/schedule'
 
-  ```ts [Route]
-  import { schedules } from '@vite-hub/schedule/runtime'
+// Runs every day at 08:00 UTC.
+export default defineSchedule({
+  cron: '0 8 * * *',
+  handler({ scheduledAt }) {
+    console.log('Report for', scheduledAt.toISOString())
+  },
+})
+```
 
-  export default defineEventHandler(async () => {
-    return schedules.create({
-      cron: '30 8 * * 1-5',
-      id: 'weekday-report',
-      input: { prompt: 'Summarize yesterday' },
-      target: 'report',
-      timeZone: 'Europe/Copenhagen',
-    })
-  })
-  ```
+:::framework{name="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    host: 'node',
+    // Keeps Schedule Run history across restarts
+    kv: true,
+    // Checks for due schedules every minute
+    schedule: true,
+  },
+})
+```
+:::
+:::framework{name="Nitro"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { nitro } from 'nitro/vite'
+import { vitehub } from 'vite-hub'
 
-  ```ts [Agent]
-  import { defineAgent } from 'vite-hub/agent'
-  import { schedule } from 'vite-hub/agent/capabilities'
+export default defineConfig({
+  plugins: [
+    vitehub({
+      host: 'node',
+      // Keeps Schedule Run history across restarts
+      kv: true,
+      // Checks for due schedules every minute
+      schedule: true,
+    }),
+    nitro(),
+  ],
+})
+```
+:::
+:::framework{name="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
 
-  export default defineAgent({
-    driver: { model: 'openai/gpt-5.1-mini' },
-    capabilities: [
-      schedule({
-        allowSelfTarget: true,
-        delivery: 'origin',
-        mode: 'write',
-        timeZone: 'Asia/Bangkok',
-      }),
-    ],
-  })
-  ```
+export default defineConfig({
+  plugins: [
+    vitehub({
+      host: 'node',
+      // Keeps Schedule Run history across restarts
+      kv: true,
+      // Checks for due schedules every minute
+      schedule: true,
+    }),
+  ],
+})
+```
+:::
+::
 
-  ```bash [CLI]
-  pnpm vitehub schedule list
-  pnpm vitehub schedule runs weekday-report --limit 5 --json
-  pnpm vitehub schedule run-runtime weekday-report
-  ```
+::product-features
+  :::product-feature-item{title="One file per schedule" icon="i-lucide-file-code-2" to="/docs/schedule/configure#define-a-static-schedule"}
+  Create a file in `server/schedules`. The file name is the schedule name. Cron uses UTC unless you set `timeZone`.
+  :::
+
+  :::product-feature-item{title="Test without waiting" icon="i-lucide-play-circle" to="/docs/schedule/configure#schedule-definition-options"}
+  Run a Static Schedule by hand with `vitehub schedule run` or from the Console, unless it sets `manual: false`.
+  :::
+
+  :::product-feature-item{title="Uses the cron your host has" icon="i-lucide-cloud-cog" to="/docs/schedule/hosts#provider-output"}
+  On Cloudflare and Vercel, the build writes the host's cron settings.
+  :::
+
+  :::product-feature-item{title="Start a schedule from code" icon="i-lucide-calendar-clock" to="/docs/schedule/server-api#start-a-schedule-from-code"}
+  Leave out `cron`, then call `startSchedule()` with a time or a cron that your users pick. It survives restarts.
+  :::
+
+  :::product-feature-item{title="Run on your own server" icon="i-lucide-server" to="/docs/schedule/configure#configure-the-vite-integration"}
+  On Node, a long-running server process checks for due schedules each minute. Not for serverless hosts.
   :::
 ::
 
+::agent-only{skill="schedule"}
+Use Schedule for recurring wakeups or static cron declarations. When users pick the time, such as reminders, define the Schedule without `cron` and call `startSchedule(name, { at | cron, timeZone, payload })` from `vite-hub/schedule`. A scheduled run should hand off to idempotent application or Agent work.
 
-::product-features
-  :::product-feature-item{title="The file is the schedule, in UTC" icon="i-lucide-code-2" to="/docs/schedule/configure#define-a-static-schedule"}
-  Deploys with the app; `manual: true` allows runs outside the cron.
-  :::
+Keep the schedule definition separate from the work it starts. Use a stable key and record the last completed run when the action must not repeat.
 
-  :::product-feature-item{title="Create recurring work while the app runs" icon="i-lucide-calendar-clock" to="/docs/schedule/server-api"}
-  `schedules.create()` stores a cron for an opted-in target, with `timeZone`.
-  :::
-
-  :::product-feature-item{title="An Agent can schedule its own turns" icon="i-lucide-bot" to="/docs/schedule/agent-capability"}
-  One `cronjob` tool, limited by `targets` and gated by `policy`.
-  :::
-
-  :::product-feature-item{title="One long-lived process runs every schedule" icon="i-lucide-cpu" to="/docs/schedule/configure#configure-the-vite-integration"}
-  On Node, it scans once per minute; never use a serverless host.
-  :::
-
-  :::product-feature-item{title="Inspect schedules and runs from the CLI" icon="i-lucide-terminal" to="/docs/schedule/hosts"}
-  Lists Runtime Schedules with their next due time and last run.
-  :::
-
-  :::product-feature-item{title="Cron output stays portable" icon="i-lucide-calendar-clock" to="/docs/schedule/server-api"}
-  One schedule definition builds to the host's native trigger format.
-  :::
+Prove one manual run, one scheduled wake, retry or overlap behavior, and the terminal state. Inspect generated cron or provider output.
 ::

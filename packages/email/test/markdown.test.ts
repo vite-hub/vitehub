@@ -39,6 +39,12 @@ describe("renderEmailMarkdown", () => {
     })
   })
 
+  it("rejects a binding used as the link destination", async () => {
+    await expect(renderEmailMarkdown("[Open and share your visual recap]({{ data.url }})", {
+      data: { url: "https://prs.onmax.me/recap/2026-09" },
+    })).rejects.toThrow("Use [label](){:href=\"data.url\"}.")
+  })
+
   it("rejects a scalar link destination whose meaning would change", async () => {
     await expect(renderEmailMarkdown("[Open recap](){:href=\"data.url\"}", {
       data: { url: "https://example.com/?x=&#x29;*Injected*" },
@@ -82,5 +88,20 @@ describe("renderEmailMarkdown", () => {
       html: "<p><a href=\"web+demo://host/folder%5Citem\">Open item</a></p>",
       text: "[Open item](web+demo://host/folder%5Citem)",
     })
+  })
+
+  it("fills the subject frontmatter as plain text and leaves it out of the body", async () => {
+    await expect(renderEmailMarkdown("---\nsubject: Your *recap* for {{ data.month }}\n---\n\nHello {{ data.month }}", {
+      data: { month: "{{ data.secret }}", secret: "leak" },
+    })).resolves.toEqual({
+      subject: "Your *recap* for {{ data.secret }}",
+      html: "<p>Hello {{ data.secret }}</p>",
+      text: "Hello {{ data.secret }}",
+    })
+  })
+
+  it("rejects frontmatter other than a string subject", async () => {
+    await expect(renderEmailMarkdown("---\ntitle: Hi\n---\n\nHello")).rejects.toMatchObject({ code: "EMAIL_TEMPLATE_FRONTMATTER_INVALID" })
+    await expect(renderEmailMarkdown("---\nsubject: [Hi]\n---\n\nHello")).rejects.toMatchObject({ code: "EMAIL_TEMPLATE_FRONTMATTER_INVALID" })
   })
 })

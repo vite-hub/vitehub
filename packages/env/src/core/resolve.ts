@@ -4,11 +4,14 @@ import { resolve } from "node:path"
 import { promisify } from "node:util"
 
 import { parseSchema } from "../schema.ts"
-import { runtimeValueSchema } from "./declarations.ts"
-import { envValueTypeName, parseEnvValue } from "./values.ts"
-import { hasRuntimeType } from "../internal/runtime-type.ts"
+import { runtimeValueSchema, schemaModuleReference } from "./declarations.ts"
+import { isRuntimeEnvEntry, isRuntimeLiteralEntry, isRuntimeProviderEntry } from "./registry.ts"
+import { envValueTypeName, parseEnvValue, schemaContainsEnum } from "./values.ts"
 import { isViteHubError } from "@vite-hub/runtime"
-import { envSourceFailed, invalidEnvDeclaration, isAbortError, missingRequiredEnv } from "./errors.ts"
+import { Diagnostic } from "nostics"
+import { envSourceFailed, envVariableClash, invalidEnvDeclaration, isAbortError, missingRequiredEnv } from "./errors.ts"
+
+import type { EnvVariableClaim } from "./errors.ts"
 
 import type {
   EnvBuildConfigOptions,
@@ -18,36 +21,35 @@ import type {
   EnvRuntimeConfigOptions,
   EnvRuntimeStaticValue,
   EnvRuntimeRegistry,
+  EnvRuntimeRegistryValue,
   EnvSource,
   EnvSourceContext,
   EnvValueSchema,
   EnvVariableDeclaration,
-  EnvViteConfigOptions,
+  EnvOptions,
   ResolvedEnvEntry,
 } from "../types.ts"
 import { envErrorDiagnostics } from "../error-diagnostics.ts"
 
 const execFileAsync = promisify(execFile)
 
-export function validateEnvConfigShape(config: EnvViteConfigOptions | undefined, _target: "vite"): void {
+const envOptionKeys = new Set<string>(["define", "diagnostics", "prefix", "projectRoot", "providers", "public", "runtimeImports", "server"] satisfies (keyof EnvOptions)[])
+
+export function validateEnvConfigShape(config: EnvOptions | undefined, _target: "vite"): void {
   if (!config) {
     return
   }
 
-  const viteConfig = config as EnvViteConfigOptions
+  const viteConfig = config
   for (const key of Object.keys(viteConfig)) {
-    if (key !== "define" && key !== "public" && key !== "server") {
+    if (!envOptionKeys.has(key)) {
       const path = `env.${key}`
-      throw invalidEnvDeclaration(path, `Invalid declaration at ${path}. Vite env config only supports env.public, env.define, and env.server.`)
+      throw invalidEnvDeclaration(path, `Invalid declaration at ${path}. Declare Env in env.public, env.define, and env.server.`)
     }
   }
 
   for (const [key, declaration] of Object.entries(viteConfig.public || {})) {
     assertEnvVariableDeclaration(`env.public.${key}`, declaration)
-    if (declaration.mode !== "build") {
-      const path = `env.public.${key}`
-      throw invalidEnvDeclaration(path, `${path} must use mode: "build" in Vite config.`)
-    }
     if (declaration.secret) {
       const path = `env.public.${key}`
       throw invalidEnvDeclaration(path, `${path} cannot be marked secret.`)
@@ -68,10 +70,16 @@ export function createSourceContext(input: {
     },
     env: input.env,
     git: {
-      branch: () => gitOutput(input.rootDir, ["rev-parse", "--abbrev-ref", "HEAD"]),
-      commit: options => gitOutput(input.rootDir, options?.short ? ["rev-parse", "--short", "HEAD"] : ["rev-parse", "HEAD"]),
-      ref: async () => envValue(input.env, ["GIT_REF_NAME", "GITHUB_REF_NAME"]) ?? await gitOutput(input.rootDir, ["rev-parse", "--abbrev-ref", "HEAD"]),
-      sha: async options => {
+      branch: async () => {
+        const branch = envValue(input.env, ["GIT_BRANCH", "GITHUB_HEAD_REF"])
+        if (branch) return branch
+        if (Object.hasOwn(input.env, "GITHUB_REF_TYPE") && input.env.GITHUB_REF_TYPE === "branch") {
+          const refName = envValue(input.env, ["GITHUB_REF_NAME"])
+          if (refName) return refName
+        }
+        return gitOutput(input.rootDir, ["rev-parse", "--abbrev-ref", "HEAD"])
+      },
+      commit: async options => {
         const value = envValue(input.env, ["GIT_SHA", "GITHUB_SHA"])
         if (value) return options?.short ? value.slice(0, 7) : value
         return gitOutput(input.rootDir, options?.short ? ["rev-parse", "--short", "HEAD"] : ["rev-parse", "HEAD"])
@@ -79,7 +87,9 @@ export function createSourceContext(input: {
       tag: async () => {
         const tag = envValue(input.env, ["GIT_TAG"])
         if (tag) return tag
-        if (input.env.GITHUB_REF_TYPE === "tag") return envValue(input.env, ["GITHUB_REF_NAME"])
+        if (Object.hasOwn(input.env, "GITHUB_REF_TYPE") && input.env.GITHUB_REF_TYPE === "tag") {
+          return envValue(input.env, ["GITHUB_REF_NAME"])
+        }
         return await gitOutput(input.rootDir, ["describe", "--tags", "--exact-match", "HEAD"]).catch(() => undefined)
       },
     },
@@ -91,7 +101,7 @@ export function createSourceContext(input: {
 
 function envValue(env: Record<string, string | undefined>, names: string[]): string | undefined {
   for (const name of names) {
-    const value = env[name]
+    const value = Object.hasOwn(env, name) ? env[name] : undefined
     if (value) return value
   }
 }
@@ -112,7 +122,7 @@ export async function resolveBuildConfig(
 
   for (const [key, declaration] of Object.entries(declarations || {})) {
     const result = await resolveBuildConfigValue(declaration, `${input.section}.${key}`, { ...input, prefix: canonicalKey.test(key) ? input.prefix : false })
-    values[key] = result.value
+    setOwnValue(values, key, result.value)
     diagnostics.push(...result.diagnostics)
   }
 
@@ -134,84 +144,112 @@ export async function resolveEnvEntries(
   const diagnostics: EnvDiagnosticEntry[] = []
 
   for (const [key, declaration] of Object.entries(declarations || {})) {
-    const defaultValue = parseDeclarationDefault(declaration, `${input.section}.${key}`)
-    const source = resolveEnvSource(declaration, `${input.section}.${key}`, canonicalKey.test(key) ? input.prefix : false)
-    const resolvedSource = await resolveSourceValue(source, input.context)
-    const defaulted = typeof resolvedSource.value === "undefined"
-    const valueForSchema = defaulted ? defaultValue : resolvedSource.value
-    if (typeof valueForSchema === "undefined") {
-      if (declaration.required) {
-        const path = `${input.section}.${key}`
-        throw missingRequiredEnv(source.kind === "custom" ? "custom" : source.label, `Missing ${path} from ${source.label}.`, path)
-      }
-      entries.push({
-        key,
-        masked: declaration.secret,
-        source: resolvedSource.label,
-        type: declaration.type ?? "undefined",
-        value: undefined,
-      })
-      diagnostics.push({
-        exposed: declaration.secret ? `${input.exposure}, masked` : input.exposure,
-        key: `${input.section}.${key}`,
-        masked: declaration.secret,
-        mode: declaration.mode,
-        source: resolvedSource.label,
-        status: "missing",
-        timing: input.timing,
-        type: declaration.type ?? "undefined",
-      })
-      continue
-    }
-
-    const value = parseSchema(declaration.schema, valueForSchema, `${input.section}.${key}`)
-    const type = declaration.type ?? inferTypeName(value)
+    const result = await resolveBuildDeclaration(declaration, `${input.section}.${key}`, input, canonicalKey.test(key))
     entries.push({
       key,
       masked: declaration.secret,
-      source: resolvedSource.label,
-      type,
-      value,
+      source: result.source,
+      type: result.type ?? declaration.type ?? "undefined",
+      value: result.value,
     })
     diagnostics.push({
       exposed: declaration.secret ? `${input.exposure}, masked` : input.exposure,
       key: `${input.section}.${key}`,
       masked: declaration.secret,
-      mode: declaration.mode,
-      source: defaulted ? "default" : resolvedSource.label,
-      status: defaulted ? "defaulted" : "valid",
+      mode: input.section === "env.server" ? "runtime" : "build",
+      source: result.status === "defaulted" ? "default" : result.source,
+      status: result.status,
       timing: input.timing,
-      type,
+      type: result.type ?? declaration.type ?? "undefined",
     })
   }
 
   return { diagnostics, entries }
 }
 
-export function createRuntimeRegistry(declarations: EnvRuntimeConfigOptions | undefined, options: { path?: string, prefix?: string | false } = {}): EnvRuntimeRegistry {
-  const registry = buildRegistry(declarations, options.path ?? "env", options.prefix)
-  assertUniqueCanonicalNames(registry, options.path ?? "env")
-  return registry
+export interface RuntimeRegistryOptions {
+  path?: string
+  prefix?: string | false
+  /** Accept `env.schemaFrom()`. Only generated modules that import and bind the schema modules set it. */
+  schemaModules?: boolean
 }
 
-// A key such as "nested.token" or "api-key" has no unambiguous upper snake case name.
+export function createRuntimeRegistry(declarations: EnvRuntimeConfigOptions | undefined, options: RuntimeRegistryOptions = {}): EnvRuntimeRegistry {
+  const path = options.path ?? "env"
+  try {
+    const registry = buildRegistry(declarations, path, options.prefix, options.schemaModules === true)
+    assertUniqueCanonicalNames(registry, path)
+    return registry
+  }
+  catch (error) {
+    if (isClassifiedError(error)) throw error
+    throw invalidEnvDeclaration(path, `Invalid runtime declaration at ${path}. Use env(), a serializable static value, or a nested object.`)
+  }
+}
+
 const canonicalKey = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 
-function claimCanonicalName(owners: Map<string, string>, canonical: string | undefined, path: string): void {
+const builtInDeclarations = new WeakSet<object>()
+const builtInRegistryEntries = new WeakSet<object>()
+const packageDeclarations = new WeakMap<EnvVariableDeclaration, Record<string, string> | undefined>()
+const packageRegistryEntries = new WeakSet<object>()
+
+export function markPackageServerEnv(declaration: EnvVariableDeclaration, sourcePatterns?: Record<string, string>): EnvVariableDeclaration {
+  packageDeclarations.set(declaration, sourcePatterns)
+  return declaration
+}
+
+function isRuntimeRegistryGroup(value: EnvRuntimeRegistryValue): value is EnvRuntimeRegistry {
+  return !isRuntimeEnvEntry(value) && !isRuntimeLiteralEntry(value) && !isRuntimeProviderEntry(value)
+}
+
+export function deploymentServerEnvRegistry(registry: EnvRuntimeRegistry): EnvRuntimeRegistry {
+  return Object.fromEntries(Object.entries(registry).filter(([, value]) => !packageRegistryEntries.has(value)).map(([key, value]) => [
+    key,
+    isRuntimeRegistryGroup(value) ? deploymentServerEnvRegistry(value) : value,
+  ]))
+}
+
+/**
+ * Mark the Server Env declarations that ViteHub features add, such as gateway preset values. A clash between an app
+ * key and one of them then names the built-in path, so the developer can remove the app key and read that path.
+ */
+export function markBuiltInServerEnv(declarations: unknown, seen: WeakSet<object> = new WeakSet()): void {
+  if (isEnvVariableDeclaration(declarations)) {
+    builtInDeclarations.add(declarations)
+    return
+  }
+  if (!isPlainRecord(declarations) || seen.has(declarations)) return
+  seen.add(declarations)
+  for (const value of Object.values(declarations)) markBuiltInServerEnv(value, seen)
+}
+
+function declarationDescription(declaration: EnvVariableDeclaration): { description?: string } {
+  return declaration.description === undefined ? {} : { description: declaration.description }
+}
+
+function registryEntry<TEntry extends object>(declaration: EnvVariableDeclaration, entry: TEntry): TEntry {
+  if (builtInDeclarations.has(declaration)) builtInRegistryEntries.add(entry)
+  if (!packageDeclarations.has(declaration)) return entry
+  const sourcePatterns = packageDeclarations.get(declaration)
+  const configured = sourcePatterns ? { ...entry, sourcePatterns } : entry
+  packageRegistryEntries.add(configured)
+  return configured
+}
+
+function claimCanonicalName(owners: Map<string, EnvVariableClaim>, root: string, canonical: string | undefined, claim: EnvVariableClaim): void {
   if (canonical === undefined) return
   const owner = owners.get(canonical)
-  if (owner !== undefined) {
-    throw invalidEnvDeclaration(path, `${path} and ${owner} share the canonical variable name ${canonical}. Rename one, or set hubEnv({ prefix: false }).`)
-  }
-  owners.set(canonical, path)
+  if (owner !== undefined) throw envVariableClash(root, canonical, owner, claim)
+  owners.set(canonical, claim)
 }
 
 function assertUniqueBuildCanonicalNames(declarations: unknown, path: string, prefix?: string | false): void {
-  const owners = new Map<string, string>()
+  const owners = new Map<string, EnvVariableClaim>()
   const visit = (value: unknown, valuePath: string, valuePrefix?: string | false): void => {
     if (isEnvVariableDeclaration(value)) {
       const source = resolveEnvSource(value, valuePath, valuePrefix)
-      if (source.kind === "env" && source.canonical !== false) claimCanonicalName(owners, source.canonical, valuePath)
+      if (source.kind === "env" && source.canonical !== false) claimCanonicalName(owners, path, source.canonical, { builtIn: false, path: valuePath })
       return
     }
     if (!isPlainRecord(value)) return
@@ -223,13 +261,13 @@ function assertUniqueBuildCanonicalNames(declarations: unknown, path: string, pr
 }
 
 function assertUniqueCanonicalNames(registry: EnvRuntimeRegistry, path: string): void {
-  const owners = new Map<string, string>()
+  const owners = new Map<string, EnvVariableClaim>()
   const visit = (value: unknown, valuePath: string): void => {
     if (!isPlainRecord(value)) return
     const source = value.source
     if (isPlainRecord(source) && source.kind === "env") {
       if (typeof source.canonical !== "string") return
-      claimCanonicalName(owners, source.canonical, valuePath)
+      claimCanonicalName(owners, path, source.canonical, { builtIn: builtInRegistryEntries.has(value), path: valuePath })
       return
     }
     if (value.kind === "literal" || isPlainRecord(source)) return
@@ -249,44 +287,19 @@ async function resolveBuildConfigValue(
   },
 ): Promise<{ diagnostics: EnvDiagnosticEntry[], value: unknown }> {
   if (isEnvVariableDeclaration(declaration)) {
-    const defaultValue = parseDeclarationDefault(declaration, path)
-    const source = resolveEnvSource(declaration, path, input.prefix)
-    const resolvedSource = await resolveSourceValue(source, input.context)
-    const defaulted = typeof resolvedSource.value === "undefined"
-    const valueForSchema = defaulted ? defaultValue : resolvedSource.value
-    if (typeof valueForSchema === "undefined") {
-      if (declaration.required) {
-        throw missingRequiredEnv(source.kind === "custom" ? "custom" : source.label, `Missing ${path} from ${source.label}.`, path)
-      }
-      return {
-        diagnostics: [{
-          exposed: input.exposure,
-          key: path,
-          masked: false,
-          mode: declaration.mode,
-          source: resolvedSource.label,
-          status: "missing",
-          timing: input.timing,
-          type: declaration.type ?? "undefined",
-        }],
-        value: undefined,
-      }
-    }
-
-    const value = parseSchema(declaration.schema, valueForSchema, path)
-    const type = declaration.type ?? inferTypeName(value)
+    const result = await resolveBuildDeclaration(declaration, path, input)
     return {
       diagnostics: [{
         exposed: input.exposure,
         key: path,
         masked: false,
-        mode: declaration.mode,
-        source: defaulted ? "default" : resolvedSource.label,
-        status: defaulted ? "defaulted" : "valid",
+        mode: "build",
+        source: result.status === "defaulted" ? "default" : result.source,
+        status: result.status,
         timing: input.timing,
-        type,
+        type: result.type ?? declaration.type ?? "undefined",
       }],
-      value,
+      value: result.value,
     }
   }
 
@@ -302,11 +315,37 @@ async function resolveBuildConfigValue(
   const diagnostics: EnvDiagnosticEntry[] = []
   for (const [key, child] of Object.entries(declaration)) {
     const result = await resolveBuildConfigValue(child, `${path}.${key}`, { ...input, prefix: canonicalKey.test(key) ? input.prefix : false })
-    value[key] = result.value
+    setOwnValue(value, key, result.value)
     diagnostics.push(...result.diagnostics)
   }
 
   return { diagnostics, value }
+}
+
+async function resolveBuildDeclaration(
+  declaration: EnvVariableDeclaration,
+  path: string,
+  input: { context: EnvSourceContext, prefix?: string | false },
+  canonical = true,
+) {
+  if (schemaModuleReference(declaration.schema)) {
+    throw invalidEnvDeclaration(path, `${path} uses env.schemaFrom(), which only env.server supports. Build-time values run the schema object itself.`)
+  }
+  const defaultValue = parseDeclarationDefault(declaration, path)
+  const source = resolveEnvSource(declaration, path, canonical ? input.prefix : false)
+  const resolvedSource = await resolveSourceValue(source, input.context)
+  const defaulted = typeof resolvedSource.value === "undefined"
+  const valueForSchema = defaulted ? defaultValue : resolvedSource.value
+  if (typeof valueForSchema === "undefined") {
+    if (declaration.required) {
+      throw missingRequiredEnv(source.kind === "custom" ? "custom" : source.label, `Missing ${path} from ${source.label}.`, path, source.kind === "env" ? source.names || [source.name] : [])
+    }
+    return { source: resolvedSource.label, status: "missing" as const, value: undefined }
+  }
+
+  const value = parseSchema(declaration.schema, valueForSchema, path)
+  const type = declaration.type ?? inferTypeName(value)
+  return { source: resolvedSource.label, status: defaulted ? "defaulted" as const : "valid" as const, type, value }
 }
 
 function parseDeclarationDefault(declaration: EnvVariableDeclaration, path: string): unknown {
@@ -316,14 +355,15 @@ function parseDeclarationDefault(declaration: EnvVariableDeclaration, path: stri
     : declaration.default
 }
 
-function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: string, prefix?: string | false): EnvRuntimeRegistry {
+function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: string, prefix: string | false | undefined, schemaModules: boolean): EnvRuntimeRegistry {
   if (typeof declarations === "undefined") {
     return {}
   }
   if (!isPlainRecord(declarations)) {
     throw invalidEnvDeclaration(path, `Invalid runtime declaration at ${path}. Use env(), a serializable static value, or a nested object.`)
   }
-  return Object.fromEntries(Object.entries(declarations).map(([key, value]) => {
+  try {
+    return Object.fromEntries(Object.entries(declarations).map(([key, value]) => {
     const valuePath = `${path}.${key}`
     if (!isEnvVariableDeclaration(value)) {
       if (isRuntimeStaticValue(value)) {
@@ -332,56 +372,80 @@ function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: 
       if (!isPlainRecord(value)) {
         throw invalidEnvDeclaration(valuePath, `Invalid runtime declaration at ${valuePath}. Use env(), a serializable static value, or a nested object.`)
       }
-      return [key, buildRegistry(value as EnvRuntimeConfigOptions, valuePath, canonicalKey.test(key) ? prefix : false)]
-    }
-    if (value.mode !== "runtime") {
-      throw invalidEnvDeclaration(valuePath, `Runtime declaration ${valuePath} must use mode: "runtime".`)
+      return [key, buildRegistry(value as EnvRuntimeConfigOptions, valuePath, canonicalKey.test(key) ? prefix : false, schemaModules)]
     }
     const source = resolveEnvSource(value, valuePath, canonicalKey.test(key) ? prefix : false)
     if (source.kind !== "env" && source.kind !== "provider") {
       throw invalidEnvDeclaration(valuePath, `Runtime declaration ${valuePath} must use env.source() or env.provider().`)
     }
+    const schemaModule = schemaModuleReference(value.schema)
+    if (schemaModule) {
+      if (!schemaModules) {
+        throw invalidEnvDeclaration(valuePath, `Runtime declaration ${valuePath} uses env.schemaFrom(), which only env.server supports.`)
+      }
+      if (value.type) {
+        throw invalidEnvDeclaration(valuePath, `Runtime declaration ${valuePath} uses env.schemaFrom(), so its type comes from the schema. Remove the type option.`)
+      }
+      return [key, registryEntry(value, {
+        default: value.default,
+        ...declarationDescription(value),
+        required: value.required,
+        schemaModule,
+        secret: value.secret,
+        source,
+      })]
+    }
     const schema = runtimeValueSchema(value)
     if (!schema) {
-      throw invalidEnvDeclaration(valuePath, `Runtime declaration ${valuePath} uses a custom schema. Server Env accepts env(), env.boolean(), env.number(), and env.enum() because runtime parsers must be serializable.`)
+      throw invalidEnvDeclaration(valuePath, `Runtime declaration ${valuePath} uses a custom schema object. Server Env runs in the server build, so export the schema from a module and use env.schemaFrom(), or use env(), env.boolean(), env.number(), env.enum(), env.list(), or env.json().`)
     }
-    if (schema.kind === "enum" && value.secret) {
+    if (schemaContainsEnum(schema) && value.secret) {
       throw invalidEnvDeclaration(valuePath, `Runtime declaration ${valuePath} cannot be a secret enum: generated types, the Console, and errors show its allowed values. Use env({ secret: true }) and check the value in server code.`)
     }
     const type = envValueTypeName(schema)
     if (value.type && value.type !== type) {
-      throw invalidEnvDeclaration(valuePath, `Runtime declaration ${valuePath} uses type ${JSON.stringify(value.type)}, but its parser produces ${type}. Use env.boolean(), env.number(), or env.enum() to parse other types.`)
+      throw invalidEnvDeclaration(valuePath, `Runtime declaration ${valuePath} uses type ${JSON.stringify(value.type)}, but its parser produces ${type}. Use env.boolean(), env.number(), env.enum(), env.list(), or env.json() to parse other types.`)
     }
-    return [key, {
+    return [key, registryEntry(value, {
       default: typeof value.default === "undefined"
         ? undefined
         : parseRuntimeDefault(schema, value.default, valuePath),
+      ...declarationDescription(value),
       required: value.required,
       schema,
       secret: value.secret,
       source,
-    }]
-  }))
+    })]
+    }))
+  }
+  catch (error) {
+    if (isClassifiedError(error)) {
+      throw error
+    }
+    throw invalidEnvDeclaration(path, `Invalid runtime declaration at ${path}. Use env(), a serializable static value, or a nested object.`)
+  }
 }
 
-// Defaults use the parsed type. Only host and provider values are parsed from strings.
+function isClassifiedError(error: unknown): boolean {
+  return isViteHubError(error) || error instanceof Diagnostic
+}
+
+function setOwnValue(record: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(record, key, { configurable: true, enumerable: true, value, writable: true })
+}
+
 function parseRuntimeDefault(schema: EnvValueSchema, value: unknown, path: string): unknown {
-  const typed = schema.kind === "boolean" || schema.kind === "number" ? hasRuntimeType(value, schema.kind) : true
-  const result = typed ? parseEnvValue(schema, value) : { message: `Expected a ${schema.kind} default.`, success: false as const }
+  const typed = schema.kind === "boolean" || schema.kind === "number" ? typeof value === schema.kind : schema.kind === "list" ? Array.isArray(value) : true
+  const result = typed ? parseEnvValue(schema, value) : { message: `Expected a ${schema.kind === "list" ? "array" : schema.kind} default.`, success: false as const }
   if (!result.success) {
     throw envErrorDiagnostics.ENV_R0023({ message: `[vitehub] Invalid default for ${path}: ${result.message}` })
   }
-  return result.data
+  return schema.kind === "json" ? value : result.data
 }
 
-/** The default prefix of canonical variable names. */
-export const defaultEnvPrefix = "VITEHUB_"
+const defaultEnvPrefix = "VITEHUB_"
 
-/**
- * The canonical variable name of a declaration path: the prefix plus the path in upper snake case.
- * `env.server.cliproxy.apiKey` becomes `VITEHUB_CLIPROXY_API_KEY`. `false` disables canonical names.
- */
-export function canonicalEnvName(path: string, prefix: string | false = defaultEnvPrefix): string | undefined {
+function canonicalEnvName(path: string, prefix: string | false = defaultEnvPrefix): string | undefined {
   return prefix === false ? undefined : `${prefix}${pathToEnvName(path)}`
 }
 
@@ -393,6 +457,9 @@ export function resolveEnvSource(declaration: EnvVariableDeclaration, path: stri
   const source = declaration.source ?? inferEnvSource(path)
   const canonical = canonicalEnvName(path, prefix)
   if (source.kind !== "env" || canonical === undefined || source.canonical === false) return source
+  if (canonical === "VITEHUB_HOST") {
+    throw invalidEnvDeclaration(path, 'VITEHUB_HOST is reserved for deployment host selection. Use env.source("APP_HOST", { canonical: false }) for an application host value, or change the Env prefix.')
+  }
   const names = [...new Set([canonical, ...(source.names ?? [source.name])])]
   return names.length === 1
     ? { ...source, canonical }
@@ -423,8 +490,8 @@ async function resolveSourceValue(source: EnvSource, context: EnvSourceContext):
       return { label: source.label, value: await source.resolver(context) }
     case "env":
       for (const name of source.names || [source.name]) {
-        const value = context.env[name]
-        if (typeof value !== "undefined" && !(source.skipEmpty && value === "")) {
+        const value = Object.hasOwn(context.env, name) ? context.env[name] : undefined
+        if (typeof value !== "undefined" && value !== "") {
           return { label: `env:${name}`, value }
         }
       }
@@ -433,10 +500,6 @@ async function resolveSourceValue(source: EnvSource, context: EnvSourceContext):
       return { label: source.label, value: await resolveBuiltInSource(source.label, () => context.git.branch()) }
     case "git-commit":
       return { label: source.label, value: await resolveBuiltInSource(source.label, () => context.git.commit({ short: source.short })) }
-    case "git-ref":
-      return { label: source.label, value: await resolveBuiltInSource(source.label, () => context.git.ref()) }
-    case "git-sha":
-      return { label: source.label, value: await resolveBuiltInSource(source.label, () => context.git.sha({ short: source.short })) }
     case "git-tag":
       return { label: source.label, value: await resolveBuiltInSource(source.label, () => context.git.tag()) }
     case "build-timestamp":
@@ -458,24 +521,34 @@ async function resolveBuiltInSource<T>(source: string, resolveSource: () => T | 
   }
 }
 
-function validateBuildDeclarations(declarations: EnvBuildConfigOptions | undefined, path: string): void {
+function validateBuildDeclarations(
+  declarations: EnvBuildConfigOptions | undefined,
+  path: string,
+  ancestors: Set<object> = new Set(),
+): void {
   if (typeof declarations === "undefined") return
   if (!isPlainRecord(declarations)) {
     throw invalidEnvDeclaration(path, `Invalid declaration at ${path}. Use env(), a serializable static value, or a nested object.`)
   }
-  for (const [key, declaration] of Object.entries(declarations)) {
-    const valuePath = `${path}.${key}`
-    if (isEnvVariableDeclaration(declaration)) {
-      if (declaration.mode !== "build") {
-        throw invalidEnvDeclaration(valuePath, `${valuePath} must use mode: "build".`)
+  if (ancestors.has(declarations)) {
+    throw invalidEnvDeclaration(path, `Invalid declaration at ${path}. Nested environment declarations cannot contain cycles.`)
+  }
+  ancestors.add(declarations)
+  try {
+    for (const [key, declaration] of Object.entries(declarations)) {
+      const valuePath = `${path}.${key}`
+      if (isEnvVariableDeclaration(declaration)) {
+        if (declaration.secret) {
+          throw invalidEnvDeclaration(valuePath, `${valuePath} cannot be marked secret because Vite define values are bundled.`)
+        }
+        continue
       }
-      if (declaration.secret) {
-        throw invalidEnvDeclaration(valuePath, `${valuePath} cannot be marked secret because Vite define values are bundled.`)
-      }
-      continue
+      if (isBuildStaticValue(declaration)) continue
+      validateBuildDeclarations(declaration as EnvBuildConfigOptions, valuePath, ancestors)
     }
-    if (isBuildStaticValue(declaration)) continue
-    validateBuildDeclarations(declaration as EnvBuildConfigOptions, valuePath)
+  }
+  finally {
+    ancestors.delete(declarations)
   }
 }
 
@@ -516,43 +589,65 @@ function segmentToEnvParts(segment: string): string[] {
 }
 
 function isEnvVariableDeclaration(value: unknown): value is EnvVariableDeclaration {
-  return isPlainRecord(value) && value.kind === "env-variable"
+  try {
+    return isPlainRecord(value) && value.kind === "env-variable"
+  }
+  catch {
+    return false
+  }
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  try {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return false
+    }
+    const prototype = Object.getPrototypeOf(value)
+    return prototype === null || prototype === Object.prototype
+  }
+  catch {
     return false
   }
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === null || prototype === Object.prototype
 }
 
 function isRuntimeStaticValue(value: unknown): value is EnvRuntimeStaticValue {
   return isBuildStaticValue(value)
 }
 
-function isBuildStaticValue(value: unknown): value is EnvBuildStaticValue {
-  if (value === null) {
-    return true
-  }
-  switch (typeof value) {
-    case "boolean":
-    case "string":
+function isBuildStaticValue(value: unknown, ancestors: Set<object> = new Set()): value is EnvBuildStaticValue {
+  try {
+    if (value === null) {
       return true
-    case "number":
-      return Number.isFinite(value)
-    case "object":
-      if (!Array.isArray(value)) {
-        return false
-      }
-      for (let index = 0; index < value.length; index += 1) {
-        if (!Object.hasOwn(value, index) || !isBuildStaticValue(value[index])) {
+    }
+    switch (typeof value) {
+      case "boolean":
+      case "string":
+        return true
+      case "number":
+        return Number.isFinite(value)
+      case "object":
+        if (!Array.isArray(value)) {
           return false
         }
-      }
-      return true
-    default:
-      return false
+        if (ancestors.has(value)) return false
+        ancestors.add(value)
+        try {
+          for (let index = 0; index < value.length; index += 1) {
+            if (!Object.hasOwn(value, index) || !isBuildStaticValue(value[index], ancestors)) {
+              return false
+            }
+          }
+          return true
+        }
+        finally {
+          ancestors.delete(value)
+        }
+      default:
+        return false
+    }
+  }
+  catch {
+    return false
   }
 }
 
@@ -574,6 +669,7 @@ function readPath(value: Record<string, unknown>, path: string): unknown {
     if (typeof current !== "object" || current === null) {
       return undefined
     }
+    if (!Object.hasOwn(current, segment)) return undefined
     return (current as Record<string, unknown>)[segment]
   }, value)
 }

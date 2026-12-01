@@ -1,83 +1,143 @@
 ---
 title: Sandbox
+layout: landing
 navigation.title: Overview
-description: Run named package projects in an isolated Cloudflare or Vercel Sandbox.
+description: Run a small package in an isolated cloud machine on Vercel or Cloudflare, and use its result in your app.
 navigation.order: 1
 icon: i-lucide-terminal-square
 ---
 
-::product-hero{tagline="Run a named package project in an isolated Box, on Cloudflare or Vercel Sandbox chosen in config." hosts="Vercel, Cloudflare"}
-  :::code-group
-  ```ts [Definition and route]
-  // server/sandboxes/release-notes/index.ts
-  interface SandboxPayload {
-    notes?: string
+::product-hero{tagline="Run code in an isolated cloud machine on Vercel or Cloudflare, and get the result in your route." hosts="Vercel, Cloudflare"}
+  :hero-figure{name="sandbox"}
+::
+
+::code-tree{feature="sandboxTask"}
+```ts [server/sandbox-tasks/pixels/index.ts]
+type ImageSize = { width: number, height: number }
+
+// This runs in its own isolated machine.
+// It is a normal function, with no special imports.
+export default async function count(
+  { width, height }: ImageSize,
+) {
+  return { pixels: width * height }
+}
+```
+
+```json [server/sandbox-tasks/pixels/package.json]
+{
+  "name": "pixels",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts",
+  "vitehub": {
+    "sandboxTask": { "timeout": 30000 }
   }
+}
+```
 
-  export default async function releaseNotes(payload: SandboxPayload = {}) {
-    return { text: payload.notes?.toUpperCase() || 'No notes' }
-  }
+```ts [server/api/pixels.post.ts]
+import { defineEventHandler, readBody } from 'h3'
+import { toResponse } from 'vite-hub/runtime'
+import { runSandboxTask } from 'vite-hub/sandbox/task'
 
-  // server/api/release-notes-json.post.ts
-  import { runSandbox } from '@vite-hub/sandbox'
+type ImageSize = { width: number, height: number }
 
-  export default defineEventHandler(async () => {
-    const response = await runSandbox('release-notes', { notes: 'ship it' }, {
-      context: { requestId: 'release-notes-42' },
-    })
-    if (!response.ok)
-      throw new Error(await response.text())
-    return await response.json()
-  })
-  ```
+// Run the pixels package and return its result
+export default defineEventHandler(async (event) => {
+  const input = await readBody<ImageSize>(event)
+  const [error, pixels] = await runSandboxTask('pixels', input)
 
-  ```ts [vite.config.ts]
-  import { hubSandbox } from '@vite-hub/sandbox/vite'
-  import { defineConfig } from 'vite'
+  // A failed or timed-out run answers with an error status
+  if (error)
+    return toResponse(error)
+  return pixels
+})
+```
 
-  export default defineConfig({
-    plugins: [hubSandbox({ provider: 'vercel' })],
-  })
-  ```
+:::framework{name="Nuxt"}
+```ts [nuxt.config.ts]
+// The Vercel host uses Vercel Sandbox.
+// Use host 'cloudflare' for Cloudflare Sandbox.
 
-  ```ts [Agent]
-  import { defineAgent } from 'vite-hub/agent'
-  import { sandbox } from 'vite-hub/agent/capabilities'
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    host: 'vercel',
+    // Each run starts a Vercel Sandbox
+    sandboxTask: true,
+  },
+})
+```
+:::
+:::framework{name="Nitro"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { nitro } from 'nitro/vite'
+import { vitehub } from 'vite-hub'
 
-  export default defineAgent({
-    driver: { model },
-    workspace,
-    capabilities: [
-      sandbox({ commands: ['node', 'pnpm'] }),
-    ],
-  })
-  ```
+// The Vercel host uses Vercel Sandbox.
+// Use host 'cloudflare' for Cloudflare Sandbox.
+export default defineConfig({
+  plugins: [
+    vitehub({
+      host: 'vercel',
+      // Each run starts a Vercel Sandbox
+      sandboxTask: true,
+    }),
+    nitro(),
+  ],
+})
+```
+:::
+:::framework{name="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      host: 'vercel',
+      // Each run starts a Vercel Sandbox
+      sandboxTask: true,
+    }),
+  ],
+})
+```
+:::
+::
+
+::product-features
+  :::product-feature-item{title="A folder is a Sandbox Task" icon="i-lucide-folder" to="/docs/sandbox/configure#package-projects"}
+  Put a `package.json` and `index.ts` in a folder under `server/sandbox-tasks`. The folder name is the task name.
+  :::
+
+  :::product-feature-item{title="Plain code and npm packages" icon="i-lucide-package" to="/docs/sandbox/configure#package-entry-point"}
+  The entry point is a standard async function. Its dependencies install in the Sandbox, not in your app.
+  :::
+
+  :::product-feature-item{title="Call it from a route" icon="i-lucide-code-2" to="/docs/sandbox/server-api#run-a-sandbox-task"}
+  `runSandboxTask()` sends the input and returns `[error, data]`. Your function sets the input and result types.
+  :::
+
+  :::product-feature-item{title="Time limits and clear errors" icon="i-lucide-timer" to="/docs/sandbox/limits-and-errors#limits"}
+  Set a timeout in `package.json`. Failed or timed-out runs return an error status.
+  :::
+
+  :::product-feature-item{title="Vercel or Cloudflare" icon="i-lucide-cloud-cog" to="/docs/sandbox/hosts#drivers"}
+  Choose the Driver in your config. The task code stays the same.
+  :::
+
+  :::product-feature-item{title="Know what the code can reach" icon="i-lucide-shield-alert" to="/docs/sandbox/limits-and-errors#production-checks"}
+  Task code can use the network and files the provider allows. Limit them in provider settings.
   :::
 ::
 
+::agent-only{skill="sandbox-task" title="Sandbox Tasks"}
+Use a Sandbox Task to run a named project inside an isolated Cloudflare or Vercel Sandbox. A Sandbox Task run is an execution boundary, not a general-purpose local shell.
 
-::product-features
-  :::product-feature-item{title="A Sandbox is a package project" icon="i-lucide-box" to="/docs/sandbox/configure"}
-  One folder under `server/sandboxes`, with `package.json` and an entrypoint.
-  :::
+Keep images, mounts, network access, timeouts, and resource bounds explicit. Pass only the files and secrets the run needs.
 
-  :::product-feature-item{title="Every run returns a native Response" icon="i-lucide-code-2" to="/docs/sandbox/server-api"}
-  Failures and `SANDBOX_TIMEOUT` return a non-2xx JSON `Response`.
-  :::
-
-  :::product-feature-item{title="Pick the provider in config, not the Definition" icon="i-lucide-cloud-cog" to="/docs/sandbox/hosts"}
-  Vercel Sandbox and Cloudflare Sandbox run the same Definitions.
-  :::
-
-  :::product-feature-item{title="The Box is the boundary" icon="i-lucide-shield-alert" to="/docs/sandbox/limits-and-errors"}
-  Box code reaches what the provider exposes; read `executionAuthority` first.
-  :::
-
-  :::product-feature-item{title="Allowlisted executables, as one Agent tool" icon="i-lucide-bot" to="/docs/sandbox/agent-capability"}
-  `sandbox_exec` runs only executable names listed in `commands`.
-  :::
-
-  :::product-feature-item{title="Sessions expose status" icon="i-lucide-activity" to="/docs/sandbox/server-api"}
-  Read logs, exit state, and outputs from the same session handle.
-  :::
+Prove successful execution, cancellation, timeout, and cleanup on the selected provider. Verify result-size limits only when the provider documents them. Inspect generated bindings and provider output.
 ::

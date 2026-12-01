@@ -5,12 +5,22 @@ import { defineCollection } from "../src/index.ts"
 import { useCollection } from "../src/client.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import type { CollectionQuery } from "../src/index.ts"
+import type { CollectionQuery, CollectionRequestQuery, ProviderCollectionOptions } from "../src/index.ts"
 
 interface Article {
   id: number
   title: string
 }
+
+const providerOptions: ProviderCollectionOptions<Article> = {
+  pagination: "provider",
+  route: false,
+  transform: (article) => {
+    expectTypeOf(article).toEqualTypeOf<Article>()
+    return article.title
+  },
+}
+expectTypeOf(providerOptions.transform).toEqualTypeOf<((article: Article) => unknown) | undefined>()
 
 type JSONValueRow = {
   array: Array<number | undefined | (() => void) | symbol>
@@ -58,6 +68,7 @@ type ReservedUnionFilters = { author?: string } | { limit: string }
 function defineQueryFixture<TInput extends object>(querySchema: StandardSchemaV1<TInput, TInput>) {
   // SAFETY: This type-only fixture declares the rows returned by its synthetic loader.
   return defineCollection(async () => [] as Array<{ id: string }>, {
+    access: "public",
     cursor: row => row.id,
     cursorSchema: v.string(),
     querySchema,
@@ -99,6 +110,7 @@ const reservedUnionQuery = defineQueryFixture(reservedUnionFilterSchema)
 
 // SAFETY: This type-only fixture declares the rows its loader would return.
 const articles = defineCollection(async () => [] as Article[], {
+  access: "public",
   cursor: article => article.id,
   cursorSchema: v.number(),
   querySchema: v.object({ author: v.optional(v.string()) }),
@@ -106,6 +118,7 @@ const articles = defineCollection(async () => [] as Article[], {
 
 // SAFETY: This type-only fixture declares the rows its loader would return.
 const events = defineCollection(async () => [] as Array<{ at: Date; id: bigint }>, {
+  access: "public",
   cursor: event => event.at.toISOString(),
   cursorSchema: v.string(),
 })
@@ -117,6 +130,7 @@ const jsonValues = defineCollection(
     return [] as JSONValueRow[]
   },
   {
+    access: "public",
     cursor: () => "done",
     cursorSchema: v.string(),
   },
@@ -124,6 +138,7 @@ const jsonValues = defineCollection(
 
 // SAFETY: This type-only fixture covers item-level JSON array coercion.
 const toJSONOmittedItems = defineCollection(async () => [] as Array<{ toJSON(): undefined }>, {
+  access: "public",
   cursor: () => "done",
   cursorSchema: v.string(),
 })
@@ -134,6 +149,7 @@ const toJSONValues = defineCollection(
     return [] as Array<{ custom: { toJSON(): { id: string } }; url: URL }>
   },
   {
+    access: "public",
     cursor: () => "done",
     cursorSchema: v.string(),
   },
@@ -141,12 +157,14 @@ const toJSONValues = defineCollection(
 
 // SAFETY: This type-only fixture declares rows whose root serializer returns a known non-plain object.
 const toJSONDateItems = defineCollection(async () => [] as Array<{ toJSON(): Date }>, {
+  access: "public",
   cursor: () => "done",
   cursorSchema: v.string(),
 })
 
 // SAFETY: This type-only fixture declares rows whose serialized child gets its own toJSON step.
 const toJSONNestedDateItems = defineCollection(async () => [] as Array<{ toJSON(): { nested: Date } }>, {
+  access: "public",
   cursor: () => "done",
   cursorSchema: v.string(),
 })
@@ -169,12 +187,14 @@ const nonPlainItems = defineCollection(
     return [] as UnsupportedItem[]
   },
   {
+    access: "public",
     cursor: () => "done",
     cursorSchema: v.string(),
   },
 )
 
 const transformedQuery = defineCollection(async ({ query }) => [{ id: query.search }], {
+  access: "public",
   cursor: item => item.id,
   cursorSchema: v.string(),
   querySchema: v.pipe(
@@ -184,13 +204,17 @@ const transformedQuery = defineCollection(async ({ query }) => [{ id: query.sear
 })
 
 const nonWireQuery = defineCollection(async ({ query }) => [{ id: query.page }], {
+  access: "public",
   cursor: item => item.id,
   cursorSchema: v.number(),
   querySchema: v.object({ page: v.number() }),
 })
 
+const rawProvider = defineCollection(async () => ({ items: [], nextCursor: null }), { access: "public", pagination: "provider" })
+
 declare global {
   interface ViteHubCollectionMap {
+    rawProvider: typeof rawProvider
     articles: typeof articles
     interfaceQuery: typeof interfaceQuery
     cardinalityQuery: typeof cardinalityQuery
@@ -210,6 +234,12 @@ declare global {
 
 describe("useCollection types", () => {
   it("infers registered collection items and filters", () => {
+    expectTypeOf<CollectionQuery<typeof events>>().toEqualTypeOf<CollectionRequestQuery>()
+    expectTypeOf<CollectionQuery<typeof rawProvider>>().toEqualTypeOf<CollectionRequestQuery>()
+    useCollection("events", { filter: { category: "news", tags: ["one", "two"] } })
+    useCollection("rawProvider", { filter: { category: "news" } })
+    // @ts-expect-error Raw filters still require wire values.
+    useCollection("rawProvider", { filter: { count: 2 } })
     const collection = useCollection("articles", { filter: { author: "Ada" } })
     expectTypeOf(collection.items.value).toEqualTypeOf<Array<{ id: number | null; title: string }>>()
     expectTypeOf(useCollection("events").items.value).toEqualTypeOf<Array<{ at: string; id: never }>>()

@@ -1,19 +1,71 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { existsSync } from "node:fs"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { ensureBlob } from "../src/ensure.ts"
+import { normalizeBlobOptions, resolveRuntimeBlobSecrets } from "../src/config.ts"
 import { blob } from "../src/runtime/storage.ts"
-import { createBlobCloudflareWorker } from "../src/runtime/cloudflare-vite.ts"
 import { createBlobStorage } from "../src/storage.ts"
 import {
+  blobRuntimeEnv,
+  clearActiveCloudflareEnv,
+  runWithActiveCloudflareEnv,
   setActiveCloudflareEnv,
   setBlobRuntimeConfig,
   setBlobRuntimeStorage,
 } from "../src/runtime/state.ts"
-import type { BlobEnsureOptions, BlobResult } from "../src/types.ts"
+import { blobResult } from "../src/errors.ts"
+import { blobErrorDiagnostics } from "../src/error-diagnostics.ts"
+import type { Result } from "@vite-hub/runtime"
 
-function expectBlobSuccess<TResult>(result: BlobResult<TResult>): TResult {
+import type { BlobEnsureOptions, BlobErrorCode, ResolvedBlobModuleOptions } from "../src/types.ts"
+
+it("forwards response options through the runtime Blob helper", async () => {
+  const response = new Response(null, { status: 304 })
+  const storage = { serve: vi.fn(async () => response) }
+  setBlobRuntimeStorage(storage as unknown as ReturnType<typeof createBlobStorage>)
+  const request = new Request("https://example.test/photo")
+  const options = { cacheControl: "public, max-age=300", transform: { key: "v1", run: (original: Blob) => original } }
+  expect(await blob.serve(request, "original", options)).toBe(response)
+  expect(storage.serve).toHaveBeenCalledWith(request, "original", options)
+})
+
+it("reads store credentials from the Worker env before process.env", () => {
+  onTestFinished(() => {
+    vi.unstubAllEnvs()
+  })
+  vi.stubEnv("VITEHUB_TEST_BLOB_TOKEN", "process-token")
+  vi.stubEnv("VITEHUB_TEST_PROCESS_ONLY", "process-only")
+  const store = { access: "public", driver: "vercel", secretEnv: { token: "VITEHUB_TEST_BLOB_TOKEN" }, token: "********" } as const
+
+  expect(resolveRuntimeBlobSecrets(store, blobRuntimeEnv())).toEqual({ access: "public", driver: "vercel", token: "process-token" })
+  runWithActiveCloudflareEnv({ BLOB: {}, VITEHUB_TEST_BLOB_TOKEN: "worker-token" }, () => {
+    const env = blobRuntimeEnv()
+    expect(resolveRuntimeBlobSecrets(store, env)).toEqual({ access: "public", driver: "vercel", token: "worker-token" })
+    expect(env.VITEHUB_TEST_PROCESS_ONLY).toBe("process-only")
+    expect(env).not.toHaveProperty("BLOB")
+  })
+})
+
+/** Runs one request the way the Nitro Cloudflare middleware does: the request env is active for the whole handler. */
+async function cloudflareRequest<T>(blobConfig: ResolvedBlobModuleOptions, env: Record<string, unknown>, handler: () => Promise<T>): Promise<T> {
+  return await runWithActiveCloudflareEnv(env, async () => {
+    try {
+      setBlobRuntimeConfig(blobConfig)
+      return await handler()
+    }
+    finally {
+      clearActiveCloudflareEnv()
+    }
+  })
+}
+
+function expectBlobSuccess<TResult>(result: Result<TResult, BlobErrorCode>): TResult {
   const [error, value] = result
-  expect(error).toBeNull()
+  expect(error).toBeUndefined()
   return value as TResult
 }
 
@@ -40,7 +92,7 @@ const vercelBlobMock = vi.hoisted(() => ({
     uploadedAt: new Date("2026-01-01T00:00:00.000Z"),
     url: `https://blob.example/${pathname}`,
   })),
-  list: vi.fn(async () => ({
+  list: vi.fn(async (_options?: unknown) => ({
     blobs: [],
     hasMore: false,
   })),
@@ -63,12 +115,13 @@ const filesSdkMock = vi.hoisted(() => {
         lastModified: "2026-01-01T00:00:00.000Z",
         metadata: {},
         size: 5,
-        type: "text/plain",
+        contentType: "text/plain",
       },
     ],
   }
   return {
-    list: vi.fn(async (_options?: unknown): Promise<typeof defaultPage & { cursor?: string }> => defaultPage),
+    delimiter: false as "any" | "slash" | false,
+    list: vi.fn(async (_options?: unknown): Promise<typeof defaultPage & { cursor?: string, prefixes?: string[] }> => defaultPage),
     minio: vi.fn(() => ({ provider: "minio" })),
     r2: vi.fn((options: unknown) => ({ options, provider: "r2" })),
     s3: vi.fn(() => ({ provider: "s3" })),
@@ -84,6 +137,10 @@ vi.mock("files-sdk", () => ({
 
     constructor(options: { adapter?: { options?: { access?: "private" | "public", token?: string }, provider?: string } } = {}) {
       this.adapter = options.adapter || {}
+    }
+
+    get capabilities() {
+      return { delimiter: this.adapter.provider === "vercel-blob" ? false : filesSdkMock.delimiter }
     }
 
     async delete(pathname: string) {
@@ -109,7 +166,7 @@ vi.mock("files-sdk", () => ({
         key: result.pathname,
         lastModified: result.uploadedAt,
         size: result.size,
-        type: "text/plain",
+        contentType: "text/plain",
       }
     }
 
@@ -123,7 +180,7 @@ vi.mock("files-sdk", () => ({
             key: blob.pathname,
             lastModified: blob.uploadedAt,
             size: blob.size,
-            type: blob.contentType,
+            contentType: blob.contentType,
           })),
         }
       }
@@ -178,6 +235,7 @@ afterEach(() => {
   vercelBlobMock.head.mockClear()
   vercelBlobMock.list.mockClear()
   vercelBlobMock.put.mockClear()
+  filesSdkMock.delimiter = false
   filesSdkMock.list.mockReset().mockImplementation(async () => ({
     items: [
       {
@@ -186,7 +244,7 @@ afterEach(() => {
         lastModified: "2026-01-01T00:00:00.000Z",
         metadata: {},
         size: 5,
-        type: "text/plain",
+        contentType: "text/plain",
       },
     ],
   }))
@@ -195,6 +253,7 @@ afterEach(() => {
   filesSdkMock.s3.mockClear()
   filesSdkMock.vercelBlob.mockClear()
   delete process.env.BLOB_READ_WRITE_TOKEN
+  delete process.env.BLOB_STORE_ID
   delete process.env.CLOUDFLARE_ACCOUNT_ID
   delete process.env.CLOUDFLARE_R2_ACCOUNT_ID
   delete process.env.CLOUDFLARE_R2_ACCESS_KEY_ID
@@ -299,6 +358,26 @@ function createMemoryBucket() {
 }
 
 describe("blob runtime", () => {
+  it.each([false, true])("returns null for missing R2 metadata with serving %s", async (serve) => {
+    setBlobRuntimeConfig({
+      store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" },
+      ...(serve ? { serve: { route: "/f", store: "default" } } : {}),
+    })
+    const bucket = createMemoryBucket()
+    setActiveCloudflareEnv({ BLOB: bucket })
+
+    expect(await blob.head("missing.txt")).toEqual([undefined, null])
+    expect(await blob.get("missing.txt")).toEqual([undefined, null])
+    expectBlobSuccess(await blob.put("exists.txt", "hello"))
+    expect(expectBlobSuccess(await blob.head("exists.txt"))?.pathname).toBe("exists.txt")
+
+    const cause = new Error("R2 unavailable")
+    vi.spyOn(bucket, "head").mockRejectedValue(cause)
+    const [error, value] = await blob.head("exists.txt")
+    expect(error).toMatchObject({ code: "BLOB_OPERATION_FAILED", cause, why: "The Blob head operation failed on the \"default\" store." })
+    expect(value).toBeUndefined()
+  })
+
   it("returns provider failures as Blob results", async () => {
     const cause = new Error("provider unavailable")
     const storage = createBlobStorage({
@@ -318,8 +397,10 @@ describe("blob runtime", () => {
     expect(error).toMatchObject({
       cause,
       code: "BLOB_OPERATION_FAILED",
-      details: { operation: "put", store: "archive" },
-      name: "ViteHubError",
+      docs: "https://vitehub.dev/docs/blob/diagnostics/blob_operation_failed",
+      fix: "Read `error.cause` for the provider error. Retry when the provider is available again.",
+      name: "BLOB_OPERATION_FAILED",
+      why: "The Blob put operation failed on the \"archive\" store.",
     })
   })
 
@@ -335,8 +416,8 @@ describe("blob runtime", () => {
     expect(value).toBeUndefined()
     expect(error).toMatchObject({
       code: "BLOB_OPERATION_FAILED",
-      details: { operation: "get", store: "default" },
-      name: "ViteHubError",
+      name: "BLOB_OPERATION_FAILED",
+      why: "The Blob get operation failed on the \"default\" store.",
     })
   })
 
@@ -362,7 +443,7 @@ describe("blob runtime", () => {
     setBlobRuntimeConfig({
       store: {
         access: "public",
-        driver: "vercel-blob",
+        driver: "vercel",
         token: "********",
       },
     })
@@ -377,11 +458,86 @@ describe("blob runtime", () => {
     }))
   })
 
+  it("lets the Vercel SDK use OIDC when the project has BLOB_STORE_ID", async () => {
+    process.env.BLOB_STORE_ID = "store_1"
+    process.env.BLOB_READ_WRITE_TOKEN = "secret-token"
+    setBlobRuntimeConfig({
+      store: {
+        access: "private",
+        driver: "vercel",
+        token: "********",
+      },
+    })
+
+    expectBlobSuccess(await blob.put("notes/hello.txt", "hello"))
+
+    expect(vercelBlobMock.put).toHaveBeenLastCalledWith("notes/hello.txt", "hello", expect.objectContaining({ access: "private" }))
+    expect(vercelBlobMock.put).toHaveBeenLastCalledWith("notes/hello.txt", "hello", expect.not.objectContaining({ token: expect.anything() }))
+  })
+
+  it("passes a masked configured token to the Vercel SDK ahead of OIDC", async () => {
+    const config = normalizeBlobOptions({ driver: "vercel", token: "build-token" }, {
+      env: { BLOB_READ_WRITE_TOKEN: "build-token", BLOB_STORE_ID: "oidc-store" },
+    })
+    const runtimeConfig: ResolvedBlobModuleOptions = JSON.parse(JSON.stringify(config))
+    process.env.BLOB_READ_WRITE_TOKEN = "runtime-token"
+    process.env.BLOB_STORE_ID = "oidc-store"
+    setBlobRuntimeConfig(runtimeConfig)
+
+    expectBlobSuccess(await blob.put("notes/hello.txt", "hello"))
+
+    expect(vercelBlobMock.put).toHaveBeenLastCalledWith("notes/hello.txt", "hello", expect.objectContaining({ token: "runtime-token" }))
+  })
+
+  it.each([undefined, false, true])("preserves Vercel list options and result shape with folded %s", async (folded) => {
+    const { createDriver } = await import("../src/drivers/vercel.ts")
+    const driver = createDriver({ access: "public", driver: "vercel", token: "default-token" })
+    const reads: string[] = []
+    vercelBlobMock.list.mockImplementationOnce(async () => ({
+      blobs: [],
+      cursor: "next-page",
+      get folders() {
+        reads.push("folders")
+        return []
+      },
+      hasMore: true,
+    }))
+
+    const result = await driver.list({
+      get folded() {
+        reads.push("folded")
+        return folded
+      },
+      get cursor() {
+        reads.push("cursor")
+        return "opaque+/=cursor"
+      },
+      get limit() {
+        reads.push("limit")
+        return 7
+      },
+      get prefix() {
+        reads.push("prefix")
+        return "a/"
+      },
+    })
+
+    expect(reads).toEqual(folded ? ["folded", "cursor", "limit", "prefix", "folders"] : ["folded", "cursor", "limit", "prefix"])
+    expect(vercelBlobMock.list).toHaveBeenCalledExactlyOnceWith({
+      token: "default-token",
+      cursor: "opaque+/=cursor",
+      limit: 7,
+      ...(folded ? { mode: "folded" } : {}),
+      prefix: "a/",
+    })
+    expect(result).toEqual({ blobs: [], cursor: "next-page", ...(folded ? { folders: [] } : {}), hasMore: true })
+  })
+
   it("preserves provider cursors for folded Vercel listings", async () => {
     setBlobRuntimeConfig({
       store: {
         access: "public",
-        driver: "vercel-blob",
+        driver: "vercel",
         token: "default-token",
       },
     })
@@ -438,18 +594,18 @@ describe("blob runtime", () => {
     setBlobRuntimeConfig({
       store: {
         access: "public",
-        driver: "vercel-blob",
+        driver: "vercel",
         token: "default-token",
       },
       stores: {
         assets: {
           access: "public",
-          driver: "vercel-blob",
+          driver: "vercel",
           token: "assets-token",
         },
         default: {
           access: "public",
-          driver: "vercel-blob",
+          driver: "vercel",
           token: "default-token",
         },
       },
@@ -467,23 +623,23 @@ describe("blob runtime", () => {
     setBlobRuntimeConfig({
       serve: {
         publicBaseUrl: "https://assets.example/",
-        route: "/api/_vitehub/blob/",
+        route: "/_vitehub/blob/",
         store: "assets",
       },
       store: {
         access: "public",
-        driver: "vercel-blob",
+        driver: "vercel",
         token: "default-token",
       },
       stores: {
         assets: {
           access: "public",
-          driver: "vercel-blob",
+          driver: "vercel",
           token: "assets-token",
         },
         default: {
           access: "public",
-          driver: "vercel-blob",
+          driver: "vercel",
           token: "default-token",
         },
       },
@@ -503,13 +659,13 @@ describe("blob runtime", () => {
     const list = expectBlobSuccess(await blob.store("assets").list())
     const otherStore = expectBlobSuccess(await blob.put("notes/private.txt", "value"))
 
-    expect(put.url).toBe("https://assets.example/api/_vitehub/blob/notes/served.txt")
-    expect(head.url).toBe("https://assets.example/api/_vitehub/blob/notes/served.txt")
-    expect(list.blobs[0]?.url).toBe("https://assets.example/api/_vitehub/blob/notes/served.txt")
+    expect(put.url).toBe("https://assets.example/_vitehub/blob/notes/served.txt")
+    expect(head?.url).toBe("https://assets.example/_vitehub/blob/notes/served.txt")
+    expect(list.blobs[0]?.url).toBe("https://assets.example/_vitehub/blob/notes/served.txt")
     expect(otherStore.url).toBe("https://blob.example/notes/private.txt")
 
     const reserved = expectBlobSuccess(await blob.store("assets").put("notes/query?draft#one.txt", "value"))
-    expect(reserved.url).toBe("https://assets.example/api/_vitehub/blob/notes/query%3Fdraft%23one.txt")
+    expect(reserved.url).toBe("https://assets.example/_vitehub/blob/notes/query%3Fdraft%23one.txt")
   })
 
   it.each([
@@ -523,18 +679,18 @@ describe("blob runtime", () => {
       },
       store: {
         access: "public",
-        driver: "vercel-blob",
+        driver: "vercel",
         token: "default-token",
       },
       stores: {
         assets: {
           access: "public",
-          driver: "vercel-blob",
+          driver: "vercel",
           token: "assets-token",
         },
         default: {
           access: "public",
-          driver: "vercel-blob",
+          driver: "vercel",
           token: "default-token",
         },
       },
@@ -549,13 +705,13 @@ describe("blob runtime", () => {
     setBlobRuntimeConfig({
       store: {
         access: "public",
-        driver: "vercel-blob",
+        driver: "vercel",
         token: "default-token",
       },
       stores: {
         default: {
           access: "public",
-          driver: "vercel-blob",
+          driver: "vercel",
           token: "default-token",
         },
       },
@@ -563,8 +719,42 @@ describe("blob runtime", () => {
 
     await expect(blob.store("missing").get("notes/missing.txt")).rejects.toMatchObject({
       code: "BLOB_R0027",
-      message: "Unknown Blob store \"missing\".",
+      message: "Unknown Blob store \"missing\". Configured stores: \"default\".",
     })
+  })
+
+  it("throws the missing Vercel credentials error instead of a provider failure", async () => {
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", undefined)
+    vi.stubEnv("BLOB_STORE_ID", undefined)
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    setBlobRuntimeConfig({ store: { access: "private", driver: "vercel", token: "********" } })
+
+    await expect(blob.put("notes/hello.txt", "hello")).rejects.toMatchObject({
+      code: "BLOB_C0009",
+      fix: expect.stringContaining("BLOB_READ_WRITE_TOKEN"),
+    })
+    expect(vercelBlobMock.put).not.toHaveBeenCalled()
+  })
+
+  it("keeps a configuration error from inside an operation in the Result", async () => {
+    const cause = blobErrorDiagnostics.BLOB_C0009({ message: "Missing Vercel Blob credentials." })
+
+    await expect(blobResult("serve", "default", async () => { throw cause })).resolves.toEqual([
+      expect.objectContaining({ code: "BLOB_OPERATION_FAILED", cause }),
+      undefined,
+    ])
+  })
+
+  it("keeps a missing custom Vercel token env as the cause of the Result error", async () => {
+    vi.stubEnv("MEDIA_BLOB_TOKEN", undefined)
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    setBlobRuntimeConfig({ store: { access: "private", driver: "vercel", secretEnv: { token: "MEDIA_BLOB_TOKEN" }, token: "********" } })
+
+    await expect(blob.put("notes/hello.txt", "hello")).resolves.toMatchObject([
+      expect.objectContaining({ cause: expect.objectContaining({ code: "BLOB_R0044", message: expect.stringContaining("`MEDIA_BLOB_TOKEN`") }) }),
+      undefined,
+    ])
+    expect(vercelBlobMock.put).not.toHaveBeenCalled()
   })
 
   it("shares store initialization across concurrent runtime operations", async () => {
@@ -577,8 +767,8 @@ describe("blob runtime", () => {
   })
 
   it("invalidates default and named stores when runtime configuration changes", async () => {
-    const first = { access: "public" as const, driver: "vercel-blob" as const, token: "first-token" }
-    const second = { access: "public" as const, driver: "vercel-blob" as const, token: "second-token" }
+    const first = { access: "public" as const, driver: "vercel" as const, token: "first-token" }
+    const second = { access: "public" as const, driver: "vercel" as const, token: "second-token" }
     setBlobRuntimeConfig({ store: first, stores: { default: first, assets: first } })
     expectBlobSuccess(await blob.put("first.txt", "first"))
     expectBlobSuccess(await blob.store("assets").put("first.txt", "first"))
@@ -598,13 +788,13 @@ describe("blob runtime", () => {
     const inheritedStores = Object.create({
       inherited: {
         access: "public",
-        driver: "vercel-blob",
+        driver: "vercel",
         token: "inherited-token",
       },
-    }) as Record<string, { access: "public", driver: "vercel-blob", token: string }>
+    }) as Record<string, { access: "public", driver: "vercel", token: string }>
     inheritedStores.default = {
       access: "public",
-      driver: "vercel-blob",
+      driver: "vercel",
       token: "default-token",
     }
     setBlobRuntimeConfig({
@@ -614,7 +804,7 @@ describe("blob runtime", () => {
 
     await expect(blob.store("inherited").get("notes/inherited.txt")).rejects.toMatchObject({
       code: "BLOB_R0027",
-      message: "Unknown Blob store \"inherited\".",
+      message: "Unknown Blob store \"inherited\". Configured stores: \"default\".",
     })
     expect(vercelBlobMock.get).not.toHaveBeenCalled()
   })
@@ -624,7 +814,7 @@ describe("blob runtime", () => {
       store: {
         binding: "BLOB",
         bucketName: "assets",
-        driver: "cloudflare-r2",
+        driver: "cloudflare",
       },
     })
     setActiveCloudflareEnv({ BLOB: createMemoryBucket() })
@@ -639,14 +829,39 @@ describe("blob runtime", () => {
     const body = expectBlobSuccess(await blob.get("notes/hello.txt"))
 
     expect(list.blobs).toHaveLength(1)
-    expect(head.customMetadata).toEqual({ test: "true" })
+    expect(head?.customMetadata).toEqual({ test: "true" })
     expect(body?.type).toBe("text/plain")
     expect(await body?.text()).toBe("hello")
     expect(filesSdkMock.r2).not.toHaveBeenCalled()
 
-    expectBlobSuccess(await blob.del("notes/hello.txt"))
-    const [missingError] = await blob.head("notes/hello.txt")
-    expect(missingError).toMatchObject({ code: "BLOB_NOT_FOUND", details: { operation: "head", store: "default" } })
+    expectBlobSuccess(await blob.delete("notes/hello.txt"))
+    expect(await blob.head("notes/hello.txt")).toEqual([undefined, null])
+  })
+
+  it("serves byte ranges from the active Cloudflare binding in one read, without reading the whole object", async () => {
+    setBlobRuntimeConfig({ store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" } })
+    const reads: unknown[] = []
+    const object = { httpEtag: "\"v1\"", httpMetadata: { contentType: "video/mp4" }, key: "video.mp4", size: 10, uploaded: new Date(0) }
+    setActiveCloudflareEnv({
+      BLOB: {
+        async get(_key: string, options: { range?: { offset: number, length: number } } = {}) {
+          reads.push(options)
+          const bytes = new TextEncoder().encode("0123456789")
+          const { range } = options
+          return { ...object, body: new Blob([range ? bytes.slice(range.offset, range.offset + range.length) : bytes]).stream() }
+        },
+        async head() {
+          reads.push("head")
+          return object
+        },
+      },
+    })
+
+    const response = await blob.serve(new Request("https://example.test/video.mp4", { headers: { range: "bytes=4-6" } }), "video.mp4")
+
+    expect(response.status).toBe(206)
+    expect(await response.text()).toBe("456")
+    expect(reads).toEqual([{ onlyIf: undefined, range: { offset: 4, length: 3 } }])
   })
 
   it("falls back to Files SDK R2 when no Cloudflare binding exists", async () => {
@@ -661,7 +876,7 @@ describe("blob runtime", () => {
         binding: "BLOB",
         bucketName: "********",
         defaultUrlExpiresIn: 900,
-        driver: "cloudflare-r2",
+        driver: "cloudflare",
         publicBaseUrl: "https://assets.example.com",
         secretAccessKey: "********",
       },
@@ -682,6 +897,29 @@ describe("blob runtime", () => {
     ])
   })
 
+  it("points the Files SDK R2 fallback at the jurisdiction host", async () => {
+    process.env.R2_ACCOUNT_ID = "account"
+    setBlobRuntimeConfig({
+      store: {
+        accountId: "********",
+        accessKeyId: "access-key",
+        binding: "BLOB",
+        bucketName: "eu-assets",
+        driver: "cloudflare",
+        jurisdiction: "eu",
+        secretAccessKey: "secret-key",
+      },
+    })
+
+    expectBlobSuccess(await blob.list())
+
+    expect(filesSdkMock.r2).toHaveBeenCalledWith(expect.objectContaining({
+      accountId: "account",
+      bucket: "eu-assets",
+      endpoint: "https://account.eu.r2.cloudflarestorage.com",
+    }))
+  })
+
   it("rechecks the active Cloudflare binding after runtime storage is cached", async () => {
     process.env.CLOUDFLARE_R2_ACCOUNT_ID = "account"
     process.env.CLOUDFLARE_R2_ACCESS_KEY_ID = "access-key"
@@ -693,7 +931,7 @@ describe("blob runtime", () => {
         accessKeyId: "********",
         binding: "BLOB",
         bucketName: "********",
-        driver: "cloudflare-r2",
+        driver: "cloudflare",
         secretAccessKey: "********",
       },
     })
@@ -714,7 +952,7 @@ describe("blob runtime", () => {
     const storage = createBlobStorage(createDriver({
       binding: "BLOB",
       bucketName: "assets",
-      driver: "cloudflare-r2",
+      driver: "cloudflare",
     }))
 
     setActiveCloudflareEnv({ BLOB: createMemoryBucket() })
@@ -729,7 +967,7 @@ describe("blob runtime", () => {
       store: {
         binding: "BLOB",
         bucketName: "assets",
-        driver: "cloudflare-r2",
+        driver: "cloudflare",
       },
     })
     setActiveCloudflareEnv({ BLOB: createMemoryBucket() })
@@ -741,6 +979,27 @@ describe("blob runtime", () => {
 
     expect(list.blobs).toEqual([])
     expect(list.folders).toEqual(["images/", "notes/"])
+  })
+
+  const folderNames = ["a/", "B/", "_/", "\u00E4/", "Z/"]
+  const codeUnitFolderOrder = ["B/", "Z/", "_/", "a/", "\u00E4/"]
+
+  it("orders R2 folders by code unit, as the fs driver does", async () => {
+    setBlobRuntimeConfig({ store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" } })
+    setActiveCloudflareEnv({ BLOB: createMemoryBucket() })
+    for (const folder of folderNames) expectBlobSuccess(await blob.put(`${folder}file.txt`, "x"))
+
+    expect(expectBlobSuccess(await blob.list({ folded: true })).folders).toEqual(codeUnitFolderOrder)
+  })
+
+  it.each(["slash", false] as const)("orders files-sdk folders by code unit with delimiter %j", async (delimiter) => {
+    filesSdkMock.delimiter = delimiter
+    filesSdkMock.list.mockResolvedValueOnce(delimiter
+      ? { items: [], prefixes: folderNames }
+      : { items: folderNames.map(folder => ({ etag: "etag", key: `${folder}file.txt`, lastModified: "2026-01-01T00:00:00.000Z", metadata: {}, size: 1, contentType: "text/plain" })) })
+    setBlobRuntimeConfig({ store: { bucket: "assets", driver: "s3" } })
+
+    expect(expectBlobSuccess(await blob.list({ folded: true })).folders).toEqual(codeUnitFolderOrder)
   })
 
   it("loads non-core drivers through provider-specific driver imports", async () => {
@@ -774,12 +1033,73 @@ describe("blob runtime", () => {
       lastModified: "2026-01-01T00:00:00.000Z",
       metadata: {},
       size: 3,
-      type: "text/plain",
+      contentType: "text/plain",
     }] })
     setBlobRuntimeConfig({ store: { bucket: "assets", driver: "s3" } })
 
     const result = expectBlobSuccess(await blob.list({ folded: true, prefix }))
     expect(result).toMatchObject({ blobs: [], folders, hasMore: false })
+  })
+
+  it.each(["any", "slash"] as const)("folds files-sdk listings on the provider when the adapter supports delimiter %j", async (delimiter) => {
+    filesSdkMock.delimiter = delimiter
+    filesSdkMock.list
+      .mockResolvedValueOnce({
+        cursor: "page-2",
+        items: [{ etag: "etag", key: "docs/readme.md", lastModified: "2026-01-01T00:00:00.000Z", metadata: {}, size: 3, contentType: "text/markdown" }],
+        prefixes: ["docs/reports/", "docs/assets/"],
+      })
+      .mockResolvedValueOnce({ items: [], prefixes: ["docs/zz/"] })
+    setBlobRuntimeConfig({ store: { bucket: "assets", driver: "s3" } })
+
+    const firstPage = expectBlobSuccess(await blob.list({ folded: true, limit: 2, prefix: "docs/" }))
+    const secondPage = expectBlobSuccess(await blob.list({ cursor: firstPage.cursor, folded: true, limit: 2, prefix: "docs/" }))
+
+    expect(firstPage).toMatchObject({ cursor: "page-2", folders: ["docs/assets/", "docs/reports/"], hasMore: true })
+    expect(firstPage.blobs.map(blob => blob.pathname)).toEqual(["docs/readme.md"])
+    expect(secondPage).toMatchObject({ blobs: [], cursor: undefined, folders: ["docs/zz/"], hasMore: false })
+    expect(filesSdkMock.list.mock.calls.map(([options]) => options)).toEqual([
+      { cursor: undefined, delimiter: "/", limit: 2, prefix: "docs/" },
+      { cursor: "page-2", delimiter: "/", limit: 2, prefix: "docs/" },
+    ])
+  })
+
+  it.each([
+    ["any", "doc", "", "docs/"],
+    ["slash", "docs", "", "docs/"],
+    ["any", "docs/re", "docs/", "docs/reports/"],
+    ["slash", "docs/re", "docs/", "docs/reports/"],
+  ] as const)("filters native %s listings for partial prefix %j", async (delimiter, prefix, parent, folder) => {
+    filesSdkMock.delimiter = delimiter
+    const matchingFile = { etag: "etag", key: `${prefix}adme.md`, lastModified: "2026-01-01T00:00:00.000Z", metadata: {}, size: 3, contentType: "text/markdown" }
+    filesSdkMock.list
+      .mockImplementationOnce(async (options) => {
+        const { prefix: providerPrefix } = options as { prefix?: string }
+        // S3 directory buckets reject a nonempty prefix unless it ends in a slash.
+        if (providerPrefix && !providerPrefix.endsWith("/")) throw new Error("Prefix must end in '/'.")
+        return {
+          cursor: "page-2",
+          items: [matchingFile, { ...matchingFile, key: `${parent}other.txt` }],
+          prefixes: [`${parent}other/`, folder],
+        }
+      })
+      .mockResolvedValueOnce({ cursor: "page-3", items: [], prefixes: [`${parent}other/`] })
+      .mockResolvedValueOnce({ items: [], prefixes: [folder] })
+    setBlobRuntimeConfig({ store: { bucket: "assets", driver: "s3" } })
+
+    const first = expectBlobSuccess(await blob.list({ folded: true, limit: 4, prefix }))
+    const second = expectBlobSuccess(await blob.list({ cursor: first.cursor, folded: true, limit: 4, prefix }))
+    const third = expectBlobSuccess(await blob.list({ cursor: second.cursor, folded: true, limit: 4, prefix }))
+
+    expect(first).toMatchObject({ cursor: "page-2", folders: [folder], hasMore: true })
+    expect(first.blobs.map(blob => blob.pathname)).toEqual([matchingFile.key])
+    expect(second).toMatchObject({ blobs: [], cursor: "page-3", folders: [], hasMore: true })
+    expect(third).toMatchObject({ blobs: [], folders: [folder], hasMore: false })
+    expect(filesSdkMock.list.mock.calls.map(([options]) => options)).toEqual([
+      { cursor: undefined, delimiter: "/", limit: 4, prefix: parent },
+      { cursor: "page-2", delimiter: "/", limit: 4, prefix: parent },
+      { cursor: "page-3", delimiter: "/", limit: 4, prefix: parent },
+    ])
   })
 
   it("resumes folded files-sdk listings within and across provider pages", async () => {
@@ -789,7 +1109,7 @@ describe("blob runtime", () => {
       lastModified: "2026-01-01T00:00:00.000Z",
       metadata: {},
       size: 5,
-      type: "text/plain",
+      contentType: "text/plain",
     }))
     const first = { cursor: "folders", items: items(["a/first.txt"]) }
     const folders = { cursor: "last", items: items(["a/nested/file.txt"]) }
@@ -839,7 +1159,7 @@ describe("blob runtime", () => {
         lastModified: "2026-01-01T00:00:00.000Z",
         metadata: {},
         size: 5,
-        type: "text/plain",
+        contentType: "text/plain",
       }],
     }
     filesSdkMock.list.mockResolvedValueOnce(page).mockResolvedValueOnce(page)
@@ -852,7 +1172,7 @@ describe("blob runtime", () => {
   })
 
   it("rejects folded files-sdk cycles across public pages", async () => {
-    const item = { etag: "etag", key: "file.txt", lastModified: "2026-01-01T00:00:00.000Z", metadata: {}, size: 5, type: "text/plain" }
+    const item = { etag: "etag", key: "file.txt", lastModified: "2026-01-01T00:00:00.000Z", metadata: {}, size: 5, contentType: "text/plain" }
     filesSdkMock.list
       .mockResolvedValueOnce({ cursor: "A", items: [item] })
       .mockResolvedValueOnce({ cursor: "B", items: [item] })
@@ -868,7 +1188,7 @@ describe("blob runtime", () => {
   })
 
   it("preserves cursor history while resuming inside a provider page", async () => {
-    const item = { etag: "etag", key: "file.txt", lastModified: "2026-01-01T00:00:00.000Z", metadata: {}, size: 5, type: "text/plain" }
+    const item = { etag: "etag", key: "file.txt", lastModified: "2026-01-01T00:00:00.000Z", metadata: {}, size: 5, contentType: "text/plain" }
     filesSdkMock.list
       .mockResolvedValueOnce({ cursor: "A", items: [item] })
       .mockResolvedValueOnce({ cursor: "B", items: [item, item] })
@@ -918,7 +1238,7 @@ describe("blob runtime", () => {
         lastModified: "2026-01-01T00:00:00.000Z",
         metadata: {},
         size: 5,
-        type: "text/plain",
+        contentType: "text/plain",
       }],
     }
     filesSdkMock.list.mockResolvedValueOnce(page)
@@ -926,7 +1246,7 @@ describe("blob runtime", () => {
     const { createDriver } = await import("../src/drivers/s3.ts")
     const driver = createDriver({ bucket: "assets", driver: "s3" })
 
-    await expect(driver.list({ cursor, folded: true })).rejects.toThrow("Invalid Blob cursor.")
+    await expect(driver.list({ cursor, folded: true })).rejects.toMatchObject({ code: "BLOB_INVALID_CURSOR" })
 
     expect(filesSdkMock.list).toHaveBeenCalledOnce()
   })
@@ -966,7 +1286,7 @@ describe("blob runtime", () => {
   it("decodes percent-encoded pathnames once before reaching drivers", async () => {
     const bucket = createMemoryBucket()
     setBlobRuntimeConfig({
-      store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare-r2" },
+      store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" },
     })
     setActiveCloudflareEnv({ BLOB: bucket })
 
@@ -985,19 +1305,18 @@ describe("blob runtime", () => {
     ])
 
     expect(await expectBlobSuccess(await blob.get("notes/100%25.txt"))?.text()).toBe("value")
-    expectBlobSuccess(await blob.del("notes/h%C3%A9llo.txt"))
-    const [missingError] = await blob.head("notes/h%C3%A9llo.txt")
-    expect(missingError?.code).toBe("BLOB_NOT_FOUND")
+    expectBlobSuccess(await blob.delete("notes/h%C3%A9llo.txt"))
+    expect(await blob.head("notes/h%C3%A9llo.txt")).toEqual([undefined, null])
   })
 
   it("passes decoded pathnames to the Vercel driver", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "secret-token"
     setBlobRuntimeConfig({
-      store: { access: "public", driver: "vercel-blob", token: "********" },
+      store: { access: "public", driver: "vercel", token: "********" },
     })
 
     expectBlobSuccess(await blob.put("notes/100%25.txt", "value"))
-    expectBlobSuccess(await blob.del("notes/h%C3%A9llo.txt"))
+    expectBlobSuccess(await blob.delete("notes/h%C3%A9llo.txt"))
 
     expect(vercelBlobMock.put).toHaveBeenCalledWith(
       "notes/100%.txt",
@@ -1013,7 +1332,7 @@ describe("blob runtime", () => {
   it("accepts literal percent characters in blob pathnames", async () => {
     const bucket = createMemoryBucket()
     setBlobRuntimeConfig({
-      store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare-r2" },
+      store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" },
     })
     setActiveCloudflareEnv({ BLOB: bucket })
 
@@ -1027,59 +1346,52 @@ describe("blob runtime", () => {
     ])
   })
 
-  it("binds Blob access inside the Cloudflare worker wrapper", async () => {
-    const worker = createBlobCloudflareWorker({
-      app: async (request) => {
-        const url = new URL(request.url)
-        if (url.pathname === "/put") {
-          expectBlobSuccess(await blob.put("notes/worker.txt", "hello"))
-          return Response.json({ ok: true })
-        }
-
-        return Response.json(expectBlobSuccess(await blob.list()))
-      },
-      blob: {
-        store: {
-          binding: "BLOB",
-          bucketName: "assets",
-          driver: "cloudflare-r2",
-        },
-      },
-    })
-
+  it("binds Blob access to the active Cloudflare request env", async () => {
+    const config: ResolvedBlobModuleOptions = { store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" } }
     const env = { BLOB: createMemoryBucket() }
-    const put = await worker.fetch(new Request("https://example.com/put"), env, {})
-    const list = await worker.fetch(new Request("https://example.com/list"), env, {})
+    await cloudflareRequest(config, env, async () => expectBlobSuccess(await blob.put("notes/worker.txt", "hello")))
+    const list = await cloudflareRequest(config, env, async () => expectBlobSuccess(await blob.list()))
 
-    expect(await put.json()).toEqual({ ok: true })
-    expect(await list.json()).toMatchObject({
+    expect(list).toMatchObject({
       blobs: [{
         pathname: "notes/worker.txt",
       }],
     })
   })
 
-  it("rehydrates R2 HTTP fallback secrets from the Cloudflare worker env", async () => {
-    const worker = createBlobCloudflareWorker({
-      app: async () => Response.json(expectBlobSuccess(await blob.list())),
-      blob: {
-        store: {
-          accountId: "********",
-          accessKeyId: "********",
-          binding: "BLOB",
-          bucketName: "********",
-          driver: "cloudflare-r2",
-          secretAccessKey: "********",
-        },
-      },
+  it("uses the R2 binding without the HTTP credential env variables that the config names", async () => {
+    // Test values only. The binding does not use the HTTP credentials, so the server can leave them out.
+    const config = normalizeBlobOptions({ accessKeyId: "test-key", binding: "MEDIA", bucketName: "media", driver: "cloudflare", secretAccessKey: "test-secret" }, {
+      env: { TEST_MEDIA_KEY: "test-key", TEST_MEDIA_SECRET: "test-secret" },
     })
+    if (!config) throw new Error("Expected a store.")
+    const env = { MEDIA: createMemoryBucket() }
+    await cloudflareRequest(config, env, async () => expectBlobSuccess(await blob.put("notes/worker.txt", "hello")))
+    expect(await cloudflareRequest(config, env, async () => expectBlobSuccess(await blob.list()))).toMatchObject({ blobs: [{ pathname: "notes/worker.txt" }] })
+    expect(await cloudflareRequest(config, env, async () => blob.sign("notes/worker.txt", { expiresIn: 60, method: "GET" })))
+      .toMatchObject([expect.objectContaining({ cause: expect.objectContaining({ code: "BLOB_R0044", message: expect.stringContaining("`TEST_MEDIA_KEY`") }) }), undefined])
+    const signed = await cloudflareRequest(config, { ...env, R2_ACCOUNT_ID: "account", TEST_MEDIA_KEY: "worker-key", TEST_MEDIA_SECRET: "worker-secret" }, async () => expectBlobSuccess(await blob.sign("notes/worker.txt", { expiresIn: 60, method: "GET" })))
+    expect(signed.url).toContain("worker-key")
+  })
 
-    await worker.fetch(new Request("https://example.com/list"), {
+  it("rehydrates R2 HTTP fallback secrets from the Cloudflare request env", async () => {
+    const config: ResolvedBlobModuleOptions = {
+      store: {
+        accountId: "********",
+        accessKeyId: "********",
+        binding: "BLOB",
+        bucketName: "********",
+        driver: "cloudflare",
+        secretAccessKey: "********",
+      },
+    }
+
+    await cloudflareRequest(config, {
       CLOUDFLARE_R2_ACCESS_KEY_ID: "worker-access-key",
       CLOUDFLARE_R2_SECRET_ACCESS_KEY: "worker-secret-key",
       R2_ACCOUNT_ID: "worker-account",
       R2_BUCKET_NAME: "worker-assets",
-    }, {})
+    }, async () => expectBlobSuccess(await blob.list()))
 
     expect(filesSdkMock.r2).toHaveBeenCalledWith(expect.objectContaining({
       accountId: "worker-account",
@@ -1089,33 +1401,30 @@ describe("blob runtime", () => {
     }))
   })
 
-  it("keeps R2 HTTP fallback credentials isolated across worker envs", async () => {
-    const worker = createBlobCloudflareWorker({
-      app: async () => Response.json(expectBlobSuccess(await blob.list())),
-      blob: {
-        store: {
-          accountId: "********",
-          accessKeyId: "********",
-          binding: "BLOB",
-          bucketName: "********",
-          driver: "cloudflare-r2",
-          secretAccessKey: "********",
-        },
+  it("keeps R2 HTTP fallback credentials isolated across request envs", async () => {
+    const config: ResolvedBlobModuleOptions = {
+      store: {
+        accountId: "********",
+        accessKeyId: "********",
+        binding: "BLOB",
+        bucketName: "********",
+        driver: "cloudflare",
+        secretAccessKey: "********",
       },
-    })
+    }
 
-    await worker.fetch(new Request("https://example.com/list"), {
+    await cloudflareRequest(config, {
       CLOUDFLARE_R2_ACCESS_KEY_ID: "first-access-key",
       CLOUDFLARE_R2_SECRET_ACCESS_KEY: "first-secret-key",
       R2_ACCOUNT_ID: "first-account",
       R2_BUCKET_NAME: "first-assets",
-    }, {})
-    await worker.fetch(new Request("https://example.com/list"), {
+    }, async () => expectBlobSuccess(await blob.list()))
+    await cloudflareRequest(config, {
       CLOUDFLARE_R2_ACCESS_KEY_ID: "second-access-key",
       CLOUDFLARE_R2_SECRET_ACCESS_KEY: "second-secret-key",
       R2_ACCOUNT_ID: "second-account",
       R2_BUCKET_NAME: "second-assets",
-    }, {})
+    }, async () => expectBlobSuccess(await blob.list()))
 
     expect(filesSdkMock.r2).toHaveBeenNthCalledWith(1, expect.objectContaining({
       accountId: "first-account",
@@ -1131,43 +1440,21 @@ describe("blob runtime", () => {
     }))
   })
 
-  it("keeps the Cloudflare binding available for waitUntil Blob tasks", async () => {
-    const waitUntilPromises: Promise<unknown>[] = []
-    const worker = createBlobCloudflareWorker({
-      app: async (request, context) => {
-        const workerContext = context as { waitUntil?: (promise: Promise<unknown>) => void } | undefined
-        const url = new URL(request.url)
-        if (url.pathname === "/defer") {
-          workerContext?.waitUntil?.((async () => {
-            await Promise.resolve()
-            expectBlobSuccess(await blob.put("notes/deferred.txt", "hello"))
-          })())
-          return Response.json({ ok: true })
-        }
-
-        return Response.json(expectBlobSuccess(await blob.list()))
-      },
-      blob: {
-        store: {
-          binding: "BLOB",
-          bucketName: "assets",
-          driver: "cloudflare-r2",
-        },
-      },
-    })
-
+  it("keeps the Cloudflare binding available for deferred Blob tasks", async () => {
+    const config: ResolvedBlobModuleOptions = { store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" } }
     const env = { BLOB: createMemoryBucket() }
-    const deferred = await worker.fetch(new Request("https://example.com/defer"), env, {
-      waitUntil(promise) {
-        waitUntilPromises.push(promise)
-      },
+    let deferred: Promise<void> | undefined
+    await cloudflareRequest(config, env, async () => {
+      deferred = (async () => {
+        await Promise.resolve()
+        expectBlobSuccess(await blob.put("notes/deferred.txt", "hello"))
+      })()
     })
 
-    await Promise.all(waitUntilPromises)
-    const list = await worker.fetch(new Request("https://example.com/list"), env, {})
+    await deferred
+    const list = await cloudflareRequest(config, env, async () => expectBlobSuccess(await blob.list()))
 
-    expect(await deferred.json()).toEqual({ ok: true })
-    expect(await list.json()).toMatchObject({
+    expect(list).toMatchObject({
       blobs: [{
         pathname: "notes/deferred.txt",
       }],
@@ -1175,31 +1462,16 @@ describe("blob runtime", () => {
   })
 
   it("keeps Cloudflare bindings isolated across overlapping requests", async () => {
-    const worker = createBlobCloudflareWorker({
-      app: async (request) => {
-        const url = new URL(request.url)
-        const delay = Number(url.searchParams.get("delay") || "0")
-        if (delay > 0) {
-          await new Promise(resolve => setTimeout(resolve, delay))
-        }
-        expectBlobSuccess(await blob.put(`notes/${url.pathname.slice(1)}.txt`, url.pathname))
-        return Response.json({ ok: true })
-      },
-      blob: {
-        store: {
-          binding: "BLOB",
-          bucketName: "assets",
-          driver: "cloudflare-r2",
-        },
-      },
-    })
-
+    const config: ResolvedBlobModuleOptions = { store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" } }
     const envA = { BLOB: createMemoryBucket() }
     const envB = { BLOB: createMemoryBucket() }
 
     await Promise.all([
-      worker.fetch(new Request("https://example.com/slow?delay=25"), envA, {}),
-      worker.fetch(new Request("https://example.com/fast"), envB, {}),
+      cloudflareRequest(config, envA, async () => {
+        await new Promise(resolve => setTimeout(resolve, 25))
+        expectBlobSuccess(await blob.put("notes/slow.txt", "/slow"))
+      }),
+      cloudflareRequest(config, envB, async () => expectBlobSuccess(await blob.put("notes/fast.txt", "/fast"))),
     ])
 
     setActiveCloudflareEnv(envA)
@@ -1211,6 +1483,110 @@ describe("blob runtime", () => {
     expect(expectBlobSuccess(await blob.get("notes/slow.txt"))).toBeNull()
   })
 
+})
+
+describe("blob runtime in vite dev", () => {
+  async function localBase() {
+    const base = await mkdtemp(join(tmpdir(), "vitehub-blob-dev-"))
+    onTestFinished(() => rm(base, { force: true, recursive: true }))
+    return base
+  }
+
+  it("keeps a Vercel Blob token in env on the local fs store", async () => {
+    const base = await localBase()
+    process.env.BLOB_READ_WRITE_TOKEN = "secret-token"
+    setBlobRuntimeConfig(normalizeBlobOptions(undefined, { dev: true, env: { BLOB_FS_BASE: base, BLOB_READ_WRITE_TOKEN: "secret-token" } }))
+
+    expectBlobSuccess(await blob.put("notes/hello.txt", "hello"))
+
+    expect(await readFile(join(base, "notes/hello.txt"), "utf8")).toBe("hello")
+    expect(vercelBlobMock.put).not.toHaveBeenCalled()
+  })
+
+  it("uses the real Vercel Blob store with remote: true and warns once", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    process.env.BLOB_READ_WRITE_TOKEN = "secret-token"
+    setBlobRuntimeConfig(normalizeBlobOptions({ remote: true }, { dev: true, env: { BLOB_READ_WRITE_TOKEN: "secret-token" } }))
+
+    expectBlobSuccess(await blob.put("notes/hello.txt", "hello"))
+    expectBlobSuccess(await blob.put("notes/again.txt", "again"))
+
+    expect(vercelBlobMock.put).toHaveBeenCalledTimes(2)
+    expect(warn.mock.calls).toEqual([["[vitehub] Blob store \"default\" is remote: `vite dev` uses the real Vercel Blob store. Writes change real data."]])
+  })
+
+  it("uses the local fs store for the Cloudflare preset when the dev runner has no R2 binding", async () => {
+    const base = await localBase()
+    setBlobRuntimeConfig(normalizeBlobOptions(undefined, { dev: true, env: { BLOB_FS_BASE: base }, hosting: "cloudflare" }))
+
+    expectBlobSuccess(await blob.put("notes/hello.txt", "hello"))
+    expectBlobSuccess(await blob.copy("notes/hello.txt", "notes/copy.txt"))
+
+    expect(await readFile(join(base, "notes/hello.txt"), "utf8")).toBe("hello")
+    expect(await readFile(join(base, "notes/copy.txt"), "utf8")).toBe("hello")
+    expect(filesSdkMock.r2).not.toHaveBeenCalled()
+  })
+
+  it("uses the local fs store for an explicit cloudflare store when the dev runner has no R2 binding", async () => {
+    // quiver-airtable: `nuxt dev` on the Cloudflare host has no `TASK_ASSETS` binding, which only the build writes.
+    const base = await localBase()
+    setBlobRuntimeConfig(normalizeBlobOptions({ binding: "TASK_ASSETS", bucketName: "task-assets", driver: "cloudflare" }, { dev: true, env: { BLOB_FS_BASE: base }, hosting: "cloudflare" }))
+
+    expectBlobSuccess(await blob.put("tasks/hello.txt", "hello"))
+
+    expect(await expectBlobSuccess(await blob.get("tasks/hello.txt"))?.text()).toBe("hello")
+    expect(await readFile(join(base, "tasks/hello.txt"), "utf8")).toBe("hello")
+    expect(filesSdkMock.r2).not.toHaveBeenCalled()
+  })
+
+  it("uses the R2 binding of the dev runner for an explicit cloudflare store", async () => {
+    const base = await localBase()
+    setActiveCloudflareEnv({ TASK_ASSETS: createMemoryBucket() })
+    setBlobRuntimeConfig(normalizeBlobOptions({ binding: "TASK_ASSETS", driver: "cloudflare" }, { dev: true, env: { BLOB_FS_BASE: base }, hosting: "cloudflare" }))
+
+    expectBlobSuccess(await blob.put("tasks/hello.txt", "hello"))
+
+    expect(await expectBlobSuccess(await blob.get("tasks/hello.txt"))?.text()).toBe("hello")
+    expect(existsSync(join(base, "tasks/hello.txt"))).toBe(false)
+  })
+
+  it("enforces the R2 key limit on the local filesystem fallback", async () => {
+    const base = await localBase()
+    setBlobRuntimeConfig(normalizeBlobOptions({ binding: "TASK_ASSETS", driver: "cloudflare" }, { dev: true, env: { BLOB_FS_BASE: base }, hosting: "cloudflare" }))
+    const pathname = Array(6).fill("x".repeat(180)).join("/")
+
+    const [error] = await blob.put(pathname, "hello")
+
+    expect(error?.code).toBe("BLOB_PATHNAME_TOO_LONG")
+    expect(existsSync(join(base, pathname))).toBe(false)
+  })
+
+  it("uses the R2 binding of the dev runner for the Cloudflare preset", async () => {
+    const base = await localBase()
+    const bucket = createMemoryBucket()
+    setActiveCloudflareEnv({ BLOB: bucket })
+    setBlobRuntimeConfig(normalizeBlobOptions(undefined, { dev: true, env: { BLOB_FS_BASE: base }, hosting: "cloudflare" }))
+
+    expectBlobSuccess(await blob.put("notes/hello.txt", "hello", { contentType: "text/markdown" }))
+    expect(expectBlobSuccess(await blob.copy("notes/hello.txt", "notes/copy.txt"))).toMatchObject({ contentType: "text/markdown", pathname: "notes/copy.txt" })
+
+    expect(await expectBlobSuccess(await blob.get("notes/hello.txt"))?.text()).toBe("hello")
+    expect(await expectBlobSuccess(await blob.get("notes/copy.txt"))?.text()).toBe("hello")
+    expect(existsSync(join(base, "notes/hello.txt"))).toBe(false)
+  })
+
+  it("uses the R2 API instead of the local binding with remote: true", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    process.env.CLOUDFLARE_R2_ACCOUNT_ID = "account"
+    process.env.CLOUDFLARE_R2_ACCESS_KEY_ID = "access-key"
+    process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY = "secret-key"
+    setActiveCloudflareEnv({ BLOB: createMemoryBucket() })
+    setBlobRuntimeConfig(normalizeBlobOptions({ bucketName: "assets", remote: true }, { dev: true, hosting: "cloudflare" }))
+
+    expectBlobSuccess(await blob.list())
+
+    expect(filesSdkMock.r2).toHaveBeenCalledWith(expect.objectContaining({ bucket: "assets" }))
+  })
 })
 
 describe("ensureBlob", () => {
@@ -1225,6 +1601,20 @@ describe("ensureBlob", () => {
     expect(() => ensureBlob(new Blob(["hello"], { type: "text/plain" }), {
       types: ["image"],
     })).toThrow("File type is invalid")
+  })
+
+  it("accepts a type that a browser opens as a page only when the app lists it exactly", () => {
+    const svg = new Blob(["content"], { type: "image/svg+xml" })
+    expect(() => ensureBlob(svg, { types: ["image"] })).toThrow("File type is invalid, must be: image")
+    expect(() => ensureBlob(svg, { types: ["image/svg+xml"] })).not.toThrow()
+    expect(() => ensureBlob(new Blob(["content"], { type: "image/png" }), { types: ["image"] })).not.toThrow()
+    for (const type of ["image/png,image/svg+xml", "image/png, text/html", "image/png,multipart/mixed;boundary=b"]) {
+      expect(() => ensureBlob(new Blob(["content"], { type }), { types: ["image"] })).toThrow("File type is invalid, must be: image")
+    }
+    for (const type of ["text/html", "text/html;charset=utf-8", "text/xml", "text/html extra"]) {
+      expect(() => ensureBlob(new Blob(["content"], { type }), { types: ["text"] })).toThrow("File type is invalid, must be: text")
+    }
+    expect(() => ensureBlob(new Blob(["content"], { type: "text/html" }), { types: ["text/html"] })).not.toThrow()
   })
 
   it("rejects fractional max sizes instead of truncating them", () => {

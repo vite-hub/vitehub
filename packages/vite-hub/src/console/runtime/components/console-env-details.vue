@@ -1,62 +1,48 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { Status } from "@vite-hub/ui";
+import { computed } from "vue";
 import type { ServerEnvDescriptionEntry } from "@vite-hub/env";
 
-import ConsoleEnvManaged from "./console-env-managed.vue";
+import ConsolePropertyList from "./console-property-list.vue";
 
-const props = defineProps<{ entry: ServerEnvDescriptionEntry; endpoint: string }>();
-const managing = ref(false);
-watch(
-  () => props.entry.path,
-  () => {
-    managing.value = false;
+const props = defineProps<{
+  entry: ServerEnvDescriptionEntry;
+  status?: { label: string; tone: "error" | "neutral" | "success" | "warning" };
+  suppliedBy?: string;
+}>();
+const properties = computed(() => [
+  ...(props.entry.description ? [{ label: "Description", value: props.entry.description }] : []),
+  {
+    label: "Source",
+    value:
+      props.entry.source === "env"
+        ? "Host environment"
+        : props.entry.source === "literal"
+          ? "Application config"
+          : props.entry.provider || "External provider",
   },
-);
+  ...(props.entry.names?.length ? [{ label: "Names", mono: true, value: props.entry.names.join("\n") }] : []),
+  ...(props.suppliedBy ? [{ label: "Supplied by", mono: true, value: props.suppliedBy }] : []),
+  ...(props.entry.type ? [{ label: "Type", mono: true, value: props.entry.type }] : []),
+  { label: "Visibility", value: props.entry.secret ? "Secret" : "Server only" },
+  { label: "Required", value: props.entry.required ? "Yes" : "No" },
+  { label: "Default", value: props.entry.hasDefault ? "Configured" : "None" },
+]);
 </script>
 
 <template>
-  <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-8 gap-y-4 text-sm">
-    <dt class="text-muted">Source</dt>
-    <dd class="break-words text-highlighted">
+  <div class="grid gap-6">
+    <Status v-if="status" :label="status.label" :tone="status.tone" />
+    <ConsolePropertyList title="Declaration" :items="properties" />
+    <p class="text-[13px] leading-5 text-pretty text-muted">
       {{
         entry.source === "env"
-          ? "Host environment"
+          ? "Supplied by the host through environment variables or runtime bindings. Update it in your deployment configuration."
           : entry.source === "literal"
-            ? "Application config"
-            : entry.provider || "External provider"
+            ? "Defined in application configuration. Update it in your source code."
+            : "Resolved through the configured provider when the application loads Server Env. Manage values in the connected store."
       }}
-    </dd>
-    <dt class="text-muted">Type</dt>
-    <dd class="break-words font-mono text-xs text-highlighted">{{ entry.type ?? "literal" }}</dd>
-    <dt class="text-muted">Value</dt>
-    <dd>{{ entry.secret ? "Secret" : "Server only" }}</dd>
-    <dt class="text-muted">Required</dt>
-    <dd>{{ entry.required ? "Yes" : "No" }}</dd>
-    <dt class="text-muted">Default</dt>
-    <dd>{{ entry.hasDefault ? "Configured" : "None" }}</dd>
-  </dl>
-  <p class="mt-8 text-sm text-muted">
-    {{
-      entry.source === "env"
-        ? "Supplied by the host through environment variables or runtime bindings. Update it in your deployment configuration."
-        : entry.source === "literal"
-          ? "Defined in application configuration. Update it in your source code."
-          : "Resolved through the configured provider when the application loads Server Env. Manage values in the connected store."
-    }}
-  </p>
-  <p v-if="!managing" class="mt-3 text-sm text-muted">Values are not loaded by this view.</p>
-  <UButton
-    v-if="entry.source === 'provider' && entry.path && !managing"
-    class="mt-5"
-    label="Manage credential"
-    color="neutral"
-    variant="outline"
-    @click="managing = true"
-  />
-  <ConsoleEnvManaged
-    v-if="managing && entry.source === 'provider' && entry.path"
-    :key="entry.path"
-    :endpoint="endpoint"
-    :path="entry.path"
-  />
+      This view does not load values.
+    </p>
+  </div>
 </template>

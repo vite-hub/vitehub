@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { createClient } from "@libsql/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -48,7 +49,7 @@ async function seed(store: AgentInvocationStore) {
 const stores = {
   libsql: async () => {
     const directory = await temporaryDirectory()
-    return createLibsqlAgentInvocationStore({ maxAgeMs: false, maxRecords: false, url: `file:${join(directory, "journal.sqlite")}` })
+    return createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: false, url: `file:${join(directory, "journal.sqlite")}` })
   },
   memory: async () => createMemoryAgentInvocationStore(),
 }
@@ -116,13 +117,13 @@ describe("Agent Invocation retention", () => {
   it("applies the SQLite store's configured retention when prune has no cutoff", async () => {
     const directory = await temporaryDirectory()
     const url = `file:${join(directory, "journal.sqlite")}`
-    await seed(createLibsqlAgentInvocationStore({ maxAgeMs: false, maxRecords: false, url }))
-    const bounded = defineAgentInvocations({ store: createLibsqlAgentInvocationStore({ maxAgeMs: 30 * day, maxRecords: false, url }) })
+    await seed(createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: false, url }))
+    const bounded = defineAgentInvocations({ store: createLibsqlAgentInvocationStore({ maxAge: 30 * day, maxRecords: false, url }) })
 
     expect([...(await bounded.prune({ dryRun: true })).ids].sort()).toEqual(["old-completed", "old-failed"])
     expect([...(await bounded.prune()).ids].sort()).toEqual(["old-completed", "old-failed"])
 
-    const counted = defineAgentInvocations({ store: createLibsqlAgentInvocationStore({ maxAgeMs: false, maxRecords: 1, url }) })
+    const counted = defineAgentInvocations({ store: createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: 1, url }) })
     await counted.prune()
     const remaining = (await counted.list()).invocations.map(record => record.id).sort()
     expect(remaining).toEqual(["old-running", "recent-cancelled"])
@@ -132,7 +133,7 @@ describe("Agent Invocation retention", () => {
     const directory = await temporaryDirectory()
     const client = createClient({ url: `file:${join(directory, "journal.sqlite")}` })
     try {
-      const store = createLibsqlAgentInvocationStore({ client, maxAgeMs: false, maxRecords: false })
+      const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
       await store.create(invocation("claimed", "completed"))
       expect(await store.claim("claimed", "owner", 30_000)).toBe(true)
       expect((await client.execute("SELECT id FROM vitehub_agent_invocations_claims")).rows).toHaveLength(1)
@@ -166,17 +167,17 @@ describe("vitehub agent invocations delete and prune", () => {
     }
   }
 
-  async function consoleJournal() {
+  async function defaultJournal() {
     const rootDir = await temporaryDirectory()
     await mkdir(join(rootDir, ".vitehub/data"), { recursive: true })
-    const url = `file:${join(rootDir, ".vitehub/data/console.sqlite")}`
-    await seed(createLibsqlAgentInvocationStore({ maxAgeMs: false, maxRecords: false, url }))
-    const read = defineAgentInvocations({ store: createLibsqlAgentInvocationStore({ maxAgeMs: false, maxRecords: false, url }) })
+    const url = `file:${join(rootDir, ".vitehub/data/agent-invocations.sqlite")}`
+    await seed(createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: false, url }))
+    const read = defineAgentInvocations({ store: createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: false, url }) })
     return { read, rootDir }
   }
 
-  it("deletes a terminal record from the default Console journal", async () => {
-    const { read, rootDir } = await consoleJournal()
+  it("deletes a terminal record from the default journal", async () => {
+    const { read, rootDir } = await defaultJournal()
     const io = output()
 
     await expect(runAgentInvocationsCli(["delete", "old-completed"], { env: {}, rootDir, ...io })).resolves.toBe(0)
@@ -192,8 +193,32 @@ describe("vitehub agent invocations delete and prune", () => {
     expect(missing.chunks.stderr).toBe("Agent Invocation old-completed was not found.\n")
   })
 
+  it.each([
+    ["relative", (_rootDir: string) => "file:.vitehub/agent-state.db"],
+    ["absolute", (rootDir: string) => `file:${join(rootDir, ".vitehub/agent-state.db")}`],
+    // `%23` is a `#` in the folder name, not a fragment.
+    ["encoded", (_rootDir: string) => "file:state%23prod/agent-state.db"],
+  ])("opens the journal next to a file: Agent State with a %s path", async (label, stateUrl) => {
+    const rootDir = await temporaryDirectory()
+    const folder = label === "encoded" ? "state#prod" : ".vitehub"
+    await mkdir(join(rootDir, folder), { recursive: true })
+    const url = pathToFileURL(join(rootDir, folder, "agent-invocations.sqlite")).href
+    await seed(createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: false, url }))
+    const read = defineAgentInvocations({ store: createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: false, url }) })
+    const io = output()
+
+    await expect(runAgentInvocationsCli(["delete", "old-completed"], { env: {}, rootDir, stateUrl: stateUrl(rootDir), ...io })).resolves.toBe(0)
+    expect(io.chunks.stdout).toBe("Deleted old-completed.\n")
+    await expect(read.get("old-completed")).resolves.toBeUndefined()
+
+    // VITEHUB_AGENT_INVOCATIONS_DATABASE_URL still wins, as it does on the server.
+    const configured = output()
+    await expect(runAgentInvocationsCli(["delete", "old-failed"], { env: { VITEHUB_AGENT_INVOCATIONS_DATABASE_URL: "file:elsewhere.sqlite" }, rootDir, stateUrl: stateUrl(rootDir), ...configured })).resolves.toBe(1)
+    expect(configured.chunks.stderr).toContain(join(rootDir, "elsewhere.sqlite"))
+  })
+
   it("previews and prunes terminal records older than the requested age", async () => {
-    const { read, rootDir } = await consoleJournal()
+    const { read, rootDir } = await defaultJournal()
     const preview = output()
 
     await expect(runAgentInvocationsCli(["prune", "--older-than", "30d", "--dry-run", "--json"], { env: {}, rootDir, ...preview })).resolves.toBe(0)
@@ -208,8 +233,44 @@ describe("vitehub agent invocations delete and prune", () => {
     expect((await read.list()).invocations.map(record => record.id).sort()).toEqual(["old-failed", "old-running", "recent-cancelled"])
   })
 
+  it("previews and prunes terminal records by size and count", async () => {
+    const { read, rootDir } = await defaultJournal()
+
+    const counted = output()
+    await expect(runAgentInvocationsCli(["prune", "--max-records", "1", "--dry-run", "--json"], { env: {}, rootDir, ...counted })).resolves.toBe(0)
+    expect(JSON.parse(counted.chunks.stdout)).toMatchObject({ dryRun: true, limits: { maxAge: false, maxRecords: 1, maxSize: false } })
+    expect([...JSON.parse(counted.chunks.stdout).ids].sort()).toEqual(["old-completed", "old-failed"])
+
+    const preview = output()
+    await expect(runAgentInvocationsCli(["prune", "--max-size", "1", "--dry-run", "--json"], { env: {}, rootDir, ...preview })).resolves.toBe(0)
+    const planned = JSON.parse(preview.chunks.stdout)
+    expect(planned).toMatchObject({ dryRun: true, size: { budgetBytes: 1 } })
+    expect([...planned.ids].sort()).toEqual(["old-completed", "old-failed", "recent-cancelled"])
+    expect((await read.list()).invocations).toHaveLength(4)
+
+    const pruned = output()
+    await expect(runAgentInvocationsCli(["prune", "--max-size=1B"], { env: {}, rootDir, ...pruned })).resolves.toBe(0)
+    expect(pruned.chunks.stdout).toContain("Deleted 3 terminal Agent Invocations.\n")
+    expect(pruned.chunks.stdout).toMatch(/Live data: .+ before, .+ after, budget 1 B\.\nThe journal is still above the budget\./)
+    expect((await read.list()).invocations.map(record => record.id)).toEqual(["old-running"])
+  })
+
+  it("rejects invalid size and count limits before opening the journal", async () => {
+    vi.mocked(createClient).mockClear()
+    const size = output()
+    await expect(runAgentInvocationsCli(["prune", "--max-size", "2PB"], { env: {}, ...size })).resolves.toBe(1)
+    expect(size.chunks.stderr).toContain("--max-size requires a size such as 500MB or 3GB, a number of bytes, or a percent of the volume such as 30%.")
+    const count = output()
+    await expect(runAgentInvocationsCli(["prune", "--max-records", "0"], { env: {}, ...count })).resolves.toBe(1)
+    expect(count.chunks.stderr).toContain("--max-records requires a positive integer.")
+    const action = output()
+    await expect(runAgentInvocationsCli(["delete", "old-completed", "--max-size", "1GB"], { env: {}, ...action })).resolves.toBe(1)
+    expect(action.chunks.stderr).toContain("--max-size and --max-records are only supported for prune.")
+    expect(createClient).not.toHaveBeenCalled()
+  })
+
   it.each(["list", "prune"])("rejects an invocation id for %s before reading or deleting records", async (action) => {
-    const { read, rootDir } = await consoleJournal()
+    const { read, rootDir } = await defaultJournal()
     const io = output()
     const fetch = vi.fn<typeof globalThis.fetch>()
 
@@ -219,7 +280,7 @@ describe("vitehub agent invocations delete and prune", () => {
     expect((await read.list()).invocations).toHaveLength(4)
   })
 
-  it.each(["C:\\app\\.vitehub\\data\\console.sqlite", "C:/app/.vitehub/data/console.sqlite"])("treats Windows drive paths as local journals: %s", async (database) => {
+  it.each(["C:\\app\\.vitehub\\data\\agent-invocations.sqlite", "C:/app/.vitehub/data/agent-invocations.sqlite"])("treats Windows drive paths as local journals: %s", async (database) => {
     const io = output()
     vi.mocked(createClient).mockClear()
     expect(await runAgentInvocationsCli(["prune", "--database", database], { env: {}, ...io })).toBe(1)
@@ -229,21 +290,21 @@ describe("vitehub agent invocations delete and prune", () => {
   })
 
   it("uses an explicit database path and rejects a missing journal without creating it", async () => {
-    const { read, rootDir } = await consoleJournal()
+    const { read, rootDir } = await defaultJournal()
     const elsewhere = await temporaryDirectory()
     const explicit = output()
-    await expect(runAgentInvocationsCli(["prune", "--database", join(rootDir, ".vitehub/data/console.sqlite"), "--json"], { env: {}, rootDir: elsewhere, ...explicit })).resolves.toBe(0)
+    await expect(runAgentInvocationsCli(["prune", "--database", join(rootDir, ".vitehub/data/agent-invocations.sqlite"), "--json"], { env: {}, rootDir: elsewhere, ...explicit })).resolves.toBe(0)
     expect([...JSON.parse(explicit.chunks.stdout).ids].sort()).toEqual(["old-completed", "old-failed"])
     expect((await read.list()).invocations).toHaveLength(2)
 
     const missing = output()
     await expect(runAgentInvocationsCli(["prune"], { env: {}, rootDir: elsewhere, ...missing })).resolves.toBe(1)
-    expect(missing.chunks.stderr).toContain(`No Agent Invocation journal exists at ${join(elsewhere, ".vitehub/data/console.sqlite")}`)
+    expect(missing.chunks.stderr).toContain(`No Agent Invocation journal exists at ${join(elsewhere, ".vitehub/data/agent-invocations.sqlite")}`)
   })
 
   it("treats a Windows drive path as a local database path", async () => {
     const io = output()
-    await expect(runAgentInvocationsCli(["prune", "--database", "C:\\app\\.vitehub\\data\\console.sqlite"], { env: {}, ...io })).resolves.toBe(1)
+    await expect(runAgentInvocationsCli(["prune", "--database", "C:\\app\\.vitehub\\data\\agent-invocations.sqlite"], { env: {}, ...io })).resolves.toBe(1)
     expect(io.chunks.stderr).toContain("No Agent Invocation journal exists at")
   })
 
@@ -253,8 +314,8 @@ describe("vitehub agent invocations delete and prune", () => {
     await mkdir(join(projectRoot, "server", "agents"), { recursive: true })
     await mkdir(appRoot)
     await mkdir(join(projectRoot, ".vitehub/data"), { recursive: true })
-    const url = `file:${join(projectRoot, ".vitehub/data/console.sqlite")}`
-    await seed(createLibsqlAgentInvocationStore({ maxAgeMs: false, maxRecords: false, url }))
+    const url = `file:${join(projectRoot, ".vitehub/data/agent-invocations.sqlite")}`
+    await seed(createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: false, url }))
     const io = output()
 
     await expect(runAgentInvocationsCli(["delete", "old-completed"], { env: {}, rootDir: appRoot, ...io })).resolves.toBe(0)
@@ -275,20 +336,37 @@ describe("vitehub agent invocations delete and prune", () => {
     expect(id.chunks.stderr).toContain("delete requires an invocation id.")
   })
 
+  it.each([
+    { flags: ["--url", "app.example.com"], message: "--url must be the app URL" },
+    { flags: ["--url=http://localhost:3000/?legacy=1"], message: "--url must not contain credentials, a query, or a fragment" },
+    { flags: ["--server", "http://localhost:3000"], message: "--server is now --url" },
+  ])("leaves the journal untouched for a delete with an invalid explicit app target ($flags)", async ({ flags, message }) => {
+    const { read, rootDir } = await defaultJournal()
+    const io = output()
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    vi.mocked(createClient).mockClear()
+
+    await expect(runAgentInvocationsCli(["delete", "old-completed", "--yes", ...flags], { env: {}, rootDir, ...io }, { fetch })).resolves.toBe(1)
+    expect(io.chunks.stderr).toContain(message)
+    expect(createClient).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+    expect((await read.list()).invocations).toHaveLength(4)
+  })
+
   it("rejects dry-run for delete without opening the journal", async () => {
-    const { read, rootDir } = await consoleJournal()
+    const { read, rootDir } = await defaultJournal()
     const io = output()
     vi.mocked(createClient).mockClear()
 
     await expect(runAgentInvocationsCli(["delete", "old-completed", "--dry-run"], { env: {}, rootDir, ...io })).resolves.toBe(1)
-    expect(io.chunks.stderr).toContain("--dry-run is only supported for prune.")
+    expect(io.chunks.stderr).toContain("--dry-run is only supported for prune and compact.")
     expect(io.chunks.stdout).toContain("Usage: vitehub agent invocations")
     expect(createClient).not.toHaveBeenCalled()
     await expect(read.get("old-completed")).resolves.toMatchObject({ status: "completed" })
   })
 
   it("rejects prune durations outside the Date range without changing the journal", async () => {
-    const { read, rootDir } = await consoleJournal()
+    const { read, rootDir } = await defaultJournal()
     const io = output()
 
     await expect(runAgentInvocationsCli(["prune", "--older-than", "8700000000000000ms"], { env: {}, rootDir, ...io })).resolves.toBe(1)
@@ -322,35 +400,32 @@ describe("vitehub agent invocations delete and prune", () => {
   })
 
   it.each([
-    { source: "explicit", agentToken: "agent-secret", consoleToken: "console-secret", expectedToken: "agent-secret" },
-    { source: "explicit", agentToken: undefined, consoleToken: "console-secret", expectedToken: undefined },
-    { source: "agent", agentToken: "agent-secret", consoleToken: "console-secret", expectedToken: "agent-secret" },
-    { source: "agent", agentToken: undefined, consoleToken: "console-secret", expectedToken: undefined },
-    { source: "console", agentToken: "agent-secret", consoleToken: "console-secret", expectedToken: "console-secret" },
-    { source: "console", agentToken: "agent-secret", consoleToken: undefined, expectedToken: undefined },
-    { source: "local", agentToken: "agent-secret", consoleToken: "console-secret", expectedToken: "console-secret" },
-    { source: "local", agentToken: "agent-secret", consoleToken: undefined, expectedToken: undefined },
-  ])("binds $source journal credentials with Agent token $agentToken and Console token $consoleToken", async ({ source, agentToken, consoleToken, expectedToken }) => {
+    { source: "explicit", token: "agent-secret", expectedToken: "agent-secret" },
+    { source: "explicit", token: undefined, expectedToken: undefined },
+    { source: "agent", token: "agent-secret", expectedToken: "agent-secret" },
+    { source: "agent", token: undefined, expectedToken: undefined },
+    { source: "local", token: "agent-secret", expectedToken: undefined },
+  ])("binds $source journal credentials with token $token", async ({ source, token, expectedToken }) => {
     const rootDir = await temporaryDirectory()
     const localDirectory = join(rootDir, ".vitehub/data")
     await mkdir(localDirectory, { recursive: true })
-    const localPath = join(localDirectory, "console.sqlite")
+    const localPath = join(localDirectory, "agent-invocations.sqlite")
     const localClient = createClient({ url: `file:${localPath}` })
     await localClient.execute("SELECT 1")
     localClient.close()
 
     const explicitUrl = "https://explicit.example.com"
     const agentUrl = "https://agent.example.com"
-    const consoleUrl = "https://console.example.com"
-    const expectedUrl = source === "explicit" ? explicitUrl : source === "agent" ? agentUrl : source === "console" ? consoleUrl : `file://${localPath}`
+    const expectedUrl = source === "explicit" ? explicitUrl : source === "agent" ? agentUrl : `file://${localPath}`
     vi.mocked(createClient).mockImplementationOnce(() => { throw new Error("Database client creation intercepted") })
     const io = output()
     const code = await runAgentInvocationsCli(["prune", ...(source === "explicit" ? ["--database", explicitUrl] : [])], {
       env: {
         ...(source === "explicit" || source === "agent" ? { VITEHUB_AGENT_INVOCATIONS_DATABASE_URL: agentUrl } : {}),
-        ...(source !== "local" ? { VITEHUB_CONSOLE_DATABASE_URL: consoleUrl } : {}),
-        ...(agentToken ? { VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN: agentToken } : {}),
-        ...(consoleToken ? { VITEHUB_CONSOLE_DATABASE_AUTH_TOKEN: consoleToken } : {}),
+        // The old Console journal variables select nothing.
+        VITEHUB_CONSOLE_DATABASE_URL: "https://console.example.com",
+        VITEHUB_CONSOLE_DATABASE_AUTH_TOKEN: "console-secret",
+        ...(token ? { VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN: token } : {}),
       },
       rootDir,
       ...io,

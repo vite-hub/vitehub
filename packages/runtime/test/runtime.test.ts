@@ -4,27 +4,23 @@ import { runInNewContext } from "node:vm"
 
 import {
   createExecutionContext,
-  createRuntimeWaitUntilController,
   createTraceEventLog,
   deriveTraceRuns,
   defineCapability,
-  emitTraceEvent,
   getCapability,
   getViteHubErrorShape,
   hasCapability,
   resolveCapabilityPolicy,
-  resolveRuntimeValue,
-  traceEventsToOpenTelemetryLogRecords,
-  traceEventsToOpenTelemetrySpans,
   type ApprovalDecision,
   type ApprovalRequest,
-  type LeaseStore,
   type RuntimeCapabilities,
   type RuntimeHostContext,
   type RunLifecycleHooks,
   type TraceEventLogEntry,
   ViteHubError,
 } from "../src/index.ts"
+import { createRuntimeWaitUntilController, resolveRuntimeValue } from "../src/internal/context.ts"
+import { emitTraceEvent, traceEventsToOpenTelemetryLogRecords, traceEventsToOpenTelemetrySpans } from "../src/internal/trace.ts"
 
 describe("@vite-hub/runtime", () => {
   it("shares an active waitUntil flush and its failure with concurrent callers", async () => {
@@ -106,7 +102,7 @@ describe("@vite-hub/runtime", () => {
   })
 
   it("observes waitUntil rejections before a delayed flush in Node", () => {
-    const moduleUrl = new URL("../src/index.ts", import.meta.url).href
+    const moduleUrl = new URL("../src/internal/context.ts", import.meta.url).href
     const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
       import { createRuntimeWaitUntilController } from ${JSON.stringify(moduleUrl)}
       const controller = createRuntimeWaitUntilController()
@@ -309,6 +305,46 @@ describe("@vite-hub/runtime", () => {
     expect(() => getCapability(context, "kv")).toThrow('Capability "kv" was not found')
   })
 
+  it("preserves structural handles supplied by an external host", () => {
+    const implementation = { query: vi.fn() }
+    const handle = { kind: "db", value: implementation }
+    const context = createExecutionContext({
+      capabilities: { db: handle },
+      memo: vi.fn(),
+      runtime: "vite",
+      waitUntil: vi.fn(),
+    })
+
+    expect(getCapability(context, "db")).toBe(handle)
+    expect(getCapability(context, "db").value).toBe(implementation)
+  })
+
+  it("does not invoke accessor capability fields", () => {
+    const readKind = vi.fn(() => "spoofed")
+    const raw = Object.defineProperty({ value: "unexpected" }, "kind", { enumerable: true, get: readKind })
+    const context = createExecutionContext({
+      capabilities: { raw },
+      memo: vi.fn(),
+      runtime: "vite",
+      waitUntil: vi.fn(),
+    })
+
+    expect(getCapability(context, "raw").value).toBe(raw)
+    expect(readKind).not.toHaveBeenCalled()
+  })
+
+  it("wraps capability values when proxy ownership inspection throws", () => {
+    const raw = new Proxy({}, { ownKeys() { throw new Error("unavailable") } })
+    const context = createExecutionContext({
+      capabilities: { raw },
+      memo: vi.fn(),
+      runtime: "vite",
+      waitUntil: vi.fn(),
+    })
+
+    expect(getCapability(context, "raw").value).toBe(raw)
+  })
+
   it("wraps raw capability values as handles", () => {
     const context = createExecutionContext({
       capabilities: { queue: { send: vi.fn() } },
@@ -322,6 +358,99 @@ describe("@vite-hub/runtime", () => {
       name: "queue",
       value: { send: expect.any(Function) },
     })
+  })
+
+  it("does not treat inherited capability fields as a handle", () => {
+    const raw = Object.create({ kind: "spoofed", value: "unexpected" }) as { ready: boolean }
+    raw.ready = true
+    const context = createExecutionContext({
+      capabilities: { raw },
+      memo: vi.fn(),
+      runtime: "vite",
+      waitUntil: vi.fn(),
+    })
+
+    expect(getCapability(context, "raw")).toEqual({
+      kind: "raw",
+      name: "raw",
+      value: raw,
+    })
+  })
+
+  it("does not treat proxy-fabricated capability fields as a handle", () => {
+    const target = Object.create(null)
+    const raw = new Proxy(target, {
+      ownKeys() {
+        return ["kind", "value"]
+      },
+      getOwnPropertyDescriptor(_target, property) {
+        if (property === "kind") return { configurable: true, enumerable: true, value: "spoofed", writable: true }
+        if (property === "value") return { configurable: true, enumerable: true, value: "unexpected", writable: true }
+        return undefined
+      },
+    })
+    const context = createExecutionContext({
+      capabilities: { raw },
+      memo: vi.fn(),
+      runtime: "vite",
+      waitUntil: vi.fn(),
+    })
+
+    expect(getCapability(context, "raw")).toEqual({
+      kind: "raw",
+      name: "raw",
+      value: raw,
+    })
+  })
+
+  it("fails closed for null-prototype proxy handles without a proxy detector", () => {
+    const target = Object.create(null)
+    const raw = new Proxy(target, {
+      ownKeys: () => ["kind", "value"],
+      getOwnPropertyDescriptor: (_target, property) => {
+        if (property === "kind") return { configurable: true, enumerable: true, value: "spoofed", writable: true }
+        if (property === "value") return { configurable: true, enumerable: true, value: "unexpected", writable: true }
+        return undefined
+      },
+      getPrototypeOf: () => null,
+    })
+    const context = createExecutionContext({
+      capabilities: { raw },
+      memo: vi.fn(),
+      runtime: "vite",
+      waitUntil: vi.fn(),
+    })
+    const processObject = globalThis.process
+    const detector = Object.getOwnPropertyDescriptor(processObject, "getBuiltinModule")
+    Object.defineProperty(processObject, "getBuiltinModule", { configurable: true, value: undefined })
+    try {
+      expect(getCapability(context, "raw").value).toBe(raw)
+    }
+    finally {
+      if (detector) Object.defineProperty(processObject, "getBuiltinModule", detector)
+      else delete (processObject as { getBuiltinModule?: unknown }).getBuiltinModule
+    }
+  })
+
+  it("preserves external structural handles without a proxy detector", () => {
+    const implementation = { query: vi.fn() }
+    const handle = { kind: "db", value: implementation }
+    const context = createExecutionContext({
+      capabilities: { db: handle },
+      memo: vi.fn(),
+      runtime: "vite",
+      waitUntil: vi.fn(),
+    })
+    const processObject = globalThis.process
+    const detector = Object.getOwnPropertyDescriptor(processObject, "getBuiltinModule")
+    Object.defineProperty(processObject, "getBuiltinModule", { configurable: true, value: undefined })
+    try {
+      expect(getCapability(context, "db")).toBe(handle)
+    }
+    finally {
+      if (detector) Object.defineProperty(processObject, "getBuiltinModule", detector)
+      else delete (processObject as { getBuiltinModule?: unknown }).getBuiltinModule
+    }
   })
 
   it("resolves only capabilities registered as own properties", () => {
@@ -511,19 +640,6 @@ describe("@vite-hub/runtime", () => {
     })).resolves.toBe("require-approval")
   })
 
-  it("models lease acquisition and release", async () => {
-    const release = vi.fn()
-    const store: LeaseStore = {
-      acquire: async key => ({ id: "lease-1", key, release }),
-    }
-
-    const lease = await store.acquire("thread:1")
-    await lease.release()
-
-    expect(lease).toMatchObject({ id: "lease-1", key: "thread:1" })
-    expect(release).toHaveBeenCalled()
-  })
-
   it("exposes trace and lifecycle hook contracts", async () => {
     const trace = vi.fn()
     const hooks: RunLifecycleHooks = { trace }
@@ -536,6 +652,15 @@ describe("@vite-hub/runtime", () => {
     await hooks.trace?.({ name: "agent.run", type: "run" }, context)
 
     expect(trace).toHaveBeenCalledWith({ name: "agent.run", type: "run" }, context)
+  })
+
+  it("preserves timestamps from another JavaScript realm", async () => {
+    const log = createTraceEventLog()
+    const timestamp = runInNewContext('new Date("2020-01-02T03:04:05.000Z")')
+
+    await log.append({ name: "cross-realm-date", timestamp, type: "lifecycle" })
+
+    expect(log.entries()[0]?.timestamp).toBe("2020-01-02T03:04:05.000Z")
   })
 
   it("records metadata-only trace events and derives run views", async () => {
@@ -742,6 +867,268 @@ describe("@vite-hub/runtime", () => {
     })
   })
 
+  it("does not treat an inherited SharedArrayBuffer tag as shared memory", async () => {
+    Object.defineProperty(Object.prototype, Symbol.toStringTag, { configurable: true, value: "SharedArrayBuffer" })
+    try {
+      const log = createTraceEventLog()
+      await log.append({
+        name: "custom.event",
+        payload: { value: { files: 1 }, visibility: "public" },
+        type: "lifecycle",
+      })
+
+      expect(log.entries()[0]?.payload).toEqual({ value: { files: 1 }, visibility: "public" })
+    }
+    finally {
+      Reflect.deleteProperty(Object.prototype, Symbol.toStringTag)
+    }
+  })
+
+  it.each([false, true])("rejects forged shared-memory getters (constructor hidden: %s)", async (hidden) => {
+    const getter = vi.fn(() => 0)
+    Object.defineProperty(Object.prototype, "byteLength", { configurable: true, get: getter })
+    Object.defineProperty(Object.prototype, Symbol.toStringTag, { configurable: true, value: "SharedArrayBuffer" })
+    if (hidden) vi.stubGlobal("SharedArrayBuffer", undefined)
+    try {
+      vi.resetModules()
+      const runtime = await import("../src/index.ts")
+      const log = runtime.createTraceEventLog()
+      await log.append({
+        name: "custom.event",
+        payload: { value: { files: 1 }, visibility: "public" },
+        type: "lifecycle",
+      })
+      expect(log.entries()[0]?.payload).toEqual({ value: { files: 1 }, visibility: "public" })
+      expect(getter).not.toHaveBeenCalled()
+    }
+    finally {
+      Reflect.deleteProperty(Object.prototype, "byteLength")
+      Reflect.deleteProperty(Object.prototype, Symbol.toStringTag)
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each(["SharedArrayBuffer", "WebAssembly.Memory"])("ignores a replaced %s constructor when checking shared memory", async (constructor) => {
+    const shared = runInNewContext("new SharedArrayBuffer(0)")
+    const getter = vi.fn(() => 0)
+    class ForgedSharedArrayBuffer {}
+    Object.defineProperty(ForgedSharedArrayBuffer.prototype, "byteLength", { get: getter })
+    Object.defineProperty(ForgedSharedArrayBuffer.prototype, Symbol.toStringTag, { value: "SharedArrayBuffer" })
+    if (constructor === "SharedArrayBuffer") {
+      vi.stubGlobal("SharedArrayBuffer", ForgedSharedArrayBuffer)
+    }
+    else {
+      vi.stubGlobal("SharedArrayBuffer", undefined)
+      vi.stubGlobal("WebAssembly", {
+        Memory: class {
+          buffer = new ForgedSharedArrayBuffer()
+        },
+      })
+    }
+    try {
+      vi.resetModules()
+      const runtime = await import("../src/index.ts")
+      const log = runtime.createTraceEventLog()
+      await log.append({ name: "ordinary", payload: { value: { files: 1 }, visibility: "public" }, type: "lifecycle" })
+      await log.append({ name: "shared", payload: { value: shared, visibility: "public" }, type: "lifecycle" })
+      expect(log.entries()[0]?.payload).toEqual({ value: { files: 1 }, visibility: "public" })
+      expect(log.entries()[1]?.payload).toEqual({ visibility: "private" })
+      expect(getter).not.toHaveBeenCalled()
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each(["DataView", "ArrayBuffer.byteLength"])("ignores replaced %s buffer operations before module import", async (operation) => {
+    const ordinary = new ArrayBuffer(4)
+    const shared = runInNewContext("new SharedArrayBuffer(0)")
+    const descriptor = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")
+    if (!descriptor) throw new Error("Expected the native ArrayBuffer byteLength descriptor")
+    const replacement = vi.fn(() => { throw new Error("replaced byte length") })
+    if (operation === "DataView") {
+      vi.stubGlobal("DataView", class { constructor() {} })
+    }
+    else {
+      Object.defineProperty(ArrayBuffer.prototype, "byteLength", { configurable: true, get: replacement })
+    }
+    try {
+      vi.resetModules()
+      const runtime = await import("../src/index.ts")
+      const log = runtime.createTraceEventLog()
+      await log.append({ name: "object", payload: { value: { files: 1 }, visibility: "public" }, type: "lifecycle" })
+      await log.append({ name: "array-buffer", payload: { value: ordinary, visibility: "public" }, type: "lifecycle" })
+      await log.append({ name: "shared", payload: { value: shared, visibility: "public" }, type: "lifecycle" })
+      expect(log.entries()[0]?.payload).toEqual({ value: { files: 1 }, visibility: "public" })
+      expect(log.entries()[1]?.payload?.visibility).toBe("public")
+      expect(log.entries()[2]?.payload).toEqual({ visibility: "private" })
+      expect(replacement).not.toHaveBeenCalled()
+    }
+    finally {
+      Object.defineProperty(ArrayBuffer.prototype, "byteLength", descriptor)
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each(["throw", "forge"])("fails closed when Function.prototype.toString is %s before import", async (mode) => {
+    const descriptor = Object.getOwnPropertyDescriptor(Function.prototype, "toString")
+    if (!descriptor) throw new Error("Expected the native Function.prototype.toString descriptor")
+    const shared = runInNewContext("new SharedArrayBuffer(0)")
+    Object.defineProperty(Function.prototype, "toString", {
+      configurable: true,
+      value: mode === "throw"
+        ? function () { throw new Error("replaced toString") }
+        : function () { return "function toString() { [native code] }" },
+      writable: true,
+    })
+    try {
+      vi.resetModules()
+      const runtime = await import("../src/index.ts")
+      Object.defineProperty(Function.prototype, "toString", descriptor)
+      const log = runtime.createTraceEventLog()
+      await log.append({ name: "shared", payload: { value: shared, visibility: "public" }, type: "lifecycle" })
+      expect(log.entries()[0]?.payload).toEqual({ visibility: "private" })
+    }
+    finally {
+      Object.defineProperty(Function.prototype, "toString", descriptor)
+    }
+  })
+
+  it("fails closed when a formatter forges buffer operation signatures", async () => {
+    const formatterDescriptor = Object.getOwnPropertyDescriptor(Function.prototype, "toString")
+    const byteLengthDescriptor = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")
+    if (!formatterDescriptor || !byteLengthDescriptor) throw new Error("Expected native descriptors")
+    const originalFormatter = formatterDescriptor.value as (this: Function) => string
+    const shared = runInNewContext("new SharedArrayBuffer(0)")
+    const forgedDataView = class DataView { constructor() {} }
+    const forgedByteLength = function () { throw new Error("forged") }
+    Object.defineProperty(forgedByteLength, "name", { value: "get byteLength" })
+    vi.stubGlobal("DataView", forgedDataView)
+    Object.defineProperty(ArrayBuffer.prototype, "byteLength", { configurable: true, get: forgedByteLength })
+    Object.defineProperty(Function.prototype, "toString", {
+      configurable: true,
+      value: function () {
+        const name = (this as Function).name
+        if (["ArrayBuffer", "SharedArrayBuffer", "DataView", "Memory", "get byteLength", "get buffer"].includes(name)) {
+          return `function ${name}() { [native code] }`
+        }
+        return originalFormatter.call(this)
+      },
+      writable: true,
+    })
+    try {
+      vi.resetModules()
+      const runtime = await import("../src/index.ts")
+      const log = runtime.createTraceEventLog()
+      await log.append({ name: "object", payload: { value: { files: 1 }, visibility: "public" }, type: "lifecycle" })
+      await log.append({ name: "array-buffer", payload: { value: new ArrayBuffer(4), visibility: "public" }, type: "lifecycle" })
+      await log.append({ name: "shared", payload: { value: shared, visibility: "public" }, type: "lifecycle" })
+      expect(log.entries()[0]?.payload).toEqual({ value: { files: 1 }, visibility: "public" })
+      expect(log.entries()[1]?.payload?.visibility).toBe("public")
+      expect(log.entries()[2]?.payload).toEqual({ visibility: "private" })
+    }
+    finally {
+      Object.defineProperty(Function.prototype, "toString", formatterDescriptor)
+      Object.defineProperty(ArrayBuffer.prototype, "byteLength", byteLengthDescriptor)
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("does not trust forged buffer operations authenticated by a replaced formatter", async () => {
+    const toStringDescriptor = Object.getOwnPropertyDescriptor(Function.prototype, "toString")
+    const arrayBufferDescriptor = Object.getOwnPropertyDescriptor(globalThis, "ArrayBuffer")
+    const sharedArrayBufferDescriptor = Object.getOwnPropertyDescriptor(globalThis, "SharedArrayBuffer")
+    const dataViewDescriptor = Object.getOwnPropertyDescriptor(globalThis, "DataView")
+    if (!toStringDescriptor || !arrayBufferDescriptor || !sharedArrayBufferDescriptor || !dataViewDescriptor) throw new Error("Expected buffer intrinsic descriptors")
+    const names = new WeakMap<Function, string>()
+    const nativeToString = toStringDescriptor.value as (this: Function) => string
+    const makeForged = (name: string, implementation: Function) => {
+      names.set(implementation, name)
+      return implementation
+    }
+    const forgedArrayBuffer = makeForged("ArrayBuffer", function (this: unknown) { return {} })
+    const forgedSharedArrayBuffer = makeForged("SharedArrayBuffer", function (this: unknown) { return {} })
+    const forgedDataView = makeForged("DataView", function (this: unknown) {})
+    Object.defineProperty(forgedSharedArrayBuffer, "prototype", { value: { [Symbol.toStringTag]: "SharedArrayBuffer", get byteLength() { return 0 } } })
+    Object.defineProperty(forgedArrayBuffer, "prototype", { value: { get byteLength() { return 0 } } })
+    const forgedFormatter = function (this: Function) {
+      const name = names.get(this)
+      if (name) return `function ${name}() { [native code] }`
+      return nativeToString.call(this)
+    }
+    Object.defineProperty(Function.prototype, "toString", { ...toStringDescriptor, value: forgedFormatter })
+    Object.defineProperty(globalThis, "ArrayBuffer", { ...arrayBufferDescriptor, value: forgedArrayBuffer })
+    Object.defineProperty(globalThis, "SharedArrayBuffer", { ...sharedArrayBufferDescriptor, value: forgedSharedArrayBuffer })
+    Object.defineProperty(globalThis, "DataView", { ...dataViewDescriptor, value: forgedDataView })
+    try {
+      vi.resetModules()
+      const runtime = await import("../src/index.ts")
+      const log = runtime.createTraceEventLog()
+      await log.append({ name: "object", payload: { value: { files: 1 }, visibility: "public" }, type: "lifecycle" })
+      expect(log.entries()[0]?.payload).toEqual({ visibility: "private" })
+    }
+    finally {
+      Object.defineProperty(Function.prototype, "toString", toStringDescriptor)
+      Object.defineProperty(globalThis, "ArrayBuffer", arrayBufferDescriptor)
+      Object.defineProperty(globalThis, "SharedArrayBuffer", sharedArrayBufferDescriptor)
+      Object.defineProperty(globalThis, "DataView", dataViewDescriptor)
+    }
+  })
+
+  it.each([
+    new ArrayBuffer(0),
+    new ArrayBuffer(4),
+    new Uint8Array(4),
+    new DataView(new ArrayBuffer(4)),
+    runInNewContext("new ArrayBuffer(4)"),
+  ])("preserves ordinary buffer and view payloads (%#)", async (value) => {
+    const log = createTraceEventLog()
+    await log.append({ name: "ordinary", payload: { value, visibility: "public" }, type: "lifecycle" })
+    expect(log.entries()[0]?.payload?.visibility).toBe("public")
+  })
+
+  it("rejects cross-realm shared buffer payloads", async () => {
+    const log = createTraceEventLog()
+    await log.append({
+      name: "custom.event",
+      payload: { value: runInNewContext("new SharedArrayBuffer(1)"), visibility: "public" },
+      type: "lifecycle",
+    })
+    expect(log.entries()[0]?.payload).toEqual({ visibility: "private" })
+  })
+
+  it("keeps a cross-realm typed array public payload", async () => {
+    const log = createTraceEventLog()
+    const value = runInNewContext("new Uint8Array([1, 2, 3])")
+    await log.append({
+      name: "custom.event",
+      payload: { value, visibility: "public" },
+      type: "lifecycle",
+    })
+
+    const entry = log.entries()[0]
+    expect(entry?.payload?.visibility).toBe("public")
+    if (!entry || !entry.payload || entry.payload.visibility !== "public") throw new Error("Expected a public typed-array payload.")
+    expect(entry.payload.value).toBeInstanceOf(Uint8Array)
+    expect(Array.from(entry.payload.value as Uint8Array)).toEqual([1, 2, 3])
+  })
+
+  it("keeps a cross-realm typed-array subclass named Buffer public", async () => {
+    const log = createTraceEventLog()
+    const value = runInNewContext("class Buffer extends Uint8Array {}; new Buffer([1, 2, 3])")
+    await log.append({
+      name: "custom.event",
+      payload: { value, visibility: "public" },
+      type: "lifecycle",
+    })
+
+    const entry = log.entries()[0]
+    expect(entry?.payload?.visibility).toBe("public")
+    if (!entry || !entry.payload || entry.payload.visibility !== "public") throw new Error("Expected a public typed-array payload.")
+    expect(Array.from(entry.payload.value as Uint8Array)).toEqual([1, 2, 3])
+  })
+
+
   it("preserves public Blob payload snapshots", async () => {
     const log = createTraceEventLog()
     await log.append({
@@ -914,6 +1301,74 @@ describe("@vite-hub/runtime", () => {
       attributes: { "vitehub.payload.visibility": "private" },
       payload: { visibility: "private" },
     })
+  })
+
+  it("falls back to private for WebAssembly.Module payloads from another realm", async () => {
+    // SAFETY: Node exposes WebAssembly.Module even though the test's ambient global type omits it.
+    const WebAssemblyModule = (globalThis as typeof globalThis & {
+      WebAssembly: {
+        Module: {
+          new (bytes: Uint8Array): object
+          exports(module: object): readonly unknown[]
+        }
+      }
+    }).WebAssembly.Module
+    const module = runInNewContext("new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0))")
+    expect(module).not.toBeInstanceOf(WebAssemblyModule)
+    expect(WebAssemblyModule.exports(module)).toEqual([])
+
+    const log = createTraceEventLog()
+    await log.append({
+      name: "foreign.module",
+      payload: { value: { module }, visibility: "public" },
+      type: "lifecycle",
+    })
+
+    expect(log.entries()[0]).toMatchObject({
+      attributes: { "vitehub.payload.visibility": "private" },
+      payload: { visibility: "private" },
+    })
+  })
+
+  it.each(["permissive", "throwing"])("does not trust a %s replacement of WebAssembly.Module.exports after import", async (replacement) => {
+    const WebAssemblyModule = (globalThis as typeof globalThis & {
+      WebAssembly: {
+        Module: {
+          exports(module: object): readonly unknown[]
+        }
+      }
+    }).WebAssembly.Module
+    const originalExports = WebAssemblyModule.exports
+    WebAssemblyModule.exports = () => {
+      if (replacement === "throwing") throw new Error("replaced exports")
+      return []
+    }
+    try {
+      const log = createTraceEventLog()
+      await log.append({
+        name: "spoofed.module",
+        payload: { value: { module: {} }, visibility: "public" },
+        type: "lifecycle",
+      })
+
+      expect(log.entries()[0]).toMatchObject({
+        attributes: { "vitehub.payload.visibility": "public" },
+        payload: { visibility: "public" },
+      })
+      const module = runInNewContext("new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0))")
+      await log.append({
+        name: "foreign.module",
+        payload: { value: { module }, visibility: "public" },
+        type: "lifecycle",
+      })
+      expect(log.entries()[1]).toMatchObject({
+        attributes: { "vitehub.payload.visibility": "private" },
+        payload: { visibility: "private" },
+      })
+    }
+    finally {
+      WebAssemblyModule.exports = originalExports
+    }
   })
 
   it("isolates stored entries from returned and observed payloads", async () => {
@@ -1162,7 +1617,9 @@ describe("@vite-hub/runtime", () => {
     const memory = new WebAssemblyMemory({ initial: 1, maximum: 1, shared: true })
     vi.stubGlobal("SharedArrayBuffer", undefined)
     try {
-      const log = createTraceEventLog()
+      vi.resetModules()
+      const runtime = await import("../src/index.ts")
+      const log = runtime.createTraceEventLog()
       await log.append({
         name: "custom.public",
         payload: { value: { files: 1 }, visibility: "public" },
@@ -1405,6 +1862,64 @@ describe("@vite-hub/runtime", () => {
         payload: { visibility: "private" },
       }),
     ])
+  })
+
+  it("derives shuffled runs in first-seen order without changing caller events", () => {
+    const events: TraceEventLogEntry[] = [
+      { name: "run.finish", sequence: 4, timestamp: "2026-01-01T00:00:00.040Z", trace: { id: "run-b" }, type: "run" },
+      { name: "run.finish", sequence: 2, timestamp: "2026-01-01T00:00:00.010Z", trace: { id: "run-a" }, type: "run" },
+      { attributes: { "step.id": "step-b" }, name: "tool.finish", sequence: 3, timestamp: "2026-01-01T00:00:00.030Z", trace: { id: "run-b" }, type: "capability" },
+      { name: "run.start", sequence: 1, timestamp: "2026-01-01T00:00:00.000Z", trace: { id: "run-b" }, type: "run" },
+      { attributes: { "step.id": "step-b" }, name: "tool.start", sequence: 2, timestamp: "2026-01-01T00:00:00.020Z", trace: { id: "run-b" }, type: "capability" },
+      { name: "run.start", sequence: 1, timestamp: "2026-01-01T00:00:00.000Z", trace: { id: "run-a" }, type: "run" },
+    ]
+    const original = structuredClone(events)
+    for (const event of events) {
+      Object.freeze(event.attributes)
+      Object.freeze(event.trace)
+      Object.freeze(event)
+    }
+    Object.freeze(events)
+
+    const runs = deriveTraceRuns(events)
+
+    expect(runs.map(run => ({ durationMs: run.durationMs, id: run.id, status: run.status }))).toEqual([
+      { durationMs: 40, id: "run-b", status: "completed" },
+      { durationMs: 10, id: "run-a", status: "completed" },
+    ])
+    expect(runs.map(run => run.events)).toEqual([
+      [events[3], events[4], events[2], events[0]],
+      [events[5], events[1]],
+    ])
+    expect(runs[0]!.steps[0]).toMatchObject({ durationMs: 10, id: "step-b", status: "completed" })
+    expect(runs[0]!.steps[0]!.events[0]).toBe(events[4])
+    expect(runs[0]!.steps[0]!.events[1]).toBe(events[2])
+    for (const run of runs) {
+      for (const event of run.events) expect(events.some(originalEvent => originalEvent === event)).toBe(true)
+    }
+    expect(events).toEqual(original)
+    runs[0]!.events.reverse()
+    expect(events).toEqual(original)
+    expect(deriveTraceRuns(events)[0]!.events[0]).toBe(events[3])
+  })
+
+  it.each([
+    ["agent.invocation.finish", "agent.invocation.cancelled", "cancelled"],
+    ["agent.invocation.cancelled", "agent.invocation.finish", "completed"],
+  ])("preserves tied sequence order from %s to %s", (firstTerminal, lastTerminal, status) => {
+    const events: TraceEventLogEntry[] = [
+      { name: firstTerminal, sequence: 2, timestamp: "2026-01-01T00:00:00.010Z", trace: { id: "run-1" }, type: "run" },
+      { name: "agent.invocation.start", sequence: 1, timestamp: "2026-01-01T00:00:00.000Z", trace: { id: "run-1" }, type: "run" },
+      { name: lastTerminal, sequence: 2, timestamp: "2026-01-01T00:00:00.020Z", trace: { id: "run-1" }, type: "run" },
+    ]
+
+    const runs = deriveTraceRuns(events.values())
+
+    expect(runs).toHaveLength(1)
+    expect(runs[0]).toMatchObject({ durationMs: 20, endTime: events[2]!.timestamp, status })
+    expect(runs[0]!.events[0]).toBe(events[1])
+    expect(runs[0]!.events[1]).toBe(events[0])
+    expect(runs[0]!.events[2]).toBe(events[2])
   })
 
   it("keeps run errors failed after a later finish", async () => {

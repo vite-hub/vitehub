@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks"
 
 import type { ResolvedWorkflowOptions, WorkflowDefinition, WorkflowDefinitionRegistry } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
+import { setWorkflowDevRecorder } from "./dev-recorder.ts"
+import { resetInlineWorkflowSignals } from "./signals.ts"
 
 const RUNS_LIMIT = 1024
 const RUNS_TTL_MS = 5 * 60 * 1000
@@ -21,16 +23,17 @@ const loadingGenerationStorage = new AsyncLocalStorage<number>()
 export interface WorkflowRunState<TResult = unknown> {
   error?: unknown
   expiresAt?: number
+  payload?: unknown
   promise: Promise<{ result?: TResult, status: "completed" | "failed", error?: unknown }>
   result?: TResult
+  /** Set while a delayed inline run waits for its start time, in milliseconds. The run reports `queued` until then. */
+  startAt?: number
   status: "running" | "completed" | "failed"
 }
 
-// Execution retains its state through the completion callback. When GC APIs
-// exist, inspection does not keep an abandoned promise and its payload alive.
 type ActiveRunReference = WeakRef<WorkflowRunState> | WorkflowRunState
 const runs = new Map<string, ActiveRunReference>()
-// Without GC APIs, bound strong inspection ownership independently of history.
+const inFlightRuns = new Map<string, WorkflowRunState>()
 const fallbackRunKeys = new Set<string>()
 let collectedRuns: FinalizationRegistry<{ key: string, reference: WeakRef<WorkflowRunState> }> | undefined
 const completedRuns = new Map<string, WorkflowRunState>()
@@ -86,7 +89,6 @@ export function takeInlineWorkflowDefinition(name: string): WorkflowDefinition |
 }
 
 function isWorkflowHandle(value: unknown): value is { name: string } {
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Workflow modules cross an untyped loader boundary and require structural runtime checks.
   if (typeof value !== "object" || value === null) return false
 
   // SAFETY: The object and null checks above establish the loader value shape.
@@ -94,17 +96,13 @@ function isWorkflowHandle(value: unknown): value is { name: string } {
     name?: unknown
     defer?: unknown
     getRun?: unknown
-    run?: unknown
+    start?: unknown
   }
 
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Workflow modules cross an untyped loader boundary and require structural runtime checks.
   if (typeof candidate.name !== "string") return false
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Workflow modules cross an untyped loader boundary and require structural runtime checks.
   if (typeof candidate.defer !== "function") return false
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Workflow modules cross an untyped loader boundary and require structural runtime checks.
   if (typeof candidate.getRun !== "function") return false
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Workflow modules cross an untyped loader boundary and require structural runtime checks.
-  return typeof candidate.run === "function"
+  return typeof candidate.start === "function"
 }
 
 function findExportedInlineWorkflowDefinition(
@@ -115,7 +113,6 @@ function findExportedInlineWorkflowDefinition(
   const namedDefinition = definitions.get(name)
   if (namedDefinition) return { definition: namedDefinition, name }
 
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Loaded module values are opaque until their object shape is checked.
   if (!loaded || typeof loaded !== "object") return undefined
 
   if ("default" in loaded && isWorkflowHandle(loaded.default)) {
@@ -131,7 +128,6 @@ function findExportedInlineWorkflowDefinition(
   }
 
   if (matches.size !== 1) return undefined
-  // doctor-disable-next-line typescript/strict/require-safety-comment-for-type-assertion -- A non-empty map has a first entry.
   const [matchedName, definition] = matches.entries().next().value!
   return { definition, name: matchedName }
 }
@@ -152,7 +148,6 @@ function consumeInlineWorkflowDefinition(name: string, expected?: WorkflowDefini
 }
 
 export function registerInlineWorkflowDefinition(name: string, definition: WorkflowDefinition): void {
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Public Workflow names cross an untyped API boundary.
   if (!name || typeof name !== "string") {
     throw workflowErrorDiagnostics.WORKFLOW_R0023({ message: "`createWorkflow()` requires a workflow name." })
   }
@@ -223,15 +218,11 @@ export async function loadWorkflowDefinition(name: string): Promise<WorkflowDefi
       loaded = await loadingGenerationStorage.run(generation, () => loadingInlineRegistryStorage.run(loadingInlineDefinitions, entry))
     }
     catch (error) {
-      // A failed module load must not leave definitions registered by that
-      // module available to a later load. Keep definitions from a newer
-      // generation or concurrent load intact.
       for (const [definitionName, definition] of loadingInlineDefinitions) {
         if (inlineRegistry.get(definitionName) === definition) inlineRegistry.delete(definitionName)
       }
       throw error
     }
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Registry loaders return opaque module values.
     if (!loaded || typeof loaded !== "object") {
       return undefined
     }
@@ -239,14 +230,13 @@ export async function loadWorkflowDefinition(name: string): Promise<WorkflowDefi
       ?? (generation === runtimeRegistryGeneration ? consumeInlineWorkflowDefinition(name) : undefined)
     if (registeredInlineDefinition) {
       consumeInlineWorkflowDefinition(name, registeredInlineDefinition)
-      return registeredInlineDefinition
     }
     // SAFETY: Registry module exports are validated as WorkflowDefinitions at this boundary.
     const definition = ("default" in loaded ? loaded.default : loaded) as WorkflowDefinition | undefined
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Registry module exports are opaque until their handler shape is checked.
     if (definition && typeof definition.handler === "function") {
       return definition
     }
+    if (registeredInlineDefinition) return registeredInlineDefinition
     const exportedInlineDefinition = findExportedInlineWorkflowDefinition(name, loaded, loadingInlineDefinitions)
     if (!exportedInlineDefinition) return undefined
     consumeInlineWorkflowDefinition(exportedInlineDefinition.name, exportedInlineDefinition.definition)
@@ -271,6 +261,8 @@ export function setWorkflowRun<TResult = unknown>(
   name: string,
   id: string,
   promise: Promise<{ result?: TResult, status: "completed" | "failed", error?: unknown }>,
+  payload?: unknown,
+  retainInFlight = false,
 ): WorkflowRunState<TResult> {
   pruneWorkflowRuns()
   const key = getRunKey(name, id)
@@ -285,11 +277,13 @@ export function setWorkflowRun<TResult = unknown>(
   fallbackRunKeys.delete(key)
   completedRuns.delete(key)
   const state: WorkflowRunState<TResult> = {
+    payload,
     promise: promise.then((resolved) => {
       state.status = resolved.status
       state.result = resolved.result
       state.error = resolved.error
       state.expiresAt = Date.now() + RUNS_TTL_MS
+      if (inFlightRuns.get(key) === state) inFlightRuns.delete(key)
       const active = runs.get(key)
       const activeState = active && isWeakReference(active) ? active.deref() : active
       if (activeState === state) {
@@ -305,6 +299,7 @@ export function setWorkflowRun<TResult = unknown>(
   }
   const reference: ActiveRunReference = canUseWeakReferences ? new WeakRef(state) : state
   runs.set(key, reference)
+  if (retainInFlight) inFlightRuns.set(key, state)
   if (isWeakReference(reference)) collectedRuns?.register(state, { key, reference }, reference)
   else {
     fallbackRunKeys.add(key)
@@ -312,6 +307,7 @@ export function setWorkflowRun<TResult = unknown>(
       const oldest = fallbackRunKeys.values().next().value!
       fallbackRunKeys.delete(oldest)
       runs.delete(oldest)
+      inFlightRuns.delete(oldest)
     }
   }
   return state
@@ -320,6 +316,8 @@ export function setWorkflowRun<TResult = unknown>(
 export function getWorkflowRunState(name: string, id: string): WorkflowRunState | undefined {
   pruneWorkflowRuns()
   const key = getRunKey(name, id)
+  const inFlight = inFlightRuns.get(key)
+  if (inFlight) return inFlight
   const reference = runs.get(key)
   const state = reference && isWeakReference(reference) ? reference.deref() : reference
   if (reference && !state) {
@@ -341,6 +339,9 @@ export function resetWorkflowRuntime(): void {
     if (isWeakReference(reference)) collectedRuns?.unregister(reference)
   }
   runs.clear()
+  inFlightRuns.clear()
   fallbackRunKeys.clear()
   completedRuns.clear()
+  resetInlineWorkflowSignals()
+  setWorkflowDevRecorder(undefined)
 }

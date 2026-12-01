@@ -1,0 +1,6 @@
+export * from "./comment-composer.ts";
+export * from "./comment-layer.ts";
+export * from "./comment-panel.ts";
+export * from "./comment-thread.ts";
+export * from "../../registry/comments/index.ts";
+export { repliedSinceResolved } from "../../registry/comments/status.ts";

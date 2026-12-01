@@ -1,6 +1,6 @@
-import { asUnknownBoundary, hasRuntimeType, isRuntimeRecord } from "./internal/runtime-type.ts"
+import { asUnknownBoundary, isRuntimeRecord } from "./internal/runtime-type.ts"
 import type { AgentUsageRecord } from "./types.ts"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { messageDiagnostics } from "./message-diagnostics.ts"
 
 export type MessageRole = "assistant" | "system" | "tool" | "user"
 
@@ -41,6 +41,52 @@ export interface AgentChatData {
 
 export type AttachmentData = ArrayBuffer | Blob | string | Uint8Array
 export type AudioData = AttachmentData
+
+const blobSizeGetter = /* @__PURE__ */ (() => typeof globalThis.Blob === "function" ? Object.getOwnPropertyDescriptor(globalThis.Blob.prototype, "size")?.get : undefined)()
+const arrayBufferByteLengthGetter = /* @__PURE__ */ (() => Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")?.get)()
+const typedArrayTagGetter = /* @__PURE__ */ (() => Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get)()
+const typedArrayByteLengthGetter = /* @__PURE__ */ (() => Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "byteLength")?.get)()
+
+/** Brand checks that work for values created in another JavaScript realm. */
+export function isBlobValue(value: unknown): value is Blob {
+  if (!blobSizeGetter) return false
+  try {
+    Reflect.apply(blobSizeGetter, value, [])
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function isArrayBufferValue(value: unknown): value is ArrayBuffer {
+  if (!arrayBufferByteLengthGetter) return false
+  try {
+    Reflect.apply(arrayBufferByteLengthGetter, value, [])
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function arrayBufferByteLength(value: ArrayBuffer): number {
+  // SAFETY: The intrinsic ArrayBuffer byteLength getter reads the internal slot.
+  return Reflect.apply(arrayBufferByteLengthGetter!, value, []) as number
+}
+
+export function isUint8ArrayValue(value: unknown): value is Uint8Array {
+  if (!typedArrayTagGetter || !typedArrayByteLengthGetter) return false
+  try {
+    return Reflect.apply(typedArrayTagGetter, value, []) === "Uint8Array"
+      && Reflect.apply(typedArrayByteLengthGetter, value, []) >= 0
+  } catch {
+    return false
+  }
+}
+
+export function uint8ArrayByteLength(value: Uint8Array): number {
+  // SAFETY: The intrinsic TypedArray byteLength getter reads the internal slot.
+  return Reflect.apply(typedArrayByteLengthGetter!, value, []) as number
+}
 
 export interface AttachmentPart {
   data?: AttachmentData
@@ -139,18 +185,20 @@ export type MessagePart =
   | ToolCallPart
   | ToolResultPart
 
+export const isAttachmentBlob: (value: unknown) => value is Blob = isBlobValue
+
 export function isAttachmentData(value: unknown): value is AttachmentData {
-  return hasRuntimeType(value, "string")
+  return typeof value === "string"
     ? value.length > 0
-    : value instanceof ArrayBuffer
+    : isArrayBufferValue(value)
       ? value.byteLength > 0
-      : value instanceof Blob
-        ? value.size > 0
-        : value instanceof Uint8Array && value.byteLength > 0
+      : isAttachmentBlob(value)
+        ? true
+        : isUint8ArrayValue(value) && value.byteLength > 0
 }
 
 export function isAttachmentPart(value: unknown): value is AttachmentPart {
-  if (!value || !hasRuntimeType(value, "object")) return false
+  if (!value || typeof value !== "object") return false
   // SAFETY: Message parsing establishes the asserted serialized message contract.
   const type = (value as { type?: unknown }).type
   return type === "audio" || type === "file" || type === "image"
@@ -164,7 +212,7 @@ export function currentInputAttachments(messages: Message[], messageId?: string)
 }
 
 export function resolveAttachmentData(part: AttachmentPart): Promise<AttachmentData | undefined> {
-  if (!hasRuntimeType(part.fetchData, "function")) return Promise.resolve(isAttachmentData(part.data) ? part.data : undefined)
+  if (typeof part.fetchData !== "function") return Promise.resolve(isAttachmentData(part.data) ? part.data : undefined)
   return Promise.resolve().then(() => part.fetchData!()).then(data => isAttachmentData(data) ? data : undefined)
 }
 
@@ -173,7 +221,7 @@ export function memoizeMessageAttachmentData(messages: Message[]): Message[] {
   const memoized = messages.map((message) => {
     let messageChanged = false
     const parts = message.parts.map((part) => {
-      if (!isAttachmentPart(part) || !hasRuntimeType(part.fetchData, "function")) return part
+      if (!isAttachmentPart(part) || typeof part.fetchData !== "function") return part
       changed = true
       messageChanged = true
       const fetchData = part.fetchData
@@ -188,13 +236,13 @@ export function memoizeMessageAttachmentData(messages: Message[]): Message[] {
   return changed ? memoized : messages
 }
 
-export async function materializeMessageAttachmentData(messages: Message[]): Promise<Message[]> {
+export async function materializeMessageAttachmentData(messages: Message[], optionalImage?: (message: Message) => boolean): Promise<Message[]> {
   let changed = false
   const materialized = await Promise.all(messages.map(async (message) => {
     let messageChanged = false
     const parts = await Promise.all(message.parts.map(async (part) => {
       if (!isAttachmentPart(part)) return part
-      const hasFetchData = hasRuntimeType(part.fetchData, "function")
+      const hasFetchData = typeof part.fetchData === "function"
       const hasData = isAttachmentData(part.data)
       const hasProviderLocator = part.fetchMetadata !== undefined || part.url !== undefined
       if (!hasFetchData && !hasData && !hasProviderLocator) return part
@@ -202,13 +250,18 @@ export async function materializeMessageAttachmentData(messages: Message[]): Pro
       messageChanged = true
       const { fetchData: _fetchData, fetchMetadata: _fetchMetadata, url: _url, ...resolved } = part
       if (!hasFetchData && !hasData) return resolved
-      const data = await resolveAttachmentData(part)
-      if (hasFetchData && data === undefined) {
-        throw agentDiagnostics.AGENT_R0646({ message: `[vitehub] ${part.type} attachment fetchData() did not return supported attachment data.` })
+      try {
+        const data = await resolveAttachmentData(part)
+        if (hasFetchData && data === undefined) {
+          throw messageDiagnostics.AGENT_R0646({ message: `[vitehub] ${part.type} attachment fetchData() did not return supported attachment data.` })
+        }
+        return { ...resolved, data }
+      } catch (error) {
+        if (part.type === "image" && optionalImage?.(message)) return undefined
+        throw error
       }
-      return { ...resolved, data }
     }))
-    return messageChanged ? { ...message, parts } : message
+    return messageChanged ? { ...message, parts: parts.filter(part => part !== undefined) } : message
   }))
   return changed ? materialized : messages
 }
@@ -318,12 +371,14 @@ export type AgentActivity =
 
 export type StreamEvent =
   | { id?: string, messageId?: string, phase?: AgentMessagePhase, role?: MessageRole, text: string, type: "text-delta" }
+  /** Reasoning summary text from a provider Driver, such as a Codex title "**Inspecting the config**". It is never answer text. */
+  | { id?: string, messageId?: string, text: string, type: "reasoning-delta" }
   | { data: unknown, id?: string, messageId?: string, transient?: boolean, type: "data" | `data-${string}` }
   | { activity?: AgentActivity, id: string, input?: unknown, messageId?: string, name: string, title?: string, type: "tool-call" | "tool-input-start" }
   | { activity?: AgentActivity, durationMs?: number, error?: string, id: string, messageId?: string, name: string, output?: unknown, title?: string, type: "tool-result" }
   | { id: string, input?: unknown, messageId?: string, name: string, reason?: string, toolCallId?: string, type: "approval-request" }
   | { approved: boolean, decidedAt?: Date | string, id: string, messageId?: string, reason?: string, type: "approval-decision" }
-  | { error: string, id?: string, messageId?: string, recoverable?: boolean, type: "error" }
+  | { code?: "AGENT_MODEL_GATEWAY_UNAUTHENTICATED", error: string, id?: string, messageId?: string, recoverable?: boolean, type: "error" }
   | { messageId?: string, usageRecord: AgentUsageRecord, type: "usage" }
   | { messageId?: string, reason?: string, type: "finish" }
 
@@ -347,13 +402,27 @@ function createId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`
 }
 
+function isDateValue(value: unknown): value is Date {
+  try {
+    Date.prototype.getTime.call(value)
+    return true
+  }
+  catch {
+    return false
+  }
+}
+
 function normalizeCreatedAt(value: Date | string | undefined): string | undefined {
-  if (!value) return undefined
-  return value instanceof Date ? value.toISOString() : value
+  if (value === undefined) return undefined
+  if (isDateValue(value)) return Date.prototype.toISOString.call(value)
+  if (typeof value !== "string") {
+    throw messageDiagnostics.AGENT_R0651({ message: "[vitehub:messages] message.createdAt must be serialized before storing." })
+  }
+  return value
 }
 
 function normalizePart(part: MessagePart | string, index: number): MessagePart {
-  if (hasRuntimeType(part, "string")) {
+  if (typeof part === "string") {
     return { id: `text-${index}`, text: part, type: "text" }
   }
   return part
@@ -447,26 +516,26 @@ export function getToolInvocations(message: Message): ToolInvocation[] {
 }
 
 function assertString(value: unknown, field: string): void {
-  if (!hasRuntimeType(value, "string") || !value) {
-    throw agentDiagnostics.AGENT_R0647({ message: `[vitehub:messages] ${field} must be a non-empty string.` })
+  if (typeof value !== "string" || !value) {
+    throw messageDiagnostics.AGENT_R0647({ message: `[vitehub:messages] ${field} must be a non-empty string.` })
   }
 }
 
 function assertSerializable(value: unknown, field: string): void {
   if (value === undefined) {
-    throw agentDiagnostics.AGENT_R0648({ message: `[vitehub:messages] ${field} must not be undefined.` })
+    throw messageDiagnostics.AGENT_R0648({ message: `[vitehub:messages] ${field} must not be undefined.` })
   }
-  if (hasRuntimeType(value, "function") || hasRuntimeType(value, "symbol") || hasRuntimeType(value, "bigint")) {
-    throw agentDiagnostics.AGENT_R0649({ message: `[vitehub:messages] ${field} must be JSON serializable.` })
+  if (typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") {
+    throw messageDiagnostics.AGENT_R0649({ message: `[vitehub:messages] ${field} must be JSON serializable.` })
   }
-  if (hasRuntimeType(value, "number") && !Number.isFinite(value)) {
-    throw agentDiagnostics.AGENT_R0650({ message: `[vitehub:messages] ${field} must be a finite number.` })
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw messageDiagnostics.AGENT_R0650({ message: `[vitehub:messages] ${field} must be a finite number.` })
   }
-  if (!value || !hasRuntimeType(value, "object")) {
+  if (!value || typeof value !== "object") {
     return
   }
-  if (value instanceof Date) {
-    throw agentDiagnostics.AGENT_R0651({ message: `[vitehub:messages] ${field} must be serialized before storing.` })
+  if (isDateValue(value)) {
+    throw messageDiagnostics.AGENT_R0651({ message: `[vitehub:messages] ${field} must be serialized before storing.` })
   }
   if (Array.isArray(value)) {
     value.forEach((item, index) => assertSerializable(item, `${field}[${index}]`))
@@ -480,13 +549,18 @@ function assertSerializable(value: unknown, field: string): void {
 export function validateMessage(message: Message): void {
   assertString(message.id, "message.id")
   assertSerializable(message.id, "message.id")
-  if (message.createdAt !== undefined) assertSerializable(message.createdAt, "message.createdAt")
+  if (message.createdAt !== undefined) {
+    if (typeof message.createdAt !== "string") {
+      throw messageDiagnostics.AGENT_R0651({ message: "[vitehub:messages] message.createdAt must be serialized before storing." })
+    }
+    assertSerializable(message.createdAt, "message.createdAt")
+  }
   if (message.metadata !== undefined) assertSerializable(message.metadata, "message.metadata")
   if (!["assistant", "system", "tool", "user"].includes(message.role)) {
-    throw agentDiagnostics.AGENT_R0652({ message: `[vitehub:messages] Unsupported message role: ${String(message.role)}.` })
+    throw messageDiagnostics.AGENT_R0652({ message: `[vitehub:messages] Unsupported message role: ${String(message.role)}.` })
   }
   if (!Array.isArray(message.parts)) {
-    throw agentDiagnostics.AGENT_R0653({ message: "[vitehub:messages] message.parts must be an array." })
+    throw messageDiagnostics.AGENT_R0653({ message: "[vitehub:messages] message.parts must be an array." })
   }
 
   const openToolCalls = new Map<string, ToolCallPart | ApprovalRequestPart>()
@@ -496,7 +570,7 @@ export function validateMessage(message: Message): void {
     }
     switch (part.type) {
       case "text":
-        if (!hasRuntimeType(part.text, "string")) throw agentDiagnostics.AGENT_R0654({ message: "[vitehub:messages] text part requires text." })
+        if (typeof part.text !== "string") throw messageDiagnostics.AGENT_R0654({ message: "[vitehub:messages] text part requires text." })
         break
       case "tool-call":
         assertString(part.id, "tool-call.id")
@@ -511,41 +585,41 @@ export function validateMessage(message: Message): void {
         break
       case "approval-decision":
         assertString(part.id, "approval-decision.id")
-        if (!hasRuntimeType(part.approved, "boolean")) throw agentDiagnostics.AGENT_R0655({ message: "[vitehub:messages] approval-decision.approved must be a boolean." })
+        if (typeof part.approved !== "boolean") throw messageDiagnostics.AGENT_R0655({ message: "[vitehub:messages] approval-decision.approved must be a boolean." })
         if (!openToolCalls.has(part.id)) {
-          throw agentDiagnostics.AGENT_R0656({ message: `[vitehub:messages] approval-decision "${part.id}" must follow a matching approval-request.` })
+          throw messageDiagnostics.AGENT_R0656({ message: `[vitehub:messages] approval-decision "${part.id}" must follow a matching approval-request.` })
         }
         break
       case "tool-result":
         assertString(part.id, "tool-result.id")
         assertString(part.name, "tool-result.name")
         if (!openToolCalls.has(part.id)) {
-          throw agentDiagnostics.AGENT_R0657({ message: `[vitehub:messages] tool-result "${part.id}" must follow a matching tool-call or approval-request.` })
+          throw messageDiagnostics.AGENT_R0657({ message: `[vitehub:messages] tool-result "${part.id}" must follow a matching tool-call or approval-request.` })
         }
         openToolCalls.delete(part.id)
         break
       case "data":
-        if (!("data" in part)) throw agentDiagnostics.AGENT_R0658({ message: "[vitehub:messages] data part requires data." })
+        if (!("data" in part)) throw messageDiagnostics.AGENT_R0658({ message: "[vitehub:messages] data part requires data." })
         break
       case "audio":
       case "file":
       case "image": {
         const { fetchData: _fetchData, ...serializablePart } = part
         assertSerializable(serializablePart, `message.parts[${index}]`)
-        if (!hasRuntimeType(part.mediaType, "string") || !part.mediaType) {
-          throw agentDiagnostics.AGENT_R0659({ message: `[vitehub:messages] ${part.type} part requires a mediaType.` })
+        if (typeof part.mediaType !== "string" || !part.mediaType) {
+          throw messageDiagnostics.AGENT_R0659({ message: `[vitehub:messages] ${part.type} part requires a mediaType.` })
         }
         if (part.type === "audio" && !part.mediaType.startsWith("audio/")) {
-          throw agentDiagnostics.AGENT_R0660({ message: "[vitehub:messages] audio part requires an audio/* mediaType." })
+          throw messageDiagnostics.AGENT_R0660({ message: "[vitehub:messages] audio part requires an audio/* mediaType." })
         }
         if (part.type === "image" && !part.mediaType.startsWith("image/")) {
-          throw agentDiagnostics.AGENT_R0661({ message: "[vitehub:messages] image part requires an image/* mediaType." })
+          throw messageDiagnostics.AGENT_R0661({ message: "[vitehub:messages] image part requires an image/* mediaType." })
         }
         const hasData = isAttachmentData(part.data)
-        const hasFetchData = hasRuntimeType(part.fetchData, "function")
-        const hasUrl = hasRuntimeType(part.url, "string") && part.url.length > 0
+        const hasFetchData = typeof part.fetchData === "function"
+        const hasUrl = typeof part.url === "string" && part.url.length > 0
         if (!hasData && !hasFetchData && !hasUrl) {
-          throw agentDiagnostics.AGENT_R0662({ message: `[vitehub:messages] ${part.type} part requires data, fetchData, or url.` })
+          throw messageDiagnostics.AGENT_R0662({ message: `[vitehub:messages] ${part.type} part requires data, fetchData, or url.` })
         }
         if (part.id !== undefined) assertString(part.id, `${part.type}.id`)
         break
@@ -554,12 +628,12 @@ export function validateMessage(message: Message): void {
       case "error":
         break
       default:
-        if (hasRuntimeType(part.type, "string") && part.type.startsWith("data-")) {
-          if (!("data" in part)) throw agentDiagnostics.AGENT_R0663({ message: "[vitehub:messages] data part requires data." })
+        if (typeof part.type === "string" && part.type.startsWith("data-")) {
+          if (!("data" in part)) throw messageDiagnostics.AGENT_R0663({ message: "[vitehub:messages] data part requires data." })
           break
         }
         // SAFETY: Message parsing establishes the asserted serialized message contract.
-        throw agentDiagnostics.AGENT_R0664({ message: `[vitehub:messages] Unsupported message part type: ${String((part as { type?: unknown }).type)}.` })
+        throw messageDiagnostics.AGENT_R0664({ message: `[vitehub:messages] Unsupported message part type: ${String((part as { type?: unknown }).type)}.` })
     }
   }
 }
@@ -577,7 +651,7 @@ function findOrCreateMessage(messages: Message[], event: StreamEvent): Message {
 
 export function applyStreamEvent(messages: Message[], event: StreamEvent): Message[] {
   const next = messages.map(message => ({ ...message, parts: [...message.parts] }))
-  if (event.type === "finish" || event.type === "usage") {
+  if (event.type === "finish" || event.type === "usage" || event.type === "reasoning-delta") {
     return next
   }
   if ("data" in event && event.transient) {
@@ -645,11 +719,11 @@ export function serializeMessages(messages: Message[]): string {
   for (const [messageIndex, message] of messages.entries()) {
     validateMessage(message)
     for (const [partIndex, part] of message.parts.entries()) {
-      if (isAttachmentPart(part) && hasRuntimeType(part.fetchData, "function")) {
-        throw agentDiagnostics.AGENT_R0665({ message: `[vitehub:messages] serializeMessages() cannot serialize message[${messageIndex}].parts[${partIndex}].fetchData. Resolve or remove the attachment callback before serializing.` })
+      if (isAttachmentPart(part) && typeof part.fetchData === "function") {
+        throw messageDiagnostics.AGENT_R0665({ message: `[vitehub:messages] serializeMessages() cannot serialize message[${messageIndex}].parts[${partIndex}].fetchData. Resolve or remove the attachment callback before serializing.` })
       }
-      if (isAttachmentPart(part) && part.data !== undefined && !hasRuntimeType(part.data, "string")) {
-        throw agentDiagnostics.AGENT_R0666({ message: `[vitehub:messages] serializeMessages() cannot serialize binary data in message[${messageIndex}].parts[${partIndex}]. Resolve it to a string or URL before serializing.` })
+      if (isAttachmentPart(part) && part.data !== undefined && typeof part.data !== "string") {
+        throw messageDiagnostics.AGENT_R0666({ message: `[vitehub:messages] serializeMessages() cannot serialize binary data in message[${messageIndex}].parts[${partIndex}]. Resolve it to a string or URL before serializing.` })
       }
     }
   }
@@ -657,12 +731,12 @@ export function serializeMessages(messages: Message[]): string {
 }
 
 export function deserializeMessages(input: string | SerializedMessages): Message[] {
-  const parsed: unknown = hasRuntimeType(input, "string") ? JSON.parse(input) : input
+  const parsed: unknown = typeof input === "string" ? JSON.parse(input) : input
   if (!isRuntimeRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.messages)) {
-    throw agentDiagnostics.AGENT_R0667({ message: "[vitehub:messages] Unsupported serialized messages payload." })
+    throw messageDiagnostics.AGENT_R0667({ message: "[vitehub:messages] Unsupported serialized messages payload." })
   }
   return parsed.messages.map((value) => {
-    if (!isRuntimeRecord(value)) throw agentDiagnostics.AGENT_R0668({ message: "[vitehub:messages] Serialized messages must contain message records." })
+    if (!isRuntimeRecord(value)) throw messageDiagnostics.AGENT_R0668({ message: "[vitehub:messages] Serialized messages must contain message records." })
     // SAFETY: The record guard permits property inspection, and validateMessage verifies the complete Message contract before return.
     const message = asUnknownBoundary(value) as Message
     validateMessage(message)
@@ -675,7 +749,7 @@ export function createAgentChatData(
 ): AgentChatData {
   const values = new Map<string, unknown>()
   for (const part of parts) {
-    if (hasRuntimeType(part?.type, "string") && part.type.startsWith("data-") && part.type.length > 5) {
+    if (typeof part?.type === "string" && part.type.startsWith("data-") && part.type.length > 5) {
       const type = part.type.slice(5)
       if (part.data === null) values.delete(type)
       else values.set(type, part.data)
@@ -686,7 +760,7 @@ export function createAgentChatData(
     get(type: string, key?: string): unknown {
       const value = values.get(type)
       if (key === undefined) return value
-      return value && hasRuntimeType(value, "object")
+      return value && typeof value === "object"
         // SAFETY: Message parsing establishes the asserted serialized message contract.
         ? (value as Record<string, unknown>)[key]
         : undefined

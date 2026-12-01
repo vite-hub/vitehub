@@ -18,17 +18,58 @@ env:
 jobs:
   setup-cloudflare:
     name: setup
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-latest
     environment: Production
+    outputs:
+      sha: ${{ steps.green.outputs.sha }}
     steps:
+      # Main gets a merge every few minutes and CI takes longer, so the head of main rarely has a
+      # finished CI run. Test the newest main commit with green CI instead.
+      - name: Pick the newest main commit with successful CI
+        id: green
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Green main commits are less than 16 hours apart when main is healthy. 48 hours covers
+          # two nightly runs and GitHub's late cron starts. A main that is red for longer fails here.
+          MAX_CI_AGE_HOURS: "48"
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Live smoke runs only from main. Selected: $GITHUB_REF."
+            exit 1
+          fi
+          since=$(date -u -d "-$MAX_CI_AGE_HOURS hours" +%Y-%m-%dT%H:%M:%SZ)
+          green=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            --method GET -f branch=main -f event=push -f status=success -f created=">=$since" -f per_page=1 \
+            --jq '.workflow_runs[0] | select(.) | "\(.head_sha) \(.html_url)"')
+          if [ -z "$green" ]; then
+            echo "::error::No main commit has successful CI since $since. Fix main before the live smoke can run."
+            exit 1
+          fi
+          sha=${green%% *}
+          run_url=${green#* }
+          # A force push can remove a green commit from main. Test only commits that main still contains.
+          position=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...main" --jq '.status')
+          if [ "$position" != "ahead" ] && [ "$position" != "identical" ]; then
+            echo "::error::$sha has successful CI but is not on main. Compare status: $position."
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Live smoke tests $sha. Successful CI: $run_url" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.green.outputs.sha }}
+          persist-credentials: false
       - uses: ./.github/actions/setup
 
       - name: Build vitehub packages
         run: vp run build
 
       - name: Upload package builds
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vitehub-package-dist
           path: |
@@ -42,6 +83,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: Production
     env:
+      # Cloudflare resources of this run use this prefix. Teardown deletes only names with it.
+      LIVE_SMOKE_NAME: vitehub-smoke-${{ github.run_id }}
+      LIVE_SMOKE_PROVIDER: ${{ matrix.provider }}
       LIVE_SMOKE_STAGE: preflight
     strategy:
       fail-fast: false
@@ -49,10 +93,13 @@ jobs:
         provider: [cloudflare, vercel]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.setup-cloudflare.outputs.sha }}
+          persist-credentials: false
       - uses: ./.github/actions/setup
 
       - name: Download package builds
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vitehub-package-dist
           path: packages
@@ -62,11 +109,10 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_KV_NAMESPACE_ID: ${{ secrets.CLOUDFLARE_KV_NAMESPACE_ID }}
           CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ secrets.CLOUDFLARE_WORKERS_SUBDOMAIN }}
         run: |
           missing=()
-          for required in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_WORKERS_SUBDOMAIN CLOUDFLARE_KV_NAMESPACE_ID; do
+          for required in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_WORKERS_SUBDOMAIN; do
             if [ -z "${!required}" ]; then
               missing+=("$required")
             fi
@@ -76,6 +122,19 @@ jobs:
             printf 'Cloudflare secret verification failed: missing %s\n' "${missing[*]}" >&2
             exit 1
           fi
+
+      - name: Name Cloudflare scratch resources
+        if: matrix.provider == 'cloudflare'
+        run: |
+          {
+            echo "VITEHUB_CLOUDFLARE_WORKER_NAME=$LIVE_SMOKE_NAME"
+            echo "VITEHUB_CLOUDFLARE_WORKFLOW_NAME=$LIVE_SMOKE_NAME-welcome"
+            echo "VITEHUB_D1_DATABASE_NAME=$LIVE_SMOKE_NAME-db"
+            echo "VITEHUB_D1_ANALYTICS_DATABASE_NAME=$LIVE_SMOKE_NAME-analytics"
+            echo "VITEHUB_KV_NAMESPACE_NAME=$LIVE_SMOKE_NAME-kv"
+            echo "VITEHUB_QUEUE_NAME_PREFIX=$LIVE_SMOKE_NAME-"
+            echo "BLOB_BUCKET_NAME=$LIVE_SMOKE_NAME"
+          } >> "$GITHUB_ENV"
 
       - name: Preflight Vercel
         id: prepare_vercel
@@ -152,9 +211,11 @@ jobs:
               ;;
           esac
 
-          echo "app_dir=$APP_DIR" >> "$GITHUB_OUTPUT"
-          echo "org_id=$VERCEL_ORG_ID" >> "$GITHUB_OUTPUT"
-          echo "project_id=$VERCEL_PROJECT_ID" >> "$GITHUB_OUTPUT"
+          {
+            echo "app_dir=$APP_DIR"
+            echo "org_id=$VERCEL_ORG_ID"
+            echo "project_id=$VERCEL_PROJECT_ID"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Enter provision stage
         run: echo "LIVE_SMOKE_STAGE=provision" >> "$GITHUB_ENV"
@@ -163,13 +224,11 @@ jobs:
         if: matrix.provider == 'cloudflare'
         timeout-minutes: 15
         env:
-          BLOB_BUCKET_NAME: ${{ secrets.CLOUDFLARE_R2_BUCKET_NAME }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_R2_BUCKET_NAME: ${{ secrets.CLOUDFLARE_R2_BUCKET_NAME }}
-          VITEHUB_HOSTING: cloudflare
+          VITEHUB_HOST: cloudflare
           VITEHUB_VITE_MODE: e2e
-        run: vp run playground:vite:provision --provider cloudflare
+        run: vp run playground:vite:provision --host cloudflare
 
       - name: Provision Vercel resources
         if: matrix.provider == 'vercel'
@@ -178,9 +237,9 @@ jobs:
           VERCEL_PROJECT_ID: ${{ steps.prepare_vercel.outputs.project_id }}
           VERCEL_TEAM_ID: ${{ steps.prepare_vercel.outputs.org_id }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VITEHUB_HOSTING: vercel
+          VITEHUB_HOST: vercel
           VITEHUB_VITE_MODE: e2e
-        run: vp run playground:vite:provision --provider vercel
+        run: vp run playground:vite:provision --host vercel
 
       - name: Enter build stage
         run: echo "LIVE_SMOKE_STAGE=build" >> "$GITHUB_ENV"
@@ -189,12 +248,9 @@ jobs:
         if: matrix.provider == 'cloudflare'
         timeout-minutes: 15
         env:
-          BLOB_BUCKET_NAME: ${{ secrets.CLOUDFLARE_R2_BUCKET_NAME }}
-          KV_NAMESPACE_ID: ${{ secrets.CLOUDFLARE_KV_NAMESPACE_ID }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
-          VITEHUB_CLOUDFLARE_WORKER_NAME: vitehub-playground-vite
-          VITEHUB_HOSTING: cloudflare
+          VITEHUB_HOST: cloudflare
           VITEHUB_VITE_MODE: e2e
         run: vp run playground:vite:build
 
@@ -209,7 +265,7 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: ./.github/ci-tools/node_modules/.bin/wrangler --cwd playground/vite/dist/vite deploy --config wrangler.json --dry-run
+        run: ./node_modules/.bin/wrangler --cwd playground/vite/dist/vite deploy --config wrangler.json --dry-run
 
       - name: Build playground (vercel)
         if: matrix.provider == 'vercel'
@@ -223,9 +279,9 @@ jobs:
           VERCEL_PROJECT_ID: ${{ steps.prepare_vercel.outputs.project_id }}
           VERCEL_TEAM_ID: ${{ steps.prepare_vercel.outputs.org_id }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VITEHUB_HOSTING: vercel
+          VITEHUB_HOST: vercel
           VITEHUB_VITE_MODE: e2e
-          VITEHUB_WORKSPACE_BLOB_PREFIX: vitehub/workspace-e2e/vite
+          VITEHUB_WORKSPACE_BLOB_PREFIX: e2e/vite
         run: vp run playground:vite:build
 
       - name: Provider Output Contract (vercel)
@@ -235,10 +291,12 @@ jobs:
 
       - name: Relax Vercel cron cadence for live deploy
         if: matrix.provider == 'vercel'
+        env:
+          APP_DIR: ${{ steps.prepare_vercel.outputs.app_dir }}
         run: |
           node <<'NODE'
           const { readFileSync, writeFileSync } = require("node:fs")
-          const appDir = "${{ steps.prepare_vercel.outputs.app_dir }}"
+          const appDir = process.env.APP_DIR
           const configFile = `${appDir}/.vercel/output/config.json`
           const config = JSON.parse(readFileSync(configFile, "utf8"))
           if (Array.isArray(config.crons)) {
@@ -259,11 +317,26 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ secrets.CLOUDFLARE_WORKERS_SUBDOMAIN }}
         run: |
-          WORKER_NAME="vitehub-playground-vite"
+          WORKER_NAME="$VITEHUB_CLOUDFLARE_WORKER_NAME"
           DEPLOY_DIR="playground/vite/dist/vite"
+          URL="https://${WORKER_NAME}.${CLOUDFLARE_WORKERS_SUBDOMAIN}.workers.dev"
 
-          ./.github/ci-tools/node_modules/.bin/wrangler --cwd "$DEPLOY_DIR" deploy --config wrangler.json --name "$WORKER_NAME"
-          echo "url=https://${WORKER_NAME}.${CLOUDFLARE_WORKERS_SUBDOMAIN}.workers.dev" >> "$GITHUB_OUTPUT"
+          ./node_modules/.bin/wrangler --cwd "$DEPLOY_DIR" deploy --config wrangler.json --name "$WORKER_NAME"
+
+          # A new workers.dev hostname can answer 404 for a short time after the first deploy.
+          for attempt in $(seq 1 30); do
+            status=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' "$URL/api/tests/probe" || true)
+            if [ "$status" = "200" ]; then
+              break
+            fi
+            if [ "$attempt" = "30" ]; then
+              echo "::error::$URL/api/tests/probe returned $status after 30 attempts."
+              exit 1
+            fi
+            sleep 5
+          done
+
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "worker=$WORKER_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Deploy Vercel
@@ -271,11 +344,11 @@ jobs:
         if: matrix.provider == 'vercel'
         timeout-minutes: 15
         env:
+          APP_DIR: ${{ steps.prepare_vercel.outputs.app_dir }}
           VERCEL_ORG_ID: ${{ steps.prepare_vercel.outputs.org_id }}
           VERCEL_PROJECT_ID: ${{ steps.prepare_vercel.outputs.project_id }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
-          APP_DIR="${{ steps.prepare_vercel.outputs.app_dir }}"
           set +e
           DEPLOYMENT_OUTPUT=$(VERCEL_ORG_ID="$VERCEL_ORG_ID" VERCEL_PROJECT_ID="$VERCEL_PROJECT_ID" vp dlx "vercel@$VERCEL_CLI_VERSION" deploy --cwd "$APP_DIR" --prebuilt --prod --yes --token "$VERCEL_TOKEN" 2>&1)
           DEPLOYMENT_STATUS=$?
@@ -293,61 +366,87 @@ jobs:
           echo "url=$DEPLOYMENT_URL" >> "$GITHUB_OUTPUT"
 
       - name: Resolve deployment URL
-        id: url
+        id: resolve_url
+        env:
+          CLOUDFLARE_DEPLOYMENT_URL: ${{ steps.deploy_cloudflare.outputs.url }}
+          VERCEL_DEPLOYMENT_URL: ${{ steps.deploy_vercel.outputs.url }}
         run: |
-          if [ "${{ matrix.provider }}" = "cloudflare" ]; then
-            echo "url=${{ steps.deploy_cloudflare.outputs.url }}" >> "$GITHUB_OUTPUT"
+          if [ "$LIVE_SMOKE_PROVIDER" = "cloudflare" ]; then
+            echo "LIVE_SMOKE_URL=$CLOUDFLARE_DEPLOYMENT_URL" >> "$GITHUB_ENV"
           else
-            echo "url=${{ steps.deploy_vercel.outputs.url }}" >> "$GITHUB_OUTPUT"
+            echo "LIVE_SMOKE_URL=$VERCEL_DEPLOYMENT_URL" >> "$GITHUB_ENV"
           fi
 
       - name: Enter runtime stage
         run: echo "LIVE_SMOKE_STAGE=runtime" >> "$GITHUB_ENV"
 
+      # Every runtime check runs once the deploy has a URL, also after an earlier check failed, so
+      # one red feature does not hide the others. Any failed check still fails the job and the report.
       - name: KV Live E2E (${{ matrix.provider }})
+        if: ${{ !cancelled() && steps.resolve_url.outcome == 'success' }}
         timeout-minutes: 10
-        run: vp run kv:e2e --mode live --provider ${{ matrix.provider }} --url "${{ steps.url.outputs.url }}"
+        run: vp run kv:e2e --mode live --provider "$LIVE_SMOKE_PROVIDER" --url "$LIVE_SMOKE_URL"
 
       - name: Queue Live E2E (${{ matrix.provider }})
+        if: ${{ !cancelled() && steps.resolve_url.outcome == 'success' }}
         timeout-minutes: 5
-        run: vp run queue:e2e --provider "${{ matrix.provider }}" --url "${{ steps.url.outputs.url }}"
+        run: vp run queue:e2e --provider "$LIVE_SMOKE_PROVIDER" --url "$LIVE_SMOKE_URL"
 
       - name: Rate Limit Live E2E (cloudflare)
-        if: matrix.provider == 'cloudflare'
+        if: ${{ !cancelled() && steps.resolve_url.outcome == 'success' && matrix.provider == 'cloudflare' }}
         timeout-minutes: 10
-        run: vp run rate-limit:e2e --mode live --provider cloudflare --url "${{ steps.url.outputs.url }}"
+        run: vp run rate-limit:e2e --mode live --provider cloudflare --url "$LIVE_SMOKE_URL"
 
+      # For a new Cloudflare Worker, allow 15 minutes for Cron Trigger propagation plus the first tick and KV visibility.
       - name: Schedule Live E2E (${{ matrix.provider }})
-        timeout-minutes: 7
-        run: vp run schedule:e2e --provider "${{ matrix.provider }}" --url "${{ steps.url.outputs.url }}" --timeout 270000
+        if: ${{ !cancelled() && steps.resolve_url.outcome == 'success' }}
+        timeout-minutes: ${{ matrix.provider == 'cloudflare' && 22 || 7 }}
+        env:
+          SCHEDULE_TIMEOUT_MS: ${{ matrix.provider == 'cloudflare' && '1080000' || '270000' }}
+        run: vp run schedule:e2e --provider "$LIVE_SMOKE_PROVIDER" --url "$LIVE_SMOKE_URL" --timeout "$SCHEDULE_TIMEOUT_MS"
 
-      - name: Sandbox Live E2E (${{ matrix.provider }})
+      - name: Sandbox Task Live E2E (${{ matrix.provider }})
+        if: ${{ !cancelled() && steps.resolve_url.outcome == 'success' }}
         timeout-minutes: 10
-        run: vp run sandbox:e2e --mode live --provider ${{ matrix.provider }} --url "${{ steps.url.outputs.url }}"
+        run: vp run sandbox-task:e2e --mode live --provider "$LIVE_SMOKE_PROVIDER" --url "$LIVE_SMOKE_URL"
 
       - name: Workflow Live E2E (${{ matrix.provider }})
+        if: ${{ !cancelled() && steps.resolve_url.outcome == 'success' }}
         timeout-minutes: 5
-        run: vp run workflow:e2e --provider "${{ matrix.provider }}" --url "${{ steps.url.outputs.url }}"
+        run: vp run workflow:e2e --provider "$LIVE_SMOKE_PROVIDER" --url "$LIVE_SMOKE_URL"
 
       - name: Workspace Live E2E (${{ matrix.provider }})
+        if: ${{ !cancelled() && steps.resolve_url.outcome == 'success' }}
         timeout-minutes: 10
-        run: vp run workspace:e2e --mode live --provider ${{ matrix.provider }} --url "${{ steps.url.outputs.url }}"
+        run: vp run workspace:e2e --mode live --provider "$LIVE_SMOKE_PROVIDER" --url "$LIVE_SMOKE_URL"
 
       - name: Blob Live E2E
+        if: ${{ !cancelled() && steps.resolve_url.outcome == 'success' }}
         timeout-minutes: 10
         env:
           VERCEL_PROTECTION_BYPASS: ${{ secrets.VERCEL_PROTECTION_BYPASS }}
-        run: vp run blob:e2e --mode live --url "${{ steps.url.outputs.url }}"
+        run: vp run blob:e2e --mode live --url "$LIVE_SMOKE_URL"
 
       - name: DB Live E2E
+        if: ${{ !cancelled() && steps.resolve_url.outcome == 'success' }}
         timeout-minutes: 10
-        run: vp run database:e2e --url "${{ steps.url.outputs.url }}"
+        run: vp run database:e2e --url "$LIVE_SMOKE_URL"
+
+      # always() also runs after a failure or a cancel. The long steps have step timeouts, so a
+      # hung step fails and this step still runs. After a cancel, GitHub stops it after 5 minutes.
+      # Capture evidence afterward so a teardown failure is included in the provider conclusion.
+      - name: Tear down Cloudflare scratch resources
+        if: always() && matrix.provider == 'cloudflare'
+        timeout-minutes: 5
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node .github/scripts/live-smoke-teardown.mjs --prefix "$LIVE_SMOKE_NAME" --wrangler ./node_modules/.bin/wrangler
 
       - name: Create stage evidence
         if: always()
         env:
           LIVE_SMOKE_CONCLUSION: ${{ job.status }}
-          LIVE_SMOKE_PROVIDER: ${{ matrix.provider }}
           LIVE_SMOKE_RUN_ATTEMPT: ${{ github.run_attempt }}
           LIVE_SMOKE_RUN_ID: ${{ github.run_id }}
           LIVE_SMOKE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -364,7 +463,7 @@ jobs:
 
       - name: Upload stage evidence
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: live-smoke-evidence-${{ matrix.provider }}-${{ github.run_attempt }}
           path: live-smoke-evidence/${{ matrix.provider }}.json
@@ -382,12 +481,16 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Empty when setup failed before it picked a commit. Checkout then uses the run commit.
+          ref: ${{ needs.setup-cloudflare.outputs.sha }}
+          persist-credentials: false
 
       - run: mkdir -p live-smoke-evidence
 
       - name: Download provider stage evidence
         continue-on-error: true
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: live-smoke-evidence-*
           path: live-smoke-evidence
@@ -427,7 +530,7 @@ jobs:
             > live-smoke-report.json
 
       - name: Upload aggregate stage evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: live-smoke-report-${{ github.run_attempt }}
           path: live-smoke-report.json

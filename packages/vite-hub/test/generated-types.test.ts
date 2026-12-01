@@ -1,12 +1,10 @@
 import { mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
-import { IncomingMessage, ServerResponse } from "node:http"
-import { Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
+import { runInNewContext } from "node:vm"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createEvent } from "h3-v1"
 
 const generatedHandlerReadGate = vi.hoisted<{
   path: string | undefined
@@ -64,18 +62,26 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 import { VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { hubAuth } from "@vite-hub/auth/vite"
-import { hubSource, toRuntimeModuleSpecifier, toTypeModuleSpecifier } from "@vite-hub/source/vite"
+import { hubSource, mergeGeneratedSourceNitroConfig, prepareSourceGeneration, toRuntimeModuleSpecifier, toTypeModuleSpecifier } from "@vite-hub/source/vite"
 
 import { viteHubTypesPlugin } from "../src/internal/types.ts"
-import {
-  hubSource as frameworkHubSource,
-  prepareSourceGeneration as prepareFrameworkSourceGeneration,
-} from "../src/source/vite.ts"
 
 import type { ViteHubCliContext, ViteHubCliContributingPlugin } from "@vite-hub/internal/cli"
 import type { Plugin } from "vite"
 
 const tempDirectories: string[] = []
+
+const frameworkImports = { contentImportBase: "vite-hub/content", importBase: "vite-hub/source" }
+
+/** The Source plugins as `vitehub()` composes them: generated code imports `vite-hub/*`. */
+function frameworkHubSource(options: Parameters<typeof hubSource>[0] = {}) {
+  const source = hubSource({ ...frameworkImports, ...options })
+  return [source, viteHubTypesPlugin({ prepareSources: source.api.prepareSources })] as const
+}
+
+function prepareFrameworkSourceGeneration(options: Parameters<typeof prepareSourceGeneration>[0]) {
+  return prepareSourceGeneration({ ...frameworkImports, ...options })
+}
 
 async function createNestedProject() {
   const root = await mkdtemp(join(tmpdir(), "vitehub-generated-types-"))
@@ -84,7 +90,7 @@ async function createNestedProject() {
     mkdir(join(root, "frontend"), { recursive: true }),
     mkdir(join(root, ".vitehub/env"), { recursive: true }),
     mkdir(join(root, ".vitehub/data/blob"), { recursive: true }),
-    mkdir(join(root, ".vitehub/sandbox/runtime"), { recursive: true }),
+    mkdir(join(root, ".vitehub/sandbox-task/runtime"), { recursive: true }),
     mkdir(join(root, ".vitehub/types"), { recursive: true }),
     writeFile(join(root, "package.json"), JSON.stringify({ name: "generated-types-test" })),
   ])
@@ -94,6 +100,7 @@ async function createNestedProject() {
 function collectionModule(name: string): string {
   return [
     `export const ${name} = {`,
+    `  access: "public" as const,`,
     `  async page() { return { items: [], nextCursor: null } },`,
     `  async parseQuery(input: object) { return input },`,
     `}`,
@@ -101,9 +108,13 @@ function collectionModule(name: string): string {
   ].join("\n")
 }
 
+/** Counts evaluations of the server/content.ts fixture. */
+const contentEvaluations = "__vitehubContentEvaluations"
+
 function contentModule(): string {
   return [
-    `export const content = {`,
+    `Reflect.set(globalThis, ${JSON.stringify(contentEvaluations)}, (Reflect.get(globalThis, ${JSON.stringify(contentEvaluations)}) ?? 0) + 1)`,
+    `export default {`,
     `  async handler(request: Request) {`,
     `    return Response.json({`,
     `      aborted: request.signal.aborted,`,
@@ -137,21 +148,25 @@ function sourcePlugin() {
   })
 }
 
+type ConfigHookInput = {
+  base?: string
+  define?: Record<string, string>
+  nitro?: Record<string, unknown>
+  root?: string
+  [VITEHUB_NITRO_CONFIG_CONTEXT]?: boolean
+  [VITEHUB_PROJECT_ROOT]?: string
+  [VITEHUB_SERVER_DIRS]?: string[]
+}
+
 function config(plugin: Plugin) {
   const hook = plugin.config instanceof Function ? plugin.config : plugin.config?.handler
   // SAFETY: This fixture invokes the documented Vite config hook signature.
-  return hook as (config: {
-    base?: string
-    define?: Record<string, string>
-    nitro?: Record<string, unknown>
-    root?: string
-    [VITEHUB_NITRO_CONFIG_CONTEXT]?: boolean
-    [VITEHUB_PROJECT_ROOT]?: string
-    [VITEHUB_SERVER_DIRS]?: string[]
-  }) => Promise<{
+  const configHook = hook as (config: ConfigHookInput, env: { command: "build" | "serve", mode: string }) => Promise<{
     define?: Record<string, string>
     nitro?: Record<string, unknown>
   } | void>
+  // Vite always passes the config env; Source reads `command` since #2627.
+  return (viteConfig: ConfigHookInput) => configHook(viteConfig, { command: "serve", mode: "development" })
 }
 
 function buildStart(plugin: Plugin) {
@@ -300,7 +315,7 @@ describe("framework generated types", () => {
   it("writes a sorted self-excluding entry at the ViteHub project root", async () => {
     const { root, viteRoot } = await createNestedProject()
     await Promise.all([
-      mkdir(join(root, ".vitehub/sandbox/.runtime-generations/current"), { recursive: true }),
+      mkdir(join(root, ".vitehub/sandbox-task/.runtime-generations/current"), { recursive: true }),
       mkdir(join(root, ".vitehub/workflow/sources/0"), { recursive: true }),
       mkdir(join(root, ".vitehub/workflow-generations/one/sources/0"), { recursive: true }),
     ])
@@ -310,11 +325,11 @@ describe("framework generated types", () => {
       writeFile(join(root, ".vitehub/data/blob/upload.d.ts"), "invalid uploaded declaration\n"),
       writeFile(join(root, ".vitehub/workflow/sources/0/stale.d.ts"), "invalid retained declaration\n"),
       writeFile(join(root, ".vitehub/workflow-generations/one/sources/0/stale.d.ts"), "invalid generation declaration\n"),
-      writeFile(join(root, ".vitehub/sandbox/.runtime-generations/current/sandbox.d.ts"), 'declare module "#vitehub/sandbox" {}\n'),
+      writeFile(join(root, ".vitehub/sandbox-task/.runtime-generations/current/sandbox-task.d.ts"), 'declare module "#vitehub/sandbox-task" {}\n'),
       writeFile(join(root, ".vitehub/types.d.ts"), "stale self reference\n"),
     ])
-    await rm(join(root, ".vitehub/sandbox/runtime"), { recursive: true })
-    await symlink(".runtime-generations/current", join(root, ".vitehub/sandbox/runtime"), "dir")
+    await rm(join(root, ".vitehub/sandbox-task/runtime"), { recursive: true })
+    await symlink(".runtime-generations/current", join(root, ".vitehub/sandbox-task/runtime"), "dir")
 
     const plugin = viteHubTypesPlugin()
     await configResolved(plugin)({ root: viteRoot })
@@ -322,7 +337,7 @@ describe("framework generated types", () => {
     await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toBe(
       [
         `/// <reference path="./env/env.d.ts" />`,
-        `/// <reference path="./sandbox/runtime/sandbox.d.ts" />`,
+        `/// <reference path="./sandbox-task/runtime/sandbox-task.d.ts" />`,
         `/// <reference path="./types/custom.d.ts" />`,
         ``,
         `export {}`,
@@ -330,6 +345,25 @@ describe("framework generated types", () => {
       ].join("\n"),
     )
     await expect(readFile(join(viteRoot, ".vitehub/types.d.ts"), "utf8")).rejects.toThrow()
+  })
+
+  it("clears declarations from disabled plugins before collecting generated types", async () => {
+    const { root, viteRoot } = await createNestedProject()
+    const workflowTypes = join(root, ".vitehub/workflow.d.ts")
+    await writeFile(workflowTypes, 'import "../server/workflows/removed-step.ts"\n')
+    await writeFile(join(root, ".vitehub/env/env.d.ts"), "interface ImportMetaEnv {}\n")
+    await configResolved(viteHubTypesPlugin())({ root: viteRoot })
+    await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toContain("./workflow.d.ts")
+
+    const plugin = viteHubTypesPlugin({ disabledTypeFiles: ["workflow.d.ts"] })
+    await config(plugin)({ root: viteRoot })
+    await configResolved(plugin)({ root: viteRoot })
+
+    await expect(readFile(workflowTypes, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    const entry = await readFile(join(root, ".vitehub/types.d.ts"), "utf8")
+    expect(entry).not.toContain("workflow.d.ts")
+    expect(entry).toContain("./env/env.d.ts")
+    await expect(readFile(join(root, ".vitehub/env/env.d.ts"), "utf8")).resolves.toBe("interface ImportMetaEnv {}\n")
   })
 
   it("ignores directory symlinks that revisit a generated type directory", async () => {
@@ -378,6 +412,19 @@ describe("framework generated types", () => {
     )
   })
 
+  it("ignores a cross-realm missing alias during traversal", async () => {
+    const { root, viteRoot } = await createNestedProject()
+    const generatedTypes = join(root, ".vitehub/types")
+    const missingAlias = join(generatedTypes, "missing")
+    await mkdir(missingAlias, { recursive: true })
+    generatedTypeDirectoryReadGate.paths = [missingAlias]
+    generatedTypeDirectoryReadGate.error = runInNewContext("Object.assign(new Error('alias replaced'), { code: 'ENOENT' })") as Error
+
+    const plugin = viteHubTypesPlugin()
+    await expect(configResolved(plugin)({ root: viteRoot })).resolves.toBeUndefined()
+    await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toBe("export {}\n")
+  })
+
   it("refreshes build output and exposes the prepare lifecycle", async () => {
     const { root, viteRoot } = await createNestedProject()
     await mkdir(join(root, "server/collections"), { recursive: true })
@@ -407,9 +454,6 @@ describe("framework generated types", () => {
     await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toContain("./types/source/collections.d.ts")
     await expect(readFile(join(root, ".vitehub/types/source/collections.d.ts"), "utf8")).resolves.toContain(
       `"meals": typeof import(${JSON.stringify(join(root, "server/collections/meals.ts"))})["meals"]`,
-    )
-    await expect(readFile(join(root, ".vitehub/types/source/vitehub-source-registry.d.ts"), "utf8")).resolves.toBe(
-      '/// <reference path="./collections.d.ts" />\n',
     )
     expect(stdout.write).toHaveBeenCalledWith("types: prepared .vitehub/types.d.ts\n")
   })
@@ -479,22 +523,6 @@ describe("framework generated types", () => {
     )
   })
 
-  it("uses framework imports when direct Source options explicitly leave the import base undefined", async () => {
-    const { root } = await createNestedProject()
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(join(root, "server/collections/meals.ts"), collectionModule("meals"))
-
-    await prepareFrameworkSourceGeneration({ importBase: undefined, projectRoot: root })
-    const generatedRoute = join(root, ".vitehub/source/routes/meals.mjs")
-    await expect(readFile(generatedRoute, "utf8")).resolves.toContain('from "vite-hub/source/server"')
-
-    await rm(generatedRoute)
-    const [source] = frameworkHubSource({ importBase: undefined })
-    await configResolved(source!)({ root })
-
-    await expect(readFile(generatedRoute, "utf8")).resolves.toContain('from "vite-hub/source/server"')
-  })
-
   it("preserves a custom framework import base during CLI preparation", async () => {
     const { root, viteRoot } = await createNestedProject()
     await mkdir(join(root, "server/collections"), { recursive: true })
@@ -520,12 +548,10 @@ describe("framework generated types", () => {
       mkdir(join(root, "server/collections/admin"), { recursive: true }),
       mkdir(join(root, "server/collections/*"), { recursive: true }),
     ])
-    await mkdir(join(root, ".vitehub/source"), { recursive: true })
     await Promise.all([
       writeFile(join(root, "server/collections/*/specials.ts"), collectionModule("specials")),
       writeFile(join(root, "server/collections/meals.ts"), collectionModule("meals")),
       writeFile(join(root, "server/collections/admin/history.ts"), collectionModule("history")),
-      writeFile(join(root, ".vitehub/source/collections.d.ts"), "interface ViteHubCollectionMap { stale: never }\n"),
     ])
 
     const plugin = sourcePlugin()
@@ -549,7 +575,6 @@ describe("framework generated types", () => {
     )
     await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toContain(`./types/source/collections.d.ts`)
     await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.not.toContain(`./source/collections.d.ts`)
-    await expect(readFile(join(root, ".vitehub/source/collections.d.ts"), "utf8")).rejects.toThrow()
     expect(handlers).toEqual([
       {
         handler: join(root, ".vitehub/source/routes/*/specials.mjs"),
@@ -632,66 +657,8 @@ describe("framework generated types", () => {
     await expect(readFile(route, "utf8")).resolves.not.toContain("withAuthorization")
 
     await writeFile(definition, "import { defineAuth } from '@vite-hub/auth'\nexport default defineAuth({ appName: 'ViteHub' })\n")
-    await configResolved(source)({ auth: false, plugins: [auth], root })
-    await source.api.prepareSources({ projectRoot: root })
-    await expect(readFile(route, "utf8")).resolves.not.toContain("withAuthorization")
     await configResolved(source)({ plugins: [], root })
     await expect(readFile(route, "utf8")).resolves.not.toContain("withAuthorization")
-  })
-
-  it("omits Auth's authorizer when the resolved Vite config disables Auth", async () => {
-    const { root } = await createNestedProject()
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(join(root, "server/collections/meals.ts"), collectionModule("meals"))
-
-    const [source] = frameworkHubSource({
-      auth: ({ configuredAuth }) => configuredAuth !== false,
-    })
-    await configResolved(source!)({ auth: false, root })
-
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).resolves.toBe(
-      [
-        `import { defineCollectionHandler } from "vite-hub/source/server"`,
-        `import { meals as collection } from ${JSON.stringify(pathToFileURL(join(root, "server/collections/meals.ts")).href)}`,
-        ``,
-        `export default defineCollectionHandler(collection)`,
-        ``,
-      ].join("\n"),
-    )
-
-    await (source as ReturnType<typeof sourcePlugin>).api.prepareSources({ projectRoot: root })
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).resolves.toBe(
-      [
-        `import { defineCollectionHandler } from "vite-hub/source/server"`,
-        `import { meals as collection } from ${JSON.stringify(pathToFileURL(join(root, "server/collections/meals.ts")).href)}`,
-        ``,
-        `export default defineCollectionHandler(collection)`,
-        ``,
-      ].join("\n"),
-    )
-  })
-
-  it("keeps queued Source preparation on the latest resolved Auth setting", async () => {
-    const { root, viteRoot } = await createNestedProject()
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(join(root, "server/collections/meals.ts"), collectionModule("meals"))
-
-    const [source] = frameworkHubSource({
-      auth: ({ configuredAuth }) => configuredAuth !== false,
-    })
-    const resolveConfig = configResolved(source!)({ auth: false, root: viteRoot })
-    const queuedPreparation = (source as ReturnType<typeof sourcePlugin>).api.prepareSources({ projectRoot: root })
-    await Promise.all([resolveConfig, queuedPreparation])
-
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).resolves.toBe(
-      [
-        `import { defineCollectionHandler } from "vite-hub/source/server"`,
-        `import { meals as collection } from ${JSON.stringify(pathToFileURL(join(root, "server/collections/meals.ts")).href)}`,
-        ``,
-        `export default defineCollectionHandler(collection)`,
-        ``,
-      ].join("\n"),
-    )
   })
 
   it("serves server/content.ts through the Comark Content runtime", async () => {
@@ -702,38 +669,77 @@ describe("framework generated types", () => {
     ])
     await writeFile(join(root, "server/content.ts"), contentModule())
 
-    const handlers = await sourcePlugin().api.prepareSources({ projectRoot: root })
+    const plugin = sourcePlugin()
+    expect(plugin.api.getContentDefinition(root)).toBeUndefined()
+    const handlers = await plugin.api.prepareSources({ projectRoot: root })
 
     expect(handlers).toEqual([{
+      handler: join(root, ".vitehub/content/preview.mjs"),
+      plugin: true,
+    }, {
+      handler: join(root, ".vitehub/content/types.mjs"),
+      plugin: true,
+    }, {
       handler: join(root, ".vitehub/content/route.mjs"),
       route: "/api/content/**",
     }])
+    // Agents receive this file's default export as the content primitive.
+    expect(plugin.api.getContentDefinition(root)).toEqual({ handler: join(root, "server/content.ts") })
     await expect(readFile(join(root, ".vitehub/content/route.mjs"), "utf8")).resolves.toBe(
       [
         `import { defineContentHandler } from "vite-hub/content"`,
-        `import { content } from ${JSON.stringify(pathToFileURL(join(root, "server/content.ts")).href)}`,
+        `import content from ${JSON.stringify(pathToFileURL(join(root, "server/content.ts")).href)}`,
         ``,
         `export default defineContentHandler(content)`,
         ``,
       ].join("\n"),
     )
-    const generatedModule: unknown = await import(pathToFileURL(handlers[0]!.handler).href)
+    await expect(readFile(join(root, ".vitehub/content/preview.mjs"), "utf8")).resolves.toBe(
+      [
+        `import { defineContentPreviewPlugin } from "vite-hub/content/preview"`,
+        ``,
+        `export default defineContentPreviewPlugin(() => import(${JSON.stringify(pathToFileURL(join(root, "server/content.ts")).href)}).then(module => module.default))`,
+        ``,
+      ].join("\n"),
+    )
+    Reflect.deleteProperty(globalThis, contentEvaluations)
+    const previewModule: unknown = await import(pathToFileURL(handlers[0]!.handler).href)
+    const previewPlugin = Reflect.get(Object(previewModule), "default")
+    if (!(previewPlugin instanceof Function)) throw new TypeError("Expected a generated Content preview plugin.")
+    // The plugin wraps Nitro's fetch entry; a request without the preview cookie passes straight through, and the
+    // server starts without loading server/content.ts.
+    const nitroApp = { fetch: (_request?: Request) => "next" }
+    previewPlugin(nitroApp)
+    expect(nitroApp.fetch(new Request("https://example.test/blog"))).toBe("next")
+    expect(Reflect.get(globalThis, contentEvaluations)).toBeUndefined()
+    // The first preview request loads it. This runtime has no preview, so the request passes through.
+    await expect(nitroApp.fetch(new Request("https://example.test/blog", { headers: { cookie: "vitehub-content-preview=v1.1.token" } }))).resolves.toBe("next")
+    expect(Reflect.get(globalThis, contentEvaluations)).toBe(1)
+    await expect(readFile(join(root, ".vitehub/content/types.mjs"), "utf8")).resolves.toBe(
+      [
+        `import { defineContentTypesPlugin } from "vite-hub/content"`,
+        `import { useRuntimeConfig } from "nitro/runtime-config"`,
+        ``,
+        `// A production build drops this branch, so the server does not load Content at startup.`,
+        `const write = async (declarations) => {`,
+        `  const response = await fetch(useRuntimeConfig().vitehubContentTypesWriter, { method: "POST", body: declarations })`,
+        '  if (!response.ok) throw new Error(`Content types writer returned ${response.status}`)',
+        `}`,
+        `export default import.meta.dev ? defineContentTypesPlugin(async () => (await import(${JSON.stringify(pathToFileURL(join(root, "server/content.ts")).href)})).default, write, { moduleName: "vite-hub/content" }) : () => {}`,
+        ``,
+      ].join("\n"),
+    )
+    // Until a development server writes the types, `.vitehub/types.d.ts` references an empty file.
+    await expect(readFile(join(root, ".vitehub/types/content.d.ts"), "utf8")).resolves.toBe("export {}\n")
+    const generatedModule: unknown = await import(pathToFileURL(handlers[2]!.handler).href)
     const generatedHandler = Reflect.get(Object(generatedModule), "default")
-    if (!(generatedHandler instanceof Function)) throw new TypeError("Expected a generated Content handler.")
-    const nodeRequest = new IncomingMessage(new Socket())
-    nodeRequest.url = "/api/content/custom"
-    nodeRequest.method = "POST"
-    nodeRequest.headers = {
-      host: "internal.test",
-      "x-content-test": "preserved",
-      "x-forwarded-host": "example.test",
-      "x-forwarded-proto": "https",
-    }
-    nodeRequest.push("content body")
-    nodeRequest.push(null)
-    // SAFETY: This fixture models the state Node's HTTP parser sets before emitting the completed request body.
-    Object.defineProperty(nodeRequest, "complete", { value: true })
-    const response: unknown = await generatedHandler(createEvent(nodeRequest, new ServerResponse(nodeRequest)))
+    const fetchHandler: unknown = Reflect.get(Object(generatedHandler), "fetch")
+    if (!(fetchHandler instanceof Function)) throw new TypeError("Expected a generated Content handler.")
+    const response: unknown = await fetchHandler(new Request("https://example.test/api/content/custom", {
+      body: "content body",
+      headers: { "x-content-test": "preserved" },
+      method: "POST",
+    }))
     if (!(response instanceof Response)) throw new TypeError("Expected the Content handler to return a response.")
     await expect(response.json()).resolves.toEqual({
       aborted: false,
@@ -743,15 +749,162 @@ describe("framework generated types", () => {
       url: "https://example.test/api/content/custom",
     })
 
-    const abortedRequest = new IncomingMessage(new Socket())
-    abortedRequest.url = "/api/content/aborted"
-    abortedRequest.headers = { host: "example.test" }
-    Object.defineProperty(abortedRequest, "aborted", { value: true })
-    const abortedResponse: unknown = await generatedHandler(
-      createEvent(abortedRequest, new ServerResponse(abortedRequest)),
-    )
+    const abort = new AbortController()
+    abort.abort()
+    const abortedResponse: unknown = await fetchHandler(new Request("https://example.test/api/content/aborted", { signal: abort.signal }))
     if (!(abortedResponse instanceof Response)) throw new TypeError("Expected an aborted Content response.")
     await expect(abortedResponse.json()).resolves.toMatchObject({ aborted: true })
+  })
+
+  it("removes the Content API route without removing preview or SEO routes", async () => {
+    const { root } = await createNestedProject()
+    await mkdir(join(root, "server"), { recursive: true })
+    const file = join(root, "server/content.ts")
+    const write = async (route: string) => await writeFile(file, `import { defineContent } from "vite-hub/content"
+const publicRoute = ${route}
+export default defineContent({ route: publicRoute, source: { async items() { return [] } }, seo: { sitemap: true, robots: true } })
+`)
+    await write("true")
+    expect(await sourcePlugin().api.prepareSources({ projectRoot: root })).toContainEqual({ handler: join(root, ".vitehub/content/route.mjs"), route: "/api/content/**" })
+    await write("false")
+    const handlers = await sourcePlugin().api.prepareSources({ projectRoot: root })
+    expect(handlers).toEqual(expect.arrayContaining([
+      { handler: join(root, ".vitehub/content/sitemap.mjs"), method: "get", route: "/sitemap.xml" },
+      { handler: join(root, ".vitehub/content/robots.mjs"), method: "get", route: "/robots.txt" },
+    ]))
+    expect(handlers.some((handler: { route?: string }) => handler.route === "/api/content/**")).toBe(false)
+    await expect(readFile(join(root, ".vitehub/content/route.mjs"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    await write("true")
+    expect(await sourcePlugin().api.prepareSources({ projectRoot: root })).toContainEqual({ handler: join(root, ".vitehub/content/route.mjs"), route: "/api/content/**" })
+  })
+
+  it("keeps cache isolation for Source-only Content and removes it with the Content entry", async () => {
+    const { root } = await createNestedProject()
+    await mkdir(join(root, "server"), { recursive: true })
+    const file = join(root, "server/content.ts")
+    const preview = { handler: join(root, ".vitehub/content/preview.mjs"), plugin: true }
+    const write = async (options: string) => await writeFile(file, `import { defineContent } from "vite-hub/content"
+export default defineContent(${options})
+`)
+    // Signed Source links need cache isolation even without collection previews.
+    await write("{ sources: { docs: { async items() { return [] } } } }")
+    expect(await sourcePlugin().api.prepareSources({ projectRoot: root })).toContainEqual(preview)
+    await write(`{ workspace: "content", collections: { posts } }`)
+    expect(await sourcePlugin().api.prepareSources({ projectRoot: root })).toContainEqual(preview)
+    await write("{ sources: { docs: { async items() { return [] } } }, route: false }")
+    expect(await sourcePlugin().api.prepareSources({ projectRoot: root })).toContainEqual(preview)
+    await rm(file)
+    expect(await sourcePlugin().api.prepareSources({ projectRoot: root })).not.toContainEqual(preview)
+    await expect(readFile(preview.handler, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("generates /sitemap.xml, /robots.txt, /rss.xml, and /mcp when defineContent() sets seo", async () => {
+    const { root } = await createNestedProject()
+    await Promise.all([
+      mkdir(join(root, "server"), { recursive: true }),
+      symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir"),
+    ])
+    const write = async (seo: string) => await writeFile(join(root, "server/content.ts"), [
+      `import { defineContent } from "vite-hub/content"`,
+      `export default defineContent({ access: "public", source: { async items() { return [] } }, seo: ${seo} })`,
+      ``,
+    ].join("\n"))
+    await write(`{ sitemap: true, robots: { disallow: ["/admin"] }, rss: { title: "Example" }, mcp: true }`)
+
+    const handlers = await sourcePlugin().api.prepareSources({ projectRoot: root })
+    expect(handlers.filter((handler: { route?: string }) => handler.route !== undefined)).toEqual([
+      { handler: join(root, ".vitehub/content/route.mjs"), route: "/api/content/**" },
+      { handler: join(root, ".vitehub/content/mcp.mjs"), route: "/mcp" },
+      { handler: join(root, ".vitehub/content/robots.mjs"), method: "get", route: "/robots.txt" },
+      { handler: join(root, ".vitehub/content/rss.mjs"), method: "get", route: "/rss.xml" },
+      { handler: join(root, ".vitehub/content/sitemap.mjs"), method: "get", route: "/sitemap.xml" },
+    ])
+    const load = async (name: string) => {
+      const module: unknown = await import(`${pathToFileURL(join(root, `.vitehub/content/${name}.mjs`)).href}?t=${Date.now()}`)
+      const handler = Reflect.get(Object(module), "default")
+      const fetchHandler: unknown = Reflect.get(Object(handler), "fetch")
+      if (!(fetchHandler instanceof Function)) throw new TypeError(`Expected a generated ${name} handler.`)
+      return { fetch: (request: Request): Promise<Response> => fetchHandler.call(handler, request) }
+    }
+    // Nitro 3 passes the Web request; the request origin fills in the site.
+    const robots = await (await load("robots")).fetch(new Request("https://example.test/robots.txt"))
+    expect(robots.headers.get("content-type")).toBe("text/plain; charset=utf-8")
+    await expect(robots.text()).resolves.toBe("User-agent: *\nDisallow: /admin\n\nSitemap: https://example.test/sitemap.xml\n")
+    const sitemap = await (await load("sitemap")).fetch(new Request("https://site.test/sitemap.xml"))
+    expect(sitemap.headers.get("content-type")).toBe("application/xml; charset=utf-8")
+    await expect(sitemap.text()).resolves.toContain("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">")
+    const rss = await (await load("rss")).fetch(new Request("https://site.test/rss.xml"))
+    expect(rss.headers.get("content-type")).toBe("application/rss+xml; charset=utf-8")
+    await expect(rss.text()).resolves.toContain("<title>Example</title>")
+    const mcp = await (await load("mcp")).fetch(new Request("https://site.test/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list-pages" } }) }))
+    await expect(mcp.json()).resolves.toMatchObject({ result: { content: [{ type: "text", text: "[]" }], isError: false } })
+
+    // Only the routes the call turns on are generated, and removed again when they are off.
+    await write(`{ sitemap: true, robots: false }`)
+    expect((await sourcePlugin().api.prepareSources({ projectRoot: root })).flatMap((handler: { route?: string }) => handler.route ?? [])).toEqual(["/api/content/**", "/sitemap.xml"])
+    await expect(readFile(join(root, ".vitehub/content/robots.mjs"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(readFile(join(root, ".vitehub/content/rss.mjs"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(readFile(join(root, ".vitehub/content/mcp.mjs"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    await write(`{ site: "https://example.com" }`)
+    expect((await sourcePlugin().api.prepareSources({ projectRoot: root })).flatMap((handler: { route?: string }) => handler.route ?? [])).toEqual(["/api/content/**"])
+  })
+
+  it("generates Markdown copy middleware when defineContent() sets seo.markdown", async () => {
+    const { root } = await createNestedProject()
+    await Promise.all([
+      mkdir(join(root, "server"), { recursive: true }),
+      symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir"),
+    ])
+    const write = async (seo: string) => await writeFile(join(root, "server/content.ts"), [
+      `import { defineContent } from "vite-hub/content"`,
+      `export default defineContent({ access: "public", route: false, source: { async items() { return [] } }, seo: ${seo} })`,
+      ``,
+    ].join("\n"))
+    await write(`{ markdown: true }`)
+
+    const handlers = await sourcePlugin().api.prepareSources({ projectRoot: root })
+    expect(handlers.filter((handler: { route?: string }) => handler.route !== undefined)).toEqual([
+      { handler: join(root, ".vitehub/content/markdown.mjs"), middleware: true, lazy: false, route: "/**" },
+    ])
+    // A route or a server middleware at /** does not conflict with it.
+    expect(mergeGeneratedSourceNitroConfig({ handlers: [{ handler: "app.mjs", route: "/**" }] }, handlers).handlers).toContainEqual(
+      expect.objectContaining({ handler: join(root, ".vitehub/content/markdown.mjs"), middleware: true, lazy: false, route: "/**" }),
+    )
+    // It loads when the server starts, so it imports only the light Markdown entry and loads server/content.ts on demand.
+    await expect(readFile(join(root, ".vitehub/content/markdown.mjs"), "utf8")).resolves.toMatch(/^import \{ defineContentMarkdownHandler \} from "vite-hub\/content\/markdown"\nimport \{ serverFetch \} from "nitro"\n\nexport default defineContentMarkdownHandler\(\(\) => import\(/)
+    const module: unknown = await import(`${pathToFileURL(join(root, ".vitehub/content/markdown.mjs")).href}?t=${Date.now()}`)
+    const middleware = Reflect.get(Object(module), "default")
+    if (!(middleware instanceof Function)) throw new TypeError("Expected a generated Markdown handler.")
+    // Without a published Markdown document at the path, the request passes through to the app.
+    await expect(middleware({ req: new Request("https://example.test/guide.md") })).resolves.toBeUndefined()
+
+    await write(`{ markdown: false }`)
+    expect((await sourcePlugin().api.prepareSources({ projectRoot: root })).some((handler: { route?: string }) => handler.route === "/**")).toBe(false)
+    await expect(readFile(join(root, ".vitehub/content/markdown.mjs"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("generates the llms routes and the Markdown middleware when defineContent() sets seo.llms", async () => {
+    const { root } = await createNestedProject()
+    await mkdir(join(root, "server"), { recursive: true })
+    const write = async (seo: string) => await writeFile(join(root, "server/content.ts"), [
+      `import { defineContent } from "vite-hub/content"`,
+      `export default defineContent({ access: "public", route: false, source: { async items() { return [] } }, seo: ${seo} })`,
+      ``,
+    ].join("\n"))
+    await write(`{ llms: { title: "Docs" } }`)
+    const llms = join(root, ".vitehub/content/llms.mjs")
+    expect((await sourcePlugin().api.prepareSources({ projectRoot: root })).filter((handler: { route?: string }) => handler.route !== undefined)).toEqual([
+      { handler: llms, method: "get", route: "/:locale/llms-full.txt" },
+      { handler: join(root, ".vitehub/content/markdown.mjs"), middleware: true, lazy: false, route: "/**" },
+      { handler: llms, method: "get", route: "/llms-full.txt" },
+      { handler: llms, method: "get", route: "/llms.txt" },
+      { handler: llms, method: "get", route: "/sitemap.md" },
+    ])
+    await expect(readFile(llms, "utf8")).resolves.toContain("export default defineContentLlmsHandler(content)")
+
+    await write(`{ llms: false }`)
+    expect((await sourcePlugin().api.prepareSources({ projectRoot: root })).flatMap((handler: { route?: string }) => handler.route ?? [])).toEqual([])
+    await expect(readFile(llms, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it("rejects Content definitions that ViteHub cannot serve unambiguously", async () => {
@@ -774,7 +927,13 @@ describe("framework generated types", () => {
     await expect(sourcePlugin().api.prepareSources({
       projectRoot: root,
       serverDirs: [firstServerDir],
-    })).rejects.toThrow('must export a Comark Content instance named "content"')
+    })).rejects.toThrow("must default-export the result of defineContent()")
+
+    await writeFile(join(firstServerDir, "content.ts"), "export const content = {}\n")
+    await expect(sourcePlugin().api.prepareSources({
+      projectRoot: root,
+      serverDirs: [firstServerDir],
+    })).rejects.toThrow(expect.objectContaining({ code: "SOURCE_B0009", message: expect.stringContaining("`export default defineContent({ ... })`") }))
   })
 
   it("preserves generated Collection artifacts when Content discovery fails", async () => {
@@ -799,7 +958,7 @@ describe("framework generated types", () => {
       writeFile(join(root, "server/content.ts"), "export const other = {}\n"),
     ])
     await expect(sourcePlugin().api.prepareSources({ projectRoot: root })).rejects.toThrow(
-      'must export a Comark Content instance named "content"',
+      "must default-export the result of defineContent()",
     )
 
     await expect(readFile(collectionRoute, "utf8")).resolves.toBe(routeBeforeFailure)
@@ -815,6 +974,21 @@ describe("framework generated types", () => {
       nitro: { handlers: [{ handler: "server/api/content.post.ts", method: "post", route: "/api/content/**" }] },
       root,
     })).rejects.toThrow('Generated Content route "/api/content/**" conflicts with an existing handler')
+  })
+
+  it("adds the Content preview Nitro plugin without touching route handlers", async () => {
+    const { root } = await createNestedProject()
+    await mkdir(join(root, "server"), { recursive: true })
+    await writeFile(join(root, "server/content.ts"), contentModule())
+    const authMiddleware = { handler: "server/middleware/auth.ts", middleware: true, route: "/**" }
+
+    const contribution = await config(sourcePlugin())({ nitro: { handlers: [authMiddleware] }, root })
+
+    expect(Reflect.get(Object(contribution), "nitro")).toEqual({
+      handlers: [{ handler: join(root, ".vitehub/content/route.mjs"), lazy: true, route: "/api/content/**" }],
+      modules: [expect.objectContaining({ name: "vite-hub/generated-route-guard" })],
+      plugins: [join(root, ".vitehub/content/preview.mjs"), join(root, ".vitehub/content/types.mjs")],
+    })
   })
 
   it.each([
@@ -853,7 +1027,7 @@ describe("framework generated types", () => {
 
     const [handler] = await sourcePlugin().api.prepareSources({ projectRoot: root })
 
-    await expect(import(pathToFileURL(handler!.handler).href)).resolves.toHaveProperty("default", expect.any(Function))
+    await expect(import(pathToFileURL(handler!.handler).href)).resolves.toHaveProperty("default.fetch", expect.any(Function))
   })
 
   it("registers generated Collection handlers in plain Vite Nitro config", async () => {
@@ -1322,6 +1496,31 @@ describe("framework generated types", () => {
 
     await listeners.get("unlink")?.(collection)
     expect(restartHost).toHaveBeenCalledTimes(2)
+  })
+
+  it("restores Content declarations when removing Content fails to restart the host", async () => {
+    const { root } = await createNestedProject()
+    const definition = join(root, "server/content.ts")
+    await mkdir(dirname(definition), { recursive: true })
+    await writeFile(definition, "export default defineContent({})")
+    const plugin = sourcePlugin()
+    await config(plugin)({ root })
+    const types = join(root, ".vitehub/types/content.d.ts")
+    const declarations = "// Existing Content declarations\nexport {}\n"
+    await writeFile(types, declarations)
+    const restartHost = vi.fn().mockRejectedValueOnce(new Error("host restart failed")).mockResolvedValue(undefined)
+    plugin.api.onGeneratedHandlersChanged(restartHost, { handlesHostRestart: true })
+    const listeners = new Map<string, (file: string) => Promise<void> | void>()
+    configureServer(plugin)({
+      config: { logger: { error: vi.fn() } },
+      restart: vi.fn(async () => {}),
+      watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
+    })
+    await rm(definition)
+    await listeners.get("unlink")?.(definition)
+    await expect(readFile(types, "utf8")).resolves.toBe(declarations)
+    await vi.waitFor(() => expect(restartHost).toHaveBeenCalledTimes(2))
+    await expect(readFile(types, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it("retries when Vite fulfills a failed restart without replacing the server", async () => {
@@ -2084,7 +2283,6 @@ describe("framework generated types", () => {
         'Collection file "server/collections/meals.ts" must export a Collection named "meals" to match its filename',
       )
       await expect(readFile(join(root, ".vitehub/types/source/collections.d.ts"), "utf8")).rejects.toThrow()
-      await expect(readFile(join(root, ".vitehub/types/source/vitehub-source-registry.d.ts"), "utf8")).rejects.toThrow()
       await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).rejects.toThrow()
     },
   )

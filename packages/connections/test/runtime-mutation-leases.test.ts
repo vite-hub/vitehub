@@ -28,7 +28,7 @@ it("waits for grant-wide revocation before exchanging a concurrent callback", as
   const options = { definitions: { mail: mailConnection() }, fetch: providerFetch, now: () => test.now.value, store: test.store }
   const first = createConnectionsRuntime(options)
   const second = createConnectionsRuntime({ ...options, store: { ...test.store } })
-  const revoking = first.revoke({ name: "mail" })
+  const revoking = first.revoke({ actor: "user:owner", name: "mail" })
   await entered.promise
   const reconnecting = connect({ ...test, runtime: second }, { access_token: "reconnected-access", refresh_token: "reconnected-refresh" })
   let exchangesWhileRevoking: number
@@ -55,7 +55,7 @@ it("keeps an unresolved expired revoke lease after the token revision changes", 
   await test.store.secrets.replace({ expectedRevision: token.revision, key: "connection/mail", value: token.value })
   test.now.value += 11
   const before = test.provider.calls.length
-  await expect(connect(test, { access_token: "new-access" })).rejects.toMatchObject({ code: "CONNECTION_REAUTH_REQUIRED" })
+  await expect(connect(test, { access_token: "new-access" })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
   expect(test.provider.calls).toHaveLength(before)
   expect(await test.store.refreshLeases.claim({ expiresAt: test.now.value + 100, name: "mail", now: test.now.value, owner: "late-callback", revision: "another-revision" })).toBe("expired")
 })
@@ -78,7 +78,7 @@ it("waits for callback persistence before revoking its newly issued grant", asyn
   const second = createConnectionsRuntime({ ...options, store: { ...test.store } })
   const callback = connect({ ...test, runtime: first }, { access_token: "next-access", refresh_token: "next-refresh" })
   await entered.promise
-  const revoking = second.revoke({ name: "mail" })
+  const revoking = second.revoke({ actor: "user:owner", name: "mail" })
   let prematureRevokes: number
   try {
     await new Promise(resolve => setTimeout(resolve, 50))
@@ -99,17 +99,17 @@ it("retains an unconfirmed revoke lease instead of reconnecting while the provid
     return await test.provider.fetch(input, init)
   }
   const runtime = createConnectionsRuntime({ definitions: { mail: mailConnection() }, fetch: providerFetch, now: () => test.now.value, store: test.store })
-  await expect(runtime.revoke({ name: "mail" })).rejects.toBeDefined()
+  await expect(runtime.revoke({ actor: "user:owner", name: "mail" })).rejects.toBeDefined()
   const before = test.provider.calls.length
   test.now.value += 60_001
-  await expect(connect({ ...test, runtime })).rejects.toMatchObject({ code: "CONNECTION_REAUTH_REQUIRED" })
+  await expect(connect({ ...test, runtime })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
   expect(test.provider.calls).toHaveLength(before)
 })
 
 it("releases a settled rejected callback so a later authorization can succeed", async () => {
   const test = createTestRuntime()
-  const { state } = await test.runtime.authorize({ name: "mail", redirectUri: "http://127.0.0.1:8976/callback" })
-  await expect(test.runtime.complete({ code: "invalid-code", state })).rejects.toMatchObject({ code: "CONNECTION_REAUTH_REQUIRED" })
+  const { state } = await test.runtime.authorize({ actor: "user:owner", name: "mail", redirectUri: "http://127.0.0.1:8976/callback" })
+  await expect(test.runtime.complete({ actor: "user:owner", code: "invalid-code", state })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
   await connect(test)
   expect(await test.runtime.inspect("mail")).toMatchObject({ status: "connected" })
 })
@@ -124,9 +124,9 @@ it("quarantines the old grant when callback replacement cannot be persisted", as
   test.store.bridge.replace = replace
   expect(await test.runtime.inspect("mail")).toMatchObject({ status: "reauth_required" })
   const before = test.provider.calls.length
-  await expect(test.runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).rejects.toMatchObject({ code: "CONNECTION_REAUTH_REQUIRED" })
+  await expect(test.runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
   test.now.value += 60_001
-  await expect(connect(test)).rejects.toMatchObject({ code: "CONNECTION_REAUTH_REQUIRED" })
+  await expect(connect(test)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
   expect(test.provider.calls).toHaveLength(before)
 })
 
@@ -137,10 +137,10 @@ it("retains the lease when callback exchange returns an unreadable issued grant"
     if (String(input) === "https://auth.example.com/token") return new Response("truncated token response", { status: 200 })
     return await test.provider.fetch(input, init)
   } })
-  await expect(connect({ ...test, runtime })).rejects.toMatchObject({ code: "CONNECTION_PROVIDER" })
+  await expect(connect({ ...test, runtime })).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
   expect(await runtime.inspect("mail")).toMatchObject({ status: "reauth_required" })
   test.now.value += 60_001
-  await expect(connect({ ...test, runtime })).rejects.toMatchObject({ code: "CONNECTION_REAUTH_REQUIRED" })
+  await expect(connect({ ...test, runtime })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
 })
 
 
@@ -148,7 +148,7 @@ it("rejects unsupported provider revocation without discarding the connected gra
   const test = createTestRuntime(async () => ({ default: defineConnection({ provider: { ...testProvider(), revocationEndpoint: undefined }, scopes: ["mail.modify"] }) }))
   await connect(test)
   const before = await test.store.secrets.read("connection/mail")
-  await expect(test.runtime.revoke({ name: "mail" })).rejects.toMatchObject({ code: "CONNECTION_INVALID" })
+  await expect(test.runtime.revoke({ actor: "user:owner", name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_DEFINITION" })
   expect(await test.store.secrets.read("connection/mail")).toEqual(before)
   expect(await test.runtime.inspect("mail")).toMatchObject({ status: "connected", account: { id: "account-1" } })
   expect(test.provider.calls.filter(call => call.url === "https://auth.example.com/revoke")).toEqual([])
@@ -188,9 +188,9 @@ it.each(["account", "secret read", "state read"] as const)("quarantines a replac
   expect(await test.store.secrets.read("connection/mail")).toEqual(original)
   expect(await callbackRuntime.inspect("mail")).toMatchObject({ status: "reauth_required", account: { id: "account-1" } })
   const before = test.provider.calls.length
-  await expect(callbackRuntime.client("mail", {}).call("mail.labels.list", { userId: "me" })).rejects.toMatchObject({ code: "CONNECTION_REAUTH_REQUIRED" })
+  await expect(callbackRuntime.client("mail", {}).call("mail.labels.list", { userId: "me" })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
   test.now.value += 60_001
-  await expect(connect({ ...test, runtime: callbackRuntime })).rejects.toMatchObject({ code: "CONNECTION_REAUTH_REQUIRED" })
+  await expect(connect({ ...test, runtime: callbackRuntime })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
   expect(test.provider.calls).toHaveLength(before)
 })
 
@@ -211,15 +211,15 @@ it.each(["different", "unidentified"] as const)("quarantines a rotated provider 
     access_token: "rejected-replacement-access",
     id_token: account === "different" ? "account-2" : undefined,
     refresh_token: "rejected-replacement-refresh",
-  })).rejects.toMatchObject({ code: "CONNECTION_INVALID" })
+  })).rejects.toMatchObject({ code: "CONNECTIONS_STATE_CONFLICT" })
   expect(test.provider.valid.has(ACCESS_TOKEN)).toBe(false)
   expect(await test.store.secrets.read("connection/mail")).toEqual(original)
   expect(await runtime.inspect("mail")).toMatchObject({ status: "reauth_required", account: { id: "account-1" } })
   expect(test.provider.calls.filter(call => call.url === "https://auth.example.com/revoke")).toEqual([])
   const before = test.provider.calls.length
-  await expect(runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).rejects.toMatchObject({ code: "CONNECTION_REAUTH_REQUIRED" })
+  await expect(runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
   test.now.value += 60_001
-  await expect(connect({ ...test, runtime })).rejects.toMatchObject({ code: "CONNECTION_REAUTH_REQUIRED" })
+  await expect(connect({ ...test, runtime })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
   expect(test.provider.calls).toHaveLength(before)
 })
 
@@ -251,14 +251,15 @@ it.each(["marker audit", "state write", "marker write", "response body"] as cons
     }
   }
   if (stage === "marker write") test.store.bridge.replace = async () => { throw new Error("Revoke marker unavailable") }
-  await expect(runtime.revoke({ name: "mail" })).rejects.toBeDefined()
+  await expect(runtime.revoke({ actor: "user:owner", name: "mail" })).rejects.toBeDefined()
   expect(test.provider.valid.has(ACCESS_TOKEN)).toBe(false)
   expect(await runtime.inspect("mail")).toMatchObject({ status: stage === "marker write" || stage === "response body" ? "reauth_required" : "revoked" })
   const current = await test.store.secrets.read("connection/mail")
   if (stage === "marker write" || stage === "response body") expect(current).toEqual(original)
   else expect(JSON.parse(current!.value)).toEqual({ revoked: true })
   const count = test.provider.calls.length
-  await expect(runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).rejects.toMatchObject({ code: "CONNECTION_REAUTH_REQUIRED" })
+  const code = stage === "marker write" || stage === "response body" ? "CONNECTIONS_NEEDS_RECONNECT" : "CONNECTIONS_NOT_CONNECTED"
+  await expect(runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).rejects.toMatchObject({ code })
   expect(test.provider.calls).toHaveLength(count)
 })
 
@@ -273,7 +274,7 @@ it("does not quarantine a newer token revision after confirmed revocation of the
     await test.store.secrets.replace({ expectedRevision: input.expectedRevision, key: input.key, value: JSON.stringify({ ...JSON.parse(original.value), accessToken: "new-access", grantId: "new-grant" }) })
     throw new Error("A newer grant won before the revoke marker was saved")
   }
-  await expect(test.runtime.revoke({ name: "mail" })).rejects.toBeDefined()
+  await expect(test.runtime.revoke({ actor: "user:owner", name: "mail" })).rejects.toBeDefined()
   const replacement = await test.store.secrets.read("connection/mail")
   expect(replacement?.revision).not.toBe(original.revision)
   expect(JSON.parse(replacement!.value)).toMatchObject({ accessToken: "new-access", grantId: "new-grant" })

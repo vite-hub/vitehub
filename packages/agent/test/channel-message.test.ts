@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from "vitest"
 import * as v from "valibot"
 
 import { createTraceEventLog } from "@vite-hub/runtime"
-import { defineChannel } from "../src/channels.ts"
-import { defineAgent, runAgent, runAgentTrigger } from "../src/index.ts"
+import { channelAdapter } from "../src/channels.ts"
+import { defineAgent, runAgentTrigger } from "../src/index.ts"
+import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
 import type { AgentChannelMessage } from "../src/index.ts"
 import type { AgentRuntimeContext } from "../src/types.ts"
@@ -29,7 +30,7 @@ async function deliveryObservations(invocations: ReturnType<typeof consoleInvoca
 }
 
 function mailChannel(provider: { label: (id: string, add: string[]) => void, subject: (id: string) => string }, options: { dryRun?: boolean } = {}) {
-  return defineChannel("mail", {
+  return channelAdapter("mail", {
     message: {
       data: v.object({ id: v.string() }),
       methods: {
@@ -114,7 +115,7 @@ describe("Channel message handle", () => {
   it("routes event.reply() to a Channel reply method and skips it in a dry run", async () => {
     const reply = vi.fn()
     const invocations = consoleInvocations()
-    const channel = (dryRun: boolean) => defineChannel("portal", {
+    const channel = (dryRun: boolean) => channelAdapter("portal", {
       message: { methods: { reply: (_context, input: unknown) => { reply(input) } } },
       messages: false,
       triggers: {
@@ -149,9 +150,9 @@ describe("Channel message handle", () => {
     const postMessage = vi.fn()
     const agent = defineAgent({
       channels: {
-        portal: defineChannel("portal", {
+        portal: channelAdapter("portal", {
           // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
-          adapter: { channelIdFromThreadId: (threadId: string) => threadId, postMessage } as never,
+          adapter: { channelIdFromThreadId: () => "channel-1", postMessage } as never,
           messages: { delivery: "manual" },
           triggers: {
             message: {
@@ -178,6 +179,138 @@ describe("Channel message handle", () => {
     expect(JSON.stringify(postMessage.mock.calls[0]?.[1])).toContain("from hook")
   })
 
+  it.each(["native stream", "buffered stream", "unsupported stream", "artifacts"] as const)("preserves the reply thread for %s", async (mode) => {
+    const postMessage = vi.fn()
+    const channelIdFromThreadId = () => "channel-1"
+    const stream = vi.fn(async (_threadId: string, chunks: AsyncIterable<string>) => {
+      if (mode === "buffered stream") return null
+      let markdown = ""
+      for await (const chunk of chunks) markdown += chunk
+      return { id: "sent", raw: { markdown } }
+    })
+    const agent = defineAgent({
+      channels: {
+        support: channelAdapter("teams", {
+          // SAFETY: The fixture implements the Chat SDK methods exercised by reply delivery.
+          adapter: { channelIdFromThreadId, postMessage, ...(mode === "unsupported stream" ? {} : { stream }) } as never,
+          messages: { delivery: "manual" },
+          triggers: {
+            message: {
+              invoke: context => ({
+                input: { prompt: "hello" },
+                run: { channelId: context.trigger.channelId, origin: "teams", runId: `reply-${mode}`, threadId: "thread-1" },
+              }),
+            },
+          },
+        }),
+      },
+      driver: { run: () => "ok" },
+      hooks: {
+        "agent:finish"(event) {
+          return mode === "artifacts"
+            ? event.reply({ body: "from hook", artifacts: [{ path: "report.md", placement: "link", url: "https://assets.example/report.md" }] })
+            : event.reply((async function* () { yield "from "; yield "hook" })())
+        },
+      },
+    })
+
+    await runAgentTrigger(agent, runtimeContext(), "support.message", {})
+    if (mode === "native stream") {
+      expect(stream).toHaveBeenCalledExactlyOnceWith("thread-1", expect.anything())
+      expect(postMessage).not.toHaveBeenCalled()
+    }
+    else {
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith("thread-1", {
+        markdown: mode === "artifacts" ? "from hook\n\n[report.md](<https://assets.example/report.md>)" : "from hook",
+      })
+      if (mode === "buffered stream") expect(stream).toHaveBeenCalledExactlyOnceWith("thread-1", expect.anything())
+      else expect(stream).not.toHaveBeenCalled()
+    }
+  })
+
+  it.each([
+    { messageId: "msg-7", mode: "static", replies: true },
+    { messageId: "msg-7", mode: "buffered stream", replies: true },
+    { messageId: "msg-7#vitehub-retry", mode: "static", replies: false },
+    { messageId: undefined, mode: "static", replies: false },
+  ] as const)("replies to run.messageId=$messageId for a $mode reply when the adapter supports it", async ({ messageId, mode, replies }) => {
+    const postMessage = vi.fn(async () => ({ id: "sent", raw: {}, threadId: "thread-1" }))
+    const reply = vi.fn(async () => ({ id: "sent", raw: {}, threadId: "thread-1" }))
+    const agent = defineAgent({
+      channels: {
+        support: channelAdapter("telegram", {
+          // SAFETY: The fixture implements the Chat SDK methods exercised by reply delivery.
+          adapter: { channelIdFromThreadId: () => "channel-1", postMessage, reply, stream: async () => null } as never,
+          messages: { delivery: "manual" },
+          triggers: {
+            message: {
+              invoke: context => ({
+                input: { prompt: "hello" },
+                run: { channelId: context.trigger.channelId, messageId, origin: "telegram", runId: `native-reply-${mode}-${messageId}`, threadId: "thread-1" },
+              }),
+            },
+          },
+        }),
+      },
+      driver: { run: () => "ok" },
+      hooks: {
+        "agent:finish"(event) {
+          return event.reply(mode === "static" ? "from hook" : (async function* () { yield "from "; yield "hook" })())
+        },
+      },
+    })
+
+    await runAgentTrigger(agent, runtimeContext(), "support.message", {})
+    if (replies) {
+      expect(reply).toHaveBeenCalledExactlyOnceWith("thread-1", messageId, { markdown: "from hook" })
+      expect(postMessage).not.toHaveBeenCalled()
+    }
+    else {
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith("thread-1", { markdown: "from hook" })
+      expect(reply).not.toHaveBeenCalled()
+    }
+  })
+
+  it.each([false, true])("labels unresolved citations in Chat SDK delivery, streaming=%s", async (streaming) => {
+    const delivered: string[] = []
+    const text = "Verified answer. citeturn228505view0turn395856view0 See [PR #1188](https://github.com/acme/portal/pull/1188)."
+    const adapter = {
+      channelIdFromThreadId: (threadId: string) => threadId,
+      postMessage: vi.fn(async (_threadId: string, message: { markdown: string }) => { delivered.push(message.markdown) }),
+      stream: vi.fn(async (_threadId: string, chunks: AsyncIterable<string>) => {
+        let markdown = ""
+        for await (const chunk of chunks) markdown += chunk
+        delivered.push(markdown)
+        return { id: "sent" }
+      }),
+    }
+    const agent = defineAgent({
+      channels: {
+        support: channelAdapter("teams", {
+          // SAFETY: The fixture implements the Chat SDK methods exercised by reply delivery.
+          adapter: adapter as never,
+          messages: { delivery: "manual" },
+          triggers: {
+            message: {
+              invoke: context => ({
+                input: { prompt: "hello" },
+                run: { channelId: context.trigger.channelId, origin: "teams", runId: `citation-${streaming}`, threadId: "thread-1" },
+              }),
+            },
+          },
+        }),
+      },
+      driver: { run: () => text },
+      hooks: {
+        "agent:finish"(event) {
+          return event.reply(streaming ? (async function* () { for (const character of text) yield character })() : text)
+        },
+      },
+    })
+    await runAgentTrigger(agent, runtimeContext(), "support.message", {})
+    expect(delivered).toEqual(["Verified answer. [source link unavailable] See [PR #1188](https://github.com/acme/portal/pull/1188)."])
+  })
+
   it("leaves event.message undefined without a Channel", async () => {
     let message: unknown = "unset"
     const agent = defineAgent({
@@ -189,12 +322,12 @@ describe("Channel message handle", () => {
       },
     })
 
-    await runAgent(agent, runtimeContext(), { prompt: "hello" })
+    await runAgentWithContext(agent, runtimeContext(), { prompt: "hello" })
     expect(message).toBeUndefined()
   })
 
   it("rejects message methods that use reserved names or invalid shapes", () => {
-    expect(() => defineChannel("bad", { message: { methods: { data: (() => undefined) as never } } })).toThrow(/reserved name/)
-    expect(() => defineChannel("bad", { message: { methods: { tag: { handler: () => undefined } as never } } })).toThrow(/must be a function or \{ read: true, handler \}/)
+    expect(() => channelAdapter("bad", { message: { methods: { data: (() => undefined) as never } } })).toThrow(/reserved name/)
+    expect(() => channelAdapter("bad", { message: { methods: { tag: { handler: () => undefined } as never } } })).toThrow(/must be a function or \{ read: true, handler \}/)
   })
 })

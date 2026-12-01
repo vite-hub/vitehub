@@ -1,36 +1,27 @@
-import { EventEmitter } from "node:events"
-import { mkdir, mkdtemp, readFile, readdir, rm, truncate, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, truncate, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Readable, Writable } from "node:stream"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { createViteHubDevToken, removeViteHubDevToken, viteHubDevTokenHeader } from "@vite-hub/internal/dev-token"
 
 import { createBlobCliNamespaces, runBlobCli } from "../src/cli.ts"
-import { blobDevFileHeader, blobDevHeader, blobDevHeaderValue, blobDevMaximumUploadBytes, blobDevRoute, blobDevRuntimeRoute, blobDevTokenNamespace, blobDevTokenServerHeader } from "../src/dev.ts"
-import { blobDevRuntimeUnavailableMessage, registerBlobDevEndpoint } from "../src/vite-dev.ts"
+import { blobDevMaximumUploadBytes } from "../src/results.ts"
 import { hubBlob } from "../src/vite.ts"
-
-import type { IncomingMessage, ServerResponse } from "node:http"
-import type { BlobDevServer } from "../src/vite-dev.ts"
+import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
-  return { ...actual, readFile: vi.fn(actual.readFile) }
+  return { ...actual, readFile: vi.fn(actual.readFile), stat: vi.fn(actual.stat) }
 })
 
 let cwd: string
-let devToken: { serverId: string, token: string }
 
 beforeEach(async () => {
   cwd = await mkdtemp(join(tmpdir(), "vitehub-blob-cli-"))
-  devToken = await createViteHubDevToken(cwd, blobDevTokenNamespace)
 })
 
 afterEach(async () => {
   await rm(cwd, { force: true, recursive: true })
-  await removeViteHubDevToken(cwd, { namespace: blobDevTokenNamespace, serverId: devToken.serverId })
 })
 
 function stream() {
@@ -50,56 +41,113 @@ function stream() {
 function context() {
   const stdout = stream()
   const stderr = stream()
-  return { context: { cwd, env: {}, rootDir: cwd, stderr, stdout }, stderr, stdout }
+  return { context: { cwd, env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" } as NodeJS.ProcessEnv, rootDir: cwd, stderr, stdout }, stderr, stdout }
 }
 
-function discovery() {
-  return { blobDevTokenServerId: devToken.serverId, root: cwd, runtime: "nitro" }
+/**
+ * A fake app: it answers the operation RPC. A result is the value of the operation. With `status`, the result is an
+ * error body, `{ error: { code?, message } }`, which the RPC reports as the failure fields.
+ */
+function devServer(result: unknown, init: { status?: number } = {}) {
+  return vi.fn(async (_url: string | URL | Request, request?: RequestInit) => {
+    const status = init.status ?? 200
+    if (status < 400) return operationRpcResponse(request?.body, { ok: true, value: result }, { status })
+    const error = (result as { error: { code?: string, message: string } }).error
+    return operationRpcResponse(request?.body, { ok: false, code: error.code ?? "BLOB_FAILED", message: error.message, status })
+  })
 }
 
-/** Fake dev server: `GET` discovery, then one `POST` operation. */
-function devServer(result: unknown, init: { discovery?: Record<string, unknown>, status?: number } = {}) {
-  return vi.fn(async (_url: string | URL | Request, request?: RequestInit) => request?.method === "POST"
-    ? Response.json(result, { status: init.status ?? 200 })
-    : Response.json({ ...discovery(), ...init.discovery }))
+/** A fake app that returns one file, as `blob.get` does. */
+function fileServer(bytes: Uint8Array, header: { contentType?: string, pathname: string, size: number, store: string }) {
+  return devServer({ ...header, data: Buffer.from(bytes).toString("base64") })
 }
 
-function fileServer(bytes: Uint8Array, header: unknown) {
-  return vi.fn(async (_url: string | URL | Request, request?: RequestInit) => request?.method === "POST"
-    ? new Response(bytes, { headers: { "content-type": "application/octet-stream", [blobDevFileHeader]: encodeURIComponent(JSON.stringify(header)) } })
-    : Response.json(discovery()))
-}
-
-function sentBody(fetch: ReturnType<typeof devServer>): unknown {
-  return JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))
+/** The operation and input that a command sent, with the operation name as `operation`. */
+function sentBody(fetch: ReturnType<typeof devServer>): Record<string, unknown> {
+  const { input, operation } = operationRpcRequest(fetch.mock.calls[0]?.[1]?.body) as { input: Record<string, unknown>, operation: string }
+  return { ...input, operation: operation.replace(/^blob\./, "") }
 }
 
 const binary = Uint8Array.from([0, 255, 1, 128, 10, 13, 0xef, 0xbb, 0xbf, 0xc3, 0x28])
 const object = { contentType: "image/png", customMetadata: {}, httpEtag: "\"abc\"", httpMetadata: {}, pathname: "images/a.png", size: 1234, uploadedAt: "2026-09-29T10:00:00.000Z" }
 
+describe("Blob delete confirmation", () => {
+  it.each([{ target: [] }, { target: ["--url", "https://app.example/base/"] }])("refuses an unconfirmed deletion: $target", async ({ target }) => {
+    const output = context()
+    const fetch = devServer({ deleted: true, pathname: "a", store: "default" })
+    await expect(runBlobCli(["delete", "a", ...target], output.context, { fetch })).resolves.toBe(1)
+    expect(output.stderr.output()).toContain("was not confirmed")
+    expect(output.stderr.output()).toContain("--yes")
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("reports a declined confirmation as JSON without sending a request", async () => {
+    const output = context()
+    const fetch = vi.fn()
+    await expect(runBlobCli(["delete", "a", "--json", "--url", "https://app.example"], output.context, { confirm: () => false, fetch })).resolves.toBe(1)
+    expect(JSON.parse(output.stdout.output())).toMatchObject({ error: { code: "BLOB_NOT_CONFIRMED" } })
+    expect(output.stderr.output()).toBe("")
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("asks about the selected object, store and deployment, then sends confirmation", async () => {
+    const output = context()
+    const fetch = devServer({ deleted: true, pathname: "a", store: "archive" })
+    const confirm = vi.fn(async (_question: string) => true)
+    await expect(runBlobCli(["delete", "a", "--store", "archive", "--url", "https://app.example/base/"], output.context, { confirm, fetch })).resolves.toBe(0)
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(confirm.mock.calls[0]?.[0]).toEqual(expect.stringContaining("a"))
+    expect(confirm.mock.calls[0]?.[0]).toEqual(expect.stringContaining("archive"))
+    expect(confirm.mock.calls[0]?.[0]).toEqual(expect.stringContaining("https://app.example/base/"))
+    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("x-vitehub-confirmation")).toBe("confirmed")
+    expect(sentBody(fetch)).toEqual({ operation: "delete", pathname: "a", store: "archive" })
+  })
+
+  it.each(["--yes", "-y"])("deletes with %s without prompting", async flag => {
+    const output = context()
+    const fetch = devServer({ deleted: true, pathname: "a", store: "default" })
+    const confirm = vi.fn(() => false)
+    await expect(runBlobCli(["delete", "a", flag, "--url", "https://app.example"], output.context, { confirm, fetch })).resolves.toBe(0)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("x-vitehub-confirmation")).toBe("confirmed")
+  })
+
+  it("does not treat a literal --yes after -- as confirmation", async () => {
+    const output = context()
+    const fetch = vi.fn()
+    await expect(runBlobCli(["delete", "--", "--yes"], output.context, { fetch })).resolves.toBe(1)
+    expect(output.stderr.output()).toContain("was not confirmed")
+    expect(fetch).not.toHaveBeenCalled()
+  })
+})
+
 describe("vitehub blob", () => {
-  it("sends the private token for the discovered dev server", async () => {
+  it("sends a call on --url through the Console after vitehub login", async () => {
+    const output = context()
+    const fetch = devServer({ blobs: [], hasMore: false, limit: 100, prefix: "", store: "default", stores: ["default"] })
+    const consoleRoute = vi.fn(async () => ({ authorization: "Bearer vhk_secret", target: "https://console.example.com/p/a1" }))
+
+    await expect(runBlobCli(["list", "--url", "https://app.example.com"], { ...output.context, consoleRoute }, { fetch })).resolves.toBe(0)
+
+    expect(consoleRoute).toHaveBeenCalledWith("https://app.example.com", expect.any(AbortSignal))
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://console.example.com/p/a1/_vitehub/rpc"])
+    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer vhk_secret")
+  })
+
+  it("sends the operation to the dev server of the project", async () => {
     const output = context()
     const fetch = devServer({ blobs: [], hasMore: false, limit: 100, prefix: "", store: "default", stores: ["default"] })
     await expect(runBlobCli(["list"], output.context, { fetch })).resolves.toBe(0)
-    const headers = new Headers(fetch.mock.calls[1]?.[1]?.headers)
-    expect(headers.get(viteHubDevTokenHeader)).toBe(devToken.token)
-    expect(headers.get(blobDevTokenServerHeader)).toBe(devToken.serverId)
+    expect(String(fetch.mock.calls[0]?.[0])).toBe("http://localhost:5173/_vitehub/rpc")
+    expect(sentBody(fetch)).toEqual({ operation: "list", showVitehub: true })
+    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("x-vitehub-console")).toBe("1")
   })
 
-  it.each([undefined, "another-server"])("does not send operations without the discovered private token (%s)", async (serverId) => {
-    const output = context()
-    const fetch = devServer({}, { discovery: { blobDevTokenServerId: serverId } })
-    await expect(runBlobCli(["list"], output.context, { fetch })).resolves.toBe(1)
-    expect(output.stderr.output()).toContain("No private Blob Dev token found")
-    expect(fetch).toHaveBeenCalledOnce()
-  })
-
-  it.each([["head", "--json"], ["list", "--limit", "0", "--json"], ["list", "--timeout", "4294967296", "--json"], ["list", "--timeout", "2147483648", "--json"]])("returns JSON for argument errors: %j", async (...args) => {
+  it.each([["head", "--json"], ["get", "a.txt", "--json"], ["list", "--limit", "0", "--json"], ["list", "--timeout", "4294967296", "--json"], ["list", "--timeout", "2147483648", "--json"]])("returns JSON for argument errors: %j", async (...args) => {
     const output = context()
     const fetch = vi.fn()
     await expect(runBlobCli(args, output.context, { fetch })).resolves.toBe(1)
-    expect(JSON.parse(output.stdout.output())).toEqual({ error: { message: expect.any(String) } })
+    expect(JSON.parse(output.stdout.output())).toEqual({ error: { code: "BLOB_R0029", fix: expect.stringContaining("--help"), message: expect.any(String) } })
     expect(output.stderr.output()).toBe("")
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -113,38 +161,10 @@ describe("vitehub blob", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it.each([{ flags: [] }, { flags: ["--json"] }])("reports failed error body reads with flags %j", async ({ flags }) => {
-    const response = new Response(new ReadableStream({ start(controller) { controller.error(new Error("error body interrupted")) } }), { status: 502 })
-    const fetch = vi.fn(async (_url: string | URL | Request, request?: RequestInit) => request?.method === "POST" ? response : Response.json(discovery()))
-    const output = context()
-    await expect(runBlobCli(["list", ...flags], output.context, { fetch })).resolves.toBe(1)
-    if (flags.includes("--json")) {
-      expect(JSON.parse(output.stdout.output())).toEqual({ error: { message: "Could not read the Blob error response: error body interrupted" } })
-      expect(output.stderr.output()).toBe("")
-    }
-    else expect(output.stderr.output()).toContain("error body interrupted")
-  })
-
-  it.each([{ flags: [] }, { flags: ["--json", "--output", "failed.bin"] }])("reports failed download body reads with flags %j", async ({ flags }) => {
-    const response = new Response(new ReadableStream({ start(controller) { controller.error(new Error("download interrupted")) } }))
-    const fetch = vi.fn(async (_url: string | URL | Request, request?: RequestInit) => request?.method === "POST" ? response : Response.json(discovery()))
-    const output = context()
-    await expect(runBlobCli(["get", "source.bin", ...flags], output.context, { fetch })).resolves.toBe(1)
-    if (flags.includes("--json")) {
-      expect(JSON.parse(output.stdout.output())).toEqual({ error: { message: "Could not read the Blob download: download interrupted" } })
-      expect(output.stderr.output()).toBe("")
-      await expect(readFile(join(cwd, "failed.bin"))).rejects.toMatchObject({ code: "ENOENT" })
-    }
-    else {
-      expect(output.stdout.bytes()).toEqual([])
-      expect(output.stderr.output()).toContain("download interrupted")
-    }
-  })
-
   it.each([{ flags: [] }, { flags: ["--json"] }])("reports malformed blob rows with flags %j", async ({ flags }) => {
     const output = context()
     await expect(runBlobCli(["list", ...flags], output.context, { fetch: devServer({ blobs: [{}], hasMore: false, limit: 100, prefix: "", store: "default", stores: ["default"] }) })).resolves.toBe(1)
-    expect(output.stdout.output() + output.stderr.output()).toContain("response is invalid")
+    expect(output.stdout.output() + output.stderr.output()).toContain("answered with an invalid result")
   })
 
   it("lists blobs as a table and as JSON", async () => {
@@ -161,18 +181,13 @@ describe("vitehub blob", () => {
       "",
     ].join("\n"))
     expect(human.stderr.output()).toBe("More blobs exist. Next page: --cursor next\n")
-    const [discovery, operation] = fetch.mock.calls
-    expect(String(discovery?.[0])).toBe(`http://127.0.0.1:4321${blobDevRoute}`)
-    expect(operation?.[1]).toMatchObject({
-      headers: { "content-type": "application/json", [blobDevHeader]: blobDevHeaderValue },
-      method: "POST",
-    })
-    expect(JSON.parse(String(operation?.[1]?.body))).toEqual({ limit: 2, operation: "list", prefix: "images/" })
+    expect(String(fetch.mock.calls[0]?.[0])).toBe("http://127.0.0.1:4321/_vitehub/rpc")
+    expect(sentBody(fetch)).toEqual({ limit: 2, operation: "list", prefix: "images/", showVitehub: true })
 
     const json = context()
     const jsonFetch = devServer(result)
     await expect(runBlobCli(["list", "--cursor", "next", "--store", "media", "--json"], json.context, { fetch: jsonFetch })).resolves.toBe(0)
-    expect(sentBody(jsonFetch)).toEqual({ cursor: "next", operation: "list", store: "media" })
+    expect(sentBody(jsonFetch)).toEqual({ cursor: "next", operation: "list", showVitehub: true, store: "media" })
     expect(JSON.parse(json.stdout.output())).toEqual(JSON.parse(JSON.stringify(result)))
 
     const empty = context()
@@ -220,82 +235,12 @@ describe("vitehub blob", () => {
     expect(JSON.parse(json.stdout.output())).toEqual({ ...header, output: join(cwd, "copy.bin") })
   })
 
-  it("writes a download before the response finishes and waits for stdout backpressure", async () => {
-    let finishResponse: (() => void) | undefined
-    const response = new Response(new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(binary)
-        finishResponse = () => {
-          controller.enqueue(binary)
-          controller.close()
-        }
-      },
-    }))
-    const bufferedRead = vi.spyOn(response, "arrayBuffer")
-    let releaseWrite: (() => void) | undefined
-    const chunks: Uint8Array[] = []
-    let firstWrite: (() => void) | undefined
-    const started = new Promise<void>((resolve) => { firstWrite = resolve })
-    const stdout = new Writable({
-      highWaterMark: 1,
-      write(chunk: Uint8Array, _encoding, callback) {
-        chunks.push(new Uint8Array(chunk))
-        if (chunks.length === 1) {
-          releaseWrite = callback
-          firstWrite!()
-        }
-        else callback()
-      },
-    })
-    const output = context()
-    const fetch = vi.fn(async (_url: string | URL | Request, request?: RequestInit) => request?.method === "POST" ? response : Response.json(discovery()))
-    let finished = false
-    const result = runBlobCli(["get", "raw.bin"], { ...output.context, stdout }, { fetch }).then((code) => {
-      finished = true
-      return code
-    })
-    await started
-    finishResponse!()
-    await new Promise(resolve => setImmediate(resolve))
-    expect(chunks).toEqual([binary])
-    expect(finished).toBe(false)
-    releaseWrite!()
-    await expect(result).resolves.toBe(0)
-    expect(chunks).toEqual([binary, binary])
-    expect(bufferedRead).not.toHaveBeenCalled()
-    expect(stdout.writableEnded).toBe(false)
-    stdout.end()
-  })
-
-  it("cancels a stalled download when stdout fails", async () => {
-    const cancel = vi.fn()
-    const response = new Response(new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(binary) },
-      cancel,
-    }))
-    const stdout = new Writable({
-      write(_chunk, _encoding, callback) { callback(new Error("broken pipe")) },
-    })
-    const output = context()
-    const fetch = vi.fn(async (_url: string | URL | Request, request?: RequestInit) => request?.method === "POST" ? response : Response.json(discovery()))
-    await expect(runBlobCli(["get", "raw.bin"], { ...output.context, stdout }, { fetch })).resolves.toBe(1)
-    expect(output.stderr.output()).toContain("broken pipe")
-    expect(cancel).toHaveBeenCalledOnce()
-  })
-
-  it("preserves an existing output file and removes temporary data after a partial download fails", async () => {
+  it("preserves an existing output file when the destination cannot be written", async () => {
     await writeFile(join(cwd, "saved.bin"), "existing data")
-    let pullCount = 0
-    const response = new Response(new ReadableStream<Uint8Array>({
-      pull(controller) {
-        if (pullCount++ === 0) controller.enqueue(binary)
-        else controller.error(new Error("download interrupted"))
-      },
-    }))
     const output = context()
-    const fetch = vi.fn(async (_url: string | URL | Request, request?: RequestInit) => request?.method === "POST" ? response : Response.json(discovery()))
-    await expect(runBlobCli(["get", "raw.bin", "--output", "saved.bin", "--json"], output.context, { fetch })).resolves.toBe(1)
-    expect(JSON.parse(output.stdout.output())).toEqual({ error: { message: "Could not read the Blob download: download interrupted" } })
+    const fetch = fileServer(binary, { pathname: "raw.bin", size: binary.byteLength, store: "default" })
+    await expect(runBlobCli(["get", "raw.bin", "--output", "missing-folder/saved.bin", "--json"], output.context, { fetch })).resolves.toBe(1)
+    expect(JSON.parse(output.stdout.output())).toMatchObject({ error: { message: expect.stringContaining("Could not write") } })
     expect(await readFile(join(cwd, "saved.bin"), "utf8")).toBe("existing data")
     expect((await readdir(cwd)).filter(name => name.endsWith(".tmp"))).toEqual([])
   })
@@ -314,17 +259,17 @@ describe("vitehub blob", () => {
     expect(replaced.stdout.output()).toBe("Replaced blob files/raw.bin in store media (11 B, image/png).\n")
   })
 
-  it("prints what del changed", async () => {
+  it("prints what delete changed", async () => {
     const deleted = context()
-    await expect(runBlobCli(["del", "a.txt"], deleted.context, { fetch: devServer({ deleted: true, pathname: "a.txt", store: "default" }) })).resolves.toBe(0)
+    await expect(runBlobCli(["delete", "a.txt", "--yes"], deleted.context, { fetch: devServer({ deleted: true, pathname: "a.txt", store: "default" }) })).resolves.toBe(0)
     expect(deleted.stdout.output()).toBe("Deleted blob a.txt from store default.\n")
 
     const unchanged = context()
-    await expect(runBlobCli(["del", "a.txt"], unchanged.context, { fetch: devServer({ deleted: false, pathname: "a.txt", store: "default" }) })).resolves.toBe(0)
+    await expect(runBlobCli(["delete", "a.txt", "--yes"], unchanged.context, { fetch: devServer({ deleted: false, pathname: "a.txt", store: "default" }) })).resolves.toBe(0)
     expect(unchanged.stdout.output()).toBe("Blob a.txt did not exist in store default. Nothing changed.\n")
 
     const json = context()
-    await expect(runBlobCli(["del", "a.txt", "--json"], json.context, { fetch: devServer({ deleted: true, pathname: "a.txt", store: "default" }) })).resolves.toBe(0)
+    await expect(runBlobCli(["delete", "a.txt", "--json", "--yes"], json.context, { fetch: devServer({ deleted: true, pathname: "a.txt", store: "default" }) })).resolves.toBe(0)
     expect(JSON.parse(json.stdout.output())).toEqual({ deleted: true, pathname: "a.txt", store: "default" })
   })
 
@@ -334,11 +279,16 @@ describe("vitehub blob", () => {
     const fetch = vi.fn()
     const json = context()
     await expect(runBlobCli(["put", "large.bin", "large.bin", "--json"], json.context, { fetch })).resolves.toBe(1)
-    expect(JSON.parse(json.stdout.output())).toMatchObject({ error: { code: "BLOB_DEV_UPLOAD_TOO_LARGE" } })
+    expect(JSON.parse(json.stdout.output())).toMatchObject({ error: { code: "BLOB_UPLOAD_TOO_LARGE" } })
 
     const missing = context()
     await expect(runBlobCli(["put", "a.txt", "missing.txt"], missing.context, { fetch })).resolves.toBe(1)
     expect(missing.stderr.output()).toBe(`File not found: ${join(cwd, "missing.txt")}\n`)
+
+    const missingJson = context()
+    await expect(runBlobCli(["put", "a.txt", "missing.txt", "--json"], missingJson.context, { fetch })).resolves.toBe(1)
+    expect(JSON.parse(missingJson.stdout.output())).toEqual({ error: { code: "BLOB_R0029", fix: expect.stringContaining("--help"), message: `File not found: ${join(cwd, "missing.txt")}` } })
+    expect(missingJson.stderr.output()).toBe("")
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -353,31 +303,19 @@ describe("vitehub blob", () => {
     await expect(runBlobCli(["head", "a.txt", "--json"], json.context, { fetch: devServer(failure, { status: 404 }) })).resolves.toBe(1)
     expect(JSON.parse(json.stdout.output())).toEqual(failure)
 
-    const guard = context()
-    await expect(runBlobCli(["list"], guard.context, {
-      fetch: vi.fn(async (_url: string | URL | Request, request?: RequestInit) => request?.method === "POST"
-        ? new Response("Forbidden Blob Dev request.", { status: 403 })
-        : Response.json(discovery())),
+    const forbidden = context()
+    await expect(runBlobCli(["list"], forbidden.context, {
+      fetch: vi.fn(async () => Response.json({ ok: false, code: "INTERNAL_R0023", message: "No access to the blob section.", status: 403 }, { status: 403 })),
     })).resolves.toBe(1)
-    expect(guard.stderr.output()).toBe("Forbidden Blob Dev request.\n")
+    expect(forbidden.stderr.output()).toContain("No access to the blob section.")
   })
 
-  it("explains hosts that cannot reach the Blob runtime", async () => {
-    const unavailable = context()
-    const fetch = devServer({}, { discovery: { message: blobDevRuntimeUnavailableMessage, root: cwd, runtime: "unavailable" } })
-    await expect(runBlobCli(["list", "--json"], unavailable.context, { fetch })).resolves.toBe(1)
-    expect(fetch).toHaveBeenCalledOnce()
-    expect(JSON.parse(unavailable.stdout.output())).toEqual({
-      error: { code: "BLOB_DEV_RUNTIME_UNAVAILABLE", message: blobDevRuntimeUnavailableMessage },
-    })
-
+  it("says to start the dev server when none runs for the project", async () => {
     const missing = context()
-    await expect(runBlobCli(["list"], missing.context, { fetch: vi.fn(async () => new Response("Not found", { status: 404 })) })).resolves.toBe(1)
-    expect(missing.stderr.output()).toBe([
-      "No Compatible Vite Development Server found at http://localhost:5173.",
-      "`vitehub blob` needs a running Vite + Nitro Development Server with `blob` enabled. Nuxt and plain Vite are not supported.",
-      "",
-    ].join("\n"))
+    missing.context.env = {}
+    await expect(runBlobCli(["list"], missing.context, { fetch: vi.fn() })).resolves.toBe(1)
+    expect(missing.stderr.output()).toContain(`No dev server is running for ${cwd}.`)
+    expect(missing.stderr.output()).toContain("vite dev")
   })
 
   it("reports upload read errors as JSON failures", async () => {
@@ -391,26 +329,41 @@ describe("vitehub blob", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it("reports discovery failures as JSON without stderr diagnostics", async () => {
-    for (const fetch of [vi.fn(async () => { throw new Error("offline") }), devServer({}, { discovery: { root: "/other" } })]) {
-      const output = context()
-      await expect(runBlobCli(["list", "--json"], output.context, { fetch })).resolves.toBe(1)
-      expect(JSON.parse(output.stdout.output())).toMatchObject({ error: { message: expect.stringContaining("Compatible Vite Development Server") } })
-      expect(output.stderr.output()).toBe("")
-      expect(fetch).toHaveBeenCalledOnce()
-    }
+  it("keeps a usage code for a path that is not a file", async () => {
+    await mkdir(join(cwd, "folder"))
+    const output = context()
+    const fetch = vi.fn()
+    await expect(runBlobCli(["put", "target.bin", "folder", "--json"], output.context, { fetch })).resolves.toBe(1)
+    expect(JSON.parse(output.stdout.output())).toMatchObject({ error: { code: "BLOB_R0029", message: `File not found: ${join(cwd, "folder")}` } })
+    expect(fetch).not.toHaveBeenCalled()
   })
 
-  it("times out discovery before sending an operation", async () => {
+  it("reports upload stat errors other than a missing path without a usage code", async () => {
+    vi.mocked(stat).mockRejectedValueOnce(Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }))
+    const output = context()
+    const fetch = vi.fn()
+    await expect(runBlobCli(["put", "target.bin", "locked/source.bin", "--json"], output.context, { fetch })).resolves.toBe(1)
+    expect(JSON.parse(output.stdout.output())).toEqual({ error: { message: `Could not read ${join(cwd, "locked/source.bin")}: EACCES: permission denied` } })
+    expect(output.stderr.output()).toBe("")
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("reports an app that cannot be reached as JSON without stderr diagnostics", async () => {
+    const output = context()
+    const fetch = vi.fn(async () => { throw new Error("offline") })
+    await expect(runBlobCli(["list", "--json"], output.context, { fetch })).resolves.toBe(1)
+    expect(JSON.parse(output.stdout.output())).toMatchObject({ error: { code: "INTERNAL_R0024", message: expect.stringContaining("offline") } })
+    expect(output.stderr.output()).toBe("")
+  })
+
+  it("applies the request timeout", async () => {
     const output = context()
     const fetch = vi.fn((_url: string | URL | Request, request?: RequestInit) => new Promise<Response>((_resolve, reject) => {
       request?.signal?.addEventListener("abort", () => reject(request.signal?.reason), { once: true })
     }))
     await expect(runBlobCli(["list", "--json", "--timeout", "10"], output.context, { fetch })).resolves.toBe(1)
     expect(JSON.parse(output.stdout.output())).toHaveProperty("error.message")
-    expect(output.stderr.output()).toBe("")
     expect(fetch).toHaveBeenCalledOnce()
-    expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
   })
 
   it("validates arguments before it calls the server", async () => {
@@ -425,8 +378,8 @@ describe("vitehub blob", () => {
       [["list", "--output", "x"], "Unknown option: --output."],
       [["head", "a.txt", "--prefix", "x"], "Unknown option: --prefix."],
       [["list", "--store"], "--store needs a value."],
-      [["del", "a.txt", "--store", ""], "--store needs a nonempty name."],
-      [["del", "a.txt", "--store="], "--store needs a nonempty name."],
+      [["delete", "a.txt", "--store", ""], "--store needs a nonempty name."],
+      [["delete", "a.txt", "--store="], "--store needs a nonempty name."],
     ]
     for (const [args, message] of cases) {
       const invalid = context()
@@ -442,184 +395,71 @@ describe("vitehub blob", () => {
     }
     const unknown = context()
     await expect(runBlobCli(["sign"], unknown.context, { fetch })).resolves.toBe(1)
-    expect(unknown.stderr.output()).toBe("Unknown blob command: sign\nCommands: list, head, get, put, del\n")
+    expect(unknown.stderr.output()).toBe("Unknown blob command: sign\nCommands: list, head, get, put, delete, media, variants\n")
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("prints media records and cached variants", async () => {
+    const record = {
+      alt: "Hero", color: "#336699", contentType: "image/png", createdAt: "2026-10-01T00:00:00.000Z",
+      crops: { mobile: { aspect: "4:5", focal: { x: 0.5, y: 0.2 }, replacement: { contentType: "image/png", hash: "f".repeat(64), height: 500, pathname: "_vitehub/media/crops/abc/mobile.ffffffffffff.png", size: 10, width: 400 } }, square: { aspect: "1:1" } },
+      focal: { x: 0.25, y: 0.75 }, hash: "a".repeat(64), height: 300, pathname: "images/hero.png", size: 2048, updatedAt: "2026-10-02T00:00:00.000Z", url: "/_vitehub/blob/images/hero.png", width: 600,
+    }
+    const human = context()
+    const fetch = devServer({ record, store: "default" })
+    await expect(runBlobCli(["media", "images/hero.png"], human.context, { fetch })).resolves.toBe(0)
+    expect(sentBody(fetch)).toEqual({ operation: "media", pathname: "images/hero.png" })
+    expect(human.stdout.output()).toBe([
+      "Pathname      images/hero.png",
+      "Store         default",
+      "Size          2048 B",
+      "Content type  image/png",
+      "Dimensions    600x300",
+      `SHA-256       ${"a".repeat(64)}`,
+      "Alt           Hero",
+      "Focal point   0.25,0.75",
+      "Color         #336699",
+      "URL           /_vitehub/blob/images/hero.png",
+      "Updated       2026-10-02T00:00:00.000Z",
+      "Crops         mobile 4:5, focal 0.5,0.2, replacement _vitehub/media/crops/abc/mobile.ffffffffffff.png (400x500)",
+      "              square 1:1",
+      "",
+    ].join("\n"))
+    const json = context()
+    await expect(runBlobCli(["media", "images/hero.png", "--json"], json.context, { fetch: devServer({ record, store: "default" }) })).resolves.toBe(0)
+    expect(JSON.parse(json.stdout.output())).toEqual({ record, store: "default" })
+
+    const variants = context()
+    const variant = { cachePathname: "_vitehub/derived/x/y", contentType: "image/webp", key: "image:v1;src=original;out=640x320;fmt=webp;q=75;engine=sharp", size: 4096, source: "images/hero.png" }
+    await expect(runBlobCli(["variants", "images/hero.png"], variants.context, { fetch: devServer({ pathname: "images/hero.png", store: "default", variants: [variant] }) })).resolves.toBe(0)
+    expect(variants.stdout.output()).toBe([
+      "KEY                                                           TYPE        SIZE    SOURCE",
+      "image:v1;src=original;out=640x320;fmt=webp;q=75;engine=sharp  image/webp  4096 B  images/hero.png",
+      "",
+    ].join("\n"))
+    const none = context()
+    await expect(runBlobCli(["variants", "images/hero.png"], none.context, { fetch: devServer({ pathname: "images/hero.png", store: "default", variants: [] }) })).resolves.toBe(0)
+    expect(none.stdout.output()).toBe("No cached variants of images/hero.png in store default.\n")
   })
 
   it("contributes one feature per command", () => {
     const [namespace] = createBlobCliNamespaces()
     expect(namespace?.name).toBe("blob")
-    expect(namespace?.features.map(feature => feature.name)).toEqual(["list", "head", "get", "put", "del"])
+    expect(namespace?.features.map(feature => feature.name)).toEqual(["list", "head", "get", "put", "delete", "media", "variants"])
     expect(namespace?.features.find(feature => feature.name === "put")?.usage).toBe(
       "vitehub blob put <pathname> <file> [--content-type <type>] [--store <name>] [--json] [--url <url>]",
     )
   })
 })
 
-type Middleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => void
-
-function fakeServer(environments?: Record<string, unknown>) {
-  const middlewares: Middleware[] = []
-  const server: BlobDevServer = {
-    config: { root: "/app", server: { port: 5173 } },
-    environments,
-    middlewares: { use: handler => middlewares.push(handler) },
-  }
-  return { middlewares, server }
-}
-
-async function call(middleware: Middleware, init: { body?: string, headers?: Record<string, string>, method: string }) {
-  const req = Object.assign(Readable.from(init.body ? [Buffer.from(init.body)] : []), {
-    headers: { host: "localhost:5173", ...init.headers },
-    method: init.method,
-    url: blobDevRoute,
-  }) as unknown as IncomingMessage
-  const done = new EventEmitter()
-  const chunks: Buffer[] = []
-  const headers: Record<string, string> = {}
-  const res = Object.assign(new Writable({
-    write(chunk, _encoding, callback) {
-      chunks.push(Buffer.from(chunk))
-      callback()
-    },
-    final(callback) {
-      done.emit("end")
-      callback()
-    },
-  }), {
-    setHeader(name: string, value: string) {
-      headers[name] = value
-    },
-    statusCode: 200,
-  })
-  const ended = new Promise(resolve => done.once("end", resolve))
-  middleware(req, res as unknown as ServerResponse, () => done.emit("end"))
-  await ended
-  return { body: Buffer.concat(chunks), headers, status: res.statusCode }
-}
-
-const guard = { [blobDevHeader]: blobDevHeaderValue }
-
-describe("Blob dev endpoint", () => {
-  it("uses the project token for CLI requests from a nested Vite root", async () => {
-    await writeFile(join(cwd, "package.json"), "{}")
-    const nestedRoot = join(cwd, "nested", "app")
-    await mkdir(nestedRoot, { recursive: true })
-    const dispatchFetch = vi.fn(async (request: Request) => {
-      expect(request.headers.get(viteHubDevTokenHeader)).toBe(devToken.token)
-      expect(request.headers.get(blobDevTokenServerHeader)).toBe(devToken.serverId)
-      expect(await request.json()).toEqual({ operation: "list" })
-      return Response.json({ blobs: [], hasMore: false, limit: 100, prefix: "", store: "default", stores: ["default"] })
-    })
-    const { middlewares, server } = fakeServer({ nitro: { dispatchFetch } })
-    server.config.root = nestedRoot
-    registerBlobDevEndpoint(server, {
-      devTokenServerId: () => devToken.serverId,
-      discovery: () => ({ blobDevTokenServerId: devToken.serverId }),
-      forwardHeaders: [viteHubDevTokenHeader, blobDevTokenServerHeader],
-    })
-    const fetch = vi.fn(async (_url: string | URL | Request, request?: RequestInit) => {
-      const response = await call(middlewares[0]!, {
-        body: typeof request?.body === "string" ? request.body : undefined,
-        headers: Object.fromEntries(new Headers(request?.headers)),
-        method: request?.method ?? "GET",
-      })
-      return new Response(response.body, { headers: response.headers, status: response.status })
-    })
-    const output = context()
-    output.context.cwd = nestedRoot
-    output.context.rootDir = nestedRoot
-    await expect(runBlobCli(["list", "--json"], output.context, { fetch })).resolves.toBe(0)
-    expect(JSON.parse(output.stdout.output())).toMatchObject({ blobs: [], store: "default" })
-    expect(dispatchFetch).toHaveBeenCalledOnce()
-
-    expect(await call(middlewares[0]!, {
-      body: "{\"operation\":\"list\"}",
-      headers: { ...guard, "content-type": "application/json", [viteHubDevTokenHeader]: "wrong-token", [blobDevTokenServerHeader]: devToken.serverId },
-      method: "POST",
-    })).toMatchObject({ status: 403 })
-    expect(dispatchFetch).toHaveBeenCalledOnce()
-  })
-
-  it("rejects a nested Vite root from an independent project", async () => {
-    await writeFile(join(cwd, "package.json"), "{}")
-    const nestedRoot = join(cwd, "nested", "app")
-    await mkdir(join(nestedRoot, "server", "blobs"), { recursive: true })
-    await writeFile(join(nestedRoot, "package.json"), "{}")
-    const fetch = devServer({}, { discovery: { root: nestedRoot } })
-    const output = context()
-    output.context.cwd = nestedRoot
-    output.context.rootDir = cwd
-    await expect(runBlobCli(["list", "--json"], output.context, { fetch })).resolves.toBe(1)
-    expect(fetch).toHaveBeenCalledOnce()
-  })
-
-  it("rejects requests without the guard header or from another origin", async () => {
-    const { middlewares, server } = fakeServer()
-    registerBlobDevEndpoint(server)
-
-    expect(await call(middlewares[0]!, { method: "GET" })).toMatchObject({ status: 403 })
-    expect(await call(middlewares[0]!, { headers: { ...guard, origin: "https://attacker.test" }, method: "GET" })).toMatchObject({ status: 403 })
-    expect(await call(middlewares[0]!, { body: "{}", headers: { ...guard, "content-type": "text/plain" }, method: "POST" })).toMatchObject({ status: 415 })
-    expect(await call(middlewares[0]!, { headers: guard, method: "DELETE" })).toMatchObject({ status: 405 })
-  })
-
-  it("returns 501 on hosts without an in-process Nitro environment", async () => {
-    const { middlewares, server } = fakeServer()
-    registerBlobDevEndpoint(server)
-
-    const discovery = await call(middlewares[0]!, { headers: guard, method: "GET" })
-    expect(JSON.parse(discovery.body.toString("utf8"))).toEqual({ message: blobDevRuntimeUnavailableMessage, root: "/app", runtime: "unavailable" })
-    const operation = await call(middlewares[0]!, { body: "{\"operation\":\"list\"}", headers: { ...guard, "content-type": "application/json" }, method: "POST" })
-    expect(operation.status).toBe(501)
-    expect(JSON.parse(operation.body.toString("utf8"))).toMatchObject({ error: { code: "BLOB_DEV_RUNTIME_UNAVAILABLE" } })
-  })
-
-  it("forwards operations into the Nitro environment and keeps binary responses unchanged", async () => {
-    const dispatchFetch = vi.fn(async (request: Request) => {
-      expect(request.url).toBe(`http://localhost/app${blobDevRuntimeRoute}`)
-      expect(request.headers.get(blobDevHeader)).toBe(blobDevHeaderValue)
-      expect(await request.text()).toBe("{\"operation\":\"get\",\"pathname\":\"raw.bin\"}")
-      return new Response(binary, { headers: { "content-type": "application/octet-stream", [blobDevFileHeader]: "x" } })
-    })
-    const { middlewares, server } = fakeServer({ nitro: { dispatchFetch } })
-    registerBlobDevEndpoint(server, { nitroBaseURL: () => "/app/" })
-
-    expect(JSON.parse((await call(middlewares[0]!, { headers: guard, method: "GET" })).body.toString("utf8"))).toEqual({ root: "/app", runtime: "nitro" })
-    const operation = await call(middlewares[0]!, { body: "{\"operation\":\"get\",\"pathname\":\"raw.bin\"}", headers: { ...guard, "content-type": "application/json" }, method: "POST" })
-
-    expect(operation.status).toBe(200)
-    expect(new Uint8Array(operation.body)).toEqual(binary)
-    expect(operation.headers[blobDevFileHeader]).toBe("x")
-    expect(dispatchFetch).toHaveBeenCalledOnce()
-  })
-})
-
-describe("hubBlob dev handler", () => {
-  type ConfigResolvedHook = (config: Record<string, unknown>) => Promise<void>
-
-  it("adds and writes the Nitro route only in serve mode", async () => {
-    const configResolved = (importBase?: string): ConfigResolvedHook => {
-      const plugin = hubBlob({ base: ".data/blob", driver: "fs" }, importBase ? { importBase } : {})
-      // SAFETY: The test calls the concrete hook with the Vite config fields that it reads.
-      return plugin.configResolved as unknown as ConfigResolvedHook
-    }
-    const handler = join(cwd, ".vitehub/nitro/blob/dev-handler.ts")
-
-    const build: Record<string, unknown> = { build: { outDir: "dist" }, command: "build", nitro: {}, root: cwd }
-    await configResolved()(build)
-    expect(build.nitro).toMatchObject({ handlers: [] })
-    await expect(readFile(handler, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
-
-    const serve: Record<string, unknown> = { build: { outDir: "dist" }, command: "serve", nitro: { baseURL: "/app/" }, root: cwd }
-    await configResolved("vite-hub/_internal/blob")(serve)
-    expect(serve.nitro).toMatchObject({ baseURL: "/app/", handlers: [{ handler, route: blobDevRuntimeRoute }] })
-    expect(await readFile(handler, "utf8")).toContain("import { handleBlobDevRequest as handleViteHubDevRequest } from \"vite-hub/_internal/blob/runtime/dev\"")
-  })
-
-  it("contributes the blob CLI namespace and keeps the provision steps", async () => {
-    const contributor = await hubBlob().vitehub?.cli?.()
+describe("hubBlob", () => {
+  it("contributes the blob operations and the CLI namespace with the provision steps, and no dev route", async () => {
+    const plugin = hubBlob()
+    const contributor = await plugin.vitehub?.cli?.()
     expect(contributor?.namespaces?.map(namespace => namespace.name)).toEqual(["blob"])
     expect(contributor?.provision).toHaveLength(2)
+    expect(plugin.vitehub.operations).toEqual([expect.objectContaining({ export: "blobOperations", module: join(import.meta.dirname, "../dist/operations.js") })])
+    const operations = await plugin.vitehub.operations[0]!.load!() as Array<{ name: string }>
+    expect(operations.map(operation => operation.name)).toEqual(["blob.list", "blob.head", "blob.get", "blob.put", "blob.delete", "blob.media", "blob.variants"])
   })
 })

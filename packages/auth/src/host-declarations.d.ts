@@ -1,6 +1,7 @@
 /// <reference types="node" />
+/// <reference path="./bun-sqlite.d.ts" />
 
-import "bun-types/sqlite.d.ts"
+export {}
 
 declare global {
   interface Timer {
@@ -10,4 +11,8 @@ declare global {
     refresh(): Timer
     [Symbol.toPrimitive](): number
   }
+}
+
+declare module "#app" {
+  export function tryUseNuxtApp(): unknown
 }

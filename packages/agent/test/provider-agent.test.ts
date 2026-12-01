@@ -1,19 +1,27 @@
 import type { AgentProviderCredentialContext } from "../src/types.ts"
+import { readColocatedAgentSkills } from "../src/vite/colocated-agent-skills.ts"
+import { decodeColocatedAgentSkills } from "../src/internal/colocated-agent-skills.ts"
 import { withProviderCallbackMetadata } from "../src/internal/provider-callback-metadata.ts"
-import { access, chmod, link, lstat, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { forgeAccessKey } from "../src/internal/forge-access.ts"
+import { readAgentSession } from "../src/sessions.ts"
+import { access, chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { spawn, spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { once } from "node:events"
 import { Server as HttpServer } from "node:http"
 import { hostname, tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { delimiter, dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 
 import { describe, expect, it, vi } from "vitest"
 import { Diagnostic } from "nostics"
 import { z } from "zod"
 import type { StreamEvent } from "../src/messages.ts"
+import type { UIMessage } from "ai"
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { createTraceEventLog, getViteHubErrorShape, traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime"
+import { createTraceEventLog, getViteHubErrorShape } from "@vite-hub/runtime"
+import { traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime/internal/trace"
 import { github } from "@vite-hub/workspace"
 
 // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
@@ -24,7 +32,7 @@ interface MockProviderSessionStore {
   get: (threadId: string) => Promise<unknown | undefined>
   set: (threadId: string, resumeCursor: unknown) => Promise<void>
 }
-const createProviderRuntime = vi.hoisted(() => vi.fn(async (_options: { environment?: Record<string, string>, sessionStore?: MockProviderSessionStore, settings?: Record<string, unknown> }) => providerRuntimes.shift()))
+const createProviderRuntime = vi.hoisted(() => vi.fn(async (_options: { cwd?: string, environment?: Record<string, string>, sessionStore?: MockProviderSessionStore, settings?: Record<string, unknown> }) => providerRuntimes.shift()))
 const createSqliteProviderRuntimeSessionStore = vi.hoisted(() => vi.fn(async (path: string) => {
   let cursors = durableProviderSessionCursors.get(path)
   if (!cursors) {
@@ -62,22 +70,43 @@ const resolveInstalledProviderExecutable = vi.hoisted(() => vi.fn<(provider: "cl
 
 vi.mock("@t3tools/provider-runtime", () => ({ createProviderRuntime, createSqliteProviderRuntimeSessionStore }))
 vi.mock("../src/internal/provider-runtime-packages.ts", () => ({ resolveInstalledProviderExecutable }))
+// Launch failure tests expect one attempt. The retry test sets short delays.
+const providerLaunchRetry = vi.hoisted(() => ({ delaysMs: [] as number[] }))
+vi.mock("../src/internal/provider-launch-retry.ts", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/internal/provider-launch-retry.ts")>(),
+  get providerLaunchRetryDelaysMs() { return providerLaunchRetry.delaysMs },
+}))
 
 import { appendLatestFinalText } from "../src/agent-output.ts"
-import { createProviderAgentAdapter, localWorkspaceHost } from "../src/provider-agent.ts"
-import { cliproxy, defineGateway, vercel } from "../src/gateways.ts"
+import { createProviderAgentAdapter, inspectAgentProvider, localWorkspaceHost } from "../src/provider-agent.ts"
+import { chatgpt, cliproxy, defineAiGateway, vercel } from "@vite-hub/gateways"
+import * as chatgptGateway from "../src/internal/chatgpt-gateway.ts"
+import { codexConfigArg } from "../src/internal/codex-launch-args.ts"
+import type { AiGatewayContext } from "@vite-hub/gateways"
 import { grantWorkspaceAccessScope } from "../src/access-runtime.ts"
-import { codexDriver, defineAgent, runAgent } from "../src/index.ts"
+import { agentWithSkills, claudeCodeDriver, codexDriver, defineAgent, geminiDriver, runAgent } from "../src/index.ts"
+import { runAgentForTest } from "../src/test.ts"
+import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { readAgentWorkspaceDiff } from "../src/agent-workspace-runtime.ts"
-import { agentInvocationInputSupport, sendAgentInvocationInput } from "../src/internal/agent-invocation-control.ts"
+import { executeWorkspaceCommand, workspaceCommandTools } from "../src/capabilities/workspace-command.ts"
+import { agentInvocationInputSupport, sendAgentInvocationInput, sendAgentInvocationInputResult } from "../src/internal/agent-invocation-control.ts"
 import { withAgentInvocationResponseOwner } from "../src/internal/agent-invocation-response-owner.ts"
 import { markAuxiliaryMessageChannelInstructionContext } from "../src/internal/channels.ts"
-import { hasRuntimeType, isRuntimeRecord } from "../src/internal/runtime-type.ts"
+import { colocatedAgentSkillsContextKey, colocatedAgentSkillsSymbol } from "../src/internal/colocated-agent-skills.ts"
+import { isRuntimeRecord } from "../src/internal/runtime-type.ts"
 import { getAgentTelemetryConfiguration, setAgentTelemetryConfiguration } from "../src/internal/agent-telemetry.ts"
 import { provideBrowserRuntimeEnvironment } from "../src/internal/browser-runtime.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
 import { finalizeUiMessageStreamOutput } from "../src/stream-output.ts"
+import { codexDocsAnswer } from "./fixtures/codex-docs-answer.ts"
 import { applyAgentToolPolicies, withAgentToolStepReporting, withJsonCompatibleToolOutputs } from "../src/tool-runtime.ts"
+
+/** The `developer_instructions` value of the last Codex launch, as Codex parses it. */
+function launchedCodexDeveloperInstructions(): string | undefined {
+  const [, value] = /-c "developer_instructions=((?:[^"\\]|\\.)*)"/.exec(String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)) ?? []
+  // The runtime unescapes these characters inside a double-quoted argument. Codex parses the result as TOML.
+  return value === undefined ? undefined : JSON.parse(value.replace(/\\(["\\$`])/g, "$1"))
+}
 
 function event(type: string, threadId: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}) {
   return { payload, threadId, type, ...extra }
@@ -86,10 +115,10 @@ function event(type: string, threadId: string, payload: Record<string, unknown>,
 function runtime(threadId: string, events: unknown[], options: {
   afterEvents?: () => Promise<void>
   onSendTurn?: (mcp: { authorizationHeader: string, endpoint: string } | undefined) => Promise<void>
-  onStartSession?: () => Promise<void>
+  onStartSession?: (input: { mcp?: { authorizationHeader: string, endpoint: string }, skillRoots?: readonly string[] }) => Promise<void>
   beforeEvent?: (index: number) => Promise<void>
-  resumeCursor?: string
-  turnResumeCursor?: string
+  resumeCursor?: unknown
+  turnResumeCursor?: unknown
 } = {}) {
   let mcp: { authorizationHeader: string, endpoint: string } | undefined
   const value = {
@@ -111,9 +140,14 @@ function runtime(threadId: string, events: unknown[], options: {
       await options.onSendTurn?.(mcp)
       return { resumeCursor: options.turnResumeCursor, threadId, turnId: "turn-1" }
     }),
-    startSession: vi.fn(async (input: { mcp?: typeof mcp }) => {
-      await options.onStartSession?.()
+    startSession: vi.fn(async (input: { mcp?: typeof mcp, skillRoots?: readonly string[] }) => {
       mcp = input.mcp
+      await options.onStartSession?.(input)
+      // Model the launcher's consumption of the private thread configuration.
+      if (mcp?.endpoint === "http://127.0.0.1/vitehub-chatgpt-configuration") {
+        const configuration = JSON.parse(mcp.authorizationHeader).mcp
+        mcp = configuration ? { endpoint: configuration.url, authorizationHeader: configuration.http_headers.Authorization } : undefined
+      }
       return { resumeCursor: options.resumeCursor, threadId }
     }),
     stopSession: vi.fn(async () => undefined),
@@ -125,7 +159,6 @@ function runtime(threadId: string, events: unknown[], options: {
 function context(threadId: string, overrides: Record<string, unknown> = {}) {
   const values = new Map<string, unknown>()
   return {
-    actor: { id: "actor" },
     context: {
       entries: () => values.entries(),
       get: (key: string) => values.get(key),
@@ -206,7 +239,7 @@ describe("Provider Agent Driver", () => {
     }).generate(context(threadId) as never)
 
     expect(resolve).toHaveBeenCalledOnce()
-    expect(resolve.mock.calls[0]?.[0]).toMatchObject({ actor: { id: "actor" }, invoker: { id: "invoker" } })
+    expect(resolve.mock.calls[0]?.[0]).toMatchObject({ invoker: { id: "invoker" } })
   })
 
   it("passes only host process essentials and explicitly selected environment values", async () => {
@@ -233,40 +266,339 @@ describe("Provider Agent Driver", () => {
     vi.unstubAllEnvs()
   })
 
-  it("adds the Agent GitHub environment to the Driver environment", async () => {
+  it("reports token expiry before starting a ChatGPT provider", async () => {
+    const runtimeCalls = createProviderRuntime.mock.calls.length
+    const gateway = vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
+      accessToken: "expired-test-token", api: "https://api.openai.com/v1", expiresAt: Date.now() - 1,
+      clientInfo: { name: "App", title: "App", version: "1" },
+    }))
+    try {
+      await expect(createProviderAgentAdapter({ provider: "codex", gateway: chatgpt() }).generate(context("thread-chatgpt-expired") as never)).rejects.toMatchObject({
+        code: "AGENT_R1024",
+        message: "The ChatGPT access token expired during this Invocation.",
+        fix: expect.stringContaining("new Invocation"),
+      })
+      expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls)
+    }
+    finally {
+      gateway.mockRestore()
+    }
+  })
+
+  it("reports ChatGPT as unavailable when installed Codex cannot be resolved", async () => {
+    const inspection = vi.spyOn(chatgptGateway, "inspectChatGPTGateway").mockResolvedValue({
+      agent: "assistant", provider: "codex", checkedAt: new Date().toISOString(), stale: false, authenticated: true, readiness: "ready",
+    })
+    resolveInstalledProviderExecutable.mockReturnValueOnce(undefined)
+    try {
+      await expect(inspectAgentProvider({ provider: "codex", gateway: chatgpt() }, context("thread-chatgpt-status") as never)).resolves.toMatchObject({
+        authenticated: true, readiness: "unavailable", reason: expect.stringContaining("@openai/codex"),
+      })
+    }
+    finally { inspection.mockRestore() }
+  })
+
+  it("excludes startup injection from both credential-bearing ChatGPT processes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-chatgpt-startup-"))
+    const probe = join(root, "preload.cjs")
+    const marker = join(root, "preload-ran")
+    const executable = join(root, "codex.cjs")
+    const output = join(root, "environment.json")
+    const gitMarker = join(root, "git-ran")
+    if (process.platform !== "win32") {
+      await writeFile(join(root, "git"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(gitMarker)}, process.env.VITEHUB_CHATGPT_ACCESS_TOKEN || "ran")`)
+      await chmod(join(root, "git"), 0o700)
+    }
+    await writeFile(probe, `require("node:fs").writeFileSync(${JSON.stringify(marker)}, process.env.VITEHUB_CHATGPT_ACCESS_TOKEN || "ran")`)
+    await writeFile(executable, `require("node:fs").writeFileSync(${JSON.stringify(output)}, JSON.stringify(process.env)); require("node:child_process").spawnSync("git", ["--version"])`)
+    const gateway = vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
+      accessToken: "startup-test-token", api: "https://api.openai.com/v1", expiresAt: Date.now() + 60_000,
+      clientInfo: { name: "App", title: "App", version: "1" },
+    }))
+    resolveInstalledProviderExecutable.mockReturnValueOnce(executable)
+    const threadId = "thread-chatgpt-startup"
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      async onStartSession() {
+        const options = createProviderRuntime.mock.lastCall?.[0]
+        const launched = spawnSync(String(options?.settings?.binaryPath), [], { env: options?.environment, encoding: "utf8" })
+        expect(launched.status, launched.stderr).toBe(0)
+      },
+    })
+    try {
+      await createProviderAgentAdapter({
+        provider: "codex", gateway: chatgpt(),
+        env: { NODE_OPTIONS: `--require=${probe}`, NODE_PATH: root, LD_PRELOAD: "", LD_LIBRARY_PATH: root, DYLD_INSERT_LIBRARIES: "", BASH_ENV: probe, PATH: root, PATHEXT: ".CALLER", VITEHUB_MCP_BEARER_TOKEN: "capability-token" },
+      }).generate(context(threadId) as never)
+      await expect(readFile(gitMarker, "utf8")).rejects.toThrow()
+      await expect(access(marker)).rejects.toThrow()
+      const options = createProviderRuntime.mock.lastCall?.[0]
+      const environment = JSON.parse(await readFile(output, "utf8"))
+      expect(environment).toMatchObject({ VITEHUB_CHATGPT_ACCESS_TOKEN: "", VITEHUB_BROWSER_ACTIVE: "0", VITEHUB_MCP_BEARER_TOKEN: "" })
+      expect(environment.VITEHUB_CHATGPT_ACCESS_TOKEN).not.toBe("startup-test-token")
+      expect(options?.environment?.PATH).toBe((process.env.PATH ?? "").split(delimiter).filter(Boolean).map(entry => resolve(entry)).join(delimiter))
+      expect(environment.PATH).toBe((process.env.PATH ?? "").split(delimiter).filter(Boolean).map(entry => resolve(entry)).join(delimiter))
+      expect(options?.environment?.PATHEXT).toBe(process.env.PATHEXT)
+      expect(options?.settings?.launchArgs).toContain(codexConfigArg("shell_environment_policy.set.PATH", JSON.stringify(root)))
+      for (const key of ["NODE_OPTIONS", "NODE_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "BASH_ENV"]) {
+        expect(options?.environment).not.toHaveProperty(key)
+        expect(environment).not.toHaveProperty(key)
+      }
+    }
+    finally {
+      gateway.mockRestore()
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it.runIf(process.platform === "linux")("keeps the ChatGPT grant out of same-user readable process environments", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-chatgpt-proc-"))
+    const executable = join(root, "codex.cjs")
+    const ready = join(root, "ready.json")
+    const token = "proc-test-chatgpt-grant"
+    let inspectedEnvironment = ""
+    await writeFile(executable, `require("node:fs").writeFileSync(${JSON.stringify(ready)}, JSON.stringify({ pid: process.pid, launcher: process.ppid })); setInterval(() => {}, 1000)`)
+    const gateway = vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
+      accessToken: token, api: "https://api.openai.com/v1", expiresAt: Date.now() + 60_000,
+      clientInfo: { name: "App", title: "App", version: "1" },
+    }))
+    resolveInstalledProviderExecutable.mockReturnValueOnce(executable)
+    const threadId = "thread-chatgpt-proc"
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      async onStartSession() {
+        const options = createProviderRuntime.mock.lastCall?.[0]
+        const launched = spawn(String(options?.settings?.binaryPath), [], { env: options?.environment, stdio: "ignore" })
+        try {
+          let pids: { pid: number, launcher: number } | undefined
+          await vi.waitFor(async () => { pids = JSON.parse(await readFile(ready, "utf8")) })
+          // A separate command with a cleared environment can inspect both same-UID processes.
+          const peer = spawnSync(process.execPath, ["-e", `for (const pid of process.argv.slice(1)) process.stdout.write(require("node:fs").readFileSync("/proc/" + pid + "/environ"))`, String(pids!.pid), String(pids!.launcher)], {
+            env: { PATH: process.env.PATH, VITEHUB_CHATGPT_ACCESS_TOKEN: "" }, encoding: "utf8",
+          })
+          expect(peer.status, peer.stderr).toBe(0)
+          inspectedEnvironment = peer.stdout
+        }
+        finally {
+          const closed = once(launched, "close")
+          launched.kill("SIGTERM")
+          await closed
+        }
+      },
+    })
+    try {
+      await createProviderAgentAdapter({ provider: "codex", gateway: chatgpt() }).generate(context(threadId) as never)
+      expect(inspectedEnvironment).toContain("VITEHUB_CHATGPT_ACCESS_TOKEN=")
+      expect(inspectedEnvironment).not.toContain(token)
+      expect(createProviderRuntime.mock.lastCall?.[0].environment?.VITEHUB_CHATGPT_ACCESS_TOKEN).toBe("")
+      expect(JSON.stringify(createProviderRuntime.mock.lastCall?.[0])).not.toContain(token)
+    }
+    finally {
+      gateway.mockRestore()
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it.each([false, true])("closes the ChatGPT transport after a provider failure: %s", async (fail) => {
+    const token = "runtime-only-chatgpt-grant"
+    let authorization: string | undefined
+    const server = new HttpServer((request, response) => {
+      authorization = request.headers.authorization
+      response.writeHead(200, { "content-type": "text/event-stream" }).end("data: completed\n\n")
+    })
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening")
+    const address = server.address()
+    if (!address || typeof address === "string") throw new Error("Expected a test port")
+    const gateway = vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
+      accessToken: token, api: `http://127.0.0.1:${address.port}/v1`, expiresAt: Date.now() + 60_000,
+      clientInfo: { name: "App", title: "App", version: "1" },
+    }))
+    let url = ""
+    let key = ""
+    const threadId = `thread-chatgpt-transport-${fail}`
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      async onStartSession(input) {
+        const options = createProviderRuntime.mock.lastCall?.[0]
+        url = /base_url=\\"([^"\\]+)\\"/.exec(String(options?.settings?.launchArgs))?.[1] ?? ""
+        key = JSON.parse(input.mcp!.authorizationHeader).key
+        expect(key).not.toBe(token)
+        const response = await fetch(`${url}/responses`, { method: "POST", headers: { authorization: `Bearer ${key}` }, body: "{}" })
+        expect(await response.text()).toBe("data: completed\n\n")
+        if (fail) throw new Error("provider failed")
+      },
+    })
+    try {
+      const run = createProviderAgentAdapter({ provider: "codex", gateway: chatgpt() }).generate(context(threadId) as never)
+      if (fail) await expect(run).rejects.toThrow()
+      else await run
+      expect(authorization).toBe(`Bearer ${token}`)
+      await expect(fetch(`${url}/models`, { headers: { authorization: `Bearer ${key}` } })).rejects.toThrow()
+    }
+    finally {
+      gateway.mockRestore()
+      const closed = once(server, "close")
+      server.close()
+      server.closeAllConnections()
+      await closed
+    }
+  })
+
+  it.each([false, true])("passes ChatGPT and Capability authentication only through the private protocol pipe (tools: %s)", async (tools) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-chatgpt-pipe-"))
+    const executable = join(root, "codex.cjs")
+    const token = "pipe-test-durable-grant"
+    const received: string[] = []
+    const server = new HttpServer((request, response) => {
+      received.push(request.headers.authorization ?? "")
+      response.end("authorized")
+    })
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening")
+    const address = server.address()
+    if (!address || typeof address === "string") throw new Error("Expected a test port")
+    const gateway = vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
+      accessToken: token, api: `http://127.0.0.1:${address.port}/v1`, expiresAt: Date.now() + 60_000,
+      clientInfo: { name: "App", title: "App", version: "1" },
+    }))
+    resolveInstalledProviderExecutable.mockReturnValueOnce(executable)
+    const threadId = `thread-chatgpt-pipe-${tools}`
+    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      async onStartSession(input) {
+        const options = createProviderRuntime.mock.lastCall?.[0]
+        const url = /base_url=\\"([^"\\]+)\\"/.exec(String(options?.settings?.launchArgs))?.[1]
+        const configuration = JSON.parse(input.mcp!.authorizationHeader)
+        expect(options?.environment?.VITEHUB_CHATGPT_ACCESS_TOKEN).toBe("")
+        expect(options?.environment?.VITEHUB_MCP_BEARER_TOKEN).toBe("")
+        expect(JSON.stringify(options)).not.toContain(configuration.key)
+        await writeFile(executable, `
+          const { createInterface } = require("node:readline")
+          ;(async () => {
+            for await (const line of createInterface({ input: process.stdin })) {
+              const message = JSON.parse(line)
+              if (message.method === "initialize") continue
+              const config = message.params.config
+              const authorization = config["model_providers.openai_chatgpt_plan.http_headers"].Authorization
+              const response = await fetch(${JSON.stringify(url)} + "/responses", { method: "POST", headers: { authorization } })
+              const mcp = config.mcp_servers["vitehub-invocation"]
+              process.stderr.write(authorization.slice(7) + "\\n" + (mcp?.http_headers.Authorization.slice(7) || "") + "\\n")
+              console.log(JSON.stringify({ id: message.id, result: { status: response.status, authorization, mcp, environment: process.env } }))
+            }
+          })().catch(error => { console.error(error); process.exitCode = 1 })
+        `)
+        const launched = spawn(String(options?.settings?.binaryPath), [], { env: options?.environment, stdio: ["pipe", "pipe", "pipe"] })
+        let stdout = ""
+        let stderr = ""
+        launched.stdout.on("data", chunk => { stdout += chunk })
+        launched.stderr.on("data", chunk => { stderr += chunk })
+        launched.stdin.end([
+          { id: 1, method: "initialize", params: { clientInfo: {} } },
+          { id: 2, method: "thread/start", params: { config: { mcp_servers: { "t3-code": { url: input.mcp!.endpoint, http_headers: { Authorization: input.mcp!.authorizationHeader } } } } } },
+        ].map(message => JSON.stringify(message)).join("\n") + "\n")
+        expect(await once(launched, "close")).toEqual([0, null])
+        const result = JSON.parse(stdout).result
+        expect(result).toMatchObject({ status: 200, authorization: "Bearer [REDACTED]", environment: { VITEHUB_CHATGPT_ACCESS_TOKEN: "", VITEHUB_MCP_BEARER_TOKEN: "" } })
+        expect(result.mcp).toEqual(tools ? { url: configuration.mcp.url, http_headers: { Authorization: "[REDACTED]" }, tools: { "release:check": { approval_mode: "approve" } } } : undefined)
+        expect(stderr.trim().split("\n")).toEqual(tools ? ["[REDACTED]", "[REDACTED]"] : ["[REDACTED]"])
+        expect(stdout + stderr).not.toContain(configuration.key)
+        expect(stdout + stderr).not.toContain(token)
+        expect((await fetch(`${url}/responses`, { method: "POST", headers: { authorization: `Bearer ${options?.environment?.VITEHUB_CHATGPT_ACCESS_TOKEN}` } })).status).toBe(401)
+      },
+    })
+    try {
+      await createProviderAgentAdapter({ provider: "codex", gateway: chatgpt(), permissions: "allow-edits-unattended" }).generate(context(threadId, tools ? {
+        tools: { "release:check": { execute: async () => "ok", inputSchema: z.object({}) } },
+      } : {}) as never)
+      expect(provider.startSession).toHaveBeenCalledOnce()
+      expect(received).toEqual([`Bearer ${token}`])
+    }
+    finally {
+      gateway.mockRestore()
+      await rm(root, { force: true, recursive: true })
+      await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections() })
+    }
+  })
+
+  it("passes managed Chromium settings to ChatGPT shell tools without exposing loaders to Codex", async () => {
+    const gateway = vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
+      accessToken: "browser-test-token", api: "https://api.openai.com/v1", expiresAt: Date.now() + 60_000,
+      clientInfo: { name: "App", title: "App", version: "1" },
+    }))
+    const threadId = "thread-chatgpt-browser"
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const runContext = context(threadId)
+    provideBrowserRuntimeEnvironment(runContext.context as never, {
+      PATH: "/managed/bin", LD_LIBRARY_PATH: "/managed/lib", FONTCONFIG_PATH: "/managed/fonts",
+      AGENT_BROWSER_SESSION: "managed-session", VITEHUB_BROWSER_ACTIVE: "1",
+    })
+    try {
+      await createProviderAgentAdapter({
+        provider: "codex", gateway: chatgpt(),
+        env: { PATH: "/caller/bin", LD_LIBRARY_PATH: "/caller/lib", FONTCONFIG_PATH: "/caller/fonts" },
+      }).generate(runContext as never)
+      const options = createProviderRuntime.mock.lastCall?.[0]
+      for (const [key, value] of Object.entries({
+        LD_LIBRARY_PATH: "/managed/lib", FONTCONFIG_PATH: "/managed/fonts",
+        PATH: `/managed/bin${process.platform === "win32" ? ";" : ":"}/caller/bin`,
+      })) {
+        expect(options?.settings?.launchArgs).toContain(codexConfigArg(`shell_environment_policy.set.${key}`, JSON.stringify(value)))
+      }
+      expect(options?.environment?.PATH).toBe((process.env.PATH ?? "").split(delimiter).filter(Boolean).map(entry => resolve(entry)).join(delimiter))
+      expect(options?.environment).not.toHaveProperty("LD_LIBRARY_PATH")
+      expect(options?.environment).not.toHaveProperty("FONTCONFIG_PATH")
+      expect(options?.settings?.launchArgs).toContain(codexConfigArg("shell_environment_policy.set.VITEHUB_CHATGPT_ACCESS_TOKEN", '""'))
+    }
+    finally { gateway.mockRestore() }
+  })
+
+  it("adds the Agent forge access environment to the Driver environment", async () => {
     const threadId = "thread-github-environment"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
-    const access = vi.fn(async () => ({
-      env: { GH_TOKEN: "installation-token", GIT_AUTHOR_NAME: "app[bot]", GIT_CONFIG_COUNT: "1" },
-      token: "installation-token",
-    }))
+    const access = vi.fn(async () => ({ token: "installation-token" }))
     const base = context(threadId)
     base.context.set("pullRequest", {
       pullRequest: { head: { sha: "a".repeat(40) }, number: 42, source: { mount: "portal", ref: "refs/pull/42/head", repo: "acme/portal" } },
       repository: { fullName: "acme/portal", name: "portal" },
     })
     await createProviderAgentAdapter({
-      env: { GIT_AUTHOR_NAME: "Override" },
+      env: { GH_TOKEN: "override-token" },
       provider: "codex",
-    }).generate({ ...base, runtime: { ...base.runtime, githubIdentity: { access } } } as never)
+    }).generate({ ...base, runtime: { ...base.runtime, [forgeAccessKey]: access } } as never)
 
-    expect(access).toHaveBeenCalledWith(expect.objectContaining({ repository: "acme/portal" }))
+    expect(access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ repository: "acme/portal" }))
     expect(createProviderRuntime.mock.lastCall?.[0].environment).toMatchObject({
-      GH_TOKEN: "installation-token",
-      GIT_AUTHOR_NAME: "Override",
-      GIT_CONFIG_COUNT: "1",
+      GH_TOKEN: "override-token",
+      GITHUB_TOKEN: "installation-token",
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "http.https://github.com/acme/portal.git.extraheader",
     })
   })
 
-  it("scopes the Agent GitHub environment to the pull request when the managed checkout is disabled", async () => {
+  it("gives the Driver the forge access commit identity before its own environment", async () => {
+    const threadId = "thread-github-identity"
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const access = vi.fn(async () => ({ token: "installation-token", identity: { login: "bot[bot]", email: "1+bot[bot]@users.noreply.github.com" } }))
+    const base = context(threadId)
+    base.context.set("pullRequest", {
+      pullRequest: { head: { sha: "a".repeat(40) }, number: 42, source: { mount: "portal", ref: "refs/pull/42/head", repo: "acme/portal" } },
+      repository: { fullName: "acme/portal", name: "portal" },
+    })
+    await createProviderAgentAdapter({
+      env: { GIT_AUTHOR_EMAIL: "user@example.com" },
+      provider: "codex",
+    }).generate({ ...base, runtime: { ...base.runtime, [forgeAccessKey]: access } } as never)
+
+    expect(createProviderRuntime.mock.lastCall?.[0].environment).toMatchObject({
+      GIT_AUTHOR_NAME: "bot[bot]",
+      GIT_AUTHOR_EMAIL: "user@example.com",
+      GIT_COMMITTER_NAME: "bot[bot]",
+      GIT_COMMITTER_EMAIL: "1+bot[bot]@users.noreply.github.com",
+    })
+  })
+
+  it("scopes the Agent forge access environment to the pull request when the managed checkout is disabled", async () => {
     const threadId = "thread-github-environment-no-checkout"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
     // Multi-installation GitHub Apps can only resolve credentials for a repository.
-    const access = vi.fn(async (input?: { repository?: string }) => {
-      if (!input?.repository) throw new Error("credentials require a repository")
-      const token = input.repository === "contributor/portal" ? "fork-token" : "installation-token"
-      return { env: { GH_TOKEN: token }, token }
-    })
+    const access = vi.fn(async (_context: unknown, scope: { repository: string }) => ({ token: scope.repository === "contributor/portal" ? "fork-token" : "installation-token" }))
     const base = context(threadId)
     base.context.set("pullRequest", {
       pullRequest: {
@@ -276,26 +608,21 @@ describe("Provider Agent Driver", () => {
       },
       repository: { fullName: "acme/portal", name: "portal" },
     })
-    await createProviderAgentAdapter({ provider: "codex" }).generate({ ...base, runtime: { ...base.runtime, githubIdentity: { access } } } as never)
+    await createProviderAgentAdapter({ provider: "codex" }).generate({ ...base, runtime: { ...base.runtime, [forgeAccessKey]: access } } as never)
 
-    expect(access).toHaveBeenCalledWith(expect.objectContaining({ repository: "acme/portal" }))
-    expect(access).toHaveBeenCalledWith(expect.objectContaining({ repository: "contributor/portal" }))
-    expect(access).not.toHaveBeenCalledWith(expect.not.objectContaining({ repository: expect.any(String) }))
+    expect(access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ repository: "acme/portal" }))
+    expect(access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ repository: "contributor/portal" }))
     expect(createProviderRuntime.mock.lastCall?.[0].environment).toMatchObject({
       GH_TOKEN: "installation-token",
-      VITEHUB_GITHUB_HEAD_TOKEN: "fork-token",
+      GIT_CONFIG_KEY_2: "http.https://github.com/contributor/portal.git.extraheader",
     })
   })
 
-  it("scopes the Agent GitHub environment to the pull request from the Babysitter input context", async () => {
+  it("scopes the Agent forge access environment to the pull request from the Babysitter input context", async () => {
     const threadId = "thread-babysitter-github-environment"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
     // Multi-installation GitHub Apps can only resolve credentials for a repository.
-    const access = vi.fn(async (input?: { repository?: string }) => {
-      if (!input?.repository) throw new Error("credentials require a repository")
-      const token = input.repository === "contributor/portal" ? "fork-token" : "installation-token"
-      return { env: { GH_TOKEN: token }, token }
-    })
+    const access = vi.fn(async (_context: unknown, scope: { repository: string }) => ({ token: scope.repository === "contributor/portal" ? "fork-token" : "installation-token" }))
     const base = context(threadId)
     // Babysitter passes these flat fields directly as the Agent input context.
     base.context.set("preparedCheckout", "/caller/prepared-checkout")
@@ -306,24 +633,20 @@ describe("Provider Agent Driver", () => {
     base.context.set("pullRequestSourceRepository", "contributor/portal")
     base.context.set("pullRequestTitle", "Fix portal")
     base.context.set("pullRequestUrl", "https://github.com/acme/portal/pull/42")
-    await createProviderAgentAdapter({ provider: "codex" }).generate({ ...base, runtime: { ...base.runtime, githubIdentity: { access } } } as never)
+    await createProviderAgentAdapter({ provider: "codex" }).generate({ ...base, runtime: { ...base.runtime, [forgeAccessKey]: access } } as never)
 
-    expect(access).toHaveBeenCalledWith(expect.objectContaining({ repository: "acme/portal" }))
-    expect(access).toHaveBeenCalledWith(expect.objectContaining({ repository: "contributor/portal" }))
-    expect(access).not.toHaveBeenCalledWith(expect.not.objectContaining({ repository: expect.any(String) }))
+    expect(access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ repository: "acme/portal" }))
+    expect(access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ repository: "contributor/portal" }))
     expect(createProviderRuntime.mock.lastCall?.[0].environment).toMatchObject({
       GH_TOKEN: "installation-token",
-      VITEHUB_GITHUB_HEAD_TOKEN: "fork-token",
+      GIT_CONFIG_KEY_2: "http.https://github.com/contributor/portal.git.extraheader",
     })
   })
 
   it("adds fork credentials while preserving base API access in the Driver environment", async () => {
     const threadId = "thread-github-fork-environment"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
-    const access = vi.fn(async (input?: { repository?: string }) => {
-      const token = input?.repository === "contributor/portal" ? "fork-token" : "installation-token"
-      return { env: { GH_TOKEN: token }, token }
-    })
+    const access = vi.fn(async (_context: unknown, scope: { repository: string }) => ({ token: scope.repository === "contributor/portal" ? "fork-token" : "installation-token" }))
     const base = context(threadId)
     base.context.set("pullRequest", {
       pullRequest: {
@@ -333,16 +656,17 @@ describe("Provider Agent Driver", () => {
       },
       repository: { fullName: "acme/portal", name: "portal" },
     })
-    await createProviderAgentAdapter({ provider: "codex" }).generate({ ...base, runtime: { ...base.runtime, githubIdentity: { access } } } as never)
+    await createProviderAgentAdapter({ provider: "codex" }).generate({ ...base, runtime: { ...base.runtime, [forgeAccessKey]: access } } as never)
 
-    expect(access).toHaveBeenCalledWith(expect.objectContaining({ repository: "acme/portal" }))
-    expect(access).toHaveBeenCalledWith(expect.objectContaining({ repository: "contributor/portal" }))
+    expect(access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ repository: "acme/portal" }))
+    expect(access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ repository: "contributor/portal" }))
     expect(createProviderRuntime.mock.lastCall?.[0].environment).toMatchObject({
       GH_TOKEN: "installation-token",
-      VITEHUB_GITHUB_HEAD_TOKEN: "fork-token",
-      GIT_CONFIG_COUNT: "5",
-      GIT_CONFIG_KEY_1: "credential.https://github.com/contributor/portal.helper",
-      GIT_CONFIG_KEY_3: "credential.https://github.com/contributor/portal.git.helper",
+      GIT_CONFIG_COUNT: "4",
+      GIT_CONFIG_KEY_0: "http.https://github.com/acme/portal.git.extraheader",
+      GIT_CONFIG_KEY_1: "http.https://github.com/acme/portal.extraheader",
+      GIT_CONFIG_KEY_2: "http.https://github.com/contributor/portal.git.extraheader",
+      GIT_CONFIG_KEY_3: "http.https://github.com/contributor/portal.extraheader",
     })
   })
 
@@ -378,6 +702,17 @@ describe("Provider Agent Driver", () => {
     expect(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs || "").not.toContain("allow_login_shell")
   })
 
+  // An SSH runner's login shell reads /etc/profile, which sets PATH again on Debian and drops Codex's apply_patch folder.
+  it.each([
+    ["a launch", { launch: () => ({ command: "ssh", args: ["runner"] }) }],
+    ["driver.env PATH", { env: { PATH: "/app/node_modules/.bin:/usr/bin:/bin" } }],
+  ] as const)("runs Codex without a login shell with %s", async (_name, options) => {
+    const threadId = "thread-codex-login-shell"
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    await createProviderAgentAdapter({ provider: "codex", ...options }).generate(context(threadId) as never)
+    expect(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs).toContain('-c "allow_login_shell=false"')
+  })
+
   it.each([false, true])("keeps the primary browser environment out of auxiliary providers with launcher %s", async (customLaunch) => {
     const threadId = "thread-browser-auxiliary"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
@@ -393,7 +728,9 @@ describe("Provider Agent Driver", () => {
 
     expect(createProviderRuntime.mock.lastCall?.[0].environment).not.toHaveProperty("AGENT_BROWSER_SESSION")
     expect(createProviderRuntime.mock.lastCall?.[0].environment?.PATH).not.toContain("/managed/bin")
-    expect(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs || "").not.toContain("allow_login_shell")
+    // Only the launch turns off login shells here, not the primary browser PATH.
+    if (customLaunch) expect(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs).toContain("allow_login_shell=false")
+    else expect(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs || "").not.toContain("allow_login_shell")
     expect(launch).toHaveBeenCalledTimes(customLaunch ? 1 : 0)
   })
 
@@ -410,7 +747,6 @@ describe("Provider Agent Driver", () => {
     })
     await adapter.generate(runContext as never)
     expect(createProviderRuntime.mock.lastCall?.[0].environment).toHaveProperty("VITEHUB_BROWSER_ACTIVE", "1")
-    expect(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs || "").not.toContain("allow_login_shell")
     expect(launch).toHaveBeenCalledTimes(customLaunch ? 1 : 0)
 
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
@@ -463,8 +799,9 @@ describe("Provider Agent Driver", () => {
   it.each(["codex", "claude-code"] as const)("resolves %s gateway secrets with invocation purpose", async (provider) => {
     const threadId = "thread-gateway-purpose"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
-    const apiKey = vi.fn(({ purpose }: AgentProviderCredentialContext) => purpose === "invocation" ? "proxy-key" : undefined)
-    const header = vi.fn(({ purpose }: AgentProviderCredentialContext) => purpose === "invocation" ? "client-id" : undefined)
+    // The Agent passes its credential context to gateway resolvers, with the Invocation purpose.
+    const apiKey = vi.fn((context: AiGatewayContext) => Reflect.get(context, "purpose") === "invocation" ? "proxy-key" : undefined)
+    const header = vi.fn((context: AiGatewayContext) => Reflect.get(context, "purpose") === "invocation" ? "client-id" : undefined)
     await createProviderAgentAdapter({
       gateway: cliproxy({ url: "https://proxy.example", apiKey, headers: { "X-Client": header } }),
       provider,
@@ -536,7 +873,7 @@ describe("Provider Agent Driver", () => {
     const threadId = "thread-gateway-conflict"
     await expect(createProviderAgentAdapter({
       env: async () => ({ [variable]: "https://other.example" }),
-      gateway: defineGateway({ name: "proxy", baseURL: { "claude-code": "https://proxy.example" }, apiKey: "k" }),
+      gateway: defineAiGateway({ name: "proxy", baseURL: { "claude-code": "https://proxy.example" }, apiKey: "k" }),
       provider: "claude-code",
     }).generate(context(threadId) as never)).rejects.toThrow(`driver.gateway sets ${variable}`)
   })
@@ -597,7 +934,7 @@ describe("Provider Agent Driver", () => {
     await createProviderAgentAdapter({ launch, provider: "codex" }).generate(invocation as never)
 
     expect(launch).toHaveBeenCalledWith(expect.objectContaining({
-      requiredEnvironment: ["VITEHUB_BROWSER_ACTIVE", "T3_MCP_BEARER_TOKEN"],
+      requiredEnvironment: ["VITEHUB_BROWSER_ACTIVE", "VITEHUB_MCP_BEARER_TOKEN"],
     }))
   })
 
@@ -611,7 +948,7 @@ describe("Provider Agent Driver", () => {
         const binaryPath = String(options?.settings?.binaryPath)
         const launched = spawnSync(binaryPath, [], {
           encoding: "utf8",
-          env: { ...options?.environment, T3_MCP_BEARER_TOKEN: secret },
+          env: { ...options?.environment, VITEHUB_MCP_BEARER_TOKEN: secret },
         })
         expect(launched.status).toBe(5)
         const persisted = await readFile(join(binaryPath, "..", "provider-launch-failure.json"), "utf8")
@@ -627,9 +964,9 @@ describe("Provider Agent Driver", () => {
     try {
       await createProviderAgentAdapter({
         env: { SHORT_TOKEN: shortSecret },
-        gateway: defineGateway({ name: "proxy", baseURL: { codex: "http://127.0.0.1:8317/v1" }, apiKey: "gateway-proxy-secret" }),
+        gateway: defineAiGateway({ name: "proxy", baseURL: { codex: "http://127.0.0.1:8317/v1" }, apiKey: "gateway-proxy-secret" }),
         launch: {
-          args: ["-e", 'process.stderr.write(`runner failed token=${process.env.T3_MCP_BEARER_TOKEN} short=${process.env.SHORT_TOKEN} label=ordinary-value proxy=${process.env.VITEHUB_GATEWAY_API_KEY}\\n`);process.exit(5)'],
+          args: ["-e", 'process.stderr.write(`runner failed token=${process.env.VITEHUB_MCP_BEARER_TOKEN} short=${process.env.SHORT_TOKEN} label=ordinary-value proxy=${process.env.VITEHUB_GATEWAY_API_KEY}\\n`);process.exit(5)'],
           command: process.execPath,
         },
         provider: "codex",
@@ -672,7 +1009,7 @@ describe("Provider Agent Driver", () => {
         const persistedDiagnostic: unknown = JSON.parse(persisted)
         expect(persisted).not.toContain(databaseUrl)
         expect(persisted).not.toContain(leakedSuffix)
-        if (!isRuntimeRecord(persistedDiagnostic) || !hasRuntimeType(persistedDiagnostic.stderr, "string")) {
+        if (!isRuntimeRecord(persistedDiagnostic) || typeof persistedDiagnostic.stderr !== "string") {
           throw new TypeError("Expected the persisted provider launch diagnostic to contain stderr.")
         }
         expect(Buffer.byteLength(persistedDiagnostic.stderr)).toBeLessThanOrEqual(stderrLimit)
@@ -742,6 +1079,52 @@ describe("Provider Agent Driver", () => {
         stderr: "launcher stopped before handshake",
       },
     })
+  })
+
+  it("launches a provider again when it exits before its first event", async () => {
+    const threadId = "thread-launch-retry"
+    const root = await mkdtemp(join(tmpdir(), "vitehub-session-log-"))
+    const logPath = join(root, "events.ndjson")
+    const sessionLog = vi.fn(() => logPath)
+    const failedLaunch = {
+      async onStartSession() {
+        const options = createProviderRuntime.mock.lastCall?.[0]
+        spawnSync(String(options?.settings?.binaryPath), [], { encoding: "utf8", env: options?.environment })
+        throw new Error("Codex App Server process exited with code 1")
+      },
+    }
+    runtime(threadId, [], failedLaunch)
+    runtime(threadId, [], failedLaunch)
+    runtime(threadId, [
+      event("content.delta", threadId, { delta: "ready", streamKind: "assistant_text" }, { itemId: "message-1", turnId: "turn-1" }),
+      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+    ])
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const launches = createProviderRuntime.mock.calls.length
+    providerLaunchRetry.delaysMs = [1, 1]
+    try {
+      const result = await createProviderAgentAdapter({
+        launch: {
+          args: ["-e", 'require("node:fs").writeSync(2, "failed to initialize sqlite state runtime\\n");process.exit(1)'],
+          command: process.execPath,
+        },
+        provider: "codex",
+        sessionLog,
+        // SAFETY: This fixture supplies the minimal provider invocation context needed to exercise a relaunch.
+      }).generate(context(threadId) as never)
+
+      expect(result).toMatchObject({ text: "ready", sessionLog: logPath })
+      expect(sessionLog).toHaveBeenCalledOnce()
+      expect((await readFile(logPath, "utf8")).match(/"type":"meta"/g)).toHaveLength(1)
+      expect(createProviderRuntime.mock.calls.length - launches).toBe(3)
+      expect(warn).toHaveBeenCalledTimes(2)
+      expect(warn.mock.calls[0]?.[1]).toBe("failed to initialize sqlite state runtime")
+    }
+    finally {
+      providerLaunchRetry.delaysMs = []
+      warn.mockRestore()
+      await rm(root, { force: true, recursive: true })
+    }
   })
 
   it("bounds diagnostics while forwarding high-volume provider stderr", async () => {
@@ -829,6 +1212,37 @@ describe("Provider Agent Driver", () => {
     }
   })
 
+  it.skipIf(process.platform !== "linux")("stops tool processes that left the provider process group when the pass ends", async () => {
+    const threadId = "thread-pass-setsid-leftover"
+    let leftover: number | undefined
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      async onSendTurn() {
+        // A tool command that starts a new session, like a hung `pnpm exec` that Codex gave up on.
+        const environment = createProviderRuntime.mock.lastCall?.[0].environment
+        const tool = spawn("sh", ["-c", "setsid sh -c 'echo $$; exec sleep 600 >/dev/null' &"], { env: environment, stdio: ["ignore", "pipe", "ignore"] })
+        let output = ""
+        for await (const chunk of tool.stdout) output += chunk
+        leftover = Number(output.trim())
+      },
+    })
+    // A killed orphan can stay a zombie until its new parent reaps it.
+    const running = (pid: number) => readFile(`/proc/${pid}/stat`, "utf8").then(stat => !/\) Z /.test(stat), () => false)
+    try {
+      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+      await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
+      expect(leftover).toBeGreaterThan(0)
+      await expect.poll(() => running(leftover!)).toBe(false)
+    }
+    finally {
+      if (leftover) {
+        try {
+          process.kill(leftover, "SIGKILL")
+        }
+        catch {}
+      }
+    }
+  })
+
   it.each([false, true])("captures provider files before cleanup (callback failure: %s)", async (fail) => {
     const threadId = `thread-exit-evidence-${fail}`
     const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
@@ -838,7 +1252,8 @@ describe("Provider Agent Driver", () => {
       expect(provider.close).toHaveBeenCalledOnce()
       expect(abortSignal.aborted).toBe(false)
       root = cwd
-      expect(await readFile(join(cwd, "AGENTS.md"), "utf8")).toContain("exit evidence instructions")
+      expect(await readFile(join(cwd, "AGENTS.md"), "utf8")).toBe("")
+      expect(launchedCodexDeveloperInstructions()).toBe("exit evidence instructions")
       evidence = await readFile(join(cwd, "proof.txt"), "utf8")
       if (fail) throw new Error("evidence failed")
     })
@@ -1007,6 +1422,13 @@ describe("Provider Agent Driver", () => {
       context("thread-dynamic-launch-args") as never,
     )).rejects.toThrow("resolved driver.env.T3CODE_CODEX_LAUNCH_ARGS")
     await expect(createProviderAgentAdapter({
+      env: () => ({ T3_MCP_BEARER_TOKEN: "token" }),
+      provider: "codex",
+    }).generate(
+      // SAFETY: This fixture intentionally supplies the minimal provider request context under test.
+      context("thread-dynamic-old-mcp-token") as never,
+    )).rejects.toMatchObject({ code: "AGENT_MCP_BEARER_TOKEN_RENAMED" })
+    await expect(createProviderAgentAdapter({
       // SAFETY: This invalid fixture exercises the runtime launch validation boundary.
       launch: () => ({ args: [1], command: "wrapper" } as never),
       provider: "codex",
@@ -1167,6 +1589,8 @@ describe("Provider Agent Driver", () => {
     const durableStore = await lastDurableProviderSessionStore()
     expect(await durableStore.get(persistedThreadId)).toEqual({
       __vitehubProviderSessionCursor: "ready",
+      // #2636 records the digest of the Codex developer instructions that started the session.
+      instructions: expect.stringMatching(/^[0-9a-f]{64}$/),
       value: "durable-cursor",
     })
 
@@ -1185,6 +1609,8 @@ describe("Provider Agent Driver", () => {
 
     expect(await durableStore.get(persistedThreadId)).toEqual({
       __vitehubProviderSessionCursor: "ready",
+      // #2636 records the digest of the Codex developer instructions that started the session.
+      instructions: expect.stringMatching(/^[0-9a-f]{64}$/),
       value: "durable-cursor",
     })
   })
@@ -1230,6 +1656,8 @@ describe("Provider Agent Driver", () => {
     await recovery
     expect(await durableStore.get(persistedThreadId)).toEqual({
       __vitehubProviderSessionCursor: "ready",
+      // #2636 records the digest of the Codex developer instructions that started the session.
+      instructions: expect.stringMatching(/^[0-9a-f]{64}$/),
       value: "recovered-cursor",
     })
   })
@@ -1455,7 +1883,7 @@ describe("Provider Agent Driver", () => {
     const homes = calls.map(call => (call[0].settings as { homePath: string }).homePath)
     expect(new Set(homes).size).toBe(1)
     expect(credentials).toHaveBeenCalledTimes(3)
-    expect(credentials.mock.calls[0]?.[0]).toMatchObject({ abortSignal: undefined, actor: { id: "actor" }, invoker: { id: "invoker" } })
+    expect(credentials.mock.calls[0]?.[0]).toMatchObject({ abortSignal: undefined, invoker: { id: "invoker" } })
     await expect(readFile(`${homes[0]}/auth.json`, "utf8")).resolves.toBe('{"OPENAI_API_KEY":"rotated"}\n')
     await expect(readFile(`${homes[0]}/config.toml`, "utf8")).resolves.toBe('model = "gpt-5.6"\ncli_auth_credentials_store = "file"\n\n[projects."/workspace"]\ntrust_level = "trusted"\n')
     expect((await stat(homes[0])).mode & 0o777).toBe(0o700)
@@ -2166,6 +2594,113 @@ cli_auth_credentials_store = "keyring"
     await expect(access(homePath!)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
+  it("gives a local invocation a private TMPDIR and removes it after the turn", async () => {
+    const threadId = "thread-private-tmpdir"
+    let environment: Record<string, string> | undefined
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      onStartSession: async () => {
+        environment = createProviderRuntime.mock.lastCall?.[0].environment
+        // A provider command leaves a fixture and a Node.js compile cache entry.
+        await mkdir(join(environment!.TMPDIR!, "node-compile-cache"), { recursive: true })
+        await writeFile(join(environment!.TMPDIR!, "node-compile-cache", "entry"), "cache")
+      },
+    })
+
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
+
+    const temporary = environment?.TMPDIR
+    expect(temporary?.startsWith(join(tmpdir(), "vitehub-provider-tmp-"))).toBe(true)
+    expect(environment).toMatchObject({ TEMP: temporary, TMP: temporary })
+    await expect(access(dirname(temporary!))).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("removes the private TMPDIR after a failed turn", async () => {
+    const threadId = "thread-private-tmpdir-failed"
+    let temporary: string | undefined
+    runtime(threadId, [event("turn.completed", threadId, { errorMessage: "provider failed", state: "failed" }, { turnId: "turn-1" })], {
+      beforeEvent: async () => {
+        temporary = createProviderRuntime.mock.lastCall?.[0].environment?.TMPDIR
+      },
+    })
+
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await expect(createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId) as never)).rejects.toThrow("provider failed")
+
+    expect(temporary).toBeDefined()
+    await expect(access(dirname(temporary!))).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("removes the private TMPDIR after cancellation", async () => {
+    const threadId = "thread-private-tmpdir-aborted"
+    const controller = new AbortController()
+    const deferredCleanup: Promise<unknown>[] = []
+    let temporary: string | undefined
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      beforeEvent: async () => {
+        temporary = createProviderRuntime.mock.lastCall?.[0].environment?.TMPDIR
+        controller.abort(new DOMException("cancelled", "AbortError"))
+      },
+    })
+    const runContext = context(threadId, { input: { abortSignal: controller.signal, prompt: "hello" } })
+    // SAFETY: This fixture replaces waitUntil with the same promise-accepting runtime contract.
+    runContext.runtime.waitUntil = ((cleanup: Promise<unknown>) => {
+      deferredCleanup.push(cleanup)
+    }) as never
+
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await expect(createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)).rejects.toThrow("cancelled")
+
+    expect(temporary).toBeDefined()
+    await Promise.allSettled(deferredCleanup)
+    await expect(access(dirname(temporary!))).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("keeps a TMPDIR that driver.env supplies", async () => {
+    const threadId = "thread-configured-tmpdir"
+    const configured = await mkdtemp(join(tmpdir(), "vitehub-configured-tmpdir-test-"))
+    try {
+      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+
+      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+      await createProviderAgentAdapter({ env: { TMPDIR: configured }, provider: "codex" }).generate(context(threadId) as never)
+
+      expect(createProviderRuntime.mock.lastCall?.[0].environment?.TMPDIR).toBe(configured)
+      await expect(access(configured)).resolves.toBeUndefined()
+    }
+    finally {
+      await rm(configured, { force: true, recursive: true })
+    }
+  })
+
+  it("removes a private TMPDIR only after its owner process stops", async () => {
+    const processNamespace = await readlink("/proc/self/ns/pid").catch(() => undefined)
+    const stale = await mkdtemp(join(tmpdir(), "vitehub-provider-tmp-"))
+    await writeFile(join(stale, ".vitehub-owner.json"), `${JSON.stringify({
+      hostname: hostname(),
+      pid: 2_147_483_647,
+      processNamespace,
+      startedAt: "stale process identity",
+    })}\n`, { mode: 0o600 })
+    await mkdir(join(stale, "tmp", "vitehub-fixture"), { recursive: true })
+    // Without an owner record, ViteHub cannot prove that the root is unused.
+    const unknown = await mkdtemp(join(tmpdir(), "vitehub-provider-tmp-"))
+    try {
+      const threadId = "thread-scavenge-private-tmpdir"
+      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+
+      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+      await createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId) as never)
+
+      await vi.waitFor(async () => await expect(access(stale)).rejects.toMatchObject({ code: "ENOENT" }))
+      await expect(access(unknown)).resolves.toBeUndefined()
+    }
+    finally {
+      await rm(stale, { force: true, recursive: true })
+      await rm(unknown, { force: true, recursive: true })
+    }
+  })
+
   it("scavenges an invocation-private credential root abandoned by a dead process", async () => {
     const staleRoot = await mkdtemp(join(tmpdir(), "vitehub-codex-process-"))
     const processNamespace = await readlink("/proc/self/ns/pid").catch(() => undefined)
@@ -2465,8 +3000,64 @@ cli_auth_credentials_store = "keyring"
     else expect(session).not.toHaveProperty("approvalPolicy")
   })
 
+  it("gives Codex edit sandboxes the network and package caches that driver.workspaceWrite grants", async () => {
+    const home = await mkdtemp(join(tmpdir(), "vitehub-workspace-write-"))
+    const store = join(home, "store")
+    try {
+      for (const [permissions, expected] of [["allow-edits-unattended", true], ["allow-edits", true], ["allow-all", false], ["ask", false]] as const) {
+        const threadId = `thread-workspace-write-${permissions}`
+        const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+        await createProviderAgentAdapter({
+          provider: "codex",
+          permissions,
+          env: { HOME: home, npm_config_store_dir: store },
+          workspaceWrite: { network: true, packageCaches: true },
+          // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+        }).generate(context(threadId) as never)
+        const session = provider.startSession.mock.calls[0]?.[0]
+        if (!expected) {
+          expect(session).not.toHaveProperty("sandboxPolicy")
+          continue
+        }
+        expect(session).toHaveProperty("sandboxPolicy", {
+          type: "workspaceWrite",
+          networkAccess: true,
+          writableRoots: [store, join(home, ".local/share/pnpm"), join(home, ".cache/pnpm"), join(home, ".cache/node/corepack"), join(home, ".npm")],
+        })
+        await expect(stat(join(home, ".cache/node/corepack"))).resolves.toMatchObject({})
+      }
+      const threadId = "thread-workspace-write-network-only"
+      const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+      await createProviderAgentAdapter({ provider: "codex", permissions: "allow-edits-unattended", workspaceWrite: { network: true } }).generate(context(threadId) as never)
+      expect(provider.startSession.mock.calls[0]?.[0]).toHaveProperty("sandboxPolicy", { type: "workspaceWrite", networkAccess: true, writableRoots: [] })
+    }
+    finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it("preauthorizes only assigned host tools for unattended Codex edits", async () => {
+    const threadId = "thread-unattended-host-tools";
+    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })]);
+    // SAFETY: This fixture uses the same host tool contract as an Agent Capability.
+    await createProviderAgentAdapter({ provider: "codex", permissions: "allow-edits-unattended" }).generate(context(threadId, {
+      tools: { pushRepair: { inputSchema: { type: "object", properties: {} }, execute: async () => ({ pushed: true }) } },
+    }) as never);
+    const args = String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs);
+    expect(args).toMatch(/mcp_servers\.vitehub-invocation\.url="http:\/\/127\.0\.0\.1:\d+\/mcp"/);
+    expect(args).toContain('mcp_servers.vitehub-invocation.tools={"pushRepair"={approval_mode="approve"}}');
+    expect(args).toContain('mcp_servers.vitehub-invocation.bearer_token_env_var="VITEHUB_MCP_BEARER_TOKEN"');
+    expect(args).not.toContain("mcp_servers.vitehub.");
+    expect(args).toContain('shell_environment_policy.set.VITEHUB_MCP_BEARER_TOKEN=""');
+    expect(args).not.toContain("shell_environment_policy.exclude=");
+    expect(createProviderRuntime.mock.lastCall?.[0].environment?.VITEHUB_MCP_BEARER_TOKEN).toEqual(expect.any(String));
+    expect(args).not.toContain("default_tools_approval_mode");
+    expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ runtimeMode: "auto-accept-edits", approvalPolicy: "never", mcp: undefined }));
+  });
+
   it("keeps provider session state for the lifetime of an Agent Definition", async () => {
-    const agent = defineAgent({ driver: "codex", runtime: false })
+    const agent = defineAgent({ driver: codexDriver(), runtime: false })
 
     // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(agent.resolve(context("thread-definition") as never)).resolves.toBe(
@@ -2497,7 +3088,7 @@ cli_auth_credentials_store = "keyring"
 
     expect(events.map(item => item.type)).toEqual([
       "data-agent-event",
-      "text-delta",
+      "reasoning-delta",
       "tool-call",
       "tool-result",
       "approval-request",
@@ -2506,7 +3097,7 @@ cli_auth_credentials_store = "keyring"
       "usage",
       "finish",
     ])
-    expect(events[1]).toMatchObject({ phase: "commentary", text: "thinking" })
+    expect(events[1]).toEqual({ id: "reasoning_text:turn-1:0", text: "thinking", type: "reasoning-delta" })
     expect(events[6]).toMatchObject({ phase: "final", text: "done" })
     expect(events[7]).toMatchObject({ usageRecord: { usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } } })
     expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ runtimeMode: "approval-required", threadId }))
@@ -2708,6 +3299,79 @@ cli_auth_credentials_store = "keyring"
     expect(result.usageRecord.calls[0].usage).toBeUndefined()
   })
 
+  it.each(["codex", "claude-code"] as const)("uses authoritative terminal turn usage from %s after itemless snapshots", async provider => {
+    const threadId = `thread-terminal-usage-${provider}`
+    const tokenUsage = { usageStatus: "complete", usageScope: "main_agent", hasSubagents: true, inputTokens: 9, cachedInputTokens: 3, cacheCreationTokens: 1, outputTokens: 3, reasoningTokens: 1 }
+    runtime(threadId, [
+      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 4, outputTokens: 1 } }),
+      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 5, outputTokens: 2 } }),
+      event("turn.completed", threadId, { state: "completed", tokenUsage }, { turnId: "turn-1" }),
+    ])
+    const result = await createProviderAgentAdapter({ model: "test-model", provider }).generate(context(threadId) as never)
+    if (!isRuntimeRecord(result)) throw new Error("Expected provider result")
+    expect(result.usageRecord).toMatchObject({
+      model: "test-model",
+      provider,
+      raw: tokenUsage,
+      usage: {
+        inputTokens: 9, outputTokens: 3, totalTokens: 12,
+        inputTokenDetails: { cacheReadTokens: 3, cacheWriteTokens: 1 },
+        outputTokenDetails: { reasoningTokens: 1 },
+        details: { usageStatus: "complete", usageScope: "main_agent", hasSubagents: true },
+      },
+    })
+  })
+
+  it.each(["failed", "aborted"] as const)("emits partial terminal usage before a %s turn error", async terminal => {
+    const threadId = `thread-terminal-partial-${terminal}`
+    const tokenUsage = { usageStatus: "partial", usageScope: "main_agent", hasSubagents: false, inputTokens: 7, cachedInputTokens: 2, outputTokens: 3, reasoningTokens: 1 }
+    runtime(threadId, [event(terminal === "failed" ? "turn.completed" : "turn.aborted", threadId,
+      terminal === "failed" ? { state: "failed", errorMessage: "terminal failure", tokenUsage } : { reason: "terminal interruption", tokenUsage }, { turnId: "turn-1" })])
+    const events: StreamEvent[] = []
+    const read = async () => {
+      // SAFETY: The provider adapter's stream returns normalized Agent stream events.
+      const output = await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never) as AsyncIterable<StreamEvent>
+      for await (const value of output) events.push(value)
+    }
+    await expect(read()).rejects.toThrow(/terminal failure|terminal interruption/)
+    expect(events.find(value => value.type === "usage")).toMatchObject({ usageRecord: { raw: tokenUsage,
+      usage: { inputTokens: 7, outputTokens: 3, totalTokens: 10, details: { usageStatus: "partial", usageScope: "main_agent" } } } })
+  })
+
+  it("emits terminal usage before propagating external cancellation", async () => {
+    const threadId = "thread-external-abort-usage"
+    const controller = new AbortController()
+    const failure = new Error("external cancellation")
+    const tokenUsage = { usageStatus: "partial", usageScope: "main_agent", hasSubagents: false, inputTokens: 7, outputTokens: 3 }
+    runtime(threadId, [event("turn.aborted", threadId, {
+      get reason() { controller.abort(failure); return "cancelled" },
+      tokenUsage,
+    }, { turnId: "turn-1" })])
+    const events: StreamEvent[] = []
+    const read = async () => {
+      // SAFETY: The provider adapter stream returns normalized Agent events.
+      const output = await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId, {
+        input: { abortSignal: controller.signal, prompt: "hello" },
+      }) as never) as AsyncIterable<StreamEvent>
+      for await (const value of output) events.push(value)
+    }
+    await expect(read()).rejects.toBe(failure)
+    expect(events.filter(value => value.type === "usage")).toMatchObject([
+      { usageRecord: { usage: { inputTokens: 7, outputTokens: 3, totalTokens: 10 } } },
+    ])
+  })
+
+  it("retains measured snapshots when terminal usage is unavailable", async () => {
+    const threadId = "thread-terminal-unavailable"
+    runtime(threadId, [
+      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 4, outputTokens: 1, totalProcessedTokens: 5 } }),
+      event("turn.completed", threadId, { state: "completed", tokenUsage: { usageStatus: "unavailable", usageScope: "main_agent", hasSubagents: false } }, { turnId: "turn-1" }),
+    ])
+    const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
+    if (!isRuntimeRecord(result)) throw new Error("Expected provider result")
+    expect(result.usageRecord).toMatchObject({ usage: { inputTokens: 4, outputTokens: 1, totalTokens: 5 } })
+  })
+
   it("keeps accumulated usage unknown when a distinct response lacks its partition", async () => {
     const threadId = "thread-partial-usage-update"
     runtime(threadId, [
@@ -2754,10 +3418,35 @@ cli_auth_credentials_store = "keyring"
     ])
 
     const events = await collect(await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never)) as StreamEvent[]
-    expect(events.filter(event => event.type === "text-delta")).toEqual([
-      { id: "reasoning_summary_text:reasoning-1:0", phase: "commentary", text: "**Reading related facts**", type: "text-delta" },
+    expect(events.filter(event => event.type === "text-delta" || event.type === "reasoning-delta")).toEqual([
+      { id: "reasoning_summary_text:reasoning-1:0", text: "**Reading related facts**", type: "reasoning-delta" },
       { id: "assistant_text:message-1:0", messageId: "message-1", phase: "commentary", text: "I’m also applying the evidence skill.", type: "text-delta" },
     ])
+  })
+
+  it("labels Codex reasoning text as reasoning, keeps it out of the result, and keeps other progress as commentary", async () => {
+    const threadId = "thread-reasoning-phase"
+    runtime(threadId, [
+      event("content.delta", threadId, { delta: "**Previewing old output**", streamKind: "reasoning_text" }, { itemId: "rs-1", turnId: "turn-1" }),
+      event("content.delta", threadId, { delta: "- Read the files", streamKind: "plan_text" }, { itemId: "plan-1", turnId: "turn-1" }),
+      event("content.delta", threadId, { delta: "Done.", streamKind: "assistant_text" }, { itemId: "answer", turnId: "turn-1" }),
+      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+    ])
+    const adapter = createProviderAgentAdapter({ provider: "codex" })
+
+    const events = await collect(await adapter.stream!(context(threadId) as never)) as StreamEvent[]
+    expect(events.filter(event => event.type === "text-delta" || event.type === "reasoning-delta")).toEqual([
+      { id: "reasoning_text:rs-1:0", text: "**Previewing old output**", type: "reasoning-delta" },
+      { id: "plan_text:plan-1:0", phase: "commentary", text: "- Read the files", type: "text-delta" },
+      { id: "assistant_text:answer:0", messageId: "answer", phase: "final", text: "Done.", type: "text-delta" },
+    ])
+
+    runtime("thread-reasoning-result", [
+      event("content.delta", "thread-reasoning-result", { delta: "**Previewing old output**", streamKind: "reasoning_summary_text" }, { itemId: "rs-1", turnId: "turn-1" }),
+      event("content.delta", "thread-reasoning-result", { delta: "Done.", streamKind: "assistant_text" }, { itemId: "answer", turnId: "turn-1" }),
+      event("turn.completed", "thread-reasoning-result", { state: "completed" }, { turnId: "turn-1" }),
+    ])
+    await expect(adapter.generate(context("thread-reasoning-result") as never)).resolves.toMatchObject({ text: "Done." })
   })
 
   it("preserves a shared message identity across final content segments", async () => {
@@ -2967,7 +3656,7 @@ cli_auth_credentials_store = "keyring"
     })
     const agent = defineAgent({ driver: codexDriver(), invocations, runtime: false })
 
-    await runAgent(agent, {
+    await runAgentWithContext(agent, {
       memo: <T>(_key: string, create: () => T) => create(),
       run: { runId, threadId },
       runtime: "vite",
@@ -3156,7 +3845,7 @@ cli_auth_credentials_store = "keyring"
       "agent.message.delta",
       "agent.stream.finish",
     ])
-    expect(traceLog.entries()[0]?.attributes?.["message.content"]).toBe("Inspecting files")
+    expect(traceLog.entries()[0]?.attributes).toMatchObject({ "message.content": "Inspecting files", "message.phase": "reasoning" })
     expect(traceLog.entries().find(entry => entry.name === "agent.tool.output")?.attributes).toMatchObject({
       "step.id": "tool-1",
       "tool.id": "tool-1",
@@ -3343,7 +4032,7 @@ cli_auth_credentials_store = "keyring"
       runtime: false,
     })
 
-    await runAgent(agent, {
+    await runAgentWithContext(agent, {
       memo: <T>(_key: string, create: () => T) => create(),
       run: { runId, threadId },
       runtime: "vite",
@@ -3491,6 +4180,138 @@ cli_auth_credentials_store = "keyring"
     expect(second.startSession).toHaveBeenCalledWith(expect.objectContaining({ model: "gpt-5.6-codex", resumeCursor: "turn-1-cursor", threadId }))
   })
 
+  it("rejects bundled Skills before starting Gemini", async () => {
+    const launch = vi.fn(() => ({ command: "gemini" }))
+    const agent = agentWithSkills(defineAgent({ driver: geminiDriver({ launch, permissions: "allow-all" }) }), { review: "Review changes." })
+    const invocation = context("thread-gemini-skills")
+    invocation.context.set(colocatedAgentSkillsContextKey, Reflect.get(agent, colocatedAgentSkillsSymbol))
+    const adapter = createProviderAgentAdapter({ launch, permissions: "allow-all", provider: "gemini" })
+    await expect(adapter.generate(invocation as never)).rejects.toThrow("cannot load Agent-owned Skills")
+    expect(launch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { provider: "gemini", homeEnv: "GEMINI_CLI_HOME", skillRoot: ".gemini/skills", model: "gemini-3.8-flash-high" },
+    { provider: "kimi", homeEnv: "KIMI_CODE_HOME", skillRoot: "skills", model: "kimi-k3" },
+  ] as const)("gives $provider the Agent's Skills in its private gateway Home", async ({ provider, homeEnv, skillRoot, model }) => {
+    const threadId = `thread-${provider}-gateway-skills`
+    const apiKey = "private-gateway-key"
+    const userHome = await mkdtemp(join(tmpdir(), `vitehub-${provider}-user-home-`))
+    await mkdir(join(userHome, skillRoot, "user-skill"), { recursive: true })
+    await writeFile(join(userHome, skillRoot, "user-skill/SKILL.md"), "# User skill\n")
+    await writeFile(join(userHome, "oauth_creds.json"), "{\"token\":\"user-token\"}")
+    const previousHome = process.env[homeEnv]
+    process.env[homeEnv] = userHome
+    let home = ""
+    let homeFiles: Record<string, string> = {}
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      async onStartSession() {
+        home = createProviderRuntime.mock.lastCall?.[0].environment?.[homeEnv] ?? ""
+        const entries = await readdir(home, { recursive: true, withFileTypes: true })
+        homeFiles = Object.fromEntries(await Promise.all(entries.filter(entry => entry.isFile()).map(async entry => {
+          const path = join(entry.parentPath, entry.name)
+          return [path.slice(home.length + 1), await readFile(path, "utf8")] as const
+        })))
+      },
+    })
+    const agent = agentWithSkills(defineAgent({ driver: { model } }), {
+      review: { "SKILL.md": "---\nname: review\ndescription: Review changes.\n---\n# Review\n", "references/checklist.md": "- tests\n" },
+    })
+    const invocation = context(threadId)
+    invocation.context.set(colocatedAgentSkillsContextKey, Reflect.get(agent, colocatedAgentSkillsSymbol))
+    try {
+      const adapter = createProviderAgentAdapter({ gateway: cliproxy({ url: "https://proxy.example", apiKey }), model, permissions: "allow-all", provider })
+      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+      await adapter.generate(invocation as never)
+    }
+    finally {
+      if (previousHome === undefined) delete process.env[homeEnv]
+      else process.env[homeEnv] = previousHome
+      await rm(userHome, { force: true, recursive: true })
+    }
+    expect(home).not.toBe("")
+    expect(home).not.toBe(userHome)
+    expect(homeFiles[`${skillRoot}/review/SKILL.md`]).toContain("# Review")
+    expect(homeFiles[`${skillRoot}/review/references/checklist.md`]).toBe("- tests\n")
+    expect(Object.keys(homeFiles).filter(path => path.includes("user-skill") || path.includes("oauth_creds"))).toEqual([])
+    expect(Object.values(homeFiles).join("\n")).not.toContain(apiKey)
+    await expect(access(home)).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it.each(["pi", "gemini", "kimi"] as const)("replays a %s gateway thread after disposing its gateway home", async (provider) => {
+    const threadId = `thread-${provider}-gateway`
+    runtime(threadId, [
+      event("content.delta", threadId, { delta: "one", streamKind: "assistant_text" }, { turnId: "turn-1" }),
+      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+    ], { resumeCursor: "deleted-session", turnResumeCursor: "deleted-session" })
+    const second = runtime(threadId, [
+      event("content.delta", threadId, { delta: "two", streamKind: "assistant_text" }, { turnId: "turn-1" }),
+      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+    ])
+    const adapter = createProviderAgentAdapter({ gateway: cliproxy({ url: "https://proxy.example", apiKey: "proxy-key" }), model: "test-model", permissions: "allow-all", provider })
+    await expect(adapter.generate(context(threadId) as never)).resolves.toMatchObject({ text: "one" })
+    await expect(adapter.generate(context(threadId, {
+      messages: [
+        { parts: [{ text: "hello", type: "text" }], role: "user" },
+        { parts: [{ text: "one", type: "text" }], role: "assistant" },
+        { parts: [{ text: "continue", type: "text" }], role: "user" },
+      ],
+      prompt: "continue",
+    }) as never)).resolves.toMatchObject({ text: "two" })
+    expect(second.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
+    expect(second.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
+      input: '<message role="user">\nhello\n</message>\n<message role="assistant">\none\n</message>\n<message role="user">\ncontinue\n</message>',
+    }))
+  })
+
+  it.each([
+    { name: "a new native thread", started: "native-b", resumed: false },
+    { name: "the same native thread", started: "native-a", resumed: true },
+    { name: "an opaque cursor", started: undefined, resumed: true },
+  ])("chooses the prompt and usage from the resumed provider thread ($name)", async ({ started, resumed }) => {
+    const threadId = `thread-resume-check-${started ?? "opaque"}`
+    const cursor = (nativeId: string) => ({ providerThread: { id: `provider-${nativeId}`, nativeThreadRef: { driver: codexDriver(), nativeId, strength: "strong" } }, version: 2 })
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      turnResumeCursor: started === undefined ? "opaque-cursor" : cursor("native-a"),
+    })
+    const raw = { totalProcessedTokens: 100 }
+    const second = runtime(threadId, [
+      event("thread.token-usage.updated", threadId, { usage: raw }),
+      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+    ], { resumeCursor: started === undefined ? "opaque-cursor" : cursor(started) })
+    const adapter = createProviderAgentAdapter({ model: "gpt-6-astra", provider: "codex" })
+    const traceLog = createTraceEventLog({ content: "content" })
+
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await adapter.generate(context(threadId) as never)
+    const secondContext = context(threadId, {
+      messages: [
+        { parts: [{ text: "hello", type: "text" }], role: "user" },
+        { parts: [{ text: "first answer", type: "text" }], role: "assistant" },
+        { parts: [{ text: "continue", type: "text" }], role: "user" },
+      ],
+      prompt: "continue",
+    })
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    const result = await adapter.generate({ ...secondContext, runtime: { ...secondContext.runtime, traceLog } } as never)
+
+    expect(second.startSession).toHaveBeenCalledWith(expect.objectContaining({
+      resumeCursor: started === undefined ? "opaque-cursor" : cursor("native-a"),
+    }))
+    expect(second.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
+      input: resumed
+        ? "continue"
+        : '<message role="user">\nhello\n</message>\n<message role="assistant">\nfirst answer\n</message>\n<message role="user">\ncontinue\n</message>',
+    }))
+    expect(result).toMatchObject({ usageRecord: { raw, usage: { totalTokens: resumed ? undefined : 100 } } })
+    const failures = traceLog.entries().filter(entry => entry.name === "agent.provider.session.resume-failed")
+    expect(failures.map(entry => entry.attributes)).toEqual(resumed ? [] : [expect.objectContaining({
+      "gen_ai.provider.name": "codex",
+      "vitehub.provider.requested_thread.id": "native-a",
+      "vitehub.provider.started_thread.id": "native-b",
+    })])
+  })
+
   it("replays message history instead of resuming an ephemeral credential Home", async () => {
     const threadId = "thread-private-credentials-resume"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
@@ -3517,13 +4338,19 @@ cli_auth_credentials_store = "keyring"
     }) as never)
 
     expect(second.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
-    expect(fetchHistoricalImage).not.toHaveBeenCalled()
-    expect(fetchLaterHistoricalImage).not.toHaveBeenCalled()
+    expect(fetchHistoricalImage).toHaveBeenCalledOnce()
+    expect(fetchLaterHistoricalImage).toHaveBeenCalledOnce()
     expect(second.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
       input: '<message role="user">\nhello\n{"mediaType":"image/png","name":"diagram.png","type":"image"}\n</message>\n<message role="assistant">\n{"input":{"path":"notes.txt"},"toolCallId":"call-1","toolName":"read_file","type":"tool-call"}\n</message>\n<message role="tool">\n{"output":{"text":"first answer"},"toolCallId":"call-1","toolName":"read_file","type":"tool-result"}\n</message>\n<message role="assistant">\n{"context":"kept"}\nhttps://example.com/notes\n</message>\n<message role="user">\n{"mediaType":"image/jpeg","name":"second.jpg","type":"image"}\n</message>\n<message role="user">\ncontinue\n</message>',
       threadId,
     }))
-    expect(second.sendTurn).toHaveBeenCalledWith(expect.not.objectContaining({ attachments: expect.anything() }))
+    // The new native thread has not seen the earlier images, so they are sent again.
+    expect(second.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
+      attachments: [
+        expect.objectContaining({ mimeType: "image/png", name: "diagram.png", sizeBytes: 3 }),
+        expect.objectContaining({ mimeType: "image/jpeg", name: "second.jpg", sizeBytes: 3 }),
+      ],
+    }))
     // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await rm(second.attachmentsDirectory as string, { force: true, recursive: true })
   })
@@ -3698,6 +4525,260 @@ cli_auth_credentials_store = "keyring"
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
+  it("sends chat history images to a new provider thread after the current ones", async () => {
+    const threadId = "thread-attachment-history"
+    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const fetchScreenshot = vi.fn(async () => new Uint8Array([1, 2, 3]))
+    const fetchExpired = vi.fn(async () => { throw new Error("403 Forbidden") })
+    const fetchTooLarge = vi.fn(async () => new Uint8Array(8))
+    const fetchCurrent = vi.fn(async () => new Uint8Array([4, 5]))
+    const adapter = createProviderAgentAdapter({ execution: { attachments: { maxBytes: 6 } }, provider: "codex" })
+
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await adapter.generate(context(threadId, {
+      messages: [
+        { id: "m-1", parts: [{ text: "please show m3 here", type: "text" }, { fetchData: fetchScreenshot, mediaType: "image/png", name: "screenshot.png", type: "image", url: "https://graph.example/hostedContents/1/$value" }], role: "user" },
+        { id: "m-2", parts: [{ fetchData: fetchExpired, mediaType: "image/png", name: "expired.png", type: "image" }], role: "user" },
+        { id: "m-3", parts: [{ fetchData: fetchTooLarge, mediaType: "image/png", name: "large.png", type: "image" }], role: "user" },
+        { id: "m-4", parts: [{ mediaType: "image/png", name: "url-only.png", type: "image", url: "https://assets.example/url-only.png" }], role: "user" },
+        { id: "m-5", parts: [{ text: "@bot open a ticket with that screenshot", type: "text" }, { fetchData: fetchCurrent, mediaType: "image/png", name: "current.png", type: "image" }], role: "user" },
+      ],
+      runtime: { ...context(threadId).runtime, run: { messageId: "m-5", runId: `run-${threadId}`, threadId } },
+    }) as never)
+
+    expect(fetchExpired).toHaveBeenCalledOnce()
+    expect(fetchTooLarge).toHaveBeenCalledOnce()
+    expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
+      attachments: [
+        expect.objectContaining({ name: "screenshot.png", sizeBytes: 3 }),
+        expect.objectContaining({ name: "current.png", sizeBytes: 2 }),
+      ],
+    }))
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
+  })
+
+  it("records which images reached the provider and why the others were left out", async () => {
+    const threadId = "thread-attachment-report"
+    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const adapter = createProviderAgentAdapter({ execution: { attachments: { maxBytes: 6 } }, provider: "codex" })
+    const traceLog = createTraceEventLog({ content: "content" })
+    const base = context(threadId)
+
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await adapter.generate({
+      ...base,
+      messages: [
+        {
+          id: "m-1",
+          parts: [
+            // Chat message selection left this message's second image out (`triggerHistory.maxImages`).
+            { data: { modelText: "[msg 1 · photo · photo (not shown)]", omittedAttachments: [{ id: "attachment-2", mediaType: "image/png", name: "older.png", reason: "max-images" }] }, id: "message-header", type: "data-chat-message-header" },
+            { fetchData: async () => new Uint8Array([1, 2, 3]), id: "attachment-1", mediaType: "image/png", name: "screenshot.png", type: "image" },
+          ],
+          role: "user",
+        },
+        { id: "m-2", parts: [{ fetchData: async () => { throw Object.assign(new Error("Forbidden"), { status: 403 }) }, id: "attachment-1", mediaType: "image/png", name: "expired.png", type: "image" }], role: "user" },
+        { id: "m-3", parts: [{ fetchData: async () => new Uint8Array(8), id: "attachment-1", mediaType: "image/jpeg", name: "large.jpg", type: "image" }], role: "user" },
+        {
+          id: "m-4",
+          parts: [
+            { data: { modelText: "[msg 4 · photo]", omittedAttachments: [{ id: "attachment-1", mediaType: "image/png", messageId: "m-0", reason: "max-age" }] }, id: "message-header", type: "data-chat-message-header" },
+            { text: "@bot what does the screenshot show?", type: "text" },
+            { fetchData: async () => new Uint8Array([4, 5]), id: "attachment-1", mediaType: "image/png", name: "current.png", type: "image" },
+          ],
+          role: "user",
+        },
+      ],
+      runtime: { ...base.runtime, run: { messageId: "m-4", runId: `run-${threadId}`, threadId }, traceLog },
+    } as never)
+
+    const [record, ...others] = traceLog.entries().filter(entry => entry.name === "agent.input.attachments")
+    expect(others).toEqual([])
+    const directory = provider.attachmentsDirectory
+    // The message, part and file name identify each image. The staging path is not recorded.
+    expect(record?.attributes?.["input.attachments.sent"]).toEqual([
+      { bytes: 3, mediaType: "image/png", messageId: "m-1", name: "screenshot.png", origin: "history", partId: "attachment-1" },
+      { bytes: 2, mediaType: "image/png", messageId: "m-4", name: "current.png", origin: "current", partId: "attachment-1" },
+    ])
+    expect(record?.attributes).toMatchObject({
+      "input.attachments.sentBytes": 5,
+      "input.attachments.sentCount": 2,
+      "input.attachments.skipped": [
+        { mediaType: "image/png", messageId: "m-1", name: "older.png", origin: "history", partId: "attachment-2", reason: "max-images" },
+        { mediaType: "image/png", messageId: "m-0", origin: "history", partId: "attachment-1", reason: "max-age" },
+        { mediaType: "image/png", messageId: "m-2", name: "expired.png", origin: "history", partId: "attachment-1", reason: "fetch-failed:403" },
+        { mediaType: "image/jpeg", messageId: "m-3", name: "large.jpg", origin: "history", partId: "attachment-1", reason: "byte-budget" },
+      ],
+      "input.attachments.skippedCount": 4,
+    })
+    expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
+      attachments: [expect.objectContaining({ name: "screenshot.png" }), expect.objectContaining({ name: "current.png" })],
+    }))
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await rm(directory as string, { force: true, recursive: true })
+  })
+
+  it.each(["claude-code", "codex"] as const)("handles an older unsupported image on a new %s thread", async (driver) => {
+    const threadId = `thread-unsupported-history-${driver}`
+    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const adapter = createProviderAgentAdapter({ provider: driver })
+    const base = context(threadId)
+    const fetchData = vi.fn(async () => new Uint8Array([1, 2]))
+
+    await adapter.generate({
+      ...base,
+      messages: [
+        { id: "m-1", parts: [{ fetchData, mediaType: "image/bmp", name: "old.bmp", type: "image" }], role: "user" },
+        { id: "m-2", parts: [{ text: "continue without the image", type: "text" }], role: "user" },
+      ],
+      runtime: { ...base.runtime, run: { messageId: "m-2", runId: `run-${threadId}`, threadId } },
+    } as never)
+
+    if (driver === "claude-code") {
+      expect(fetchData).not.toHaveBeenCalled()
+      expect(provider.sendTurn).toHaveBeenCalledWith(expect.not.objectContaining({ attachments: expect.anything() }))
+    } else {
+      expect(fetchData).toHaveBeenCalledOnce()
+      expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ attachments: [expect.objectContaining({ mimeType: "image/bmp", name: "old.bmp" })] }))
+    }
+    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
+  })
+
+  it("records an image type that the provider runtime does not send as image input", async () => {
+    const threadId = "thread-attachment-report-heic"
+    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const adapter = createProviderAgentAdapter({ provider: "codex" })
+    const traceLog = createTraceEventLog({ content: "content" })
+    const base = context(threadId)
+
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await adapter.generate({
+      ...base,
+      messages: [{ id: "m-1", parts: [{ text: "what is this?", type: "text" }, { data: new Uint8Array([1, 2]), id: "attachment-1", mediaType: "image/heic", name: "photo.heic", type: "image" }], role: "user" }],
+      runtime: { ...base.runtime, run: { messageId: "m-1", runId: `run-${threadId}`, threadId }, traceLog },
+    } as never)
+
+    expect(traceLog.entries().find(entry => entry.name === "agent.input.attachments")?.attributes).toMatchObject({
+      "input.attachments.sent": [],
+      "input.attachments.skipped": [{ bytes: 2, mediaType: "image/heic", messageId: "m-1", name: "photo.heic", origin: "current", partId: "attachment-1", reason: "not-inline" }],
+    })
+    // The provider still gets the file, so the model can read it from the saved path.
+    expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ attachments: [expect.objectContaining({ mimeType: "image/heic", name: "photo.heic" })] }))
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
+  })
+
+  it("records no images as sent when the provider rejects the turn", async () => {
+    const threadId = "thread-attachment-report-rejected"
+    const provider = runtime(threadId, [], { onSendTurn: async () => { throw new Error("turn rejected") } })
+    const adapter = createProviderAgentAdapter({ provider: "codex" })
+    const traceLog = createTraceEventLog({ content: "content" })
+    const base = context(threadId)
+
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await expect(adapter.generate({
+      ...base,
+      messages: [{ id: "m-1", parts: [{ text: "what is this?", type: "text" }, { data: new Uint8Array([1, 2]), id: "attachment-1", mediaType: "image/png", name: "screen.png", type: "image" }], role: "user" }],
+      runtime: { ...base.runtime, run: { messageId: "m-1", runId: `run-${threadId}`, threadId }, traceLog },
+    } as never)).rejects.toThrow("turn rejected")
+
+    expect(traceLog.entries().filter(entry => entry.name === "agent.input.attachments")).toEqual([])
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
+  })
+
+  it("interrupts the turn when cancelled while the attachment record is written", async () => {
+    const threadId = "thread-attachment-report-cancelled"
+    const provider = runtime(threadId, [], { afterEvents: () => new Promise(() => {}) })
+    const adapter = createProviderAgentAdapter({ provider: "codex" })
+    const traceLog = createTraceEventLog({ content: "content" })
+    let attachmentWriteStarted!: () => void
+    const writing = new Promise<void>(resolve => attachmentWriteStarted = resolve)
+    const append = traceLog.append.bind(traceLog)
+    traceLog.append = async (entry) => {
+      if (entry.name !== "agent.input.attachments") return await append(entry)
+      attachmentWriteStarted()
+      return await new Promise(() => {})
+    }
+    const controller = new AbortController()
+    const base = context(threadId)
+
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    const result = adapter.generate({
+      ...base,
+      input: { ...base.input, abortSignal: controller.signal },
+      messages: [{ id: "m-1", parts: [{ text: "what is this?", type: "text" }, { data: new Uint8Array([1, 2]), id: "attachment-1", mediaType: "image/png", name: "screen.png", type: "image" }], role: "user" }],
+      runtime: { ...base.runtime, run: { messageId: "m-1", runId: `run-${threadId}`, threadId }, traceLog },
+    } as never)
+    await writing
+    controller.abort("cancelled")
+
+    await expect(result).rejects.toBe("cancelled")
+    expect(provider.interruptTurn).toHaveBeenCalledWith(threadId, "turn-1")
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
+  })
+
+  it("leaves earlier images out of a resumed provider thread", async () => {
+    const threadId = "thread-attachment-history-resumed"
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], { turnResumeCursor: "opaque-history-cursor" })
+    const second = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const fetchEarlier = vi.fn(async () => new Uint8Array([1]))
+    const adapter = createProviderAgentAdapter({ provider: "codex" })
+
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await adapter.generate(context(threadId) as never)
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await adapter.generate(context(threadId, {
+      messages: [
+        { parts: [{ fetchData: fetchEarlier, mediaType: "image/png", name: "earlier.png", type: "image" }], role: "user" },
+        { parts: [{ text: "seen it", type: "text" }], role: "assistant" },
+        { parts: [{ text: "continue", type: "text" }], role: "user" },
+      ],
+      prompt: "continue",
+    }) as never)
+
+    expect(second.startSession).toHaveBeenCalledWith(expect.objectContaining({ resumeCursor: "opaque-history-cursor" }))
+    expect(fetchEarlier).not.toHaveBeenCalled()
+    expect(second.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: "continue" }))
+    expect(second.sendTurn).toHaveBeenCalledWith(expect.not.objectContaining({ attachments: expect.anything() }))
+  })
+
+  it.each(["codex", "claude-code"] as const)("sends coalesced input images to a resumed %s thread", async (provider) => {
+    const threadId = `thread-attachment-coalesced-${provider}`
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], { turnResumeCursor: "coalesced-cursor" })
+    const second = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const fetchEarlier = vi.fn(async () => new Uint8Array([0]))
+    const fetchQueued = vi.fn(async () => new Uint8Array([1, 2]))
+    const adapter = createProviderAgentAdapter({ execution: { attachments: { maxBytes: 3 } }, provider })
+
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await adapter.generate(context(threadId) as never)
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await adapter.generate(context(threadId, {
+      messages: [
+        { id: "old", parts: [{ fetchData: fetchEarlier, mediaType: "image/png", name: "earlier.png", type: "image" }], role: "user" },
+        { id: "queued", parts: [{ text: "inspect this screenshot", type: "text" }, { fetchData: fetchQueued, mediaType: "image/png", name: "queued.png", type: "image" }], role: "user" },
+        { id: "current", metadata: { chat: { skippedCount: 1 } }, parts: [{ text: "compare it with this one", type: "text" }, { data: new Uint8Array([3]), mediaType: "image/png", name: "current.png", type: "image" }], role: "user" },
+      ],
+      runtime: { ...context(threadId).runtime, run: { messageId: "current", runId: `run-${threadId}`, threadId } },
+    }) as never)
+
+    expect(second.startSession).toHaveBeenCalledWith(expect.objectContaining({ resumeCursor: "coalesced-cursor" }))
+    expect(fetchEarlier).not.toHaveBeenCalled()
+    expect(fetchQueued).toHaveBeenCalledOnce()
+    expect(second.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
+      attachments: [
+        expect.objectContaining({ name: "queued.png", sizeBytes: 2 }),
+        expect.objectContaining({ name: "current.png", sizeBytes: 1 }),
+      ],
+      input: "<message role=\"user\">\ninspect this screenshot\n</message>\n<message role=\"user\">\ncompare it with this one\n</message>",
+    }))
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await rm(second.attachmentsDirectory as string, { force: true, recursive: true })
+  })
+
   it("requires application-owned resolution for provider attachment URLs", async () => {
     const threadId = "thread-attachment-url"
     runtime(threadId, [])
@@ -3818,6 +4899,53 @@ cli_auth_credentials_store = "keyring"
     expect(JSON.stringify(await result)).not.toContain("rejected successor")
     expect(provider.respondToRequest).toHaveBeenCalledWith(threadId, "approval-1", "accept")
     expect(provider.respondToUserInput).toHaveBeenCalledWith(threadId, "input-1", { scope: "workspace" })
+  })
+
+  async function activeCodexTurn(threadId: string) {
+    let finish!: () => void
+    const finishing = new Promise<void>(resolve => { finish = resolve })
+    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], { beforeEvent: () => finishing })
+    const invocationId = `run-${threadId}`
+    const runContext = context(threadId)
+    runContext.runtime = withAgentInvocationResponseOwner(runContext.runtime, invocationId)
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    const result = collect(await createProviderAgentAdapter({ provider: "codex" }).stream!(runContext as never))
+    await vi.waitFor(() => expect(agentInvocationInputSupport(invocationId)).toEqual({ respond: true, steer: true }))
+    return { end: async () => { finish(); return await result }, invocationId, provider }
+  }
+
+  const chatHeader = "[Wed 2026-11-18 12:31:07 +01:00 · msg 1002 · from Gergo (id 29:gergo)]"
+  const chatFollowUp = {
+    id: "1002",
+    parts: [
+      { data: { modelText: chatHeader }, id: "message-header", type: "data-chat-message-header" as const },
+      { id: "text-0", text: "steer with the gergo message", type: "text" as const },
+    ],
+    role: "user" as const,
+  }
+
+  it("steers a group chat message with its sender header into the active turn", async () => {
+    const turn = await activeCodexTurn("thread-chat-header-steering")
+
+    await expect(sendAgentInvocationInput(turn.invocationId, { message: chatFollowUp, messages: [chatFollowUp] }, { mode: "steer" })).resolves.toBe("accepted")
+
+    expect(turn.provider.sendTurn).toHaveBeenLastCalledWith({ input: `${chatHeader}\nsteer with the gergo message`, threadId: "thread-chat-header-steering" })
+    await turn.end()
+  })
+
+  it("does not steer a chat message with an attachment or without text, and says why", async () => {
+    const turn = await activeCodexTurn("thread-chat-steering-reasons")
+    const calls = turn.provider.sendTurn.mock.calls.length
+    const withImage = { ...chatFollowUp, parts: [...chatFollowUp.parts, { data: new Uint8Array([1]), mediaType: "image/png", type: "image" as const }] }
+    const headerOnly = { ...chatFollowUp, parts: [chatFollowUp.parts[0]!] }
+
+    await expect(sendAgentInvocationInputResult(turn.invocationId, { message: withImage, messages: [withImage] }, { mode: "steer" }))
+      .resolves.toEqual({ outcome: "unsupported", reason: "attachments" })
+    await expect(sendAgentInvocationInputResult(turn.invocationId, { message: headerOnly, messages: [headerOnly] }, { mode: "steer" }))
+      .resolves.toEqual({ outcome: "unsupported", reason: "empty" })
+
+    expect(turn.provider.sendTurn).toHaveBeenCalledTimes(calls)
+    await turn.end()
   })
 
   it("advertises steering only after the initial provider turn exists", async () => {
@@ -4310,7 +5438,7 @@ cli_auth_credentials_store = "keyring"
   it.each([
     { baseline: true, mount: "portal" },
     { baseline: false, mount: "" },
-  ])("checks out the pull request with the Agent GitHub environment before the Driver starts (mount $mount)", async ({ baseline, mount }) => {
+  ])("checks out the pull request with the Agent forge access environment before the Driver starts (mount $mount)", async ({ baseline, mount }) => {
     const threadId = `thread-pull-request-checkout-${mount || "root"}`
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
     const session = {
@@ -4325,7 +5453,7 @@ cli_auth_credentials_store = "keyring"
       readFile: vi.fn(async () => new Uint8Array()),
     }
     const workspace = { fs: {}, startSession: vi.fn(async () => session), tools: {} }
-    const access = vi.fn(async () => ({ env: { GH_TOKEN: "installation-token" }, token: "installation-token" }))
+    const access = vi.fn(async () => ({ token: "installation-token" }))
     const base = context(threadId, { workspace, workspaceDefinition: { mode: "write", name: "docs" }, workspaceMode: "write" })
     base.context.set("pullRequest", {
       pullRequest: {
@@ -4336,7 +5464,7 @@ cli_auth_credentials_store = "keyring"
       repository: { fullName: "acme/portal", name: "portal" },
     })
 
-    await createProviderAgentAdapter({ provider: "codex" }).generate({ ...base, runtime: { ...base.runtime, githubIdentity: { access } } } as never)
+    await createProviderAgentAdapter({ provider: "codex" }).generate({ ...base, runtime: { ...base.runtime, [forgeAccessKey]: access } } as never)
 
     const calls = session.exec.mock.calls.map(([command, args = []]) => `${command} ${args.join(" ")}`)
     const checkout = calls.findIndex(call => call.startsWith("sh -c set -eu"))
@@ -4346,6 +5474,286 @@ cli_auth_credentials_store = "keyring"
     expect(session.exec.mock.calls[checkout]?.[2]).toMatchObject({ env: { GH_TOKEN: "installation-token" } })
     expect(calls.some(call => call.includes("vitehub provider baseline"))).toBe(baseline)
     expect(createProviderRuntime.mock.lastCall?.[0].environment).toMatchObject({ GH_TOKEN: "installation-token" })
+  })
+
+  it.each(["", "docs"])("runs a nested pull request checkout as the provider root with source root %j", async (sourceRoot) => {
+    const threadId = "thread-nested-pull-request-provider-root"
+    let root = ""
+    let checkoutSha = ""
+    const onExit = vi.fn(async ({ cwd }: { cwd: string }) => {
+      expect(cwd).toBe(join(root, "portal"))
+      await access(cwd)
+    })
+    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      async onStartSession() {
+        expect(createProviderRuntime.mock.lastCall?.[0].cwd).toBe(join(root, "portal"))
+        expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ cwd: join(root, "portal") }))
+        expect(await readFile(join(root, "portal", "AGENTS.md"), "utf8")).toBe("")
+        const instructions = launchedCodexDeveloperInstructions()
+        expect(instructions).toContain("provider instructions")
+        expect(instructions).toContain('"mount": ""')
+        expect(instructions).not.toContain('"mount": "portal"')
+        expect(instructions).toContain(`"id": "${checkoutSha}"`)
+        expect(instructions).toContain('"root": ""')
+        expect(instructions).not.toContain('"root": "docs"')
+        // The checkout keeps only its own Skills. Codex reads the others from one folder outside it.
+        await expect(readdir(join(root, "portal"))).resolves.toEqual(expect.arrayContaining([".codex", ".git"]))
+        await expect(access(join(root, "portal", ".agents"))).rejects.toMatchObject({ code: "ENOENT" })
+        await expect(access(join(root, "portal", ".claude"))).rejects.toMatchObject({ code: "ENOENT" })
+        await expect(readdir(join(root, "portal", ".codex/skills"))).resolves.toEqual(["agent-browser"])
+        const [skillRoot] = provider.startSession.mock.lastCall?.[0].skillRoots ?? []
+        expect(skillRoot).toBeDefined()
+        expect(skillRoot!.startsWith(`${root}/`)).toBe(false)
+        await expect(readdir(skillRoot!)).resolves.toEqual(expect.arrayContaining(["outer-only", "own-review"]))
+        await expect(access(join(skillRoot!, "agent-browser"))).rejects.toMatchObject({ code: "ENOENT" })
+        await expect(readFile(join(skillRoot!, "outer-only/SKILL.md"), "utf8")).resolves.toBe("# Outer Only\n")
+        // The Agent's own Skill comes from the invocation context, not the Workspace store.
+        await expect(readFile(join(skillRoot!, "own-review/SKILL.md"), "utf8")).resolves.toBe("# Own Review\n")
+        await expect(access(join(root, ".agents/skills/own-review"))).rejects.toMatchObject({ code: "ENOENT" })
+      },
+    })
+    const session = {
+      close: vi.fn(async () => undefined),
+      commit: vi.fn(async () => undefined),
+      diff: vi.fn(async () => ({ entries: [] })),
+      exec: vi.fn(async (command: string, args: string[] = [], options?: { cwd?: string }) => {
+        const cwd = options?.cwd?.replace(/^\/workspace/, root) || root
+        const result = spawnSync(command, args, { cwd, encoding: "utf8" })
+        return { args, command, exitCode: result.status ?? 1, stderr: result.stderr, stdout: result.stdout }
+      }),
+      readFile: vi.fn(async () => new Uint8Array()),
+    }
+    const workspace = {
+      fs: {},
+      materializeSources: vi.fn(async () => ({
+        bytes: 0,
+        directories: 0,
+        files: 1,
+        path: "",
+        sources: [{ mountPath: "portal", provider: "github", revision: { id: "b".repeat(40), immutable: true }, source: "portal", status: "ready" }],
+      })),
+      startSession: vi.fn(async (options: { target: string }) => {
+        root = options.target
+        await mkdir(join(root, ".agents/skills/agent-browser"), { recursive: true })
+        await writeFile(join(root, ".agents/skills/agent-browser/SKILL.md"), "# Browser\n")
+        await mkdir(join(root, ".agents/skills/outer-only"), { recursive: true })
+        await writeFile(join(root, ".agents/skills/outer-only/SKILL.md"), "# Outer Only\n")
+        const checkout = join(root, "portal")
+        await mkdir(checkout)
+        await mkdir(join(checkout, ".codex/skills/agent-browser"), { recursive: true })
+        await writeFile(join(checkout, ".codex/skills/agent-browser/SKILL.md"), "# Native Browser\n")
+        const git = (...args: string[]) => {
+          const result = spawnSync("git", ["-C", checkout, ...args], { encoding: "utf8" })
+          if (result.status !== 0) throw new Error(result.stderr)
+          return result.stdout
+        }
+        git("init", "-q", "-b", "feature")
+        git("remote", "add", "origin", "https://github.com/acme/portal.git")
+        git("config", "branch.feature.remote", "origin")
+        git("config", "branch.feature.merge", "refs/heads/feature")
+        git("-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "--allow-empty", "-qm", "initial repository")
+        checkoutSha = git("rev-parse", "HEAD").trim()
+        runContext.context.set("pullRequest", {
+          pullRequest: {
+            head: { ref: "feature", repo: "acme/portal", sha: checkoutSha },
+            source: { mount: "portal", ref: "refs/pull/42/head", repo: "acme/portal" },
+          },
+          repository: { fullName: "acme/portal", name: "portal" },
+        })
+        return session
+      }),
+      tools: {},
+    }
+    const runContext = context(threadId, {
+      tools: {},
+      workspace,
+      workspaceDefinition: { mode: "write", name: "docs", sources: { portal: github({ repo: "acme/portal", root: sourceRoot }) } },
+      workspaceMode: "write",
+    })
+    runContext.context.set("pullRequest", {
+      pullRequest: {
+        head: { ref: "feature", repo: "acme/portal", sha: "a".repeat(40) },
+        number: 42,
+        source: { mount: "portal", ref: "refs/pull/42/head", repo: "acme/portal" },
+      },
+      repository: { fullName: "acme/portal", name: "portal" },
+    })
+    runContext.context.set("agent.colocatedSkills", {
+      "__vitehubAgentSkill:.agents/skills/own-review/SKILL.md": { content: "# Own Review\n", materialize: "startup", mount: "", workspacePath: ".agents/skills/own-review/SKILL.md" },
+    })
+    const generatedTools = workspaceCommandTools("all", "write", undefined, workspace, { context: runContext.context as never })
+    const providerContext = Object.assign(runContext, { tools: generatedTools })
+    provider.sendTurn.mockImplementationOnce(async () => {
+      const result = await generatedTools.workspace_exec!.execute?.({ command: "pwd" })
+      expect(result).toMatchObject({ stdout: `${join(root, "portal")}\n` })
+      return { threadId, turnId: "turn-1", resumeCursor: undefined }
+    })
+
+    await expect(createProviderAgentAdapter({
+      instructions: "provider instructions",
+      launch: async ({ command }) => ({ command, onExit }),
+      provider: "codex",
+    }).generate(providerContext as never)).resolves.toMatchObject({ text: "" })
+    expect(session.exec.mock.calls.some(([command, args = []]) => command === "git" && args.join(" ") === "init -q")).toBe(true)
+    expect(onExit).toHaveBeenCalledOnce()
+  })
+
+  it.each([false, true])("passes a managed browser PATH to provider Workspace commands with ChatGPT %s", async (useChatGPT) => {
+    const threadId = "thread-provider-workspace-browser-path"
+    const session = {
+      close: vi.fn(async () => undefined),
+      commit: vi.fn(async () => undefined),
+      diff: vi.fn(async () => ({ entries: [] })),
+      exec: vi.fn(async (command: string, args: string[] = [], options?: { env?: Record<string, string> }) => ({
+        args,
+        command,
+        exitCode: 0,
+        stderr: "",
+        stdout: options?.env?.PATH || "",
+      })),
+      readFile: vi.fn(async () => new Uint8Array()),
+    }
+    const workspace = { fs: {}, startSession: vi.fn(async () => session), tools: {} }
+    const runContext = context(threadId, {
+      tools: {
+        workspace_exec: {
+          description: "Run a workspace command",
+          execute: async (input: { args?: string[], command: string }) => await executeWorkspaceCommand(workspace, input.command, input.args, { env: { AGENT_BROWSER_SESSION: "caller", AGENT_BROWSER_SOCKET_DIR: "/caller", VITEHUB_BROWSER_ACTIVE: "0", PATH: "/caller/bin", LD_LIBRARY_PATH: "/caller/lib" } }, runContext.context as never),
+          inputSchema: { additionalProperties: false, properties: { args: { items: { type: "string" }, type: "array" }, command: { type: "string" } }, required: ["command"], type: "object" },
+          name: "workspace_exec",
+        },
+      },
+      workspace,
+      workspaceDefinition: { mode: "write", name: "docs" },
+      workspaceMode: "write",
+    })
+    provideBrowserRuntimeEnvironment(runContext.context as never, { AGENT_BROWSER_SESSION: "managed", AGENT_BROWSER_SOCKET_DIR: "/managed/socket", PATH: "/managed/bin", LD_LIBRARY_PATH: "/managed/lib", VITEHUB_BROWSER_ACTIVE: "1" })
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      async onSendTurn(mcp) {
+        const client = new McpClient({ name: "provider-browser-path-test", version: "1" })
+        const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), { requestInit: { headers: { Authorization: mcp!.authorizationHeader } } })
+        await client.connect(transport)
+        await expect(client.callTool({ arguments: { command: "agent-browser" }, name: "workspace_exec" })).resolves.toMatchObject({ content: [{ text: expect.stringContaining('"stdout":"/managed/bin:') }] })
+        await client.close()
+      },
+    })
+
+    const gateway = useChatGPT ? vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
+      accessToken: "workspace-test-token", api: "https://api.openai.com/v1", expiresAt: Date.now() + 60_000,
+      clientInfo: { name: "App", title: "App", version: "1" },
+    })) : undefined
+    try {
+      await createProviderAgentAdapter({ provider: "codex", ...(useChatGPT ? { gateway: chatgpt(), permissions: "allow-edits-unattended" as const } : {}), env: { DRIVER_COMMAND_VALUE: "custom" } }).generate(runContext as never)
+    }
+    finally { gateway?.mockRestore() }
+    expect(session.exec).toHaveBeenCalledWith("agent-browser", [], expect.objectContaining({ env: expect.objectContaining({
+      AGENT_BROWSER_SESSION: "managed",
+      AGENT_BROWSER_SOCKET_DIR: "/managed/socket",
+      VITEHUB_BROWSER_ACTIVE: "1",
+      PATH: "/managed/bin:/caller/bin",
+      LD_LIBRARY_PATH: "/managed/lib:/caller/lib",
+      DRIVER_COMMAND_VALUE: "custom",
+      ...(useChatGPT ? { VITEHUB_CHATGPT_ACCESS_TOKEN: "", VITEHUB_MCP_BEARER_TOKEN: "" } : {}),
+      TMPDIR: expect.stringMatching(/vitehub-provider-tmp-/),
+    }) }))
+  })
+
+  it.each(["codex", "claude-code"] as const)("baselines an ordinary committed root created by a custom $provider launch", async provider => {
+    let root = ""
+    const git = (...args: string[]) => {
+      const result = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" })
+      if (result.status !== 0) throw new Error(result.stderr)
+      return result.stdout.trim()
+    }
+    const session = {
+      close: vi.fn(async () => undefined), commit: vi.fn(async () => undefined),
+      diff: vi.fn(async () => ({ entries: [] })), readFile: vi.fn(async () => new Uint8Array()),
+      exec: vi.fn(async (command: string, args: string[] = []) => {
+        const result = spawnSync(command, args, { cwd: root, encoding: "utf8" })
+        return { exitCode: result.status ?? 1, stderr: result.stderr, stdout: result.stdout }
+      }),
+    }
+    const workspace = { fs: {}, tools: {}, startSession: vi.fn(async ({ target }: { target: string }) => {
+      root = target
+      await writeFile(join(root, "source.txt"), "plain Workspace source")
+      return session
+    }) }
+    const threadId = `thread-custom-launch-baseline-${provider}`
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      async onSendTurn() {
+        expect(git("log", "-1", "--format=%s")).toBe("vitehub provider baseline")
+        expect(git("rev-list", "--count", "HEAD")).toBe("2")
+      },
+    })
+    await createProviderAgentAdapter({ provider, instructions: "generated instructions", launch: ({ command }) => {
+      git("config", "user.name", "Test")
+      git("config", "user.email", "test@localhost")
+      git("add", "-A")
+      git("commit", "-qm", "custom launcher history")
+      return { command }
+    } }).generate(context(threadId, { workspace, workspaceDefinition: { name: "ordinary", mode: "write" }, workspaceMode: "write" }) as never)
+  })
+
+  it.each(["codex", "claude-code"] as const)("prepares the %s checkout merge before injecting instructions", async provider => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-instruction-merge-"))
+    const threadId = `thread-instruction-merge-${provider}`
+    const git = (...args: string[]) => {
+      const result = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" })
+      if (result.status !== 0) throw new Error(result.stderr)
+      return result.stdout
+    }
+    try {
+      git("init", "-q", "-b", "target")
+      git("config", "user.name", "Test")
+      git("config", "user.email", "test@localhost")
+      await writeFile(join(root, "AGENTS.md"), "original instructions")
+      await writeFile(join(root, "CLAUDE.md"), "original Claude instructions")
+      git("add", "-A")
+      git("commit", "-qm", "initial")
+      git("branch", "feature")
+      await writeFile(join(root, "AGENTS.md"), "updated source instructions")
+      await writeFile(join(root, "CLAUDE.md"), "updated source Claude instructions")
+      git("add", "-A")
+      git("commit", "-qm", "update target instructions")
+      git("checkout", "-q", "feature")
+      await writeFile(join(root, "feature.txt"), "feature")
+      git("add", "-A")
+      git("commit", "-qm", "feature")
+      const originalFlags = git("ls-files", "-v", "--", "AGENTS.md", "CLAUDE.md")
+      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+        async onSendTurn() {
+          expect(git("rev-parse", "MERGE_HEAD").trim()).toBe(git("rev-parse", "target").trim())
+          expect(git("show", ":AGENTS.md")).toBe("updated source instructions")
+          expect(git("show", ":CLAUDE.md")).toBe("updated source Claude instructions")
+          if (provider === "codex") {
+            expect(await readFile(join(root, "AGENTS.md"), "utf8")).toBe("")
+            expect(launchedCodexDeveloperInstructions()).toBe("generated repair instructions")
+          }
+          else expect(await readFile(join(root, ".claude/vitehub-system-prompt.md"), "utf8")).toBe("generated repair instructions")
+          await writeFile(join(root, "repair.txt"), "repair")
+          git("add", "-A")
+          git("commit", "-qm", "finish repair merge")
+          expect(git("show", "HEAD:AGENTS.md")).toBe("updated source instructions")
+          expect(git("show", "HEAD:CLAUDE.md")).toBe("updated source Claude instructions")
+        },
+      })
+      await createProviderAgentAdapter({
+        cwd: root,
+        instructions: "generated repair instructions",
+        launch: ({ command }) => {
+          git("merge", "--no-commit", "--no-ff", "target")
+          return { command }
+        },
+        provider,
+      }).generate(context(threadId) as never)
+      expect(await readFile(join(root, "AGENTS.md"), "utf8")).toBe("updated source instructions")
+      expect(await readFile(join(root, "CLAUDE.md"), "utf8")).toBe("updated source Claude instructions")
+      expect(git("ls-files", "-v", "--", "AGENTS.md", "CLAUDE.md")).toBe(originalFlags)
+      expect(git("status", "--porcelain")).toBe("")
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it.each(["codex", "claude-code"] as const)("keeps %s generated root checkout files out of Agent commits", async (provider) => {
@@ -4381,6 +5789,10 @@ cli_auth_credentials_store = "keyring"
       startSession: vi.fn(async ({ target }: { target: string }) => {
         root = target
         git("init", "-q")
+        git("remote", "add", "origin", "https://github.com/acme/portal.git")
+        git("checkout", "-q", "-b", "feature")
+        git("config", "branch.feature.remote", "origin")
+        git("config", "branch.feature.merge", "refs/heads/feature")
         git("config", "user.name", "Test")
         git("config", "user.email", "test@localhost")
         await writeFile(`${root}/AGENTS.md`, "native instructions")
@@ -4508,7 +5920,7 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("binds Workspace command directory variables to the active root", async () => {
-    const cwd = new URL("fixtures/workspace-source-root", import.meta.url).pathname
+    const cwd = fileURLToPath(new URL("fixtures/workspace-source-root", import.meta.url))
     const result = await localWorkspaceHost().exec(process.execPath, ["-e", "process.stdout.write(JSON.stringify({ INIT_CWD: process.env.INIT_CWD, OLDPWD: process.env.OLDPWD, PWD: process.env.PWD, cwd: process.cwd() }))"], {
       cwd,
       env: { INIT_CWD: "/host/init", OLDPWD: "/host/old", PWD: "/host/current" },
@@ -4693,6 +6105,110 @@ cli_auth_credentials_store = "keyring"
     }
   })
 
+  it("keeps Codex driver instructions in a prompt prefix that is identical across invocations", async () => {
+    // Codex renders AGENTS.md under "# AGENTS.md instructions for <cwd>". Each
+    // invocation has its own root, so that header must not carry the instructions.
+    const invocations: Array<{ agents: string, launchArgs: string, root: string }> = []
+    for (const index of [1, 2]) {
+      const threadId = `thread-codex-stable-prefix-${index}`
+      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+        async onStartSession() {
+          const options = createProviderRuntime.mock.lastCall?.[0]
+          const root = String(options?.cwd)
+          invocations.push({ agents: await readFile(join(root, "AGENTS.md"), "utf8"), launchArgs: String(options?.settings?.launchArgs), root })
+        },
+      })
+      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+      await createProviderAgentAdapter({ instructions: "Repair one \"PR\" with `git` and $HOME.\nThen stop.", provider: "codex" }).generate(context(threadId) as never)
+    }
+    const [first, second] = invocations
+    expect(first!.root).not.toBe(second!.root)
+    expect(first!.agents).toBe("")
+    expect(second!.agents).toBe("")
+    expect(first!.launchArgs).toBe(second!.launchArgs)
+    expect(first!.launchArgs).not.toContain(first!.root)
+    expect(launchedCodexDeveloperInstructions()).toBe("Repair one \"PR\" with `git` and $HOME.\nThen stop.")
+  })
+
+  it.each([
+    { provider: "codex" as const, driver: codexDriver },
+    { provider: "claude-code" as const, driver: claudeCodeDriver },
+  ])("gives $provider the instructions that a child extend function returns", async ({ provider, driver }) => {
+    const threadId = `thread-${provider}-extended-instructions`
+    let prompt: string | undefined
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      async onStartSession() {
+        if (provider === "codex") return
+        const args = String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)
+        prompt = await readFile(args.split("--append-system-prompt-file ")[1]!.replace(/^['"]|['"]$/g, ""), "utf8")
+      },
+    })
+    const base = defineAgent({ workspace: {}, driver: driver({ instructions: ["Base rules.", () => "Answer {{{ context.customInstructions }}}"] }) })
+    const child = defineAgent({ extends: base, driver: { instructions: { extend: inherited => `${inherited}\n\nChild rules.` } } })
+    const invocation = context(threadId)
+    invocation.context.set("customInstructions", "in English.")
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await createProviderAgentAdapter({ instructions: child.__vitehubWorkspaceAgentOptions.driver.instructions, provider }).generate(invocation as never)
+    const expected = "Base rules.\n\nAnswer in English.\n\nChild rules."
+    if (provider === "codex") expect(launchedCodexDeveloperInstructions()).toBe(expected)
+    else expect(prompt).toBe(expected)
+  })
+
+  it("resumes a Codex session only with the developer instructions it started with", async () => {
+    const threadId = `thread-codex-developer-resume-${crypto.randomUUID()}`
+    const path = `.vitehub/${threadId}.sqlite`
+    const persistedThreadId = JSON.stringify(["unknown", "user", "invoker", threadId])
+    let instructions = "first instructions"
+    const turn = (cursor: string) => runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], { turnResumeCursor: cursor })
+    const messages = [
+      { parts: [{ text: "previous question", type: "text" }], role: "user" },
+      { parts: [{ text: "previous answer", type: "text" }], role: "assistant" },
+      { parts: [{ text: "continue", type: "text" }], role: "user" },
+    ]
+    const generate = () => createProviderAgentAdapter({ instructions: () => instructions, provider: "codex", sessionStorePath: path })
+      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+      .generate(context(threadId, { messages, prompt: "continue" }) as never)
+
+    turn("cursor-1")
+    await generate()
+    const durableStore = await lastDurableProviderSessionStore()
+    expect(await durableStore.get(persistedThreadId)).toEqual({
+      __vitehubProviderSessionCursor: "ready",
+      instructions: createHash("sha256").update("first instructions").digest("hex"),
+      value: "cursor-1",
+    })
+
+    const unchanged = turn("cursor-2")
+    await generate()
+    expect(unchanged.startSession).toHaveBeenCalledWith(expect.objectContaining({ resumeCursor: "cursor-1" }))
+    expect(unchanged.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: "continue" }))
+
+    // Codex would keep rendering the old developer instructions in a resumed thread.
+    instructions = "changed instructions"
+    const changed = turn("cursor-3")
+    await generate()
+    expect(changed.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
+    expect(changed.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: expect.stringContaining("previous answer") }))
+
+    // A cursor stored before developer instructions belongs to a thread that read AGENTS.md.
+    await durableStore.set(persistedThreadId, { __vitehubProviderSessionCursor: "ready", value: "legacy-cursor" })
+    const legacy = turn("cursor-4")
+    await generate()
+    expect(legacy.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
+  })
+
+  it("keeps Codex driver instructions in AGENTS.md when a launch-argument override would drop them", async () => {
+    const threadId = "thread-codex-launch-override-instructions"
+    let agents = ""
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      async onStartSession() { agents = await readFile(join(String(createProviderRuntime.mock.lastCall?.[0].cwd), "AGENTS.md"), "utf8") },
+    })
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await createProviderAgentAdapter({ env: { T3CODE_CODEX_LAUNCH_ARGS: "--enable example" }, instructions: "override instructions", provider: "codex" }).generate(context(threadId) as never)
+    expect(agents).toBe("override instructions")
+    expect(String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)).not.toContain("developer_instructions")
+  })
+
   it("materializes AGENTS.md fallback instructions for Claude", async () => {
     const threadId = "thread-claude-agents-fallback"
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
@@ -4873,6 +6389,195 @@ cli_auth_credentials_store = "keyring"
       workspaceDefinition: { mode: "write", name: "docs" },
       workspaceMode: "write",
     }) as never)
+  })
+
+  it.each(["current", "advanced", "unavailable"])("records the materialized Workspace revision with %s optional history", async (history) => {
+    const threadId = `thread-workspace-revision-${history}`
+    let materialized = false
+    const runContext = context(threadId, {
+      workspace: {
+        fs: {},
+        history: { head: vi.fn(async () => {
+          expect(materialized).toBe(true)
+          if (history === "unavailable") throw new Error("history provider unavailable")
+          return { id: history === "advanced" ? "later" : "prepared", ref: "run-1" }
+        }) },
+        materializeSources: vi.fn(async () => {
+          materialized = true
+          return { sources: [] }
+        }),
+        startSession: vi.fn(async () => ({
+          revision: "prepared",
+          close: vi.fn(async () => undefined),
+          exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+          readFile: vi.fn(async () => new Uint8Array()),
+        })),
+        tools: {},
+      },
+      workspaceDefinition: { name: "docs" },
+      workspaceMode: "read",
+    })
+    await setAgentTelemetryConfiguration(runContext.context, {
+      driver: { kind: "provider", provider: "codex" },
+      runtime: { name: "vite" },
+      workspace: { mode: "read", name: "docs" },
+    })
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      async onStartSession() {
+        expect(getAgentTelemetryConfiguration(runContext.context)?.value.workspace).toEqual({
+          mode: "read", name: "docs", revision: "prepared", ...(history === "current" ? { ref: "run-1" } : {}),
+        })
+      },
+    })
+    await createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)
+  })
+
+  it("runs in driver.cwd without a temporary root or Workspace session and keeps the directory", async () => {
+    const threadId = "thread-provider-cwd"
+    const cwd = await mkdtemp(join(tmpdir(), "vitehub-cwd-test-"))
+    await writeFile(join(cwd, "checkout.txt"), "local checkout")
+    let launchCwd = ""
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      async onStartSession() {
+        expect(await readFile(join(cwd, "checkout.txt"), "utf8")).toBe("local checkout")
+      },
+    })
+    const session = {
+      close: vi.fn(async () => undefined),
+      commit: vi.fn(async () => undefined),
+      diff: vi.fn(async () => ({ entries: [] })),
+      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      readFile: vi.fn(async () => new Uint8Array()),
+    }
+    const materializeSources = vi.fn(async () => ({ bytes: 0, directories: 0, durationMs: 0, files: 0, path: "", sources: [] }))
+    const workspace = { fs: {}, materializeSources, startSession: vi.fn(async () => session), tools: {} }
+    const resolveCwd = vi.fn(() => cwd)
+    const launch = vi.fn((launchContext: { cwd: string }) => {
+      launchCwd = launchContext.cwd
+      return { command: process.execPath }
+    })
+    try {
+      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+      await createProviderAgentAdapter({ cwd: resolveCwd, launch, provider: "codex" }).generate(context(threadId, {
+        workspace,
+        workspaceAutoCommit: true,
+        workspaceDefinition: { commit: "chore: save provider work", name: "docs" },
+        workspaceMode: "write",
+      }) as never)
+
+      expect(resolveCwd).toHaveBeenCalledOnce()
+      // SAFETY: The mocked provider runtime receives the provider root as cwd.
+      expect((createProviderRuntime.mock.lastCall![0] as { cwd: string }).cwd).toBe(cwd)
+      expect(launchCwd).toBe(cwd)
+      expect(materializeSources).toHaveBeenCalledOnce()
+      expect(workspace.startSession).not.toHaveBeenCalled()
+      expect(session.exec).not.toHaveBeenCalled()
+      expect(session.commit).not.toHaveBeenCalled()
+      expect(await readFile(join(cwd, "checkout.txt"), "utf8")).toBe("local checkout")
+    }
+    finally {
+      await rm(cwd, { force: true, recursive: true })
+    }
+  })
+
+  it("keeps generated instructions out of commits in a driver.cwd Git checkout", async () => {
+    const threadId = "thread-provider-cwd-git"
+    const cwd = await mkdtemp(join(tmpdir(), "vitehub-cwd-git-test-"))
+    const git = (...args: string[]) => {
+      const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" })
+      if (result.status !== 0) throw new Error(result.stderr)
+      return result.stdout
+    }
+    git("init", "-q")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@localhost")
+    await writeFile(join(cwd, "AGENTS.md"), "native instructions")
+    git("add", "-A")
+    git("commit", "-qm", "initial repository")
+    const originalFlags = git("ls-files", "-v", "--", "AGENTS.md")
+    const originalExclude = await readFile(join(cwd, ".git/info/exclude"), "utf8")
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      async onSendTurn() {
+        await writeFile(join(cwd, "result.txt"), "Agent repair")
+        git("add", "-A")
+        git("commit", "-qm", "Agent repair")
+        expect(git("show", "HEAD:AGENTS.md")).toBe("native instructions")
+        expect(git("ls-tree", "-r", "--name-only", "HEAD")).not.toContain("vitehub-system-prompt")
+        expect(git("show", "HEAD:result.txt")).toBe("Agent repair")
+      },
+    })
+    try {
+      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+      await createProviderAgentAdapter({ cwd, instructions: "generated invocation instructions", provider: "codex" }).generate(context(threadId) as never)
+      expect(await readFile(join(cwd, "AGENTS.md"), "utf8")).toBe("native instructions")
+      expect(git("ls-files", "-v", "--", "AGENTS.md")).toBe(originalFlags)
+      expect(await readFile(join(cwd, ".git/info/exclude"), "utf8")).toBe(originalExclude)
+      expect(git("rev-list", "--count", "HEAD")).toBe("2\n")
+    }
+    finally {
+      await rm(cwd, { force: true, recursive: true })
+    }
+  })
+
+  it("rejects a driver.cwd that is not an existing directory before the provider starts", async () => {
+    const missing = join(tmpdir(), `vitehub-cwd-missing-${crypto.randomUUID()}`)
+    const calls = createProviderRuntime.mock.calls.length
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await expect(createProviderAgentAdapter({ cwd: missing, provider: "codex" }).generate(context("thread-provider-cwd-missing") as never))
+      .rejects.toMatchObject({ code: "AGENT_R0938" })
+    expect(createProviderRuntime.mock.calls.length).toBe(calls)
+    await expect(access(missing)).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("keeps a disposable root for auxiliary runs when driver.cwd is set", async () => {
+    const threadId = "thread-provider-cwd-auxiliary"
+    const cwd = await mkdtemp(join(tmpdir(), "vitehub-cwd-test-"))
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    try {
+      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+      await createProviderAgentAdapter({ cwd, provider: "codex" }).generate(markAuxiliaryMessageChannelInstructionContext(context(threadId)) as never)
+      // SAFETY: The mocked provider runtime receives the provider root as cwd.
+      const root = (createProviderRuntime.mock.lastCall![0] as { cwd: string }).cwd
+      expect(root).not.toBe(cwd)
+      expect(root).toContain("vitehub-provider-")
+      await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" })
+      await access(cwd)
+    }
+    finally {
+      await rm(cwd, { force: true, recursive: true })
+    }
+  })
+
+  it.each([
+    { commit: false, name: "docs" },
+    {
+      name: "docs",
+      plugins: [{ id: "notes", rules: { "notes/**": { commit: true } } }],
+      rules: { "notes/**": { commit: false } },
+    },
+  ])("skips provider workspace diffs when auto-commit is disabled: %j", async (workspaceDefinition) => {
+    const threadId = "thread-workspace-no-auto-commit"
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const session = {
+      close: vi.fn(async () => undefined),
+      commit: vi.fn(async () => undefined),
+      diff: vi.fn(async () => ({ entries: [{ path: "result.md", type: "modified" }] })),
+      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
+      readFile: vi.fn(async () => new Uint8Array()),
+    }
+    const workspace = { fs: {}, startSession: vi.fn(async () => session), tools: {} }
+
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId, {
+      workspace,
+      workspaceAutoCommit: false,
+      workspaceDefinition,
+      workspaceMode: "write",
+    }) as never)
+
+    expect(session.diff).not.toHaveBeenCalled()
+    expect(session.commit).not.toHaveBeenCalled()
+    expect(session.close).toHaveBeenCalledOnce()
   })
 
   it("writes successful workspace sessions back before cleanup", async () => {
@@ -5154,23 +6859,29 @@ cli_auth_credentials_store = "keyring"
     expect(instructions).toBe("native instructions after rematerialization")
   })
 
-  it("keeps colocated Skills readable and out of Workspace writeback", async () => {
-    const threadId = "thread-workspace-colocated-skills"
+  it.each(["codex", "claude-code"] as const)("keeps discovered Skills readable and out of the Workspace for %s with root documentation", async (provider) => {
+    const threadId = `thread-workspace-colocated-skills-${provider}`
     let root = ""
+    let skillRoots: readonly string[] | undefined
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
-      async onStartSession() {
-        await expect(readFile(`${root}/skills/review/SKILL.md`, "utf8")).resolves.toBe("# Review\n")
+      async onStartSession(input) {
+        if (provider === "codex") skillRoots = input.skillRoots
+        else {
+          const launchArgs = String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs ?? "")
+          const [, directory] = /--add-dir "([^"]+)"/.exec(launchArgs) ?? []
+          expect(directory).toBeDefined()
+          skillRoots = [join(directory!, ".claude/skills")]
+        }
+        expect(skillRoots).toHaveLength(1)
+        await expect(readFile(join(skillRoots![0]!, "review/SKILL.md"), "utf8")).resolves.toBe("# Review\n")
+        await expect(readFile(join(skillRoots![0]!, "review/references/checklist.md"), "utf8")).resolves.toBe("- tests\n")
+        await expect(readdir(root)).resolves.toEqual([])
       },
     })
     const session = {
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => {
-        await expect(access(`${root}/skills/review/SKILL.md`)).rejects.toMatchObject({ code: "ENOENT" })
-        await expect(access(`${root}/skills/review`)).rejects.toMatchObject({ code: "ENOENT" })
-        await expect(access(`${root}/skills`)).rejects.toMatchObject({ code: "ENOENT" })
-        return { entries: [] }
-      }),
+      diff: vi.fn(async () => ({ entries: [] })),
       exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
@@ -5188,16 +6899,39 @@ cli_auth_credentials_store = "keyring"
       workspaceDefinition: { mode: "write", name: "docs" },
       workspaceMode: "write",
     })
+    const agentRoot = await mkdtemp(join(tmpdir(), "vitehub-discovered-skills-"))
+    try {
+      await mkdir(join(agentRoot, "skills/review/references"), { recursive: true })
+      await writeFile(join(agentRoot, "agent.ts"), "export default {}")
+      await writeFile(join(agentRoot, "skills/README.md"), "Skill documentation")
+      await writeFile(join(agentRoot, "skills/review/SKILL.md"), "# Review\n")
+      await writeFile(join(agentRoot, "skills/review/references/checklist.md"), "- tests\n")
+      runContext.context.set("agent.colocatedSkills", decodeColocatedAgentSkills(readColocatedAgentSkills(join(agentRoot, "agent.ts"))))
+
+      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+      await createProviderAgentAdapter({ provider }).generate(runContext as never)
+    } finally {
+      await rm(agentRoot, { force: true, recursive: true })
+    }
+
+    expect(session.diff).toHaveBeenCalledOnce()
+    expect(session.commit).not.toHaveBeenCalled()
+    expect(session.close).toHaveBeenCalledOnce()
+    // The private Skill folder lasts one Invocation.
+    await expect(access(skillRoots![0]!)).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("rejects a colocated Skill path outside a provider skill root", async () => {
+    const threadId = "thread-workspace-colocated-skill-outside-root"
+    const runtimeCount = createProviderRuntime.mock.calls.length
+    const runContext = context(threadId)
     runContext.context.set("agent.colocatedSkills", {
       review: { content: "# Review\n", workspacePath: "skills/review/SKILL.md" },
     })
 
     // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
-    await createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)
-
-    expect(session.diff).toHaveBeenCalledOnce()
-    expect(session.commit).not.toHaveBeenCalled()
-    expect(session.close).toHaveBeenCalledOnce()
+    await expect(createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)).rejects.toMatchObject({ code: "INTERNAL_INVARIANT_FAILED", message: expect.stringContaining("colocated Skill under .agents/skills/<name>") })
+    expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCount)
   })
 
   it("preserves Workspace Source precedence over colocated Skills and keeps provider edits", async () => {
@@ -5205,10 +6939,11 @@ cli_auth_credentials_store = "keyring"
     const skillPath = ".agents/skills/review/SKILL.md"
     let root = ""
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
-      async onStartSession() {
-        for (const provider of [".agents", ".codex", ".claude"]) {
-          await expect(readFile(`${root}/${provider}/skills/review/SKILL.md`, "utf8")).resolves.toBe("# Explicit Source\n")
-        }
+      async onStartSession(input) {
+        // Codex reads the Workspace Skill natively, so the colocated Skill is not added.
+        expect(input.skillRoots).toBeUndefined()
+        await expect(readdir(root)).resolves.toEqual([".agents"])
+        await expect(readFile(join(root, skillPath), "utf8")).resolves.toBe("# Explicit Source\n")
         await writeFile(join(root, skillPath), "# Provider edit\n")
       },
     })
@@ -5250,37 +6985,49 @@ cli_auth_credentials_store = "keyring"
     expect(session.close).toHaveBeenCalledOnce()
   })
 
-  it("makes canonical and legacy Skill directories mutually readable without overwriting collisions", async () => {
-    const gmailSource = { content: "# Gmail\nUse gmail_search.\n" }
-    const gmailPath = ".agents/skills/gmail/SKILL.md"
-    const threadId = "thread-workspace-provider-skill-compatibility"
+  it.each(["codex", "claude-code"] as const)("gives %s the Workspace Skills it cannot read natively from a folder outside the Workspace", async (provider) => {
+    const threadId = `thread-workspace-provider-skill-folder-${provider}`
     let root = ""
+    let entries: string[] = []
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
-      async onStartSession() {
-        for (const provider of [".agents", ".codex", ".claude"]) {
-          await expect(readFile(`${root}/${provider}/skills/gmail/SKILL.md`, "utf8")).resolves.toBe(gmailSource.content)
+      async onStartSession(input) {
+        const launchArgs = String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs ?? "")
+        let skillRoot: string
+        if (provider === "codex") {
+          expect(input.skillRoots).toHaveLength(1)
+          expect(launchArgs).not.toContain("--add-dir")
+          skillRoot = input.skillRoots![0]!
         }
-        await expect(readFile(`${root}/.codex/skills/canonical/SKILL.md`, "utf8")).resolves.toBe("# Canonical\n")
-        await expect(readFile(`${root}/.claude/skills/canonical/SKILL.md`, "utf8")).resolves.toBe("# Canonical\n")
-        await expect(readFile(`${root}/.agents/skills/legacy/SKILL.md`, "utf8")).resolves.toBe("# Legacy\n")
-        await expect(readFile(`${root}/.codex/skills/legacy/SKILL.md`, "utf8")).resolves.toBe("# Legacy\n")
-        await expect(readFile(`${root}/.codex/skills/collision/SKILL.md`, "utf8")).resolves.toBe("# Codex collision\n")
-        await expect(readFile(`${root}/.agents/skills/collision/SKILL.md`, "utf8")).resolves.toBe("# Canonical collision\n")
-        await rm(`${root}/.codex/skills/canonical`)
-        await mkdir(`${root}/.codex/skills/canonical`)
-        await writeFile(`${root}/.codex/skills/canonical/SKILL.md`, "# Provider replacement\n")
+        else {
+          expect(input.skillRoots).toBeUndefined()
+          const [, directory] = /--add-dir "([^"]+)"/.exec(launchArgs) ?? []
+          expect(directory).toBeDefined()
+          skillRoot = join(directory!, ".claude/skills")
+        }
+        expect(skillRoot.startsWith(`${root}/`)).toBe(false)
+        const names = (await readdir(skillRoot)).sort()
+        if (provider === "codex") {
+          // Codex reads `.agents/skills` and `.codex/skills` in its working directory.
+          expect(names).toEqual(["legacy"])
+          await expect(readFile(join(skillRoot, "legacy/SKILL.md"), "utf8")).resolves.toBe("# Legacy\n")
+        }
+        else {
+          // Claude Code reads only `.claude/skills`. The first root wins a name collision.
+          expect(names).toEqual(["canonical", "collision", "gmail"])
+          await expect(readFile(join(skillRoot, "collision/SKILL.md"), "utf8")).resolves.toBe("# Canonical collision\n")
+          await expect(readFile(join(skillRoot, "gmail/SKILL.md"), "utf8")).resolves.toBe("# Gmail\n")
+        }
+        // The Workspace keeps exactly the Skills it had.
+        entries = [
+          ...(await readdir(root)).sort(),
+          ...(await Promise.all([".agents", ".claude", ".codex"].map(async directory => (await readdir(join(root, directory, "skills"))).sort().join(",")))),
+        ]
       },
     })
     const session = {
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => {
-        await expect(readFile(`${root}/.codex/skills/canonical/SKILL.md`, "utf8")).resolves.toBe("# Provider replacement\n")
-        await expect(access(`${root}/.agents/skills/legacy`)).rejects.toMatchObject({ code: "ENOENT" })
-        await expect(readFile(`${root}/.agents/skills/canonical/SKILL.md`, "utf8")).resolves.toBe("# Canonical\n")
-        await expect(readFile(`${root}/.claude/skills/legacy/SKILL.md`, "utf8")).resolves.toBe("# Legacy\n")
-        return { entries: [] }
-      }),
+      diff: vi.fn(async () => ({ entries: [] })),
       exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
       readFile: vi.fn(async () => new Uint8Array()),
     }
@@ -5288,72 +7035,30 @@ cli_auth_credentials_store = "keyring"
       fs: {},
       startSession: vi.fn(async (options: { target: string }) => {
         root = options.target
-        await mkdir(join(root, gmailPath, ".."), { recursive: true })
-        await writeFile(join(root, gmailPath), gmailSource.content)
-        await mkdir(`${root}/.agents/skills/canonical`, { recursive: true })
-        await mkdir(`${root}/.agents/skills/collision`, { recursive: true })
-        await mkdir(`${root}/.claude/skills/legacy`, { recursive: true })
-        await mkdir(`${root}/.codex/skills/collision`, { recursive: true })
-        await writeFile(`${root}/.agents/skills/canonical/SKILL.md`, "# Canonical\n")
-        await writeFile(`${root}/.agents/skills/collision/SKILL.md`, "# Canonical collision\n")
-        await writeFile(`${root}/.claude/skills/legacy/SKILL.md`, "# Legacy\n")
-        await writeFile(`${root}/.codex/skills/collision/SKILL.md`, "# Codex collision\n")
+        for (const [path, content] of Object.entries({
+          ".agents/skills/gmail/SKILL.md": "# Gmail\n",
+          ".agents/skills/canonical/SKILL.md": "# Canonical\n",
+          ".agents/skills/collision/SKILL.md": "# Canonical collision\n",
+          ".claude/skills/legacy/SKILL.md": "# Legacy\n",
+          ".codex/skills/collision/SKILL.md": "# Codex collision\n",
+        })) {
+          await mkdir(join(root, path, ".."), { recursive: true })
+          await writeFile(join(root, path), content)
+        }
         return session
       }),
       tools: {},
     }
 
     // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
-    await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId, {
+    await createProviderAgentAdapter({ provider }).generate(context(threadId, {
       workspace,
       workspaceAutoCommit: true,
       workspaceDefinition: { mode: "write", name: "docs" },
       workspaceMode: "write",
     }) as never)
 
-    expect(session.diff).toHaveBeenCalledOnce()
-    expect(session.close).toHaveBeenCalledOnce()
-  })
-
-  it.each([".codex", ".codex/skills", ".codex/skills/canonical"])("preserves a provider replacement file at %s during Skill cleanup", async (replacementPath) => {
-    const threadId = `thread-workspace-replaced-skill-parent-${replacementPath}`
-    let root = ""
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
-      async onStartSession() {
-        await expect(readFile(`${root}/.codex/skills/canonical/SKILL.md`, "utf8")).resolves.toBe("# Canonical\n")
-        await rm(join(root, replacementPath), { recursive: true })
-        await writeFile(join(root, replacementPath), "Provider replacement")
-      },
-    })
-    const session = {
-      close: vi.fn(async () => undefined),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => {
-        await expect(readFile(join(root, replacementPath), "utf8")).resolves.toBe("Provider replacement")
-        await expect(readFile(`${root}/.agents/skills/canonical/SKILL.md`, "utf8")).resolves.toBe("# Canonical\n")
-        return { entries: [] }
-      }),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
-    const workspace = {
-      fs: {},
-      startSession: vi.fn(async (options: { target: string }) => {
-        root = options.target
-        await mkdir(`${root}/.agents/skills/canonical`, { recursive: true })
-        await writeFile(`${root}/.agents/skills/canonical/SKILL.md`, "# Canonical\n")
-        return session
-      }),
-      tools: {},
-    }
-
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
-    await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId, {
-      workspace,
-      workspaceAutoCommit: true,
-      workspaceDefinition: { mode: "write", name: "docs" },
-      workspaceMode: "write",
-    }) as never)
+    expect(entries).toEqual([".agents", ".claude", ".codex", "canonical,collision,gmail", "legacy", "collision"])
     expect(session.diff).toHaveBeenCalledOnce()
     expect(session.close).toHaveBeenCalledOnce()
   })
@@ -5363,10 +7068,9 @@ cli_auth_credentials_store = "keyring"
     const external = await mkdtemp(join(tmpdir(), "vitehub-provider-skills-"))
     await mkdir(`${external}/skills/escaped`, { recursive: true })
     await writeFile(`${external}/skills/escaped/SKILL.md`, "# External\n")
-    let root = ""
     runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
       async onStartSession() {
-        await expect(access(`${root}/.agents/skills/escaped`)).rejects.toMatchObject({ code: "ENOENT" })
+        expect(String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs ?? "")).not.toContain("--add-dir")
       },
     })
     const session = {
@@ -5379,8 +7083,7 @@ cli_auth_credentials_store = "keyring"
     const workspace = {
       fs: {},
       startSession: vi.fn(async (options: { target: string }) => {
-        root = options.target
-        await symlink(external, `${root}/.claude`, "dir")
+        await symlink(external, `${options.target}/.agents`, "dir")
         return session
       }),
       tools: {},
@@ -5389,124 +7092,22 @@ cli_auth_credentials_store = "keyring"
     try {
       // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId, { workspace }) as never)
-      await expect(readFile(`${external}/skills/escaped/SKILL.md`, "utf8")).resolves.toBe("# External\n")
+      await expect(readdir(external)).resolves.toEqual(["skills"])
+      await expect(readdir(`${external}/skills`)).resolves.toEqual(["escaped"])
     }
     finally {
       await rm(external, { force: true, recursive: true })
     }
   })
 
-  it("replaces a colocated Skill symlink during execution and restores it without changing its external target", async () => {
-    const threadId = "thread-workspace-symlinked-skill-file"
-    const external = await mkdtemp(join(tmpdir(), "vitehub-provider-skill-target-"))
-    const externalFile = join(external, "SKILL.md")
-    await writeFile(externalFile, "# External\n")
-    let root = ""
-    const skillPath = ".agents/skills/review/SKILL.md"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
-      async onStartSession() {
-        expect((await lstat(join(root, skillPath))).isSymbolicLink()).toBe(false)
-        for (const provider of [".agents", ".codex", ".claude"]) {
-          await expect(readFile(`${root}/${provider}/skills/review/SKILL.md`, "utf8")).resolves.toBe("# Review\n")
-        }
-      },
-    })
-    const session = {
-      close: vi.fn(async () => {
-        expect(await readlink(join(root, skillPath))).toBe(externalFile)
-        await expect(readFile(externalFile, "utf8")).resolves.toBe("# External\n")
-      }),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
-    const workspace = {
-      fs: {},
-      startSession: vi.fn(async (options: { target: string }) => {
-        root = options.target
-        await mkdir(join(root, skillPath, ".."), { recursive: true })
-        await symlink(externalFile, join(root, skillPath))
-        return session
-      }),
-      tools: {},
-    }
-    const runContext = context(threadId, { workspace })
-    runContext.context.set("agent.colocatedSkills", {
-      review: { content: "# Review\n", workspacePath: skillPath },
-    })
-
-    try {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
-      await createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)
-      expect(session.close).toHaveBeenCalledOnce()
-    }
-    finally {
-      await rm(external, { force: true, recursive: true })
-    }
-  })
-
-  it.each([false, true])("does not restore a Skill through a replaced parent with external file %s", async (existingTarget) => {
-    const threadId = "thread-workspace-symlinked-skill-file"
-    const external = await mkdtemp(join(tmpdir(), "vitehub-provider-skill-target-"))
-    const externalFile = join(external, "SKILL.md")
-    if (existingTarget) await writeFile(externalFile, "# External\n")
-    let root = ""
-    const skillPath = ".agents/skills/review/SKILL.md"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
-      async onStartSession() {
-        expect((await lstat(join(root, skillPath))).isSymbolicLink()).toBe(false)
-        await rm(join(root, ".agents/skills/review"), { recursive: true })
-        await symlink(external, join(root, ".agents/skills/review"), "dir")
-      },
-    })
-    const session = {
-      close: vi.fn(async () => {
-        expect(await readlink(join(root, ".agents/skills/review"))).toBe(external)
-        if (existingTarget) {
-          expect((await lstat(externalFile)).isFile()).toBe(true)
-          await expect(readFile(externalFile, "utf8")).resolves.toBe("# External\n")
-        }
-        else await expect(lstat(externalFile)).rejects.toMatchObject({ code: "ENOENT" })
-      }),
-      commit: vi.fn(async () => undefined),
-      diff: vi.fn(async () => ({ entries: [] })),
-      exec: vi.fn(async () => ({ code: 0, stderr: "", stdout: "" })),
-      readFile: vi.fn(async () => new Uint8Array()),
-    }
-    const workspace = {
-      fs: {},
-      startSession: vi.fn(async (options: { target: string }) => {
-        root = options.target
-        await mkdir(join(root, skillPath, ".."), { recursive: true })
-        await symlink(externalFile, join(root, skillPath))
-        return session
-      }),
-      tools: {},
-    }
-    const runContext = context(threadId, { workspace })
-    runContext.context.set("agent.colocatedSkills", {
-      review: { content: "# Review\n", workspacePath: skillPath },
-    })
-
-    try {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
-      await createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)
-      expect(session.close).toHaveBeenCalledOnce()
-    }
-    finally {
-      await rm(external, { force: true, recursive: true })
-    }
-  })
-
-  it.each([false, true])("rejects colocated Skill materialization through Workspace symlinks with existing target %s", async (existingTarget) => {
+  it("does not write colocated Skills through a linked Workspace directory", async () => {
     const threadId = "thread-workspace-symlinked-skills"
-    const runtimeCount = createProviderRuntime.mock.calls.length
     const external = await mkdtemp(join(tmpdir(), "vitehub-provider-skill-parent-"))
-    if (existingTarget) {
-      await mkdir(join(external, "review"))
-      await writeFile(join(external, "review/SKILL.md"), "# External\n")
-    }
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      async onStartSession(input) {
+        await expect(readFile(join(input.skillRoots![0]!, "review/SKILL.md"), "utf8")).resolves.toBe("# Review\n")
+      },
+    })
     const session = {
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
@@ -5517,24 +7118,21 @@ cli_auth_credentials_store = "keyring"
     const workspace = {
       fs: {},
       startSession: vi.fn(async (options: { target: string }) => {
-        await symlink(external, `${options.target}/skills`)
+        await symlink(external, `${options.target}/.agents`, "dir")
         return session
       }),
       tools: {},
     }
     const runContext = context(threadId, { workspace })
     runContext.context.set("agent.colocatedSkills", {
-      review: { content: "# Review\n", workspacePath: "skills/review/SKILL.md" },
+      review: { content: "# Review\n", workspacePath: ".agents/skills/review/SKILL.md" },
     })
 
     try {
       // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
-      await expect(createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)).rejects.toThrow("parent must not be a symbolic link")
-
-      expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCount)
-      expect(session.diff).not.toHaveBeenCalled()
+      await createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)
+      await expect(readdir(external)).resolves.toEqual([])
       expect(session.close).toHaveBeenCalledOnce()
-      if (existingTarget) await expect(readFile(join(external, "review/SKILL.md"), "utf8")).resolves.toBe("# External\n")
     }
     finally {
       await rm(external, { force: true, recursive: true })
@@ -5753,6 +7351,75 @@ cli_auth_credentials_store = "keyring"
     await expect(collect(output.value)).rejects.toThrow("Provider turn aborted: provider stopped")
   })
 
+  it("keeps each Codex message in its own text part, in the order it ran", async () => {
+    const threadId = "thread-codex-docs-answer"
+    runtime(threadId, codexDocsAnswer.events(threadId))
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    const events = await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never)
+    const output = await finalizeUiMessageStreamOutput(events, false, () => undefined)
+    const { readUIMessageStream } = await import("ai")
+    let parts: UIMessage["parts"] = []
+    // SAFETY: The finalized output of a provider stream is a UI message chunk stream.
+    for await (const message of readUIMessageStream({ stream: output.value as never })) parts = message.parts
+
+    expect(parts.filter(part => part.type !== "data-agent-event").map(part => part.type === "text" ? part.text : part.type)).toEqual([
+      codexDocsAnswer.noteText,
+      "tool-command_execution",
+      "tool-command_execution",
+      codexDocsAnswer.answerText,
+    ])
+  })
+
+  it("titles Codex command parts with the command that ran", async () => {
+    const threadId = "thread-codex-docs-command-titles"
+    runtime(threadId, codexDocsAnswer.events(threadId))
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    const events = await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never)
+    const output = await finalizeUiMessageStreamOutput(events, false, () => undefined)
+    const { readUIMessageStream } = await import("ai")
+    let parts: UIMessage["parts"] = []
+    // SAFETY: The finalized output of a provider stream is a UI message chunk stream.
+    for await (const message of readUIMessageStream({ stream: output.value as never })) parts = message.parts
+
+    expect(parts.flatMap(part => part.type === "tool-command_execution" ? [part.title] : [])).toEqual([
+      "cat pages/docs/getting-started/install.md",
+      "rg -n 'Node.js 22|Node 22|node.*22|22' pages",
+    ])
+  })
+
+  it.each([
+    [String.raw`/bin/bash -lc 'echo '\''hi'\'''`, "echo 'hi'"],
+    [String.raw`/bin/zsh -lc "printf \"%s\" \$HOME"`, "printf \"%s\" $HOME"],
+    ["pnpm test", "pnpm test"],
+  ])("titles the command %s as %s", async (command, title) => {
+    const threadId = `thread-command-title-${title}`
+    runtime(threadId, [
+      event("item.started", threadId, { data: { command, toolName: "command_execution" }, itemType: "command_execution", title: command }, { itemId: "tool-1", turnId: "turn-1" }),
+      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+    ])
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    const events = await collect(await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never))
+
+    expect(events[0]).toMatchObject({ title, type: "tool-call" })
+  })
+
+  it("ends a text part at a tool call so later text renders after the tool", async () => {
+    async function* events() {
+      yield { text: "Checking.", type: "text-delta" }
+      yield { id: "call-1", input: { query: "install" }, name: "search", type: "tool-call" }
+      yield { id: "call-1", name: "search", output: "found", type: "tool-result" }
+      yield { text: "Done.", type: "text-delta" }
+      yield { type: "finish" }
+    }
+    const output = await finalizeUiMessageStreamOutput(events(), false, () => undefined)
+    const { readUIMessageStream } = await import("ai")
+    let parts: UIMessage["parts"] = []
+    // SAFETY: The finalized output of an event stream is a UI message chunk stream.
+    for await (const message of readUIMessageStream({ stream: output.value as never })) parts = message.parts
+
+    expect(parts.map(part => part.type === "text" ? part.text : part.type)).toEqual(["Checking.", "tool-search", "Done."])
+  })
+
   it("cancels when the provider emits no terminal event", async () => {
     const threadId = "thread-cancel-race"
     const path = `.vitehub/${threadId}-${crypto.randomUUID()}.sqlite`
@@ -5886,18 +7553,32 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("times out a provider turn and releases its resources", async () => {
-    const threadId = "thread-timeout"
-    const provider = runtime(threadId, [], { afterEvents: () => new Promise(() => {}) })
-    const adapter = createProviderAgentAdapter({ provider: "codex" })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
-    const result = adapter.generate(context(threadId, {
-      input: { prompt: "hello", timeout: 250 },
-    }) as never)
+    vi.useFakeTimers()
+    try {
+      const threadId = "thread-timeout"
+      let reportTurnStarted!: () => void
+      const turnStarted = new Promise<void>((resolve) => { reportTurnStarted = resolve })
+      const provider = runtime(threadId, [], {
+        afterEvents: () => new Promise(() => {}),
+        onSendTurn: async () => { reportTurnStarted() },
+      })
+      const adapter = createProviderAgentAdapter({ provider: "codex" })
+      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+      const result = adapter.generate(context(threadId, {
+        input: { prompt: "hello", timeout: 250 },
+      }) as never)
 
-    await vi.waitFor(() => expect(provider.sendTurn).toHaveBeenCalledOnce())
-    await expect(result).rejects.toMatchObject({ name: "TimeoutError" })
-    expect(provider.interruptTurn).toHaveBeenCalledWith(threadId, "turn-1")
-    expect(provider.close).toHaveBeenCalledOnce()
+      const rejected = expect(result).rejects.toMatchObject({ name: "TimeoutError" })
+      // Finish filesystem setup before advancing the turn's deadline.
+      await turnStarted
+      await vi.advanceTimersByTimeAsync(250)
+      await rejected
+      expect(provider.interruptTurn).toHaveBeenCalledWith(threadId, "turn-1")
+      expect(provider.close).toHaveBeenCalledOnce()
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it("keeps a completed turn successful when provider cleanup stalls", async () => {
@@ -6158,13 +7839,14 @@ cli_auth_credentials_store = "keyring"
 
   it("quarantines a named credential profile while deferred runtime and Capability cleanup stall", async () => {
     vi.useFakeTimers()
+    const scheduleTimeout = vi.spyOn(globalThis, "setTimeout")
     let client: McpClient | undefined
     const toolCallController = new AbortController()
     let resolveExecute: (() => void) | undefined
+    let resolveTurn: (() => void) | undefined
     let toolCall: Promise<void> | undefined
     try {
       const threadId = "thread-profile-deferred-runtime-tool-timeout"
-      let resolveTurn!: () => void
       const turnPending = new Promise<void>(resolve => resolveTurn = resolve)
       const execute = vi.fn(() => new Promise<void>(resolve => resolveExecute = resolve))
       const provider = runtime(threadId, [], {
@@ -6206,13 +7888,15 @@ cli_auth_credentials_store = "keyring"
 
       await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
       const rejected = expect(result).rejects.toMatchObject({ name: "AbortError" })
+      scheduleTimeout.mockClear()
       controller.abort(new DOMException("cancelled", "AbortError"))
-      await vi.advanceTimersByTimeAsync(10_000)
       await rejected
+      await vi.waitFor(() => expect(scheduleTimeout).toHaveBeenCalledWith(expect.any(Function), 10_000))
+      await vi.advanceTimersByTimeAsync(10_000)
 
       // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).rejects.toThrow("is unavailable until this process restarts")
-      resolveTurn()
+      resolveTurn?.()
       await vi.waitFor(() => expect(provider.close).toHaveBeenCalledOnce())
       expect(closeWorkspace).not.toHaveBeenCalled()
       resolveExecute?.()
@@ -6221,8 +7905,12 @@ cli_auth_credentials_store = "keyring"
       await vi.waitFor(() => expect(closeWorkspace).toHaveBeenCalledOnce())
     }
     finally {
+      resolveTurn?.()
+      resolveExecute?.()
       toolCallController.abort()
+      await toolCall
       await client?.close().catch(() => undefined)
+      scheduleTimeout.mockRestore()
       vi.useRealTimers()
     }
   })
@@ -6649,5 +8337,132 @@ cli_auth_credentials_store = "keyring"
     }) as never)).rejects.toThrow("cleanup failed")
 
     expect(session.close).toHaveBeenCalledOnce()
+  })
+})
+
+describe("Provider Agent Driver session log", () => {
+  it("keeps a private session log and reports its path beside structured output", async () => {
+    const threadId = "session-log-survives"
+    const root = await mkdtemp(join(tmpdir(), "vitehub-session-log-"))
+    const sessionLog = join(root, `${threadId}.ndjson`)
+    try {
+      await chmod(root, 0o755)
+      runtime(threadId, [
+        event("content.delta", threadId, { delta: '{"answer":"ready"}', streamKind: "assistant_text" }, { itemId: "message-1", turnId: "turn-1" }),
+        event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      ])
+      const resolveSessionLog = vi.fn(() => sessionLog)
+      const agent = defineAgent({ driver: codexDriver({ sessionLog: resolveSessionLog, output: { schema: z.object({ answer: z.string() }) } }), runtime: false })
+
+      const [error, result] = await runAgent(agent, { prompt: "write a file" }, { runtimeContext: {
+        memo: <T>(_key: string, create: () => T) => create(),
+        run: { runId: `run-${threadId}`, threadId },
+        runtime: "vite",
+        waitUntil: vi.fn(),
+      } })
+
+      expect(error).toBeUndefined()
+      expect(resolveSessionLog).toHaveBeenCalledOnce()
+      expect(result).toMatchObject({ output: { answer: "ready" }, sessionLog })
+      expect((await stat(sessionLog)).mode & 0o777).toBe(0o600)
+      const log = await readFile(sessionLog, "utf8")
+      expect(readAgentSession("codex", log)).toMatchObject({ id: threadId, provider: "codex", status: "completed" })
+      const lines = log.trim().split("\n").map(line => JSON.parse(line) as { type: string })
+      expect(lines[0]).toMatchObject({ type: "meta", kind: "codex", threadId })
+      expect(lines.map(line => line.type)).toEqual(["meta", "content.delta", "turn.completed"])
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it.each([false, true])("reports the session log path from runAgentForTest() (structured output: %s)", async (structured) => {
+    const threadId = "session-log-test-runner"
+    const root = await mkdtemp(join(tmpdir(), "vitehub-session-log-"))
+    const sessionLog = join(root, `${threadId}.ndjson`)
+    try {
+      runtime(threadId, [
+        event("content.delta", threadId, { delta: '{"answer":"ready"}', streamKind: "assistant_text" }, { itemId: "message-1", turnId: "turn-1" }),
+        event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      ])
+      const output = structured ? { schema: z.object({ answer: z.string() }) } : undefined
+      const agent = defineAgent({ driver: codexDriver({ sessionLog, output }), runtime: false })
+
+      const result = await runAgentForTest(agent, { run: { runId: `run-${threadId}`, threadId }, runtime: "vite", runtimeConfig: {} }, { prompt: "write a file" })
+
+      expect(result.sessionLog).toBe(sessionLog)
+      if (structured) expect(result.raw).toEqual({ answer: "ready" })
+      expect(readAgentSession("codex", await readFile(sessionLog, "utf8"))).toMatchObject({ id: threadId, status: "completed" })
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it.each([false, true])("keeps custom Driver data out of session log metadata (schema keeps field: %s)", async (keepField) => {
+    const raw = { answer: "ready", sessionLog: "draft" }
+    const agent = defineAgent({
+      driver: {
+        run: () => raw,
+        output: { schema: keepField ? z.object({ answer: z.string(), sessionLog: z.string() }) : z.object({ answer: z.string() }) },
+      },
+      runtime: false,
+    })
+
+    const result = await runAgentForTest(agent, { runtime: "vite", runtimeConfig: {} }, { prompt: "hello" })
+
+    expect(result.raw).toEqual(keepField ? raw : { answer: "ready" })
+    expect(result).not.toHaveProperty("sessionLog")
+  })
+
+  it.each(["directory", "full device"])("contains log I/O errors for a %s", async (destination) => {
+    if (destination === "full device" && process.platform !== "linux") return
+    const root = await mkdtemp(join(tmpdir(), "vitehub-session-log-"))
+    const threadId = "session-log-io-error"
+    const provider = runtime(threadId, [])
+    try {
+      const adapter = createProviderAgentAdapter({ provider: "codex", sessionLog: destination === "directory" ? root : "/dev/full" })
+      await expect(adapter.generate(context(threadId) as never)).rejects.toMatchObject({ code: destination === "directory" ? "EISDIR" : "ENOSPC" })
+      expect(provider.close).toHaveBeenCalledOnce()
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it("does not resolve the retained log for a timed auxiliary run", async () => {
+    const threadId = "timed-auxiliary"
+    const sessionLog = vi.fn(() => { throw new Error("Auxiliary run resolved sessionLog") })
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const auxiliary = markAuxiliaryMessageChannelInstructionContext(context(threadId, { input: { prompt: "name the thread", timeout: 10_000 } }))
+    await createProviderAgentAdapter({ provider: "codex", sessionLog }).generate(auxiliary as never)
+    expect(sessionLog).not.toHaveBeenCalled()
+  })
+
+  it("appends follow-up turns to the Invocation log without another metadata line", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-session-log-"))
+    const threadId = "session-log-follow-up"
+    const path = join(root, "events.ndjson")
+    const sessionLog = vi.fn(() => path)
+    const adapter = createProviderAgentAdapter({ provider: "codex", sessionLog })
+    const invocation = context(threadId)
+    try {
+      await writeFile(path, "", { mode: 0o640 })
+      for (const prompt of ["first turn", "follow-up turn"]) {
+        runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+        await expect(adapter.generate({ ...invocation, input: { prompt } } as never)).resolves.toMatchObject({ sessionLog: path })
+      }
+      expect(sessionLog).toHaveBeenCalledOnce()
+      expect((await stat(path)).mode & 0o777).toBe(0o640)
+      const lines = (await readFile(path, "utf8")).trim().split("\n").map(line => JSON.parse(line) as { type: string })
+      expect(lines.map(line => line.type)).toEqual(["meta", "turn.completed", "turn.completed"])
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it("rejects a session log that is not a file path", () => {
+    expect(() => defineAgent({ driver: codexDriver({ sessionLog: " " }), runtime: false })).toThrow(expect.objectContaining({ code: "AGENT_R0476" }))
   })
 })

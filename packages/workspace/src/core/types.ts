@@ -1,7 +1,11 @@
-import type { Source as SourcePackageSource, SourceContext as SourcePackageSourceContext, SourceRevision } from "@vite-hub/source"
-import type { FileSourceOptions as SourcePackageFileSourceOptions } from "@vite-hub/source/file"
-import type { GitHubSourceOptions as SourcePackageGitHubSourceOptions } from "@vite-hub/source/github"
-import type { GlobSourceOptions as SourcePackageGlobSourceOptions } from "@vite-hub/source/glob"
+import type {
+  FileSourceOptions as SourcePackageFileSourceOptions,
+  GitHubSourceOptions as SourcePackageGitHubSourceOptions,
+  GlobSourceOptions as SourcePackageGlobSourceOptions,
+  Source as SourcePackageSource,
+  SourceContext as SourcePackageSourceContext,
+  SourceRevision,
+} from "@vite-hub/source"
 import type { McpResourcesSourceOptions as SourcePackageMcpResourcesSourceOptions } from "@vite-hub/source/mcp"
 import type { ExecutionAuthority } from "@vite-hub/runtime"
 
@@ -70,11 +74,27 @@ export interface WorkspaceWriteInput {
   workspace: string
   operation: WorkspaceWriteOperation
   path: string
+  /** The history ref of a history commit, such as `draft`. Undefined for writes to the working tree. */
+  ref?: string
   content?: WorkspaceContent
   mediaType?: string
   metadata?: Record<string, unknown>
   previous?: WorkspaceStat
   rule?: ResolvedWorkspaceRule
+  /** The history commit that the write is part of. Undefined for writes to the working tree. */
+  commit?: WorkspaceWriteCommit
+}
+
+/** What a hook knows of the history commit that a write is part of. It is read-only. */
+export interface WorkspaceWriteCommit {
+  readonly message?: string
+  /**
+   * The revision metadata that the caller passed to `history.commit()`. A plugin can read the intent of the caller from
+   * it. For example, `vitehub push --override-lease` records `lease: "override"`.
+   */
+  readonly metadata: Readonly<Record<string, unknown>>
+  /** Every path that the commit adds, changes, or deletes, in sorted order. A hook can check all of them and name every problem in one error. */
+  readonly paths: readonly string[]
 }
 
 export type WorkspaceWriteValidatorResult = boolean | void | WorkspaceWriteInput
@@ -82,9 +102,13 @@ export type WorkspaceWriteValidatorResult = boolean | void | WorkspaceWriteInput
 export type WorkspaceWriteValidator =
   (input: WorkspaceWriteInput) => WorkspaceWriteValidatorResult | Promise<WorkspaceWriteValidatorResult>
 
+/**
+ * Limits writes to the paths that match the rule pattern. Every matching rule applies, from the least to the most
+ * specific. A more specific rule replaces a field only when it sets that field, and the validators of every matching
+ * rule run. Rules do not limit reads.
+ */
 export interface WorkspaceRule {
   commit?: boolean | string
-  read?: boolean
   write?: WorkspaceWriteMode
   maxBytes?: number | `${number}kb` | `${number}mb`
   mediaType?: string | string[]
@@ -117,12 +141,19 @@ export interface WorkspacePlugin {
   hooks?: WorkspaceHooks
 }
 
-export interface SnapshotOptions {
-  name?: string
+/** The person that a snapshot or a history commit records as its author. */
+export interface WorkspaceAuthor {
+  name: string
+  email: string
 }
 
-export interface WorkspacePublishOptions {
+export interface SnapshotOptions {
   name?: string
+  /**
+   * Who made the change, such as the signed-in user. The GitHub and Cloudflare Artifacts Stores write it as the Git
+   * commit author. Stores with retained history keep it as `metadata.author` of the revision.
+   */
+  author?: WorkspaceAuthor
 }
 
 export interface DiffOptions {
@@ -139,7 +170,6 @@ export interface WorkspaceSyncSnapshotOptions extends SnapshotOptions {
 
 export interface WorkspaceSyncOptions {
   details?: WorkspaceSyncResultDetails
-  publish?: boolean
   publishPartial?: boolean
   snapshot?: boolean | WorkspaceSyncSnapshotOptions
   sources: WorkspaceSourceSelection
@@ -181,6 +211,8 @@ export interface WorkspaceSessionHostFiles {
 }
 
 export interface WorkspaceSessionHost {
+  /** Maximum compressed archive bytes accepted by `files.write`, after allowing for transport overhead. Omit to copy files individually. */
+  readonly archiveMaxBytes?: number
   readonly executionAuthority: ExecutionAuthority
   readonly inspectionConcurrency?: number
   /** Maximum independent workspace files copied into this host concurrently. Defaults to 1. */
@@ -216,6 +248,8 @@ export interface ExecResult {
 
 export interface WorkspaceSession {
   readonly executionAuthority: ExecutionAuthority
+  /** Retained revision used to materialize this Session, when the Store provides one. */
+  readonly revision?: string
   readFile<TOptions extends ReadFileOptions | undefined = undefined>(path: string, options?: TOptions): Promise<ReadFileResult<TOptions>>
   writeFile(path: string, content: WorkspaceContent, options?: WorkspaceSessionWriteFileOptions): Promise<void>
   mkdir(path: string, options?: MkdirOptions): Promise<void>
@@ -243,9 +277,13 @@ export interface WorkspaceNameMap extends ViteHubWorkspaceNameMap {}
 export interface WorkspaceSourceResolutionContextMap extends ViteHubWorkspaceSourceResolutionContextMap {}
 
 export type WorkspaceName = [keyof ViteHubWorkspaceNameMap] extends [never] ? string : Extract<keyof ViteHubWorkspaceNameMap, string>
+declare const validatedWorkspaceName: unique symbol
+/** A name checked against the runtime Workspace registry by `isWorkspaceName()`. */
+export type ValidatedWorkspaceName = string & { readonly [validatedWorkspaceName]: true }
+export type WorkspaceLookupName = WorkspaceName | ValidatedWorkspaceName
 export type WorkspaceScopeName = [keyof ViteHubWorkspaceScopeNameMap] extends [never] ? string : Extract<keyof ViteHubWorkspaceScopeNameMap, string>
 
-export type WorkspaceAssetPath<Name extends WorkspaceName = WorkspaceName> =
+export type WorkspaceAssetPath<Name extends WorkspaceLookupName = WorkspaceName> =
   Name extends keyof ViteHubWorkspaceAssetMap
     ? Extract<ViteHubWorkspaceAssetMap[Name], string>
     : string
@@ -306,11 +344,282 @@ export interface WorkspaceSnapshot {
   }>
 }
 
+export interface WorkspaceRevision {
+  id: string
+  /** The history ref this revision was committed to. */
+  ref: string
+  parentId: string | null
+  createdAt: string
+  message?: string
+  metadata?: Record<string, unknown>
+  /**
+   * How many files the revision has, and their total size. The GitHub Store leaves both out of `list()` and `head()`,
+   * because counting needs one more request per commit. `open(id)` reports them.
+   */
+  files?: number
+  bytes?: number
+}
+
+export interface WorkspaceHistoryRefOptions {
+  /** Named history line inside the Workspace. Defaults to `main`. */
+  ref?: string
+}
+
+/** File content with optional stored attributes. Plain content infers the media type from the path. */
+export interface WorkspaceHistoryFileInput {
+  content: WorkspaceContent
+  mediaType?: string
+  metadata?: Record<string, unknown>
+}
+
+export type WorkspaceHistoryFile = WorkspaceContent | WorkspaceHistoryFileInput
+
+export interface WorkspaceHistoryChanges {
+  /** Files to add or replace on top of the ref head. */
+  put?: Record<string, WorkspaceHistoryFile>
+  /** Files to remove from the ref head. Each path must exist in the head. */
+  delete?: string[]
+}
+
+export interface WorkspaceHistoryCommitBase extends WorkspaceHistoryRefOptions {
+  /** The expected head of `ref`. Use null for the first revision on the ref. */
+  ifHead: string | null
+  /** Expected heads of other refs that must remain unchanged for the commit. */
+  ifHeads?: Record<string, string | null>
+  /** Observe a rejection of this commit's own `ifHead` condition. The commit still throws the error. */
+  onHeadConflict?: (error: unknown) => void
+  /**
+   * With `ifHead: null`, start the new ref from this revision instead of from the ref that `history.forksFrom(ref)`
+   * names. Only Stores with `forksFrom` accept it. The caller has read the files of that revision.
+   */
+  startFrom?: string
+  message?: string
+  metadata?: Record<string, unknown>
+}
+
+export interface WorkspaceHistoryFilesCommitOptions extends WorkspaceHistoryCommitBase {
+  /** The complete desired file set. Omitted paths are deleted. */
+  files: Record<string, WorkspaceHistoryFile>
+  changes?: never
+}
+
+export interface WorkspaceHistoryChangesCommitOptions extends WorkspaceHistoryCommitBase {
+  /** A patch applied to the ref head. Unlisted paths keep their content. */
+  changes: WorkspaceHistoryChanges
+  files?: never
+}
+
+export type WorkspaceHistoryCommitOptions = WorkspaceHistoryFilesCommitOptions | WorkspaceHistoryChangesCommitOptions
+
+/** Store commits receive normalized files after rules, validators, hooks, and Source grants pass. */
+export type WorkspaceStoreHistoryCommitOptions = WorkspaceHistoryCommitBase & (
+  | { files: Record<string, WorkspaceFile>, changes?: never }
+  | { changes: { put?: Record<string, WorkspaceFile>, delete?: string[] }, files?: never }
+)
+
+export interface WorkspaceHistoryListOptions extends WorkspaceHistoryRefOptions {
+  cursor?: string
+  limit?: number
+  /** Return revisions whose file manifest changed at this file or folder path. */
+  path?: string
+}
+
+export interface WorkspaceHistoryListResult {
+  revisions: WorkspaceRevision[]
+  cursor?: string
+}
+
+export interface WorkspaceHistoryRef {
+  name: string
+  head: WorkspaceRevision
+}
+
+export interface WorkspaceRevisionView {
+  readonly revision: WorkspaceRevision
+  /** File digests, when provided, are the digests of the retained bytes: SHA-256, or the Git blob sha for the GitHub Store. Compute one with `history.digest`. */
+  list(path?: string, options?: ListOptions): Promise<WorkspaceEntry[]>
+  stat(path: string): Promise<WorkspaceStat>
+  readFile<TOptions extends ReadFileOptions | undefined = undefined>(path: string, options?: TOptions): Promise<ReadFileResult<TOptions>>
+  /**
+   * Read many files of the revision at once, so that `readFile()` of each path needs no request. The GitHub Store reads
+   * them from one archive of the commit. Stores without it read each file on its own.
+   */
+  preload?(paths: readonly string[]): Promise<void>
+  /**
+   * The last revision that changed each path on the first-parent history, including deletions. A null value means
+   * the path has no change. A missing key means the Store could not prove the answer. To resolve missing keys,
+   * or when a Store does not implement this method, compare each revision's files with those of its first parent.
+   */
+  lastChanged?(paths: readonly string[]): Promise<ReadonlyMap<string, WorkspaceLastChange | null>>
+}
+
+/** The revision that last changed a path, as `WorkspaceRevisionView.lastChanged()` answers. */
+export interface WorkspaceLastChange {
+  /** The revision id: the commit sha for the GitHub Store. */
+  id: string
+  /** When the revision was made, as an ISO date: the commit's author date for the GitHub Store. */
+  createdAt: string
+}
+
+/** An open pull request on a forge, for a Store whose refs are branches. */
+export interface WorkspacePullRequest {
+  number: number
+  url: string
+  title: string
+  /** The ref of the branch that the pull request merges. */
+  head: string
+  /** The ref that it merges into. */
+  base: string
+  /** Common ancestor of the head and base, for comparing all changes in the pull request. */
+  mergeBase?: string
+}
+
+export interface WorkspaceOpenPullRequestOptions {
+  /** The ref to merge. */
+  head: string
+  /** The ref to merge into. */
+  base: string
+  title: string
+  body?: string
+  draft?: boolean
+  /** Delete the head ref after GitHub definitively rejects the pull request. Unknown outcomes keep it for recovery. */
+  deleteHeadOnFailure?: boolean
+  /** Exclude overlapping open PRs across Store instances. Ambiguous requests retain their reservations until reconciled. */
+  reservation?: { headPrefix: string, paths: string[] }
+}
+
+/** A file that both refs changed in different ways. Digests are the Store's (`history.digest`); null means deleted. */
+export interface WorkspaceMergeConflict {
+  /** The Workspace path. */
+  path: string
+  /** The digest on the ref that receives the merge. */
+  ours: string | null
+  /** The digest on the ref that is merged in. */
+  theirs: string | null
+  /** The digest at the merge base of both refs. Null when the file did not exist there. */
+  base: string | null
+}
+
+/** What `onConflict` can use while it resolves conflicts. */
+export interface WorkspaceMergeConflictContext {
+  /** Reads the bytes of a digest that a conflict names. */
+  read(digest: string): Promise<Uint8Array>
+}
+
+/** What `onConflict` decided. */
+export interface WorkspaceMergeResolution {
+  /** Metadata for the merge commit. It is added to `metadata`. */
+  metadata?: Record<string, unknown>
+  /**
+   * Merged text of conflicting files, by Workspace path. The merge commit writes it instead of the receiving ref's
+   * version. A path that is not one of the conflicts throws.
+   */
+  files?: Record<string, string>
+}
+
+export interface WorkspaceMergeOptions {
+  /**
+   * Called when the Store's own merge conflicts. With it, the Store merges everything else and calls this with the
+   * files that both refs changed. Each file keeps the receiving ref's version unless the resolution gives its merged
+   * text. Without it, a conflict throws `WORKSPACE_CONFLICT`.
+   */
+  onConflict?(conflicts: WorkspaceMergeConflict[], context: WorkspaceMergeConflictContext): WorkspaceMergeResolution | Promise<WorkspaceMergeResolution>
+  /** The ref to bring in. */
+  from: string
+  /** The ref that receives the merge. */
+  into: string
+  /** The message of the merge commit. */
+  message?: string
+  /** Revision metadata, kept like the metadata of a commit. */
+  metadata?: Record<string, unknown>
+}
+
+export interface WorkspaceHistoryReader {
+  /**
+   * The open pull requests whose head ref starts with `headPrefix`, newest first, for a Store that has them. The GitHub
+   * Store finds the branches with that prefix first, so it requires `headPrefix`.
+   */
+  pullRequests?(options?: { headPrefix?: string }): Promise<WorkspacePullRequest[]>
+  /**
+   * The digest of file bytes, as `WorkspaceEntry.digest` reports it for this Store: SHA-256 by default, the Git blob sha
+   * for the GitHub Store. Compare digests only with this function.
+   */
+  digest?(bytes: Uint8Array): Promise<string>
+  /**
+   * The ref that a missing `ref` starts from when a commit creates it with `ifHead: null`, or undefined when the ref
+   * starts empty. The GitHub Store starts `draft` from the head of `published`.
+   */
+  forksFrom?(ref: string): Promise<string | undefined>
+  head(options?: WorkspaceHistoryRefOptions): Promise<WorkspaceRevision | null>
+  list(options?: WorkspaceHistoryListOptions): Promise<WorkspaceHistoryListResult>
+  /** Refs that have at least one revision, sorted by name. */
+  refs(): Promise<WorkspaceHistoryRef[]>
+  open(id: string): Promise<WorkspaceRevisionView>
+  /** Unique uncompressed file bytes retained across committed revisions on every ref. */
+  usage(): Promise<{ bytes: number, objects: number }>
+}
+
+/** Writes that only some Stores have. A Store without them leaves the members out. */
+export interface WorkspaceHistoryExtensions {
+  /** Merge `from` into `into` with a merge commit. Returns null when `into` already has everything in `from`. A merge that conflicts throws `WORKSPACE_CONFLICT`. */
+  merge?(options: WorkspaceMergeOptions): Promise<WorkspaceRevision | null>
+  /** Open a pull request from one ref into another. */
+  openPullRequest?(options: WorkspaceOpenPullRequestOptions): Promise<WorkspacePullRequest>
+  /**
+   * Delete a ref. Returns false when it does not exist and no `ifHead` was supplied. Deleting `main` or the Store's
+   * working ref throws `WORKSPACE_DEFAULT_REF_DELETE`.
+   * Blob + Database also deletes the ref's revisions and file bytes not used by other revisions. GitHub only deletes
+   * the branch; commits and their bytes may still be readable by SHA.
+   */
+  deleteRef?(options: WorkspaceHistoryDeleteRefOptions): Promise<boolean>
+}
+
+export interface WorkspaceHistoryDeleteRefOptions {
+  /** The ref to delete, such as `run-42`. */
+  ref: string
+  /**
+   * The expected head of `ref`. A mismatch throws `WORKSPACE_CONFLICT`. Blob + Database checks the head atomically
+   * with ref deletion. GitHub checks the head before sending an unconditional branch deletion request.
+   */
+  ifHead?: string
+}
+
+export interface WorkspaceHistoryDiffOptions {
+  /** The older revision id. Leave it out to list every file of `to` as added. */
+  from?: string
+  /** The newer revision id. Revisions can be on different refs. */
+  to: string
+}
+
+export interface WorkspaceHistoryDiffOptions {
+  /** The older revision id. Leave it out to list every file of `to` as added. */
+  from?: string
+  /** The newer revision id. Revisions can be on different refs. */
+  to: string
+}
+
+export interface WorkspaceRetainedHistory extends WorkspaceHistoryReader, WorkspaceHistoryExtensions {
+  commit(options: WorkspaceHistoryCommitOptions): Promise<WorkspaceRevision>
+  /** The files that were added, modified, or removed from `from` to `to`, sorted by path. Changes to bytes or retained attributes count as modifications. */
+  diff(options: WorkspaceHistoryDiffOptions): Promise<WorkspaceDiff>
+}
+
+/** Run the Workspace commit policy on a prepared merge before the Store advances its destination ref. */
+export type WorkspaceMergeCommit = (
+  options: WorkspaceStoreHistoryCommitOptions,
+  apply: (checked: WorkspaceStoreHistoryCommitOptions) => Promise<WorkspaceRevision>,
+) => Promise<WorkspaceRevision>
+
+export interface WorkspaceStoreHistory extends WorkspaceHistoryReader, Omit<WorkspaceHistoryExtensions, "merge"> {
+  merge?(options: WorkspaceMergeOptions, commit?: WorkspaceMergeCommit): Promise<WorkspaceRevision | null>
+  commit(options: WorkspaceStoreHistoryCommitOptions): Promise<WorkspaceRevision>
+}
+
 export interface WorkspaceDiffEntry {
   path: string
   type: "added" | "modified" | "removed"
-  before?: WorkspaceSnapshot["entries"][string]
-  after?: WorkspaceSnapshot["entries"][string]
+  before?: WorkspaceSnapshot["entries"][string] & { mediaType?: string }
+  after?: WorkspaceSnapshot["entries"][string] & { mediaType?: string }
 }
 
 export interface WorkspaceDiff {
@@ -329,10 +638,17 @@ export interface WorkspaceRebaseOptions {
 }
 
 export interface WorkspaceStore {
+  history?: WorkspaceStoreHistory
   readFile(path: string): Promise<WorkspaceFile | undefined>
   writeFile(path: string, file: WorkspaceFile): Promise<void>
   writeFileConditional?(path: string, file: WorkspaceFile, ifDigest: string | null): Promise<void>
   writeFileStream?(path: string, file: WorkspaceStreamFile): Promise<WorkspaceStat & { digest: string }>
+  /**
+   * Creates new files without replacing existing paths, then sets the metadata keys. Call `onWrite` with each file's
+   * path after it is created, so the Workspace can roll back those files if a later write fails. Startup Source
+   * materialization uses this for new files. Without it, each file and key is written on its own.
+   */
+  writeFiles?(files: readonly WorkspaceFile[], meta?: Readonly<Record<string, unknown>>, onWrite?: (path: string) => void): Promise<void>
   list(prefix?: string, options?: ListOptions): Promise<WorkspaceEntry[]>
   glob(pattern: string | string[], options?: GlobOptions): Promise<WorkspaceEntry[]>
   stat(path: string): Promise<WorkspaceStat | undefined>
@@ -343,7 +659,7 @@ export interface WorkspaceStore {
   rebase?(options?: WorkspaceRebaseOptions): Promise<void>
   diff(options?: DiffOptions): Promise<WorkspaceDiff>
   getMeta?(key: string): Promise<unknown>
-  setMeta?(key: string, value: unknown): Promise<void>
+  setMeta?(key: string, value: unknown, capability?: symbol): Promise<void>
 }
 
 export interface SourceContextWorkspaceFiles {
@@ -464,6 +780,8 @@ export interface WorkspaceSourceRequestDescriptor {
 
 export interface WorkspaceSourceRequestExecutionInput {
   body?: unknown
+  /** Abort a controlled request when its owning Shell invocation ends. */
+  signal?: AbortSignal
   method: WorkspaceSourceRequestMethod
   url: string
 }
@@ -481,8 +799,15 @@ export type WorkspaceSourceRequestExecutor = (
 ) => MaybePromise<WorkspaceSourceRequestExecutionResult>
 
 export interface WorkspaceSource {
+  /** `false` keeps the Skills in this Source out of a Provider Agent's skill roots. */
+  skills?: false
   /** Stable provider name used for inspection and diagnostics. */
   name?: string
+  /**
+   * The key of the one item of a file Source. Without a mount path, the Workspace places that item at this path.
+   * Other Sources mount under their binding key.
+   */
+  key?: string
   mount?: WorkspaceSourceMount
   materialize?: WorkspaceMaterializeMode
   cache?: false | WorkspaceCacheOptions
@@ -493,10 +818,20 @@ export interface WorkspaceSource {
   resolve?: WorkspaceSourceResolver
   resolveRevision?(ctx: SourceContext): Promise<SourceRevision | undefined>
   prepare?(ctx: SourceContext): Promise<void>
+  /**
+   * The build calls it for a `lazy` or `startup` Source, which the app reads after deploy. It throws when the Source
+   * cannot reach its data with the credentials of the build, so a revoked token fails the build and not the first read.
+   */
+  checkAccess?(ctx: SourceContext): Promise<void>
   getKeys(ctx: SourceContext): Promise<string[]>
   getItem(key: string, ctx: SourceContext): Promise<WorkspaceSourceItem>
   getItems?(ctx: SourceContext): Promise<WorkspaceSourceItem[]>
   getMeta?(key: string, ctx: SourceContext): Promise<Record<string, unknown> | undefined>
+  /**
+   * Returns a Source that holds only the items that match `include`, inside the items this Source holds.
+   * GitHub Sources fetch only the matching paths.
+   */
+  subset?(include: readonly string[]): WorkspaceSource
 }
 
 export interface WorkspaceSourceSyncPolicy {
@@ -515,6 +850,8 @@ type WorkspaceSourceBindingOptions = Pick<
 
 export interface WorkspaceSourceBindingInput extends WorkspaceSourceBindingOptions {
   source: WorkspaceSourceInput
+  /** `false` keeps the Skills in this Source out of a Provider Agent's skill roots. */
+  skills?: false
 }
 
 export type WorkspaceCustomSourceInput = WorkspaceSourceDefinition & WorkspaceSourceBindingOptions
@@ -585,21 +922,6 @@ export interface WorkspaceLoader {
   load(ctx: LoaderContext): Promise<void>
 }
 
-export interface PublishContext {
-  abortSignal?: AbortSignal
-  durable: boolean
-  workspace: WorkspaceDefinition
-  store: WorkspaceStore
-  rootDir: string
-  snapshot?: WorkspaceSnapshot
-}
-
-export interface WorkspacePublisher {
-  name: string
-  clientSafe?: boolean
-  publish(ctx: PublishContext): Promise<void>
-}
-
 export interface Logger {
   debug(...args: unknown[]): void
   info(...args: unknown[]): void
@@ -619,16 +941,16 @@ export interface LocalWorkspaceStoreOptions {
    * write locks in memory. Use it only when one process owns the root.
    */
   locks?: "filesystem" | "process"
-  provider?: "local"
+  driver?: "local"
   root?: string
 }
 
 export interface MemoryWorkspaceStoreOptions {
-  provider: "memory"
+  driver: "memory"
 }
 
 export interface CloudflareArtifactsWorkspaceStoreOptions {
-  provider: "cloudflare-artifacts"
+  driver: "cloudflare"
   binding?: string
   namespace?: string
   repo?: string
@@ -637,19 +959,39 @@ export interface CloudflareArtifactsWorkspaceStoreOptions {
 }
 
 export interface VercelBlobWorkspaceStoreOptions {
-  provider: "vercel-blob"
+  driver: "vercel"
   token?: string
+  /**
+   * A namespace under `_vitehub/workspaces/`. For example, `handbook`
+   * stores Workspace files under `_vitehub/workspaces/handbook/`.
+   */
   prefix?: string
   access?: "private" | "public"
 }
 
 export type GitHubWorkspaceOption = string | (() => string | undefined)
 
+/**
+ * Branch names for the history refs `published` and `draft`. A history call on `published` reads or writes
+ * `refs.published`, and revisions on that branch report the ref `published`. A ref without an alias is its own branch name.
+ */
+export interface GitHubWorkspaceRefs {
+  published?: string
+  draft?: string
+}
+
 export interface GitHubWorkspaceStoreOptions {
-  provider: "github"
+  driver: "github"
   branch?: GitHubWorkspaceOption
+  /**
+   * An opaque value that the store target carries for consumers that keep their own rows next to the Workspace, such as a
+   * Drizzle Database. The store does not use it.
+   */
+  database?: unknown
+  refs?: GitHubWorkspaceRefs
+  /** The repository, as `owner/name`. Defaults to `VITEHUB_WORKSPACE_GITHUB_REPOSITORY`. */
   repo?: GitHubWorkspaceOption
-  repository?: GitHubWorkspaceOption
+  /** The folder of the Workspace in the repository. An empty string is the repository root. Defaults to `.vitehub/workspaces/<workspace>`. */
   root?: GitHubWorkspaceOption
   token?: GitHubWorkspaceOption
 }
@@ -671,7 +1013,6 @@ export interface WorkspaceDefinition {
   bindings?: Record<string, WorkspaceInstructionBinding>
   sources?: Record<string, WorkspaceSourceInput>
   loaders?: WorkspaceLoader[]
-  publish?: WorkspacePublisher[]
   plugins?: WorkspacePlugin[]
   rules?: WorkspaceRules
   hooks?: WorkspaceHooks
@@ -681,7 +1022,7 @@ export type WorkspaceDefinitionInput = Omit<WorkspaceDefinition, "name"> & {
   name?: never
 }
 
-export interface WorkspaceModuleOptions {
+export interface WorkspaceOptions {
   root?: string
   projectRoot?: string
   assets?: boolean | string[]
@@ -696,15 +1037,17 @@ export interface ResolvedWorkspaceModuleOptions {
 
 export interface WorkspaceCapabilities {
   conditionalWrites: boolean
+  retainedHistory?: boolean
 }
 
 export interface Workspace {
   name: string
+  history: WorkspaceRetainedHistory
   capabilities?(): Promise<WorkspaceCapabilities>
   sync(options: WorkspaceSyncOptions): Promise<WorkspaceSourceSyncResult>
   materializeSources?(options?: WorkspaceMaterializeSourcesOptions): Promise<WorkspaceMaterializeSourcesResult>
   getMeta?(key: string): Promise<unknown>
-  setMeta?(key: string, value: unknown): Promise<void>
+  setMeta?(key: string, value: unknown, capability?: symbol): Promise<void>
   readFile<TOptions extends ReadFileOptions | undefined = undefined>(path: string, options?: TOptions): Promise<ReadFileResult<TOptions>>
   writeFile(path: string, content: WorkspaceContent, options?: WriteFileOptions): Promise<string>
   list(path?: string, options?: ListOptions): Promise<WorkspaceEntry[]>
@@ -714,7 +1057,6 @@ export interface Workspace {
   exists(path: string): Promise<boolean>
   mkdir(path: string, options?: MkdirOptions): Promise<void>
   rm(path: string, options?: RmOptions): Promise<void>
-  publish(options?: WorkspacePublishOptions): Promise<void>
   snapshot(options?: SnapshotOptions): Promise<WorkspaceSnapshot>
   rebase(options?: WorkspaceRebaseOptions): Promise<void>
   diff(options?: DiffOptions): Promise<WorkspaceDiff>
@@ -745,7 +1087,6 @@ export interface WorkspaceSourceSyncStatus {
 
 export interface WorkspaceSourceSyncResult {
   durationMs: number
-  published: boolean
   snapshot?: WorkspaceSnapshot
   sources: WorkspaceSourceSyncStatus[]
   status: "error" | "partial" | "ready" | "skipped"

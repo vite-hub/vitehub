@@ -1,30 +1,32 @@
-import { readFile } from "node:fs/promises"
-import { relative, resolve } from "node:path"
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
+import { resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 
 import * as v from "valibot"
 
-import {
-  discoverViteHubDevServer,
-  fetchViteHubDevEndpoint,
-  readViteHubDevTargetOption,
-  resolveViteHubDevServerUrl,
-} from "@vite-hub/internal/cli"
+import { askOnTerminal, readViteHubDevTargetOption, writeCliFailure } from "@vite-hub/internal/cli"
+import { isRecord } from "@vite-hub/internal/object"
+import { callOperationFromCli, table } from "@vite-hub/internal/operations"
 
-import { emailDevHeader, emailDevHeaderValue, emailDevRoute } from "./dev.ts"
 import { emailErrorDiagnostics } from "./error-diagnostics.ts"
-import { renderEmailMarkdown } from "./markdown.ts"
-import { discoverEmailTemplates } from "./templates.ts"
+import { previewEmailTemplate } from "./preview.ts"
+import { compileEmailVueTemplates, emailTemplateFileName } from "./vue-compile.ts"
 
 import type { ViteHubCliContext, ViteHubCliContributor, ViteHubCliStreams } from "@vite-hub/internal/cli"
-import type { EmailDevOperation, EmailDevRequestBody } from "./dev.ts"
 import type { EmailOutboxDelivery, EmailOutboxList, EmailOutboxMessage } from "./runtime/console.ts"
+import type { EmailTemplate } from "./templates.ts"
+import type { RenderedEmail } from "./types.ts"
+import type { EmailVueBuildOptions } from "./vue-compile.ts"
 
-export type EmailCliContext = Pick<ViteHubCliContext, "cwd" | "env" | "rootDir"> & ViteHubCliStreams
+export type EmailCliContext = Pick<ViteHubCliContext, "consoleRoute" | "cwd" | "env" | "fetch" | "rootDir"> & ViteHubCliStreams
 
 export interface EmailCliOptions {
+  /** Asks whether `outbox clear` may remove every message. Defaults to a prompt on a terminal, and refuses without one. */
+  confirm?: (question: string) => boolean | Promise<boolean>
   fetch?: typeof fetch
   /** Directories that hold Email templates. The Vite plugin passes its `server/emails` roots. */
   templateRoots?: () => readonly string[]
+  vue?: (template: EmailTemplate) => EmailVueBuildOptions
 }
 
 type OutboxBodyFormat = "html" | "json" | "text"
@@ -35,71 +37,38 @@ interface ParsedOutboxArgs {
   id?: string
   json: boolean
   timeout?: number
-  url: string
+  url?: string
+  yes: boolean
 }
 
 interface OutboxCommand {
   description: string
   formats?: boolean
   id?: boolean
-  name: "clear" | "list" | "show"
-  operation: EmailDevOperation
+  name: "clear" | "get" | "list"
+  operation: "outbox-clear" | "outbox-list" | "outbox-show"
 }
 
-interface EmailDevDiscovery {
-  message?: unknown
-  root?: unknown
-  runtime?: unknown
-}
-
-const emailDevDiscoverySchema = v.object({
-  message: v.optional(v.string()),
-  root: v.optional(v.string()),
-  runtime: v.optional(v.string()),
-})
-
-function parseEmailDevDiscovery(value: unknown): EmailDevDiscovery {
-  const parsed = v.safeParse(emailDevDiscoverySchema, value)
-  if (parsed.success) return parsed.output
-  if (!v.is(v.record(v.string(), v.unknown()), value)) return {}
-  const record = value
-  const output: EmailDevDiscovery = {}
-  if ("root" in record) output.root = record.root
-  for (const key of ["message", "runtime"] as const) {
-    const field = v.safeParse(v.string(), record[key])
-    if (field.success) output[key] = field.output
-  }
-  return output
-}
-
-const emailDevEndpoint = {
-  header: emailDevHeader,
-  headerValue: emailDevHeaderValue,
-  route: emailDevRoute,
-}
-
-const usageError = (message: string) => emailErrorDiagnostics.EMAIL_R0008({ message })
+const usageError = (message: string) => emailErrorDiagnostics.EMAIL_CLI_USAGE({ problem: message })
 
 const emailDevTargetErrors = {
-  invalidInlineTimeout: (message: string) => emailErrorDiagnostics.EMAIL_R0010({ message }),
-  invalidTimeout: (message: string) => emailErrorDiagnostics.EMAIL_R0009({ message }),
+  invalidInlineTimeout: usageError,
+  invalidTimeout: usageError,
   missingValue: usageError,
+  unknownOption: usageError,
 }
 
-// Nuxt mounts Vite under `/_nuxt/`, so the Email dev endpoint is not reachable there.
-const emailDevServerHint = "`vitehub email outbox` needs a running Vite + Nitro Development Server with `email` enabled. Nuxt and plain Vite are not supported."
-
 const outboxCommands: readonly OutboxCommand[] = [
-  { description: "List captured messages, newest first.", name: "list", operation: "list" },
-  { description: "Show one captured message.", formats: true, id: true, name: "show", operation: "get" },
-  { description: "Remove every captured message.", name: "clear", operation: "clear" },
+  { description: "List captured messages, newest first.", name: "list", operation: "outbox-list" },
+  { description: "Show one captured message.", formats: true, id: true, name: "get", operation: "outbox-show" },
+  { description: "Remove every captured message.", name: "clear", operation: "outbox-clear" },
 ]
 
-const outboxUsage = "vitehub email outbox <list|show|clear> [<id>] [--html|--text|--json] [--url <url>]"
+const outboxUsage = "vitehub email outbox <list|get|clear> [<id>] [--html|--text|--json] [--yes] [--url <url>]"
 const previewUsage = "vitehub email preview <template> [--data <json|@file>] [--html|--text|--json]"
 
 function outboxCommandUsage(command: OutboxCommand): string {
-  return `vitehub email outbox ${command.name}${command.id ? " <id>" : ""}${command.formats ? " [--html|--text|--json]" : " [--json]"} [--url <url>]`
+  return `vitehub email outbox ${command.name}${command.id ? " <id>" : ""}${command.formats ? " [--html|--text|--json]" : " [--json]"}${command.name === "clear" ? " [--yes]" : ""} [--url <url>]`
 }
 
 function writeOutboxUsage(command: OutboxCommand, stream: ViteHubCliStreams["stdout"]): void {
@@ -107,7 +76,7 @@ function writeOutboxUsage(command: OutboxCommand, stream: ViteHubCliStreams["std
     `Usage: ${outboxCommandUsage(command)}`,
     "",
     command.description,
-    "The command reads the development outbox of a running Vite + Nitro Development Server.",
+    "The command runs the email operation of the app: on the dev server of this project, or on a deployed app with --url.",
     "",
     "Options:",
     ...(command.formats
@@ -117,8 +86,9 @@ function writeOutboxUsage(command: OutboxCommand, stream: ViteHubCliStreams["std
         ]
       : []),
     "  --json            Print JSON.",
-    "  --url <url>       Compatible Vite Development Server URL. Defaults to http://localhost:5173.",
+    "  --url <url>       Deployed app URL. Credentials come from VITEHUB_CONSOLE_AUTHORIZATION, VITEHUB_CONSOLE_COOKIE, or CF_ACCESS_*. Defaults to the dev server of this project.",
     "  --timeout <ms>    Request timeout.",
+    ...(command.name === "clear" ? ["  -y, --yes         Clear the outbox without asking for confirmation."] : []),
     "  -h, --help        Show this help.",
     "",
   ].join("\n"))
@@ -139,8 +109,8 @@ function setFormat(parsed: ParsedOutboxArgs, format: OutboxBodyFormat): void {
   parsed.format = format
 }
 
-function parseOutboxArgs(command: OutboxCommand, args: readonly string[], env: NodeJS.ProcessEnv): ParsedOutboxArgs {
-  const parsed: ParsedOutboxArgs = { help: false, json: false, url: resolveViteHubDevServerUrl(env) }
+function parseOutboxArgs(command: OutboxCommand, args: readonly string[]): ParsedOutboxArgs {
+  const parsed: ParsedOutboxArgs = { help: false, json: false, yes: false }
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!
     if (arg === "-h" || arg === "--help") {
@@ -150,6 +120,10 @@ function parseOutboxArgs(command: OutboxCommand, args: readonly string[], env: N
     if (arg === "--json") {
       parsed.json = true
       if (command.formats) setFormat(parsed, "json")
+      continue
+    }
+    if (command.name === "clear" && (arg === "--yes" || arg === "-y")) {
+      parsed.yes = true
       continue
     }
     if (command.formats && (arg === "--html" || arg === "--text")) {
@@ -170,11 +144,6 @@ function parseOutboxArgs(command: OutboxCommand, args: readonly string[], env: N
   }
   if (!parsed.help && command.id && !parsed.id) throw usageError("Missing outbox message id.")
   return parsed
-}
-
-function table(rows: readonly (readonly string[])[]): string {
-  const widths = rows[0]!.map((_, column) => Math.max(...rows.map(row => row[column]!.length)))
-  return rows.map(row => row.map((cell, column) => column === row.length - 1 ? cell : cell.padEnd(widths[column]!)).join("  ")).join("\n")
 }
 
 function deliveryLabel(delivery: EmailOutboxDelivery): string {
@@ -222,9 +191,7 @@ function formatMessage(message: EmailOutboxMessage): string {
     ...(message.bcc?.length ? [`Bcc: ${message.bcc.join(", ")}`] : []),
     ...(message.replyTo?.length ? [`Reply-To: ${message.replyTo.join(", ")}`] : []),
     `Subject: ${message.subject}`,
-    ...(message.preheader ? [`Preheader: ${message.preheader}`] : []),
     ...(message.scheduledAt ? [`Scheduled at: ${message.scheduledAt}`] : []),
-    ...(message.template ? [`Provider template: ${message.template}`] : []),
     ...(headers.length ? ["Headers:", ...headers.map(([name, value]) => `  ${name}: ${value}`)] : []),
     ...(message.attachments.length
       ? ["Attachments:", ...message.attachments.map(attachment => `  ${attachment.filename} (${[attachment.contentType, `${attachment.size} bytes`, attachment.disposition].filter(Boolean).join(", ")})`)]
@@ -234,10 +201,6 @@ function formatMessage(message: EmailOutboxMessage): string {
     message.text ?? "(no text body)",
     "",
   ].join("\n")
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !Array.isArray(value) && v.is(v.record(v.string(), v.unknown()), value)
 }
 
 const deliverySchema = v.variant("status", [
@@ -251,8 +214,8 @@ const attachmentSchema = v.object({ cid: v.optional(v.string()), contentType: v.
 const outboxMessageSchema = v.object({
   ...messageFields, attachments: v.array(attachmentSchema), bcc: v.optional(v.array(v.string())), cc: v.optional(v.array(v.string())),
   headers: v.record(v.string(), v.string()), html: v.optional(v.string()), metadata: v.optional(v.record(v.string(), v.string())),
-  preheader: v.optional(v.string()), replyTo: v.optional(v.array(v.string())), scheduledAt: v.optional(v.string()), stream: v.optional(v.string()),
-  tags: v.optional(v.array(v.object({ name: v.string(), value: v.string() }))), template: v.optional(v.string()), text: v.optional(v.string()),
+  replyTo: v.optional(v.array(v.string())), scheduledAt: v.optional(v.string()),
+  tags: v.optional(v.array(v.object({ name: v.string(), value: v.string() }))), text: v.optional(v.string()),
 })
 const nonnegativeInteger = v.pipe(v.number(), v.safeInteger(), v.minValue(0))
 const resultSchemas = {
@@ -262,53 +225,30 @@ const resultSchemas = {
 }
 
 type OutboxResult =
-  | { operation: "list", value: EmailOutboxList }
-  | { operation: "get", value: { message: EmailOutboxMessage } }
-  | { operation: "clear", value: { cleared: number } }
+  | { operation: "outbox-list", value: EmailOutboxList }
+  | { operation: "outbox-show", value: { message: EmailOutboxMessage } }
+  | { operation: "outbox-clear", value: { cleared: number } }
 
-function parseOutboxResult(operation: EmailDevOperation, value: unknown): OutboxResult | undefined {
+function parseOutboxResult(operation: OutboxCommand["operation"], value: unknown): OutboxResult | undefined {
   switch (operation) {
-    case "list": { const parsed = v.safeParse(resultSchemas.list, value); return parsed.success ? { operation, value: parsed.output } : undefined }
-    case "get": { const parsed = v.safeParse(resultSchemas.get, value); return parsed.success ? { operation, value: parsed.output } : undefined }
-    case "clear": { const parsed = v.safeParse(resultSchemas.clear, value); return parsed.success ? { operation, value: parsed.output } : undefined }
+    case "outbox-list": { const parsed = v.safeParse(resultSchemas.list, value); return parsed.success ? { operation, value: parsed.output } : undefined }
+    case "outbox-show": { const parsed = v.safeParse(resultSchemas.get, value); return parsed.success ? { operation, value: parsed.output } : undefined }
+    case "outbox-clear": { const parsed = v.safeParse(resultSchemas.clear, value); return parsed.success ? { operation, value: parsed.output } : undefined }
   }
-}
-
-async function readFailure(response: Response): Promise<{ code?: string, message: string }> {
-  const text = await response.text()
-  try {
-    const body: unknown = JSON.parse(text)
-    const parsed = v.safeParse(v.object({ error: v.object({ code: v.optional(v.string()), message: v.string() }) }), body)
-    if (parsed.success) return parsed.output.error
-  }
-  catch {
-    // Guard rejections use plain text.
-  }
-  return { message: text || `Email Dev request failed with HTTP ${response.status}.` }
-}
-
-function writeFailure(json: boolean, context: EmailCliContext, failure: { code?: string, message: string }): number {
-  if (json) context.stdout.write(`${JSON.stringify({ error: failure }, null, 2)}\n`)
-  else context.stderr.write(`${failure.message}\n`)
-  return 1
-}
-
-function withTimeout(timeout: number | undefined): Pick<RequestInit, "signal"> {
-  return timeout ? { signal: AbortSignal.timeout(timeout) } : {}
 }
 
 function formatOutboxResult(parsed: ParsedOutboxArgs, result: OutboxResult): string {
-  if (parsed.json) return `${JSON.stringify(result.operation === "get" ? result.value.message : result.value, null, 2)}\n`
+  if (parsed.json) return `${JSON.stringify(result.operation === "outbox-show" ? result.value.message : result.value, null, 2)}\n`
   switch (result.operation) {
-    case "list":
+    case "outbox-list":
       return formatOutboxList(result.value)
-    case "get": {
+    case "outbox-show": {
       const message = result.value.message
       if (parsed.format === "html") return message.html === undefined ? "" : `${message.html}\n`
       if (parsed.format === "text") return message.text === undefined ? "" : `${message.text}\n`
       return formatMessage(message)
     }
-    case "clear": {
+    case "outbox-clear": {
       const cleared = result.value.cleared
       return `Removed ${cleared} message${cleared === 1 ? "" : "s"} from the outbox.\n`
     }
@@ -318,11 +258,11 @@ function formatOutboxResult(parsed: ParsedOutboxArgs, result: OutboxResult): str
 async function runOutboxCommand(command: OutboxCommand, args: string[], context: EmailCliContext, options: EmailCliOptions): Promise<number> {
   let parsed: ParsedOutboxArgs
   try {
-    parsed = parseOutboxArgs(command, args, context.env)
+    parsed = parseOutboxArgs(command, args)
   }
   catch (error) {
     const terminator = args.indexOf("--")
-    if (args.slice(0, terminator < 0 ? args.length : terminator).includes("--json")) return writeFailure(true, context, { message: error instanceof Error ? error.message : String(error) })
+    if (args.slice(0, terminator < 0 ? args.length : terminator).includes("--json")) return writeCliFailure(true, context, { message: error instanceof Error ? error.message : String(error) })
     context.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
     writeOutboxUsage(command, context.stderr)
     return 1
@@ -331,55 +271,31 @@ async function runOutboxCommand(command: OutboxCommand, args: string[], context:
     writeOutboxUsage(command, context.stdout)
     return 0
   }
-  const fetchImpl = options.fetch ?? globalThis.fetch
-  let discoveryError = ""
-  const server = await discoverViteHubDevServer<EmailDevDiscovery>({
-    endpoint: emailDevEndpoint,
-    fetch: fetchImpl,
+  if (command.name === "clear" && !parsed.yes) {
+    const question = `Remove every captured message from the Email outbox at ${parsed.url ?? context.rootDir}? [y/N] `
+    const confirmed = options.confirm ? await options.confirm(question) : (process.stdin.isTTY && process.stderr.isTTY) ? await askOnTerminal(question) : false
+    if (!confirmed) return writeCliFailure(parsed.json, context, { code: "EMAIL_NOT_CONFIRMED", fix: "Run it again with --yes.", message: "email outbox clear removes every captured message and was not confirmed." })
+  }
+  const called = await callOperationFromCli({
+    ...(command.name === "clear" ? { confirmed: true } : {}),
+    consoleRoute: context.consoleRoute,
+    env: context.env,
+    fetch: context.fetch ?? options.fetch ?? globalThis.fetch,
     rootDir: context.rootDir,
-    parseDiscovery: parseEmailDevDiscovery,
-    serverUrl: parsed.url,
-    signal: withTimeout(parsed.timeout).signal ?? undefined,
-    stderr: parsed.json ? { write: (chunk) => { discoveryError += chunk; return true } } : context.stderr,
-  })
-  if (!server) {
-    if (parsed.json) return writeFailure(true, context, { message: `${discoveryError.trim()} ${emailDevServerHint}` })
-    context.stderr.write(`${emailDevServerHint}\n`)
-    return 1
-  }
-  if (server.discovery.runtime !== "nitro") {
-    return writeFailure(parsed.json, context, {
-      code: "EMAIL_DEV_RUNTIME_UNAVAILABLE",
-      message: v.is(v.string(), server.discovery.message)
-        ? server.discovery.message
-        : "This Vite Development Server cannot reach the Email outbox.",
-    })
-  }
-  const body: EmailDevRequestBody = parsed.id === undefined
-    ? { operation: command.operation }
-    : { id: parsed.id, operation: command.operation }
-  let response: Response
-  try {
-    response = await fetchViteHubDevEndpoint(fetchImpl, server.url, emailDevEndpoint, {
-      body: JSON.stringify(body),
-      headers: { accept: "application/json", "content-type": "application/json" },
-      method: "POST",
-      ...withTimeout(parsed.timeout),
-    })
-  }
-  catch (error) {
-    return writeFailure(parsed.json, context, { message: `Email Dev request failed: ${error instanceof Error ? error.message : String(error)}` })
-  }
-  if (!response.ok) return writeFailure(parsed.json, context, await readFailure(response))
-  const result = parseOutboxResult(command.operation, await response.json().catch(() => undefined))
-  if (!result) return writeFailure(parsed.json, context, { message: "The Email Dev response is invalid." })
+    ...(parsed.timeout ? { timeout: parsed.timeout } : {}),
+    ...(parsed.url ? { url: parsed.url } : {}),
+  }, `email.${command.operation}`, parsed.id === undefined ? {} : { id: parsed.id })
+  if (!called.ok) return writeCliFailure(parsed.json, context, { code: called.code, message: called.message, ...(called.fix ? { fix: called.fix } : {}) })
+  const result = parseOutboxResult(command.operation, called.value)
+  if (!result) return writeCliFailure(parsed.json, context, { message: "The email operation answered with an invalid result." })
   context.stdout.write(formatOutboxResult(parsed, result))
   return 0
 }
 
 /**
- * Runs one `vitehub email outbox` command against a running Vite + Nitro Development Server.
- * `args[0]` is the command name: `list`, `show`, or `clear`.
+ * Runs one `vitehub email outbox` command through the `email.outbox-*` operations, on the dev server of this project or
+ * on a deployed app with `--url`.
+ * `args[0]` is the command name: `list`, `get`, or `clear`.
  */
 export async function runEmailOutboxCli(args: string[], context: EmailCliContext, options: EmailCliOptions = {}): Promise<number> {
   const [name, ...rest] = args
@@ -390,7 +306,7 @@ export async function runEmailOutboxCli(args: string[], context: EmailCliContext
   const command = outboxCommands.find(entry => entry.name === name)
   if (!command) {
     const terminator = args.indexOf("--")
-    if (args.slice(0, terminator < 0 ? args.length : terminator).includes("--json")) return writeFailure(true, context, { message: `Unknown outbox command: ${name}` })
+    if (args.slice(0, terminator < 0 ? args.length : terminator).includes("--json")) return writeCliFailure(true, context, { message: `Unknown outbox command: ${name}` })
     context.stderr.write(`Unknown outbox command: ${name}\n`)
     writeOutboxCommands(context.stderr)
     return 1
@@ -442,7 +358,7 @@ function writePreviewUsage(stream: ViteHubCliStreams["stdout"]): void {
     "  --data <json|@file>  Template data as a JSON object, or @ and a JSON file path.",
     "  --html               Print only the rendered HTML.",
     "  --text               Print only the text body.",
-    "  --json               Print JSON with template, file, html, and text.",
+    "  --json               Print JSON with template, file, subject, html, and text.",
     "  -h, --help           Show this help.",
     "",
   ].join("\n"))
@@ -457,7 +373,7 @@ async function readPreviewData(value: string | undefined, cwd: string): Promise<
       source = await readFile(file, "utf8")
     }
     catch {
-      throw emailErrorDiagnostics.EMAIL_R0011({ message: `Cannot read --data file ${JSON.stringify(value.slice(1))}.` })
+      throw emailErrorDiagnostics.EMAIL_CLI_USAGE({ problem: `Cannot read --data file ${JSON.stringify(value.slice(1))}.` })
     }
   }
   let data: unknown
@@ -465,15 +381,29 @@ async function readPreviewData(value: string | undefined, cwd: string): Promise<
     data = JSON.parse(source)
   }
   catch {
-    throw emailErrorDiagnostics.EMAIL_R0011({ message: "--data must be valid JSON." })
+    throw emailErrorDiagnostics.EMAIL_CLI_USAGE({ problem: "--data must be valid JSON." })
   }
-  if (!isRecord(data)) throw emailErrorDiagnostics.EMAIL_R0011({ message: "--data must be a JSON object." })
+  if (!isRecord(data)) throw emailErrorDiagnostics.EMAIL_CLI_USAGE({ problem: "--data must be a JSON object." })
   return data
 }
 
+async function renderVueTemplate(rootDir: string, template: EmailTemplate, data: Record<string, unknown>, vue?: EmailVueBuildOptions): Promise<RenderedEmail> {
+  const parent = resolve(rootDir, ".vitehub", "email")
+  await mkdir(parent, { recursive: true })
+  const outputRoot = await mkdtemp(resolve(parent, "preview-"))
+  try {
+    await compileEmailVueTemplates([template], outputRoot, rootDir, vue)
+    const module: { default: (data: Record<string, unknown>) => Promise<RenderedEmail> } = await import(pathToFileURL(resolve(outputRoot, `${emailTemplateFileName(template.name)}.mjs`)).href)
+    return await module.default(data)
+  }
+  finally {
+    await rm(outputRoot, { force: true, recursive: true })
+  }
+}
+
 /**
- * Renders one Email template with `renderEmailMarkdown()` and prints it. The template name is the path under
- * `server/emails` without `.md`, the same name as the `#vitehub/emails/<name>` import.
+ * Renders one Email template and prints it. The template name is the path under `server/emails` without the
+ * extension, the same name as the `#vitehub/emails/<name>` import.
  */
 export async function runEmailPreviewCli(args: string[], context: EmailCliContext, options: EmailCliOptions = {}): Promise<number> {
   let parsed: ParsedPreviewArgs
@@ -492,26 +422,16 @@ export async function runEmailPreviewCli(args: string[], context: EmailCliContex
   const json = parsed.format === "json"
   const roots = options.templateRoots?.() ?? [resolve(context.rootDir, "server", "emails")]
   try {
-    const templates = await discoverEmailTemplates([...roots])
-    const template = templates.find(entry => entry.name === parsed.template)
-    if (!template) {
-      const available = templates.map(entry => entry.name)
-      return writeFailure(json, context, {
-        code: "EMAIL_TEMPLATE_NOT_FOUND",
-        message: `Email template ${JSON.stringify(parsed.template)} was not found in ${roots.map(root => relative(context.rootDir, root) || ".").join(", ")}. ${available.length ? `Templates: ${available.join(", ")}.` : "No templates were found."}`,
-      })
-    }
-    const data = await readPreviewData(parsed.data, context.cwd)
-    const rendered = await renderEmailMarkdown(await readFile(template.file, "utf8"), { data })
-    const file = relative(context.rootDir, template.file)
+    const rendered = await previewEmailTemplate(roots, context.rootDir, parsed.template!, await readPreviewData(parsed.data, context.cwd), (template, data) => renderVueTemplate(context.rootDir, template, data, options.vue?.(template)))
     if (parsed.format === "html") context.stdout.write(`${rendered.html}\n`)
     else if (parsed.format === "text") context.stdout.write(`${rendered.text}\n`)
-    else if (json) context.stdout.write(`${JSON.stringify({ file, html: rendered.html, template: template.name, text: rendered.text }, null, 2)}\n`)
-    else context.stdout.write([`Template: ${template.name}`, `File: ${file}`, "", "Text:", rendered.text, "", "HTML:", rendered.html, ""].join("\n"))
+    else if (json) context.stdout.write(`${JSON.stringify(rendered, null, 2)}\n`)
+    else context.stdout.write([`Template: ${rendered.template}`, `File: ${rendered.file}`, ...(rendered.subject === undefined ? [] : [`Subject: ${rendered.subject}`]), "", "Text:", rendered.text, "", "HTML:", rendered.html, ""].join("\n"))
     return 0
   }
   catch (error) {
-    return writeFailure(json, context, { message: error instanceof Error ? error.message : String(error) })
+    const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined
+    return writeCliFailure(json, context, { ...(code ? { code } : {}), message: error instanceof Error ? error.message : String(error) })
   }
 }
 
@@ -521,7 +441,7 @@ export function createEmailCliContributor(options: EmailCliOptions = {}): ViteHu
       description: "Inspect the development outbox and preview Email templates.",
       features: [
         {
-          description: "List, show, or clear messages that the development outbox captured.",
+          description: "List, get, or clear messages that the development outbox captured.",
           name: "outbox",
           run: async (args: string[], context: ViteHubCliContext) => await runEmailOutboxCli(args, context, options),
           usage: outboxUsage,

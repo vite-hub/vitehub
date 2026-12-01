@@ -2,106 +2,61 @@
 import { examples } from "~/data/examples";
 
 useSeoMeta({
-  title: "Examples",
-  ogTitle: "Examples · ViteHub",
-  description: "Open projects built with ViteHub, ready to inspect and run.",
+  title: "Projects and templates",
+  ogTitle: "Projects and templates",
+  description: "Explore open source ViteHub projects to read real application code, or start your own app from a published GitHub template.",
 });
+
+const catalogs = [
+  {
+    kind: "project",
+    title: "Projects",
+    to: "/projects",
+    icon: "i-lucide-git-branch",
+    label: "Browse projects",
+    description: "Complete open source applications. Read the source to see how the packages fit together in a real app.",
+  },
+  {
+    kind: "template",
+    title: "Templates",
+    to: "/templates",
+    icon: "i-lucide-layout-grid",
+    label: "Browse templates",
+    description: "Working apps that you copy into your own GitHub account. Each template names the file to open first.",
+  },
+] as const;
+
+const publishedByKind = (kind: "project" | "template") =>
+  examples.filter((example) => example.kind === kind && example.status === "published");
 </script>
 
 <template>
-  <main class="mx-auto w-full max-w-6xl px-4 pb-24 pt-16 sm:px-6 sm:pt-20 lg:px-8">
-    <header class="max-w-3xl pb-12 sm:pb-16">
-      <p class="font-mono text-xs font-medium uppercase tracking-[0.18em] text-primary">
-        Built with ViteHub
-      </p>
-      <h1 class="mt-4 text-4xl font-semibold leading-tight text-highlighted sm:text-5xl">
-        Examples
-      </h1>
-      <p class="mt-5 max-w-2xl text-lg leading-8 text-muted sm:text-xl">
-        Explore working applications, see which ViteHub pieces they compose, and inspect the code
-        behind them.
+  <main class="mx-auto w-full max-w-5xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
+    <header class="max-w-2xl">
+      <h1 class="text-balance text-3xl font-semibold text-highlighted sm:text-4xl">Projects and templates</h1>
+      <p class="mt-3 text-pretty text-base leading-7 text-muted">
+        Projects show complete applications. Templates give you a clean starting point. Browse each catalog to choose the right kind of source.
       </p>
     </header>
 
-    <section
-      class="grid gap-px overflow-hidden rounded-xl border border-default bg-[var(--ui-border)] sm:grid-cols-2"
-      aria-label="ViteHub examples"
-    >
-      <article
-        v-for="(example, index) in examples"
-        :key="example.slug"
-        class="flex min-h-[28rem] flex-col bg-default p-6 sm:p-8"
-      >
-        <div class="flex items-start justify-between gap-4">
-          <div class="flex flex-wrap items-center gap-2">
-            <UBadge color="neutral" variant="soft">
-              {{ example.kind === "template" ? "Template" : "Project" }}
-            </UBadge>
-            <UBadge :color="example.status === 'published' ? 'success' : 'warning'" variant="soft">
-              {{ example.status === "published" ? "Available" : "Upcoming" }}
-            </UBadge>
-          </div>
-          <span class="font-mono text-xs text-dimmed">
-            {{ String(index + 1).padStart(2, "0") }}
-          </span>
-        </div>
+    <div class="mt-10 grid gap-px border border-default bg-[var(--ui-border)] sm:grid-cols-2">
+      <section v-for="catalog in catalogs" :key="catalog.kind" class="flex flex-col bg-default p-6">
+        <UIcon :name="catalog.icon" class="size-6 text-muted" />
+        <h2 class="mt-4 text-xl font-semibold text-highlighted">{{ catalog.title }}</h2>
+        <p class="mt-2 text-sm leading-6 text-muted">{{ catalog.description }}</p>
 
-        <h2 class="mt-8 text-3xl font-semibold tracking-tight text-highlighted">
-          {{ example.name }}
-        </h2>
-        <p class="mt-4 text-base leading-7 text-muted">
-          {{ example.description }}
-        </p>
+        <ul class="mt-6 flex-1 space-y-4">
+          <li v-for="example in publishedByKind(catalog.kind)" :key="example.slug">
+            <h3 class="text-sm font-semibold text-highlighted">{{ example.name }}</h3>
+            <p class="mt-1 text-sm leading-6 text-muted">{{ example.description }}</p>
+            <p class="mt-1 text-xs leading-5 text-dimmed">Built with {{ example.builtWith.join(", ") }}</p>
+          </li>
+        </ul>
 
-        <div class="mt-7 flex flex-wrap gap-2">
-          <UBadge
-            v-for="primitive in example.builtWith"
-            :key="primitive"
-            color="neutral"
-            variant="outline"
-          >
-            {{ primitive }}
-          </UBadge>
-        </div>
-
-        <aside class="mt-auto flex flex-col gap-3 border-t border-default pt-6">
-          <p v-if="example.status === 'pending'" class="text-sm leading-6 text-muted">
-            {{ example.publicationNote }}
-          </p>
-          <div v-if="example.status === 'published'" class="flex flex-col gap-3 lg:flex-row">
-            <UButton
-              :to="example.action.to"
-              target="_blank"
-              :label="example.action.label"
-              :icon="example.kind === 'project' ? 'i-simple-icons-github' : 'i-lucide-copy'"
-              trailing-icon="i-lucide-arrow-up-right"
-              color="neutral"
-              variant="soft"
-              class="flex-1"
-            />
-            <UButton
-              v-if="example.website"
-              :to="example.website"
-              target="_blank"
-              label="Visit site"
-              icon="i-lucide-globe"
-              trailing-icon="i-lucide-arrow-up-right"
-              color="neutral"
-              variant="outline"
-              class="flex-1"
-            />
-          </div>
-          <UButton
-            v-else
-            :label="example.action.label"
-            icon="i-lucide-lock-keyhole"
-            color="neutral"
-            variant="outline"
-            disabled
-            block
-          />
-        </aside>
-      </article>
-    </section>
+        <NuxtLink :to="catalog.to" class="mt-6 inline-flex text-sm font-medium text-highlighted underline underline-offset-4">
+          {{ catalog.label }}
+        </NuxtLink>
+      </section>
+    </div>
   </main>
 </template>

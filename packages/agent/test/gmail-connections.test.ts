@@ -8,7 +8,8 @@ import { google } from "../../connections/src/google.ts"
 import { createConnectionsRuntime } from "../../connections/src/runtime.ts"
 import { createDatabaseConnectionStore } from "../../connections/src/store.ts"
 import { gmail } from "../src/capabilities/gmail.ts"
-import { defineAgent, runAgent } from "../src/index.ts"
+import { defineAgent } from "../src/index.ts"
+import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { agentInvocationTraceIdContextKey } from "../src/trace.ts"
 
 import type { AgentToolDefinition } from "../src/types.ts"
@@ -17,7 +18,7 @@ const scopes = ["https://www.googleapis.com/auth/gmail.readonly", "https://www.g
 
 async function fixture(rule: { read?: boolean, write?: readonly string[], approve?: boolean } = { read: true, write: ["gmail.users.drafts.create"], approve: false }) {
   const database = createClient({ url: ":memory:" })
-  const store = createDatabaseConnectionStore({ db: drizzle(database), encryptionKey: new Uint8Array(32).fill(3) })
+  const store = createDatabaseConnectionStore({ db: drizzle({ client: database }), encryptionKeys: [new Uint8Array(32).fill(3)] })
   const requests: Array<{ body?: string, method: string, signal?: AbortSignal | null, url: URL }> = []
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input.toString())
@@ -43,8 +44,8 @@ async function fixture(rule: { read?: boolean, write?: readonly string[], approv
   })
   const createRuntime = () => createConnectionsRuntime({ definitions: { google: definition } as never, fetch, store })
   const runtime = createRuntime()
-  const { state } = await runtime.authorize({ name: "google", redirectUri: "http://localhost/callback" })
-  await runtime.complete({ code: "fake-code", state })
+  const { state } = await runtime.authorize({ actor: "user:owner", name: "google", redirectUri: "http://localhost/callback" })
+  await runtime.complete({ actor: "user:owner", code: "fake-code", state })
   const tools = async (active = runtime, name = "labeller") => {
     const capability = gmail({ operations: ["search", "read", "draft"] })
     if (typeof capability.tools !== "function") throw new Error("Missing Gmail tools")
@@ -62,7 +63,7 @@ it("gives an Agent only the Connection access of its own Agent Definition", asyn
   const test = await fixture()
   try {
     const tools = await test.tools(test.runtime, "other")
-    await expect(execute(tools.gmail_search, { max: 5, query: "in:inbox" })).rejects.toMatchObject({ code: "CONNECTION_DENIED" })
+    await expect(execute(tools.gmail_search, { max: 5, query: "in:inbox" })).rejects.toMatchObject({ code: "CONNECTIONS_DENIED" })
     expect(test.requests.some(request => request.url.pathname.endsWith("/messages"))).toBe(false)
     expect(await test.runtime.activity({ name: "google" })).toContainEqual(expect.objectContaining({ actor: { id: "other", kind: "agent" }, outcome: "denied" }))
   }
@@ -106,7 +107,7 @@ it("denies a Gmail read before calling the provider and records the denial", asy
   const test = await fixture({ read: false, write: [], approve: false })
   try {
     const tools = await test.tools()
-    await expect(execute(tools.gmail_read, { id: "m1" })).rejects.toMatchObject({ code: "CONNECTION_DENIED" })
+    await expect(execute(tools.gmail_read, { id: "m1" })).rejects.toMatchObject({ code: "CONNECTIONS_DENIED" })
     expect(test.requests).toHaveLength(1)
     expect(await test.runtime.activity({ name: "google" })).toContainEqual(expect.objectContaining({ operation: "gmail.users.messages.get", outcome: "denied" }))
   }
@@ -117,12 +118,12 @@ it("persists a draft approval and executes it once through Connections", async (
   const test = await fixture({ read: true, write: ["gmail.users.drafts.create"], approve: true })
   try {
     const tools = await test.tools()
-    await expect(execute(tools.gmail_draft, { body: "Thanks", subject: "Hello", to: ["owner@example.com"] })).rejects.toMatchObject({ code: "CONNECTION_APPROVAL_REQUIRED" })
+    await expect(execute(tools.gmail_draft, { body: "Thanks", subject: "Hello", to: ["owner@example.com"] })).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
     expect(test.requests).toHaveLength(1)
     const [approval] = (await test.runtime.approvals({ status: "pending" })).approvals
     expect(approval).toMatchObject({ action: "gmail.users.drafts.create", actor: "agent:labeller", invocationId: "invocation-1" })
     expect(await test.runtime.approve({ actor: "user:owner", id: approval!.id })).toMatchObject({ approval: { status: "executed" }, result: { id: "d1" } })
-    await expect(test.runtime.approve({ id: approval!.id })).rejects.toMatchObject({ code: "CONNECTION_INVALID" })
+    await expect(test.runtime.approve({ actor: "user:owner", id: approval!.id })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_REQUEST" })
     expect(test.requests.filter(request => request.url.pathname.endsWith("/drafts"))).toHaveLength(1)
   }
   finally { test.close() }
@@ -138,7 +139,7 @@ it("rejects a caller-selected Connection identity on an unnamed public Agent inv
         return await execute(context.tools?.gmail_search, { max: 5, query: "in:inbox" })
       } },
     })
-    await expect(runAgent(agent, {
+    await expect(runAgentWithContext(agent, {
       agentIdentity: { name: "labeller" },
       runtime: "unknown", memo: (_key, fn) => fn(), waitUntil: () => {},
       capabilities: { connections: { runtime: () => test.runtime } },

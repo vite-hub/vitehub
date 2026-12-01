@@ -16,8 +16,6 @@ const envSourceIdentifiers = [
   "env",
   "git:branch",
   "git:commit",
-  "git:ref",
-  "git:sha",
   "git:tag",
   "package.json",
   "provider",
@@ -29,7 +27,7 @@ export type EnvSourceIdentifier = typeof envSourceIdentifiers[number]
 interface EnvErrorDetailsByCode {
   ENV_ASYNC_REQUIRED: { path?: string }
   ENV_DECLARATION_INVALID: { path?: string }
-  ENV_REQUIRED_MISSING: { path?: string, source?: EnvSourceIdentifier }
+  ENV_REQUIRED_MISSING: { names?: string[], path?: string, source?: EnvSourceIdentifier }
   ENV_RUNTIME_VALUE_INVALID: { path?: string, source?: EnvSourceIdentifier }
   ENV_SOURCE_FAILED: { source?: EnvSourceIdentifier }
 }
@@ -43,40 +41,53 @@ interface EnvErrorOptions<TCode extends EnvErrorCode = EnvErrorCode>
 
 const envSourceIdentifierSet = new Set<EnvSourceIdentifier>(envSourceIdentifiers)
 
-function invalidOptions(): never {
-  throw envErrorDiagnostics.ENV_R0007({ message: "[vitehub] Invalid Env error options." })
-}
-
-function own(value: unknown, key: PropertyKey): unknown {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) invalidOptions()
-  try {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    if (descriptor === undefined) return undefined
-    if (!("value" in descriptor)) invalidOptions()
-    return descriptor.value
-  }
-  catch {
-    invalidOptions()
-  }
-}
-
-function createEnvError<TCode extends EnvErrorCode>(options: EnvErrorOptions<TCode>): ViteHubError<TCode, EnvErrorDetails<TCode>> {
-  const code = own(options, "code")
-  if (typeof code !== "string" || !Object.hasOwn(envErrorMessages, code)) invalidOptions()
-  const cause = own(options, "cause")
-  const details = normalizeDetails(code as TCode, own(options, "details"))
-  return new ViteHubError(code as TCode, envErrorMessages[code as TCode], {
+function createEnvError<TCode extends EnvErrorCode>(options: EnvErrorOptions<TCode>, message: string = envErrorMessages[options.code]): ViteHubError<TCode, EnvErrorDetails<TCode>> {
+  const { code, cause, details } = options
+  return new ViteHubError(code, message, {
     ...(cause === undefined ? {} : { cause }),
-    ...(details === undefined ? {} : { details }),
+    ...(details === undefined || Object.keys(details).length === 0 ? {} : { details }),
   })
 }
 
-export function invalidEnvDeclaration(path: string, diagnostic: string): ViteHubError<"ENV_DECLARATION_INVALID", EnvErrorDetails<"ENV_DECLARATION_INVALID">> {
+export function invalidEnvDeclaration(path: string, diagnostic: string, cause?: unknown): ViteHubError<"ENV_DECLARATION_INVALID", EnvErrorDetails<"ENV_DECLARATION_INVALID">> {
   return createEnvError({
-    cause: envErrorDiagnostics.ENV_R0008({ message: diagnostic }),
+    cause: envErrorDiagnostics.ENV_R0008({ message: diagnostic, ...(cause === undefined ? {} : { cause }) }),
     code: "ENV_DECLARATION_INVALID",
     details: optionalPath(path),
   })
+}
+
+/** A declaration that claims a canonical variable name. `builtIn` marks Server Env that a ViteHub feature declares. */
+export interface EnvVariableClaim {
+  builtIn: boolean
+  path: string
+}
+
+/**
+ * Two declarations read the same canonical variable. The message names both declarations and the variable, because
+ * paths and variable names are not secret. When one declaration comes from a ViteHub feature, such as a gateway
+ * preset, the message tells the developer to remove the app key and read the built-in path.
+ */
+export function envVariableClash(root: string, name: string, first: EnvVariableClaim, second: EnvVariableClaim): ViteHubError<"ENV_DECLARATION_INVALID", EnvErrorDetails<"ENV_DECLARATION_INVALID">> {
+  const builtIn = first.builtIn === second.builtIn ? undefined : first.builtIn ? first : second
+  const app = builtIn === second ? first : second
+  const diagnostic = builtIn
+    ? builtInClash(relativeKey(root, app.path), name, relativeKey(root, builtIn.path))
+    : `${second.path} and ${first.path} both read ${name}. Rename one, or set hubEnv({ prefix: false }).`
+  const visible = isEnvVariableName(name) && safePath(first.path) !== undefined && safePath(second.path) !== undefined
+  return createEnvError({
+    cause: envErrorDiagnostics.ENV_R0008({ message: diagnostic }),
+    code: "ENV_DECLARATION_INVALID",
+    details: optionalPath(app.path),
+  }, visible ? `[vitehub] ${diagnostic}` : envErrorMessages.ENV_DECLARATION_INVALID)
+}
+
+function builtInClash(appKey: string, name: string, builtInKey: string): string {
+  return `Server Env key ${appKey} reads ${name}, and ViteHub already declares that variable as env.server.${builtInKey}. If the built-in declaration reads the value you need, remove ${appKey} and read useServerEnv(event).${builtInKey}. If ${appKey} has its own source or options for that value, move it to env.server.${builtInKey}. If it is a different value, rename ${appKey}.`
+}
+
+function relativeKey(root: string, path: string): string {
+  return path.startsWith(`${root}.`) ? path.slice(root.length + 1) : path
 }
 
 export function asyncServerEnvRequired(path: string): ViteHubError<"ENV_ASYNC_REQUIRED", EnvErrorDetails<"ENV_ASYNC_REQUIRED">> {
@@ -87,16 +98,28 @@ export function asyncServerEnvRequired(path: string): ViteHubError<"ENV_ASYNC_RE
   })
 }
 
-export function missingRequiredEnv(source: string, diagnostic: string, path?: string): ViteHubError<"ENV_REQUIRED_MISSING", EnvErrorDetails<"ENV_REQUIRED_MISSING">> {
+/**
+ * The message and details name the declaration path and the variables that can supply it, so the operator
+ * knows what to set. Names are not secret; the value never appears because there is none.
+ */
+export function missingRequiredEnv(source: string, diagnostic: string, path?: string, names: readonly string[] = []): ViteHubError<"ENV_REQUIRED_MISSING", EnvErrorDetails<"ENV_REQUIRED_MISSING">> {
   const pathDetails = optionalPath(path)
+  const variables = names.filter(isEnvVariableName).slice(0, 8)
+  const subject = pathDetails.path ? `Required Env value ${pathDetails.path} is missing.` : "Required Env value is missing."
+  const supply = variables.length ? ` Set ${variables.join(" or ")}.` : ""
   return createEnvError({
     cause: envErrorDiagnostics.ENV_R0010({ message: diagnostic }),
     code: "ENV_REQUIRED_MISSING",
     details: {
+      ...(variables.length ? { names: variables } : {}),
       ...pathDetails,
       source: publicSourceIdentifier(source),
     },
-  })
+  }, `[vitehub] ${subject}${supply}`)
+}
+
+function isEnvVariableName(name: string): boolean {
+  return /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)
 }
 
 export function invalidRuntimeEnvValue(source: string, diagnostic: string, path?: string): ViteHubError<"ENV_RUNTIME_VALUE_INVALID", EnvErrorDetails<"ENV_RUNTIME_VALUE_INVALID">> {
@@ -130,24 +153,6 @@ function publicSourceIdentifier(source: string): EnvSourceIdentifier {
   if (source.startsWith("env:")) return "env"
   if (source.startsWith("package.json:")) return "package.json"
   return "custom"
-}
-
-function normalizeDetails<TCode extends EnvErrorCode>(
-  code: TCode,
-  details: unknown,
-): EnvErrorDetails<TCode> | undefined {
-  if (details === undefined) return undefined
-  if (typeof details !== "object" || details === null || Array.isArray(details)) invalidOptions()
-  const normalized: { path?: string, source?: EnvSourceIdentifier } = {}
-  if (code === "ENV_ASYNC_REQUIRED" || code === "ENV_DECLARATION_INVALID" || code === "ENV_REQUIRED_MISSING" || code === "ENV_RUNTIME_VALUE_INVALID") {
-    const path = safePath(own(details, "path"))
-    if (path) normalized.path = path
-  }
-  if (code !== "ENV_ASYNC_REQUIRED" && code !== "ENV_DECLARATION_INVALID") {
-    const source = own(details, "source")
-    if (envSourceIdentifierSet.has(source as EnvSourceIdentifier)) normalized.source = source as EnvSourceIdentifier
-  }
-  return Object.keys(normalized).length ? normalized as EnvErrorDetails<TCode> : undefined
 }
 
 function optionalPath(path: unknown): { path?: string } {

@@ -1,8 +1,15 @@
 # @vite-hub/markdown-template
 
+[![npm version](https://img.shields.io/npm/v/@vite-hub/markdown-template)](https://npmx.dev/package/@vite-hub/markdown-template)
+[![npm downloads](https://img.shields.io/npm/dm/@vite-hub/markdown-template)](https://npmx.dev/package/@vite-hub/markdown-template)
+[![license](https://img.shields.io/static/v1?label=license&message=Apache-2.0&color=blue)](https://github.com/vite-hub/vitehub/blob/main/LICENSE)
+[![docs](https://img.shields.io/static/v1?label=docs&message=vitehub.dev&color=blue)](https://vitehub.dev/docs)
+
 `@vite-hub/markdown-template` turns a Markdown template string and explicit data into Markdown. It supports escaped scalar values, trusted Markdown fragments, and bounded conditions. The direct renderer does not evaluate JavaScript or read files and URLs on its own.
 
 Use `renderMarkdownFile()` for a local Markdown path. Use `renderMarkdownTemplate()` when your application already has the template string.
+
+User docs: [Markdown templates](https://vitehub.dev/docs/markdown-template).
 
 ## Install
 
@@ -10,7 +17,7 @@ Use `renderMarkdownFile()` for a local Markdown path. Use `renderMarkdownTemplat
 pnpm add @vite-hub/markdown-template
 ```
 
-The package requires Node 24 or newer.
+The package requires Node.js 24.15 or newer.
 
 ## Render a template string
 
@@ -76,7 +83,7 @@ The renderer URI-encodes characters that would change the Markdown structure and
 
 A binding inside only part of a destination does not create a link. For example, `[Open review](/reviews/{{ data.id }})` renders as literal, non-clickable text. Construct the complete URL in data and bind the whole destination instead:
 
-```ts
+```ts fragment
 const data = { reviewUrl: `/reviews/${id}` }
 ```
 
@@ -92,7 +99,7 @@ The renderer does not evaluate template syntax inside a fragment again. Bindings
 
 ### Select a condition
 
-Conditional sections read a data path and compare it with a literal using Comark's supported comparison props: `eq`, `neq`, `gt`, `gte`, `lt`, and `lte`. Prefix a prop with `:` when its value is another binding or JSON value. They do not parse JavaScript expressions.
+Conditional sections read a data path and compare it with a literal using Comark's supported comparison props: `eq`, `neq`, `gt`, `gte`, `lt`, and `lte`. Prefix a prop with `:` when its value is another binding or JSON value. `condition` and `value` always need the `:` prefix, so `::if{condition="data.available"}` throws `MARKDOWN_TEMPLATE_R0024`. Conditions do not parse JavaScript expressions.
 
 ```md
 ::if{:condition="data.available"}
@@ -107,6 +114,18 @@ No pull request is available.
 ```
 
 Conditions cannot call functions, read globals, or traverse inherited properties. The renderer rejects malformed branches and unsafe expressions.
+
+### Repeat content
+
+`::each{:items="data.files" as="file"}` repeats its content for each item of an array. Inside the block, bindings can start with the item name, such as `{{ file.path }}`. Without `as`, the name is `item`. Repeated list items become one list. If the body is a single table, its header appears once and its rows repeat. Tables in a body with other blocks stay separate. An empty array renders nothing.
+
+```md
+::each{:items="data.files" as="file"}
+| File | Status |
+| --- | --- |
+| {{ file.path }} | {{ file.status }} |
+::
+```
 
 ### Keep import references literal
 

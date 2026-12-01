@@ -1,36 +1,67 @@
+import { createLogBuffer } from "../../packages/vite-hub/src/logs/memory.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { randomUUID } from "node:crypto"
 import * as v from "valibot"
 
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../../packages/agent/src/invocations.ts"
-import { parseConsoleFixture } from "../../packages/vite-hub/src/console/fixture.ts"
 import {
   createUsageSummary,
   invocationUsage,
   parseConsoleUsageStatus,
   parseConsoleUsageWindow,
-} from "../../packages/vite-hub/src/console/runtime/server/usage.ts"
-import { consoleSearchExcerpt } from "../../packages/vite-hub/src/console/runtime/server/search.ts"
+} from "../../packages/vite-hub/src/agent/console/usage.ts"
+import { consoleSearchExcerpt } from "../../packages/vite-hub/src/agent/console/search.ts"
 import { createEmail } from "../../packages/email/src/client.ts"
 import { readEmailOutboxConsoleRecords } from "../../packages/email/src/runtime/console.ts"
 import { createEmailDevOutboxDriver } from "../../packages/email/src/runtime/outbox.ts"
 import { emailProviderError } from "../../packages/email/src/provider.ts"
 
 import type { Plugin } from "vite"
+import type { AgentInvocationStoreCreateInput } from "../../packages/agent/src/invocations.ts"
 import databaseFixture from "./database.fixture.json" with { type: "json" }
 import fixtureDocument from "./console.fixture.json" with { type: "json" }
 import manifest from "./package.json" with { type: "json" }
-import { playgroundConsoleContributions } from "./sections.ts"
+import { playgroundSkillFiles } from "./skills.ts"
+import { servedSkillsConsoleSection } from "../../packages/vite-hub/src/skills/console.ts"
+import { playgroundCommentsSection, playgroundConsoleContributions, playgroundWebhooksSection } from "./sections.ts"
 
-const fixture = parseConsoleFixture(fixtureDocument)
-const agents = [...new Set(fixture.invocations.map(invocation => invocation.agentName))].sort()
+// SAFETY: console.fixture.json holds Agent Invocation records in the shape that the journal store creates.
+const fixture = fixtureDocument as { invocations: AgentInvocationStoreCreateInput[] }
+const invocationAgents = [...new Set(fixture.invocations.map(invocation => invocation.agentName))].sort()
+const agents = invocationAgents.filter(agent => agent !== "meal-logger")
 const store = createMemoryAgentInvocationStore()
-for (const record of fixture.invocations) {
-  const { cursor: _cursor, ...input } = record
-  store.create(input)
-}
+for (const record of fixture.invocations) store.create(record)
 const invocations = defineAgentInvocations({ content: "content", store })
-const sections = ["env", "connections", "agents", "usage", "blob", "databases", "email", "kv", "rate-limits", "sandboxes", "workspaces", "workflows", "queues", "schedules"] as const
+const logs = createLogBuffer({ maxEntries: 256 })
+for (let index = 0; index < 120; index++) {
+ const failed = index % 13 === 0
+ logs.append({ id: `evt_${index}`, timestamp: new Date(Date.UTC(2026, 9, 28, 14, 32, index)).toISOString(), level: failed ? "error" : index % 9 === 0 ? "warn" : "info", service: index % 3 === 0 ? "agent" : "api", message: failed ? "Payment provider request failed" : index % 3 === 0 ? "Agent invocation completed" : "HTTP request completed", data: { requestId: `req_${index}`, method: "POST", path: failed ? "/api/checkout" : "/api/agents/support", status: failed ? 502 : 200, duration: 42 + index, ...(failed ? { error: { code: "PAYMENT_UNAVAILABLE", why: "The payment provider did not respond before the deadline.", fix: "Check the provider status, then retry with the same idempotency key.", docs: "https://vitehub.dev", data: { provider: "payments", attempt: 1 } } } : { agent: { name: "support", tokens: 234 + index } }) } })
+}
+const sections = [
+  "logs",
+  "auth",
+  "env",
+  "agents",
+  "skills",
+  "served-skills",
+  "usage",
+  "channels",
+  "mcp-client",
+  "blob",
+  "databases",
+  "email",
+  "kv",
+  "cache",
+  "rate-limits",
+  "sandbox-tasks",
+  "workspaces",
+  "workflows",
+  "queues",
+  "schedules",
+  "webhooks",
+  "comments",
+  "site",
+] as const;
 const definitions = {
   "rate-limits": [
     {
@@ -58,18 +89,18 @@ const definitions = {
       source: "require-rate-limit",
     },
   ],
-  sandboxes: [
+  "sandbox-tasks": [
     {
       fields: [{ label: "Kind", value: "Definition" }],
-      file: "server/sandboxes/release-check.ts",
+      file: "server/sandbox-tasks/release-check.ts",
       name: "release-check",
-      source: "sandbox",
+      source: "server-sandbox-tasks",
     },
     {
       fields: [{ label: "Kind", value: "Package entry" }],
-      file: "node_modules/@vite-hub/sandbox/dist/providers/node.js",
+      file: "node_modules/@vite-hub/sandbox/dist/task/providers/node.js",
       name: "node",
-      source: "sandbox",
+      source: "server-sandbox-tasks",
     },
   ],
   workspaces: [
@@ -129,7 +160,6 @@ const definitions = {
     },
   ],
 } as const
-// Synthetic Email outbox. The real outbox driver captures the messages and the real Console reader maps them.
 let emailOutbox: Promise<void> | undefined
 
 async function captureEmailOutbox(): Promise<void> {
@@ -138,7 +168,7 @@ async function captureEmailOutbox(): Promise<void> {
   }, provider: "resend" }) })
   const failing = createEmail({ driver: () => createEmailDevOutboxDriver({ deliver: true, driver: {
     name: "resend",
-    send: () => ({ data: null, error: emailProviderError("resend", "AUTH", "Resend rejected the API key.") }),
+    send: () => [emailProviderError("resend", "AUTH", "Resend rejected the API key."), undefined],
   }, provider: "resend" }) })
   await capture.send({
     attachments: [{ content: "date,amount\n2026-09-01,42.00\n", contentType: "text/csv", filename: "usage-september.csv" }],
@@ -158,9 +188,8 @@ async function captureEmailOutbox(): Promise<void> {
   }).catch(() => undefined)
   await capture.send({
     from: "hello@acme.test",
-    headers: { "Authorization": "Bearer re_playground_secret" },
-    html: "<p onclick=\"steal()\">Welcome, Linus <img src=x onerror=alert(1)></p>\n<script>alert(\"xss\")</script>",
-    preheader: "Start here",
+    headers: { Authorization: "Bearer re_playground_secret" },
+    html: '<p onclick="steal()">Welcome, Linus <img src=x onerror=alert(1)></p>\n<script>alert("xss")</script>',
     subject: "Welcome to Acme",
     text: "Welcome, Linus.",
     to: ["linus@example.test"],
@@ -183,7 +212,7 @@ const kvStores = {
 
 const scheduleRecords = [
   {
-    cells: { enabled: "Provider", kind: "Definition", lastRun: "Not in this table", nextRun: "Set by the provider", schedule: "nightly-digest", target: "-", timing: "0 6 * * *" },
+    cells: { manual: "Enabled", schedule: "nightly-digest", timing: "0 6 * * *" },
     fields: [
       { label: "Kind", value: "Static schedule" },
       { label: "Cron", value: "0 6 * * *" },
@@ -191,55 +220,86 @@ const scheduleRecords = [
       { label: "Manual", value: "Enabled" },
       { label: "File", value: "server/schedules/nightly-digest.ts" },
       { label: "Source", value: "schedule" },
-      { label: "Runs", value: "Use `vitehub schedule runs nightly-digest` to list runs that this runtime recorded." },
+      { label: "Runs", value: "Use `vitehub schedule runs list nightly-digest` to list runs that this runtime recorded." },
     ],
     id: "definition:nightly-digest",
     runnable: true,
-  },
-  {
-    cells: { enabled: "-", kind: "Target", lastRun: "-", nextRun: "-", schedule: "reindex-console", target: "reindex-console", timing: "-" },
-    fields: [
-      { label: "Kind", value: "Runtime target" },
-      { label: "Runtime schedules", value: "Allowed" },
-      { label: "File", value: "server/schedules/reindex-console.ts" },
-      { label: "Source", value: "schedule" },
-      { label: "Runs", value: "A Runtime Schedule that uses this target shows its runs in its own row." },
-    ],
-    id: "definition:reindex-console",
-  },
-  {
-    cells: { enabled: "Enabled", kind: "Runtime", lastRun: "succeeded at 2026-08-30T15:00:00.000Z", nextRun: "2026-08-30T19:00:00.000Z", schedule: "sched_console_reindex", target: "reindex-console", timing: "0 */4 * * *" },
-    fields: [
-      { label: "Target", value: "reindex-console" },
-      { label: "Cron", value: "0 */4 * * *" },
-      { label: "Time zone", value: "UTC" },
-      { label: "State", value: "Enabled" },
-      { label: "Next due time", value: "2026-08-30T19:00:00.000Z" },
-      { label: "Automatic runs", value: "A wake driver runs due Schedules in this runtime." },
-      { label: "Console dispatch", value: "Allowed by the record. The Console is read-only. Use `vitehub schedule run` in development." },
-      { label: "Input", value: "{\"sections\":[\"agents\",\"kv\"]}" },
-      { label: "Created", value: "2026-08-28T09:12:00.000Z" },
-      { label: "Updated", value: "2026-08-30T15:00:04.000Z" },
-      { label: "Run 1", value: "2026-08-30T15:00:00.000Z, succeeded, 1 attempt, run_01J6R8" },
-      { label: "Run 2", value: "2026-08-30T11:00:00.000Z, failed, 2 attempts, Console index store was locked., run_01J6QZ" },
-      { label: "Run 3", value: "2026-08-30T07:00:00.000Z, succeeded, 1 attempt, run_01J6QM" },
-    ],
-    id: "runtime:sched_console_reindex",
   },
 ]
 let scheduleRunCount = 0
 
 const blobStores = {
   default: [
-    { contentType: "image/png", customMetadata: { agent: "interface-engineer", invocation: "ainv_console_empty_states" }, httpEtag: "\"7d3f1c9a\"", httpMetadata: { cacheControl: "public, max-age=31536000" }, pathname: "screenshots/console-empty-states/kv-dark.png", size: 184_320, uploadedAt: "2026-08-30T16:41:12.000Z", urlAvailable: true as const },
-    { contentType: "image/png", customMetadata: { agent: "interface-engineer", invocation: "ainv_console_empty_states" }, httpEtag: "\"5b2e0a44\"", httpMetadata: { cacheControl: "public, max-age=31536000" }, pathname: "screenshots/console-empty-states/kv-light.png", size: 176_128, uploadedAt: "2026-08-30T16:41:13.000Z", urlAvailable: true as const },
-    { contentType: "application/json", customMetadata: {}, httpEtag: "\"c01d2e3f\"", httpMetadata: {}, pathname: "exports/usage-2026-08.json", size: 24_576, uploadedAt: "2026-08-29T06:00:00.000Z" },
-    { contentType: "text/csv", customMetadata: { source: "billing" }, httpEtag: "\"9a8b7c6d\"", httpMetadata: { contentDisposition: "attachment; filename=\"usage-september.csv\"" }, pathname: "exports/usage-september.csv", size: 2_048, uploadedAt: "2026-09-01T06:00:00.000Z" },
-    { contentType: "application/pdf", customMetadata: {}, httpEtag: "\"e4f5a6b7\"", httpMetadata: {}, pathname: "invoices/inv_2026_09.pdf", size: 96_201, uploadedAt: "2026-09-01T06:00:04.000Z", urlAvailable: true as const },
+    {
+      contentType: "image/png",
+      customMetadata: { agent: "interface-engineer", invocation: "ainv_console_empty_states" },
+      httpEtag: '"7d3f1c9a"',
+      httpMetadata: { cacheControl: "public, max-age=31536000" },
+      pathname: "screenshots/console-empty-states/kv-dark.png",
+      size: 184_320,
+      uploadedAt: "2026-08-30T16:41:12.000Z",
+      urlAvailable: true as const,
+    },
+    {
+      contentType: "image/png",
+      customMetadata: { agent: "interface-engineer", invocation: "ainv_console_empty_states" },
+      httpEtag: '"5b2e0a44"',
+      httpMetadata: { cacheControl: "public, max-age=31536000" },
+      pathname: "screenshots/console-empty-states/kv-light.png",
+      size: 176_128,
+      uploadedAt: "2026-08-30T16:41:13.000Z",
+      urlAvailable: true as const,
+    },
+    {
+      contentType: "application/json",
+      customMetadata: {},
+      httpEtag: '"c01d2e3f"',
+      httpMetadata: {},
+      pathname: "exports/usage-2026-08.json",
+      size: 24_576,
+      uploadedAt: "2026-08-29T06:00:00.000Z",
+    },
+    {
+      contentType: "text/csv",
+      customMetadata: { source: "billing" },
+      httpEtag: '"9a8b7c6d"',
+      httpMetadata: { contentDisposition: 'attachment; filename="usage-september.csv"' },
+      pathname: "exports/usage-september.csv",
+      size: 2_048,
+      uploadedAt: "2026-09-01T06:00:00.000Z",
+    },
+    {
+      contentType: "application/pdf",
+      customMetadata: {},
+      httpEtag: '"e4f5a6b7"',
+      httpMetadata: {},
+      pathname: "invoices/inv_2026_09.pdf",
+      size: 96_201,
+      uploadedAt: "2026-09-01T06:00:04.000Z",
+      urlAvailable: true as const,
+    },
   ],
   uploads: [
-    { contentType: "image/svg+xml", customMetadata: { attachment: "desktop-layout.svg" }, httpEtag: "\"11aa22bb\"", httpMetadata: {}, pathname: "attachments/ainv_image_previews/desktop-layout.svg", size: 1_842, uploadedAt: "2026-09-05T18:00:00.000Z", urlAvailable: true as const },
-    { contentType: "image/svg+xml", customMetadata: { attachment: "mobile-layout.svg" }, httpEtag: "\"33cc44dd\"", httpMetadata: {}, pathname: "attachments/ainv_image_previews/mobile-layout.svg", size: 1_311, uploadedAt: "2026-09-05T18:00:00.000Z", urlAvailable: true as const },
+    {
+      contentType: "image/svg+xml",
+      customMetadata: { attachment: "desktop-layout.svg" },
+      httpEtag: '"11aa22bb"',
+      httpMetadata: {},
+      pathname: "attachments/ainv_image_previews/desktop-layout.svg",
+      size: 1_842,
+      uploadedAt: "2026-09-05T18:00:00.000Z",
+      urlAvailable: true as const,
+    },
+    {
+      contentType: "image/svg+xml",
+      customMetadata: { attachment: "mobile-layout.svg" },
+      httpEtag: '"33cc44dd"',
+      httpMetadata: {},
+      pathname: "attachments/ainv_image_previews/mobile-layout.svg",
+      size: 1_311,
+      uploadedAt: "2026-09-05T18:00:00.000Z",
+      urlAvailable: true as const,
+    },
   ],
 } as const
 
@@ -256,108 +316,13 @@ async function body(request: IncomingMessage): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}")
 }
 
-const googleScopes = ["https://www.googleapis.com/auth/gmail.modify", "https://www.googleapis.com/auth/gmail.send"]
-const connections = new Map([
-  ["gmail", {
-    account: { email: "ada@example.com", id: "108230129837" },
-    actions: [
-      { highRisk: false, id: "gmail.users.messages.list", method: "GET", write: false },
-      { highRisk: false, id: "gmail.users.messages.modify", method: "POST", write: true },
-      { highRisk: true, id: "gmail.users.messages.send", method: "POST", write: true },
-    ],
-    connectedAt: "2026-09-21T08:12:00.000Z",
-    credential: "oauth2",
-    name: "gmail",
-    provider: "google",
-    refreshedAt: "2026-09-29T07:58:00.000Z",
-    scopes: { declared: googleScopes, granted: googleScopes, missing: [] },
-    status: "connected",
-  }],
-  ["calendar", {
-    account: { email: "ada@example.com", id: "108230129837" },
-    actions: [{ highRisk: false, id: "calendar.events.list", method: "GET", write: false }],
-    connectedAt: "2026-08-02T10:40:00.000Z",
-    credential: "oauth2",
-    name: "calendar",
-    provider: "google",
-    scopes: {
-      declared: ["https://www.googleapis.com/auth/calendar.events"],
-      granted: [],
-      missing: ["https://www.googleapis.com/auth/calendar.events"],
-    },
-    status: "reauth_required",
-  }],
-  ["support-inbox", {
-    actions: [{ highRisk: false, id: "gmail.users.threads.list", method: "GET", write: false }],
-    credential: "oauth2",
-    name: "support-inbox",
-    provider: "google",
-    scopes: { declared: ["https://www.googleapis.com/auth/gmail.readonly"], granted: [], missing: ["https://www.googleapis.com/auth/gmail.readonly"] },
-    status: "disconnected",
-  }],
-  ["executor", {
-    actions: [],
-    credential: "api-key",
-    name: "executor",
-    provider: "executor",
-    scopes: { declared: [], granted: [], missing: [] },
-    status: "disconnected",
-  }],
-])
-const connectionActivity = [
-  { action: "use", actor: { id: "email-labeller", kind: "agent" }, id: "cact_004", invocationId: "ainv_email_labeller", key: "connection/gmail", operation: "gmail.users.messages.send", operationId: "cop_004", outcome: "denied", timestamp: "2026-09-29T08:03:00.000Z" },
-  { action: "use", actor: { id: "email-labeller", kind: "agent" }, id: "cact_003", invocationId: "ainv_email_labeller", key: "connection/gmail", operation: "gmail.users.messages.modify", operationId: "cop_003", outcome: "succeeded", timestamp: "2026-09-29T08:02:00.000Z" },
-  { action: "resolve", actor: { id: "email-labeller", kind: "agent" }, id: "cact_002", key: "connection/gmail", operationId: "cop_002", outcome: "succeeded", timestamp: "2026-09-29T08:01:00.000Z" },
-  { action: "replace", actor: { id: "ada", kind: "user" }, id: "cact_001", key: "connection/gmail", operationId: "cop_001", outcome: "succeeded", timestamp: "2026-09-21T08:12:00.000Z" },
-]
-const connectionApprovals = [
-  { action: "gmail.users.messages.send", actor: "agent:email-labeller", createdAt: "2026-09-29T08:03:00.000Z", id: "capr_002", input: { to: "team@example.com" }, invocationId: "ainv_email_labeller", name: "gmail", status: "pending" },
-  { action: "gmail.users.messages.send", actor: "agent:email-labeller", createdAt: "2026-09-28T16:20:00.000Z", decidedAt: "2026-09-28T16:24:00.000Z", decidedBy: "user:ada", id: "capr_001", input: { to: "ada@example.com" }, name: "gmail", status: "executed" },
-]
-
-// Synthetic Connections management API. It accepts the same JSON actions as `/_vitehub/connections`.
-async function handleConnections(request: IncomingMessage, response: ServerResponse): Promise<void> {
-  // SAFETY: This synthetic API receives the fixed JSON action shapes from the Console fixture client.
-  const input = await body(request) as { action?: string, before?: string, id?: string, key?: string, name?: string, status?: string }
-  const approvalView = ({ input: _input, ...approval }: typeof connectionApprovals[number]) => approval
-  const connection = input.name ? connections.get(input.name) : undefined
-  const approval = connectionApprovals.find(entry => entry.id === input.id)
-  switch (input.action) {
-    case "list": return json(response, { connections: [...connections.values()] })
-    case "inspect": return connection ? json(response, { connection }) : json(response, { error: { code: "CONNECTION_INVALID", message: `No Connection Definition was discovered for "${input.name}".` } }, 400)
-    case "revoke":
-      if (!connection) return json(response, { error: { code: "CONNECTION_INVALID", message: "Unknown Connection." } }, 400)
-      Object.assign(connection, { scopes: { ...connection.scopes, granted: [], missing: connection.scopes.declared }, status: "revoked" })
-      return json(response, { connection })
-    case "set-key":
-      // The synthetic API keeps no key. It only marks the API key Connection as connected.
-      if (connection?.credential !== "api-key" || !input.key) return json(response, { error: { code: "CONNECTION_INVALID", message: "Set a key only on an API key Connection." } }, 400)
-      Object.assign(connection, { connectedAt: new Date().toISOString(), status: "connected" })
-      return json(response, { connection })
-    case "activity": return json(response, { activity: input.before ? [] : connectionActivity.filter(event => event.key === `connection/${input.name}`) })
-    case "approval-counts": return json(response, { counts: Object.fromEntries([...connections.keys()].map(name => [name, connectionApprovals.filter(entry => entry.name === name && entry.status === "pending").length])) })
-    case "approvals":
-    case "approval-summaries": {
-      const approvals = connectionApprovals.filter(entry => (!input.name || entry.name === input.name) && (!input.status || entry.status === input.status))
-      return json(response, { approvals: input.action === "approval-summaries" ? approvals.map(approvalView) : approvals })
-    }
-    case "approve":
-    case "approve-summary":
-    case "deny":
-    case "deny-summary":
-      if (!approval || approval.status !== "pending") return json(response, { error: { code: "CONNECTION_INVALID", message: "This approval is not pending." } }, 400)
-      Object.assign(approval, { decidedAt: new Date().toISOString(), decidedBy: "user:local", status: input.action === "approve" || input.action === "approve-summary" ? "executed" : "denied" })
-      if (input.action === "approve-summary" || input.action === "deny-summary") return json(response, { approval: approvalView(approval) })
-      return json(response, input.action === "approve" ? { approval, result: { id: "msg_synthetic" } } : { approval })
-    default: return json(response, { error: { code: "CONNECTION_INVALID", message: "Invalid Connections request." } }, 400)
-  }
-}
-
 function summary(record: Awaited<ReturnType<typeof invocations.get>>): Record<string, unknown> | undefined {
   if (!record) return
   const { observations: _observations, ...value } = record
   return value
 }
+
+const rateLimitUsed = new Map<string, number>([["api-search:192.0.2.1", 42], ["invite:ada@example.test", 5]])
 
 function storeName(value: string | null): keyof typeof kvStores | undefined {
   const name = value || "default"
@@ -366,15 +331,14 @@ function storeName(value: string | null): keyof typeof kvStores | undefined {
 
 function formattedKVValue(key: string, name: keyof typeof kvStores, value: unknown): Record<string, unknown> {
   if (!kvStores[name].has(key)) return { found: false, key, store: name }
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The playground formats arbitrary fixture values for display.
   const text = typeof value === "string" ? value : JSON.stringify(value, null, 2)
   return {
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The playground reports whether arbitrary fixture values are text or JSON.
+    editable: true,
+    expiry: "unknown",
     format: typeof value === "string" ? "text" : "json",
     found: true,
     key,
     store: name,
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The playground reports the runtime type of arbitrary fixture values.
     type: Array.isArray(value) ? "array" : value === null ? "null" : typeof value,
     value: text,
   }
@@ -382,11 +346,8 @@ function formattedKVValue(key: string, name: keyof typeof kvStores, value: unkno
 
 function databaseCell(value: unknown): { kind: string, value: string } {
   if (value === null || value === undefined) return { kind: "null", value: "NULL" }
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The playground formats arbitrary fixture values for display.
   if (typeof value === "boolean") return { kind: "boolean", value: value ? "true" : "false" }
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The playground formats arbitrary fixture values for display.
   if (typeof value === "number") return { kind: "number", value: String(value) }
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The playground formats arbitrary fixture values for display.
   if (typeof value === "string") return { kind: "text", value }
   return { kind: "json", value: JSON.stringify(value) }
 }
@@ -439,32 +400,130 @@ function databaseInspection(url: URL): Record<string, unknown> {
   }
 }
 
+function playgroundFailure(request: IncomingMessage, path: string): number | undefined {
+  const cookie = request.headers?.cookie?.split(/;\s*/).find(entry => entry.startsWith("playground-fail="))
+  if (!cookie) return undefined
+  const route = path.slice("/_vitehub/api/".length)
+  for (const pair of decodeURIComponent(cookie.slice("playground-fail=".length)).split(",")) {
+    const [name, status] = pair.split("=")
+    if (name && (route === name || route.startsWith(`${name}/`)) && Number(status) >= 400) return Number(status)
+  }
+  return undefined
+}
+
+function playgroundSections(request: IncomingMessage): readonly string[] {
+  const cookie = request.headers?.cookie?.split(/;\s*/).find(entry => entry.startsWith("playground-sections="))
+  if (!cookie) return sections
+  const kept = new Set(decodeURIComponent(cookie.slice("playground-sections=".length)).split(","))
+  return sections.filter(section => kept.has(section))
+}
+
+const playgroundFailureMessages: Record<number, string> = {
+  401: "The app does not accept the signature of this Console.",
+  403: "This account cannot read this Console section.",
+  500: "The Console handler threw an error.",
+  503: "The Console server is restarting.",
+}
+
 async function handleAPI(request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> {
   const path = url.pathname
-  if (!path.startsWith("/api/_vitehub/console/")) return false
+  if (!path.startsWith("/_vitehub/api/")) return false
 
-  if (path === "/api/_vitehub/console/env") {
-    json(response, { entries: [
+  const failure = playgroundFailure(request, path)
+  if (failure) {
+    response.statusCode = failure
+    response.setHeader("content-type", "text/plain; charset=utf-8")
+    response.end(playgroundFailureMessages[failure] ?? `Playground failure ${failure}.`)
+    return true
+  }
+
+  if (path === "/_vitehub/api/env" || path === "/_vitehub/api/env-inspect") {
+    const envEntries: Array<{ path?: string, names?: string[], source: string, provider?: string, secret: boolean, required: boolean, hasDefault: boolean, type?: string }> = [
+      { path: "env.server.typesafe.apiKey", source: "env", secret: true, required: true, hasDefault: false, type: "string" },
+      { path: "env.server.typesafe.model", source: "env", secret: false, required: false, hasDefault: true, type: "string" },
+      { path: "env.server.typesafe.provider", source: "literal", secret: false, required: false, hasDefault: false },
+      { path: "env.server.executor.url", source: "env", secret: false, required: true, hasDefault: false, type: "string" },
+      { path: "env.server.executor.apiKey", source: "provider", provider: "personal-vault", secret: true, required: true, hasDefault: false, type: "string" },
+      { path: "env.server.executor.accessClientId", source: "env", secret: true, required: true, hasDefault: false, type: "string" },
+      { path: "env.server.executor.accessClientSecret", source: "env", secret: true, required: true, hasDefault: false, type: "string" },
       { path: "env.server.github.token", source: "provider", provider: "personal-vault", secret: true, required: true, hasDefault: false, type: "string" },
       { path: "env.server.openai.apiKey", source: "provider", provider: "personal-vault", secret: true, required: true, hasDefault: false, type: "string" },
-      { path: "env.server.codex.auth", source: "provider", provider: "personal-vault", secret: true, required: true, hasDefault: false, type: "string" },
-      { path: "env.server.webhookSecret", source: "env", secret: true, required: true, hasDefault: false, type: "string" },
-      { path: "env.server.logLevel", source: "env", secret: false, required: false, hasDefault: true, type: '"debug" | "info" | "warn"' },
+      { path: "env.server.pubsub.topic", source: "env", secret: false, required: true, hasDefault: false, type: "string" },
+      { path: "env.server.pubsub.audience", source: "env", secret: false, required: true, hasDefault: false, type: "string" },
+      { path: "env.server.pubsub.serviceAccount", source: "env", secret: false, required: true, hasDefault: false, type: "string" },
+      { path: "env.server.labeller.adminToken", source: "env", secret: true, required: true, hasDefault: false, type: "string" },
       { path: "env.server.labeller.dryRun", source: "env", secret: false, required: true, hasDefault: true, type: "boolean" },
       { path: "env.server.labeller.minConfidence", source: "env", secret: false, required: true, hasDefault: true, type: "number" },
+      { path: "env.server.labeller.labels.GitHub.color.textColor", source: "literal", secret: false, required: false, hasDefault: false },
+      { path: "env.server.labeller.labels.GitHub.color.backgroundColor", source: "literal", secret: false, required: false, hasDefault: false },
+      { path: "env.server.webhookSecret", source: "env", secret: true, required: true, hasDefault: false, type: "string" },
+      { path: "env.server.logLevel", source: "env", secret: false, required: false, hasDefault: true, type: '"debug" | "info" | "warn"' },
       { path: "env.server.appName", source: "literal", secret: false, required: false, hasDefault: false },
-    ] })
+      { source: "literal", secret: false, required: false, hasDefault: false },
+      { source: "literal", secret: false, required: false, hasDefault: false },
+    ]
+    const hostName = (path: string) => path.replace(/^env\.server\./, "").split(".").map(part => part.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase()).join("_")
+    const described = envEntries.map(entry => entry.source === "env" && entry.path ? { ...entry, names: [`VITEHUB_${hostName(entry.path)}`, hostName(entry.path)] } : entry)
+    if (path === "/_vitehub/api/env") {
+      json(response, { entries: described })
+      return true
+    }
+    const missing = new Set(["env.server.pubsub.audience", "env.server.labeller.adminToken"])
+    const entries = described.map((entry) => {
+      const status = missing.has(entry.path ?? "") ? "missing" : entry.path === "env.server.openai.apiKey" ? "error" : entry.hasDefault && entry.path === "env.server.typesafe.model" ? "defaulted" : "available"
+      const name = status === "available" ? entry.names?.[entry.path === "env.server.executor.url" ? 0 : 1] : undefined
+      return {
+        blocking: missing.has(entry.path ?? "") || entry.path === "env.server.openai.apiKey",
+        ...(entry.path ? { path: entry.path } : {}),
+        ...(entry.names ? { names: entry.names } : {}),
+        ...(name ? { name } : {}),
+        source: entry.source,
+        ...(entry.provider ? { provider: entry.provider } : {}),
+        required: entry.required,
+        secret: entry.secret,
+        status,
+      }
+    })
+    json(response, { entries, host: "cloudflare", ok: !entries.some(entry => entry.blocking) })
     return true
   }
-  if (path === "/api/_vitehub/console/sections") {
-    json(response, { contributions: playgroundConsoleContributions, projectName: manifest.name, sections })
+  if (path === "/_vitehub/api/logs") {
+    const page = await logs.source.query({ text: url.searchParams.get("text") ?? undefined, level: (await import("../../packages/vite-hub/src/logs/source.ts")).parseLogQuery({ level: url.searchParams.get("level") ?? undefined }).level, cursor: url.searchParams.get("cursor") ?? undefined })
+    json(response, { source: logs.source.info, page })
+    return true
+  }
+  if (path === "/_vitehub/api/sections") {
+    json(response, { build: "playground", contributions: [...playgroundConsoleContributions, playgroundCommentsSection, playgroundWebhooksSection, servedSkillsConsoleSection], projectName: manifest.name, sections: playgroundSections(request) })
     return true
   }
 
-  if (path === "/api/_vitehub/console/agents") {
+  if (path === "/_vitehub/api/skills") {
+    const agent = url.searchParams.get("agent") ?? "interface-engineer"
+    const files = agent === "interface-engineer" ? playgroundSkillFiles : {}
+    const filePath = url.searchParams.get("path")
+    if (!agents.includes(agent)) {
+      response.statusCode = 404
+      response.setHeader("content-type", "text/plain; charset=utf-8")
+      response.end("Agent not found.")
+    }
+    else if (filePath !== null) {
+      const content = files[filePath]
+      const failure = content === undefined ? [404, "This file is not bundled with this Agent."] as const : content.includes("\0") ? [415, "Binary files cannot be previewed as text."] as const : undefined
+      if (failure) {
+        response.statusCode = failure[0]
+        response.setHeader("content-type", "text/plain; charset=utf-8")
+        response.end(failure[1])
+      }
+      else json(response, { path: filePath, content, size: new TextEncoder().encode(content).byteLength })
+    }
+    else json(response, { agents, agent, files: Object.entries(files).map(([path, content]) => ({ path, size: new TextEncoder().encode(content).byteLength })) })
+    return true
+  }
+
+  if (path === "/_vitehub/api/agents") {
     json(response, {
       agents,
-      // Every Agent accepts a new chat from the Console composer. The profiles are synthetic Invoker Profiles.
+      invocationAgents,
       invocation: Object.fromEntries(agents.map(agent => [agent, { profiles: agent === "product-reviewer"
         ? [{ id: "reviewer", label: "Reviewer" }, { id: "maintainer", label: "Maintainer" }]
         : [{ id: "default" }] }])),
@@ -472,7 +531,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
 
-  const newInvocation = /^\/api\/_vitehub\/console\/agents\/([^/]+)\/invocations$/.exec(path)
+  const newInvocation = /^\/_vitehub\/api\/agents\/([^/]+)\/invocations$/.exec(path)
   if (newInvocation && request.method === "POST") {
     const agentName = decodeURIComponent(newInvocation[1]!)
     if (!agents.includes(agentName)) {
@@ -509,7 +568,6 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
         json(response, { error: "Images must total at most 10 MiB." }, 413)
         return true
       }
-      // Synthetic sessions retain data URLs without writing to a Blob provider.
       images.push({ type: "image", url: file.url, name: file.filename.slice(0, 255), mediaType: match[1]!, size: bytes.length })
     }
     if (!prompt && !images.length) {
@@ -551,7 +609,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
 
-  if (path === "/api/_vitehub/console/invocation-capabilities") {
+  if (path === "/_vitehub/api/invocation-capabilities") {
     const agentName = url.searchParams.get("agent") || undefined
     const [capabilities, triggeredBy] = await Promise.all([
       invocations.listCapabilityIds(agentName),
@@ -561,7 +619,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
 
-  if (path === "/api/_vitehub/console/status") {
+  if (path === "/_vitehub/api/status") {
     json(response, { agents: [...new Set(fixture.invocations.map(record => record.agentName).filter(Boolean))].map(agent => ({
       agent,
       checkedAt: "2026-08-30T18:00:00.000Z",
@@ -572,7 +630,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
 
-  if (path === "/api/_vitehub/console/invocations") {
+  if (path === "/_vitehub/api/invocations") {
     const ids = url.searchParams.getAll("id")
     if (ids.length) {
       const records = await Promise.all(ids.map(id => invocations.get(id)))
@@ -597,8 +655,8 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
 
-  if (path.startsWith("/api/_vitehub/console/invocations/")) {
-    const id = decodeURIComponent(path.slice("/api/_vitehub/console/invocations/".length))
+  if (path.startsWith("/_vitehub/api/invocations/")) {
+    const id = decodeURIComponent(path.slice("/_vitehub/api/invocations/".length))
     if (request.method === "POST") {
       let input: unknown
       try {
@@ -651,7 +709,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
 
-  if (path === "/api/_vitehub/console/usage") {
+  if (path === "/_vitehub/api/usage") {
     const requestedWindow = url.searchParams.get("window") || "30d"
     const window = parseConsoleUsageWindow(requestedWindow)
     if (!window) {
@@ -669,12 +727,12 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
 
-  if (path === "/api/_vitehub/console/database") {
+  if (path === "/_vitehub/api/database") {
     json(response, databaseInspection(url))
     return true
   }
 
-  if (path === "/api/_vitehub/console/search") {
+  if (path === "/_vitehub/api/search") {
     const search = url.searchParams.get("search")?.trim() || undefined
     const page = await invocations.list({
       cursor: url.searchParams.get("cursor") || undefined,
@@ -696,7 +754,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
 
-  if (path === "/api/_vitehub/console/definitions") {
+  if (path === "/_vitehub/api/definitions") {
     const section = url.searchParams.get("section")
     if (section === "email") {
       emailOutbox ??= captureEmailOutbox()
@@ -705,7 +763,6 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
       return true
     }
     if (section === "databases") {
-      // Console search reads the Database catalog, like the real definitions route.
       json(response, {
         definitions: [{
           fields: [
@@ -725,7 +782,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
       json(response, { kind: "record-table", records: scheduleRecords, section })
       return true
     }
-    if (section !== "queues" && section !== "workflows" && section !== "rate-limits" && section !== "sandboxes" && section !== "workspaces") {
+    if (section !== "queues" && section !== "workflows" && section !== "rate-limits" && section !== "sandbox-tasks" && section !== "workspaces") {
       json(response, { error: "A valid definition section is required" }, 400)
       return true
     }
@@ -733,21 +790,19 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
 
-  if (path === "/api/_vitehub/console/schedule-run" && request.method === "POST") {
+  if (path === "/_vitehub/api/schedule-run" && request.method === "POST") {
     // SAFETY: The playground validates the name immediately after decoding this local JSON request.
     const input: unknown = await body(request)
     const requestedName = input instanceof Object && "name" in input ? input.name : undefined
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The playground validates the untrusted request name before answering.
     const name = typeof requestedName === "string" && requestedName ? requestedName : undefined
     if (!name) {
       json(response, { message: "Schedule run requires a Schedule Definition name." }, 400)
       return true
     }
-    const runnable = scheduleRecords.some(record => record.cells.kind === "Definition"
-      && record.cells.schedule === name
+    const runnable = scheduleRecords.some(record => record.cells.schedule === name
       && record.fields.some(field => field.label === "Manual" && field.value === "Enabled"))
     if (!runnable) {
-      json(response, { message: "Schedule run is not available. Set manual: true on the Schedule Definition and enable Console invocation." }, 404)
+      json(response, { message: "The app has no Static Schedule Definition with this name, or the Console cannot run Schedules because `console.invoke` is off." }, 404)
       return true
     }
     const startedAt = new Date()
@@ -761,7 +816,74 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
 
-  if (path === "/api/_vitehub/console/blob") {
+  if (path === "/_vitehub/api/rate-limit" && request.method === "POST") {
+    // SAFETY: The playground checks every field right after it decodes this local JSON request.
+    const input = await body(request) as { action?: unknown, key?: unknown, name?: unknown }
+    const policy = definitions["rate-limits"].find(definition => definition.name === input.name)
+    if (!policy || typeof input.key !== "string" || !input.key) {
+      json(response, { message: "Rate Limit or key not found" }, 404)
+      return true
+    }
+    const counterKey = `${policy.name}:${input.key}`
+    const target = { key: input.key, name: policy.name, provider: "memory" }
+    if (input.action === "reset") {
+      rateLimitUsed.delete(counterKey)
+      json(response, { ...target, scope: "process", status: "reset" })
+      return true
+    }
+    const used = rateLimitUsed.get(counterKey)
+    if (used === undefined) {
+      json(response, { ...target, reason: "No request used this Rate Limit in this process since it started, so no counter exists.", status: "unused" })
+      return true
+    }
+    const limit = Number(policy.fields.find(field => field.label === "Limit")?.value)
+    const window = policy.fields.find(field => field.label === "Window")?.value
+    json(response, { ...target, counters: [{ limit, remaining: Math.max(limit - used, 0), resetAt: Date.now() + 45_000, used, window, windowMs: 60_000 }], scope: "process", status: "known" })
+    return true
+  }
+
+  if (path === "/_vitehub/api/blob" && request.method === "POST") {
+    // SAFETY: The playground checks every field right after it decodes this local JSON request.
+    const input = await body(request) as { action?: unknown, contentType?: unknown, data?: unknown, overwrite?: unknown, pathname?: unknown, store?: unknown }
+    const requested = typeof input.store === "string" ? input.store : "default"
+    const store = requested === "default" || requested === "uploads" ? requested : undefined
+    if (!store || typeof input.pathname !== "string" || !input.pathname) {
+      json(response, { message: "Blob store or pathname not found" }, 404)
+      return true
+    }
+    const pathname = input.pathname
+    if (pathname.startsWith("_vitehub/")) {
+      json(response, { code: "BLOB_RESERVED_PATH", message: `ViteHub keeps ${pathname} for itself.`, status: 403 }, 403)
+      return true
+    }
+    const blobs: Array<(typeof blobStores)["default"][number]> = blobStores[store]
+    const index = blobs.findIndex(blob => blob.pathname === pathname)
+    if (input.action === "delete") {
+      if (index !== -1) blobs.splice(index, 1)
+      json(response, { deleted: index !== -1, pathname, store })
+      return true
+    }
+    if (index !== -1 && input.overwrite === false) {
+      json(response, { code: "BLOB_EXISTS", message: `Blob ${pathname} already exists.`, status: 409 }, 409)
+      return true
+    }
+    const object = {
+      contentType: typeof input.contentType === "string" ? input.contentType : "application/octet-stream",
+      customMetadata: {},
+      httpEtag: '"playground"',
+      httpMetadata: {},
+      pathname,
+      size: typeof input.data === "string" ? Math.floor(input.data.length * 3 / 4) : 0,
+      uploadedAt: new Date().toISOString(),
+      urlAvailable: true as const,
+    }
+    if (index === -1) blobs.push(object)
+    else blobs[index] = object
+    json(response, { created: index === -1, object, store })
+    return true
+  }
+
+  if (path === "/_vitehub/api/blob") {
     const requested = url.searchParams.get("store") || "default"
     const store = requested === "default" || requested === "uploads" ? requested : undefined
     if (!store) {
@@ -780,15 +902,28 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
 
-  if (path === "/api/_vitehub/console/kv") {
+  if (path === "/_vitehub/api/kv") {
     if (request.method === "POST") {
       // SAFETY: The playground handler validates both fields immediately after decoding this local JSON request.
-      const input = await body(request) as { key?: unknown, store?: unknown }
-      // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The playground validates the untrusted request store before lookup.
+      const input = await body(request) as { action?: unknown, key?: unknown, store?: unknown, value?: unknown }
       const name = storeName(typeof input.store === "string" ? input.store : null)
-      // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The playground validates the untrusted request key before lookup.
       if (!name || typeof input.key !== "string") {
         json(response, { error: "KV store or key not found" }, 404)
+        return true
+      }
+      if ((input.action === "set" || input.action === "delete") && input.key.toLowerCase().startsWith("vitehub:")) {
+        json(response, { code: "KV_RESERVED_KEY", message: `ViteHub owns the keys that start with vitehub:.`, status: 403 }, 403)
+        return true
+      }
+      if (input.action === "set") {
+        const created = !kvStores[name].has(input.key)
+        kvStores[name].set(input.key, input.value)
+        json(response, { created, key: input.key, store: name, type: typeof input.value })
+        return true
+      }
+      if (input.action === "delete") {
+        const deleted = kvStores[name].delete(input.key)
+        json(response, { deleted, key: input.key, store: name })
         return true
       }
       json(response, formattedKVValue(input.key, name, kvStores[name].get(input.key)))
@@ -825,15 +960,6 @@ export function consoleMockAPI(): Plugin {
             response.statusCode = 302
             response.setHeader("location", "/_vitehub/")
             response.end()
-            return
-          }
-          if (request.method === "POST" && url.pathname === "/_vitehub/connections") {
-            await handleConnections(request, response)
-            return
-          }
-          if (request.method === "GET" && url.pathname.startsWith("/_vitehub/connections/connect/")) {
-            response.setHeader("content-type", "text/html; charset=utf-8")
-            response.end("<!doctype html><title>Connected</title><p>Synthetic playground. No provider was contacted. You can close this tab.</p>")
             return
           }
           if (await handleAPI(request, response, url)) return

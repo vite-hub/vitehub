@@ -2,12 +2,8 @@ import { markdownTemplateErrorDiagnostics as diagnostics } from "./error-diagnos
 import { resolveAttributes } from "comark/render"
 import type { NodeRenderData } from "comark/render"
 
-// Resolve the longest explicit key before traversing nested data. A scalar key
-// and its dotted descendants cannot both be represented by a nested alias tree.
 function pathValue(value: unknown, parts: string[]): { value: unknown } | undefined {
-  // A matched undefined value still owns the path and must prevent fallback.
   if (!parts.length) return { value }
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Only object-like data can own path segments.
   if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined
   for (let length = parts.length; length > 0; length--) {
     const key = parts.slice(0, length).join(".")
@@ -18,27 +14,55 @@ function pathValue(value: unknown, parts: string[]): { value: unknown } | undefi
   return undefined
 }
 
+export function isJsonLiteral(value: string): boolean {
+  try {
+    JSON.parse(value)
+    return true
+  }
+  catch {
+    return false
+  }
+}
+
+function bindingRoot(value: string): string | undefined {
+  return isJsonLiteral(value) ? undefined : value.split(".", 1)[0]
+}
+
+const bindingRoots: ReadonlySet<string> = new Set(["data", "frontmatter", "meta", "props"])
+
+/** Rejects a bound path that starts with no known name, such as `{{ name }}` from templates before `data.` paths. `inScope` accepts the item names of the enclosing `::each` blocks. */
+export function assertBindingRoot(value: string, inScope: (root: string) => boolean = () => false): void {
+  const root = bindingRoot(value)
+  if (root !== undefined && !bindingRoots.has(root) && !inScope(root)) throw diagnostics.MARKDOWN_TEMPLATE_BINDING_OUTSIDE_DATA({ path: value })
+}
+
+export function isBindingRoot(name: string): boolean {
+  return bindingRoots.has(name)
+}
+
+export function renderDataScope(renderData: NodeRenderData): (root: string) => boolean {
+  return root => Object.hasOwn(renderData, root)
+}
+
 export function resolveTemplateAttributes(
   attributes: Record<string, unknown>,
   renderData: NodeRenderData,
-  options: { parseJson: true },
 ): Record<string, unknown> {
   const values: Record<string, unknown> = Object.create(null)
   const rewritten = { ...attributes }
   for (const [key, value] of Object.entries(attributes)) {
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Only string bindings can contain data paths.
     if (!key.startsWith(":") || typeof value !== "string") continue
-    try { JSON.parse(value); continue }
-    catch { /* Let Comark retain JSON literal parsing and attribute filtering. */ }
+    if (isJsonLiteral(value)) continue
+    assertBindingRoot(value, renderDataScope(renderData))
     const alias = `binding${Object.keys(values).length}`
     values[alias] = pathValue(renderData, value.split("."))?.value
     rewritten[key] = `props.${alias}`
   }
-  return resolveAttributes(rewritten, { ...renderData, props: values }, options)
+  return resolveAttributes(rewritten, { ...renderData, props: values }, { parseJson: true })
 }
 
 export function resolveTemplateBinding(attributes: Record<string, unknown>, renderData: NodeRenderData, prop = "value"): unknown {
-  const props = resolveTemplateAttributes(attributes, renderData, { parseJson: true })
+  const props = resolveTemplateAttributes(attributes, renderData)
   if (props[prop] === undefined || props[prop] === null) {
     throw diagnostics.MARKDOWN_TEMPLATE_R0017({ message: `[vitehub] Markdown template binding "${String(attributes[`:${prop}`] ?? prop)}" is not defined.` })
   }
@@ -53,24 +77,20 @@ function requireScalar(value: unknown, path: string): string {
   if (value === undefined || value === null) {
     throw diagnostics.MARKDOWN_TEMPLATE_R0017({ message: `[vitehub] Markdown template binding "${path}" is not defined.` })
   }
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- This binding boundary accepts exactly the three scalar representations and rejects objects.
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value)
   throw diagnostics.MARKDOWN_TEMPLATE_R0018({ message: `[vitehub] Markdown template binding "${path}" must resolve to a scalar value.` })
 }
 
 /** Resolves and validates bound scalar attributes before Comark serializes a tag. */
 export function resolveScalarTemplateAttributes(attributes: Record<string, unknown>, renderData: NodeRenderData): Record<string, unknown> {
-  const props = resolveTemplateAttributes(attributes, renderData, { parseJson: true })
+  const props = resolveTemplateAttributes(attributes, renderData)
   for (const key of Object.keys(attributes)) {
     if (key.startsWith(":")) requireScalar(props[key.slice(1)], String(attributes[key]))
   }
   return props
 }
 
-// Comark resolves inherited properties; expose only the explicit data for this render.
 export function snapshotTemplateData<T>(value: T, seen = new WeakMap<object, object>()): T {
-  // Comark resolves inherited properties; expose a stable snapshot of explicit data.
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Clone object properties recursively while preserving scalar values unchanged.
   if (!value || (typeof value !== "object" && typeof value !== "function")) return value
   // SAFETY: `value` is an object tracked in this map, so the stored clone has type T.
   // SAFETY: every value inserted into `seen` is the clone of the corresponding input object.

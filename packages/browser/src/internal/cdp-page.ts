@@ -1,7 +1,9 @@
 import { browserProviderError } from "../errors.ts"
+import { locatorExpression } from "./cdp-locator.injected.ts"
 import { withBrowserTimeout } from "./timeout.ts"
 
 import type { CDPClient } from "../controllers/cdp.ts"
+import type { LocatorSpec } from "./cdp-locator.injected.ts"
 import type {
   BrowserLocator,
   BrowserLocatorOptions,
@@ -14,11 +16,6 @@ const DEFAULT_TIMEOUT_MS = 30_000
 interface AttachedPage {
   page: BrowserPage
   send<TResult = unknown>(method: string, params?: object): Promise<TResult>
-}
-
-interface LocatorSpec {
-  hasText?: string
-  selector: string
 }
 
 interface QueuedPageOperation<TResult> {
@@ -54,55 +51,6 @@ function keyEventMetadata(key: string) {
     nativeVirtualKeyCode: virtualKeyCode,
     windowsVirtualKeyCode: virtualKeyCode,
   }
-}
-
-function locatorExpression(
-  operation: "click" | "count" | "fill" | "inputValue" | "visible",
-  locator: LocatorSpec,
-  value?: string,
-) {
-  return `(() => {
-    const spec = ${JSON.stringify(locator)};
-    const elements = [...document.querySelectorAll(spec.selector)]
-      .filter(element => !spec.hasText || element.textContent?.includes(spec.hasText));
-    const element = elements[0];
-    if (${JSON.stringify(operation)} === "count") return elements.length;
-    if (${JSON.stringify(operation)} === "visible") {
-      if (!(element instanceof Element)) return false;
-      const style = getComputedStyle(element);
-      const rect = element.getBoundingClientRect();
-      return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
-    }
-    if (${JSON.stringify(operation)} === "click") {
-      if (!(element instanceof Element)) throw new Error("Browser locator did not match an element");
-      element.scrollIntoView({ block: "center", inline: "center" });
-      const rects = [...element.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0);
-      for (const rect of rects) {
-        const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-        const hit = document.elementFromPoint(point.x, point.y);
-        if (hit && (hit === element || element.contains(hit))) return point;
-      }
-      if (rects.length === 0) throw new Error("Browser locator matched a non-actionable element");
-      throw new Error("Browser locator target is covered by another element");
-    }
-    if (!(element instanceof HTMLElement)) throw new Error("Browser locator did not match an HTML element");
-    if (${JSON.stringify(operation)} === "inputValue") {
-      if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement)) {
-        throw new Error("Browser locator does not support inputValue() for this element");
-      }
-      return element.value;
-    }
-    if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) {
-      throw new Error("Browser locator does not support fill() for this element");
-    }
-    element.focus();
-    const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
-    if (!setter) throw new Error("Browser locator could not set the element value");
-    setter.call(element, ${JSON.stringify(value)});
-    element.dispatchEvent(new Event("input", { bubbles: true }));
-    return true;
-  })()`
 }
 
 function evaluateResult<TResult>(result: { exceptionDetails?: unknown, result?: { value?: TResult } }, operation: string): TResult {
@@ -183,20 +131,32 @@ class CDPBrowserLocator implements BrowserLocator {
   }
 }
 
-export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
+export async function attachCDPPage(client: CDPClient, privateContext = false): Promise<AttachedPage> {
   const setupDeadline = Date.now() + DEFAULT_TIMEOUT_MS
   const setup = <TResult>(promise: Promise<TResult>, operation: string) => withBrowserTimeout(
     promise,
     () => browserProviderError("cdp", operation),
     { timeoutMs: Math.max(0, setupDeadline - Date.now()) },
   )
-  const targets = await setup(client.send<{
-    targetInfos?: Array<{ targetId?: string, type?: string }>
-  }>("Target.getTargets"), "find the browser page target")
-  let targetId = targets.targetInfos?.find(target => target.type === "page")?.targetId
+  let browserContextId: string | undefined
+  let targetId: string | undefined
+  if (privateContext) {
+    const context = await setup(client.send<{ browserContextId?: string }>("Target.createBrowserContext", {
+      disposeOnDetach: true,
+    }), "create a private browser context")
+    browserContextId = context.browserContextId
+    if (!browserContextId) throw browserProviderError("cdp", "create a private browser context")
+  }
+  else {
+    const targets = await setup(client.send<{
+      targetInfos?: Array<{ targetId?: string, type?: string }>
+    }>("Target.getTargets"), "find the browser page target")
+    targetId = targets.targetInfos?.find(target => target.type === "page")?.targetId
+  }
   if (!targetId) {
     const created = await setup(client.send<{ targetId?: string }>("Target.createTarget", {
       url: "about:blank",
+      ...(browserContextId ? { browserContextId } : {}),
     }), "create the browser page target")
     targetId = created.targetId
   }
@@ -209,6 +169,34 @@ export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
   if (!attached.sessionId) throw browserProviderError("cdp", "attach to the browser page target")
   const sessionId = attached.sessionId
   const send = <TResult>(method: string, params: object = {}) => client.send<TResult>(method, params, sessionId)
+  const sendWithSignal = <TResult>(signal: AbortSignal, method: string, params: object = {}) => {
+    if (signal.aborted) return Promise.reject(signal.reason ?? browserProviderError("cdp", `cancel ${method} after timeout`))
+    return new Promise<TResult>((resolve, reject) => {
+      let settled = false
+      const onAbort = () => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(signal.reason ?? browserProviderError("cdp", `cancel ${method} after timeout`))
+      }
+      const cleanup = () => signal.removeEventListener("abort", onAbort)
+      signal.addEventListener("abort", onAbort, { once: true })
+      send<TResult>(method, params).then(
+        value => {
+          if (settled) return
+          settled = true
+          cleanup()
+          resolve(value)
+        },
+        error => {
+          if (settled) return
+          settled = true
+          cleanup()
+          reject(error)
+        },
+      )
+    })
+  }
   await setup(send("Page.enable"), "enable the browser page")
   await setup(send("Page.setLifecycleEventsEnabled", { enabled: true }), "enable browser page lifecycle events")
   const frameTree = await setup(
@@ -236,14 +224,20 @@ export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
     return { promise: result, release }
   }
   let clickFailure: unknown
-  const runClick = async (locator: LocatorSpec) => {
+  const runClick = async (locator: LocatorSpec, signal: AbortSignal) => {
     let pointerDown = false
     let navigationRequested = false
     let navigationStopped = false
     let resolveStopped = () => {}
-    const stopped = new Promise<void>((resolve) => {
+    let rejectStopped: ((error: unknown) => void) | undefined
+    let waitingForStopped = false
+    const stopped = new Promise<void>((resolve, reject) => {
       resolveStopped = resolve
+      rejectStopped = reject
     })
+    const abortNavigation = () => {
+      if (waitingForStopped) rejectStopped?.(signal.reason ?? browserProviderError("cdp", "cancel navigation after click timeout"))
+    }
     const stopNavigation = client.on("Page.frameRequestedNavigation", (params, eventSessionId) => {
       const event = params as { frameId?: unknown }
       if (eventSessionId === sessionId && event.frameId === mainFrameId) navigationRequested = true
@@ -260,26 +254,37 @@ export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
       navigationStopped = true
       resolveStopped()
     })
+    signal.addEventListener("abort", abortNavigation, { once: true })
     try {
-      const result = await send<{ exceptionDetails?: unknown, result?: { value?: { x: number, y: number } } }>("Runtime.evaluate", {
+      const result = await sendWithSignal<{ exceptionDetails?: unknown, result?: { value?: { x: number, y: number } } }>(signal, "Runtime.evaluate", {
         awaitPromise: true,
         expression: locatorExpression("click", locator),
         returnByValue: true,
       })
       const point = evaluateResult<{ x: number, y: number }>(result, `click Browser locator ${JSON.stringify(locator.selector)}`)
-      await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point })
-      await send("Input.dispatchMouseEvent", { button: "left", clickCount: 1, type: "mousePressed", ...point })
+      await sendWithSignal(signal, "Input.dispatchMouseEvent", { type: "mouseMoved", ...point })
+      await sendWithSignal(signal, "Input.dispatchMouseEvent", { button: "left", clickCount: 1, type: "mousePressed", ...point })
       pointerDown = true
-      await send("Input.dispatchMouseEvent", { button: "left", clickCount: 1, type: "mouseReleased", ...point })
+      await sendWithSignal(signal, "Input.dispatchMouseEvent", { button: "left", clickCount: 1, type: "mouseReleased", ...point })
       pointerDown = false
       await new Promise(resolve => setTimeout(resolve, 0))
-      if (navigationRequested && !navigationStopped) await stopped
+      if (navigationRequested && !navigationStopped) {
+        if (signal.aborted) throw signal.reason ?? browserProviderError("cdp", "cancel navigation after click timeout")
+        waitingForStopped = true
+        try {
+          await stopped
+        }
+        finally {
+          waitingForStopped = false
+        }
+      }
     }
     catch (error) {
       if (pointerDown) invalidatePage(error instanceof Error ? error : browserProviderError("cdp", "release the Browser pointer"))
       throw error
     }
     finally {
+      signal.removeEventListener("abort", abortNavigation)
       stopNavigation()
       stopLoading()
       stopSameDocumentNavigation()
@@ -290,12 +295,13 @@ export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
     if (clickFailure) return Promise.reject(clickFailure)
     let expired = false
     let started = false
+    const controller = new AbortController()
     const barrier = pageQueue.then(async () => {
       if (expired) return
       assertPageUsable()
       if (clickFailure) throw clickFailure
       started = true
-      await runClick(locator)
+      await runClick(locator, controller.signal)
     })
     pageQueue = barrier.catch(() => {})
     return withBrowserTimeout(
@@ -305,6 +311,7 @@ export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
         timeoutMs: DEFAULT_TIMEOUT_MS,
         onTimeout: (error) => {
           expired = true
+          controller.abort(error)
           if (started) {
             clickFailure ??= error
             invalidatePage(error)
@@ -320,6 +327,7 @@ export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
       const operation = `navigate to ${JSON.stringify(url)}`
       let expired = false
       let started = false
+      const controller = new AbortController()
       const barrier = pageQueue.then(async () => {
         if (expired) return
         assertPageUsable()
@@ -327,24 +335,41 @@ export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
         let navigationLoaderId: string | undefined
         const loadedLoaderIds = new Set<string>()
         let resolveLoad = () => {}
-        const loaded = new Promise<void>((resolve) => {
+        let rejectLoad: ((error: unknown) => void) | undefined
+        let waitingForLoad = false
+        const loaded = new Promise<void>((resolve, reject) => {
           resolveLoad = resolve
+          rejectLoad = reject
         })
+        const abortLoad = () => {
+          if (waitingForLoad) rejectLoad?.(controller.signal.reason ?? browserProviderError("cdp", "cancel navigation after timeout"))
+        }
         const stopLoad = client.on("Page.lifecycleEvent", (params, eventSessionId) => {
           const event = params as { loaderId?: unknown, name?: unknown }
           if (eventSessionId !== sessionId || event.name !== "load" || typeof event.loaderId !== "string") return
           loadedLoaderIds.add(event.loaderId)
           if (event.loaderId === navigationLoaderId) resolveLoad()
         })
+        controller.signal.addEventListener("abort", abortLoad, { once: true })
         try {
-          const navigation = await send<{ errorText?: string, loaderId?: string }>("Page.navigate", { url })
+          const navigation = await sendWithSignal<{ errorText?: string, loaderId?: string }>(controller.signal, "Page.navigate", { url })
           if (navigation.errorText) {
             throw browserProviderError("cdp", `${operation} (${navigation.errorText})`)
           }
           navigationLoaderId = navigation.loaderId
-          if (navigationLoaderId && !loadedLoaderIds.has(navigationLoaderId)) await loaded
+          if (navigationLoaderId && !loadedLoaderIds.has(navigationLoaderId)) {
+            if (controller.signal.aborted) throw controller.signal.reason ?? browserProviderError("cdp", "cancel navigation after timeout")
+            waitingForLoad = true
+            try {
+              await loaded
+            }
+            finally {
+              waitingForLoad = false
+            }
+          }
         }
         finally {
+          controller.signal.removeEventListener("abort", abortLoad)
           stopLoad()
         }
       })
@@ -353,6 +378,7 @@ export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
         timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         onTimeout: (error) => {
           expired = true
+          controller.abort(error)
           if (started) invalidatePage(error)
         },
       })

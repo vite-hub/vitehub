@@ -11,6 +11,26 @@ Read the installed manifest and exports, then open only the guide matching the p
 - [First Agent](https://vitehub.dev/raw/docs/getting-started/first-agent.md)
 - [File conventions](https://vitehub.dev/raw/docs/reference/file-conventions.md)
 
+## Create a new project with `vitehub init`
+
+Create a new app in one command, with no install first:
+
+```sh
+pnpm dlx vite-hub init <dir> --host <host> --features <id,id,...> [--option feature.key=value]... --yes --json
+```
+
+- `--host` is the host: `cloudflare`, `vercel`, `netlify`, `deno`, or `node`. `--features` takes the ids that `catalog` lists. Pass `--framework nuxt` for a Nuxt app.
+- Pass every input as a flag. Without a terminal, a missing flag exits with `2`, and the error names the flag and its choices. Add the flag and run the `rerun` command.
+- A feature that the host does not support exits with `3` before any file is written. Choose another host or another feature.
+- The current host, features, and options form a _stack_. Read `stack.command` from `vitehub status --json` to recreate it. Check `stack.omits` for settings to restore separately, including credentials and config expressions. If the command is `null`, the CLI could not plan a fresh setup; inspect the omissions before recreating it.
+- `pnpm create vitehub` runs the same command for a developer in a terminal and asks for each input. As an agent, use the command above with every flag, `--yes`, and `--json`, so nothing waits for an answer.
+
+See [Create a project](https://vitehub.dev/raw/docs/cli/project.md#create-a-project).
+
+## Create the files with `vitehub add`
+
+Run `vitehub status --json`, then `vitehub add <feature> --dry-run` for each feature the shape needs, and apply with `--yes`. Pass `--name <name>` where the shape lists a Definition, so the starter file lands in the discovery path that the build reads. Write a file or config key by hand only when `add` prints a manual `snippet`, or for files that `add` does not create, such as application routes. See [Add a feature](https://vitehub.dev/raw/docs/cli/project.md#add-a-feature).
+
 ## Coherent shapes
 
 ### Server Primitive
@@ -22,7 +42,10 @@ vite.config.ts        ViteHub integration and provider choice
 src/server.ts         application HTTP boundary and Runtime Helper
 ```
 
-Add a discovered Definition under `server/` only when the primitive's docs require discovery. The proof must call the Runtime Helper and observe provider-backed behavior.
+Add a discovered Definition under a documented discovery path only when the
+primitive's docs require discovery. Check [File conventions](https://vitehub.dev/raw/docs/reference/file-conventions.md)
+for suffix-based paths such as `*.workflow.ts` or `*.sandbox-task.ts`. The proof
+must call the Runtime Helper and observe provider-backed behavior.
 
 ### Agent application
 
@@ -34,7 +57,7 @@ server/agents/<name>/agent.ts
 src/server.ts or framework route
 ```
 
-Use the folder form when the Agent owns instructions, a Workspace, or Skills. Add Sources, Capabilities, Channels, Boxes, Schedules, and Workflows only when the outcome needs them.
+Use the folder form when the Agent owns instructions, a Workspace, or Skills. Add Sources, Capabilities, Channels, Sandboxes, Schedules, and Workflows only when the outcome needs them.
 
 ### Scheduled Agent
 

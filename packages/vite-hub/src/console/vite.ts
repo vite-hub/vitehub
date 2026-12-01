@@ -1,343 +1,275 @@
-import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { rm } from "node:fs/promises"
-import { join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { resolve } from "node:path"
 
-import { resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { addViteHubDevPeerDevHandler, addViteHubDevPeerUpgradeSigner } from "@vite-hub/internal/dev-peer"
+import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
+import { getResolvedFeatureOptions, isProductionBuild, publishViteHubDevServer, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 
-import type { AgentInvocationRetentionOptions, AgentInvocationsOptions } from "@vite-hub/agent/server"
-import type { AuthModuleOptions, ResolvedAuthViteConfig } from "@vite-hub/auth"
+import type { ResolvedAuthViteConfig } from "@vite-hub/auth"
 import type { ViteHubCliContributingPlugin } from "@vite-hub/internal/cli"
-import type { Environment, Plugin } from "vite"
-import { isConsoleConnectionsEnabled, type ConsoleSectionId } from "./runtime/sections.ts"
+import type { DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
+import type { OperationContributingPlugin, OperationContributionEntry } from "@vite-hub/internal/operations"
+import { normalizePath } from "vite"
+import type { Environment, Plugin, ViteDevServer } from "vite"
+import { insertConsoleSection, type ConsoleSectionId } from "./runtime/sections.ts"
 
 import { discoverConsoleBuildCatalog } from "./build.ts"
-import { consoleConnectionsActorId, writeConsoleConnectionsActor, registeredConsoleAuthMode, resolveConsoleAuthConfig, writeConsoleAuthHandlers, type ConsoleAuthConfig, type ConsoleAuthHandlers } from "./auth-build.ts"
-import { writeConsoleNitroPlugin, type ConsoleAccessBuild } from "./plugin.ts"
+import { consoleAppModuleHasDocumentEditors, consoleRuntimeRoot, resolveConsoleRuntimeCapabilityImports, writeConsoleAppModule, type ConsoleAccessBuild, type ConsoleAppModuleOptions } from "./app-module.ts"
+import { loadConsoleOperations } from "./operation-modules.ts"
 import { serializeConsoleRefresh } from "./refresh.ts"
-import { createConsoleCliNamespace } from "./cli.ts"
-import { consoleFixtureEnvironmentVariable, consoleFixtureRevision, readConsoleFixture } from "./fixture.ts"
-import { bindConsoleInvocationsIdentity, createConsoleInvocationsIdentity, releaseConsoleInvocationsBinding } from "./internal.ts"
 import { addConsoleRpcHandler } from "./nitro.ts"
+import { resolveConsoleHostedComments, resolveConsoleSiteAccess, type ConsoleSiteComments } from "./site-access.ts"
+import { consoleOperationFeaturesFilter, transformConsoleOperationFeatures } from "./operation-features.ts"
+import { consoleDocumentEditorSectionIds } from "./contributions.ts"
+import { consoleDevAccessNotice } from "./dev-access-notice.ts"
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
-import { resolveConsoleJournal, type ConsoleJournal } from "../storage-config.ts"
 
-const frameworkAgentSpecifier = "vite-hub/agent"
-function resolveConsoleRuntimeRoot(): string {
-  const root = [
-    fileURLToPath(new URL("./runtime", import.meta.url)),
-    fileURLToPath(new URL("./console/runtime", import.meta.url)),
-  ].find(root => ["page.get.ts", "page.get.js"].some(file => existsSync(join(root, "server", file))))
-  if (!root) throw viteHubErrorDiagnostics.VITE_HUB_B0001({ message: "[vitehub] Could not locate the packaged Console runtime." })
-  return root
-}
-const consoleRuntimeRoot = resolveConsoleRuntimeRoot()
-const consolePublicRoot = join(consoleRuntimeRoot, "public/console")
-const generatedConsolePlugin = ".vitehub/nitro/console/plugin.mjs"
+const generatedConsoleApp = ".vitehub/nitro/console/app.mjs"
+const generatedDevelopmentConsoleApp = ".vitehub/nitro/console/app-dev.mjs"
 
-export function resolveGeneratedConsolePlugin(
-  root: string,
-  fixture: string | undefined,
-  state: ConsoleInvocationRootState | undefined,
-): string {
-  if (!fixture) return resolve(root, generatedConsolePlugin)
-  const binding = state?.binding ?? randomUUID()
-  if (state) state.binding = binding
-  return resolve(root, ".vitehub/nitro/console", `plugin-${binding}.mjs`)
+/** The import that the Console routes and the Agent `console` capability use to load the generated Console app module. */
+export const consoleAppModuleId = "#vitehub/console/app"
+
+/**
+ * The generated Console app module of a project. The Console routes import it on their first request, so it never
+ * loads when the server starts. A development server writes its own file: it installs the local access mode and
+ * development routes, and it rewrites the file when the project changes. A build that runs while the dev server is up
+ * would otherwise bundle that file and ship development access to production.
+ */
+export function resolveGeneratedConsoleApp(root: string, development = false): string {
+  return resolve(root, development ? generatedDevelopmentConsoleApp : generatedConsoleApp)
 }
 
 type ConsoleNitroConfig = {
   handlers?: Array<{ handler: string, method?: string, route: string }>
-  plugins?: string[]
-  publicAssets?: Array<{ baseURL?: string, dir: string, fallthrough?: boolean, maxAge?: number }>
   [key: string]: unknown
 }
 
-export type ConsoleOptions = (
-  | { access: "auth", auth?: ConsoleAuthConfig, authorize?: never, exposure?: never, invoke?: boolean }
-  | {
-    access?: never
-    /** Server file that default-exports `defineConsoleAuthorize()`. Every Console data route calls it. */
-    authorize: string
-    exposure: "host-managed"
-    invoke?: boolean
-  }
-) & { databaseUrl?: string, observations?: AgentInvocationsOptions["observations"], retention?: AgentInvocationRetentionOptions }
+/**
+ * The Console options. `console: true` is the same as `console: {}`.
+ * The app serves one Console route, `POST /_vitehub/rpc`. It takes only requests that the ViteHub Console or the CLI
+ * signed with an Ed25519 key whose public key is in a `VITEHUB_CONSOLE_KEY_<NAME>` runtime env var.
+ */
+export interface ConsoleOptions {
+  /**
+   * `false` takes calls without a signature, from this machine only, for `vite dev`. A production build fails. Leave it
+   * out to take only signed calls.
+   */
+  auth?: false
+  /**
+   * Server file that default-exports `defineConsoleAuthorize()`. Every Console call runs it after the signature check.
+   * It returns `true`, `false`, a `Response`, or `{ sections }` to allow only some Console sections.
+   */
+  authorize?: string
+  /**
+   * Let Console administrators open the app as one of its users. Off by default. It needs app Auth with Better Auth's
+   * `admin` plugin and `events.store`, so that every start and stop is recorded.
+   */
+  impersonation?: boolean
+  /** Let the Console start Agent Invocations and run manual Schedules. Defaults to `true` in development and `false` in production builds. */
+  invoke?: boolean
+  /**
+   * Sections to leave out of this Console, such as `{ content: false }`. A hidden section has no navigation entry and
+   * no Console routes. It does not change the primitive itself: the app still reads and writes its content.
+   */
+  sections?: Readonly<Record<string, false>>
+  /**
+   * The origin of the ViteHub Console that opens this app, such as `https://console.example.com` for a self-hosted
+   * Console. `/_vitehub` and the links to the Console go there, Site access signs people in there, and the Comments
+   * pill loads the Console segment from there. It must be an `https://` origin without a path, or `http://localhost`
+   * for a Console on this computer. Defaults to `https://console.vitehub.dev`.
+   */
+  url?: string
+}
 
-interface ConsoleVitePluginOptions {
+/** Direct plugin use without Console options in development installs the development-only `local` policy. */
+interface LocalConsoleOptions extends ConsoleOptions {
+  local: true
+}
+
+const localDevelopmentConsole: Readonly<LocalConsoleOptions> = Object.freeze({ auth: false, local: true })
+
+const consoleGuide = "https://vitehub.dev/docs/console/migrate"
+
+/** Options that the Console had before it moved out of apps, with the change that replaces each one. */
+const removedConsoleOptions: Record<string, string> = {
+  databaseUrl: "The Agent Invocation journal does not depend on the Console. Set agent: { invocations: { databaseUrl } } in vitehub() instead.",
+  observations: "The Agent Invocation journal does not depend on the Console. Set agent: { invocations: { observations } } in vitehub() instead.",
+  retention: "The Agent Invocation journal does not depend on the Console. Set agent: { invocations: { retention } } in vitehub() instead.",
+  embed: `Apps do not serve the Console page. Open the app in the ViteHub Console at https://console.vitehub.dev. Remove console.embed. See ${consoleGuide}`,
+  mcp: `Apps do not serve a Console MCP at /_vitehub/mcp. Agents use the ViteHub MCP of the Console at https://console.vitehub.dev/mcp. Remove console.mcp. See ${consoleGuide}`,
+  mcpClient: `Apps do not run an MCP client. The MCP client section of the ViteHub Console connects to MCP servers from the Console server, so the app needs no @modelcontextprotocol/sdk and no VITEHUB_CONSOLE_MCP_KEY. Remove console.mcpClient. See ${consoleGuide}`,
+  origins: `Apps take no Console calls from browsers. The ViteHub Console signs calls on its server. Remove console.origins. See ${consoleGuide}`,
+  pill: `Apps do not add the Console link to their pages. The Comments pill loads the Console segment from the ViteHub Console, and an app without Comments opens through the Console at https://console.vitehub.dev. Remove console.pill. See ${consoleGuide}`,
+  signInPage: `Apps do not serve a Console sign-in page. People sign in to the ViteHub Console at https://console.vitehub.dev. Remove console.signInPage. See ${consoleGuide}`,
+}
+
+const loopbackConsoleHosts = new Set(["localhost", "127.0.0.1", "[::1]"])
+
+/** The origin of a `console.url` value, or `undefined` when it is not an `https:` origin or a loopback `http:` origin. */
+function consoleOrigin(value: unknown): string | undefined {
+  if (typeof value !== "string" || !URL.canParse(value)) return undefined
+  const url = new URL(value)
+  const secure = url.protocol === "https:" || (url.protocol === "http:" && loopbackConsoleHosts.has(url.hostname))
+  if (!secure || url.username || url.password || url.pathname !== "/" || url.search || url.hash || value.includes("@")) return undefined
+  return url.origin
+}
+
+/** The origin of the ViteHub Console that the app links to: `console.url`, or `undefined` for the hosted Console. */
+export function resolveConsoleUrl(configured: ConsoleOptions | undefined): string | undefined {
+  return configured?.url === undefined ? undefined : consoleOrigin(configured.url)
+}
+
+/** The fix of a removed `console.auth` value. */
+function removedConsoleAuth(auth: unknown): string | undefined {
+  if (auth === "token") return 'console.auth: "token" was removed. Signed calls are the default now. Remove console.auth, or set console: true.'
+  if (auth === "app") return `console.auth: "app" was removed. Apps do not sign people in to the Console. Set console: true, link the app in the ViteHub Console at https://console.vitehub.dev, and set the VITEHUB_CONSOLE_KEY_<NAME> line that it shows. Move a check of the person to console.authorize, which gets the signed Console user. See ${consoleGuide}`
+  if (auth instanceof Object && !Array.isArray(auth)) return `console.auth: { ... } (Console Auth with a server file, GitHub, or Cloudflare Access) was removed. People sign in to the ViteHub Console at https://console.vitehub.dev. Set console: true and set the VITEHUB_CONSOLE_KEY_<NAME> line that the Console shows when you link the app. See ${consoleGuide}`
+  return undefined
+}
+
+/**
+ * Validate the `console` option at the ViteHub boundary. Returns `undefined` when the Console is off. Removed options
+ * fail with the change that replaces them.
+ */
+export function resolveConsoleOptions(value: unknown): ConsoleOptions | undefined {
+  if (value === undefined || value === false) return undefined
+  if (value === true) return {}
+  if (!(value instanceof Object) || Array.isArray(value)) {
+    throw viteHubErrorDiagnostics.VITE_HUB_B0004({ message: '[vitehub] console must be true, false, or an options object, such as console: { authorize: "./server/console-authorize.ts" }.' })
+  }
+  for (const [key, fix] of Object.entries(removedConsoleOptions)) {
+    if (Reflect.get(value, key) !== undefined) throw viteHubErrorDiagnostics.VITE_HUB_B0020({ message: `[vitehub] console.${key} was removed. ${fix}` })
+  }
+  const auth: unknown = Reflect.get(value, "auth")
+  const removed = removedConsoleAuth(auth)
+  if (removed) throw viteHubErrorDiagnostics.VITE_HUB_B0020({ message: `[vitehub] ${removed}` })
+  if (auth !== undefined && auth !== false) {
+    throw viteHubErrorDiagnostics.VITE_HUB_B0004({ message: "[vitehub] console.auth must be false, for development without signed calls, or left out." })
+  }
+  const impersonation: unknown = Reflect.get(value, "impersonation")
+  if (impersonation !== undefined && impersonation !== true && impersonation !== false) {
+    throw viteHubErrorDiagnostics.VITE_HUB_B0004({ message: "[vitehub] console.impersonation must be true or false." })
+  }
+  const sections: unknown = Reflect.get(value, "sections")
+  if (sections !== undefined && (!(sections instanceof Object) || Array.isArray(sections) || Object.values(sections).some(entry => entry !== false))) {
+    throw viteHubErrorDiagnostics.VITE_HUB_B0004({ message: "[vitehub] console.sections maps a section id to false, such as { content: false }." })
+  }
+  const url: unknown = Reflect.get(value, "url")
+  if (url !== undefined && consoleOrigin(url) === undefined) {
+    throw viteHubErrorDiagnostics.VITE_HUB_B0004({ message: `[vitehub] console.url must be the https:// origin of a ViteHub Console without a path, such as "https://console.example.com", or http://localhost for a Console on this computer.` })
+  }
+  // SAFETY: `auth`, `impersonation`, `sections`, and `url` are checked above. The other fields keep their documented types and are checked where they are read.
+  return value as ConsoleOptions
+}
+
+export interface ConsoleVitePluginOptions {
+  /** The `name` option of `vitehub()`, which `project.get` reports. */
+  name?: string
+  /** The host that `vitehub()` builds for, which `project.get` reports with the build. */
+  host?: NonNullable<ConsoleAppModuleOptions["target"]>["host"]
+  /** Serve the development RPC and Setup without the full Console. */
+  rpcOnly?: boolean
+  /**
+   * The `comments` option of `vitehub()`. With the Comments pill, from this option or `server/comments.ts`, the app
+   * serves Site access at `/_vitehub/site`, sends `/_vitehub` to the page of the app with the pill, and has the `site`
+   * section. Without any Comments, the pages of a deployed app that the Console links get the Hosted Comments pill of
+   * the Console, and `/_vitehub` goes back to the page with it. `comments: false` turns that off, and `/_vitehub` opens
+   * the ViteHub Console.
+   */
+  comments?: ConsoleSiteComments
+  contentImportBase?: string
   blobStores?: readonly string[]
-  console?: true | ConsoleOptions
-  connections?: unknown
-  /** D1 binding that stores the journal in production Cloudflare builds. */
-  resolveD1Binding?: (root: string, serverDirs: string[] | undefined) => string | undefined
-  databaseUrl?: string
+  console?: ConsoleOptions
+  runtimeCapabilityImports?: Record<string, false | string>
   databaseDiscoveryRoot?: string
-  kvStores?: readonly string[]
-  preset?: string
   rateLimitDiscoveryRoot?: string
   rateLimitScanDirs?: string[]
-  resolveAuthConfig?: (root: string, serverDirs: string[] | undefined, auth: AuthModuleOptions | undefined) => ResolvedAuthViteConfig | undefined
+  resolveAuthConfig?: (root: string, serverDirs: string[] | undefined) => ResolvedAuthViteConfig | undefined
   resolveBlobStores?: (blob: unknown) => readonly string[] | false
-  resolveKVStores?: (kv: unknown) => readonly string[] | false
+  /** Whether the effective KV configuration enables the section, including a standalone KV plugin. */
+  resolveKV?: (kv: unknown, plugins?: readonly Plugin[]) => boolean
   invocationRootState?: ConsoleInvocationRootState
+  /** Enabled operation owners when the development RPC has no navigation sections. */
+  operationSections?: readonly ConsoleSectionId[]
   sections?: readonly ConsoleSectionId[]
   scheduleDiscoveryRoot?: string
   workspaceDiscoveryRoot?: string
 }
 
+/** Whether the server environments of the Agent invocation Console closed. A closed one writes no generated app module. */
 export interface ConsoleInvocationRootState {
-  binding?: string
   closed?: boolean
-  fixtureLifecycle?: {
-    close: () => Promise<void>
-    reopen: () => Promise<void>
-  }
-  identity?: string
-  projectRoot?: string
-}
-
-export function createConsoleInvocationRootState(): ConsoleInvocationRootState {
-  return { binding: randomUUID() }
-}
-
-export function configureConsoleFixtureLifecycle(
-  state: ConsoleInvocationRootState,
-  generatedPlugin: string,
-  refresh: () => Promise<void>,
-): void {
-  state.fixtureLifecycle = {
-    async close() {
-      await refresh().catch(() => undefined)
-      await rm(generatedPlugin, { force: true })
-    },
-    reopen: refresh,
-  }
-}
-
-export async function closeConsoleInvocationRootState(state: ConsoleInvocationRootState): Promise<void> {
-  if (state.closed) return
-  state.closed = true
-  if (state.binding) releaseConsoleInvocationsBinding(state.binding)
-  await state.fixtureLifecycle?.close()
-}
-
-export function updateConsoleInvocationRootState(
-  state: ConsoleInvocationRootState,
-  projectRoot: string,
-  identity: string,
-): void {
-  if (state.closed) return
-  state.binding ??= randomUUID()
-  state.identity = identity
-  state.projectRoot = projectRoot
-  bindConsoleInvocationsIdentity(state.binding, identity, projectRoot)
-}
-
-function consoleAccessTargets(base: string | undefined, sections?: readonly ConsoleSectionId[]): Array<{ method?: string; route: string }> {
-  return [
-    { route: consoleMountPath(base, "/_vitehub/**") },
-    { method: "GET", route: consoleMountPath(base, "/api/_vitehub/console/status") },
-    ...(sections?.includes("agents") && sections.includes("usage")
-      ? [{ method: "GET", route: consoleMountPath(base, "/api/_vitehub/console/usage") }]
-      : []),
-  ]
-}
-
-function consoleMountBase(base: string | undefined): string {
-  if (!base || base === "./") return ""
-  let pathname = base
-  if (/^https?:\/\//.test(pathname)) {
-    try {
-      pathname = new URL(pathname).pathname
-    }
-    catch {
-      return ""
-    }
-  }
-  if (!pathname.startsWith("/") || pathname.startsWith("//")) return ""
-  return pathname.replace(/\/+$/, "")
-}
-
-function consoleMountPath(base: string | undefined, path: string): string {
-  return `${consoleMountBase(base)}${path}`
 }
 
 function configureConsoleNitroRoutes(
   nitro: ConsoleNitroConfig,
   baseURL: string,
-  sections: readonly ConsoleSectionId[],
-  consoleAuthHandlers: ConsoleAuthHandlers | undefined,
-  previousConsoleAuthHandlers?: ConsoleAuthHandlers,
-): { kit: ReturnType<typeof createNitroServerKit>, publicAssets: NonNullable<ConsoleNitroConfig["publicAssets"]> } {
-  const runtimeHandlers = new Set([
-    join(consoleRuntimeRoot, "server/agents.get.js"),
-    join(consoleRuntimeRoot, "server/blob.get.js"),
-    join(consoleRuntimeRoot, "server/client.get.js"),
-    join(consoleRuntimeRoot, "server/database.get.js"),
-    join(consoleRuntimeRoot, "server/definitions.get.js"),
-    join(consoleRuntimeRoot, "server/invocation.get.js"),
-    join(consoleRuntimeRoot, "server/invocation-capabilities.get.js"),
-    join(consoleRuntimeRoot, "server/invocations.get.js"),
-    join(consoleRuntimeRoot, "server/kv.get.js"),
-    join(consoleRuntimeRoot, "server/page.get.js"),
-    join(consoleRuntimeRoot, "server/search.get.js"),
-    join(consoleRuntimeRoot, "server/sections.get.js"),
-    join(consoleRuntimeRoot, "server/status.get.js"),
-    join(consoleRuntimeRoot, "server/usage.get.js"),
-  ])
-  const authHandlers = new Set([
-    consoleAuthHandlers?.client,
-    consoleAuthHandlers?.middleware,
-    consoleAuthHandlers?.route,
-    consoleAuthHandlers?.signIn,
-    previousConsoleAuthHandlers?.client,
-    previousConsoleAuthHandlers?.middleware,
-    previousConsoleAuthHandlers?.route,
-    previousConsoleAuthHandlers?.signIn,
-  ].filter((handler): handler is string => handler !== undefined))
-  const handlers = Array.isArray(nitro.handlers)
-    ? nitro.handlers.filter(handler => !runtimeHandlers.has(handler?.handler) && !authHandlers.has(handler?.handler))
-    : []
-  const kit = createNitroServerKit({ ...nitro, handlers })
-  for (const handler of [
-    { handler: join(consoleRuntimeRoot, "server/status.get.js"), route: consoleMountPath(baseURL, "/api/_vitehub/console/status"), method: "get" },
-    // The Usage section reads the Agent invocation journal, which exists only with the Agents section.
-    ...(sections.includes("agents") && sections.includes("usage") ? [{ handler: join(consoleRuntimeRoot, "server/usage.get.js"), route: consoleMountPath(baseURL, "/api/_vitehub/console/usage"), method: "get" }] : []),
-    ...(consoleAuthHandlers?.signIn ? [{ handler: consoleAuthHandlers.signIn, route: consoleMountPath(baseURL, "/_vitehub/sign-in"), method: "get" }] : []),
-    { handler: join(consoleRuntimeRoot, "server/page.get.js"), route: consoleMountPath(baseURL, "/_vitehub") },
-    { handler: join(consoleRuntimeRoot, "server/page.get.js"), route: consoleMountPath(baseURL, "/_vitehub/**") },
-  ]) kit.addHandler(handler)
-  kit.addHandler({
-    handler: consoleAuthHandlers?.client ?? join(consoleRuntimeRoot, "server/client.get.js"),
-    route: consoleMountPath(baseURL, "/api/_vitehub/console/client.js"),
-    method: "get",
-  })
-  if (consoleAuthHandlers?.route) kit.addHandler({ handler: consoleAuthHandlers.route, route: consoleMountPath(baseURL, "/api/_vitehub/console/auth/**") })
-  if (consoleAuthHandlers) kit.addHandler({ handler: consoleAuthHandlers.middleware, middleware: true, route: "/**" })
-  addConsoleRpcHandler(kit.config, consoleRuntimeRoot, baseURL)
-  const consoleAssetsBase = consoleMountPath(baseURL, "/_vitehub/assets")
-  const userPublicAssets = Array.isArray(nitro.publicAssets)
-    ? nitro.publicAssets.filter(asset => asset?.dir !== consolePublicRoot)
-    : []
-  const publicAssets = [{
-    baseURL: consoleAssetsBase,
-    dir: consolePublicRoot,
-    fallthrough: false,
-    // Every Console asset name contains a content hash.
-    maxAge: 60 * 60 * 24 * 365,
-  }, ...userPublicAssets]
-  return { kit, publicAssets }
-}
-
-function authRouteProtects(
-  route: ResolvedAuthViteConfig["access"]["routes"][number],
-  target: { method?: string; route: string },
-): boolean {
-  if (!route.authorize || (route.method && route.method.toUpperCase() !== target.method)) return false
-  const recursive = route.route.endsWith("/**")
-  const routeBase = recursive ? route.route.slice(0, -3) : route.route
-  const targetRecursive = target.route.endsWith("/**")
-  // An exact Auth rule protects only its exact endpoint. It cannot satisfy a recursive Console namespace target.
-  if (targetRecursive && !recursive) return false
-  const targetBase = targetRecursive ? target.route.slice(0, -3) : target.route
-  return targetBase === routeBase || (recursive && targetBase.startsWith(`${routeBase}/`))
-}
-
-export const consoleHostManagedCloudflareWarning = '[vitehub] console: { exposure: "host-managed" } trusts console.authorize to verify requests. On Cloudflare, use console: { access: "auth", auth: { provider: "cloudflare-access" } } so the Worker verifies the Cloudflare Access token.'
-
-/** Resolve the `host-managed` authorize file. A configured path must exist. */
-export function resolveConsoleAuthorizeFile(root: string, authorize: unknown): string | undefined {
-  if (authorize === undefined) return
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- console.authorize crosses the open Vite config boundary.
-  if (typeof authorize !== "string" || !authorize.trim()) throw new TypeError("[vitehub] console.authorize must be a path to a server file.")
-  const file = resolve(root, authorize)
-  if (!existsSync(file)) throw new TypeError(`[vitehub] console.authorize file does not exist: ${file}`)
-  return file
-}
-
-function consoleAppAuthRouteIndexes(auth: ResolvedAuthViteConfig, base: string | undefined, sections?: readonly ConsoleSectionId[]): Array<{ authorize: boolean, index: number, method?: string, route: string }> {
-  const targets = consoleAccessTargets(base, sections)
-  return auth.access.routes.flatMap((route, index) => targets.some(target => authRouteProtects(route, target) || route.route.startsWith(target.route.replace(/\/\*\*$/, "")))
-    ? [{ authorize: route.authorize === true, index, method: route.method?.toUpperCase(), route: route.route }]
-    : [])
+  pill: { siteAccess: boolean, hostedComments: boolean },
+  app: string | undefined,
+): ReturnType<typeof createNitroServerKit> {
+  // Nitro serves its routes below its own `baseURL`, so the routes get only the part of the Vite base that Nitro does not
+  // add. Without a Nitro `baseURL`, this is the whole Vite base.
+  const mount = viteHubPageToolsBase({ base: baseURL, nitro }).mount
+  const kit = createNitroServerKit({ ...nitro, handlers: Array.isArray(nitro.handlers) ? [...nitro.handlers] : [] })
+  addConsoleRpcHandler(kit.config, consoleRuntimeRoot, mount, pill)
+  if (app) kit.config.alias = { ...kit.config.alias instanceof Object ? kit.config.alias : {}, [consoleAppModuleId]: app }
+  return kit
 }
 
 /**
- * Resolve the access policy that generated output installs for every Console data route.
- * - `console: true`, and Cloudflare Access in development, use the local development server.
- * - Console Auth checks its Session or Cloudflare Access token with the generated middleware module.
- * - Primary Auth checks the Session and the access routes that protect the Console.
- * - `host-managed` calls `console.authorize`. Without it, the routes fail closed.
+ * The variables that a deployed Console reads: a `VITEHUB_CONSOLE_KEY_<NAME>` public key for each linked Console.
+ * Without `console`, it reads none.
  */
-export function resolveConsoleAccessBuild(
-  configured: true | ConsoleOptions,
-  options: { appAuth?: ResolvedAuthViteConfig, base?: string, handlers?: Pick<ConsoleAuthHandlers, "auth" | "middleware">, root: string, sections?: readonly ConsoleSectionId[] },
-): ConsoleAccessBuild {
-  if (configured === true) return { mode: "local" }
-  if (configured.exposure === "host-managed") {
-    return { mode: "host-managed", authorize: resolveConsoleAuthorizeFile(options.root, configured.authorize) }
-  }
-  if (configured.auth) {
-    return options.handlers
-      ? { mode: options.handlers.auth === true ? "auth" : "cloudflare-access", check: { module: options.handlers.middleware } }
-      : { mode: "local" }
-  }
-  return options.appAuth
-    ? { mode: "auth", check: { appRoutes: consoleAppAuthRouteIndexes(options.appAuth, options.base, options.sections) } }
-    : { mode: "auth" }
+export function consoleDeploymentEnv(configured: ConsoleOptions | undefined): DeploymentEnvEntry[] {
+  if (!configured) return []
+  return [{ names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false, owners: ["console"] }]
 }
 
-export function assertConsoleProductionAccess(
-  configured: true | ConsoleOptions,
-  options: {
-    development: boolean
-    auth?: ResolvedAuthViteConfig
-    base?: string
-    consoleAuth?: boolean
-    sections?: readonly ConsoleSectionId[]
-  },
-): void {
-  if (options.development) return
-  if (configured === true) {
-    throw viteHubErrorDiagnostics.VITE_HUB_B0003({ message: '[vitehub] console: true is development-only. Production Console builds require console: { access: "auth" } or console: { exposure: "host-managed" }.' })
-  }
-  if (configured.exposure === "host-managed") {
-    if (!configured.authorize) {
-      throw viteHubErrorDiagnostics.VITE_HUB_B0014({ message: '[vitehub] console: { exposure: "host-managed" } requires console.authorize. Set it to a server file that default-exports defineConsoleAuthorize() from "vite-hub/console/auth".' })
-    }
-    return
-  }
-  if (configured.access !== "auth") {
-    throw viteHubErrorDiagnostics.VITE_HUB_B0004({ message: '[vitehub] Console production access must use access: "auth" or exposure: "host-managed".' })
-  }
-  if (options.consoleAuth) return
-  if (!options.auth) {
-    throw viteHubErrorDiagnostics.VITE_HUB_B0005({ message: '[vitehub] console: { access: "auth" } requires a discovered ViteHub Auth Definition.' })
-  }
-  const accessRoutes = consoleAccessTargets(options.base, options.sections)
-  const missing = accessRoutes.filter(target => !options.auth?.access.routes.some(route => authRouteProtects(route, target)))
-  if (missing.length) {
-    throw viteHubErrorDiagnostics.VITE_HUB_B0006({ message: `[vitehub] Console Auth access must configure an authorize callback for ${missing.map(target => target.route).join(" and ")}.` })
+/** Reject a production build that takes Console calls without a signature. */
+export function assertConsoleProductionAuth(configured: ConsoleOptions): void {
+  if (configured.auth !== false) return
+  throw viteHubErrorDiagnostics.VITE_HUB_B0022({ message: "[vitehub] console.auth false is for development. Remove console.auth so the app takes only signed calls, and set the VITEHUB_CONSOLE_KEY_<NAME> line that the ViteHub Console shows when you link the app (or that vitehub secret console-key prints)." })
+}
+
+/** Resolve the `console.authorize` file. A configured path must exist. */
+export function resolveConsoleAuthorizeFile(root: string, authorize: unknown): string | undefined {
+  if (authorize === undefined) return
+  if (typeof authorize !== "string" || !authorize.trim()) throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_AUTHORIZE_PATH_INVALID()
+  const file = resolve(root, authorize)
+  if (!existsSync(file)) throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_AUTHORIZE_FILE_MISSING({ file })
+  return file
+}
+
+/**
+ * Resolve the access policy that generated output installs for the Console route.
+ * - Without `auth: false`, only signed calls get in.
+ * - `auth: false` is open, for development.
+ * - `authorize` runs after either check.
+ */
+export function resolveConsoleAccessBuild(configured: ConsoleOptions, options: { root: string }): ConsoleAccessBuild {
+  if ("local" in configured && configured.local === true) return { mode: "local" }
+  const authorize = resolveConsoleAuthorizeFile(options.root, configured.authorize)
+  return {
+    mode: configured.auth === false ? "open" : "token",
+    ...(authorize ? { authorize } : {}),
+    ...(configured.impersonation === true ? { impersonation: true as const } : {}),
+    ...(configured.sections && Object.keys(configured.sections).length ? { hiddenSections: Object.keys(configured.sections) } : {}),
   }
 }
 
-export function generatedConsolePluginRegistration(value: string): boolean {
-  const normalized = value.replaceAll("\\", "/")
-  return normalized === generatedConsolePlugin
-    || /\/\.vitehub\/nitro\/console\/plugin(?:-[^/]+)?\.mjs$/.test(normalized)
+/** Check the Console options against the app: `console.impersonation` needs app Auth. */
+export function assertConsoleAccess(configured: ConsoleOptions, options: { auth?: ResolvedAuthViteConfig }): void {
+  if (configured.impersonation === true && !options.auth) {
+    throw viteHubErrorDiagnostics.VITE_HUB_B0005({ message: "[vitehub] console.impersonation needs app Auth. Add server/auth.ts with Better Auth's admin plugin, or remove console.impersonation." })
+  }
 }
 
-function consoleD1JournalMessage(binding: string): string {
-  return `[vitehub] Console journal: D1 binding ${binding}, table vitehub_agent_invocations. The journal creates the table on first use.`
-}
-
-export function consoleVitePlugin(options: ConsoleVitePluginOptions = {}): Plugin {
+export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
   let sections = options.sections ?? []
-  let kvStores = options.kvStores ?? []
   let blobStores = options.blobStores ?? []
-  let generatedPlugin: string | undefined
+  let generatedApp: string | undefined
   let databaseDiscoveryRoot: string | undefined
   let projectRoot: string | undefined
   let rateLimitDiscoveryRoot: string | undefined
@@ -346,37 +278,51 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions = {}): Plugi
   let serverDirs: string[] | undefined
   let scheduleDiscoveryRoot: string | undefined
   let workspaceDiscoveryRoot: string | undefined
-  let fixture: string | undefined
+  let resolvedPlugins: readonly Plugin[] | undefined
   let cliDiscovery = false
+  let development = false
+  let nitroVersion: string | undefined
   let invoke = false
-  let journal: ConsoleJournal | undefined
-  let observations: AgentInvocationsOptions["observations"]
-  let retention: AgentInvocationRetentionOptions | undefined
-  let consoleAuthHandlers: ConsoleAuthHandlers | undefined
-  let consoleAuthMode: true | "cloudflare-access" | false = false
-  let resolvedConsoleConfiguration: true | ConsoleOptions | undefined
-  let resolvedAppAuth: ResolvedAuthViteConfig | undefined
-  let refreshConsoleAuthClient: (() => Promise<void>) | undefined
-  let hostManagedCloudflareBuild = false
+  let resolvedConsoleConfiguration: ConsoleOptions | undefined
+  const consoleBuildCatalogs = new Map<string, Awaited<ReturnType<typeof discoverConsoleBuildCatalog>>>()
   let baseURL = "/"
+  let applicationBase = "/"
+  const siteAccess = () => projectRoot !== undefined && resolveConsoleSiteAccess(options.comments, { projectRoot, serverDirs })
+  const pill = () => ({ siteAccess: siteAccess(), hostedComments: !options.rpcOnly && projectRoot !== undefined && resolveConsoleHostedComments(options.comments, { projectRoot, serverDirs }) })
 
   function consoleAccess(): ConsoleAccessBuild | undefined {
     if (!resolvedConsoleConfiguration || !root) return
-    return resolveConsoleAccessBuild(resolvedConsoleConfiguration, { appAuth: resolvedAppAuth, base: baseURL, handlers: consoleAuthHandlers, root, sections })
+    return resolveConsoleAccessBuild(resolvedConsoleConfiguration, { root })
+  }
+
+  /** The options of the generated Console app module, read from the current state when it is written. */
+  function consoleAppModuleOptions(): Omit<ConsoleAppModuleOptions, "catalog" | "file" | "projectRoot"> {
+    return {
+      access: consoleAccess(),
+      active: () => !options.invocationRootState?.closed,
+      blobStores,
+      development,
+      invoke,
+      name: options.name,
+      operationSections: options.operationSections,
+      runtimeCapabilityImports: resolveConsoleRuntimeCapabilityImports(options.runtimeCapabilityImports, resolvedPlugins),
+      sections,
+      ...(development ? {} : { target: { ...(options.host ? { host: options.host } : {}), framework: { name: "nitro" as const, ...(nitroVersion ? { version: nitroVersion } : {}) } } }),
+      navigationSections: options.rpcOnly ? sections.filter(section => section === "setup") : undefined,
+      ...(options.rpcOnly || !siteAccess() ? {} : { site: true }),
+    }
   }
 
   const refreshConsoleCatalog = serializeConsoleRefresh(async () => {
-    if (!generatedPlugin || !projectRoot || !root) return
-    const catalog = await discoverConsoleBuildCatalog({ databaseDiscoveryRoot, discoveryRoot: root, projectRoot, rateLimitDiscoveryRoot, rateLimitScanDirs, sandboxDiscoveryRoot: root, scheduleDiscoveryRoot, sections, serverDirs, workspaceDiscoveryRoot })
-    const identity = await writeConsoleNitroPlugin(generatedPlugin, projectRoot, sections, catalog.agents, catalog, blobStores, kvStores, fixture, options.invocationRootState?.binding, invoke, observations, () => !options.invocationRootState?.closed, journal, consoleAuthMode, retention, consoleAccess())
-    if (options.invocationRootState) updateConsoleInvocationRootState(options.invocationRootState, projectRoot, identity)
+    if (!generatedApp || !projectRoot || !root) return false
+    const catalog = await discoverConsoleBuildCatalog({ contentImportBase: options.contentImportBase, databaseDiscoveryRoot, databaseImplicitDefault: true, discoveryRoot: root, plugins: resolvedPlugins, projectRoot, rateLimitDiscoveryRoot, rateLimitScanDirs, sandboxTaskDiscoveryRoot: root, scheduleDiscoveryRoot, sections, serverDirs, workspaceDiscoveryRoot })
+    consoleBuildCatalogs.set(projectRoot, catalog)
+    return await writeConsoleAppModule({ ...consoleAppModuleOptions(), catalog, file: generatedApp, projectRoot })
   })
 
-  function resolveKVRegistration(kv: unknown): void {
-    const resolvedKVStores = options.resolveKVStores?.(kv)
+  function resolveKVRegistration(kv: unknown, plugins?: readonly Plugin[]): void {
     sections = sections.filter(section => section !== "kv")
-    if (resolvedKVStores !== false) sections = [...sections, "kv"]
-    kvStores = resolvedKVStores === false ? [] : resolvedKVStores ?? options.kvStores ?? []
+    if (options.resolveKV?.(kv, plugins) !== false) sections = [...sections, "kv"]
   }
 
   function resolveBlobRegistration(blob: unknown): void {
@@ -398,234 +344,167 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions = {}): Plugi
     if (configured) sections = [...sections, "queues"]
   }
 
-  const plugin: Plugin & ViteHubCliContributingPlugin = {
+  const plugin: Plugin & { vitehub: NonNullable<ViteHubCliContributingPlugin["vitehub"]> & NonNullable<OperationContributingPlugin["vitehub"]> } = {
     name: "vite-hub/console",
+    // Nitro 3 runs the app in a worker that never sees the client's address. Its front process signs loopback requests.
+    nitro: {
+      setup(nitro) {
+        if (nitro.options.dev) addViteHubDevPeerDevHandler(nitro.options.devHandlers)
+        const framework = nitro.options.framework
+        nitroVersion = framework?.name === "nitro" ? framework.version : undefined
+      },
+    },
+    resolveId: {
+      order: "pre",
+      filter: { id: /^#vitehub\/console\/app$/ },
+      handler() {
+        return generatedApp
+      },
+    },
+    transform: {
+      filter: consoleOperationFeaturesFilter,
+      handler(code) {
+        const catalog = projectRoot ? consoleBuildCatalogs.get(projectRoot) : undefined
+        const documents = development ? consoleDocumentEditorSectionIds.length > 0 : catalog ? consoleAppModuleHasDocumentEditors({ ...consoleAppModuleOptions(), catalog }) : undefined
+        const transformed = transformConsoleOperationFeatures(code, options.operationSections ?? sections, documents, development)
+        return transformed === undefined ? undefined : { code: transformed, map: null }
+      },
+    },
     async config(config, environment) {
-      if (options.connections !== undefined && !isConsoleConnectionsEnabled(options, environment.command === "serve")) {
-        sections = sections.filter(section => section !== "connections")
-      }
+      development = environment.command === "serve"
+      nitroVersion = undefined
+      // The Setup section writes the project, so only a development server has it.
+      if (development) sections = insertConsoleSection(sections, "setup")
       root = resolve(config.root || process.cwd())
-      const configured = options.console ?? true
+      const configured: ConsoleOptions | undefined = resolveConsoleOptions(options.console) ?? (environment.command === "serve" ? localDevelopmentConsole : undefined)
+      // Without Console options the RPC is development-only, and the plugin applies only to `serve`.
+      if (!configured && options.rpcOnly) return
+      // The root integration does not add this plugin without Console options, so this only guards direct use.
+      if (!configured) throw viteHubErrorDiagnostics.VITE_HUB_B0004({ message: "[vitehub] The Console plugin needs Console options. Set console: true in vitehub()." })
       resolvedConsoleConfiguration = configured
-      // SAFETY: ViteHub Auth and server discovery extend Vite's user config with these documented keys.
+      // SAFETY: Server discovery and the CLI extend Vite's user config with these private keys.
       const viteConfig = config as typeof config & {
+        [VITEHUB_NITRO_CONFIG_CONTEXT]?: boolean
         [VITEHUB_SERVER_DIRS]?: string[]
-        auth?: AuthModuleOptions
-        blob?: unknown
-        database?: unknown
-        kv?: unknown
-        queue?: unknown
-        rateLimit?: unknown
-        sandbox?: unknown
-        schedule?: unknown
-        workspace?: unknown
-        workflow?: unknown
         vitehubCliDiscovery?: true
       }
-      resolveBlobRegistration(viteConfig.blob)
-      resolveKVRegistration(viteConfig.kv)
-      resolveQueueRegistration(viteConfig.queue)
-      resolveWorkflowRegistration(viteConfig.workflow ?? options.sections?.includes("workflows"))
-      if ("database" in viteConfig) {
+      const database = getResolvedFeatureOptions<unknown>(config, "database")
+      const rateLimit = getResolvedFeatureOptions<unknown>(config, "rateLimit")
+      const sandboxTask = getResolvedFeatureOptions<unknown>(config, "sandboxTask")
+      resolveBlobRegistration(getResolvedFeatureOptions(config, "blob"))
+      resolveKVRegistration(undefined)
+      resolveQueueRegistration(getResolvedFeatureOptions(config, "queue"))
+      resolveWorkflowRegistration(options.sections?.includes("workflows"))
+      if (database !== undefined) {
         sections = sections.filter(section => section !== "databases")
-        if (viteConfig.database) sections = [...sections, "databases"]
+        if (database) sections = [...sections, "databases"]
       }
-      if ("sandbox" in viteConfig) {
-        sections = sections.filter(section => section !== "sandboxes")
-        if (viteConfig.sandbox) sections = [...sections, "sandboxes"]
+      if (sandboxTask !== undefined) {
+        sections = sections.filter(section => section !== "sandbox-tasks")
+        if (sandboxTask) sections = [...sections, "sandbox-tasks"]
       }
-      if ("workspace" in viteConfig) {
-        sections = sections.filter(section => section !== "workspaces")
-        if (viteConfig.workspace) sections = [...sections, "workspaces"]
-      }
-      // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Service configuration crosses Vite's open user-config boundary, so validate its runtime shape before reading the optional root.
       const configuredProjectRoot = (value: unknown): string | undefined => value && typeof value === "object" && "projectRoot" in value
-        // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Resolved service configuration crosses Vite's open config boundary, so validate the projectRoot value before resolving it.
         && typeof value.projectRoot === "string"
         ? resolve(root!, value.projectRoot)
         : undefined
-      databaseDiscoveryRoot = configuredProjectRoot(viteConfig.database) ?? configuredProjectRoot({ projectRoot: options.databaseDiscoveryRoot })
-      rateLimitDiscoveryRoot = configuredProjectRoot(viteConfig.rateLimit) ?? configuredProjectRoot({ projectRoot: options.rateLimitDiscoveryRoot })
-      // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Rate Limit configuration crosses Vite's open user-config boundary, so validate scan directory entries before discovery.
-      rateLimitScanDirs = viteConfig.rateLimit && typeof viteConfig.rateLimit === "object" && "scanDirs" in viteConfig.rateLimit && Array.isArray(viteConfig.rateLimit.scanDirs)
-        ? viteConfig.rateLimit.scanDirs.filter((value): value is string => typeof value === "string")
+      databaseDiscoveryRoot = configuredProjectRoot(database) ?? configuredProjectRoot({ projectRoot: options.databaseDiscoveryRoot })
+      rateLimitDiscoveryRoot = configuredProjectRoot(rateLimit) ?? configuredProjectRoot({ projectRoot: options.rateLimitDiscoveryRoot })
+      rateLimitScanDirs = rateLimit && typeof rateLimit === "object" && "scanDirs" in rateLimit && Array.isArray(rateLimit.scanDirs)
+        ? rateLimit.scanDirs.filter((value): value is string => typeof value === "string")
         : options.rateLimitScanDirs
-      scheduleDiscoveryRoot = configuredProjectRoot(viteConfig.schedule) ?? configuredProjectRoot({ projectRoot: options.scheduleDiscoveryRoot })
-      workspaceDiscoveryRoot = configuredProjectRoot(viteConfig.workspace) ?? configuredProjectRoot({ projectRoot: options.workspaceDiscoveryRoot })
+      scheduleDiscoveryRoot = configuredProjectRoot({ projectRoot: options.scheduleDiscoveryRoot })
+      workspaceDiscoveryRoot = configuredProjectRoot({ projectRoot: options.workspaceDiscoveryRoot })
       serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
       cliDiscovery = viteConfig.vitehubCliDiscovery === true
-      const appAuth = configured !== true && configured.access === "auth" && !configured.auth
-        ? options.resolveAuthConfig?.(root, viteConfig[VITEHUB_SERVER_DIRS], viteConfig.auth)
-        : undefined
-      resolvedAppAuth = appAuth
-      baseURL = config.base ?? "/"
-      assertConsoleProductionAccess(configured, {
-        auth: appAuth,
-        base: baseURL,
-        consoleAuth: configured !== true && configured.access === "auth" && Boolean(configured.auth),
-        sections,
-        development: environment.command !== "build",
-      })
-      hostManagedCloudflareBuild = environment.command === "build" && !cliDiscovery && options.preset === "cloudflare" && configured !== true && configured.exposure === "host-managed"
-      const configuredConsoleAuth = configured !== true && configured.access === "auth" ? configured.auth : undefined
-      const resolvedConsoleAuth = configuredConsoleAuth ? resolveConsoleAuthConfig(root, configuredConsoleAuth, options.preset) : undefined
-      const consoleAuthConfig = registeredConsoleAuthMode(configuredConsoleAuth, environment.command !== "build") ? resolvedConsoleAuth : undefined
-      consoleAuthMode = registeredConsoleAuthMode(configuredConsoleAuth, environment.command !== "build")
-      consoleAuthHandlers = consoleAuthConfig ? await writeConsoleAuthHandlers(root, consoleAuthConfig, baseURL) : undefined
-      refreshConsoleAuthClient = consoleAuthConfig
-        ? serializeConsoleRefresh(async () => { consoleAuthHandlers = await writeConsoleAuthHandlers(root!, consoleAuthConfig, baseURL) })
-        : undefined
+      const appAuth = options.resolveAuthConfig?.(root, viteConfig[VITEHUB_SERVER_DIRS]);
+      sections = sections.filter((section) => section !== "auth");
+      if (appAuth) sections = insertConsoleSection(sections, "auth");
+      baseURL = viteHubPageToolsBase(config).base || "/"
+      applicationBase = baseURL
+      assertConsoleAccess(configured, { auth: appAuth })
+      if (isProductionBuild(config, environment) && !cliDiscovery) assertConsoleProductionAuth(configured)
       projectRoot = resolveViteHubProjectRoot(root)
-      const configuredFixture = viteConfig.vitehubCliDiscovery
-        ? undefined
-        : process.env[consoleFixtureEnvironmentVariable]
-      fixture = undefined
-      if (configuredFixture) {
-        if (environment.command === "build") {
-          throw viteHubErrorDiagnostics.VITE_HUB_B0007({ message: "[vitehub] Console fixture mode is development-only." })
-        }
-        fixture = resolve(projectRoot, configuredFixture)
-        readConsoleFixture(fixture)
-      }
       const build = environment.command === "build"
-      const configuredDatabaseUrl = (configured === true ? undefined : configured.databaseUrl) ?? options.databaseUrl
-      journal = resolveConsoleJournal(configuredDatabaseUrl, build && !configuredDatabaseUrl ? options.resolveD1Binding?.(root, serverDirs) : undefined, build)
-      observations = configured === true ? undefined : configured.observations
-      retention = configured === true ? undefined : configured.retention
-      invoke = !fixture && (configured === true || configured.invoke === true)
-      generatedPlugin = resolveGeneratedConsolePlugin(root, fixture, options.invocationRootState)
-      if (fixture && options.invocationRootState) {
-        configureConsoleFixtureLifecycle(options.invocationRootState, generatedPlugin, refreshConsoleCatalog)
-      }
-      if (!cliDiscovery && !fixture) {
-        const resolvedOnlySections = new Set<ConsoleSectionId>(["databases", "sandboxes", "workflows", "workspaces"])
+      invoke = configured.invoke ?? !build
+      generatedApp = resolveGeneratedConsoleApp(projectRoot, development)
+      if (!cliDiscovery) {
+        const resolvedOnlySections = new Set<ConsoleSectionId>(["databases", "sandbox-tasks", "workflows", "workspaces"])
         const initialSections = sections.filter(section => !resolvedOnlySections.has(section))
-        const catalog = await discoverConsoleBuildCatalog({ databaseDiscoveryRoot, discoveryRoot: root, projectRoot, rateLimitDiscoveryRoot, rateLimitScanDirs, sandboxDiscoveryRoot: root, scheduleDiscoveryRoot, sections: initialSections, serverDirs, workspaceDiscoveryRoot })
-        await writeConsoleNitroPlugin(
-          generatedPlugin,
-          projectRoot,
-          sections,
-          catalog.agents,
-          catalog,
-          blobStores,
-          kvStores,
-          fixture,
-          options.invocationRootState?.binding,
-          invoke,
-          observations,
-          () => !options.invocationRootState?.closed,
-          journal,
-          consoleAuthMode,
-          retention,
-          consoleAccess(),
-        )
+        const catalog = await discoverConsoleBuildCatalog({ contentImportBase: options.contentImportBase, databaseDiscoveryRoot, databaseImplicitDefault: true, discoveryRoot: root, projectRoot, rateLimitDiscoveryRoot, rateLimitScanDirs, sandboxTaskDiscoveryRoot: root, scheduleDiscoveryRoot, sections: initialSections, serverDirs, workspaceDiscoveryRoot })
+        consoleBuildCatalogs.set(projectRoot, catalog)
+        await writeConsoleAppModule({ ...consoleAppModuleOptions(), catalog, file: generatedApp, projectRoot })
       }
       // SAFETY: Nitro extends Vite's user config with this documented top-level configuration object.
       const consoleConfig = viteConfig as typeof viteConfig & { nitro?: ConsoleNitroConfig }
       const nitro: ConsoleNitroConfig = consoleConfig.nitro
         ? { ...consoleConfig.nitro }
         : {}
-      const { kit, publicAssets } = configureConsoleNitroRoutes(nitro, baseURL, sections, consoleAuthHandlers)
-      if (Array.isArray(kit.config.plugins)) {
-        const plugins = kit.config.plugins.filter(candidate => !generatedConsolePluginRegistration(candidate))
-        kit.config.plugins.splice(0, kit.config.plugins.length, ...plugins)
+      const nitroConfig = { ...configureConsoleNitroRoutes(nitro, applicationBase, pill(), generatedApp).config }
+      consoleConfig.nitro = nitroConfig
+      const consoleUrl = resolveConsoleUrl(configured)
+      const define = { __VITEHUB_APP_BASE_URL__: JSON.stringify(applicationBase), ...consoleUrl ? { __VITEHUB_CONSOLE_URL__: JSON.stringify(consoleUrl) } : {} }
+      // Nuxt can build Nitro outside Vite. That build reads Nitro `replace`, not Vite `define`.
+      if (viteConfig[VITEHUB_NITRO_CONFIG_CONTEXT] === true) {
+        const replace = nitroConfig.replace instanceof Object ? nitroConfig.replace : {}
+        nitroConfig.replace = { ...replace, ...define }
       }
-      kit.addPlugin(generatedPlugin)
-
-      const connectionsActor = sections.includes("connections")
-        ? await writeConsoleConnectionsActor(root, consoleAuthHandlers?.auth === true ? "console-auth" : appAuth ? "app-auth" : "none")
-        : undefined
-      const alias = kit.config.alias ?? {}
-      consoleConfig.nitro = {
-        ...kit.config,
-        ...(connectionsActor ? { alias: { ...alias, [consoleConnectionsActorId]: connectionsActor } } : {}),
-        publicAssets,
-      }
+      return { define }
     },
     async configResolved(config) {
-      if (hostManagedCloudflareBuild) {
-        config.logger.warn(consoleHostManagedCloudflareWarning)
-      }
-      if (journal && "d1Binding" in journal && sections.includes("agents")) config.logger.info(consoleD1JournalMessage(journal.d1Binding))
       root = config.root
-      const previousConsoleAuthHandlers = consoleAuthHandlers
-      baseURL = config.base
-      if (resolvedConsoleConfiguration) {
-        assertConsoleProductionAccess(resolvedConsoleConfiguration, {
-          auth: resolvedAppAuth,
-          base: baseURL,
-          consoleAuth: resolvedConsoleConfiguration !== true && resolvedConsoleConfiguration.access === "auth" && Boolean(resolvedConsoleConfiguration.auth),
-          development: config.command !== "build",
-        })
-      }
-      await refreshConsoleAuthClient?.()
+      resolvedPlugins = config.plugins
+      baseURL = viteHubPageToolsBase(config).base || "/"
+      applicationBase = baseURL
       projectRoot ||= resolveViteHubProjectRoot(config.root)
-      generatedPlugin ||= resolve(config.root, generatedConsolePlugin)
-      // SAFETY: ViteHub KV and Nitro extend the resolved Vite config with these documented keys.
-      const viteConfig = config as typeof config & { blob?: unknown, database?: unknown, kv?: unknown, nitro?: ConsoleNitroConfig, queue?: unknown, rateLimit?: unknown, sandbox?: unknown, schedule?: unknown, workflow?: unknown, workspace?: unknown }
-      resolveBlobRegistration(viteConfig.blob)
-      resolveKVRegistration(viteConfig.kv)
-      resolveQueueRegistration(viteConfig.queue)
-      resolveWorkflowRegistration(viteConfig.workflow ?? options.sections?.includes("workflows"))
-      // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Resolved service configuration crosses Vite's open config boundary, so validate its runtime shape before reading the optional root.
+      generatedApp ||= resolveGeneratedConsoleApp(projectRoot, development)
+      // SAFETY: Nitro extends the resolved Vite config with this documented key.
+      const viteConfig = config as typeof config & { nitro?: ConsoleNitroConfig }
+      const database = getResolvedFeatureOptions<unknown>(config, "database")
+      const rateLimit = getResolvedFeatureOptions<unknown>(config, "rateLimit")
+      const sandboxTask = getResolvedFeatureOptions<unknown>(config, "sandboxTask")
+      resolveBlobRegistration(getResolvedFeatureOptions(config, "blob"))
+      resolveKVRegistration(undefined, config.plugins)
+      resolveQueueRegistration(getResolvedFeatureOptions(config, "queue"))
+      resolveWorkflowRegistration(options.sections?.includes("workflows"))
       const configuredProjectRoot = (value: unknown): string | undefined => value && typeof value === "object" && "projectRoot" in value
-        // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Resolved service configuration crosses Vite's open config boundary, so validate the projectRoot value before resolving it.
         && typeof value.projectRoot === "string"
         ? resolve(root!, value.projectRoot)
         : undefined
-      databaseDiscoveryRoot = "database" in viteConfig
-        ? configuredProjectRoot(viteConfig.database)
-        : databaseDiscoveryRoot
-      if ("database" in viteConfig) {
+      if (database !== undefined) {
+        databaseDiscoveryRoot = configuredProjectRoot(database)
         sections = sections.filter(section => section !== "databases")
-        if (viteConfig.database) sections = [...sections, "databases"]
+        if (database) sections = [...sections, "databases"]
       }
-      rateLimitDiscoveryRoot = "rateLimit" in viteConfig
-        ? configuredProjectRoot(viteConfig.rateLimit)
-        : rateLimitDiscoveryRoot
-      // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Resolved Rate Limit configuration crosses Vite's open config boundary, so validate scan directory entries before discovery.
-      if ("rateLimit" in viteConfig) {
-        rateLimitScanDirs = viteConfig.rateLimit && typeof viteConfig.rateLimit === "object" && "scanDirs" in viteConfig.rateLimit && Array.isArray(viteConfig.rateLimit.scanDirs)
-          // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Resolved Rate Limit scan directories cross Vite's open config boundary, so validate each entry before discovery.
-          ? viteConfig.rateLimit.scanDirs.filter((value): value is string => typeof value === "string")
+      if (rateLimit !== undefined) {
+        rateLimitDiscoveryRoot = configuredProjectRoot(rateLimit)
+        rateLimitScanDirs = rateLimit && typeof rateLimit === "object" && "scanDirs" in rateLimit && Array.isArray(rateLimit.scanDirs)
+          ? rateLimit.scanDirs.filter((value): value is string => typeof value === "string")
           : undefined
       }
-      scheduleDiscoveryRoot = configuredProjectRoot(viteConfig.schedule) ?? scheduleDiscoveryRoot
-      if ("sandbox" in viteConfig) {
-        sections = sections.filter(section => section !== "sandboxes")
-        if (viteConfig.sandbox) sections = [...sections, "sandboxes"]
+      if (sandboxTask !== undefined) {
+        sections = sections.filter(section => section !== "sandbox-tasks")
+        if (sandboxTask) sections = [...sections, "sandbox-tasks"]
       }
-      workspaceDiscoveryRoot = "workspace" in viteConfig
-        ? configuredProjectRoot(viteConfig.workspace)
-        : workspaceDiscoveryRoot
-      if ("workspace" in viteConfig) {
-        sections = sections.filter(section => section !== "workspaces")
-        if (viteConfig.workspace) sections = [...sections, "workspaces"]
-      }
-      const nitro = viteConfig.nitro ??= {}
-      const { kit, publicAssets } = configureConsoleNitroRoutes(nitro, baseURL, sections, consoleAuthHandlers, previousConsoleAuthHandlers)
-      viteConfig.nitro = { ...kit.config, publicAssets }
-      generatedPlugin ||= resolveGeneratedConsolePlugin(config.root, fixture, options.invocationRootState)
+      generatedApp = resolveGeneratedConsoleApp(projectRoot, development)
       // SAFETY: VITEHUB_SERVER_DIRS is ViteHub-owned config state populated with string paths.
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
-      if (!cliDiscovery && !fixture) await refreshConsoleCatalog()
-    },
-    buildStart: {
-      order: "post",
-      async handler() {
-        if (!cliDiscovery && fixture) await refreshConsoleCatalog()
-      },
+      viteConfig.nitro = { ...configureConsoleNitroRoutes(viteConfig.nitro ??= {}, viteHubPageToolsBase(config).base, pill(), generatedApp).config }
+      if (!cliDiscovery) await refreshConsoleCatalog()
     },
     configureServer(server) {
-      if (fixture) server.watcher.add(fixture)
-      if (consoleAuthHandlers?.clientSources.length) server.watcher.add(consoleAuthHandlers.clientSources)
-      const refresh = async (path: string) => {
+      publishViteHubDevServer(server)
+      // Nitro's WebSocket upgrades skip its dev handlers. The listener signs only after the Nitro module made a key.
+      if (server.httpServer) addViteHubDevPeerUpgradeSigner(server.httpServer)
+      if (resolvedConsoleConfiguration && server.httpServer) {
+        const http = server.httpServer
+        http.once("listening", () => {
+          const notice = consoleDevAccessNotice(consoleAccess()?.mode, http.address())
+          if (notice) server.config.logger.warn(notice)
+        })
+      }
+      const refresh = async () => {
         try {
-          if (consoleAuthHandlers?.clientSources.includes(path)) {
-            await refreshConsoleAuthClient?.()
-            if (consoleAuthHandlers?.clientSources.length) server.watcher.add(consoleAuthHandlers.clientSources)
-          }
-          await refreshConsoleCatalog()
+          if (await refreshConsoleCatalog() && generatedApp) reloadGeneratedServerModule(server, generatedApp)
         }
         catch (error) {
           server.config.logger.error(
@@ -638,39 +517,46 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions = {}): Plugi
       server.watcher.on("unlink", refresh)
     },
     vitehub: {
-      cli: {
-        namespaces: [createConsoleCliNamespace()],
-      },
+      operations: consoleOperationContributions(() => sections),
     },
   }
   return plugin
 }
 
-function normalizeModuleId(id: string): string {
-  const queryIndex = id.indexOf("?")
-  const path = queryIndex === -1 ? id : id.slice(0, queryIndex)
-  return path.replace(/\\/g, "/")
+function reloadGeneratedServerModule(server: ViteDevServer, file: string): void {
+  const path = normalizePath(file)
+  for (const environment of Object.values(server.environments)) {
+    if (environment.config.consumer !== "server") continue
+    const modules = environment.moduleGraph.getModulesByFile(path)
+    if (!modules?.size) continue
+    for (const module of modules) environment.moduleGraph.invalidateModule(module)
+    environment.hot.send({ type: "full-reload", triggeredBy: path })
+  }
 }
 
-export function consoleInvocationRootPlugin(
-  configuredProjectRoot?: string,
-  configuredIdentity?: string,
-  state: ConsoleInvocationRootState = {},
-): Plugin {
-  const frameworkAgentEntries = new Set<string>()
+/**
+ * The Console operations, for the CLI and `vitehub inspect`. The Console runtime already holds them, so they are not
+ * installed again. `sections` is read when the operations load, after the config hooks set it.
+ */
+export function consoleOperationContributions(sections: () => readonly string[]): OperationContributionEntry[] {
+  return [{
+    export: "consoleOperations",
+    load: async () => (await loadConsoleOperations()).filter(operation => sections().includes("databases") || !operation.name.startsWith("databases.")),
+    module: "vite-hub/console/server",
+    runtime: false,
+  }]
+}
+
+/**
+ * Keeps `vite-hub` in the server environments of an app with Agents, so the Console and the app read one Agent
+ * Invocation journal, and records when those environments close, so a closed server writes no generated app module.
+ */
+export function consoleInvocationRootPlugin(state: ConsoleInvocationRootState = {}): Plugin {
   const activeEnvironments = new Set<Environment>()
-  let projectRoot = configuredProjectRoot
-  let identity = configuredIdentity
-  let fixtureConfigured = false
 
-  function rememberFrameworkAgent(id: string): void {
-    frameworkAgentEntries.add(normalizeModuleId(id))
-  }
-
-  async function closeEnvironment(environment: Environment | undefined): Promise<void> {
+  function closeEnvironment(environment: Environment | undefined): void {
     if (environment) activeEnvironments.delete(environment)
-    if (activeEnvironments.size > 0) return
-    await closeConsoleInvocationRootState(state)
+    if (activeEnvironments.size === 0) state.closed = true
   }
 
   return {
@@ -681,69 +567,23 @@ export function consoleInvocationRootPlugin(
       if (config.consumer !== "server") return
       return { resolve: { noExternal: ["vite-hub"] } }
     },
-    async configResolved(config) {
-      projectRoot ||= resolveViteHubProjectRoot(config.root)
-      // SAFETY: ViteHub extends Vite's resolved config with its CLI discovery marker.
-      const configuredFixture = (config as typeof config & { vitehubCliDiscovery?: true }).vitehubCliDiscovery
-        ? undefined
-        : process.env[consoleFixtureEnvironmentVariable]
-      const fixture = configuredFixture ? resolve(projectRoot, configuredFixture) : undefined
-      fixtureConfigured = Boolean(fixture)
-      const revision = fixture ? consoleFixtureRevision(readConsoleFixture(fixture)) : undefined
-      const resolvedIdentity = createConsoleInvocationsIdentity(
-        projectRoot,
-        fixture,
-        revision,
-        state.binding,
-      )
-      const activeIdentity = state.identity ?? identity
-      if (fixture && activeIdentity && activeIdentity !== resolvedIdentity && state.fixtureLifecycle) {
-        await state.fixtureLifecycle.reopen()
-      }
-      identity = state.identity ?? resolvedIdentity
-      if (!fixture) updateConsoleInvocationRootState(state, projectRoot, state.identity ?? identity)
+    closeBundle() {
+      closeEnvironment(this.environment)
     },
-    async closeBundle() {
-      await closeEnvironment(this.environment)
+    buildEnd(error) {
+      if (error) closeEnvironment(this.environment)
     },
-    async buildEnd(error) {
-      if (error) await closeEnvironment(this.environment)
-    },
-    async buildStart() {
+    buildStart() {
       if (this.environment) activeEnvironments.add(this.environment)
-      if (state.closed) {
-        state.closed = false
-        if (state.fixtureLifecycle) await state.fixtureLifecycle.reopen()
-        else if (state.binding && state.identity && state.projectRoot) {
-          bindConsoleInvocationsIdentity(state.binding, state.identity, state.projectRoot)
-        }
-      }
-      else if (fixtureConfigured && projectRoot && identity) {
-        updateConsoleInvocationRootState(state, projectRoot, state.identity ?? identity)
-      }
-      const resolved = await this.resolve(frameworkAgentSpecifier, undefined, { skipSelf: true })
-      if (!resolved) this.error(`[vitehub] Could not resolve ${JSON.stringify(frameworkAgentSpecifier)} for the Agent invocation console.`)
-      rememberFrameworkAgent(resolved.id)
+      state.closed = false
     },
-    async resolveId(source, importer, options) {
-      if (source !== frameworkAgentSpecifier) return
-      const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
-      if (!resolved) this.error(`[vitehub] Could not resolve ${JSON.stringify(frameworkAgentSpecifier)} for the Agent invocation console.`)
-      rememberFrameworkAgent(resolved.id)
-      return { ...resolved, external: false }
-    },
-    transform(code, id) {
-      if (!frameworkAgentEntries.has(normalizeModuleId(id))) return
-      if (!projectRoot) this.error("[vitehub] Could not resolve the project root for the Agent invocation console.")
-      return [
-        `globalThis[Symbol.for("vitehub.console.invocations.root")] = ${JSON.stringify(projectRoot)}`,
-        `globalThis[Symbol.for("vitehub.console.invocations.identity")] = ${JSON.stringify(state.identity ?? identity)}`,
-        `globalThis[Symbol.for("vitehub.console.invocations.identity-root")] = ${JSON.stringify(projectRoot)}`,
-        ...(state.binding
-          ? [`globalThis[Symbol.for("vitehub.console.invocations.binding")] = ${JSON.stringify(state.binding)}`]
-          : []),
-        code,
-      ].join("\n")
+    resolveId: {
+      filter: { id: /^vite-hub\/agent$/ },
+      async handler(source, importer, options) {
+        const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
+        if (!resolved) this.error(`[vitehub] Could not resolve ${JSON.stringify(source)} for the Agent invocation console.`)
+        return { ...resolved, external: false }
+      },
     },
   }
 }

@@ -2,12 +2,14 @@ import { execFileSync, spawnSync } from "node:child_process"
 import * as childProcess from "node:child_process"
 import { EventEmitter } from "node:events"
 import { PassThrough } from "node:stream"
-import { access, readFile, readdir, stat, writeFile } from "node:fs/promises"
+import { access, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { promisify } from "node:util"
+import { serveSsh, sshLaunch } from "@vite-hub/sandbox/ssh"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("#vitehub/agent/registry", () => ({ default: {} }))
+vi.mock("#vitehub/agent/registry", () => ({ default: {}, loadAgentHost: async () => {} }))
 vi.mock("node:child_process", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:child_process")>()
   return { ...original, spawn: vi.fn(original.spawn) }
@@ -34,9 +36,76 @@ afterEach(() => {
   vi.resetAllMocks()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 describe("provider inspection", () => {
+  it.each(["codex", "claude-code"] as const)("prepares SSH before the %s probe deadline starts", async provider => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-provider-ssh-"))
+    const hostKeyFile = join(root, "host")
+    const identityFile = join(root, "identity")
+    for (const path of [hostKeyFile, identityFile]) execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", path])
+    const serverOptions = { hostKeyFile, authorizedKeyFile: `${identityFile}.pub`, user: "agent", cwd: root, host: "127.0.0.1" }
+    let server = await serveSsh({ ...serverOptions, port: 0 })
+    const port = server.port
+    await server.close()
+    // The pinned runtime gives both providers 20 seconds, still below the 30-second SSH budget.
+    const restarting = new Promise<void>((resolve, reject) => setTimeout(() => {
+      serveSsh({ ...serverOptions, port }).then(value => { server = value; resolve() }, reject)
+    }, 22_000))
+    const started = Date.now()
+    const probeStarts: number[] = []
+    inspectProvider.mockImplementation(async options => {
+      probeStarts.push(Date.now())
+      // Keep the provider's real timeout contract and exercise the materialized SSH launcher.
+      try {
+        const result = await promisify(childProcess.execFile)(options.settings.binaryPath, ["--version"], {
+          env: options.environment, timeout: 20_000,
+        })
+        expect(result.stdout).toBe("ssh-provider-1\n")
+        return ready()
+      }
+      catch {
+        return { ...ready(), status: "error", message: "Provider probe timed out" }
+      }
+    })
+    const executable = join(root, "provider")
+    await writeFile(executable, '#!/bin/sh\necho ssh-provider-1\n', { mode: 0o700 })
+    try {
+      const launch = sshLaunch({ host: "127.0.0.1", port, user: "agent", identityFile, hostKeyFile: `${hostKeyFile}.pub` })
+      // A command-only launcher reproduces the old behavior against the same delayed listener.
+      const withoutPreparation = inspectAgentProvider({
+        provider, providerSettings: { binaryPath: executable },
+        launch: context => { const command = launch(context); return { command: command.command, args: command.args } },
+      }, context())
+      const result = await inspectAgentProvider({ provider, providerSettings: { binaryPath: executable }, launch }, context())
+      expect(await withoutPreparation).toMatchObject({ readiness: "unavailable", reason: expect.stringContaining("Provider status check failed: Provider probe timed out") })
+      expect(result.readiness).toBe("ready")
+      expect(probeStarts).toHaveLength(2)
+      expect(probeStarts[0]! - started).toBeLessThan(20_000)
+      expect(probeStarts[1]! - started).toBeGreaterThanOrEqual(22_000)
+    }
+    finally {
+      await restarting
+      await server.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 40_000)
+
+  it("cancels transport preparation before starting a provider probe", async () => {
+    const controller = new AbortController()
+    const prepare = vi.fn(async ({ abortSignal }: { abortSignal?: AbortSignal }) => {
+      expect(abortSignal).toBe(controller.signal)
+      controller.abort(new Error("cancel transport"))
+      abortSignal?.throwIfAborted()
+    })
+    await expect(inspectAgentProvider({ provider: "codex", launch: { command: "codex", prepare } }, {
+      ...context(), abortSignal: controller.signal,
+    })).rejects.toThrow("cancel transport")
+    expect(prepare).toHaveBeenCalledOnce()
+    expect(inspectProvider).not.toHaveBeenCalled()
+  })
+
   it("groups identical credentials without disclosing them and caches only that scope", async () => {
     inspectProvider.mockResolvedValue(ready())
     const options = { provider: "codex" as const, credentials: '{"OPENAI_API_KEY":"fake-same-account"}' }
@@ -103,6 +172,32 @@ describe("provider inspection", () => {
     expect(JSON.stringify(result)).not.toContain("secret diagnostic")
   })
 
+  it("rejects a configured model before preparation when the provider model catalogue excludes it", async () => {
+    inspectProvider.mockResolvedValue({ ...ready(), models: [{ slug: "gpt-5", aliases: ["latest"] }] })
+    const result = await inspectAgentProvider({ provider: "codex", model: "gpt-6-astra" }, context())
+    expect(result).toMatchObject({
+      readiness: "unavailable",
+      modelCompatibility: { status: "unavailable" },
+      reason: "Provider does not support configured model gpt-6-astra.",
+    })
+  })
+
+  it("keeps model compatibility unknown when the provider does not expose a catalogue", async () => {
+    inspectProvider.mockResolvedValue(ready())
+    const result = await inspectAgentProvider({ provider: "codex", model: "gpt-6-astra" }, context())
+    expect(result).toMatchObject({ readiness: "unknown", modelCompatibility: { status: "unknown" } })
+  })
+
+  it("rejects an authoritative workspace capacity failure before preparation", async () => {
+    inspectProvider.mockResolvedValue({ ...ready(), workspaceCapacity: { status: "unavailable", reason: "Workspace spending limit reached." } })
+    const result = await inspectAgentProvider({ provider: "codex" }, context())
+    expect(result).toMatchObject({
+      readiness: "unavailable",
+      workspaceCapacity: { status: "unavailable" },
+      reason: "Workspace spending limit reached.",
+    })
+  })
+
   it("reports the provider message when the status check fails", async () => {
     inspectProvider.mockResolvedValue({ ...ready(), status: "error", message: "Codex App Server process exited with code 1" })
     expect(await inspectAgentProvider({ provider: "codex" }, context())).toMatchObject({
@@ -154,6 +249,43 @@ describe("provider inspection", () => {
       reason: "Provider status check failed: Codex App Server process exited with code 1 Launch stderr: runtime args: [REDACTED]",
     })
     expect(JSON.stringify(result)).not.toContain(runtimeSecret)
+  })
+
+  it("keeps short host environment values such as LC_ALL=C in launcher stderr", async () => {
+    vi.stubEnv("LC_ALL", "C")
+    vi.stubEnv("LANG", "C")
+    const secret = "probe-secret-value"
+    inspectProvider.mockImplementation(async options => {
+      spawnSync(options.settings.binaryPath, [], { encoding: "utf8", env: options.environment })
+      return { ...ready(), status: "error", message: "Codex App Server process exited with code 1" }
+    })
+    const result = await inspectAgentProvider({
+      provider: "codex",
+      env: { RUNNER_SECRET: secret },
+      launch: { command: "sh", args: ["-c", 'echo "CODEX_HOME locale=$LC_ALL value=$RUNNER_SECRET" >&2; exit 1'] },
+    }, context())
+    expect(result).toMatchObject({
+      reason: "Provider status check failed: Codex App Server process exited with code 1 Launch stderr: CODEX_HOME locale=C value=[REDACTED]",
+    })
+    expect(JSON.stringify(result)).not.toContain(secret)
+  })
+
+  it("redacts only Driver environment values from requirement check failures", async () => {
+    vi.stubEnv("LC_ALL", "C")
+    const secret = "requirement-check-secret"
+    vi.mocked(childProcess.spawn).mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
+      queueMicrotask(() => {
+        child.stderr.end(`Cannot run sh: locale C, value ${secret}`)
+        child.stderr.once("end", () => child.emit("close", 2))
+      })
+      // SAFETY: The lookup only uses these ChildProcess streams and lifecycle events.
+      return child as never
+    })
+    inspectProvider.mockResolvedValue(ready())
+
+    await expect(inspectAgentProvider({ provider: "codex", env: { RUNNER_SECRET: secret }, requirements: ["sh"] }, context()))
+      .rejects.toThrow("[vitehub] The Driver requirement check exited with 2. Cannot run sh: locale C, value [REDACTED]")
   })
 
   it("reports Driver commands that are missing where the Driver runs", async () => {
@@ -425,14 +557,15 @@ process.exit(result.status ?? 1)
 
 describe("invocation preflight", () => {
   it.each([false, true])("preserves caller signal telemetry with journal cancellation and a provider timeout: %s", async (supplied) => {
-    const { defineAgent, defineCapability, runAgentInline } = await import("../src/index.ts")
+    const { codexDriver, defineAgent, defineCapability } = await import("../src/index.ts")
+    const { runAgentInline } = await import("../src/internal/agent-run.ts")
     const { createMemoryAgentInvocationStore, defineAgentInvocations } = await import("../src/server.ts")
     const { createTraceEventLog } = await import("@vite-hub/runtime")
     const traceLog = createTraceEventLog()
     const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
     const agent = defineAgent({
       runtime: false,
-      driver: { kind: "codex", model: "test" },
+      driver: codexDriver({ model: "test" }),
       invocations,
       capabilities: [defineCapability({ id: "failing-setup", resolve: () => { throw new Error("setup failed") } })],
     })
@@ -445,10 +578,11 @@ describe("invocation preflight", () => {
   })
 
   it("rejects unavailable capacity before starting capability preparation", async () => {
-    const { defineAgent, defineCapability, runAgentInline } = await import("../src/index.ts")
+    const { codexDriver, defineAgent, defineCapability } = await import("../src/index.ts")
+    const { runAgentInline } = await import("../src/internal/agent-run.ts")
     const prepare = vi.fn(() => { throw new Error("unexpected runtime installation") })
     const close = vi.fn()
-    const agent = defineAgent({ runtime: false, driver: { kind: "codex", model: "test" }, capabilities: [defineCapability({
+    const agent = defineAgent({ runtime: false, driver: codexDriver({ model: "test" }), capabilities: [defineCapability({
       id: "runtime-preparation", prepare, close,
     })] })
     const status = vi.spyOn(agent, "status").mockResolvedValue({
@@ -462,8 +596,22 @@ describe("invocation preflight", () => {
     expect(close).not.toHaveBeenCalled()
   })
 
+  it("rejects an incompatible configured model before capability preparation", async () => {
+    const { codexDriver, defineAgent, defineCapability } = await import("../src/index.ts")
+    const { runAgentInline } = await import("../src/internal/agent-run.ts")
+    inspectProvider.mockResolvedValue({ ...ready(), models: [{ slug: "gpt-5" }] })
+    const prepare = vi.fn(() => { throw new Error("unexpected runtime installation") })
+    const agent = defineAgent({ runtime: false, driver: codexDriver({ model: "gpt-6-astra" }), capabilities: [defineCapability({
+      id: "runtime-preparation", prepare,
+    })] })
+    await expect(runAgentInline(agent, { runtime: "unknown", memo: (_key, create) => create(), waitUntil: task => void task.catch(() => {}) }, { prompt: "hello" }))
+      .rejects.toMatchObject({ code: "AGENT_R0726", fix: expect.stringContaining("configured model") })
+    expect(prepare).not.toHaveBeenCalled()
+  })
+
   it("applies the provider deadline during capability preparation", async () => {
-    const { defineAgent, defineCapability, runAgentInline } = await import("../src/index.ts")
+    const { codexDriver, defineAgent, defineCapability } = await import("../src/index.ts")
+    const { runAgentInline } = await import("../src/internal/agent-run.ts")
     const prepare = vi.fn(async (context: { abortSignal?: AbortSignal }) => {
       const signal = context.abortSignal
       expect(signal).toBeInstanceOf(AbortSignal)
@@ -473,7 +621,7 @@ describe("invocation preflight", () => {
         else signal.addEventListener("abort", () => reject(signal.reason), { once: true })
       })
     })
-    const agent = defineAgent({ runtime: false, driver: { kind: "codex", model: "test" }, capabilities: [defineCapability({ id: "slow-runtime", prepare })] })
+    const agent = defineAgent({ runtime: false, driver: codexDriver({ model: "test" }), capabilities: [defineCapability({ id: "slow-runtime", prepare })] })
     vi.spyOn(agent, "status").mockResolvedValue({ agent: "test", readiness: "ready", checkedAt: new Date().toISOString(), stale: false })
     await expect(runAgentInline(agent, { runtime: "unknown", memo: (_key, create) => create(), waitUntil: task => void task.catch(() => {}) }, { prompt: "hello", timeout: 50 }))
       .rejects.toThrow(/timeout|timed out/i)
@@ -481,9 +629,10 @@ describe("invocation preflight", () => {
   })
 
   it.each(["ready", "unknown", "stale"])("continues preparation for %s provider evidence", async (evidence) => {
-    const { defineAgent, defineCapability, runAgentInline } = await import("../src/index.ts")
+    const { codexDriver, defineAgent, defineCapability } = await import("../src/index.ts")
+    const { runAgentInline } = await import("../src/internal/agent-run.ts")
     const prepare = vi.fn()
-    const agent = defineAgent({ runtime: false, driver: { kind: "codex", model: "test" }, capabilities: [defineCapability({
+    const agent = defineAgent({ runtime: false, driver: codexDriver({ model: "test" }), capabilities: [defineCapability({
       id: "handled-runtime", prepare, input: () => new Response("handled"),
     })] })
     const status = vi.spyOn(agent, "status").mockResolvedValue({
@@ -496,8 +645,9 @@ describe("invocation preflight", () => {
   })
 
   it("lets handled input respond without checking an unavailable provider", async () => {
-    const { defineAgent, defineCapability, runAgentInline } = await import("../src/index.ts")
-    const agent = defineAgent({ runtime: false, driver: { kind: "codex", model: "test" }, capabilities: [defineCapability({ id: "handled", input: () => new Response("handled") })] })
+    const { codexDriver, defineAgent, defineCapability } = await import("../src/index.ts")
+    const { runAgentInline } = await import("../src/internal/agent-run.ts")
+    const agent = defineAgent({ runtime: false, driver: codexDriver({ model: "test" }), capabilities: [defineCapability({ id: "handled", input: () => new Response("handled") })] })
     const status = vi.spyOn(agent, "status").mockResolvedValue({ agent: "test", readiness: "unavailable", checkedAt: new Date().toISOString(), stale: false })
     const result = await runAgentInline(agent, { runtime: "unknown", memo: (_key, create) => create(), waitUntil: task => void task.catch(() => {}) }, { prompt: "hello" })
     expect(await (result as Response).text()).toBe("handled")
@@ -505,10 +655,11 @@ describe("invocation preflight", () => {
   })
 
   it("lets interception respond without checking an unavailable provider", async () => {
-    const { defineAgent, runAgentInline } = await import("../src/index.ts")
+    const { codexDriver, defineAgent } = await import("../src/index.ts")
+    const { runAgentInline } = await import("../src/internal/agent-run.ts")
     const agent = defineAgent({
       runtime: false,
-      driver: { kind: "codex", model: "test" },
+      driver: codexDriver({ model: "test" }),
       intercept: () => "handled",
     })
     const status = vi.spyOn(agent, "status").mockResolvedValue({ agent: "test", readiness: "unavailable", checkedAt: new Date().toISOString(), stale: false })

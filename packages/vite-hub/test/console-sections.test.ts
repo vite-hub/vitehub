@@ -13,7 +13,6 @@ import {
   consoleSectionShortcut,
   consoleSectionShortcutKeys,
   consoleSectionRouteName,
-  isConsoleConnectionsEnabled,
   prioritizeConsoleSectionIds,
   readLastConsoleSection,
   rememberConsoleSection,
@@ -33,50 +32,40 @@ function memoryStorage(initial?: string) {
 }
 
 describe("Console section preferences", () => {
-  it("only advertises Connections when management is mounted", () => {
-    expect(isConsoleConnectionsEnabled({ connections: true }, true)).toBe(true)
-    expect(isConsoleConnectionsEnabled({ connections: { management: false } }, true)).toBe(true)
-    expect(isConsoleConnectionsEnabled({ connections: false }, true)).toBe(false)
-    expect(isConsoleConnectionsEnabled({ connections: { management: true } })).toBe(true)
-    expect(isConsoleConnectionsEnabled({ connections: true })).toBe(false)
-    expect(isConsoleConnectionsEnabled({ connections: { management: false } })).toBe(false)
-  })
-
-  it("derives enabled primitive sections, including Agent-enabled Workflow", () => {
-    expect(resolveConsoleSectionIds({ agent: true, blob: true, connections: true, database: true, kv: true, queue: true, rateLimit: true, sandbox: true, schedule: true, workflow: true, workspace: true })).toEqual([
-      "connections",
+  it("derives enabled primitive sections, and Workflow only from `workflow`", () => {
+    expect(resolveConsoleSectionIds({ agent: true, blob: true, database: true, kv: true, queue: true, rateLimit: true, sandboxTask: true, schedule: true, workflow: true, workspace: true })).toEqual([
       "agents",
+      "skills",
       "usage",
+      "channels",
       "blob",
       "databases",
       "kv",
       "rate-limits",
-      "sandboxes",
+      "sandbox-tasks",
       "workspaces",
       "workflows",
       "queues",
       "schedules",
     ])
-    expect(resolveConsoleSectionIds({ connections: true })).toEqual(["connections"])
-    expect(resolveConsoleSectionIds({ agent: true })).toEqual(["agents", "usage", "workflows"])
-    expect(resolveConsoleSectionIds({ agent: true, preset: "netlify" })).toEqual(["agents", "usage"])
-    expect(resolveConsoleSectionIds({ agent: true, preset: "netlify", workflow: { provider: "vercel" } })).toEqual([
+    expect(resolveConsoleSectionIds({ agent: true })).toEqual(["agents", "skills", "usage", "channels"])
+    expect(resolveConsoleSectionIds({ agent: true, workflow: { driver: "vercel" } })).toEqual([
       "agents",
+      "skills",
       "usage",
+      "channels",
       "workflows",
     ])
-    expect(resolveConsoleSectionIds({ agent: true, workflow: false })).toEqual(["agents", "usage"])
-    expect(resolveConsoleSectionIds({ agent: true, queue: false, schedule: false, workflow: false })).toEqual(["agents", "usage"])
+    expect(resolveConsoleSectionIds({ agent: true, queue: false, schedule: false, workflow: false })).toEqual(["agents", "skills", "usage", "channels"])
     expect(resolveConsoleSectionIds({})).toEqual([])
+    expect(resolveConsoleSectionIds({ comments: true, database: true })).toEqual(["comments", "databases"])
     expect(resolveConsoleSectionIds({ env: true })).toEqual(["env"])
-    expect(resolveConsoleSectionIds({ connections: true })).toEqual(["connections"])
-    expect(resolveConsoleSectionIds({ connections: false })).toEqual([])
     expect(resolveConsoleSectionIds({ env: false })).toEqual([])
   })
 
   it("prioritizes the last active section without losing configured sections", () => {
     expect(prioritizeConsoleSectionIds(["agents", "usage", "kv"], "kv")).toEqual(["kv", "agents", "usage"])
-    expect(prioritizeConsoleSectionIds(["agents", "usage", "blob", "databases", "kv", "rate-limits", "sandboxes", "workspaces", "workflows", "queues", "schedules"], "schedules")).toEqual([
+    expect(prioritizeConsoleSectionIds(["agents", "usage", "blob", "databases", "kv", "rate-limits", "sandbox-tasks", "workspaces", "workflows", "queues", "schedules"], "schedules")).toEqual([
       "schedules",
       "agents",
       "usage",
@@ -84,7 +73,7 @@ describe("Console section preferences", () => {
       "databases",
       "kv",
       "rate-limits",
-      "sandboxes",
+      "sandbox-tasks",
       "workspaces",
       "workflows",
       "queues",
@@ -126,19 +115,21 @@ describe("Console section routes", () => {
     }
     expect(client).toContain("subscribeConsoleNavigation(sectionsBase, addContributedRoutes)")
     expect(client).toContain("const name = consoleSectionRouteName(section)")
-    expect(client).toContain('return router.resolve(to.fullPath).matched.length > 0 ? to.fullPath : { name: "vitehub-console" }')
+    expect(client).toContain("consolePendingSectionRoute,")
+    expect(client).toContain("return resolveConsoleSectionDeepLink(router, to, async () => {")
   })
 })
 
 describe("Console section groups", () => {
-  it("groups the rail by purpose, keeps the navigation order, and puts unknown sections last", () => {
-    const ids = ["env", "connections", "agents", "usage", "blob", "databases", "email", "kv", "rate-limits", "sandboxes", "workspaces", "workflows", "queues", "schedules", "custom-tool"]
+  it("groups the sidebar by purpose, keeps the navigation order, and puts unknown sections last", () => {
+    const ids = ["env", "agents", "usage", "comments", "blob", "databases", "auth", "email", "kv", "rate-limits", "sandbox-tasks", "workspaces", "workflows", "queues", "schedules", "custom-tool"]
     const groups = groupConsoleSections(ids.map(id => ({ id }))).map(group => group.map(section => section.id))
     expect(groups).toEqual([
-      ["agents", "usage"],
+      ["comments"],
       ["blob", "databases", "kv", "workspaces"],
-      ["sandboxes", "workflows", "queues", "schedules"],
-      ["env", "connections", "email", "rate-limits"],
+      ["auth", "email"],
+      ["agents", "usage"],
+      ["env", "rate-limits", "sandbox-tasks", "workflows", "queues", "schedules"],
       ["custom-tool"],
     ])
   })
@@ -152,9 +143,10 @@ describe("Console section groups", () => {
   })
 
   it("labels every group and resolves the group of one section", () => {
-    expect(consoleSectionGroupIds.map(group => consoleSectionGroupLabels[group])).toEqual(["Agents", "Data", "Runtime", "Platform", "More"])
-    expect(resolveConsoleSectionGroup("usage")).toBe("agents")
+    expect(consoleSectionGroupIds.map(group => consoleSectionGroupLabels[group])).toEqual(["Site", "Data", "Users", "AI", "Runtime", "More"])
+    expect(resolveConsoleSectionGroup("usage")).toBe("ai")
     expect(resolveConsoleSectionGroup("schedules")).toBe("runtime")
+    expect(resolveConsoleSectionGroup("connections")).toBe("runtime")
     expect(resolveConsoleSectionGroup("custom-tool")).toBe("more")
     expect(resolveConsoleSectionGroup("constructor")).toBe("more")
   })
@@ -172,21 +164,34 @@ describe("Console Go to shortcuts", () => {
 
   it("keeps the documented chords stable", () => {
     expect(consoleOverviewShortcut).toEqual(["g", "o"])
-    expect(Object.fromEntries(Object.keys(consoleSectionShortcutKeys).map(section => [section, consoleSectionShortcut(section)?.join(" ")]))).toEqual({
+    expect(
+      Object.fromEntries(
+        Object.keys(consoleSectionShortcutKeys).map(section => [section, consoleSectionShortcut(section)?.join(" ")]),
+      ),
+    ).toEqual({
+      auth: "g h",
       agents: "g a",
+      content: "g t",
+      skills: "g i",
+      comments: "g n",
       usage: "g u",
+      channels: "g v",
+      "mcp-client": "g p",
       databases: "g d",
       kv: "g k",
+      cache: "g j",
+      logs: "g l",
       blob: "g b",
       workspaces: "g w",
       workflows: "g f",
       queues: "g q",
       schedules: "g s",
-      sandboxes: "g x",
+      "sandbox-tasks": "g x",
       env: "g e",
-      connections: "g c",
       email: "g m",
       "rate-limits": "g r",
+      site: "g c",
+      setup: "g y",
     })
   })
 

@@ -1,13 +1,17 @@
 import { createMessage, defineAgent } from "@vite-hub/agent"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "@vite-hub/agent/server"
-import { describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { consoleRpcHeader, consoleRpcMethods } from "../src/console/runtime/rpc.ts"
+import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
+import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleAgentDefinitions } from "../src/console/runtime/server/agents.ts"
 import { installConsoleInvocations } from "../src/console/runtime/server/invocations.ts"
 
 import type { AgentRunContext, MessagePart } from "@vite-hub/agent"
+import { installViteHubConsoleOperations } from "./support/console-operations.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
+import { signedConsoleAccess } from "./support/console-signature.ts"
+import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
 
 function setup() {
   const run = vi.fn((_context: AgentRunContext) => "From the requested receipt date.")
@@ -23,15 +27,15 @@ function setup() {
     projectRoot: root,
   })
   const waitUntil = vi.fn((_task: Promise<unknown>) => undefined)
-  const send = (body: unknown, method: "GET" | "POST" = "POST") => handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc/__call", {
-    body: JSON.stringify({ method: consoleRpcMethods.agentInvocations, input: { agent: "history-fixture", body, method } }),
+  const send = async (body: Record<string, unknown>, sign: (request: Request) => Promise<Request> = async request => request) => handleConsoleRpcRequest(await sign(new Request("http://vitehub.local/_vitehub/rpc", {
+    body: operationRpcBody("agents.invoke", { agent: "history-fixture", ...body }),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
     method: "POST",
-  }), { waitUntil })
+  })), { waitUntil })
   return {
     invocations,
-    async request(body: unknown, method: "GET" | "POST" = "POST"): Promise<unknown> {
-      return (await send(body, method)).json()
+    async request(body: Record<string, unknown>, sign?: (request: Request) => Promise<Request>): Promise<unknown> {
+      return operationRpcResponseResult(await send(body, sign))
     },
     send,
     run,
@@ -39,7 +43,25 @@ function setup() {
   }
 }
 
+beforeEach(async () => {
+  await installViteHubConsoleOperations()
+})
+
 describe("Console invocation history", () => {
+  it("preserves the signed Invoker without a console.authorize callback", async () => {
+    const fixture = setup()
+    const signer = await signedConsoleAccess()
+    try {
+      expect(await fixture.request({ prompt: "Use my capabilities." }, request => signer.sign(request, { id: "editor", name: "Ada" }))).toMatchObject({ ok: true })
+      await vi.waitFor(() => expect(fixture.run).toHaveBeenCalledOnce())
+      expect(fixture.run.mock.calls[0]![0].invoker).toMatchObject({ id: "editor", kind: "authUser", meta: { authUserId: "editor" } })
+    }
+    finally {
+      signer.restore()
+      installConsoleAccess({ mode: "open" })
+    }
+  })
+
   it("carries validated history and the new prompt through RPC into the journal", async () => {
     const fixture = setup()
     const messages = [
@@ -69,7 +91,7 @@ describe("Console invocation history", () => {
     const fixture = setup()
     const response = await fixture.send({ prompt: "Start." })
     expect(response.status).toBe(202)
-    await expect(response.json()).resolves.toMatchObject({ ok: true, value: { agent: "history-fixture" } })
+    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ ok: true, value: { agent: "history-fixture" } })
     await vi.waitFor(() => expect(fixture.run).toHaveBeenCalledOnce())
   })
 
@@ -149,9 +171,9 @@ describe("Console invocation history", () => {
     expect(fixture.run).not.toHaveBeenCalled()
   })
 
-  it("rejects non-POST invocation requests", async () => {
+  it("rejects an invocation without a prompt before it starts the Agent", async () => {
     const fixture = setup()
-    expect(await fixture.request({ prompt: "Follow up." }, "GET")).toMatchObject({ ok: false, status: 405 })
+    expect(await fixture.request({})).toMatchObject({ code: "INTERNAL_R0022", ok: false, status: 400 })
     expect(fixture.run).not.toHaveBeenCalled()
   })
 })

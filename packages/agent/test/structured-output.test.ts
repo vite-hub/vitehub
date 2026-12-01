@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { ViteHubError } from "@vite-hub/runtime"
-import { defineAgent, runAgentInline, streamAgentInline } from "../src/index.ts"
+import { defineAgent } from "../src/index.ts"
+import { runAgentInline, streamAgentInline } from "../src/internal/agent-run.ts"
 
 import type { AgentRuntimeContext } from "../src/index.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
@@ -59,6 +60,24 @@ describe("Agent structured output", () => {
       message: "[vitehub] Agent output is not valid JSON.",
       name: "ViteHubError",
     })
+  })
+
+  it.each([
+    ["a provider reasoning event", { id: "reasoning_summary_text:rs_1:0", text: "**Checking the summary**", type: "reasoning-delta" }],
+    ["text marked as reasoning", { delta: "Private reasoning.", phase: "reasoning", type: "text-delta" }],
+  ])("keeps %s out of streamed structured output", async (_label, reasoning) => {
+    const agent = defineAgent({
+      driver: {
+        output: { schema: summarySchema() },
+        run: async function* () {
+          yield reasoning
+          yield { text: JSON.stringify({ summary: "All checks passed.", title: "Done" }), type: "text-delta" as const }
+        },
+      },
+      runtime: false,
+    })
+
+    await expect(runAgentInline(agent, runtime(), {})).resolves.toEqual({ summary: "All checks passed.", title: "Done" })
   })
 
   it("preserves custom schema failures exactly", async () => {

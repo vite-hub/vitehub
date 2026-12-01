@@ -2,33 +2,46 @@ import { AsyncLocalStorage } from "node:async_hooks"
 
 import { isPlainObject } from "@vite-hub/internal/object"
 import { getCloudflareEnv, setActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
-import { hasRuntimeType } from "@vite-hub/runtime/internal/runtime-type"
 
-import type { QueueClient, QueueDefinition, QueueDefinitionRegistry, QueueProviderOptions, ResolvedQueueOptions } from "../../types.ts"
+import type { QueueClient, QueueDefinition, QueueDefinitionRegistry, QueueJobStore } from "../../types.ts"
+import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "./types.ts"
 import { queueErrorDiagnostics } from "../../error-diagnostics.ts"
 
-export type QueueRuntimeClientFactory = (options: QueueProviderOptions) => QueueClient | Promise<QueueClient>
+export type QueueRuntimeClientFactory = (options: QueueRuntimeDriverOptions) => QueueClient | Promise<QueueClient>
 
-let runtimeConfig: false | ResolvedQueueOptions | undefined
+let runtimeConfig: false | QueueRuntimeOptions | undefined
 let runtimeClientFactory: QueueRuntimeClientFactory | undefined
 let registryOverride: QueueDefinitionRegistry | undefined
+let jobStore: (() => Promise<QueueJobStore> | QueueJobStore) | undefined
 
 const queueEventStorage = new AsyncLocalStorage<unknown>()
 let queueEventDefaults: unknown
 const queueClientCache = new Map<string, Promise<QueueClient>>()
 
-export function missingQueueDefinitionError(): Error {
-  return queueErrorDiagnostics.QUEUE_R0013({ message: "Missing queue definition." })
+export function missingQueueDefinitionError(queue: string): Error {
+  return queueErrorDiagnostics.QUEUE_DEFINITION_NOT_FOUND({ queue })
 }
 
-export function setQueueRuntimeConfig(config: false | ResolvedQueueOptions | undefined, createClient?: QueueRuntimeClientFactory): void {
+export function setQueueRuntimeConfig(config: false | QueueRuntimeOptions | undefined, createClient?: QueueRuntimeClientFactory): void {
   runtimeConfig = config
   runtimeClientFactory = createClient
   if (typeof config === "undefined") queueEventDefaults = undefined
   queueClientCache.clear()
 }
 
-export function getQueueRuntimeConfig(): false | ResolvedQueueOptions | undefined {
+/**
+ * The stored jobs of a provider that does not keep them in this package's process state. The generated server sets it
+ * for the postgres provider, so the Queue operations read jobs without importing the Postgres driver.
+ */
+export function setQueueRuntimeJobStore(store: (() => Promise<QueueJobStore> | QueueJobStore) | undefined): void {
+  jobStore = store
+}
+
+export async function getQueueRuntimeJobStore(): Promise<QueueJobStore | undefined> {
+  return await jobStore?.()
+}
+
+export function getQueueRuntimeConfig(): false | QueueRuntimeOptions | undefined {
   return runtimeConfig
 }
 
@@ -62,12 +75,16 @@ export function setQueueRuntimeRegistry(registry: QueueDefinitionRegistry | unde
   queueClientCache.clear()
 }
 
+/** The names of the Queue Definitions that this runtime loads, sorted. */
+export function listQueueDefinitionNames(): string[] {
+  return registryOverride ? Object.keys(registryOverride).sort() : []
+}
+
 export function getOrCreateQueueClient(name: string, createClient: () => Promise<QueueClient>): Promise<QueueClient> {
   const existing = queueClientCache.get(name)
   if (existing) return existing
 
   const pending = createClient().catch((error) => {
-    // Runtime replacement can install a newer client while this creation is pending.
     if (queueClientCache.get(name) === pending) queueClientCache.delete(name)
     throw error
   })
@@ -78,7 +95,7 @@ export function getOrCreateQueueClient(name: string, createClient: () => Promise
 function isQueueDefinition(value: unknown): value is QueueDefinition {
   return isPlainObject(value)
     && Object.hasOwn(value, "handler")
-    && hasRuntimeType(value.handler, "function")
+    && typeof value.handler === "function"
 }
 
 export async function loadQueueDefinition(name: string): Promise<QueueDefinition | undefined> {

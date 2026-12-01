@@ -1,6 +1,8 @@
-import type { KVListOptions, ResolvedDenoKVStoreConfig } from "../types.ts"
+import { invariant } from "@vite-hub/internal/invariant"
+import type { KVPageOptions, ResolvedDenoKVStoreConfig } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
+import { createCursorHistory, recordCursor } from "./cursor-history.ts"
 
 type DenoKVKey = [unknown, ...unknown[]]
 type ViteHubDenoKVKey = [string]
@@ -11,14 +13,25 @@ interface DenoKVEntry<T = unknown> {
   versionstamp: string | null
 }
 
+interface DenoKVAtomicOperation {
+  check: (...checks: Array<{ key: DenoKVKey; versionstamp: string | null }>) => DenoKVAtomicOperation
+  commit: () => Promise<{ ok: boolean }>
+  set: (key: DenoKVKey, value: unknown, options?: { expireIn: number }) => DenoKVAtomicOperation
+}
+
 interface DenoKV {
+  atomic: () => DenoKVAtomicOperation
   close?: () => void
   delete: (key: DenoKVKey) => Promise<void>
   // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This models Deno KV's caller-typed get contract.
   get: <T = unknown>(key: DenoKVKey) => Promise<DenoKVEntry<T>>
-  list: <T = unknown>(selector: { prefix: [] }, options?: { cursor?: string; limit?: number }) => AsyncIterable<DenoKVEntry<T>> & { cursor?: string }
+  list: (selector: DenoKVSelector, options?: { cursor?: string; limit?: number }) => AsyncIterable<DenoKVEntry<unknown>> & { cursor?: string }
   set: <T = unknown>(key: DenoKVKey, value: T, options?: { expireIn: number }) => Promise<unknown>
 }
+
+type DenoKVSelector = { prefix: [] } | { prefix: [], start: ViteHubDenoKVKey }
+
+const MAX_DENO_KEY_BYTES = 2_048
 
 interface DenoRuntime {
   openKv?: (path?: string) => Promise<DenoKV>
@@ -34,12 +47,27 @@ function toDenoKey(key: string): ViteHubDenoKVKey {
 }
 
 function fromDenoKey(key: DenoKVKey): string | undefined {
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Deno KV keys are untrusted structured values and only one-string keys belong to this adapter.
   return key.length === 1 && typeof key[0] === "string" ? key[0] : undefined
 }
 
+function canMatchStoredKey(prefix: string): boolean {
+  const nulBytes = prefix.split("\0").length - 1
+  return 2 + new TextEncoder().encode(prefix).length + nulBytes <= MAX_DENO_KEY_BYTES
+}
+
+function sortsAfterPrefix(key: DenoKVKey, prefix: string): boolean {
+  const [part] = key
+  if (typeof part !== "string") return !(part instanceof Uint8Array)
+  if (part.startsWith(prefix)) return false
+  const prefixCodePoints = prefix[Symbol.iterator]()
+  for (const character of part) {
+    const prefixCharacter = prefixCodePoints.next().value
+    if (prefixCharacter === undefined || character !== prefixCharacter) return (character.codePointAt(0) ?? 0) > (prefixCharacter?.codePointAt(0) ?? -1)
+  }
+  return false
+}
+
 function toDenoExpireIn(ttl: unknown): { expireIn: number } | undefined {
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Match unstorage's TTL normalization at the write-options boundary.
   if (typeof ttl !== "number" || !Number.isFinite(ttl) || ttl <= 0) return undefined
   const expireIn = Math.max(1, Math.ceil(ttl * 1_000))
   return Number.isSafeInteger(expireIn) ? { expireIn } : undefined
@@ -47,13 +75,18 @@ function toDenoExpireIn(ttl: unknown): { expireIn: number } | undefined {
 
 export default function createDenoKVDriver(options: ResolvedDenoKVStoreConfig = { driver: "deno-kv" }): KVRuntimeDriver {
   let kvPromise: Promise<DenoKV> | undefined
+  let disposed = false
+  let disposal: Promise<void> | undefined
+  const cursorNamespace = `deno-kv:${options.path ?? "default"}`
+  const cursorHistories = createCursorHistory(cursorNamespace)
 
   function open(): Promise<DenoKV> {
+    if (disposed) return Promise.reject(new Error("KV storage has been disposed."))
     if (kvPromise) return kvPromise
     const pending = (async () => {
       const openKv = getDenoRuntime()?.openKv
       if (!openKv) {
-        throw kvErrorDiagnostics.KV_R0001({ message: "[vitehub] Deno KV requires Deno.openKv(). The runtime must be Deno with KV enabled, or the KV Store needs another driver." })
+        throw kvErrorDiagnostics.KV_DENO_KV_UNAVAILABLE()
       }
       return openKv(options.path)
     })()
@@ -68,8 +101,10 @@ export default function createDenoKVDriver(options: ResolvedDenoKVStoreConfig = 
     const kv = await open()
     const keys: DenoKVKey[] = []
 
-    // ponytail: Deno KV lists structured keys; scan/filter keeps ViteHub string-prefix keys correct.
-    for await (const entry of kv.list({ prefix: [] })) {
+    if (!canMatchStoredKey(base)) return keys
+
+    for await (const entry of kv.list(base ? { prefix: [], start: [base] } : { prefix: [] })) {
+      if (sortsAfterPrefix(entry.key, base)) break
       const key = fromDenoKey(entry.key)
       if (key?.startsWith(base)) keys.push(entry.key)
     }
@@ -86,11 +121,21 @@ export default function createDenoKVDriver(options: ResolvedDenoKVStoreConfig = 
         await kv.delete(key)
       }
     },
-    async dispose() {
-      if (!kvPromise) return
-      const kv = await kvPromise
-      kv.close?.()
-      kvPromise = undefined
+    dispose() {
+      return disposal ??= (async () => {
+        disposed = true
+        cursorHistories.clear()
+        try {
+          if (kvPromise) {
+            const kv = await kvPromise
+            kv.close?.()
+            kvPromise = undefined
+          }
+        }
+        finally {
+          cursorHistories.clear()
+        }
+      })()
     },
     async getItem(key) {
       const entry = await (await open()).get(toDenoKey(key))
@@ -99,20 +144,59 @@ export default function createDenoKVDriver(options: ResolvedDenoKVStoreConfig = 
     async getKeys(base = "") {
       return (await matchingKeys(base)).flatMap(key => fromDenoKey(key) ?? []).sort()
     },
-    async listKeys({ cursor, limit, prefix = "" }: KVListOptions) {
-      const iterator = (await open()).list({ prefix: [] }, { cursor, limit })
-      const keys: string[] = []
-      for await (const entry of iterator) {
-        const key = fromDenoKey(entry.key)
-        if (key?.startsWith(prefix)) keys.push(key)
+    async listKeys({ cursor, limit, prefix = "" }: KVPageOptions) {
+      invariant(!disposed, "a KV store is open while the app runs, because Nitro disposes it only when it closes")
+      const continuation = cursor ? cursorHistories.take(cursor) : { providerCursor: undefined, history: new Set<string>(), namespace: cursorNamespace }
+      try {
+        const cursors = continuation.history
+        const keys: string[] = []
+        if (!canMatchStoredKey(prefix)) {
+          cursorHistories.complete(cursor)
+          return { keys }
+        }
+        const selector: DenoKVSelector = prefix && !continuation.providerCursor ? { prefix: [], start: [prefix] } : { prefix: [] }
+        const iterator = (await open()).list(selector, { cursor: continuation.providerCursor, limit })
+        let pastPrefix = false
+        for await (const entry of iterator) {
+          if (sortsAfterPrefix(entry.key, prefix)) {
+            pastPrefix = true
+            break
+          }
+          const key = fromDenoKey(entry.key)
+          if (key?.startsWith(prefix)) keys.push(key)
+        }
+        if (pastPrefix || !iterator.cursor) {
+          cursorHistories.complete(cursor)
+          return { keys }
+        }
+        invariant(!disposed, "a KV store is open while the app runs, because Nitro disposes it only when it closes")
+        if (cursors.has(iterator.cursor)) {
+          throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: "Deno KV list returned a repeated pagination cursor." })
+        }
+        if (!recordCursor(cursors, iterator.cursor)) {
+          throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: "Deno KV returned a pagination cursor longer than 8 KiB." })
+        }
+        const nextCursor = cursorHistories.store(iterator.cursor, cursors)
+        cursorHistories.complete(cursor)
+        return { keys, cursor: nextCursor }
+      } catch (error) {
+        if (cursor && !disposed) cursorHistories.restore(cursor, continuation)
+        throw error
       }
-      return iterator.cursor ? { keys, cursor: iterator.cursor } : { keys }
     },
     async hasItem(key) {
       return (await (await open()).get(toDenoKey(key))).versionstamp !== null
     },
     async removeItem(key) {
       await (await open()).delete(toDenoKey(key))
+    },
+    async setIfAbsentItem(key, value, ttl) {
+      const denoKey = toDenoKey(key)
+      const result = await (await open()).atomic()
+        .check({ key: denoKey, versionstamp: null })
+        .set(denoKey, value, toDenoExpireIn(ttl))
+        .commit()
+      return result.ok
     },
     async setItem(key, value, writeOptions) {
       await (await open()).set(toDenoKey(key), value, toDenoExpireIn(writeOptions?.ttl))

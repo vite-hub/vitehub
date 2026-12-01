@@ -1,16 +1,22 @@
 {
   "name": "@vite-hub/agent",
-  "version": "0.0.4",
+  "version": "0.6.1",
   "description": "Agent DX layer and Vite integration for ViteHub.",
   "keywords": [
     "agent",
+    "agent-harness",
     "ai",
+    "ai-agents",
+    "ai-sdk",
     "cloudflare",
+    "coding-agent",
+    "llm",
+    "typescript",
     "vercel",
     "vite",
     "vitehub"
   ],
-  "homepage": "https://github.com/vite-hub/vitehub#readme",
+  "homepage": "https://vitehub.dev",
   "bugs": "https://github.com/vite-hub/vitehub/issues",
   "license": "Apache-2.0",
   "author": "onmax <maximogarciamtnez@gmail.com>",
@@ -28,8 +34,8 @@
   "types": "./dist/index.d.ts",
   "imports": {
     "#vitehub/agent/registry": {
-      "types": "./dist/runtime/empty-registry.d.ts",
-      "default": "./dist/runtime/empty-registry.js"
+      "types": "./dist/runtime/registry.d.ts",
+      "default": "./dist/runtime/registry.js"
     },
     "#vitehub/agent/provider-agent": {
       "types": "./dist/provider-agent.d.ts",
@@ -41,182 +47,235 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    },
-    "./ai-sdk": {
-      "types": "./dist/ai-sdk.d.ts",
-      "import": "./dist/ai-sdk.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./capabilities": {
       "types": "./dist/capabilities.d.ts",
-      "import": "./dist/capabilities.js"
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
     },
     "./channels": {
       "types": "./dist/channels.d.ts",
-      "import": "./dist/channels.js"
+      "import": "./dist/channels.js",
+      "default": "./dist/channels.js"
     },
     "./cli": {
       "types": "./dist/cli.d.ts",
-      "import": "./dist/cli.js"
+      "import": "./dist/cli.js",
+      "default": "./dist/cli.js"
     },
     "./cloudflare": {
       "types": "./dist/cloudflare.d.ts",
-      "import": "./dist/cloudflare.js"
+      "import": "./dist/cloudflare.js",
+      "default": "./dist/cloudflare.js"
     },
     "./cloudflare/state": {
       "types": "./dist/cloudflare/state.d.ts",
-      "import": "./dist/cloudflare/state.js"
+      "import": "./dist/cloudflare/state.js",
+      "default": "./dist/cloudflare/state.js"
+    },
+    "./durability": {
+      "types": "./dist/durability.d.ts",
+      "import": "./dist/durability.js",
+      "default": "./dist/durability.js"
+    },
+    "./env-identity": {
+      "types": "./dist/env-identity.d.ts",
+      "import": "./dist/env-identity.js",
+      "default": "./dist/env-identity.js"
     },
     "./eval": {
       "types": "./dist/eval.d.ts",
-      "import": "./dist/eval.js"
+      "import": "./dist/eval.js",
+      "default": "./dist/eval.js"
     },
-    "./eve": {
-      "types": "./dist/eve.d.ts",
-      "import": "./dist/eve.js"
+    "./internal/agent-emulator-cli": {
+      "types": "./dist/internal/agent-emulator-cli.d.ts",
+      "import": "./dist/internal/agent-emulator-cli.js",
+      "default": "./dist/internal/agent-emulator-cli.js"
     },
-    "./evlog": {
-      "types": "./dist/evlog.d.ts",
-      "import": "./dist/evlog.js"
+    "./internal/agent-invocations-cli": {
+      "types": "./dist/internal/agent-invocations-cli.d.ts",
+      "import": "./dist/internal/agent-invocations-cli.js",
+      "default": "./dist/internal/agent-invocations-cli.js"
     },
-    "./evlog/posthog": {
-      "types": "./dist/evlog/posthog.d.ts",
-      "import": "./dist/evlog/posthog.js"
+    "./internal/agent-state-cli": {
+      "types": "./dist/internal/agent-state-cli.d.ts",
+      "import": "./dist/internal/agent-state-cli.js",
+      "default": "./dist/internal/agent-state-cli.js"
     },
-    "./gateways": {
-      "types": "./dist/gateways.d.ts",
-      "import": "./dist/gateways.js"
+    "./internal/default-invocations": {
+      "types": "./dist/internal/default-invocations.d.ts",
+      "import": "./dist/internal/default-invocations.js",
+      "default": "./dist/internal/default-invocations.js"
     },
-    "./invocations/d1": {
-      "types": "./dist/invocations/d1.d.ts",
-      "import": "./dist/invocations/d1.js"
+    "./internal/default-invocations-core": {
+      "types": "./dist/internal/default-invocations-core.d.ts",
+      "import": "./dist/internal/default-invocations-core.js",
+      "default": "./dist/internal/default-invocations-core.js"
     },
-    "./invocations/sqlite": {
-      "types": "./dist/invocations/sqlite.d.ts",
-      "import": "./dist/invocations/sqlite.js"
+    "./internal/default-invocations-libsql": {
+      "types": "./dist/internal/default-invocations-libsql.d.ts",
+      "import": "./dist/internal/default-invocations-libsql.js",
+      "default": "./dist/internal/default-invocations-libsql.js"
+    },
+    "./invocations": {
+      "types": "./dist/invocations/index.d.ts",
+      "import": "./dist/invocations/index.js",
+      "default": "./dist/invocations/index.js"
+    },
+    "./invocations/app": {
+      "types": "./dist/invocations/app.d.ts",
+      "import": "./dist/invocations/app.js",
+      "default": "./dist/invocations/app.js"
+    },
+    "./invocations/database": {
+      "types": "./dist/invocations/database.d.ts",
+      "import": "./dist/invocations/database.js",
+      "default": "./dist/invocations/database.js"
+    },
+    "./invocations/drizzle": {
+      "types": "./dist/invocations/drizzle.d.ts",
+      "import": "./dist/invocations/drizzle.js",
+      "default": "./dist/invocations/drizzle.js"
+    },
+    "./invocations/postgres": {
+      "types": "./dist/invocations/postgres.d.ts",
+      "import": "./dist/invocations/postgres.js",
+      "default": "./dist/invocations/postgres.js"
     },
     "./mcp": {
       "types": "./dist/mcp.d.ts",
-      "import": "./dist/mcp.js"
-    },
-    "./mcp/stdio": {
-      "types": "./dist/mcp/stdio.d.ts",
-      "import": "./dist/mcp/stdio.js"
+      "import": "./dist/mcp.js",
+      "default": "./dist/mcp.js"
     },
     "./messages": {
       "types": "./dist/messages.d.ts",
-      "import": "./dist/messages.js"
+      "import": "./dist/messages.js",
+      "default": "./dist/messages.js"
     },
     "./observability": {
       "types": "./dist/observability.d.ts",
-      "import": "./dist/observability.js"
+      "import": "./dist/observability.js",
+      "default": "./dist/observability.js"
     },
     "./observability/host": {
       "types": "./dist/observability/host.d.ts",
-      "import": "./dist/observability/host.js"
+      "import": "./dist/observability/host.js",
+      "default": "./dist/observability/host.js"
     },
     "./observability/posthog": {
       "types": "./dist/observability/posthog.d.ts",
-      "import": "./dist/observability/posthog.js"
+      "import": "./dist/observability/posthog.js",
+      "default": "./dist/observability/posthog.js"
     },
-    "./output": {
-      "types": "./dist/output.d.ts",
-      "import": "./dist/output.js"
+    "./page": {
+      "types": "./dist/page.d.ts",
+      "import": "./dist/page.js",
+      "default": "./dist/page.js"
     },
-    "./presets/babysitter": {
-      "types": "./dist/presets/babysitter.d.ts",
-      "import": "./dist/presets/babysitter.js"
-    },
-    "./presets/workspace": {
-      "types": "./dist/presets/workspace.d.ts",
-      "import": "./dist/presets/workspace.js"
-    },
-    "./runtime/empty-registry": {
-      "types": "./dist/runtime/empty-registry.d.ts",
-      "import": "./dist/runtime/empty-registry.js"
-    },
-    "./runtime/invocations-dev": {
-      "types": "./dist/runtime/invocations-dev.d.ts",
-      "import": "./dist/runtime/invocations-dev.js"
-    },
-    "./runtime/process": {
-      "types": "./dist/runtime/process.d.ts",
-      "import": "./dist/runtime/process.js"
-    },
-    "./runtime/workflow": {
-      "types": "./dist/runtime/workflow.d.ts",
-      "import": "./dist/runtime/workflow.js"
+    "./process": {
+      "types": "./dist/process.d.ts",
+      "import": "./dist/process.js",
+      "default": "./dist/process.js"
     },
     "./server": {
       "types": "./dist/server.d.ts",
-      "import": "./dist/server.js"
-    },
-    "./server/github": {
-      "types": "./dist/server/github.d.ts",
-      "import": "./dist/server/github.js"
-    },
-    "./server/github-inbox": {
-      "types": "./dist/server/github-inbox.d.ts",
-      "import": "./dist/server/github-inbox.js"
+      "import": "./dist/server.js",
+      "default": "./dist/server.js"
     },
     "./server/internal": {
       "types": "./dist/server/internal.d.ts",
-      "import": "./dist/server/internal.js"
+      "import": "./dist/server/internal.js",
+      "default": "./dist/server/internal.js"
     },
-    "./server/workspace": {
-      "types": "./dist/server/workspace.d.ts",
-      "import": "./dist/server/workspace.js"
+    "./sessions": {
+      "types": "./dist/sessions.d.ts",
+      "import": "./dist/sessions.js",
+      "default": "./dist/sessions.js"
     },
-    "./state/sqlite": {
-      "types": "./dist/state/sqlite.d.ts",
-      "import": "./dist/state/sqlite.js"
+    "./state": {
+      "types": "./dist/state.d.ts",
+      "import": "./dist/state.js",
+      "default": "./dist/state.js"
+    },
+    "./state/postgres": {
+      "types": "./dist/state/postgres.d.ts",
+      "import": "./dist/state/postgres.js",
+      "default": "./dist/state/postgres.js"
     },
     "./test": {
       "types": "./dist/test.d.ts",
-      "import": "./dist/test.js"
+      "import": "./dist/test.js",
+      "default": "./dist/test.js"
+    },
+    "./test/emulate-models": {
+      "types": "./dist/test/emulate-models.d.ts",
+      "import": "./dist/test/emulate-models.js",
+      "default": "./dist/test/emulate-models.js"
+    },
+    "./ui": {
+      "types": "./dist/ui.d.ts",
+      "import": "./dist/ui.js",
+      "default": "./dist/ui.js"
+    },
+    "./ui/vue": {
+      "types": "./dist/ui/vue.d.ts",
+      "import": "./dist/ui/vue.js",
+      "default": "./dist/ui/vue.js"
+    },
+    "./usage": {
+      "types": "./dist/usage.d.ts",
+      "import": "./dist/usage.js",
+      "default": "./dist/usage.js"
     },
     "./vite": {
       "types": "./dist/vite.d.ts",
-      "import": "./dist/vite.js"
+      "import": "./dist/vite.js",
+      "default": "./dist/vite.js"
     },
     "./vue": {
       "types": "./dist/vue.d.ts",
-      "import": "./dist/vue.js"
+      "import": "./dist/vue.js",
+      "default": "./dist/vue.js"
     },
-    "./package.json": "./package.json",
-    "./env-identity": {
-      "types": "./dist/env-identity.d.ts",
-      "import": "./dist/env-identity.js"
-    }
+    "./package.json": "./package.json"
   },
   "scripts": {
     "build": "vp pack",
     "dev": "vp pack --watch",
-    "typecheck": "tsc --noEmit -p ./tsconfig.json",
-    "test": "vp run -t @vite-hub/agent#build && vp test && node test/run-node-tests.mjs test/browser-smoke-cleanup.test.mjs"
+    "typecheck": "vp run --cache -t @vite-hub/agent#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
+    "test": "vp run --cache -t @vite-hub/agent#build && vp test && node test/run-node-tests.mjs test/browser-smoke-cleanup.test.mjs"
   },
   "dependencies": {
-    "@ai-sdk/gateway": "catalog:ai",
-    "@cfworker/json-schema": "4.1.1",
+    "@ai-sdk/openai": "catalog:ai",
+    "@ai-sdk/provider": "catalog:ai",
+    "@cfworker/json-schema": "4.1.6",
     "@chat-adapter/telegram": "catalog:chat",
+    "@chat-adapter/web": "catalog:chat",
     "@libsql/client": "catalog:database",
+    "@sqlite.org/sqlite-wasm": "catalog:database",
     "@modelcontextprotocol/sdk": "catalog:ai",
     "@standard-schema/spec": "catalog:runtime",
     "@valibot/to-json-schema": "catalog:runtime",
-    "@t3tools/provider-runtime": "catalog:",
-    "@vercel/connect": "2.4.0",
     "@vercel/nft": "catalog:vercel",
-    "@vite-hub/box": "workspace:*",
+    "@vite-hub/channels": "workspace:*",
     "@vite-hub/env": "workspace:*",
+    "@vite-hub/gateways": "workspace:*",
     "@vite-hub/markdown-template": "workspace:*",
     "@vite-hub/rate-limit": "workspace:*",
     "@vite-hub/runtime": "workspace:*",
+    "@vite-hub/sandbox": "workspace:*",
+    "@vite-hub/web-container": "workspace:*",
     "@vite-hub/workspace": "workspace:*",
     "ai": "catalog:ai",
+    "birpc": "catalog:runtime",
     "chat": "catalog:chat",
     "comark": "catalog:markdown",
-    "effect": "catalog:effect",
-    "esbuild": "catalog:esbuild-v27",
+    "exsolve": "catalog:unjs",
+    "h3": "catalog:unjs",
+    "magic-string": "^1.4.5",
     "nostics": "catalog:runtime",
     "proper-lockfile": "catalog:",
     "valibot": "catalog:runtime"
@@ -226,19 +285,32 @@
     "advocaat": "catalog:ai",
     "@ai-sdk/mcp": "catalog:ai",
     "@chat-adapter/discord": "catalog:chat",
-    "@github-tools/eve-extension": "0.7.0",
+    "@chat-adapter/slack": "catalog:chat",
+    "@chat-adapter/teams": "catalog:chat",
+    "@emulators/ai": "0.14.0",
+    "@emulators/core": "0.14.0",
     "@types/json-schema": "catalog:ai",
     "@types/mdast": "catalog:markdown",
     "@types/node": "catalog:tooling",
     "@types/proper-lockfile": "catalog:",
+    "@ui-sdk/core": "0.1.0-beta.20",
     "@vercel/functions": "catalog:vercel",
     "@vite-hub/connections": "workspace:*",
+    "@vite-hub/forge": "workspace:*",
     "@vite-hub/internal": "workspace:*",
+    "@vite-hub/kv": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
+    "@vite-hub/source": "workspace:*",
     "@vite-hub/workflow": "workspace:*",
+    "@whatwg-node/node-fetch": "0.9.4",
+    "drizzle-kit": "catalog:database",
+    "drizzle-orm": "catalog:database",
+    "emulate": "0.14.0",
+    "esbuild": "catalog:tooling",
     "evalite": "catalog:ai",
-    "eve": "0.46.1",
     "miniflare": "4.20260730.0",
+    "nitro": "catalog:unjs",
+    "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",
@@ -246,31 +318,50 @@
     "vitest": "catalog:tooling",
     "zod": "catalog:runtime",
     "vue": "catalog:ui",
-    "evlog": "^2.29.0",
-    "posthog-node": "^5.55.0"
+    "evlog": "^2.37.1",
+    "posthog-node": "^6.0.6",
+    "@t3tools/provider-runtime": "catalog:",
+    "forges": "catalog:",
+    "@json-render/core": "0.23.2",
+    "@json-render/vue": "0.23.2",
+    "@ui-sdk/vue": "0.1.0-beta.20",
+    "@vite-hub/forms": "workspace:*"
   },
   "optionalDependencies": {
     "@ai-sdk/mcp": "catalog:ai",
     "@ai-sdk/vue": "catalog:ai"
   },
   "peerDependencies": {
-    "@agntn/web": "catalog:ai",
+    "@agntn/web": "^0.5.5 || ^0.7.5 || ^0.9.1",
     "advocaat": "catalog:ai",
-    "@chat-adapter/discord": "catalog:chat",
+    "@chat-adapter/discord": "^4.45.0",
+    "@chat-adapter/teams": "^4.45.0",
+    "@emulators/ai": "^0.14.0",
+    "@emulators/core": "^0.14.0",
     "@vercel/functions": "catalog:vercel",
     "@vite-hub/blob": "workspace:*",
     "@vite-hub/database": "workspace:*",
     "@vite-hub/email": "workspace:*",
+    "drizzle-orm": "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0",
+    "@vite-hub/kv": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
     "@vite-hub/workflow": "workspace:*",
     "@types/json-schema": "catalog:ai",
     "@types/mdast": "catalog:markdown",
-    "evalite": "catalog:ai",
+    "evalite": "^1.0.0-beta.16",
+    "nitro": "catalog:nitro-compat",
     "vite": "catalog:vite-compat",
-    "vitest": "catalog:tooling",
-    "vue": "catalog:ui",
+    "vitest": "^5.1.0",
+    "vue": "catalog:vue-compat",
     "evlog": "^2.29.0",
-    "posthog-node": "^5.55.0"
+    "posthog-node": "^6.0.6",
+    "@vite-hub/connections": "workspace:*",
+    "@json-render/core": "^0.23.2",
+    "@json-render/vue": "^0.23.2",
+    "@ui-sdk/vue": "^0.1.0-beta.20",
+    "@vite-hub/forms": "workspace:*",
+    "zod": "^4.3.6",
+    "@vite-hub/forge": "workspace:*"
   },
   "peerDependenciesMeta": {
     "@agntn/web": {
@@ -282,6 +373,15 @@
     "@chat-adapter/discord": {
       "optional": true
     },
+    "@chat-adapter/teams": {
+      "optional": true
+    },
+    "@emulators/ai": {
+      "optional": true
+    },
+    "@emulators/core": {
+      "optional": true
+    },
     "@vercel/functions": {
       "optional": true
     },
@@ -291,7 +391,13 @@
     "@vite-hub/database": {
       "optional": true
     },
+    "drizzle-orm": {
+      "optional": true
+    },
     "@vite-hub/email": {
+      "optional": true
+    },
+    "@vite-hub/kv": {
       "optional": true
     },
     "@vite-hub/schedule": {
@@ -316,6 +422,27 @@
       "optional": true
     },
     "posthog-node": {
+      "optional": true
+    },
+    "@vite-hub/connections": {
+      "optional": true
+    },
+    "@json-render/core": {
+      "optional": true
+    },
+    "@json-render/vue": {
+      "optional": true
+    },
+    "@ui-sdk/vue": {
+      "optional": true
+    },
+    "@vite-hub/forms": {
+      "optional": true
+    },
+    "zod": {
+      "optional": true
+    },
+    "@vite-hub/forge": {
       "optional": true
     }
   },

@@ -1,21 +1,25 @@
 import { agentDiagnostics } from "./agent-diagnostics.ts"
-import { hasRuntimeType } from "./internal/runtime-type.ts"
+import { executionBudgetCharged, executionBudgetHandledBy, executionBudgetOverride, isExecutionBudgetHandled, markExecutionBudgetHandled } from "@vite-hub/runtime/internal/execution-budget"
 import {
   formatRuntimeDiagnosticError,
   resolveCapabilityPolicy,
   ViteHubError,
 } from "@vite-hub/runtime"
+import type { ExecutionBudget } from "@vite-hub/runtime"
 import { defineGrant, type Grant } from "@vite-hub/runtime/internal/grant"
 
 import type {
   AgentRuntimeContext,
   AgentToolDefinition,
   AgentToolExecutionContext,
+  AgentToolPolicyDecision,
   AgentToolSet,
   AgentToolStepItem,
 } from "./types.ts"
 
 const approvalPreservingExecutorOwners = new WeakMap<Function, AgentToolPolicyOwner | null>()
+const budgetWrappedExecutors = new WeakMap<object, (...args: unknown[]) => unknown>()
+const maxModelRuntimeDecisions = 256
 
 function copyWithOverrides<T extends object, Overrides extends object>(tool: T, overrides: Overrides, bindExecute: boolean): Omit<T, keyof Overrides> & Overrides {
   const descriptors: Record<PropertyKey, PropertyDescriptor> = Object.getOwnPropertyDescriptors(tool)
@@ -34,11 +38,11 @@ function copyWithOverrides<T extends object, Overrides extends object>(tool: T, 
           ...descriptor,
           get: descriptor.get ? () => {
             const value: unknown = descriptor.get!.call(tool)
-            return bindMethod && hasRuntimeType(value, "function") ? value.bind(tool) : value
+            return bindMethod && typeof value === "function" ? value.bind(tool) : value
           } : undefined,
           set: descriptor.set ? (value: unknown) => { descriptor.set!.call(tool, value) } : undefined,
         } })
-      } else if (bindMethod && hasRuntimeType(descriptor.value, "function")) {
+      } else if (bindMethod && typeof descriptor.value === "function") {
         Object.defineProperty(descriptors, key, { configurable: true, enumerable: true, writable: true, value: { ...descriptor, value: descriptor.value.bind(tool) } })
       }
   }
@@ -47,9 +51,11 @@ function copyWithOverrides<T extends object, Overrides extends object>(tool: T, 
     ...descriptors,
     ...Object.getOwnPropertyDescriptors(overrides),
   })
+  const handledBudget = executionBudgetHandledBy(tool)
+  if (handledBudget) markExecutionBudgetHandled(copied, handledBudget)
   const policyOwner = agentToolPolicyOwners.get(tool)
   const overrideExecute = Object.getOwnPropertyDescriptor(overrides, "execute")?.value
-  if (policyOwner && (!Object.hasOwn(overrides, "execute") || (hasRuntimeType(overrideExecute, "function") && approvalPreservingExecutorOwners.get(overrideExecute) === policyOwner))) {
+  if (policyOwner && (!Object.hasOwn(overrides, "execute") || (typeof overrideExecute === "function" && approvalPreservingExecutorOwners.get(overrideExecute) === policyOwner))) {
     agentToolPolicyOwners.set(copied, policyOwner)
   }
   return copied
@@ -92,13 +98,15 @@ const agentToolPolicyOwners = new WeakMap<object, AgentToolPolicyOwner>()
 const toolApprovalGrantContextKey: unique symbol = Symbol("vitehub.agent.tool-approval-grant")
 
 type AgentToolApprovalExecutionContext = AgentToolExecutionContext & { [toolApprovalGrantContextKey]?: AgentToolApprovalGrant }
+const toolExecutionBudgetKey: unique symbol = Symbol("vitehub.agent.tool-execution-budget")
+type BudgetedToolExecutionContext = AgentToolExecutionContext & { [toolExecutionBudgetKey]?: ExecutionBudget }
 
 /**
  * Create a single-use grant for an approval request that a tool policy issued.
  * Returns `undefined` when the request was not issued by a policy or already has a grant.
  */
 export function approveAgentToolRequest(request: unknown): AgentToolApprovalGrant | undefined {
-  if (request === null || !hasRuntimeType(request, "object")) return
+  if (request === null || typeof request !== "object") return
   const pending = pendingToolApproval.attached(request)
   if (!pending) return
   const binding = pendingToolApproval.consume(pending)
@@ -118,7 +126,8 @@ export async function executeApprovedAgentTool(
     })
   }
   const approvedContext: AgentToolApprovalExecutionContext = { ...context, [toolApprovalGrantContextKey]: grant }
-  return await tool.execute(binding.input, approvedContext)
+  const execute = budgetWrappedExecutors.get(tool) ?? tool.execute
+  return await execute.call(tool, binding.input, approvedContext)
 }
 
 function consumeToolApprovalGrant(policy: AgentToolPolicyOwner, toolName: string, input: unknown, context: AgentToolApprovalExecutionContext | undefined): boolean {
@@ -150,54 +159,84 @@ function createApprovalRequest(name: string, input: unknown, reason?: string) {
 }
 
 function withToolPolicy(tool: AgentToolDefinition): AgentToolDefinition {
-  if (!tool.policy || typeof tool.execute !== "function") {
+  // A copy of a tool that a policy already wraps keeps that policy. A second wrapper would ask the policy again.
+  if (!tool.policy || typeof tool.execute !== "function" || agentToolPolicyOwners.has(tool)) {
     return tool
   }
 
   const execute = tool.execute
   const policy = tool.policy
   const policyOwner: AgentToolPolicyOwner = Object.freeze({ toolName: tool.name })
+  const decide = async (input: unknown): Promise<AgentToolPolicyDecision> => typeof policy === "function"
+    ? await policy({
+        name: tool.name,
+        input,
+      })
+    : await resolveCapabilityPolicy(policy, {
+        capability: tool.name,
+        input,
+        operation: "tool.execute",
+      })
+  // AI SDK asks `needsApproval` before it runs a call. It runs a call that needs approval only after the person
+  // accepts it, so the decision for that call and input holds when AI SDK runs it.
+  const modelRuntimeDecisions = new Map<string, { decision: AgentToolPolicyDecision, input: unknown }>()
+  const toolNeedsApproval = (tool as { needsApproval?: unknown }).needsApproval
+  const needsApproval = async (input: unknown, options?: { toolCallId?: string }): Promise<boolean> => {
+    const decision = await decide(input)
+    if (options?.toolCallId) {
+      modelRuntimeDecisions.delete(options.toolCallId)
+      modelRuntimeDecisions.set(options.toolCallId, { decision, input })
+      // A call that needs approval waits for the person, often in another request. Keep only the recent ones.
+      if (modelRuntimeDecisions.size > maxModelRuntimeDecisions) modelRuntimeDecisions.delete(modelRuntimeDecisions.keys().next().value!)
+    }
+    if (decision === "require-approval") return true
+    if (typeof toolNeedsApproval === "function") return Boolean(await toolNeedsApproval.call(tool, input, options))
+    return toolNeedsApproval === true
+  }
+  const modelRuntimeDecision = (input: unknown, context?: AgentToolExecutionContext): AgentToolPolicyDecision | undefined => {
+    const toolCallId = context?.toolCallId
+    const decided = toolCallId ? modelRuntimeDecisions.get(toolCallId) : undefined
+    if (!toolCallId || !decided || decided.input !== input) return
+    modelRuntimeDecisions.delete(toolCallId)
+    // AI SDK ran the call, so the person accepted it.
+    return decided.decision === "require-approval" ? "allow" : decided.decision
+  }
 
   const approvalExecute = async (input: unknown, context?: AgentToolExecutionContext) => {
-      if (consumeToolApprovalGrant(policyOwner, tool.name, input, context)) {
-        context?.abortSignal?.throwIfAborted()
-        return await execute.call(tool, input, context)
-      }
-      const decision = typeof policy === "function"
-        ? await policy({
-            name: tool.name,
-            input,
-          })
-        : await resolveCapabilityPolicy(policy, {
-            capability: tool.name,
-            input,
-            operation: "tool.execute",
-          })
+      if (!consumeToolApprovalGrant(policyOwner, tool.name, input, context)) {
+        const decision = modelRuntimeDecision(input, context) ?? await decide(input)
 
-      const approvalRequest = createApprovalRequest(tool.name, input)
-
-      if (decision === "deny") {
-        throw new ViteHubError("CAPABILITY_DENIED", `[vitehub:runtime] Capability "${tool.name}" was denied.`, {
-          details: { capability: tool.name },
-        })
-      }
-      if (decision === "require-approval") {
-        pendingToolApproval.attach(approvalRequest, pendingToolApproval.issue({ input, policy: policyOwner, requestId: approvalRequest.id, toolName: tool.name }))
-        throw new ViteHubError("APPROVAL_REQUIRED", `[vitehub:runtime] Approval is required for "${tool.name}".`, {
-          cause: approvalRequest,
-          details: { capability: tool.name, requestId: approvalRequest.id },
-          requestId: approvalRequest.id,
-        })
-      }
-      if (decision === "retryable-failure") {
-        throw agentDiagnostics.AGENT_R0003({ name: tool.name })
+        if (decision === "deny") {
+          throw new ViteHubError("CAPABILITY_DENIED", `[vitehub:runtime] Capability "${tool.name}" was denied.`, {
+            details: { capability: tool.name },
+          })
+        }
+        if (decision === "require-approval") {
+          // Keep the execution snapshot private: callers and approval UIs can mutate their copies.
+          const approvedInput = structuredClone(input)
+          const approvalRequest = createApprovalRequest(tool.name, structuredClone(approvedInput))
+          pendingToolApproval.attach(approvalRequest, pendingToolApproval.issue({ input: approvedInput, policy: policyOwner, requestId: approvalRequest.id, toolName: tool.name }))
+          throw new ViteHubError("APPROVAL_REQUIRED", `[vitehub:runtime] Approval is required for "${tool.name}".`, {
+            cause: approvalRequest,
+            details: { capability: tool.name, requestId: approvalRequest.id },
+            requestId: approvalRequest.id,
+          })
+        }
+        if (decision === "retryable-failure") {
+          throw agentDiagnostics.AGENT_R0003({ name: tool.name })
+        }
       }
 
       context?.abortSignal?.throwIfAborted()
-      return await execute.call(tool, input, context)
+      const budget = (context as BudgetedToolExecutionContext | undefined)?.[toolExecutionBudgetKey]
+      if (budget) budget.recordToolCall()
+      const chargedContext = executionBudgetHandledBy(tool) && budget
+        ? { ...context, [executionBudgetCharged]: true }
+        : context
+      return await execute.call(tool, input, chargedContext)
     }
   approvalPreservingExecutorOwners.set(approvalExecute, policyOwner)
-  const wrapped = copyToolWithOverrides(tool, { execute: approvalExecute })
+  const wrapped = copyToolWithOverrides(tool, { execute: approvalExecute, needsApproval })
   agentToolPolicyOwners.set(wrapped, policyOwner)
   return wrapped
 }
@@ -220,14 +259,65 @@ export function withJsonCompatibleToolOutputs<TTools extends AgentToolSet>(tools
 
   // SAFETY: Each key and definition is preserved; execute retains its call signature while normalizing the output.
   return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
-    if (!tool || typeof tool !== "object" || typeof (tool as { execute?: unknown }).execute !== "function") {
+    if (!tool || typeof tool !== "object" || typeof tool.execute !== "function") {
       return [name, tool]
     }
 
-    const execute = (tool as { execute: (...args: unknown[]) => unknown }).execute
-    const wrappedExecute = async (input: unknown, ...args: unknown[]) => toJsonCompatibleValue(await execute.call(tool, input, ...args))
+    const execute = tool.execute
+    const wrappedExecute = async (input: unknown, ...args: unknown[]) => toJsonCompatibleValue(await Reflect.apply(execute, tool, [input, ...args]))
     approvalPreservingExecutorOwners.set(wrappedExecute, agentToolPolicyOwners.get(tool) ?? null)
     return [name, copyToolWithOverrides(tool, { execute: wrappedExecute })]
+  })) as TTools
+}
+
+/**
+ * Spend the enclosing Invocation's tool-call budget at the final execution seam.
+ *
+ * Capability tools can be contributed by arbitrary packages, so they cannot all
+ * be expected to remember to call the budget themselves. Workspace tools mark
+ * their own implementation by object identity so a copied metadata field cannot
+ * opt a tool out of the enclosing Invocation budget.
+ */
+export function withAgentToolExecutionBudget<TTools extends AgentToolSet>(tools: TTools, budget?: ExecutionBudget): TTools {
+  if (!budget || !tools || typeof tools !== "object") return tools
+
+  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
+    if (!tool || typeof tool !== "object" || typeof tool.execute !== "function") {
+      return [name, tool]
+    }
+    if (isExecutionBudgetHandled(tool, budget)) {
+      return [name, tool]
+    }
+
+    // Reuse the underlying executor when a tool was prepared under another
+    // budget. The active Invocation owns accounting for this execution.
+    // SAFETY: The wrapper forwards the caller's arguments as they are, as the other tool wrappers do.
+    const execute = budgetWrappedExecutors.get(tool) ?? (tool as { execute: (...args: unknown[]) => unknown }).execute
+    const ownedBudget = executionBudgetHandledBy(tool)
+    const policyOwner = agentToolPolicyOwners.get(tool)
+    const wrappedExecute = async (input: unknown, ...args: unknown[]) => {
+      // SAFETY: Tool executors receive the AI SDK execution options as their second argument.
+      const executionContext = args[0] as AgentToolExecutionContext | undefined
+      // Approval requests are probes. Charge the call when the policy-protected
+      // execution actually succeeds, including the later approved execution.
+      if (policyOwner) {
+        const budgetContext = { ...executionContext, [toolExecutionBudgetKey]: budget, ...(ownedBudget && ownedBudget !== budget ? { [executionBudgetOverride]: budget } : {}) }
+        return await execute.call(tool, input, budgetContext)
+      }
+      if (ownedBudget && ownedBudget !== budget) {
+        return await execute.call(tool, input, { ...executionContext, [executionBudgetOverride]: budget })
+      }
+      budget.recordToolCall()
+      // Forward the caller's arguments as they are, like the other tool wrappers.
+      return await execute.call(tool, input, ...args)
+    }
+    approvalPreservingExecutorOwners.set(wrappedExecute, agentToolPolicyOwners.get(tool) ?? null)
+    const wrappedTool = copyToolWithOverrides(tool, { execute: wrappedExecute })
+    // Keep the budget-aware seam for approved executions as well. Policy
+    // wrappers charge only after a grant is consumed, so this avoids both
+    // bypassing accounting and charging the approval probe twice.
+    budgetWrappedExecutors.set(wrappedTool, wrappedExecute)
+    return [name, wrappedTool]
   })) as TTools
 }
 
@@ -297,14 +387,14 @@ export function withAgentToolStepReporting<TTools extends AgentToolSet>(tools: T
 
   // SAFETY: Every tool key and field is preserved; execute forwards its arguments and returns the original output.
   return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
-    if (!tool || typeof tool !== "object" || typeof (tool as { execute?: unknown }).execute !== "function") {
+    if (!tool || typeof tool !== "object" || typeof tool.execute !== "function") {
       return [name, tool]
     }
     if (name === "materialize_sources") {
       return [name, tool]
     }
 
-    const execute = (tool as { execute: (...args: unknown[]) => unknown }).execute
+    const execute = tool.execute
     const wrappedExecute = async (input: unknown, ...args: unknown[]) => {
         const toolCall: AgentToolStepItem = {
           input,
@@ -316,7 +406,7 @@ export function withAgentToolStepReporting<TTools extends AgentToolSet>(tools: T
         try {
           const execution = args[0] as { abortSignal?: AbortSignal } | undefined
           execution?.abortSignal?.throwIfAborted()
-          const output = await execute.call(tool, input, ...args)
+          const output = await Reflect.apply(execute, tool, [input, ...args])
           await reportToolStep({ toolResults: [{ ...toolCall, output }] })
           return output
         }

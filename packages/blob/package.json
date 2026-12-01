@@ -1,16 +1,20 @@
 {
   "name": "@vite-hub/blob",
-  "version": "0.0.4",
+  "version": "0.6.1",
   "description": "Vite-first blob storage primitives and deployment integration for ViteHub.",
   "keywords": [
     "blob",
     "cloudflare",
+    "netlify",
+    "object-storage",
     "r2",
+    "s3",
+    "typescript",
     "vercel",
     "vite",
     "vitehub"
   ],
-  "homepage": "https://github.com/vite-hub/vitehub#readme",
+  "homepage": "https://vitehub.dev",
   "bugs": "https://github.com/vite-hub/vitehub/issues",
   "license": "Apache-2.0",
   "author": "onmax <maximogarciamtnez@gmail.com>",
@@ -27,32 +31,34 @@
   "sideEffects": false,
   "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./dist/index.js",
-    "./cli": "./dist/cli.js",
-    "./client": "./dist/client.js",
-    "./config": "./dist/config.js",
-    "./content-type": "./dist/content-type.js",
-    "./drivers/akamai": {
-      "types": "./dist/drivers/akamai.d.ts",
-      "default": "./dist/drivers/akamai.js"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./cli": {
+      "types": "./dist/cli.d.ts",
+      "import": "./dist/cli.js",
+      "default": "./dist/cli.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "import": "./dist/client.js",
+      "default": "./dist/client.js"
     },
     "./drivers/azure": {
       "types": "./dist/drivers/azure.d.ts",
       "default": "./dist/drivers/azure.js"
     },
-    "./drivers/box": {
-      "types": "./dist/drivers/box.d.ts",
-      "default": "./dist/drivers/box.js"
+    "./drivers/cloudflare": {
+      "types": "./dist/drivers/cloudflare.d.ts",
+      "import": "./dist/drivers/cloudflare.js",
+      "default": "./dist/drivers/cloudflare.js"
     },
-    "./drivers/cloudflare": "./dist/drivers/cloudflare.js",
-    "./drivers/cloudflare-native": "./dist/drivers/cloudflare-native.js",
-    "./drivers/digitalocean-spaces": {
-      "types": "./dist/drivers/digitalocean-spaces.d.ts",
-      "default": "./dist/drivers/digitalocean-spaces.js"
-    },
-    "./drivers/dropbox": {
-      "types": "./dist/drivers/dropbox.d.ts",
-      "default": "./dist/drivers/dropbox.js"
+    "./drivers/cloudflare-native": {
+      "types": "./dist/drivers/cloudflare-native.d.ts",
+      "import": "./dist/drivers/cloudflare-native.js",
+      "default": "./dist/drivers/cloudflare-native.js"
     },
     "./drivers/fs": {
       "types": "./dist/drivers/fs.d.ts",
@@ -62,65 +68,85 @@
       "types": "./dist/drivers/gcs.d.ts",
       "default": "./dist/drivers/gcs.js"
     },
-    "./drivers/google-drive": {
-      "types": "./dist/drivers/google-drive.d.ts",
-      "default": "./dist/drivers/google-drive.js"
-    },
-    "./drivers/hetzner": {
-      "types": "./dist/drivers/hetzner.d.ts",
-      "default": "./dist/drivers/hetzner.js"
-    },
     "./drivers/minio": {
       "types": "./dist/drivers/minio.d.ts",
       "default": "./dist/drivers/minio.js"
     },
-    "./drivers/netlify-blobs": "./dist/drivers/netlify-blobs.js",
-    "./drivers/onedrive": {
-      "types": "./dist/drivers/onedrive.d.ts",
-      "default": "./dist/drivers/onedrive.js"
+    "./drivers/netlify-blobs": {
+      "types": "./dist/drivers/netlify-blobs.d.ts",
+      "import": "./dist/drivers/netlify-blobs.js",
+      "default": "./dist/drivers/netlify-blobs.js"
     },
     "./drivers/s3": {
       "types": "./dist/drivers/s3.d.ts",
       "default": "./dist/drivers/s3.js"
     },
-    "./drivers/storj": {
-      "types": "./dist/drivers/storj.d.ts",
-      "default": "./dist/drivers/storj.js"
+    "./drivers/vercel": {
+      "types": "./dist/drivers/vercel.d.ts",
+      "import": "./dist/drivers/vercel.js",
+      "default": "./dist/drivers/vercel.js"
     },
-    "./drivers/supabase": {
-      "types": "./dist/drivers/supabase.d.ts",
-      "default": "./dist/drivers/supabase.js"
+    "./durability": {
+      "types": "./dist/durability.d.ts",
+      "import": "./dist/durability.js",
+      "default": "./dist/durability.js"
     },
-    "./drivers/uploadthing": {
-      "types": "./dist/drivers/uploadthing.d.ts",
-      "default": "./dist/drivers/uploadthing.js"
+    "./internal/vercel-blob": {
+      "types": "./dist/internal/vercel-blob.d.ts",
+      "import": "./dist/internal/vercel-blob.js",
+      "default": "./dist/internal/vercel-blob.js"
     },
-    "./drivers/vercel": "./dist/drivers/vercel.js",
-    "./ensure": "./dist/ensure.js",
-    "./errors": "./dist/errors.js",
-    "./runtime/cloudflare-vite": "./dist/runtime/cloudflare-vite.js",
-    "./runtime/dev": "./dist/runtime/dev.js",
-    "./runtime/state": "./dist/runtime/state.js",
-    "./runtime/vercel-vite": "./dist/runtime/vercel-vite.js",
-    "./virtual": "./dist/virtual.js",
-    "./vite": "./dist/vite.js",
-    "./vue": "./dist/vue.js",
+    "./media": {
+      "types": "./dist/media.d.ts",
+      "import": "./dist/media.js",
+      "default": "./dist/media.js"
+    },
+    "./nuxt-image": {
+      "types": "./dist/nuxt-image.d.ts",
+      "import": "./dist/nuxt-image.js",
+      "default": "./dist/nuxt-image.js"
+    },
+    "./runtime/state": {
+      "types": "./dist/runtime/state.d.ts",
+      "import": "./dist/runtime/state.js",
+      "default": "./dist/runtime/state.js"
+    },
+    "./served": {
+      "types": "./dist/served.d.ts",
+      "import": "./dist/served.js",
+      "default": "./dist/served.js"
+    },
+    "./virtual": {
+      "types": "./dist/virtual.d.ts",
+      "import": "./dist/virtual.js",
+      "default": "./dist/virtual.js"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "import": "./dist/vite.js",
+      "default": "./dist/vite.js"
+    },
+    "./vue": {
+      "types": "./dist/vue.d.ts",
+      "import": "./dist/vue.js",
+      "default": "./dist/vue.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
     "build": "vp pack",
     "dev": "vp pack --watch",
-    "typecheck": "tsc --noEmit -p ./tsconfig.json",
-    "test": "vp run -t @vite-hub/blob#build && vp test"
+    "typecheck": "vp run --cache -t @vite-hub/blob#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
+    "test": "vp run --cache -t @vite-hub/blob#build && vp test && vp test --config vitest.workerd.config.ts"
   },
   "dependencies": {
+    "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/runtime": "workspace:*",
     "aws4fetch": "catalog:storage",
-    "cjs-module-lexer": "2.2.1",
+    "birpc": "catalog:runtime",
+    "cjs-module-lexer": "2.3.0",
     "defu": "catalog:unjs",
-    "esbuild": "catalog:esbuild-v27",
     "h3": "catalog:unjs",
-    "mlly": "catalog:unjs",
     "nostics": "catalog:runtime",
     "pathe": "catalog:unjs",
     "valibot": "catalog:runtime"
@@ -128,13 +154,18 @@
   "devDependencies": {
     "@azure/identity": "catalog:storage",
     "@azure/storage-blob": "catalog:storage",
+    "@cf-wasm/photon": "0.4.0",
+    "@cloudflare/vitest-plugin": "catalog:",
     "@types/node": "catalog:tooling",
-    "@vite-hub/internal": "workspace:*",
-    "@vite-hub/netlify-blobs-runtime": "npm:@netlify/blobs@11.1.3",
     "@vercel/blob": "catalog:storage",
+    "@vite-hub/internal": "workspace:*",
+    "@vite-hub/netlify-blobs-runtime": "npm:@netlify/blobs@11.1.9",
+    "esbuild": "catalog:tooling",
     "files-sdk": "catalog:storage",
+    "nitro": "catalog:unjs",
     "ofetch": "catalog:unjs",
     "publint": "catalog:tooling",
+    "sharp": "0.35.5",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",
     "vite-plus": "catalog:tooling",
@@ -148,16 +179,12 @@
     "@aws-sdk/s3-request-presigner": "^3.700.0",
     "@azure/identity": "catalog:storage",
     "@azure/storage-blob": "catalog:storage",
+    "@cf-wasm/photon": "^0.4.0",
     "@google-cloud/storage": "catalog:storage",
-    "@googleapis/drive": "catalog:storage",
-    "@microsoft/microsoft-graph-client": "catalog:storage",
-    "@supabase/storage-js": "catalog:storage",
-    "box-typescript-sdk-gen": "catalog:storage",
-    "dropbox": "catalog:storage",
-    "google-auth-library": "catalog:storage",
-    "uploadthing": "catalog:storage",
+    "nitro": "catalog:nitro-compat",
+    "sharp": "^0.34.0 || ^0.35.0",
     "vite": "catalog:vite-compat",
-    "vue": "catalog:ui"
+    "vue": "catalog:vue-compat"
   },
   "peerDependenciesMeta": {
     "@aws-sdk/client-s3": {
@@ -178,28 +205,13 @@
     "@azure/storage-blob": {
       "optional": true
     },
+    "@cf-wasm/photon": {
+      "optional": true
+    },
     "@google-cloud/storage": {
       "optional": true
     },
-    "@googleapis/drive": {
-      "optional": true
-    },
-    "@microsoft/microsoft-graph-client": {
-      "optional": true
-    },
-    "@supabase/storage-js": {
-      "optional": true
-    },
-    "box-typescript-sdk-gen": {
-      "optional": true
-    },
-    "dropbox": {
-      "optional": true
-    },
-    "google-auth-library": {
-      "optional": true
-    },
-    "uploadthing": {
+    "sharp": {
       "optional": true
     },
     "vite": {
@@ -210,6 +222,6 @@
     }
   },
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=24.15.0"
   }
 }

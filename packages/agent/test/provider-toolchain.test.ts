@@ -4,17 +4,19 @@ import { delimiter, join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("#vitehub/agent/registry", () => ({ default: {} }))
+vi.mock("#vitehub/agent/registry", () => ({ default: {}, loadAgentHost: async () => {} }))
 
 const createProviderRuntime = vi.hoisted(() => vi.fn(async (_options: { cwd?: string, environment?: Record<string, string> }) => providerRuntime()))
 const inspectProvider = vi.hoisted(() => vi.fn())
 const prepareHostToolchain = vi.hoisted(() => vi.fn())
 vi.mock("@t3tools/provider-runtime", () => ({ createProviderRuntime, createSqliteProviderRuntimeSessionStore: vi.fn(), inspectProvider }))
 vi.mock("../src/internal/provider-runtime-packages.ts", () => ({ resolveInstalledProviderExecutable: () => "/fake/codex" }))
-vi.mock("@vite-hub/box/_internal/toolchain", () => ({ prepareHostToolchain }))
+vi.mock("@vite-hub/sandbox/internal/toolchain", () => ({ prepareHostToolchain }))
 
-import { defineAgent } from "../src/index.ts"
+import { codexDriver, defineAgent } from "../src/index.ts"
 import { createProviderAgentAdapter, inspectAgentProvider, localWorkspaceHost } from "../src/provider-agent.ts"
+import { executeWorkspaceCommand } from "../src/capabilities/workspace-command.ts"
+import { provideBrowserRuntimeEnvironment } from "../src/internal/browser-runtime.ts"
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
 
 const roots: string[] = []
@@ -46,7 +48,6 @@ function providerRuntime() {
 function context() {
   const values = new Map<string, unknown>()
   return {
-    actor: { id: "actor" },
     context: {
       entries: () => values.entries(),
       get: (key: string) => values.get(key),
@@ -114,6 +115,42 @@ describe("driver.toolchain", () => {
     expect(after.stdout.trim()).toBe("v22.1.0-toolchain")
   })
 
+  it.each([false, true])("keeps managed browser commands before toolchain binaries with in-place %s", async (inPlace) => {
+    const { bin, root } = await toolchainBin()
+    const managed = join(root, "managed")
+    await mkdir(managed)
+    for (const [directory, output] of [[managed, "managed"], [bin, "toolchain"]]) {
+      await writeFile(join(directory!, "agent-browser"), `#!/bin/sh\necho ${output}\n`, { mode: 0o755 })
+    }
+    prepareHostToolchain.mockResolvedValue({ bin: [bin] })
+    const workspace = {
+      fs: {},
+      tools: {},
+      startSession: async (options: import("@vite-hub/workspace").WorkspaceSessionOptions) => ({
+        close: async () => undefined,
+        commit: async () => undefined,
+        diff: async () => ({ entries: [] }),
+        readFile: async () => new Uint8Array(),
+        exec: async (command: string, args: string[] = [], execOptions?: { env?: Record<string, string> }) => {
+          const result = await options.host!.exec(command, args, { cwd: options.target, env: execOptions?.env })
+          return { args, command, exitCode: result.code, stderr: result.stderr, stdout: result.stdout }
+        },
+      }),
+    }
+    const runContext = { ...context(), workspace, workspaceDefinition: { mode: "write", name: "test" }, workspaceMode: "write" }
+    provideBrowserRuntimeEnvironment(runContext.context as never, { PATH: managed, VITEHUB_BROWSER_ACTIVE: "1" })
+    const provider = providerRuntime()
+    provider.sendTurn.mockImplementation(async () => {
+      const result = await executeWorkspaceCommand(workspace, "agent-browser", [], {}, runContext.context as never)
+      expect(result.stdout.trim()).toBe("managed")
+      const node = await executeWorkspaceCommand(workspace, "node", ["-v"], {}, runContext.context as never)
+      expect(node.stdout.trim()).toBe("v22.1.0-toolchain")
+      return { threadId: "thread-toolchain", turnId: "turn-1" }
+    })
+    createProviderRuntime.mockResolvedValueOnce(provider)
+    await createProviderAgentAdapter({ ...(inPlace ? { cwd: root } : {}), provider: "codex", toolchain: "project" }).generate(runContext as never)
+  })
+
   it("does not report toolchain commands as missing before a checkout exists", async () => {
     inspectProvider.mockResolvedValue({ enabled: true, installed: true, status: "ready", version: "1", checkedAt: new Date().toISOString(), auth: { status: "authenticated" } })
     const status = await inspectAgentProvider({
@@ -132,15 +169,15 @@ describe("driver.toolchain", () => {
     expect(status.missingCommands).toEqual(["vitehub-missing-command"])
   })
 
-  it("validates the declaration and rejects it with a Box", () => {
+  it("validates the declaration and rejects it with a Sandbox", () => {
     expect(() => defineAgent({
-      driver: { kind: "codex", permissions: "allow-all", toolchain: { node: 22 } as never },
+      driver: codexDriver({ permissions: "allow-all", toolchain: { node: 22 } as never }),
       name: "invalid-toolchain",
     })).toThrow(expect.objectContaining({ code: "AGENT_R0971" }))
     expect(() => defineAgent({
-      box: { runtime: "trusted-host", toolchain: "project" },
-      driver: { kind: "codex", permissions: "allow-all", toolchain: "project" },
-      name: "box-toolchain",
+      sandbox: { runtime: "trusted-host", toolchain: "project" },
+      driver: codexDriver({ permissions: "allow-all", toolchain: "project" }),
+      name: "sandbox-toolchain",
     })).toThrow(expect.objectContaining({ code: "AGENT_R0972" }))
   })
 })

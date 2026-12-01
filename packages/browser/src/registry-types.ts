@@ -17,5 +17,6 @@ export type BrowserDefinitionInputArgs<TDefinition>
       ? [input?: BrowserDefinitionInput<TDefinition>]
       : [input: BrowserDefinitionInput<TDefinition>]
 
-export type BrowserDefinitionResult<TDefinition>
-  = TDefinition extends { run: (...args: any[]) => infer TResult } ? Awaited<TResult> : unknown
+/** The value that the handler of a Browser Definition returns, after `await`. */
+export type BrowserDefinitionOutput<TDefinition>
+  = TDefinition extends { run: (...args: never[]) => infer TResult } ? Awaited<TResult> : unknown

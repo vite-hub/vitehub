@@ -16,7 +16,6 @@ const roots: string[] = []
 const tsc = resolve(import.meta.dirname, "../../../node_modules/typescript/bin/tsc")
 
 interface BrowserBuildConfig extends Record<string, unknown> {
-  browser?: Record<string, unknown> | false
   build: { outDir: string }
   command: "build"
   mode: string
@@ -93,15 +92,24 @@ describe("hubBrowser", () => {
 
   it("honors top-level Browser config", async () => {
     const config: Record<string, unknown> = {
-      browser: { binding: "TOP_LEVEL_BROWSER" },
       nitro: {},
     }
-    const plugin = hubBrowser()
+    const plugin = hubBrowser({ binding: "TOP_LEVEL_BROWSER" })
 
     await runHook(plugin.config, config)
 
     expect(config).toHaveProperty("nitro.cloudflare.wrangler.browser", { binding: "TOP_LEVEL_BROWSER" })
     expect(plugin.api.getConfig()).toEqual({ binding: "TOP_LEVEL_BROWSER", engine: "kitesurf", remote: false })
+  })
+
+  it("filters resolveId and load to the Browser virtual modules", () => {
+    const plugin = hubBrowser()
+    const resolveFilter = (plugin.resolveId as { filter: { id: RegExp } }).filter.id
+    const loadFilter = (plugin.load as { filter: { id: RegExp } }).filter.id
+    const ids = ["#vitehub/browser/registry", "#vitehub/browser/runtime", "#vitehub/browser/availability"]
+
+    expect([...ids, "#vitehub/browser/other", "@vite-hub/browser"].map(id => resolveFilter.test(id))).toEqual([true, true, true, false, false])
+    expect([...ids.map(id => `\0${id}`), ids[0]].map(id => loadFilter.test(id))).toEqual([true, true, true, false])
   })
 
   it("generates the provider runtime and discovered Browser Definition registry", async () => {
@@ -115,7 +123,6 @@ describe("hubBrowser", () => {
     )
     const plugin = hubBrowser({ binding: "CODE_BROWSER" })
     const config = {
-      browser: { binding: "CODE_BROWSER" },
       build: { outDir: "dist" },
       command: "serve",
       mode: "development",
@@ -158,6 +165,35 @@ describe("hubBrowser", () => {
     )
   })
 
+  it("generates whether the build enables Browser", async () => {
+    const load = async (options?: false) => {
+      const plugin = hubBrowser(options)
+      ;(plugin.config as unknown as (config: Record<string, unknown>) => void)({ nitro: {}, root: tmpdir() })
+      const id = await runHook(plugin.resolveId, "#vitehub/browser/availability")
+      return await runHook(plugin.load, id)
+    }
+
+    expect(await load()).toBe('export default {"available":true}\n')
+    expect(await load(false)).toContain('"available":false')
+  })
+
+  it("tells the runtime which host the build targets, so it can pick a Browser provider", async () => {
+    const load = async (preset: string, command: "build" | "serve") => {
+      const plugin = hubBrowser()
+      await runHook(plugin.config, { nitro: { preset }, root: tmpdir() }, { command })
+      const id = await runHook(plugin.resolveId, "#vitehub/browser/runtime")
+      return await runHook(plugin.load, id)
+    }
+
+    const vercel = await load("vercel", "build")
+    expect(vercel).toContain('"host": "vercel"')
+    expect(vercel).not.toContain("cloudflare:workers")
+    const worker = await load("cloudflare-module", "build")
+    expect(worker).toContain('"host": "cloudflare"')
+    expect(worker).toContain('import { env } from "cloudflare:workers"')
+    expect(await load("cloudflare-module", "serve")).not.toContain("cloudflare:workers")
+  })
+
   it("generates a bundleable Playwright loader for configured Chromium runtimes", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-browser-chromium-runtime-"))
     roots.push(root)
@@ -165,8 +201,8 @@ describe("hubBrowser", () => {
     const config = { nitro: {}, root }
     ;(plugin.config as unknown as (config: Record<string, unknown>) => void)(config)
 
-    const runtimeId = (plugin.resolveId as (id: string) => string)("#vitehub/browser/runtime")
-    const runtime = await (plugin.load as (id: string) => string | Promise<string>)(runtimeId)
+    const runtimeId = await runHook(plugin.resolveId, "#vitehub/browser/runtime")
+    const runtime = await runHook(plugin.load, runtimeId)
 
     expect(runtime).toContain('import("@cloudflare/playwright")')
   })
@@ -223,9 +259,8 @@ describe("hubBrowser", () => {
       "export default defineBrowser(async () => undefined)\n",
       "utf8",
     )
-    const plugin = hubBrowser()
+    const plugin = hubBrowser({})
     const config = {
-      browser: {},
       build: { outDir: "dist" },
       command: "serve",
       mode: "development",
@@ -252,7 +287,6 @@ describe("hubBrowser", () => {
     )
     const plugin = hubBrowser(false)
     const config = {
-      browser: false,
       build: { outDir: "dist" },
       command: "serve",
       mode: "development",
@@ -280,9 +314,8 @@ describe("hubBrowser", () => {
       ].join("\n"),
       "utf8",
     )
-    const plugin = hubBrowser()
+    const plugin = hubBrowser({})
     const config = {
-      browser: {},
       build: { outDir: "dist" },
       command: "serve",
       mode: "development",
@@ -295,9 +328,12 @@ describe("hubBrowser", () => {
     await writeFile(
       join(root, "consumer.ts"),
       [
-        `import { runBrowser, type BrowserRunResult } from "@vite-hub/browser"`,
-        `const result: Promise<BrowserRunResult> = runBrowser("code-image", { code: "const ok = true" })`,
-        `void result`,
+        `import { runBrowser } from "@vite-hub/browser"`,
+        `export async function measure(): Promise<number> {`,
+        `  const [error, image] = await runBrowser("code-image", { code: "const ok = true" })`,
+        `  if (error) throw error`,
+        `  return image.length`,
+        `}`,
         `// @ts-expect-error unknown Browser Definition`,
         `runBrowser("missing", { code: "const ok = false" })`,
         `// @ts-expect-error incorrect input`,
@@ -408,7 +444,7 @@ describe("hubBrowser", () => {
     await writeFile(
       join(root, "server.ts"),
       [
-        `import { runBrowserContent } from "@vite-hub/browser/actions"`,
+        `import { runBrowserContent } from "@vite-hub/browser"`,
         `export async function render() { return await runBrowserContent("https://example.com") }`,
         "",
       ].join("\n"),
@@ -426,9 +462,7 @@ describe("hubBrowser", () => {
       logLevel: "silent",
       plugins: [hubBrowser({ binding: "CODE_BROWSER", engine: "chromium" })],
       resolve: {
-        alias: {
-          "@vite-hub/browser/actions": join(import.meta.dirname, "../dist/actions.js"),
-        },
+        alias: [{ find: /^@vite-hub\/browser$/, replacement: join(import.meta.dirname, "../dist/index.js") }],
       },
       root,
     })
@@ -456,7 +490,6 @@ describe("hubBrowser", () => {
     }))
     const plugin = hubBrowser({ binding: "BROWSER", remote: true })
     await runBrowserProviderOutput(plugin, {
-      browser: { binding: "BROWSER", remote: true },
       build: { outDir: "dist" },
       command: "build",
       mode: "production",
@@ -474,7 +507,6 @@ describe("hubBrowser", () => {
 
     const disabledPlugin = hubBrowser(false)
     await runBrowserProviderOutput(disabledPlugin, {
-      browser: false,
       build: { outDir: "dist" },
       command: "build",
       mode: "production",

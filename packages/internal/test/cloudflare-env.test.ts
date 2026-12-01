@@ -5,6 +5,7 @@ import {
   getActiveCloudflareBinding,
   getActiveCloudflareEnv,
   getCloudflareEnv,
+  installCloudflareRequestEnv,
   resolveWaitUntil,
   runWithActiveCloudflareEnv,
   setActiveCloudflareEnv,
@@ -13,12 +14,61 @@ import {
 afterEach(() => clearActiveCloudflareEnv())
 
 describe("Cloudflare environment context", () => {
+  it("installs the env of a request event, then the fallback, and keeps the active env without either", () => {
+    const request = { KV: "request" }
+    const fallback = { KV: "module" }
+    installCloudflareRequestEnv({ req: { runtime: { cloudflare: { env: request } } } }, fallback)
+    expect(getActiveCloudflareEnv()).toBe(request)
+    installCloudflareRequestEnv({}, fallback)
+    expect(getActiveCloudflareEnv()).toBe(fallback)
+    // A Node dev runner gives no env.
+    installCloudflareRequestEnv({ req: { runtime: { name: "node" } } })
+    expect(getActiveCloudflareEnv()).toBe(fallback)
+  })
+
   it("does not expose inherited environment bindings", () => {
     const env = Object.create({ BUCKET: "inherited-bucket" }) as Record<string, unknown>
     setActiveCloudflareEnv(env)
 
     expect(getActiveCloudflareEnv()).toBe(env)
     expect(getActiveCloudflareBinding("BUCKET")).toBeUndefined()
+  })
+
+  it("keeps the host bindings when the env reads globalThis.__env__", () => {
+    // The shape of unenv's env proxy, which Nitro's Cloudflare dev server exports as `cloudflare:workers` env.
+    const scope = globalThis as { __env__?: Record<PropertyKey, unknown> }
+    const workersEnv = new Proxy({}, {
+      get: (_, key) => scope.__env__?.[key],
+      has: (_, key) => Boolean(scope.__env__ && key in scope.__env__),
+      ownKeys: () => Reflect.ownKeys(scope.__env__ ?? {}),
+      getOwnPropertyDescriptor: (_, key) => scope.__env__ && key in scope.__env__
+        ? { configurable: true, enumerable: true, value: scope.__env__[key], writable: true }
+        : undefined,
+    }) as Record<string, unknown>
+    const bindings = { BUCKET: "dev-bucket" }
+    scope.__env__ = bindings
+
+    // Generated plugins may run in any order, and each installs the module env.
+    setActiveCloudflareEnv(workersEnv)
+    setActiveCloudflareEnv(workersEnv)
+
+    expect(scope.__env__).toBe(bindings)
+    expect({ ...workersEnv }).toEqual({ BUCKET: "dev-bucket" })
+    expect(getActiveCloudflareBinding("BUCKET")).toBe("dev-bucket")
+
+    const requestEnv = { BUCKET: "request-bucket" }
+    setActiveCloudflareEnv(requestEnv)
+    expect(scope.__env__).toBe(requestEnv)
+  })
+
+  it("uses the fallback when the ambient environment is explicitly undefined", () => {
+    const fallback = { BUCKET: "fallback-bucket" }
+    const scope = globalThis as { __env__?: Record<string, unknown> }
+    setActiveCloudflareEnv(fallback)
+    scope.__env__ = undefined
+
+    expect(getActiveCloudflareEnv()).toBe(fallback)
+    expect(getActiveCloudflareBinding("BUCKET")).toBe("fallback-bucket")
   })
 
   it("clears the installed environment and its bindings", async () => {
@@ -72,6 +122,20 @@ describe("Cloudflare environment context", () => {
     expect(getCloudflareEnv({})).toBe(ambient)
     expect(getCloudflareEnv({}, { fallback: false })).toBeUndefined()
     expect(getCloudflareEnv({ env: eventEnv }, { fallback: false })).toBe(eventEnv)
+  })
+
+  it("does not read inherited event environment carriers", () => {
+    const eventEnv = { name: "inherited" }
+    const event = Object.create({ env: eventEnv }) as object
+
+    expect(getCloudflareEnv(event, { fallback: false })).toBeUndefined()
+  })
+
+  it("does not read inherited event lifetime carriers", () => {
+    const waitUntil = () => {}
+    const event = Object.create({ waitUntil }) as object
+
+    expect(resolveWaitUntil(event)).toBeUndefined()
   })
 
   it("can prefer a host lifetime without changing default event precedence", () => {

@@ -1,4 +1,3 @@
-import { hasRuntimeType } from "../src/internal/runtime-type.ts"
 import { execFile, spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
@@ -9,34 +8,36 @@ import { promisify } from "node:util"
 
 import { expect, it } from "vitest"
 
-import { syncPackedWorkspaceDependencies } from "../../internal/test-utils/published-types.js"
+import { packedWorkspacePackages, syncPackedWorkspaceDependencies } from "../../internal/test-utils/published-types.js"
 
 const execFileAsync = promisify(execFile)
 const packageRoot = resolve(import.meta.dirname, "..")
 const workspaceRoot = resolve(packageRoot, "../..")
 const childProcessTimeout = 60_000
 // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
-const packedPackages = [
+const packedPackages = await packedWorkspacePackages(workspaceRoot, [
   "agent",
-  "box",
+  "sandbox",
   "env",
+  "forge",
+  "gateways",
   "markdown-template",
   "rate-limit",
   "runtime",
   "source",
   "workspace",
-] as const
+])
 
-async function runPnpm(args: string[], cwd: string): Promise<void> {
+async function runPnpm(args: string[], cwd: string, timeout = childProcessTimeout): Promise<void> {
   const npmExecPath = process.env.npm_execpath
-  const command = npmExecPath?.includes("pnpm") ? process.execPath : "corepack"
-  const commandArgs = npmExecPath?.includes("pnpm") ? [npmExecPath, ...args] : ["pnpm", ...args]
+  const command = npmExecPath?.includes("pnpm") ? npmExecPath : "corepack"
+  const commandArgs = npmExecPath?.includes("pnpm") ? args : ["pnpm", ...args]
   try {
     await execFileAsync(command, commandArgs, {
       cwd,
       env: { ...process.env, CI: "true" },
       killSignal: "SIGKILL",
-      timeout: childProcessTimeout,
+      timeout,
     })
   }
   catch (error) {
@@ -51,7 +52,7 @@ async function availablePort(): Promise<number> {
   server.listen(0, "127.0.0.1")
   await once(server, "listening")
   const address = server.address()
-  if (!address || hasRuntimeType(address, "string")) throw new Error("Could not allocate a test port")
+  if (!address || typeof address === "string") throw new Error("Could not allocate a test port")
   await new Promise<void>((resolveClose, reject) => server.close(error => error ? reject(error) : resolveClose()))
   return address.port
 }
@@ -78,27 +79,29 @@ async function requestWhenReady(url: string): Promise<Response> {
   throw lastError
 }
 
-it("packages optional Agent runtimes into immutable Nuxt output", { timeout: 180_000 }, async () => {
+it("packages optional Agent runtimes into immutable Nuxt output", { timeout: 360_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-agent-nuxt-runtime-"))
   try {
     await mkdir(join(root, "server", "api"), { recursive: true })
     await writeFile(join(root, "package.json"), `${JSON.stringify({
       dependencies: {
         "@vite-hub/agent": "file:./vite-hub-agent-0.0.1.tgz",
-        nuxt: "4.5.2",
+        "drizzle-orm": "1.0.0-rc.6",
+        nuxt: "npm:nuxt-nightly@5.0.0-2611052317-a04317f",
         vite: "8.2.2",
       },
-      packageManager: "pnpm@10.33.0",
+      packageManager: "pnpm@12.21.0",
       private: true,
       type: "module",
     }, null, 2)}\n`, "utf8")
     await writeFile(join(root, "pnpm-workspace.yaml"), "packages:\n  - .\n\nblockExoticSubdeps: false\n", "utf8")
     await writeFile(join(root, "app.vue"), "<template><div>ViteHub runtime proof</div></template>\n", "utf8")
     await writeFile(join(root, "server", "api", "proof.get.ts"), `
-import { defineAgent, runAgentInline } from "@vite-hub/agent"
+import { defineHandler } from "nitro/h3"
+import { codexDriver, defineAgent, runAgent } from "@vite-hub/agent"
 import { gmail, mcp } from "@vite-hub/agent/capabilities"
 
-const agent = defineAgent({ driver: { env: { PATH: "" }, kind: "codex" }, runtime: false })
+const agent = defineAgent({ driver: codexDriver({ env: { PATH: "" } }), runtime: false })
 const optionalServer = false as boolean
 const gmailCapability = gmail({ connection: "google" })
 const capability = mcp({
@@ -108,7 +111,7 @@ const capability = mcp({
   },
 })
 
-export default defineEventHandler(async () => {
+export default defineHandler(async () => {
   let mcp = "loaded"
   let provider = "loaded"
   try {
@@ -119,12 +122,10 @@ export default defineEventHandler(async () => {
     if (message.includes("Cannot find") && message.includes("@ai-sdk/mcp")) throw error
     mcp = "loaded-before-transport-error"
   }
-  try {
-    await runAgentInline(agent, { memo: (_key, create) => create(), runtime: "vite", waitUntil() {} }, { prompt: "runtime proof" })
-  }
-  catch (error) {
-    const message = String(error)
-    if (message.includes("Cannot find") && message.includes("@t3tools/provider-runtime")) throw error
+  const [error] = await runAgent(agent, { prompt: "runtime proof" })
+  if (error) {
+    const message = String(error.cause)
+    if (message.includes("Cannot find") && message.includes("@t3tools/provider-runtime")) throw error.cause
     provider = "loaded-before-cli-error"
   }
   return { gmail: gmailCapability.id, mcp, provider }
@@ -138,7 +139,8 @@ export default defineEventHandler(async () => {
     )
     await Promise.all(packedPackages.map(name =>
       runPnpm(["pack", "--pack-destination", root], join(workspaceRoot, "packages", name))))
-    await runPnpm(["install", "--prefer-offline", "--ignore-scripts", "--no-frozen-lockfile"], root)
+    // A cold Nuxt install can exceed a minute on CI; keep packing and builds on their shorter limit.
+    await runPnpm(["install", "--prefer-offline", "--ignore-scripts", "--no-frozen-lockfile"], root, 180_000)
     await runPnpm(["exec", "nuxt", "build"], root)
 
     const outputServer = join(root, ".output", "server")

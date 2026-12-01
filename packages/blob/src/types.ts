@@ -1,24 +1,18 @@
-import type { AccessAuthorize, ViteHubError, ViteHubErrorDetails } from "@vite-hub/runtime"
+import type { HostRequestEvent, ViteHubContext } from "@vite-hub/runtime/internal/h3"
+import type { H3Event } from "h3"
+import type { AccessAuthorize, AnonymousAccessAuthorize, Duration, Result } from "@vite-hub/runtime"
+
+import type { BlobImagesOptions, BlobImageVariant, MediaCrop, MediaFocalPoint, MediaRecord, MediaUpdate, MediaVariantEntry } from "./media/types.ts"
 
 export type BlobDriver =
-  | "akamai"
   | "azure"
-  | "box"
-  | "cloudflare-r2"
-  | "digitalocean-spaces"
-  | "dropbox"
+  | "cloudflare"
   | "fs"
   | "gcs"
-  | "google-drive"
-  | "hetzner"
   | "minio"
   | "netlify-blobs"
-  | "onedrive"
   | "s3"
-  | "storj"
-  | "supabase"
-  | "uploadthing"
-  | "vercel-blob"
+  | "vercel"
 export type BlobType = "audio" | "blob" | "image" | "pdf" | "text" | "video" | `${string}/${string}`
 export type SizeUnit = "B" | "GB" | "KB" | "MB"
 type PowOf2 = 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 512 | 1024
@@ -49,8 +43,10 @@ export interface BlobListResult {
   hasMore: boolean
 }
 
+/**
+ * Options of one write. Access is not one of them: who can read an object depends on the store and on `blob.serve`.
+ */
 export interface BlobPutOptions {
-  access?: "private" | "public"
   addRandomSuffix?: boolean
   contentLength?: string
   contentType?: string
@@ -58,21 +54,67 @@ export interface BlobPutOptions {
   prefix?: string
 }
 
+/**
+ * A condition of one `put()`. The store checks it and writes in one step, so a write from another process between your
+ * read and your write makes the `put()` fail with `BLOB_CONFLICT` and keeps the other write.
+ */
+export type BlobPutCondition =
+  | {
+    /** Write only when the stored object still has this `httpEtag`, from `head()`, `put()`, or `list()` of the same store. */
+    ifMatch?: string
+    overwrite?: true
+  }
+  | {
+    ifMatch?: never
+    /** `false` writes only when no object exists at the pathname. Defaults to `true`. */
+    overwrite: false
+  }
+
+/** The condition of `put()` as a driver gets it. */
+export type BlobDriverPutCondition = { type: "create" } | { type: "replace", etag: string }
+
 export type BlobPutBody = string | ReadableStream<unknown> | ArrayBuffer | ArrayBufferView | Blob
 
-export type BlobOperation = "del" | "get" | "head" | "list" | "multipart" | "put" | "serve" | "sign" | "upload"
-export type BlobErrorCode = "BLOB_NOT_FOUND" | "BLOB_OPERATION_FAILED"
-export type BlobErrorDetails = ViteHubErrorDetails & {
-  operation: BlobOperation
-  store: string
-}
-export type BlobResult<TResult> =
-  | [error: null, value: TResult]
-  | [error: ViteHubError<BlobErrorCode, BlobErrorDetails>, value: undefined]
+export type BlobOperation = "copy" | "delete" | "get" | "head" | "list" | "media" | "multipart" | "put" | "serve" | "sign" | "upload"
+/**
+ * `BLOB_CONFLICT` reports a copy or a media move onto an existing object, the removal of a non-empty folder, or a
+ * `put()` whose `ifMatch` or `overwrite: false` condition does not hold.
+ * `BLOB_INVALID_CURSOR` reports a list `cursor` that no `list()` result of the store returned.
+ * `BLOB_PATHNAME_TOO_LONG` reports a pathname above the host limit, such as 1024 bytes on Cloudflare R2.
+ */
+export type BlobErrorCode = "BLOB_CONFLICT" | "BLOB_INVALID_CURSOR" | "BLOB_NOT_FOUND" | "BLOB_OPERATION_FAILED" | "BLOB_PATHNAME_TOO_LONG"
 
+/**
+ * Options of `blob.sign()`. `expiresIn` is how long the link works: a whole number of seconds, or a duration such as
+ * `"15m"`.
+ */
 export type BlobSignOptions =
-  | { expiresIn: number, method: "GET" }
-  | { contentType?: string, createOnly?: boolean, expiresIn: number, method: "PUT" }
+  | {
+    /**
+     * Send `Content-Disposition: attachment`, so a browser saves the file and does not open it. `true` uses the last
+     * segment of the pathname as the file name. A string sets the file name. A driver that cannot bind it to the link
+     * fails with `BLOB_R0025`.
+     */
+    download?: boolean | string
+    expiresIn: number | Duration
+    method: "GET"
+  }
+  | {
+    /**
+     * The exact size of the body in bytes. The provider rejects a body of another size. Only the `fs` and `cloudflare`
+     * drivers bind it.
+     */
+    contentLength?: number
+    contentType?: string
+    createOnly?: boolean
+    expiresIn: number | Duration
+    /** The largest body that the upload accepts, such as `"8MB"`. Only the `fs` and `vercel` drivers bind it. */
+    maxSize?: BlobSize
+    method: "PUT"
+  }
+
+/** What a driver's `sign()` gets: `expiresIn` is always whole seconds. */
+export type BlobDriverSignOptions = BlobSignOptions & { expiresIn: number }
 
 export interface BlobSignedRequest {
   headers: Record<string, string>
@@ -103,49 +145,133 @@ export interface BlobMultipartUpload {
   /** Final object pathname, after `prefix` and `addRandomSuffix`. Use it to resume the upload. */
   pathname: string
   uploadId: string
-  abort(): Promise<BlobResult<void>>
-  complete(parts: BlobMultipartPart[]): Promise<BlobResult<BlobObject>>
-  uploadPart(partNumber: number, body: BlobPutBody): Promise<BlobResult<BlobMultipartPart>>
+  abort(): Promise<Result<void, BlobErrorCode>>
+  complete(parts: BlobMultipartPart[]): Promise<Result<BlobObject, BlobErrorCode>>
+  uploadPart(partNumber: number, body: BlobPutBody): Promise<Result<BlobMultipartPart, BlobErrorCode>>
+}
+
+/** Bytes of an object: `length` bytes from `offset` (to the end without `length`), or the last `suffix` bytes. */
+export type BlobDriverByteRange = { offset: number, length?: number } | { suffix: number }
+
+export interface BlobDriverStreamOptions {
+  etag?: string
+  range?: BlobDriverByteRange
+}
+
+/** An object and a stream of its bytes, or of the requested range of them, read in one storage call. */
+export interface BlobDriverStream {
+  object: BlobObject & { size: number }
+  /** Empty when the range starts past the end of the object. */
+  body: ReadableStream
 }
 
 export interface BlobDriverAdapter<TOptions> {
+  checkHealth?(): Promise<void>
+  /** Canonical identity for drivers that resolve pathname aliases. */
+  canonicalPathname?(pathname: string): string
   name: string
   options: TOptions
+  /**
+   * Copy an object with its content type and custom metadata, in the provider when it can. Returns `null` when `from`
+   * does not exist. Without it, `copy()` reads the object and writes it again.
+   */
+  copy?(from: string, to: string): Promise<BlobObject | null>
   createMultipartUpload?(pathname: string, options: BlobMultipartOptions): Promise<BlobDriverMultipartUpload>
   delete(pathnames: string | string[]): Promise<void>
   get(pathname: string): Promise<Blob | null>
   getArrayBuffer(pathname: string): Promise<ArrayBuffer | null>
+  /**
+   * Stream an object, or a range of it, with its metadata, without reading it into memory. `serve()` uses it when the
+   * driver has it. With `etag` (an `httpEtag` the driver returned), returns `false` once the object has changed.
+   */
+  getStream?(pathname: string, options?: BlobDriverStreamOptions): Promise<BlobDriverStream | false | null>
   head(pathname: string): Promise<BlobObject | null>
   list(options?: BlobListOptions): Promise<BlobListResult>
   put(pathname: string, body: BlobPutBody, options?: BlobPutOptions): Promise<BlobObject>
+  /**
+   * Write only when `condition` holds, checked and written in one step. Returns `null` when it does not hold. Without
+   * it, a conditional `put()` fails with `BLOB_PUT_CONDITION_UNSUPPORTED`.
+   */
+  putIf?(pathname: string, body: BlobPutBody, options: BlobPutOptions, condition: BlobDriverPutCondition): Promise<BlobObject | null>
   resumeMultipartUpload?(pathname: string, uploadId: string): Promise<BlobDriverMultipartUpload>
-  sign?(pathname: string, options: BlobSignOptions): Promise<BlobSignedRequest>
+  /** `store` names the Blob Store, for a driver that signs links to the app itself. */
+  sign?(pathname: string, options: BlobDriverSignOptions, context: { store: string }): Promise<BlobSignedRequest>
 }
 
-/** The part of an H3 event that `handleUpload()` reads. */
-export interface BlobUploadEvent {
-  req: Request
-}
+/**
+ * What `handleUpload()` reads: a web Request, or a request event such as the event of a Nitro 3, H3, or `nuxt/server`
+ * handler.
+ */
+export type BlobUploadEvent = Request | ViteHubContext | HostRequestEvent
 
-/** The parts of an H3 event that `handleMultipartUpload()` reads: the request and the `action` and `pathname` route params. */
-export interface BlobMultipartEvent extends BlobUploadEvent {
-  context: { params?: Record<string, string | undefined> }
-}
+/**
+ * A request event that `handleMultipartUpload()` reads: its request, and the `action` and `pathname` route params in
+ * `context.params`. The event of a Nitro 3, H3, or `nuxt/server` handler has both.
+ */
+export type BlobMultipartEvent = (ViteHubContext | HostRequestEvent) & { context: { params?: Record<string, string | undefined> } }
 
 export interface BlobUploadOptions {
   /** Form field that holds the files. Defaults to `"files"`. */
   formKey?: string
-  /** Accept more than one file. Defaults to `true`. */
+  /** Accept more than one file. Defaults to `true`. `false` is the same as `maxFiles: 1`. */
   multiple?: boolean
+  /**
+   * The most files that `formKey` accepts. A request with more files gets an H3 400 error before the extra files are
+   * read. Defaults to no limit.
+   */
+  maxFiles?: number
   /** Validate each file with `ensureBlob()` before it is stored. */
   ensure?: BlobEnsureOptions
   /** Options for each `put()`. The file name is the pathname. */
   put?: BlobPutOptions
+  /**
+   * Also accept direct uploads. The client asks this route for a signed `PUT`, sends the file straight to storage, and
+   * then asks this route to complete the upload. The file skips the request body limit of the host. Needs
+   * `VITEHUB_SECRET`. The route still accepts a form.
+   */
+  direct?: boolean
+  /**
+   * Runs for each file before it is stored or signed. Throw to reject the file, for example with an H3 error. Return
+   * `{ pathname }` to store the file under another pathname. `put.prefix` and `put.addRandomSuffix` still apply.
+   */
+  onBeforeUpload?: (file: BlobBeforeUploadFile) => BlobBeforeUploadResult | Promise<BlobBeforeUploadResult>
+  /**
+   * Runs for each stored file. In direct mode, it runs in the `complete` step, which the client sends. A client that
+   * stops after the `PUT`, such as a closed tab, skips it.
+   */
+  onCompleted?: (object: BlobObject, request: Request) => void | Promise<void>
 }
+
+/** A file that `handleUpload()` is about to store or sign. */
+export interface BlobBeforeUploadFile {
+  /** The pathname before `put.prefix` and `put.addRandomSuffix`: the file name, without folders. */
+  pathname: string
+  /** The content type that the client sent. `ensure.types` already checked it. */
+  contentType: string
+  /** The size in bytes. In direct mode it is the size that the client declares, and `complete` checks it again. */
+  size: number
+  request: Request
+}
+
+export type BlobBeforeUploadResult = void | { pathname?: string }
+
+/**
+ * A step of a direct upload that `handleUpload({ direct: true })` returns. `sign` gives the `PUT` to send and the
+ * ticket for `complete`. `form` means that the store cannot sign uploads, so the client sends the file as a form.
+ */
+export type BlobDirectUploadStep =
+  | { action: "sign", pathname: string, request: BlobSignedRequest, ticket: string }
+  | { action: "form" }
 
 export interface BlobMultipartHandlerOptions {
   /** Options for `createMultipartUpload()`. The client sends only the content type. */
   create?: BlobMultipartOptions
+  /**
+   * Limit the upload. `create` checks `types` against the content type, and `maxSize` against the size that the client
+   * declares. `upload` rejects a larger part, and `complete` deletes an object whose size or stored content type
+   * fails the policy.
+   */
+  ensure?: BlobEnsureOptions
 }
 
 /** What `handleMultipartUpload()` returns for each action. */
@@ -160,58 +286,262 @@ export interface BlobEnsureOptions {
   types?: BlobType[]
 }
 
-export interface BlobServeEvent {
-  res: {
-    headers: Headers
+export interface BlobServeResponseOptions {
+  /** Defaults to the `Cache-Control` of `headers`, or `private, no-cache`. */
+  cacheControl?: string
+  /**
+   * Send `Content-Disposition: attachment`, so a browser saves the file and does not open it. `true` uses the last
+   * segment of the pathname as the file name. A string sets the file name.
+   */
+  download?: boolean | string
+  /**
+   * On Cloudflare, keep the object in the cache of the location that runs the Worker for `maxAge` seconds, and answer
+   * the next `GET` requests there from that cache, without reading storage. A later write to the pathname is not seen
+   * until the entry expires, so give a long `maxAge` only to pathnames that are never written again. Call `serve()` after
+   * your own authorization: a cached object is served to whoever reaches the call. Other hosts, `HEAD` requests,
+   * `variant`, and `transform` read storage each time.
+   */
+  edgeCache?: { maxAge: number }
+  /** More headers for a response that serves the object, including `206`, `304`, and `416`. Error responses do not get them. */
+  headers?: Record<string, string>
+  /**
+   * Serve a resized, cropped, or re-encoded image. The generated serve route reads it from `?w=&h=&fit=&fmt=&q=&crop=`.
+   * Non-image objects, GIF, SVG, and stores without an image transformer serve the original.
+   */
+  variant?: BlobImageVariant
+  /** Serve and cache a derived object without exposing the original. Takes precedence over `variant`. */
+  transform?: {
+    /** Change this key when the transformation or its parameters change. */
+    key: string
+    run: (original: Blob) => Blob | Promise<Blob>
   }
 }
 
-export interface BlobStorage {
-  /** Start a multipart upload. Supported by the `fs`, `cloudflare-r2` (binding), and `vercel-blob` drivers. */
-  createMultipartUpload(pathname: string, options?: BlobMultipartOptions): Promise<BlobResult<BlobMultipartUpload>>
-  del(pathnames: string | string[]): Promise<BlobResult<void>>
-  get(pathname: string): Promise<BlobResult<Blob | null>>
-  /** Serve the `create`, `upload`, `complete`, and `abort` requests that the multipart client sends. */
-  handleMultipartUpload(event: BlobMultipartEvent, options?: BlobMultipartHandlerOptions): Promise<BlobResult<BlobMultipartHandlerResult>>
-  /** Store the files of a `multipart/form-data` request. */
-  handleUpload(event: BlobUploadEvent, options?: BlobUploadOptions): Promise<BlobResult<BlobObject[]>>
-  head(pathname: string): Promise<BlobResult<BlobObject>>
-  list(options?: BlobListOptions): Promise<BlobResult<BlobListResult>>
-  put(pathname: string, body: BlobPutBody, options?: BlobPutOptions): Promise<BlobResult<BlobObject>>
-  /** Continue a multipart upload in a later request. */
-  resumeMultipartUpload(pathname: string, uploadId: string): Promise<BlobResult<BlobMultipartUpload>>
-  sign(pathname: string, options: BlobSignOptions): Promise<BlobResult<BlobSignedRequest>>
-  serve(event: BlobServeEvent, pathname: string): Promise<BlobResult<ReadableStream>>
-  store(name: BlobStoreName): BlobStorage
+export interface BlobMediaPutOptions extends Omit<BlobPutOptions, "contentLength"> {
+  alt?: string
+  caption?: string
+  crops?: Record<string, Pick<MediaCrop, "aspect" | "focal">>
+  /** Return the existing record when the store already holds the same bytes, instead of writing a copy. Defaults to `false`. */
+  dedupe?: boolean
+  focal?: MediaFocalPoint
 }
 
-export interface CloudflareR2BlobStoreConfig {
+export interface BlobMediaUploadOptions {
+  /** Return existing records for files whose bytes the store already holds. Defaults to `true`. */
+  dedupe?: boolean
+  /** Validate each file with `ensureBlob()` before it is stored. */
+  ensure?: BlobEnsureOptions
+  /** Folder for the uploaded files, such as `"posts/2026"`. */
+  folder?: string
+  /** Form field that holds the files. Defaults to `"files"`. */
+  formKey?: string
+  /** Accept more than one file. Defaults to `true`. */
+  multiple?: boolean
+  /** Options for each stored file. The file name is the pathname inside `folder`. */
+  put?: Omit<BlobMediaPutOptions, "dedupe">
+}
+
+export interface BlobMediaListOptions {
+  cursor?: string
+  /** List one folder level. Defaults to `true`. */
+  folded?: boolean
+  /** From 1 to 1000. Defaults to 100. */
+  limit?: number
+  /** Folder or pathname prefix, such as `"posts/"`. */
+  prefix?: string
+}
+
+export interface BlobMediaListResult {
+  cursor?: string
+  /** Child folders, each ending in `/`. ViteHub's reserved folders are hidden. */
+  folders: string[]
+  hasMore: boolean
+  /**
+   * Records of the listed objects. An object without a current record lists with its object fields and any stored
+   * alt text, caption, focal point, and crops. `media.get()` reads it and stores a full record.
+   */
+  items: MediaRecord[]
+}
+
+/**
+ * Media records, folders, and image variants of one Blob Store. Records are JSON objects in the same store, so
+ * they work on every driver. Writes are last-writer-wins: a record, its object, and its crops change in separate
+ * provider calls, so concurrent editors of one item can overwrite each other.
+ */
+export interface BlobMedia {
+  /** Create an empty folder. It holds a `.keep` object, which `media.list()` hides. */
+  createFolder(path: string): Promise<Result<void, BlobErrorCode>>
+  /** Read the record of an object. Builds and stores it when it is missing or the object changed. `null` when the object does not exist. */
+  get(pathname: string | { pathname: string }): Promise<Result<MediaRecord | null, BlobErrorCode>>
+  /** Store the files of a `multipart/form-data` request as media. */
+  handleUpload(event: BlobUploadEvent, options?: BlobMediaUploadOptions): Promise<Result<MediaRecord[], BlobErrorCode>>
+  /** List records and folders. */
+  list(options?: BlobMediaListOptions): Promise<Result<BlobMediaListResult, BlobErrorCode>>
+  /** Copy an object, its record, and its crop replacements to `to`, then delete the source and its variants. */
+  move(from: string, to: string, options?: { overwrite?: boolean }): Promise<Result<MediaRecord, BlobErrorCode>>
+  /** Move every object of a folder. Fails with `BLOB_CONFLICT` when the destination folder is not empty. */
+  moveFolder(from: string, to: string): Promise<Result<{ moved: number }, BlobErrorCode>>
+  /** Store an object, probe its dimensions, hash it, and write its record. */
+  put(pathname: string, body: BlobPutBody, options?: BlobMediaPutOptions): Promise<Result<MediaRecord, BlobErrorCode>>
+  /** Delete an object, its record, its crop replacements, and its variants. */
+  remove(pathname: string): Promise<Result<void, BlobErrorCode>>
+  /** Delete an empty folder. Fails with `BLOB_CONFLICT` when it holds objects, unless `force` is set. */
+  removeFolder(path: string, options?: { force?: boolean }): Promise<Result<{ removed: number }, BlobErrorCode>>
+  /**
+   * Upload an image that replaces one crop, or pass `null` to go back to cropping the original. A new crop takes the
+   * aspect of the replacement.
+   */
+  replaceCrop(pathname: string, crop: string, body: BlobPutBody | null): Promise<Result<MediaRecord, BlobErrorCode>>
+  /** Change alt text, caption, focal point, or crops. Focal point and crop changes clear cached variants. */
+  update(pathname: string, patch: MediaUpdate): Promise<Result<MediaRecord, BlobErrorCode>>
+  /** List cached variants of an object and its crop replacements. */
+  variants(pathname: string): Promise<Result<MediaVariantEntry[], BlobErrorCode>>
+}
+
+/** Options of `blob.copy()`. */
+export interface BlobCopyOptions {
+  /** Replace an object at `to`. Defaults to `false`: the copy fails with `BLOB_CONFLICT`, as `media.move()` does. */
+  overwrite?: boolean
+}
+
+/** Options of `delete({ prefix })`. */
+export interface BlobDeletePrefixOptions {
+  /** Delete every object whose pathname starts with this prefix, such as `"runs/42/"`. It must not be empty. */
+  prefix: string
+}
+
+/** Result of `delete({ prefix })`. */
+export interface BlobDeletePrefixResult {
+  /** Number of objects that the delete found and removed. */
+  deleted: number
+}
+
+export interface BlobStorage {
+  /** Media records, folders, and image variants. */
+  readonly media: BlobMedia
+  /**
+   * Copy an object to `to` in the same store, with its content type and custom metadata. Returns the new object.
+   * `from` must exist (`BLOB_NOT_FOUND`), and `to` must be empty unless `overwrite` is set (`BLOB_CONFLICT`).
+   * `to` follows the rules of `put()`. The provider copies the bytes when it can: S3 and Vercel Blob copy on the server,
+   * the `fs` driver copies the file. R2 streams the object from the binding. Netlify Blobs reads and writes it.
+   */
+  copy(from: string, to: string, options?: BlobCopyOptions): Promise<Result<BlobObject, BlobErrorCode>>
+  /** Start a multipart upload. Supported by the `fs`, `cloudflare` (binding), and `vercel` drivers. */
+  createMultipartUpload(pathname: string, options?: BlobMultipartOptions): Promise<Result<BlobMultipartUpload, BlobErrorCode>>
+  /** Delete one or more objects. A missing object is not an error. */
+  delete(pathnames: string | string[]): Promise<Result<void, BlobErrorCode>>
+  /**
+   * Delete every object under `prefix`, page by page, on every driver. Returns how many objects it deleted. Objects under
+   * the reserved `.vitehub/` and `_vitehub/derived|media/` paths stay unless the prefix itself is in one of them. An
+   * empty prefix fails with `BLOB_R0034`, so a missing value never empties a store.
+   */
+  delete(options: BlobDeletePrefixOptions): Promise<Result<BlobDeletePrefixResult, BlobErrorCode>>
+  get(pathname: string): Promise<Result<Blob | null, BlobErrorCode>>
+  /** Serve the `create`, `upload`, `complete`, and `abort` requests that the multipart client sends. */
+  handleMultipartUpload(event: BlobMultipartEvent, options?: BlobMultipartHandlerOptions): Promise<Result<BlobMultipartHandlerResult, BlobErrorCode>>
+  /** Store the files of a `multipart/form-data` request. */
+  handleUpload(event: BlobUploadEvent, options?: BlobUploadOptions & { direct?: false }): Promise<Result<BlobObject[], BlobErrorCode>>
+  /**
+   * Store the files of a form, or answer a step of a direct upload: `sign` returns a `BlobDirectUploadStep`, and
+   * `complete` checks the stored object and returns it in an array.
+   */
+  handleUpload(event: BlobUploadEvent, options: BlobUploadOptions & { direct: true }): Promise<Result<BlobObject[] | BlobDirectUploadStep, BlobErrorCode>>
+  handleUpload(event: BlobUploadEvent, options: BlobUploadOptions): Promise<Result<BlobObject[] | BlobDirectUploadStep, BlobErrorCode>>
+  head(pathname: string): Promise<Result<BlobObject | null, BlobErrorCode>>
+  list(options?: BlobListOptions): Promise<Result<BlobListResult, BlobErrorCode>>
+  /**
+   * Write an object. With `ifMatch` or `overwrite: false`, the write happens only when the condition holds, and
+   * otherwise returns `BLOB_CONFLICT`. Every driver checks the condition in the provider, except `fs`, which checks it
+   * in the process: two processes that write one `fs` store can still overwrite each other.
+   */
+  put(pathname: string, body: BlobPutBody, options?: BlobPutOptions & BlobPutCondition): Promise<Result<BlobObject, BlobErrorCode>>
+  /** Continue a multipart upload in a later request. */
+  resumeMultipartUpload(pathname: string, uploadId: string): Promise<Result<BlobMultipartUpload, BlobErrorCode>>
+  sign(pathname: string, options: BlobSignOptions): Promise<Result<BlobSignedRequest, BlobErrorCode>>
+  /**
+   * Answer a `GET` or `HEAD` request for one object. The `Response` has the final status and headers: `200`, `206` or
+   * `416` for a `Range`, `304` for `If-None-Match`, `400` for an unsafe pathname, `404` for a missing object or a
+   * reserved ViteHub path, and `405` with `Allow: GET, HEAD` for another method. A storage failure throws its `ViteHubError`. Return the `Response` from a route as it is. In
+   * an H3 handler, pass `event.req`.
+   */
+  serve(request: Request, pathname: string, options?: BlobServeResponseOptions): Promise<Response>
+  /** Selects a named Blob Store. `{ mode: "read" }` returns a handle without write methods. */
+  store(name: BlobStoreName, options?: { mode?: "write" }): BlobStorage
+  store(name: BlobStoreName, options: { mode: "read" }): ReadonlyBlobStorage
+  store(name: BlobStoreName, options?: BlobStoreOptions): BlobStorage | ReadonlyBlobStorage
+}
+
+/** Options of `blob.store()`. */
+export interface BlobStoreOptions {
+  /** `"read"` returns a handle without write methods. Defaults to `"write"`. */
+  mode?: "read" | "write"
+}
+
+/**
+ * Blob handle from `blob.store(name, { mode: "read" })`. It has only read methods, and `sign()` signs `GET` requests only.
+ * It limits this API, not the host: the R2 binding or provider token keeps full access, so it is not a security boundary
+ * against code that reads the binding directly. `media.get()` and `serve()` with a transform or variant can still store
+ * derived records and variants under the reserved `_vitehub/` prefix. They never change your objects.
+ */
+export interface ReadonlyBlobStorage {
+  /** Media records and image variants, without write methods. */
+  readonly media: Pick<BlobMedia, "get" | "list" | "variants">
+  get: BlobStorage["get"]
+  head: BlobStorage["head"]
+  list: BlobStorage["list"]
+  serve: BlobStorage["serve"]
+  /** Signs a short-lived `GET` request. */
+  sign(pathname: string, options: Extract<BlobSignOptions, { method: "GET" }>): Promise<Result<BlobSignedRequest, BlobErrorCode>>
+}
+
+/**
+ * Cloudflare R2 jurisdiction that keeps bucket data in one region.
+ * @see https://developers.cloudflare.com/r2/reference/data-location/#jurisdictional-restrictions
+ */
+export type CloudflareR2Jurisdiction = "eu" | "fedramp" | "us"
+
+interface HostedBlobStoreConfig {
+  /**
+   * In `vite dev`, use this hosted store instead of the local `fs` store, so writes change real data. Without it,
+   * `vite dev` never picks a hosted store from env or the host preset. An explicit `driver` is always used. Builds ignore it.
+   */
+  remote?: boolean
+}
+
+export interface CloudflareR2BlobStoreConfig extends HostedBlobStoreConfig {
   accountId?: string
   accessKeyId?: string
   binding?: string
   bucketName?: string
   defaultUrlExpiresIn?: number
-  driver: "cloudflare-r2"
+  driver: "cloudflare"
+  /** Jurisdiction of the bucket. Sets the wrangler binding, the provisioning request, and the S3 API host. */
+  jurisdiction?: CloudflareR2Jurisdiction
   publicBaseUrl?: string
   secretAccessKey?: string
 }
 
 export interface FsBlobStoreConfig {
   base?: string
-  defaultUrlExpiresIn?: number
   driver: "fs"
+  /** A local store cannot be remote: `remote: true` fails with `BLOB_C0018`. */
+  remote?: boolean
+  /**
+   * Origin of the links that `sign()` returns, such as `https://app.example`. Add the base URL of the app when it has
+   * one, such as `https://app.example/app`. Without it, the links start with `/_vitehub/blob-signed/`.
+   */
   urlBaseUrl?: string
 }
 
-export interface VercelBlobStoreConfig {
+export interface VercelBlobStoreConfig extends HostedBlobStoreConfig {
   access?: "private" | "public"
   allowOverwrite?: boolean
   downloadTimeoutMs?: number
-  driver: "vercel-blob"
+  driver: "vercel"
   token?: string
 }
 
-export interface S3BlobStoreConfig {
+export interface S3BlobStoreConfig extends HostedBlobStoreConfig {
   bucket: string
   credentials?: { accessKeyId: string, secretAccessKey: string, sessionToken?: string }
   defaultUrlExpiresIn?: number
@@ -222,7 +552,7 @@ export interface S3BlobStoreConfig {
   region?: string
 }
 
-export interface GcsBlobStoreConfig {
+export interface GcsBlobStoreConfig extends HostedBlobStoreConfig {
   bucket: string
   credentials?: { client_email: string, private_key: string }
   defaultUrlExpiresIn?: number
@@ -232,7 +562,7 @@ export interface GcsBlobStoreConfig {
   publicBaseUrl?: string
 }
 
-export interface AzureBlobStoreConfig {
+export interface AzureBlobStoreConfig extends HostedBlobStoreConfig {
   accountKey?: string
   accountName?: string
   connectionString?: string
@@ -244,17 +574,7 @@ export interface AzureBlobStoreConfig {
   sasToken?: string
 }
 
-export interface SupabaseBlobStoreConfig {
-  bucket: string
-  defaultUrlExpiresIn?: number
-  driver: "supabase"
-  key?: string
-  public?: boolean
-  publicBaseUrl?: string
-  url?: string
-}
-
-export interface NetlifyBlobsStoreConfig {
+export interface NetlifyBlobsStoreConfig extends HostedBlobStoreConfig {
   consistency?: "eventual" | "strong"
   deployScoped?: boolean
   driver: "netlify-blobs"
@@ -263,100 +583,17 @@ export interface NetlifyBlobsStoreConfig {
   token?: string
 }
 
-interface S3CompatibleBlobStoreConfig {
-  accessKeyId?: string
-  bucket: string
-  defaultUrlExpiresIn?: number
-  driver: "akamai" | "digitalocean-spaces" | "hetzner" | "storj"
-  endpoint?: string
-  forcePathStyle?: boolean
-  publicBaseUrl?: string
-  region?: string
-  secretAccessKey?: string
-}
-
-export interface UploadThingBlobStoreConfig {
-  acl?: "private" | "public-read"
-  defaultUrlExpiresIn?: number
-  downloadTimeoutMs?: number
-  driver: "uploadthing"
-  region?: string
-  slug?: string
-  token?: string
-}
-
-export interface GoogleDriveBlobStoreConfig {
-  credentials?: { client_email: string, private_key: string }
-  driveId?: string
-  driver: "google-drive"
-  fileIdCacheSize?: number
-  keyFilename?: string
-  publicByDefault?: boolean
-  rootFolderId?: string
-  subject?: string
-}
-
-export interface OneDriveBlobStoreConfig {
-  accessToken?: string | (() => string | Promise<string>)
-  clientCredentials?: { tenantId: string, clientId: string, clientSecret: string }
-  copyTimeoutMs?: number
-  driveId?: string
-  driver: "onedrive"
-  oauth?: { clientId: string, clientSecret: string, refreshToken: string, tenantId?: string }
-  publicByDefault?: boolean
-  rootFolderPath?: string
-  siteId?: string
-  userId?: string
-}
-
-export interface DropboxBlobStoreConfig {
-  accessToken?: string | (() => string | Promise<string>)
-  appKey?: string
-  appSecret?: string
-  defaultUrlExpiresIn?: number
-  driver: "dropbox"
-  publicBaseUrl?: string
-  publicByDefault?: boolean
-  refreshToken?: string
-  rootFolderPath?: string
-}
-
-export interface BoxBlobStoreConfig {
-  ccg?: { clientId: string, clientSecret: string, enterpriseId?: string, userId?: string }
-  defaultUrlExpiresIn?: number
-  developerToken?: string
-  driver: "box"
-  jwt?: { configJsonString: string } | { configFilePath: string }
-  oauth?: { clientId: string, clientSecret: string, refreshToken: string }
-  publicBaseUrl?: string
-  publicByDefault?: boolean
-  rootFolderId?: string
-}
-
 export type BlobStoreConfig =
-  | AkamaiBlobStoreConfig
   | AzureBlobStoreConfig
-  | BoxBlobStoreConfig
   | CloudflareR2BlobStoreConfig
-  | DigitalOceanSpacesBlobStoreConfig
-  | DropboxBlobStoreConfig
   | FsBlobStoreConfig
   | GcsBlobStoreConfig
-  | GoogleDriveBlobStoreConfig
-  | HetznerBlobStoreConfig
   | MinioBlobStoreConfig
   | NetlifyBlobsStoreConfig
-  | OneDriveBlobStoreConfig
   | S3BlobStoreConfig
-  | StorjBlobStoreConfig
-  | SupabaseBlobStoreConfig
-  | UploadThingBlobStoreConfig
   | VercelBlobStoreConfig
 
-export type AkamaiBlobStoreConfig = S3CompatibleBlobStoreConfig & { driver: "akamai", region: string }
-export type DigitalOceanSpacesBlobStoreConfig = S3CompatibleBlobStoreConfig & { driver: "digitalocean-spaces", region: string }
-export type HetznerBlobStoreConfig = S3CompatibleBlobStoreConfig & { driver: "hetzner", region: string }
-export interface MinioBlobStoreConfig {
+export interface MinioBlobStoreConfig extends HostedBlobStoreConfig {
   accessKeyId?: string
   bucket?: string
   defaultUrlExpiresIn?: number
@@ -367,10 +604,11 @@ export interface MinioBlobStoreConfig {
   region?: string
   secretAccessKey?: string
 }
-export type StorjBlobStoreConfig = S3CompatibleBlobStoreConfig & { driver: "storj" }
 
-export interface ResolvedCloudflareR2BlobStoreConfig extends CloudflareR2BlobStoreConfig {
+export interface ResolvedCloudflareR2BlobStoreConfig extends CloudflareR2BlobStoreConfig, ResolvedBlobStoreSecrets {
   binding: string
+  /** Set only in `vite dev` for a store that the Cloudflare preset picks: without the R2 binding, the store uses this local store. */
+  localFallback?: ResolvedFsBlobStoreConfig
 }
 
 export interface ResolvedFsBlobStoreConfig extends FsBlobStoreConfig {
@@ -379,7 +617,10 @@ export interface ResolvedFsBlobStoreConfig extends FsBlobStoreConfig {
 
 export interface ResolvedVercelBlobStoreConfig extends VercelBlobStoreConfig {
   access: "private" | "public"
-  token: string
+  /** Absent at runtime when the store uses Vercel OIDC with `BLOB_STORE_ID`. */
+  token?: string
+  /** Preserves explicit token precedence when build-time masking hides its value. */
+  tokenFromConfig?: boolean
 }
 
 export interface ResolvedMinioBlobStoreConfig extends MinioBlobStoreConfig {
@@ -389,51 +630,94 @@ export interface ResolvedMinioBlobStoreConfig extends MinioBlobStoreConfig {
   region: string
 }
 
-export type ResolvedBlobStoreConfig =
+export interface ResolvedBlobStoreSecrets {
+  /** The env variable that holds each credential option, by option path. The resolved config has the mask in place of the value. */
+  secretEnv?: Record<string, string>
+}
+
+export type ResolvedBlobStoreConfig = ResolvedBlobStoreSecrets & (
   | Exclude<BlobStoreConfig, CloudflareR2BlobStoreConfig | FsBlobStoreConfig | MinioBlobStoreConfig | VercelBlobStoreConfig>
   | ResolvedCloudflareR2BlobStoreConfig
   | ResolvedFsBlobStoreConfig
   | ResolvedMinioBlobStoreConfig
   | ResolvedVercelBlobStoreConfig
+)
 
-export type BlobStoreName = "default" | (string & {})
+/**
+ * The configured Blob stores, by name. ViteHub writes it to `.vitehub/types/blob.d.ts` from `blob.stores`, so
+ * `blob.store()` rejects an unknown name before the app runs.
+ */
+export interface BlobStoreRegistry {}
 
-export type BlobServeOptions = boolean | {
-  /** Requires a signed-in Auth session. Export `authorize` from `server/blob.ts` to also decide each request. */
-  authorize?: boolean
+/** A key of `blob.stores`. Before ViteHub writes the generated types, any name type checks. */
+export type BlobStoreName = [keyof BlobStoreRegistry] extends [never] ? "default" | (string & {}) : Extract<keyof BlobStoreRegistry, string>
+
+interface BlobServeRouteOptions {
   headers?: Record<string, string>
   publicBaseUrl?: string
   route?: string
-  store?: BlobStoreName
+  /** A key of `blob.stores`. Defaults to `"default"`. */
+  store?: string
 }
 
+/** Serves every object of the store to anyone who has its URL, without sign-in. */
+export interface BlobPublicServeOptions extends BlobServeRouteOptions {
+  access: "public"
+  anonymous?: never
+  authorize?: never
+}
+
+/** Serves an object only when the request passes Auth, and the `authorize` export of `server/blob.ts` when it exists. */
+export interface BlobAuthorizedServeOptions extends BlobServeRouteOptions {
+  /** Requires a signed-in Auth session. Export `authorize` from `server/blob.ts` to also decide each request. */
+  authorize: true
+  /**
+   * Also runs the `authorize` export for signed-out callers, with `session` and `user` set to `null`.
+   * Requires an `authorize` export (type `BlobServeAnonymousAuthorize`).
+   */
+  anonymous?: boolean
+  access?: never
+}
+
+/** The serve route. Choose `access: "public"` or `authorize: true`: ViteHub does not pick public access for you. */
+export type BlobServeOptions = BlobPublicServeOptions | BlobAuthorizedServeOptions
+
 /** Decides whether a signed-in user can read one object from the Blob serve route. */
-export type BlobServeAuthorize = AccessAuthorize
+export type BlobServeAuthorize = AccessAuthorize<H3Event>
+
+/** Decides whether a signed-in or signed-out caller can read one object. Used with `blob.serve.anonymous: true`. */
+export type BlobServeAnonymousAuthorize = AnonymousAccessAuthorize<H3Event>
 
 export interface BlobServeConfig {
+  access?: "public"
+  anonymous?: true
   authorize?: true
   headers?: Record<string, string>
   publicBaseUrl?: string
   route: string
-  store: BlobStoreName
+  store: string
 }
 
 interface BlobModuleBaseOptions {
-  serve?: BlobServeOptions
+  /** Image variants of served objects. Set `false` to always serve originals. */
+  images?: false | BlobImagesOptions
+  serve?: false | BlobServeOptions
 }
 
 export interface BlobStoresConfig extends BlobModuleBaseOptions {
   stores: Record<string, BlobStoreConfig>
 }
 
-export type BlobModuleOptions =
+export type BlobOptions =
   | false
   | BlobStoresConfig
-  | (BlobModuleBaseOptions & { driver?: undefined } & Partial<Pick<ResolvedCloudflareR2BlobStoreConfig, "binding" | "bucketName">>)
-  | (BlobModuleBaseOptions & { driver?: undefined } & Partial<Pick<NetlifyBlobsStoreConfig, "name">>)
+  | (BlobModuleBaseOptions & HostedBlobStoreConfig & { driver?: undefined } & Partial<Pick<ResolvedCloudflareR2BlobStoreConfig, "binding" | "bucketName" | "jurisdiction">>)
+  | (BlobModuleBaseOptions & HostedBlobStoreConfig & { driver?: undefined } & Partial<Pick<NetlifyBlobsStoreConfig, "name">>)
   | (BlobModuleBaseOptions & BlobStoreConfig)
 
 export interface ResolvedBlobModuleOptions {
+  /** Present when `blob.images` is set. Without it, variants use the `auto` transformer. */
+  images?: false | BlobImagesOptions
   serve?: BlobServeConfig
   store: ResolvedBlobStoreConfig
   stores?: Record<string, ResolvedBlobStoreConfig>

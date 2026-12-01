@@ -4,108 +4,7 @@ import { describe, expect, it } from "vitest"
 
 import { resolveConsoleSectionIds } from "../src/console/runtime/sections"
 
-const component = (name: string) => readFileSync(
-  new URL(`../src/console/runtime/components/${name}.vue`, import.meta.url),
-  "utf8",
-)
-
 describe("shared Console navigation layout", () => {
-  it("renders one navigation rail on every Console page", () => {
-    const frame = component("console-frame")
-    expect(frame).toContain('<ConsoleRail :active="active" :sections-base="sectionsBase" />')
-    const pages = {
-      "console-home": '<ConsoleFrame :sections-base="sectionsBase">',
-      "console-env": '<ConsoleFrame active="env" :sections-base="sectionsBase">',
-      "console-kv": '<ConsoleFrame active="kv" :sections-base="sectionsBase">',
-      "console-connections": '<ConsoleFrame active="connections" :sections-base="sectionsBase">',
-      "console-blob": '<ConsoleFrame active="blob" :sections-base="sectionsBase">',
-      "console-database": '<ConsoleFrame active="databases" :sections-base="sectionsBase">',
-      "console-definitions": '<ConsoleFrame :active="section" :sections-base="sectionsBase">',
-      "console-app": `<ConsoleFrame :active="isUsageRoute ? 'usage' : 'agents'" :sections-base="sectionsBase">`,
-    }
-    for (const [name, frameTag] of Object.entries(pages)) {
-      expect(component(name)).toContain(frameTag)
-      expect(component(name)).not.toContain("ConsolePrimitiveSwitcher")
-      expect(component(name)).not.toContain("ConsoleSectionNav")
-    }
-    const rail = component("console-rail")
-    expect(rail).toContain('aria-label="Console"')
-    expect(rail).toContain("groupConsoleSections(")
-    expect(rail).toContain(":aria-current=\"section.id === active ? 'page' : undefined\"")
-    expect(rail).toContain("<UDashboardSearchButton")
-  })
-
-  it("registers Go to chords in the rail and shows them in tooltips and search", () => {
-    const rail = component("console-rail")
-    expect(rail).toContain('import { defineShortcuts } from "@nuxt/ui/composables"')
-    expect(rail).toContain('[consoleOverviewShortcut.join("-")]: () => openShortcut("vitehub-console")')
-    expect(rail).toContain('if (section.shortcut) shortcuts[section.shortcut.join("-")] = () => openShortcut(section.routeName)')
-    expect(rail).toContain(':kbds="section.shortcut ? [...section.shortcut] : undefined"')
-    const search = component("console-search")
-    expect(search).toContain('label: "Go to"')
-    expect(search).toContain("kbds: [...consoleOverviewShortcut]")
-    expect(search).toContain('"/": () => {')
-    expect(search).toContain("<template #footer>")
-    const app = component("console-app")
-    expect(app).toContain(':actions="searchActions"')
-    expect(app).toContain('label: "New chat"')
-  })
-
-  it("titles each context panel with its section and drops sidebars that only held navigation", () => {
-    for (const name of ["console-definitions", "console-blob", "console-database"]) {
-      expect(component(name)).toContain('class="vitehub-console__panel-title"')
-      expect(component(name)).toContain('class="vitehub-console__nav"')
-      // A bound `:id` evaluates `console - navigation` and stores the sidebar size under "NaN".
-      expect(component(name)).toMatch(/\sid="console-navigation"/)
-      expect(component(name)).not.toContain(':id="console-navigation"')
-    }
-    for (const name of ["console-home", "console-env", "console-kv", "console-connections"]) {
-      expect(component(name)).not.toContain("<UDashboardSidebar")
-      expect(component(name)).toContain(':toggle="false"')
-    }
-    expect(component("console-app")).toContain('v-if="!isUsageRoute"\n      id="agent-sessions"')
-  })
-
-  it("groups the Overview sections and keeps one open button for each section", () => {
-    const home = component("console-home")
-    expect(home).toContain("groupConsoleSections(availableSections.value)")
-    expect(home).toContain("consoleSectionGroupLabels[id]")
-    expect(home).toContain(':aria-label="`Open ${section.label}`"')
-    expect(home).toContain("readLastConsoleSection()")
-    expect(home).toContain('useCollection("vitehub-console-search"')
-  })
-
-  it("links Overview sections to their docs without nesting links in buttons", () => {
-    const home = component("console-home")
-    // The open button covers the cell and the Docs link sits beside it, never inside it.
-    expect(home).toMatch(/<button\s+type="button"\s+class="vitehub-console__overview-cell-target absolute inset-0"[^>]*\/>/)
-    expect(home).toContain(':href="section.docs"')
-    expect(home).toContain(':aria-label="`${section.label} documentation`"')
-    expect(home).toContain('consolePrimitives.filter((entry) => entry.id !== "usage" && !sections.value.includes(entry.id))')
-    expect(home).toContain(':aria-label="`Set up ${entry.label}`"')
-    expect(home).toContain('v-for="guide in consoleGuides"')
-    expect(home).toContain("Add your first primitive")
-  })
-
-  it("keeps primitive identity in the page header instead of repeating sidebar headings", () => {
-    expect(component("console-definitions")).not.toContain(">Definitions</h1>")
-    expect(component("console-blob")).not.toContain(">Objects</h1>")
-    expect(component("console-database")).not.toContain("tracking-[.1em] text-muted\">\n            Database")
-  })
-
-  it("shows Run now next to the Read-only badge only for runnable Schedules", () => {
-    const definitions = component("console-definitions")
-    expect(definitions).toMatch(/<template #right>\s*<UButton\s+v-if="canRunSelected"[\s\S]*?label="Run now"[\s\S]*?<UBadge color="neutral" label="Read-only"/)
-    expect(definitions).toContain("Boolean(props.scheduleRunBase && (selectedDefinition.value?.runnable || selectedRecord.value?.runnable))")
-    expect(readFileSync(new URL("../src/console/runtime/client/main.js", import.meta.url), "utf8")).toContain('scheduleRunBase: consolePath("/api/_vitehub/console/schedule-run")')
-    expect(readFileSync(new URL("../src/console/runtime/pages/section.vue", import.meta.url), "utf8")).toContain(':schedule-run-base="`${appBaseURL}/api/_vitehub/console/schedule-run`"')
-  })
-
-  it("opens the Database table route in data mode", () => {
-    const routes = readFileSync(new URL("../src/console/runtime/client/main.js", import.meta.url), "utf8")
-    expect(routes).toMatch(/name: "vitehub-console-databases",[\s\S]*?view: "data"/)
-  })
-
   it("enables every registered Database route through navigation", () => {
     const routes = readFileSync(new URL("../src/console/runtime/client/main.js", import.meta.url), "utf8")
     const enabled = resolveConsoleSectionIds({ database: true })
@@ -114,30 +13,53 @@ describe("shared Console navigation layout", () => {
     for (const section of databaseSections) expect(enabled).toContain(section)
   })
 
-  it("lists Agents in the Agents panel and marks the selected Agent", () => {
-    const app = component("console-app")
-    expect(app).toMatch(/class="vitehub-console__panel-title[^"]*">\s*<span class="min-w-0 flex-1 truncate">Agents<\/span>/)
-    expect(app).not.toContain("<UDropdownMenu")
-    expect(app).not.toContain("<UDashboardSearchButton")
-    expect(app).toContain('aria-label="Filter sessions"')
-    expect(app).toContain('<section v-if="hasMultipleAgents" class="vitehub-console__agents')
-    // The selected row exposes its state to assistive technology, not only through color.
-    expect(app).toMatch(/v-for="name in agentRows\.visible"[\s\S]*?:aria-current="name === selectedAgentName \? 'true' : undefined"[\s\S]*?@click="selectAgent\(name\)"/)
-    expect(app).toContain("Show {{ agentRows.hidden }} more")
-    expect(app).toMatch(/<span>Sessions<\/span>\s*<span v-if="selectedAgentName"/)
-    expect(app).toContain('group-by="recency"')
+  it("loads file and diff renderers only when their views open", () => {
+    const inspector = readFileSync(new URL("../src/console/runtime/components/console-session-inspector.vue", import.meta.url), "utf8")
+    expect(inspector).toContain('defineAsyncComponent(() => import("./console-lazy-views").then(module => module.FileTree))')
+    expect(inspector).toContain('defineAsyncComponent(() => import("./console-lazy-views").then(module => module.PatchDiff))')
+    expect(inspector).not.toMatch(/import \{[^}]*\b(?:FileTree|PatchDiff)\b[^}]*\} from "@vite-hub\/ui"/)
+    const invocation = readFileSync(new URL("../src/console/runtime/components/invocation/agent-invocation.ts", import.meta.url), "utf8")
+    expect(invocation).toContain('defineAsyncComponent(() => import("../console-lazy-views.ts").then(module => module.PatchDiff))')
+    expect(invocation).not.toMatch(/import \{[^}]*\bPatchDiff\b[^}]*\} from "@vite-hub\/ui"/)
   })
 
-  it("generates the Tailwind classes that the Console app config declares", () => {
-    const styles = readFileSync(new URL("../src/console/runtime/client/styles.css", import.meta.url), "utf8")
-    const appConfig = readFileSync(new URL("../src/console/app.config.ts", import.meta.url), "utf8")
-    expect(appConfig).toContain("bg-(color:--vitehub-console-floating)")
-    expect(styles).toContain('@source "../../app.config.ts";')
-    expect(styles).toMatch(/--vitehub-console-floating:/)
+  it("moves page header tabs to their own row on a phone and keeps compact action labels for screen readers", () => {
+    const header = readFileSync(new URL("../src/console/runtime/components/console-page-header.vue", import.meta.url), "utf8")
+    expect(header).toMatch(/\.vitehub-page-header__tabs > \[data-slot="root"\] \{\s*width: max-content;/)
+    const phone = [...header.matchAll(/@media \(width < 40rem\) \{([\s\S]*?)\n\}/g)].map((match) => match[1]).join("\n")
+    expect(phone).toMatch(/\.vitehub-page-header__tabs \{[^}]*flex-basis: 100%;[^}]*order: 1;/)
+    expect(phone).toContain('.vitehub-page-header__tabs [data-slot="trigger"] [data-slot="leadingIcon"] {\n    display: none;')
+    const compactLabel = phone.match(/\[data-compact\] > \[data-slot="label"\] \{([^}]*)\}/)?.[1] ?? ""
+    expect(compactLabel).toContain("clip-path: inset(50%);")
+    expect(compactLabel).not.toMatch(/display:\s*none|visibility:\s*hidden/)
   })
 
-  it("loads the Workspace when its active tab is reopened from a file", () => {
-    const inspector = component("console-session-inspector")
-    expect(inspector).toMatch(/selectedPath\.value = undefined;[\s\S]*?if \(!workspace\.value && !workspaceLoading\.value\) void loadWorkspace\(\);/)
+  it("loads only the requested syntax grammar for workspace previews", () => {
+    const preview = readFileSync(new URL("../src/console/runtime/components/console-session-code-preview.vue", import.meta.url), "utf8")
+    const languages = readFileSync(new URL("../src/console/runtime/client/highlight-languages.ts", import.meta.url), "utf8")
+    expect(preview).toContain('import("shiki/core")')
+    expect(preview).toContain('import { consoleHighlightLanguages } from "../client/highlight-languages"')
+    expect(preview).toContain("consoleHighlightLanguages[languageName]")
+    expect(languages).toContain('typescript: () => import("shiki/langs/typescript.mjs")')
+    expect(preview).not.toContain('import("shiki/bundle/web")')
+    expect(languages).not.toContain('import("shiki/bundle/web")')
+  })
+
+  it("preserves fixed Console layouts when touch targets grow", () => {
+    const header = readFileSync(new URL("../src/console/runtime/components/console-page-header.vue", import.meta.url), "utf8")
+    const logs = readFileSync(new URL("../src/console/runtime/components/console-logs.vue", import.meta.url), "utf8")
+    const database = readFileSync(new URL("../src/console/runtime/components/console-database.vue", import.meta.url), "utf8")
+    expect(header).toMatch(/@media \(width < 40rem\) and \(pointer: coarse\) \{\s*\.vitehub-page-header__tabs \{\s*height: 3rem;/)
+    expect(logs).toMatch(/<button\s+v-for="\{ data: entry \} in visibleEntries"[^>]*\bdata-touch-exact\b/)
+    expect(database).toMatch(/<button\s+class="flex h-10 [^"]*"[^>]*:data-touch-exact="schemaDiagram \|\| undefined"/)
+  })
+
+  it("keeps navigation and phone pairing available without a sidebar or fine pointer", () => {
+    const dashboard = readFileSync(new URL("../src/console/runtime/components/console-document-dashboard.vue", import.meta.url), "utf8")
+    const site = readFileSync(new URL("../src/console/runtime/components/console-site.vue", import.meta.url), "utf8")
+    expect(dashboard).toMatch(/<ConsolePageHeader\b[^>]*:toggle="!setup\?\.sourceHeadsOnly"/)
+    const linkPhone = site.match(/<UButton\b[^>]*label="Link phone"[^>]*>/)?.[0]
+    expect(linkPhone).toContain("data-compact")
+    expect(linkPhone).not.toMatch(/hidden/)
   })
 })

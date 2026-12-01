@@ -1,42 +1,65 @@
-import { createCloudflareProvisionClient, resolveCloudflareProvisionConfig } from "@vite-hub/internal/provision"
+import { cloudflareProvisionSkipWarning, createCloudflareProvisionClient, isShellSafeProvisionValue, listCloudflarePages, resolveCloudflareProvisionConfig } from "@vite-hub/internal/provision"
 
-import { discoverQueueDefinitions } from "./discovery.ts"
 import { getCloudflareQueueName } from "./internal/cloudflare-resource-name.ts"
 
+import type { DiscoveredQueueDefinition } from "./types.ts"
 import type { ProvisionAction, ProvisionStep } from "@vite-hub/internal/provision"
 import { queueErrorDiagnostics } from "./error-diagnostics.ts"
+
+const QUEUE_CLOUDFLARE_PROVISION_CATEGORY = "queue"
 
 interface CloudflareQueue {
   queue_name?: string
 }
 
 function parseQueues(value: unknown): CloudflareQueue[] {
-  if (!Array.isArray(value)) throw queueErrorDiagnostics.QUEUE_R0011({ message: "Cloudflare provisioning returned an invalid queue list." })
+  if (!Array.isArray(value)
+    || Array.from(value).some((queue, index) => !(index in value)
+      || queue === null
+      || typeof queue !== "object"
+      || Array.isArray(queue))) {
+    throw queueErrorDiagnostics.QUEUE_PROVISION_FAILED()
+  }
   // SAFETY: Queue fields are optional and consumers narrow queue_name before use.
   return value as CloudflareQueue[]
 }
 
-export function createQueueProvisionStep(resolveRootDir: () => string, resolveNamePrefix: () => string | undefined = () => undefined): ProvisionStep {
+export function createQueueProvisionStep(
+  resolveDefinitions: () => DiscoveredQueueDefinition[],
+  resolveNamePrefix: () => string | undefined = () => undefined,
+): ProvisionStep {
   return {
     id: "queue:cloudflare-queues",
     provider: "cloudflare",
+    recordedState() {
+      const namePrefix = resolveNamePrefix()
+      const queues = new Map(resolveDefinitions().map(definition => [definition.name, getCloudflareQueueName(definition.name, namePrefix)]))
+      return [{
+        category: QUEUE_CLOUDFLARE_PROVISION_CATEGORY,
+        declared: [...queues.keys()],
+        declaredResourceIdentity: key => queues.get(key),
+        deleteHint: ({ id }) => isShellSafeProvisionValue(id)
+          ? `run \`wrangler queues delete ${id}\``
+          : "delete the Queue in the Cloudflare dashboard",
+      }]
+    },
     async plan(context) {
       const config = resolveCloudflareProvisionConfig(context.env)
       if (!config) {
-        context.logger.warn("queue: skipping Cloudflare queues, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN.")
+        context.logger.warn(cloudflareProvisionSkipWarning("queue: skipping Cloudflare queues"))
         context.markPlanUnchecked?.()
         return []
       }
 
       const request = createCloudflareProvisionClient(config, context.fetch)
       const namePrefix = resolveNamePrefix()
-      const names = discoverQueueDefinitions({ rootDir: resolveRootDir() }).map(definition => getCloudflareQueueName(definition.name, namePrefix))
-      if (!names.length) return []
+      const queues = resolveDefinitions().map(definition => ({ definition: definition.name, name: getCloudflareQueueName(definition.name, namePrefix) }))
+      if (!queues.length) return []
 
-      const listed = await request("/queues", { parse: parseQueues })
-      const existing = new Set((listed.result ?? []).map(queue => queue.queue_name).filter((name): name is string => Boolean(name)))
+      const listed = await listCloudflarePages(request, "/queues", { parse: parseQueues })
+      const existing = new Set(listed.map(queue => queue.queue_name).filter((name): name is string => Boolean(name)))
 
-      return names.map((name): ProvisionAction => ({
+      return queues.map(({ definition, name }): ProvisionAction => ({
         kind: "cloudflare-queue",
         name,
         exists: existing.has(name),
@@ -44,7 +67,7 @@ export function createQueueProvisionStep(resolveRootDir: () => string, resolveNa
           if (!existing.has(name)) {
             await request("/queues", { method: "POST", body: { queue_name: name } })
           }
-          return {}
+          return { ids: { cloudflare: { [QUEUE_CLOUDFLARE_PROVISION_CATEGORY]: { [definition]: name } } } }
         },
       }))
     },

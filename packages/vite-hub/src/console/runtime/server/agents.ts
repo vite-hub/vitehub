@@ -1,28 +1,34 @@
-import { consoleInvocationsFallbackKey, resolveConsoleInvocations } from "../../internal.ts"
-import { installConsoleInvocations, type ConsoleD1Journal } from "./invocations.ts"
+import { consoleState, markConsoleSuppliedInvocations, resolveConsoleInvocations, resolveConsoleSuppliedInvocations } from "../../internal.ts"
+import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, installAgentInvocationsOverride, resolveDefaultAgentInvocations } from "@vite-hub/agent/invocations/app"
+import { installConsoleInvocations } from "./invocations.ts"
 import * as v from "valibot"
 import { markDiscoveredAgentName } from "@vite-hub/agent/server/internal"
 
 import type { AgentInput, AgentInvocations } from "@vite-hub/agent"
-import type { AgentInvocationRetentionOptions, AgentInvocationsOptions } from "@vite-hub/agent/server"
+import type { RuntimeCapabilities } from "@vite-hub/runtime"
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics.ts"
 
 export const consoleAgentsKey: unique symbol = Symbol.for("vitehub.console.agents")
 export const consoleAgentDefinitionsKey: unique symbol = Symbol.for("vitehub.console.agent-definitions")
 export const consoleInvokeEnabledKey: unique symbol = Symbol.for("vitehub.console.invoke-enabled")
+export const consoleAgentCapabilitiesKey: unique symbol = Symbol.for("vitehub.console.agent-capabilities")
 
 export type ConsoleAgentDefinitionEntry = {
   definition: unknown
   fallbackName: string
 }
 
+/** The Agent capabilities of a Console invocation, or a loader that imports them on the first invocation. */
+export type ConsoleAgentCapabilities = RuntimeCapabilities | (() => Promise<RuntimeCapabilities>)
+
 export type ConsoleAgentDefinitionInstallation =
-  | { invocations: AgentInvocations, projectRoot?: never }
-  | { invocations?: never, invoke?: boolean, databaseUrl?: string, d1?: ConsoleD1Journal, observations?: AgentInvocationsOptions["observations"], projectRoot: string, retention?: AgentInvocationRetentionOptions }
+  | { capabilities?: ConsoleAgentCapabilities, invocations: AgentInvocations, projectRoot?: never }
+  | { allowSeparateJournals?: boolean, capabilities?: ConsoleAgentCapabilities, invocations?: never, invoke?: boolean, projectRoot: string }
 
 type ConsoleAgentInvocations = AgentInvocations & {
   [consoleAgentDefinitionsKey]?: ReadonlyMap<string, AgentInput>
   [consoleAgentsKey]?: readonly string[]
+  [consoleAgentCapabilitiesKey]?: ConsoleAgentCapabilities
   [consoleInvokeEnabledKey]?: boolean
 }
 
@@ -38,7 +44,6 @@ type ResolvedConsoleAgentDefinition = {
 
 function record(value: unknown): Record<string, unknown> | undefined {
   if (Array.isArray(value)) return
-  // Keep definition identity and symbol metadata for journal ownership and rebinding.
   return v.is(recordSchema, value) ? value : undefined
 }
 
@@ -64,7 +69,7 @@ function resolveConsoleAgentDefinition(
 }
 
 function explicitAgentInvocations(agent: AgentInput | undefined): AgentInvocations | undefined {
-  if (!agent || Reflect.get(agent, consoleInvocationsFallbackKey) === true) return undefined
+  if (!agent || Reflect.get(agent, agentInvocationsFallbackKey) === true) return undefined
   const assigned = consoleAssignedInvocations.get(agent)
   const invocations = agent.invocations
   if (invocations === undefined || invocations === assigned) return undefined
@@ -72,16 +77,31 @@ function explicitAgentInvocations(agent: AgentInput | undefined): AgentInvocatio
   return invocations as AgentInvocations
 }
 
+function defaultAgentInvocations(agent: AgentInput | undefined): AgentInvocations | undefined {
+  if (!agent || Reflect.get(agent, agentInvocationsFallbackKey) !== true || Reflect.get(agent, agentInvocationsDisabledKey) === true) return undefined
+  return resolveDefaultAgentInvocations()
+}
+
 function resolveConsoleAgentInvocations(
   definitions: readonly ResolvedConsoleAgentDefinition[],
   installation: ConsoleAgentDefinitionInstallation,
 ): AgentInvocations {
-  if (installation.invocations) return installation.invocations
-  const configured = [...new Set(definitions.map(({ agent }) => explicitAgentInvocations(agent)).filter(Boolean))]
-  if (configured.length > 1) {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0047({ message: "[vitehub] Console cannot inspect multiple Agent invocation journals. Configure one shared journal for the discovered Agent Definitions." })
+  if (installation.invocations) {
+    markConsoleSuppliedInvocations(installation.invocations)
+    installAgentInvocationsOverride(resolveConsoleSuppliedInvocations)
+    delete consoleState().invocationJournalError
+    return installation.invocations
   }
-  return installConsoleInvocations(installation.projectRoot, configured[0], installation.observations, installation.databaseUrl, installation.d1, installation.retention)
+  const configured = [...new Set(definitions.flatMap(({ agent }) => {
+    const journal = explicitAgentInvocations(agent) ?? defaultAgentInvocations(agent)
+    return journal ? [journal] : []
+  }))]
+  const journalError = configured.length > 1
+    ? viteHubErrorDiagnostics.VITE_HUB_R0047({ message: "[vitehub] Console cannot inspect multiple Agent invocation journals. Configure one shared journal for the discovered Agent Definitions." })
+    : undefined
+  if (journalError && !installation.allowSeparateJournals) throw journalError
+  consoleState().invocationJournalError = journalError
+  return installConsoleInvocations(installation.projectRoot, journalError ? undefined : configured[0])
 }
 
 export function installConsoleAgents(
@@ -102,7 +122,7 @@ export function installConsoleAgentDefinitions(
   const definitions = entries.map(resolveConsoleAgentDefinition)
   const invocations = resolveConsoleAgentInvocations(definitions, installation)
   const names = definitions.map(({ agent, fallbackName }) => {
-    if (agent && Reflect.get(agent, consoleInvocationsFallbackKey) !== true) {
+    if (agent && Reflect.get(agent, agentInvocationsFallbackKey) !== true) {
       const assigned = consoleAssignedInvocations.get(agent)
       if (agent.invocations === undefined || agent.invocations === assigned) {
         agent.invocations = invocations
@@ -113,19 +133,26 @@ export function installConsoleAgentDefinitions(
       }
     }
     if (agent?.name?.trim()) return agent.name
-    // Invocations started outside a host route record the name that the Console lists.
     if (agent) markDiscoveredAgentName(agent, fallbackName)
     return fallbackName
   })
   const installed = installConsoleAgents(names, invocations)
   // SAFETY: This intersection only attaches console-owned metadata to the Agent invocation journal.
   const consoleInvocations = invocations as ConsoleAgentInvocations
+  if (installation.capabilities) consoleInvocations[consoleAgentCapabilitiesKey] = installation.capabilities
+  else delete consoleInvocations[consoleAgentCapabilitiesKey]
   consoleInvocations[consoleAgentDefinitionsKey] = new Map(definitions.flatMap((definition, index) => {
     const name = names[index]
     return name && definition.agent ? [[name, definition.agent]] : []
   }))
   consoleInvocations[consoleInvokeEnabledKey] = "invoke" in installation && installation.invoke === true
   return installed
+}
+
+export async function getConsoleAgentCapabilities(): Promise<RuntimeCapabilities> {
+  const invocations = resolveConsoleInvocations() as ConsoleAgentInvocations | undefined
+  const capabilities = invocations?.[consoleAgentCapabilitiesKey]
+  return typeof capabilities === "function" ? await capabilities() : capabilities ?? {}
 }
 
 export function getConsoleAgents(): readonly string[] {

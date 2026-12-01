@@ -1,7 +1,6 @@
-import { file as createFileSource, type FileSourceOptions as SourcePackageFileSourceOptions } from "@vite-hub/source/file"
+import { file as createFileSource, type FileSourceOptions as SourcePackageFileSourceOptions } from "@vite-hub/source"
 
-import { normalizeSafeWorkspacePath } from "../core/path.ts"
-import { withWorkspaceRuntimeOptions } from "./runtime-options.ts"
+import { ownSourceOption, withWorkspaceRuntimeOptions } from "./runtime-options.ts"
 
 import type { ExactOptions, WorkspaceSourceRuntimeOptions } from "./runtime-options.ts"
 import type { WorkspaceSource } from "../core/types.ts"
@@ -15,13 +14,14 @@ export function file<const TKey extends string>(input: TKey): WorkspaceSource
 export function file<const TKey extends string = string, const TOptions extends FileSourceOptions<TKey> = FileSourceOptions<TKey>>(input: ExactOptions<TOptions, FileSourceOptions<TKey>>): WorkspaceSource
 export function file<const TKey extends string = string>(input: FileSourceInput<TKey>): WorkspaceSource {
   const options = (typeof input === "string" ? { path: input } : input) as FileSourceOptions<TKey>
-  const key = normalizeSafeWorkspacePath(options.workspacePath || options.path || "")
-  const mount = typeof options.mount === "object" && options.mount && !("path" in options.mount)
-    ? { ...options.mount, path: "" }
-    : options.mount ?? ""
-  const source = createFileSource(options)
+  return withFileSourceOptions(createFileSource(options), options)
+}
+
+/** Adds Workspace binding options to a file Source. Workspace normalization picks the default mount and probe keys. */
+export function withFileSourceOptions(source: WorkspaceSource, options: FileWorkspaceSourceRuntimeOptions): WorkspaceSource {
+  const probeKeys = ownSourceOption(options, "probeKeys")
   return {
-    ...withWorkspaceRuntimeOptions(source, { ...options, mount }),
-    probeKeys: options.probeKeys || [key],
+    ...withWorkspaceRuntimeOptions(source, options),
+    ...(probeKeys ? { probeKeys } : {}),
   }
 }

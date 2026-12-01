@@ -1,7 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { verifyBuiltPackageExports } from "../../internal/test-utils/built-package-exports.js";
-import { componentEntryName, componentNames } from "../src/component-entries.ts";
 
 interface PackageManifest {
   dependencies: Record<string, string>;
@@ -58,82 +57,95 @@ const packageJson = parsePackageManifest(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 );
 const stylesheet = readFileSync(new URL("../dist/styles.css", import.meta.url), "utf8");
-const compactInvocationRules = `  .vh-invocation-thread__content {
-    padding: 1.5rem 1rem 3rem;
-  }
+const sourceStylesheet = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 
-  .vh-invocation-message[data-role="user"] {
-    margin-inline-start: 1rem;
-  }`;
-
-const componentEntries = componentNames.map((name) => `./${componentEntryName(name)}`);
+// The root holds every component. An entry of its own is only for parts whose dependencies a chat page must not load, and
+// for modules that load without the components: the theme, which apps import from nuxt.config, and the share links.
+const publicEntries = [".", "./diffs", "./editor", "./file-tree", "./headless", "./highlight", "./markdown", "./markdown-editor", "./motion", "./motion/core", "./nuxt", "./playground", "./theme", "./vite", "./workspace"];
 
 describe("@vite-hub/ui package contract", () => {
   it("exposes the documented entrypoints", () => {
-    expect(Object.keys(packageJson.exports).sort()).toEqual(
-      [".", ...componentEntries, "./headless", "./nuxt", "./package.json", "./styles.css", "./vite"].sort(),
-    );
+    expect(Object.keys(packageJson.exports).sort()).toEqual([...publicEntries, "./comment-marks.css", "./comment-send.css", "./package.json", "./styles.css", "./theme.css"].sort());
     expect(packageJson.peerDependencies).toMatchObject({
+      "@iconify-json/lucide": expect.any(String),
       "@nuxt/ui": expect.any(String),
       ai: expect.any(String),
       vite: expect.any(String),
       vue: expect.any(String),
     });
     expect(packageJson.peerDependenciesMeta).toEqual({
+      // The ui-sdk editor parts' drag handle and its placement, which Nuxt UI otherwise brings.
+      "@floating-ui/dom": { optional: true },
+      "@iconify-json/lucide": { optional: true },
       "@nuxt/ui": { optional: true },
+      // MarkdownEditor's Tiptap, only for apps that import @vite-hub/ui/markdown-editor or @vite-hub/ui/editor.
+      "@tiptap/core": { optional: true },
+      "@tiptap/extension-drag-handle": { optional: true },
+      "@tiptap/extension-drag-handle-vue-3": { optional: true },
+      "@tiptap/extension-image": { optional: true },
+      "@tiptap/extension-list": { optional: true },
+      "@tiptap/extension-table": { optional: true },
+      "@tiptap/pm": { optional: true },
+      "@tiptap/starter-kit": { optional: true },
+      "@tiptap/vue-3": { optional: true },
       vite: { optional: true },
     });
-    expect(packageJson.dependencies).toEqual({
-      "@comark/vue": "0.7.0",
-      "@json-render/core": "0.21.0",
-      "@json-render/vue": "0.21.0",
-      "@vueuse/core": "catalog:ui",
-      katex: "^0.17.0",
-      "@iconify-json/ph": "catalog:ui",
-      "@nuxt/kit": "4.5.2",
-      "@types/node": "catalog:tooling",
-      "nostics": "catalog:runtime",
-    });
   });
 
-  it("loads every JavaScript entrypoint from the built package", async () => {
-    await verifyBuiltPackageExports(new URL("../", import.meta.url), "@vite-hub/ui", [
-      ".",
-      ...componentEntries,
-      "./headless",
-      "./nuxt",
-      "./vite",
-    ]);
-  });
-
-  it("keeps component entry exports identical to the root barrel", async () => {
-    const root = await import("../dist/index.js");
-    for (const [entry, component] of componentEntries.map((entry, index) => [entry, componentNames[index]!] as const)) {
-      const subpath = await import(`../dist/${entry.slice(2)}.js`);
-      expect(subpath[component], entry).toBe(root[component]);
-    }
-  });
-
-  it("ships compact invocation styles for narrow sessions and viewports", () => {
-    expect(stylesheet).toMatch(/\.vh-invocation-session\s*\{[^}]*container-type: inline-size;/);
-    expect(stylesheet).toContain(`@container (max-width: 600px) {\n${compactInvocationRules}\n}`);
-    expect(stylesheet).toContain(`@media (max-width: 600px) {\n${compactInvocationRules}\n}`);
+  // Each fresh Node process gets its own timeout and reports the failing entrypoint.
+  it.each(publicEntries)("loads JavaScript entrypoint %s from the built package", async (entry) => {
+    await verifyBuiltPackageExports(new URL("../", import.meta.url), "@vite-hub/ui", [entry]);
   });
 
   it("ships flat console surfaces that fill their containers", () => {
-    for (const block of [".vh-chat", ".vh-session", ".vh-invocation-session", ".vh-invocation-inspector", ".vh-invocation-list", ".vh-capability-inspector"]) {
-      expect(stylesheet, block).toMatch(new RegExp(`\\n${block.replace(".", "\\.")}\\s*\\{[^}]*height: 100%;[^}]*min-height: 0;`));
+    for (const block of [".vh-chat", ".vh-session", ".vh-agent-session"]) {
+      expect(stylesheet, block).toMatch(new RegExp(`\\n\\s*${block.replace(".", "\\.")}\\s*\\{[^}]*height: 100%;[^}]*min-height: 0;`));
     }
-    expect(stylesheet).not.toMatch(/backdrop-filter|mask-image|linear-gradient/);
-    expect(stylesheet).not.toContain("--vh-ui-text-muted");
+    // Folded text fades to signal more content; the surrounding surfaces stay flat.
+    const surfaces = stylesheet.replace(/\.vh-agent-session__bubble\[data-folded\] \.vh-agent-session__bubble-text\s*\{[^}]*\}/g, "");
+    expect(surfaces).not.toMatch(/backdrop-filter|mask-image|linear-gradient/);
+  });
+
+  it("keeps AgentSession as a private component module", () => {
+    expect(existsSync(new URL("../dist/parts/components/agent-session.js", import.meta.url))).toBe(true);
+    expect(readFileSync(new URL("../dist/index.js", import.meta.url), "utf8")).toContain("./parts/components/agent-session.js");
+  });
+
+  it("keeps WebContainer, CodeMirror, and xterm out of the root barrel, and loads the editor and terminal on demand", () => {
+    const dist = new URL("../dist/", import.meta.url);
+    const read = (name: string) => readFileSync(new URL(name, dist), "utf8");
+    const root = read("index.js");
+    for (const name of ["@vite-hub/web-container", "@codemirror/", "@xterm/"]) expect(root, name).not.toContain(name);
+    // The parts render the state of a WebContainer. Only the webContainer() runner of Workspace runs one.
+    const webContainerImporters = (readdirSync(dist, { recursive: true }) as string[])
+      .filter((name) => name.endsWith(".js") && /from\s*"@vite-hub\/web-container(?:\/vue)?"/.test(read(name)));
+    expect(webContainerImporters).toEqual(["parts/workspace/runners/web-container.js"]);
+    expect(read("parts/workspace/workspace-editor.js")).not.toMatch(/from\s*"@codemirror\//);
+    expect(read("parts/workspace/workspace-terminal.js")).not.toMatch(/from\s*"@xterm\//);
+    expect(read("parts/workspace/workspace-terminal.js")).toMatch(/import\("@xterm\/xterm"\)/);
+    for (const part of ["parts/workspace/runners/web-container.js", "parts/workspace/runners/render.js", "parts/workspace/workspace.js"]) {
+      expect(read(part), part).not.toMatch(/from\s*"@(?:codemirror|xterm)\//);
+    }
+  });
+
+  it("keeps Tiptap out of the root barrel and its own dependency", () => {
+    const dist = new URL("../dist/", import.meta.url);
+    expect(readFileSync(new URL("index.js", dist), "utf8")).not.toContain("@tiptap/");
+    // Bundled Tiptap would be a second copy beside the one the app installs.
+    expect(readFileSync(new URL("markdown-editor.js", dist), "utf8")).toMatch(/from\s*"@tiptap\/vue-3"/);
+  });
+
+  it("keeps KaTeX out of the global stylesheet", () => {
+    expect(sourceStylesheet).not.toContain("katex");
+    expect(stylesheet).not.toContain("KaTeX_Main");
   });
 
   it("keeps the Pierre renderer behind an on-demand chunk", () => {
     const dist = new URL("../dist/", import.meta.url);
-    const sources = ["index.js", ...readdirSync(dist).filter((name) => /^agent-code-view-[^/]+\.js$/.test(name))]
+    const sources = ["index.js", ...readdirSync(dist).filter((name) => /^code-view-[^/]+\.js$/.test(name))]
       .map((name) => readFileSync(new URL(name, dist), "utf8"));
     const rendererImport = sources
-      .map((source) => source.match(/import\("\.\/(pierre-code-view-[^"]+\.js)"\)/)?.[1])
+      .map((source) => source.match(/import\("\.\/(diffs\.js)"\)/)?.[1])
       .find((name): name is string => name !== undefined);
 
     expect(rendererImport).toBeDefined();

@@ -1,41 +1,35 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
-import { createRuntimeRegistry } from "../../env/src/core/resolve.ts"
-import { env } from "../../env/src/core/declarations.ts"
-import { typesafeEnv } from "../../env/src/presets.ts"
-import { resolveServerEnv } from "../../env/src/server.ts"
+import { cliproxy, cloudflare, vercel } from "@vite-hub/gateways"
 
-import { llmGate, llmRoute } from "../src/capabilities.ts"
-import { createAgentInspectionMetadata, defineAgent, runAgent } from "../src/index.ts"
+import { defineAgent } from "../src/index.ts"
+import { createAgentInspectionMetadata } from "../src/workspace-agent.ts"
+import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { createMessage } from "../src/messages.ts"
-import { ask } from "../src/ask.ts"
+import { ask } from "@vite-hub/gateways"
 import { normalizeAgentDriver } from "../src/internal/agent-driver.ts"
 import { askState } from "../src/internal/ask-runtime.ts"
 import * as askRuntime from "../src/internal/ask-runtime.ts"
-import { importServerEnvModule } from "../src/internal/server-env.ts"
 
 type FakeQuestions = Record<string, { criteria?: Record<string, unknown>, type: string }>
 
-const fake = vi.hoisted(() => ({ serverEnv: {} as Record<string, unknown>, useRequestBindings: false, resolveEnv: undefined as (() => unknown) | undefined }))
-
-/** A fake advocaat module: no network. Each choice answers with its first label. */
-const askJev = vi.hoisted(() => vi.fn(async (_state: unknown, questions: FakeQuestions, _options?: unknown) =>
+/** A fake TypeSafe API: no network. It receives SDK questions; each choice answers with its first label. */
+const askJev = vi.hoisted(() => vi.fn(async (_state: unknown, questions: FakeQuestions, _options?: unknown): Promise<Record<string, unknown>> =>
   Object.fromEntries(Object.entries(questions).map(([name, question]) => {
     const labels = Object.keys(question.criteria ?? {})
     if (question.type === "choice") {
-      return [name, { choice: labels[0], confidence: 0.8, probabilities: Object.fromEntries(labels.map((label, index) => [label, index ? 0.1 : 0.9])), type: "choice" }]
+      return [name, { choice: labels[0], confidence: 0.8, probabilities: Object.fromEntries(labels.map((label, index) => [label, index ? 0.1 / (labels.length - 1) : 0.9])), type: "choice" }]
     }
-    if (question.type === "switch") return [name, labels[0]]
-    if (question.type === "if") return [name, true]
-    return [name, { chance: 0.7, type: "chance" }]
+    return [name, { noul: 0.7, type: "noul" }]
   }))))
 
-vi.mock("advocaat", () => ({ ask: askJev }))
-vi.mock("../src/internal/server-env.ts", () => ({
-  importServerEnvModule: async () => ({
-    useServerEnv: (event?: unknown) => fake.resolveEnv ? fake.resolveEnv() : fake.useRequestBindings
-      ? { typesafe: { apiKey: getCloudflareEnv(event)?.TYPESAFE_API_KEY } }
-      : fake.serverEnv,
+vi.mock("advocaat", () => ({
+  typesafe: (options: Record<string, unknown>) => ({
+    systemOne: async (request: { questions: FakeQuestions, state: unknown }, init?: Record<string, unknown>) => ({
+      answers: await askJev(request.state, request.questions, { ...options, ...init }),
+      model: "jev-test",
+      usage: { input_tokens: 10 * Object.keys(request.questions).length, output_tokens: 2 },
+    }),
   }),
 }))
 
@@ -46,17 +40,11 @@ const runtime = () => ({
   waitUntil: vi.fn(),
 })
 
-const sealed = (value: string) => ({ unseal: () => value })
-
-function mockServerEnv(typesafe: unknown) {
-  fake.serverEnv = typesafe === undefined ? {} : { typesafe }
-}
-
 beforeEach(() => {
   askJev.mockClear()
-  fake.useRequestBindings = false
-  fake.resolveEnv = undefined
-  mockServerEnv({ apiKey: sealed("ts-key"), model: "jev-latest", provider: "typesafe" })
+  vi.unstubAllEnvs()
+  for (const name of ["VITEHUB_TYPESAFE_API_KEY", "VITEHUB_TYPESAFE_MODEL", "TYPESAFE_DEFAULT_MODEL", "AI_GATEWAY_API_KEY", "VITEHUB_VERCEL_API_KEY"]) vi.stubEnv(name, undefined)
+  vi.stubEnv("TYPESAFE_API_KEY", "ts-key")
 })
 
 describe("ask Driver", () => {
@@ -82,6 +70,17 @@ describe("ask Driver", () => {
     expect(ask.score("Rate it", ["Low", "High"])).toEqual({ criteria: ["Low", "High"], instructions: "Rate it", type: "score" })
     expect(ask.chance("Is it urgent?")).toEqual({ instructions: "Is it urgent?", type: "chance" })
     expect(ask.if("Is it spam?", { threshold: 0.8 })).toEqual({ instructions: "Is it spam?", threshold: 0.8, type: "if" })
+    expect(ask.each([{ id: "a" }, { id: "b" }], {
+      key: item => item.id,
+      question: item => ask.if(`Is ${item.id} spam?`),
+    })).toEqual({
+      a: { instructions: "Is a spam?", threshold: 0.5, type: "if" },
+      b: { instructions: "Is b spam?", threshold: 0.5, type: "if" },
+    })
+    expect(() => ask.each(["a", "a"], { key: item => item, question: () => ask.if("Spam?") })).toThrow("duplicate key")
+    expect(() => ask.each(["a"], { key: () => " ", question: () => ask.if("Spam?") })).toThrow("non-empty")
+    // SAFETY: Simulate a JavaScript callback returning a non-string key.
+    expect(() => ask.each(["a"], { key: () => 42 as never, question: () => ask.if("Spam?") })).toThrow("non-empty strings")
     expect(() => ask.if("Is it spam?", { threshold: Number.NaN })).toThrow("ask.if threshold must be a finite number")
     expect(() => ask.if("Is it spam?", { threshold: Number.POSITIVE_INFINITY })).toThrow("ask.if threshold must be a finite number")
   })
@@ -96,6 +95,18 @@ describe("ask Driver", () => {
     expect(askState({}, " prompt ", messages)).toBe("prompt")
     expect(askState({}, undefined, messages)).toBe("latest")
     expect(askState({}, undefined, [])).toBeNull()
+  })
+
+  it("classifies the latest user message even when the run identifies an earlier turn", async () => {
+    const agent = defineAgent({ driver: { ask: { urgent: ask.chance("Is it urgent?") } }, runtime: false })
+    await runAgentWithContext(agent, { ...runtime(), run: { messageId: "first", runId: "run-1" } }, {
+      messages: [
+        createMessage({ id: "first", role: "user", text: "Routine update" }),
+        createMessage({ role: "user", text: "Urgent deadline today" }),
+      ],
+    })
+
+    expect(askJev).toHaveBeenCalledWith("Urgent deadline today", expect.any(Object), expect.any(Object))
   })
 
   it.each([42, true, false])("converts scalar Invocation data (%j) to SDK text", async (data) => {
@@ -114,25 +125,22 @@ describe("ask Driver", () => {
 
   it("binds request Env for concurrent dynamic question resolvers", async () => {
     const dispatch = vi.spyOn(askRuntime, "askJev").mockResolvedValue({ spam: true })
-    fake.useRequestBindings = true
     const agent = defineAgent({
       driver: { ask: async () => {
-        const { useServerEnv } = await importServerEnvModule()
         await Promise.resolve()
-        const env = useServerEnv?.()
-        return { spam: ask.if(JSON.stringify(env)) }
+        return { spam: ask.if(String(getCloudflareEnv(undefined)?.TYPESAFE_API_KEY)) }
       } },
       runtime: false,
     })
 
     try {
-      await Promise.all(["first-key", "second-key"].map(apiKey => runAgent(agent, {
+      await Promise.all(["first-key", "second-key"].map(apiKey => runAgentWithContext(agent, {
         ...runtime(),
         cloudflare: { env: { TYPESAFE_API_KEY: apiKey } },
       }, { prompt: apiKey })))
       expect(dispatch).toHaveBeenCalledTimes(2)
       for (const [, state, questions] of dispatch.mock.calls) {
-        expect(questions.spam).toMatchObject({ instructions: JSON.stringify({ typesafe: { apiKey: state } }) })
+        expect(questions.spam).toMatchObject({ instructions: state })
       }
       expect(getCloudflareEnv(undefined, { fallback: true })?.TYPESAFE_API_KEY).toBeUndefined()
     }
@@ -155,7 +163,7 @@ describe("ask Driver", () => {
       runtime: false,
     })
 
-    await expect(runAgent(agent, runtime(), { prompt: "Invoice 42" })).resolves.toEqual({
+    await expect(runAgentWithContext(agent, runtime(), { prompt: "Invoice 42" })).resolves.toEqual({
       label: { choice: "invoice", confidence: 0.8, probabilities: { invoice: 0.9, none: 0.1 }, type: "choice" },
       reply: "yes",
       spam: true,
@@ -163,8 +171,8 @@ describe("ask Driver", () => {
     })
     expect(askJev).toHaveBeenCalledWith("Invoice 42", {
       label: { criteria: { invoice: "Bills and receipts.", none: "No label fits." }, instructions: "Label for Invoice 42", type: "choice" },
-      reply: { criteria: { no: null, yes: null }, instructions: "Reply?", type: "switch" },
-      spam: { instructions: "Is it spam?", threshold: 0.5, type: "if" },
+      reply: { criteria: { no: null, yes: null }, instructions: "Reply?", type: "choice" },
+      spam: { instructions: "Is it spam?", type: "noul" },
       urgent: { criteria: { true: "Needs action today." }, instructions: "Is it urgent?", type: "noul" },
     }, expect.objectContaining({ apiKey: "ts-key", model: "jev-latest", provider: "typesafe" }))
   })
@@ -172,75 +180,77 @@ describe("ask Driver", () => {
   it("normalizes a root function data value to empty Jev state", async () => {
     const agent = defineAgent({ driver: { ask: { spam: ask.if("Is it spam?") } }, runtime: false })
 
-    await expect(runAgent(agent, runtime(), { data: (() => "ignored") as never })).resolves.toEqual({ spam: true })
+    await expect(runAgentWithContext(agent, runtime(), { data: (() => "ignored") as never })).resolves.toEqual({ spam: true })
     expect(askJev).toHaveBeenCalledWith(null, expect.any(Object), expect.any(Object))
   })
 
   it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])("serializes non-finite root data %s as null", async (data) => {
     const agent = defineAgent({ driver: { ask: { spam: ask.if("Is it spam?") } }, runtime: false })
 
-    await expect(runAgent(agent, runtime(), { data })).resolves.toEqual({ spam: true })
+    await expect(runAgentWithContext(agent, runtime(), { data })).resolves.toEqual({ spam: true })
     expect(askJev).toHaveBeenCalledWith(null, expect.any(Object), expect.any(Object))
   })
 
   it("rejects root bigint data before sending a Jev request", async () => {
     const agent = defineAgent({ driver: { ask: { spam: ask.if("Is it spam?") } }, runtime: false })
 
-    await expect(runAgent(agent, runtime(), { data: 1n as never })).rejects.toThrow(TypeError)
+    await expect(runAgentWithContext(agent, runtime(), { data: 1n as never })).rejects.toThrow(TypeError)
     expect(askJev).not.toHaveBeenCalled()
   })
 
-  it("lets the Vercel provider run without an API key", async () => {
-    mockServerEnv({ model: "typesafe-ai/jev", provider: "vercel" })
-    const agent = defineAgent({ driver: { ask: { spam: ask.if("Is it spam?") } }, runtime: false })
-
-    await expect(runAgent(agent, runtime(), { messages: [createMessage({ role: "user", text: "Win money" })] })).resolves.toEqual({ spam: true })
-    expect(askJev).toHaveBeenCalledWith("Win money", expect.any(Object), { model: "typesafe-ai/jev", provider: "vercel", signal: undefined })
-  })
-
-  it("explains a missing Server Env group or API key", async () => {
-    mockServerEnv(undefined)
-    const agent = defineAgent({ driver: { ask: { spam: ask.if("Is it spam?") } }, runtime: false })
-
-    await expect(runAgent(agent, runtime(), { prompt: "Win money" })).rejects.toMatchObject({
-      code: "AGENT_R0935",
-      message: expect.stringContaining("typesafe: typesafeEnv()"),
-    })
-
-    mockServerEnv({ provider: "typesafe" })
-    await expect(runAgent(agent, runtime(), { prompt: "Win money" })).rejects.toMatchObject({
-      code: "AGENT_R0936",
-      message: expect.stringContaining("TYPESAFE_API_KEY"),
-    })
-  })
-
-  it("diagnoses a missing preset key while preserving unrelated required Env failures", async () => {
+  it("reads the request's Cloudflare bindings for the default typesafe() gateway", async () => {
     vi.stubEnv("TYPESAFE_API_KEY", undefined)
     const agent = defineAgent({ driver: { ask: { spam: ask.if("Is it spam?") } }, runtime: false })
-    try {
-      fake.resolveEnv = () => resolveServerEnv(createRuntimeRegistry({ typesafe: typesafeEnv() }), { env: {} })
-      await expect(runAgent(agent, runtime(), { prompt: "Win money" })).rejects.toMatchObject({
-        code: "AGENT_R0936",
-        message: expect.stringContaining("TYPESAFE_API_KEY"),
-      })
-      expect(askJev).not.toHaveBeenCalled()
 
-      fake.resolveEnv = () => resolveServerEnv(createRuntimeRegistry({ unrelated: env({ source: env.source("TYPESAFE_API_KEY") }) }), { env: {} })
-      await expect(runAgent(agent, runtime(), { prompt: "Win money" })).rejects.toMatchObject({
-        code: "ENV_REQUIRED_MISSING",
-      })
-    }
-    finally {
-      vi.unstubAllEnvs()
-    }
+    await expect(runAgentWithContext(agent, { ...runtime(), cloudflare: { env: { TYPESAFE_API_KEY: "binding-key" } } }, { prompt: "Win money" })).resolves.toEqual({ spam: true })
+    expect(askJev).toHaveBeenCalledWith("Win money", expect.any(Object), expect.objectContaining({ apiKey: "binding-key", baseURL: "https://api.typesafe.ai", provider: "typesafe" }))
+  })
+
+  it("asks through driver.gateway", async () => {
+    vi.stubEnv("VERCEL_OIDC_TOKEN", "oidc-token")
+    const viaVercel = defineAgent({ driver: { ask: { spam: ask.if("Is it spam?") }, gateway: vercel() }, runtime: false })
+    await expect(runAgentWithContext(viaVercel, runtime(), { messages: [createMessage({ role: "user", text: "Win money" })] })).resolves.toEqual({ spam: true })
+    const [, , vercelOptions] = askJev.mock.calls[0] ?? []
+    expect(vercelOptions).toMatchObject({ baseURL: "https://ai-gateway.vercel.sh/v4/ai", model: "typesafe-ai/jev", provider: "vercel" })
+    expect(vercelOptions).toMatchObject({ apiKey: "oidc-token", headers: { "ai-gateway-auth-method": "oidc" } })
+
+    const viaCloudflare = defineAgent({
+      driver: { ask: { spam: ask.if("Is it spam?") }, gateway: cloudflare({ accountId: "account", typesafeApiKey: "tenant-key", gatewayId: "finance", token: "cf-token" }) },
+      runtime: false,
+    })
+    await expect(runAgentWithContext(viaCloudflare, runtime(), { prompt: "Win money" })).resolves.toEqual({ spam: true })
+    expect(askJev).toHaveBeenLastCalledWith("Win money", expect.any(Object), expect.objectContaining({
+      apiKey: "tenant-key",
+      baseURL: "https://gateway.ai.cloudflare.com/v1/account/finance/custom-typesafe",
+      headers: { "cf-aig-authorization": "Bearer cf-token" },
+      provider: "typesafe",
+    }))
+  })
+
+  it("rejects a driver.ask gateway that cannot answer Jev questions", () => {
+    // SAFETY: The types reject this gateway; the call checks the runtime diagnostic.
+    expect(() => defineAgent({ driver: { ask: { spam: ask.if("Is it spam?") }, gateway: cliproxy({ apiKey: "k", url: "https://proxy.example" }) as never } })).toThrow(
+      expect.objectContaining({ code: "AGENT_R1013", message: expect.stringContaining('Gateway "cliproxy" does not') }),
+    )
+  })
+
+  it("names the missing key before any request", async () => {
+    vi.stubEnv("TYPESAFE_API_KEY", undefined)
+    const agent = defineAgent({ driver: { ask: { spam: ask.if("Is it spam?") } }, runtime: false })
+
+    await expect(runAgentWithContext(agent, runtime(), { prompt: "Win money" })).rejects.toMatchObject({
+      code: "GATEWAYS_R0002",
+      message: expect.stringContaining("TYPESAFE_API_KEY"),
+    })
+    expect(askJev).not.toHaveBeenCalled()
   })
 
   it("rejects values that are not Jev questions", async () => {
     // SAFETY: This fixture deliberately returns an invalid question to verify runtime rejection.
     const agent = defineAgent({ driver: { ask: () => ({ spam: "Is it spam?" }) } as never, runtime: false })
 
-    await expect(runAgent(agent, runtime(), { prompt: "Win money" })).rejects.toMatchObject({
-      code: "AGENT_R0937",
+    await expect(runAgentWithContext(agent, runtime(), { prompt: "Win money" })).rejects.toMatchObject({
+      code: "GATEWAYS_R0007",
       message: expect.stringContaining('Jev question "spam"'),
     })
   })
@@ -257,8 +267,8 @@ describe("ask Driver", () => {
   ])("validates Jev $name questions before dispatch", async ({ name, question }) => {
     const agent = defineAgent({ driver: { ask: { question: question as never } }, runtime: false })
 
-    await expect(runAgent(agent, runtime(), { prompt: "value" })).rejects.toMatchObject({
-      code: "AGENT_R0937",
+    await expect(runAgentWithContext(agent, runtime(), { prompt: "value" })).rejects.toMatchObject({
+      code: "GATEWAYS_R0007",
       message: expect.stringContaining(name === "if" ? "threshold must be" : `${name} criteria must have`),
     })
     expect(askJev).not.toHaveBeenCalled()
@@ -274,86 +284,38 @@ describe("ask Driver", () => {
   })
 })
 
-describe("Jev decisions for ask Driver Agents", () => {
-  it("records the only route without a Jev decision request", async () => {
-    const agent = defineAgent({
-      capabilities: [llmRoute({ choices: { only: "All requests." }, id: "route" })],
-      driver: {
-        ask: (context) => {
-          expect(context.context.get("route")).toEqual({ choice: "only", confidence: 1, probabilities: { only: 1 } })
-          return { spam: ask.if("Is it spam?") }
-        },
-      },
-      runtime: false,
-    })
+describe("Jev decisions", () => {
+  it("splits large question sets into bounded requests and preserves key order", async () => {
+    const questions = Object.fromEntries(Array.from({ length: 4 }, (_, index) => [
+      `question-${index}`,
+      ask.if("x".repeat(16_000)),
+    ]))
 
-    await expect(runAgent(agent, runtime(), { prompt: "Invoice 42" })).resolves.toEqual({ spam: true })
-    expect(askJev).toHaveBeenCalledOnce()
-    expect(askJev.mock.calls[0]?.[1]).toEqual({ spam: { instructions: "Is it spam?", threshold: 0.5, type: "if" } })
+    await expect(askRuntime.askJev({}, "state", questions)).resolves.toEqual(
+      Object.fromEntries(Object.keys(questions).map(name => [name, true])),
+    )
+    expect(askJev.mock.calls.length).toBeGreaterThan(1)
+    expect(askJev.mock.calls.flatMap(([, batch]) => Object.keys(batch))).toEqual(Object.keys(questions))
   })
 
-  it.each(["gate", "route"] as const)("uses request Cloudflare bindings for the %s decision and main Driver", async (kind) => {
-    fake.useRequestBindings = true
-    const agent = defineAgent({
-      capabilities: [kind === "gate"
-        ? llmGate({ allow: { safe: "Normal email." }, id: "gate", reject: { unsafe: "Phishing." } })
-        : llmRoute({ choices: { billing: "Invoices.", support: "Other help." }, id: "route" })],
-      driver: { ask: { spam: ask.if("Is it spam?") } },
-      runtime: false,
-    })
+  it("skips Jev and credentials for an empty question map", async () => {
+    await expect(askRuntime.askJev({}, "state", {})).resolves.toEqual({})
+    expect(askJev).not.toHaveBeenCalled()
+  })
 
-    await expect(runAgent(agent, {
-      ...runtime(),
-      cloudflare: { env: { TYPESAFE_API_KEY: "request-key" } },
-    }, { prompt: "Invoice 42" })).resolves.toEqual({ spam: true })
-    expect(askJev).toHaveBeenCalledTimes(2)
-    for (const call of askJev.mock.calls) {
-      expect(call[2]).toEqual(expect.objectContaining({ apiKey: "request-key" }))
+  it("rejects missing answers and malformed choice probabilities", async () => {
+    askJev.mockResolvedValueOnce({})
+    await expect(askRuntime.askJev({}, "state", { answer: ask.if("Answer?") })).rejects.toThrow('missing answer "answer"')
+
+    askJev.mockResolvedValueOnce({ answer: { choice: "yes", probabilities: { yes: 2 }, type: "choice" } })
+    await expect(askRuntime.askJev({}, "state", { answer: ask.choice("Answer?", ["yes", "no"]) })).rejects.toThrow("valid probability distribution")
+
+    for (const probabilities of [{ yes: 0.2, no: 0.2 }, { yes: 0.5, no: 0.5, other: 0 }]) {
+      askJev.mockResolvedValueOnce({ answer: { choice: "yes", confidence: 0.5, probabilities, type: "choice" } })
+      await expect(askRuntime.askJev({}, "state", { answer: ask.choice("Answer?", ["yes", "no"]) })).rejects.toThrow("valid probability distribution")
     }
-  })
 
-  it("routes with one Jev choice when llmRoute has no model", async () => {
-    const agent = defineAgent({
-      capabilities: [llmRoute({ choices: { billing: "Invoices and payments.", support: "Other help." }, id: "route", prompt: "Route the email." })],
-      driver: {
-        ask: (context) => {
-          expect(context.context.get("route")).toEqual({ choice: "billing", confidence: 0.8, probabilities: { billing: 0.9, support: 0.1 } })
-          return { spam: ask.if("Is it spam?") }
-        },
-      },
-      runtime: false,
-    })
-
-    await expect(runAgent(agent, runtime(), { messages: [createMessage({ role: "user", text: "Invoice 42" })] })).resolves.toEqual({ spam: true })
-    expect(askJev).toHaveBeenCalledTimes(2)
-    expect(askJev).toHaveBeenNthCalledWith(1, { request: "Invoice 42" }, {
-      decision: {
-        criteria: { billing: "Invoices and payments.", support: "Other help." },
-        instructions: "Route the email.\n\nSelect exactly one route for the user request.",
-        type: "choice",
-      },
-    }, expect.objectContaining({ apiKey: "ts-key" }))
-  })
-
-  it("rejects with a Jev gate decision", async () => {
-    askJev.mockResolvedValueOnce({ decision: { choice: "unsafe", confidence: 0.6, probabilities: { safe: 0.2, unsafe: 0.8 }, type: "choice" } })
-    const agent = defineAgent({
-      capabilities: [llmGate({ allow: { safe: "Normal email." }, history: true, id: "gate", reject: { unsafe: "Phishing." } })],
-      driver: { ask: { spam: ask.if("Is it spam?") } },
-      runtime: false,
-    })
-
-    await expect(runAgent(agent, runtime(), { prompt: "Reset your password here" })).rejects.toMatchObject({
-      code: "LLM_GATE_REJECTED",
-      details: { capabilityId: "gate", category: "unsafe", confidence: 0.6 },
-    })
-    expect(askJev).toHaveBeenCalledOnce()
-    expect(askJev.mock.calls[0]?.[1]).toEqual({
-      decision: {
-        criteria: { safe: "ALLOW: Normal email.", unsafe: "REJECT: Phishing." },
-        instructions: "Classify whether the user request is allowed before the main agent runs.",
-        type: "choice",
-      },
-    })
+    askJev.mockResolvedValueOnce({ answer: { choice: "yes", probabilities: { yes: 1, no: 0 } } })
+    await expect(askRuntime.askJev({}, "state", { answer: ask.choice("Answer?", ["yes", "no"]) })).rejects.toThrow("valid probability distribution")
   })
 })

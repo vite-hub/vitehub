@@ -1,22 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ViteHubError } from "@vite-hub/runtime"
-import { authenticated } from "../src/agent.ts"
+import { getStandardContext } from "@vite-hub/runtime/internal/h3"
+import { agentAuth, authenticated } from "../src/agent.ts"
 
 import type { AgentInvokerOptions, AgentInvokerResolveContext } from "@vite-hub/agent"
+import { returnHeaders } from "./session-result.ts"
 
 const serverMocks = vi.hoisted(() => ({
-  getAuthForRequest: vi.fn(),
+  findUserById: vi.fn(),
+  useAuth: vi.fn(),
   getSession: vi.fn(),
 }))
 
-vi.mock("../src/server.ts", () => ({
+vi.mock("../src/internal/server.ts", () => ({
   getAuth: () => ({
+    $context: Promise.resolve({ internalAdapter: { findUserById: serverMocks.findUserById } }),
     api: {
       getSession: serverMocks.getSession,
     },
   }),
-  getAuthForRequest: serverMocks.getAuthForRequest,
+  useAuth: serverMocks.useAuth,
 }))
 
 const defaultInvoker = {
@@ -59,10 +63,10 @@ async function resolve(options: AgentInvokerOptions, context = createContext()) 
 describe("authenticated", () => {
   beforeEach(() => {
     serverMocks.getSession.mockReset()
-    serverMocks.getAuthForRequest.mockReset()
-    serverMocks.getAuthForRequest.mockReturnValue({
+    serverMocks.useAuth.mockReset()
+    serverMocks.useAuth.mockReturnValue({
       api: {
-        getSession: serverMocks.getSession,
+        getSession: returnHeaders(serverMocks.getSession),
       },
     })
   })
@@ -84,12 +88,32 @@ describe("authenticated", () => {
         disableCookieCache: true,
         disableRefresh: true,
       },
+      returnHeaders: true,
     })
     expect(invoker).toMatchObject({
       id: "user_0",
       kind: "authUser",
       label: "auth@example.com",
     })
+  })
+
+  it("sends the cookie deletions of an ended session with the response of the Agent route", async () => {
+    const request = new Request("https://example.com/api/agent", {
+      headers: { cookie: "better-auth.session_token=ended" },
+    })
+    const headers = new Headers({ "set-cookie": "better-auth.session_token=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax" })
+    // Like Better Auth: the cookies of the read come back only with `returnHeaders`.
+    serverMocks.useAuth.mockReturnValue({
+      api: {
+        getSession: async ({ returnHeaders }: { returnHeaders?: boolean }) => returnHeaders ? { headers, response: null } : null,
+      },
+    })
+
+    await expect(resolve(authenticated({ required: false }), createContext({ request }))).resolves.toBeUndefined()
+
+    const response = getStandardContext(request).res
+    expect(response.headers?.getSetCookie()).toEqual(["better-auth.session_token=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax"])
+    expect(response.headers?.get("cache-control")).toBe("no-store")
   })
 
   it("maps an authenticated Better Auth session to an Agent Invoker by default", async () => {
@@ -335,7 +359,7 @@ describe("authenticated", () => {
       message: "Better Auth returned an invalid session response.",
     })
 
-    serverMocks.getAuthForRequest.mockReturnValueOnce({ api: {} })
+    serverMocks.useAuth.mockReturnValueOnce({ api: {} })
     await expect(resolve(authenticated(), createContext({ request }))).rejects.toMatchObject({
       code: "AUTH_R0011",
       message: "Better Auth did not expose api.getSession().",
@@ -399,6 +423,31 @@ describe("authenticated", () => {
     expect(serverMocks.getSession).not.toHaveBeenCalled()
   })
 
+  it("runs as the Auth user that server code names when the run has no request, such as a Schedule run", async () => {
+    const named = { id: "user_9", kind: "authUser" }
+    await expect(resolve(authenticated(), createContext({ defaultInvoker: named, input: { context: { invoker: named } } })))
+      .resolves.toEqual({ id: "user_9", kind: "authUser", meta: { authUserId: "user_9" } })
+    const withMeta = { id: "user_9", kind: "authUser", label: "Owner", meta: { authUserId: "user_10", team: "core" } }
+    await expect(resolve(authenticated(), createContext({ defaultInvoker: withMeta, input: { context: { invoker: withMeta } } })))
+      .resolves.toEqual({ ...withMeta, meta: { ...withMeta.meta, authUserId: "user_9" } })
+    expect(serverMocks.getSession).not.toHaveBeenCalled()
+  })
+
+  it("still refuses a run without a request that names no Auth user", async () => {
+    await expect(resolve(authenticated())).rejects.toMatchObject({ code: "AUTHENTICATION_REQUIRED" })
+    const chat = { id: "discord:123", kind: "chat" }
+    await expect(resolve(authenticated(), createContext({ defaultInvoker: chat, input: { context: { invoker: chat } } })))
+      .rejects.toMatchObject({ code: "AUTHENTICATION_REQUIRED" })
+  })
+
+  it("reads the session of a request, not an Invoker named in the input", async () => {
+    serverMocks.getSession.mockResolvedValueOnce(null)
+    const named = { id: "user_9", kind: "authUser" }
+    const request = new Request("https://example.com/api/agent")
+    await expect(resolve(authenticated(), createContext({ defaultInvoker: named, input: { context: { invoker: named } }, request })))
+      .rejects.toMatchObject({ code: "AUTHENTICATION_REQUIRED" })
+  })
+
   it("requires custom mappers to return an Agent Invoker", async () => {
     await expect(resolve(authenticated({
       map: () => undefined as never,
@@ -408,5 +457,69 @@ describe("authenticated", () => {
       }),
     }))).rejects.toThrow("[vitehub] authenticated({ map }) must return an Agent Invoker.")
   })
+})
 
+describe("agentAuth", () => {
+  beforeEach(() => {
+    serverMocks.findUserById.mockReset()
+  })
+
+  it("reads the Auth user an Actor stands for by its authUserId", async () => {
+    serverMocks.findUserById.mockResolvedValue({ email: "editor@example.com", id: "user_1", role: "editor" })
+
+    await expect(agentAuth.user({ id: "user_1", kind: "authUser", meta: { authUserId: "user_1" } }))
+      .resolves.toEqual({ email: "editor@example.com", id: "user_1", role: "editor" })
+    expect(serverMocks.findUserById).toHaveBeenCalledWith("user_1")
+  })
+
+  it("reads the Auth user of an authUser Invoker by its id when it has no authUserId", async () => {
+    serverMocks.findUserById.mockResolvedValue({ id: "user_1", role: "editor" })
+    await expect(agentAuth.user({ id: "user_1", kind: "authUser" })).resolves.toEqual({ id: "user_1", role: "editor" })
+    expect(serverMocks.findUserById).toHaveBeenCalledWith("user_1")
+  })
+
+  it("returns null for Actors without an Auth user and for deleted users", async () => {
+    await expect(agentAuth.user(undefined)).resolves.toBeNull()
+    await expect(agentAuth.user({ id: "anonymous:1", kind: "anonymous" })).resolves.toBeNull()
+    await expect(agentAuth.user({ id: "bot", meta: { authUserId: 42 } })).resolves.toBeNull()
+    expect(serverMocks.findUserById).not.toHaveBeenCalled()
+
+    serverMocks.findUserById.mockResolvedValue(null)
+    await expect(agentAuth.user({ id: "user_2", meta: { authUserId: "user_2" } })).resolves.toBeNull()
+  })
+
+  it("follows authenticated() from the chat request to the Auth user, and gives anonymous and Channel Actors null", async () => {
+    serverMocks.useAuth.mockReturnValue({ api: { getSession: returnHeaders(serverMocks.getSession) } })
+    serverMocks.findUserById.mockImplementation(async (id: string) => id === "user_1" ? { email: "editor@example.com", id, role: "editor" } : null)
+
+    // A signed-in chat request: the session becomes the Actor, and agentAuth reads its user again from the database.
+    serverMocks.getSession.mockResolvedValueOnce({ session: { id: "session_1" }, user: { email: "editor@example.com", id: "user_1" } })
+    const chat = new Request("https://example.com/_vitehub/agents/editor/chat", { headers: { cookie: "better-auth.session_token=token_1" } })
+    const actor = await resolve(authenticated({ required: false }), createContext({ request: chat }))
+    await expect(agentAuth.user(actor)).resolves.toEqual({ email: "editor@example.com", id: "user_1", role: "editor" })
+
+    // An anonymous chat request keeps the default Actor, which stands for no Auth user.
+    serverMocks.getSession.mockResolvedValueOnce(null)
+    const anonymous = new Request("https://example.com/_vitehub/agents/editor/chat")
+    await expect(resolve(authenticated({ required: false }), createContext({ request: anonymous }))).resolves.toBeUndefined()
+    await expect(agentAuth.user(defaultInvoker)).resolves.toBeNull()
+
+    // A Channel Actor names the platform user, not an Auth user, until the application maps it.
+    serverMocks.findUserById.mockClear()
+    await expect(agentAuth.user({ id: "discord:123", kind: "chat", meta: { id: "123", name: "Ana" } })).resolves.toBeNull()
+    expect(serverMocks.findUserById).not.toHaveBeenCalled()
+    await expect(agentAuth.user({ id: "discord:123", kind: "chat", meta: { authUserId: "user_1", id: "123" } }))
+      .resolves.toMatchObject({ id: "user_1" })
+  })
+
+  it("reports Auth database failures as provider errors", async () => {
+    const cause = new Error("database offline")
+    serverMocks.findUserById.mockRejectedValue(cause)
+
+    await expect(agentAuth.user({ id: "user_3", meta: { authUserId: "user_3" } })).rejects.toMatchObject({
+      cause,
+      code: "AUTH_PROVIDER_OPERATION_FAILED",
+      details: { operation: "get-user", provider: "better-auth" },
+    })
+  })
 })

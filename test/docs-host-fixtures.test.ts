@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
 import { describe, expect, it, type TestContext } from "vitest"
-import { array, object, parse, picklist, string } from "valibot"
+import { array, object, optional, parse, picklist, string } from "valibot"
 
 const repoRoot = resolve(import.meta.dirname, "..")
 const fixturesRoot = join(repoRoot, "fixtures/docs-hosts")
@@ -30,6 +30,7 @@ interface SnippetContract {
   label: string
   page: string
   verification: "build" | "json" | "typecheck"
+  framework?: "Nuxt" | "Nitro" | "Vite"
 }
 
 const snippetContractsSchema = array(object({
@@ -37,6 +38,7 @@ const snippetContractsSchema = array(object({
   label: string(),
   page: string(),
   verification: picklist(["build", "json", "typecheck"]),
+  framework: optional(picklist(["Nuxt", "Nitro", "Vite"])),
 }))
 
 function parseSnippetContracts(source: string): SnippetContract[] {
@@ -62,9 +64,6 @@ function ownProcess(child: ChildProcess, context: FixtureTestContext) {
   const stop = () => stopping ||= (async () => {
     try {
       if (process.platform === "win32") {
-        // Windows taskkill only owns a live parent tree. Unlike a POSIX process
-        // group, it cannot reliably reclaim descendants after that parent exits.
-        // The bounded close wait below reports any inherited pipes left open.
         if (child.pid && child.exitCode === null && child.signalCode === null) {
           await new Promise<void>((resolve, reject) => {
             execFile("taskkill", ["/pid", String(child.pid), "/t", "/f"], { timeout: 5_000, windowsHide: true }, (error) => {
@@ -76,7 +75,6 @@ function ownProcess(child: ChildProcess, context: FixtureTestContext) {
       }
       else if (signalGroup("SIGTERM")) {
         await new Promise(resolve => setTimeout(resolve, 250))
-        // Descendants can ignore SIGTERM after their parent has already exited.
         signalGroup("SIGKILL")
       }
       await new Promise<void>((resolve, reject) => {
@@ -114,7 +112,6 @@ async function run(command: string, args: string[], context: FixtureTestContext,
   try {
     const result = await new Promise<{ code: number | null, signal: NodeJS.Signals | null }>((resolve, reject) => {
       child.once("error", reject)
-      // POSIX process-group cleanup also owns descendants retaining stdout.
       child.once("exit", (code, signal) => resolve({ code, signal }))
     })
     context.signal.throwIfAborted()
@@ -136,7 +133,7 @@ async function expectDenoLauncherToStart(appRoot: string, context: FixtureTestCo
     "--unstable-cron",
     "--allow-env",
     "--allow-read=.output",
-    `--allow-net=0.0.0.0:${port}`,
+    `--allow-net=127.0.0.1:${port}`,
     ".output/main.ts",
   ], {
     cwd: appRoot,
@@ -250,6 +247,7 @@ describe("host documentation fixtures", () => {
       "--types",
       "node",
       join(fixturesRoot, "globals.d.ts"),
+      join(fixturesRoot, "nuxt-schema.d.ts"),
       ...sources.map(source => join(fixturesRoot, source)),
     ], context)
   }, 120_000)
@@ -260,6 +258,7 @@ describe("host documentation fixtures", () => {
 
     try {
       await cp(join(fixturesRoot, host), appRoot, { recursive: true })
+      await writeFile(join(appRoot, "package.json"), JSON.stringify({ private: true, type: "module" }))
       await symlink(join(repoRoot, "node_modules"), join(appRoot, "node_modules"), "dir")
       await mkdir(join(appRoot, "src"), { recursive: true })
       await writeFile(join(appRoot, "index.html"), '<main id="app">ViteHub host fixture</main><script type="module" src="/src/main.ts"></script>\n', "utf8")
@@ -270,7 +269,7 @@ describe("host documentation fixtures", () => {
         ["build", appRoot, "--config", join(appRoot, "vite.config.ts")],
         context,
         repoRoot,
-        { VITEHUB_HOSTING: host === "node-self-hosted" ? "node" : host },
+        { VITEHUB_HOST: host === "node-self-hosted" ? "node" : host },
         process.platform === "win32",
       )
 
@@ -295,7 +294,7 @@ describe("host documentation fixtures", () => {
       .sort()
 
     expect(builtHosts).toEqual([...hostFixtures].sort())
-    expect(contracts.filter(contract => contract.verification === "json")).toHaveLength(1)
+    expect(contracts.filter(contract => contract.verification === "json")).toHaveLength(5)
     expect(contracts.every(contract => !contract.fixture.startsWith("../") && !contract.page.startsWith("../"))).toBe(true)
 
     for (const contract of contracts.filter(contract => contract.verification === "json")) {

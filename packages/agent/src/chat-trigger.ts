@@ -1,11 +1,15 @@
-import { asUnknownBoundary, hasRuntimeType } from "./internal/runtime-type.ts"
+import { asUnknownBoundary, isRuntimeRecord } from "./internal/runtime-type.ts"
+import { defineInternalTool } from "./capabilities/internal.ts"
 import { defineCapability } from "./capability-runtime.ts"
 import { createChatMessageTriggerInput } from "./chat-message-input.ts"
 import { readAgentErrorProperty, toAgentPublicError } from "./agent-error.ts"
 import { createReplyDeliveryEffectIntent, defineFinishEffect } from "./delivery-effects.ts"
 import { chatFinalReplyIntent, chatFinalReplyMode, chatFinalReplyNotices, setChatFinalReplyText } from "./internal/chat-finish-delivery.ts"
+import { formatChannelCitationText } from "./internal/channel-citations.ts"
 import { agentWorkflowExecutionContextKey } from "./internal/workflow-execution.ts"
+import { agentChannelDeliveryTracker } from "./internal/channel-delivery.ts"
 import { agentInvokerLabel } from "./invoker.ts"
+import { traceAgentChannelDeliveryEffect } from "./trace.ts"
 
 import type {
   AgentCapabilityDefinition,
@@ -13,7 +17,6 @@ import type {
   AgentChatAgentHookArgs,
   AgentChatErrorHookArgs,
   AgentChatCapabilityOptions,
-  AgentChatFinishExtension,
   AgentChatOptions,
   AgentChatPlatformResolver,
   AgentChannelDeliveryEffectIntent,
@@ -89,11 +92,11 @@ function defaultQuotaChatErrorFallback(args: Pick<AgentChatErrorHookArgs, "error
   // Never surface arbitrary URLs embedded in serialized diagnostics. Providers
   // may opt in by supplying an explicitly named usage link on the error object.
   const usageLink = (() => {
-    if (!args.error || !hasRuntimeType(args.error, "object")) return undefined
+    if (!args.error || typeof args.error !== "object") return undefined
     const candidate = readAgentErrorProperty(args.error, "usageUrl")
       ?? readAgentErrorProperty(args.error, "usageURL")
       ?? readAgentErrorProperty(args.error, "usageLink")
-    if (!hasRuntimeType(candidate, "string")) return undefined
+    if (typeof candidate !== "string") return undefined
     try {
       const url = new URL(candidate)
       return url.protocol === "https:" ? url.toString() : undefined
@@ -107,7 +110,7 @@ function defaultQuotaChatErrorFallback(args: Pick<AgentChatErrorHookArgs, "error
 }
 export function isDurableChatErrorFallbackEffect(effect: unknown): boolean {
   // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
-  return hasRuntimeType(effect, "function") && (effect as { kind?: string }).kind === "chat.error-fallback"
+  return typeof effect === "function" && (effect as { kind?: string }).kind === "chat.error-fallback"
 }
 
 export function durableChatErrorFallbackTimeout(
@@ -132,9 +135,10 @@ export async function resolveChatErrorFallbackText<TRuntimeConfig extends AgentR
   callbackDelivered?: () => boolean,
   resolveFallback?: (fallback: Promise<unknown>) => Promise<unknown>,
 ): Promise<string | undefined> {
-  const text = await resolveChatErrorFallbackBody(options, args, callbackDelivered, resolveFallback)
-  // `errorConsoleLink` applies to the default text and to custom `errorFallbackText` results.
-  const consoleUrl = options?.errorConsoleLink ? args.invocation?.consoleUrl : undefined
+  const originalText = await resolveChatErrorFallbackBody(options, args, callbackDelivered, resolveFallback)
+  const text = originalText === undefined ? undefined : formatChannelCitationText(originalText)
+  // `consoleLink` applies to the default text and to custom `errorFallbackText` results.
+  const consoleUrl = options?.consoleLink ? args.invocation?.consoleUrl : undefined
   return text && consoleUrl && !text.includes(consoleUrl) ? `${text}\n\nDetails: ${consoleUrl}` : text
 }
 
@@ -147,7 +151,7 @@ async function resolveChatErrorFallbackBody<TRuntimeConfig extends AgentRuntimeC
   const fallback = options?.errorFallbackText
   if (fallback === null) return
   const defaultText = defaultChatErrorFallback(args)
-  if (hasRuntimeType(fallback, "function")) {
+  if (typeof fallback === "function") {
     try {
       const resolution = Promise.resolve(fallback({ ...args, defaultText }))
       // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
@@ -157,7 +161,7 @@ async function resolveChatErrorFallbackBody<TRuntimeConfig extends AgentRuntimeC
       return callbackDelivered?.() ? undefined : defaultChatErrorFallbackText
     }
   }
-  return hasRuntimeType(fallback, "string") && args.publicError.code === "INTERNAL" ? fallback : defaultText
+  return typeof fallback === "string" && args.publicError.code === "INTERNAL" ? fallback : defaultText
 }
 
 export function resolveDurableChatErrorFallbackText<TRuntimeConfig extends AgentRuntimeConfig>(
@@ -235,8 +239,23 @@ function durableChatErrorFallback<TRuntimeConfig extends AgentRuntimeConfig>(
   return effect
 }
 
+// Invocations whose Agent called skip_reply, with the reason it gave.
+const silentReplies = new WeakMap<AgentInvocationContextStore, string>()
+// Keep the decision in the serialized invocation input so durable Workflow
+// resumes in a fresh process still suppress the final reply.
+const silentReplyContextKey = "chat.final-reply.skipped"
+const skipReplyToolName = "skip_reply"
+
 function chatFinalReply<TRuntimeConfig extends AgentRuntimeConfig>() {
-  const effect = defineFinishEffect<TRuntimeConfig>((context) => {
+  const effect = defineFinishEffect<TRuntimeConfig>(async (context) => {
+    // The finish context spreads the Invocation runtime context, so it carries the delivery tracker.
+    const delivery = agentChannelDeliveryTracker(context)
+    const persistedSkip = await delivery?.getMarker?.(silentReplyContextKey)
+    if (
+      silentReplies.has(context.context)
+      || context.input.context?.[silentReplyContextKey] !== undefined
+      || persistedSkip !== null && persistedSkip !== undefined
+    ) return
     const text = context.text?.trim()
     const mode = chatFinalReplyMode(context.input)
     const notices = chatFinalReplyNotices(context.input)
@@ -311,28 +330,29 @@ async function resolveChatThinkingFallback<TRuntimeConfig extends AgentRuntimeCo
 ): Promise<string | null | undefined> {
   const fallback = options.loading?.text ?? options.fallbackStreamingPlaceholderText
   if (fallback === null) return null
-  if (hasRuntimeType(fallback, "function")) {
+  if (typeof fallback === "function") {
     const resolved = await fallback(args)
     if (resolved === null) return null
-    return hasRuntimeType(resolved, "string") ? resolved : undefined
+    return typeof resolved === "string" ? formatChannelCitationText(resolved) : undefined
   }
   if (Array.isArray(fallback)) {
     if (fallback.length === 0) return null
-    return fallback[Math.floor(Math.random() * fallback.length)]
+    const selected = fallback[Math.floor(Math.random() * fallback.length)]
+    return selected === undefined ? undefined : formatChannelCitationText(selected)
   }
-  if (hasRuntimeType(fallback, "string")) return fallback
+  if (typeof fallback === "string") return formatChannelCitationText(fallback)
   return undefined
 }
 
 function isResolvableObject(value: unknown): value is { resolve: (...args: never[]) => unknown } {
-  return hasRuntimeType(value, "object")
+  return typeof value === "object"
     && value !== null
     // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
-    && hasRuntimeType((value as { resolve?: unknown }).resolve, "function")
+    && typeof (value as { resolve?: unknown }).resolve === "function"
 }
 
 function isStaticPlatformMap(value: AgentChatOptions["platforms"]): value is Record<string, AgentChatPlatformResolver> {
-  return hasRuntimeType(value, "object") && value !== null && !Array.isArray(value) && !isResolvableObject(value)
+  return typeof value === "object" && value !== null && !Array.isArray(value) && !isResolvableObject(value)
 }
 
 function isKnownChatWebhookPlatform(platform: string): platform is KnownChatWebhookPlatform {
@@ -373,7 +393,7 @@ function explicitChatWebhookRegistrations(options: AgentChatOptions): AgentWebho
     .flatMap(([platform, input]) => normalizeChatWebhookRegistrations(platform, input))
 }
 
-export function resolveChatWebhookRegistrations(options: AgentChatOptions): AgentWebhookRegistrationDefinition[] | undefined {
+function resolveChatWebhookRegistrations(options: AgentChatOptions): AgentWebhookRegistrationDefinition[] | undefined {
   const registrations = [...explicitChatWebhookRegistrations(options), ...inferredChatWebhookRegistrations(options)]
   return registrations.length ? registrations : undefined
 }
@@ -386,7 +406,7 @@ function chatMessageSentAt(messages: readonly Pick<Message, "createdAt">[]): str
 }
 
 function chatContextString(value: unknown, maxLength = 256): string | undefined {
-  return hasRuntimeType(value, "string") && value.trim()
+  return typeof value === "string" && value.trim()
     ? value.trim().slice(0, maxLength)
     : undefined
 }
@@ -485,8 +505,11 @@ export function assertChatDeliveryOptions(options: AgentChatOptions): void {
   if (options.loading?.intervalMs !== undefined && (!Number.isFinite(options.loading.intervalMs) || options.loading.intervalMs <= 0)) {
     throw agentDiagnostics.AGENT_R0380({ message: "[vitehub] messages.loading.intervalMs must be a positive finite number." })
   }
-  if (options.final?.delivery !== undefined && options.final.delivery !== "new-message") {
-    throw agentDiagnostics.AGENT_R0381({ message: '[vitehub] messages.final.delivery must be "new-message".' })
+  if (options.allowSilentReply === true && (options.loading === undefined || options.delivery === "manual")) {
+    throw agentDiagnostics.AGENT_R1007({ message: '[vitehub] messages.allowSilentReply requires messages.loading without delivery: "manual", because a streamed or manual reply is not held back for the final reply.' })
+  }
+  if (options.final?.delivery !== undefined && options.final.delivery !== "new-message" && options.final.delivery !== "placeholder") {
+    throw agentDiagnostics.AGENT_R0381({ message: '[vitehub] messages.final.delivery must be "new-message" or "placeholder".' })
   }
   if (options.timeout !== undefined && (!Number.isFinite(options.timeout) || options.timeout <= 0)) {
     throw agentDiagnostics.AGENT_R0382({ message: "[vitehub] messages.timeout must be a positive finite number." })
@@ -526,6 +549,43 @@ export function defineChatCapability<
     } satisfies ChatCapabilityMetadata<ChatRuntimeConfigOf<TOptions>>,
     prepare(context) {
       context.state.require("chat-history", { optional: true })
+    },
+    resolve(context) {
+      // Only an Invocation whose final reply ViteHub still has to post can finish silently.
+      if (options.allowSilentReply !== true || chatFinalReplyMode(context.input.get()) !== "pending") return
+      context.tools.add({
+        [skipReplyToolName]: defineInternalTool({
+          description: "Finish without posting a reply. Call it as your last action, only when the message needs no answer and no action remains, and give a short reason. Errors and messages that you already sent are still delivered.",
+          inputSchema: { additionalProperties: false, properties: { reason: { type: "string" } }, required: ["reason"], type: "object" },
+          name: skipReplyToolName,
+          async execute(input) {
+            const reason = isRuntimeRecord(input) && typeof input.reason === "string" ? input.reason.trim() : ""
+            if (!reason) throw agentDiagnostics.AGENT_CHANNEL_SKIP_REPLY_REASON_MISSING({ name: skipReplyToolName })
+            silentReplies.set(context.context, reason)
+            if (context.runtimeContext) await agentChannelDeliveryTracker(context.runtimeContext)?.setMarker?.(silentReplyContextKey, reason)
+            const currentInput = context.input.get()
+            context.input.set({
+              ...currentInput,
+              context: { ...currentInput.context, [silentReplyContextKey]: reason },
+            })
+            context.context.set(silentReplyContextKey, reason, { overwrite: true })
+            const runtimeContext = context.runtimeContext
+            if (runtimeContext) {
+              await traceAgentChannelDeliveryEffect({
+                context: context.context,
+                input: context.input.get(),
+                invoker: context.invoker,
+                run: runtimeContext.run,
+                runtime: runtimeContext,
+              }, { intent: chatFinalReplyIntent, kind: "reply" }, {
+                ...(runtimeContext.run?.channelId ? { "channel.effect.channel": runtimeContext.run.channelId } : {}),
+                "channel.effect.skipped": `${skipReplyToolName}: ${reason}`,
+              })
+            }
+            return { reason, skipped: true }
+          },
+        }),
+      })
     },
     output(context) {
       context.finish.provide(() => context.context.get(CHAT_FINISH_EXTENSION_CONTEXT_KEY))

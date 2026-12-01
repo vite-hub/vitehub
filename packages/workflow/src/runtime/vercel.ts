@@ -1,9 +1,11 @@
 import { createWorkflowError } from "../errors.ts"
 
-import { hasRuntimeType } from "../internal/runtime-type.ts"
+import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/internal/response"
+import { generatedNativeEntryKey, generatedNativeRootStepKey, workflowStartAtKey } from "./delay.ts"
 import { isWorkflowBoundaryError, runWorkflowProviderOperation, safeWorkflowName } from "./provider-operation.ts"
+import { toWorkflowRunError } from "./run-error.ts"
 
-import type { WorkflowDefinition, WorkflowExecutionContext, WorkflowRun, WorkflowRunStatus, WorkflowRunStep, WorkflowSignalResult } from "../types.ts"
+import type { WorkflowDefinition, WorkflowDefinitionOptions, WorkflowProviderContext, WorkflowRun, WorkflowRunError, WorkflowRunStatus, WorkflowRunStep, WorkflowSignalResult } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 
 export interface VercelRun {
@@ -44,11 +46,11 @@ interface VercelWorkflowApiModule {
 interface VercelWorkflowRuntimeModule {
   getWorld: () => Promise<{
     steps: {
-      list: (options: unknown) => Promise<{ cursor?: string, data: unknown[], hasMore: boolean }>
+      list: (options: unknown) => Promise<{ cursor?: string | null, data: unknown[], hasMore: boolean }>
     }
   }> | {
     steps: {
-      list: (options: unknown) => Promise<{ cursor?: string, data: unknown[], hasMore: boolean }>
+      list: (options: unknown) => Promise<{ cursor?: string | null, data: unknown[], hasMore: boolean }>
     }
   }
 }
@@ -64,6 +66,8 @@ async function loadVercelWorkflowRuntime(): Promise<VercelWorkflowRuntime> {
   return createVercelWorkflowRuntime(api as VercelWorkflowApiModule, runtime as VercelWorkflowRuntimeModule)
 }
 
+const vercelStepPageLimit = 100
+
 function createVercelWorkflowRuntime(api: VercelWorkflowApiModule, runtime: VercelWorkflowRuntimeModule): VercelWorkflowRuntime {
   const { getRun, resumeHook, start } = api
   const { getWorld } = runtime
@@ -75,15 +79,15 @@ function createVercelWorkflowRuntime(api: VercelWorkflowApiModule, runtime: Verc
       const cursors = new Set<string>()
       let cursor: string | undefined
       do {
-        const page = await (await getWorld()).steps.list({
-          pagination: { cursor, limit: 1000, sortOrder: "asc" },
+        const page = normalizeStepPage(await (await getWorld()).steps.list({
+          pagination: { cursor, limit: vercelStepPageLimit, sortOrder: "asc" },
           resolveData: "none",
           runId: id,
-        })
+        }))
         // SAFETY: normalizeSteps validates every provider step before public use.
         steps.push(...(page.data as VercelStep[]))
         if (!page.hasMore) break
-        if (!hasRuntimeType(page.cursor, "string") || !page.cursor || cursors.has(page.cursor)) {
+        if (typeof page.cursor !== "string" || !page.cursor || cursors.has(page.cursor)) {
           throw invalidVercelResult("step pagination cursor")
         }
         cursors.add(page.cursor)
@@ -134,27 +138,45 @@ function invalidVercelResult(field: string): Error {
   return workflowErrorDiagnostics.WORKFLOW_R0026({ message: `Vercel Workflow provider returned an invalid ${field}.` })
 }
 
+function normalizeStepPage(page: unknown): { cursor?: string, data: unknown[], hasMore: boolean } {
+  if (typeof page !== "object" || page === null || Array.isArray(page)) throw invalidVercelResult("step page")
+  // SAFETY: The object check establishes a provider page record whose members are validated below.
+  const value = page as { cursor?: unknown, data?: unknown, hasMore?: unknown }
+  const { cursor, data, hasMore } = value
+  if (!Array.isArray(data)) throw invalidVercelResult("step page data")
+  if (typeof hasMore !== "boolean") throw invalidVercelResult("step page hasMore flag")
+  if (cursor !== undefined && cursor !== null && typeof cursor !== "string") throw invalidVercelResult("step page cursor")
+  return { ...(cursor === undefined || cursor === null ? {} : { cursor }), data, hasMore }
+}
+
 function normalizeStatus(status: unknown): WorkflowRunStatus {
-  if (!hasRuntimeType(status, "string")) throw invalidVercelResult("status")
+  if (typeof status !== "string") throw invalidVercelResult("status")
   const normalized = status.toLowerCase()
   return Object.hasOwn(statusMap, normalized) ? statusMap[normalized]! : "unknown"
 }
 
 function normalizeRunId(id: unknown): string {
-  if (!hasRuntimeType(id, "string") || !id) throw invalidVercelResult("run ID")
+  if (typeof id !== "string" || !id) throw invalidVercelResult("run ID")
   return id
 }
 
 function normalizeDate(value: unknown, field: string): Date | undefined {
   if (value === undefined) return undefined
-  if (!(value instanceof Date) || !Number.isFinite(value.getTime())) throw invalidVercelResult(field)
-  return value
+  let timestamp: number
+  try {
+    timestamp = Date.prototype.getTime.call(value as Date)
+  }
+  catch {
+    throw invalidVercelResult(field)
+  }
+  if (!Number.isFinite(timestamp)) throw invalidVercelResult(field)
+  return new Date(timestamp)
 }
 
 function normalizeStepError(error: unknown): { code?: string; message: string } | undefined {
   if (error === undefined || error === null) return undefined
   if (error instanceof Error) return { message: error.message }
-  if (hasRuntimeType(error, "string")) {
+  if (typeof error === "string") {
     try {
       return normalizeStepError(JSON.parse(error)) || { message: error }
     }
@@ -162,12 +184,12 @@ function normalizeStepError(error: unknown): { code?: string; message: string } 
       return { message: error }
     }
   }
-  if (hasRuntimeType(error, "object") && error) {
+  if (typeof error === "object" && error) {
     // SAFETY: The object check establishes a provider error record whose members are validated below.
     const value = error as { code?: unknown, error?: unknown, message?: unknown }
-    if (hasRuntimeType(value.message, "string")) {
+    if (typeof value.message === "string") {
       const normalized: { code?: string; message: string } = { message: value.message }
-      if (hasRuntimeType(value.code, "string")) normalized.code = value.code
+      if (typeof value.code === "string") normalized.code = value.code
       return normalized
     }
     if (value.error !== undefined) return normalizeStepError(value.error)
@@ -179,12 +201,12 @@ function normalizeSteps(steps: unknown): WorkflowRunStep[] {
   if (!Array.isArray(steps)) throw invalidVercelResult("step list")
 
   return steps.map((step) => {
-    if (!hasRuntimeType(step, "object") || step === null) throw invalidVercelResult("step")
+    if (typeof step !== "object" || step === null) throw invalidVercelResult("step")
     // SAFETY: The object check establishes a provider step record whose members are validated below.
     const value = step as Partial<VercelStep>
-    if (!hasRuntimeType(value.attempt, "number") || !Number.isFinite(value.attempt)) throw invalidVercelResult("step attempt")
-    if (!hasRuntimeType(value.stepId, "string") || !value.stepId) throw invalidVercelResult("step ID")
-    if (!hasRuntimeType(value.stepName, "string") || !value.stepName) throw invalidVercelResult("step name")
+    if (typeof value.attempt !== "number" || !Number.isFinite(value.attempt)) throw invalidVercelResult("step attempt")
+    if (typeof value.stepId !== "string" || !value.stepId) throw invalidVercelResult("step ID")
+    if (typeof value.stepName !== "string" || !value.stepName) throw invalidVercelResult("step name")
 
     return {
       attempt: value.attempt,
@@ -200,16 +222,29 @@ function normalizeSteps(steps: unknown): WorkflowRunStep[] {
 
 async function readRunIdentity(run: VercelRun): Promise<{ exists: false } | { exists: true, workflowName: string }> {
   const exists = await run.exists
-  if (!hasRuntimeType(exists, "boolean")) throw invalidVercelResult("existence state")
+  if (typeof exists !== "boolean") throw invalidVercelResult("existence state")
   if (!exists) return { exists }
   const workflowName = await run.workflowName
-  if (!hasRuntimeType(workflowName, "string")) throw invalidVercelResult("workflow name")
+  if (typeof workflowName !== "string") throw invalidVercelResult("workflow name")
   return { exists, workflowName }
+}
+
+async function readVercelRunError(run: VercelRun): Promise<WorkflowRunError> {
+  try {
+    await run.returnValue
+  }
+  catch (error) {
+    const cause = typeof error === "object" && error !== null && Reflect.get(error, "name") === "WorkflowRunFailedError"
+      ? Reflect.get(error, "cause")
+      : undefined
+    return toWorkflowRunError(cause ?? error)
+  }
+  return toWorkflowRunError(undefined)
 }
 
 function getNativeWorkflowName<TPayload, TResult>(name: string, definition: WorkflowDefinition<TPayload, TResult>): string {
   // SAFETY: Vercel's transform attaches workflowId to the generated native handler.
-  const workflowName = (definition.options?.native as WorkflowDefinition<TPayload, TResult>["handler"] & { workflowId?: string } | undefined)?.workflowId
+  const workflowName = (definition.native as NonNullable<WorkflowDefinitionOptions<TPayload, TResult>["native"]> & { workflowId?: string } | undefined)?.workflowId
   if (!workflowName) {
     throw createWorkflowError({
       code: "WORKFLOW_NATIVE_ENTRY_INVALID",
@@ -244,13 +279,18 @@ export async function inspectVercelWorkflowRun<TPayload = unknown, TResult = unk
     }),
     runWorkflowProviderOperation("vercel", "list-steps", async () => normalizeSteps(await runtime.listSteps(id))),
   ])
-  const result = snapshot.status === "completed"
-    // SAFETY: A completed run's return value has the Workflow definition's declared result contract.
-    ? await runWorkflowProviderOperation("vercel", "get-run", () => run.returnValue) as TResult
+  const output = snapshot.status === "completed"
+    ? await runWorkflowProviderOperation("vercel", "get-run", () => run.returnValue)
     : undefined
+  const result = (definition.native && Reflect.get(definition.native, generatedNativeRootStepKey) === true && isSerializedResponse(output)
+    ? deserializeResponse(output)
+    // SAFETY: A completed run's return value has the Workflow definition's declared result contract.
+    : output) as TResult | undefined
+  const error = snapshot.status === "failed" ? await readVercelRunError(run) : undefined
   return {
     completedAt: snapshot.completedAt,
     createdAt: snapshot.createdAt,
+    ...(error ? { error } : {}),
     id,
     metadata: { workflow: name },
     payload,
@@ -268,19 +308,24 @@ export async function startVercelWorkflow<TPayload = unknown, TResult = unknown>
   payload?: TPayload,
   observeSettlement?: (promise: PromiseLike<unknown>) => void,
   onDispatch?: () => void,
+  startAt?: number,
 ): Promise<WorkflowRun<TPayload, TResult>> {
-  const native = definition.options?.native
+  const native = definition.native
   if (!native) {
     throw createWorkflowError({
       code: "WORKFLOW_NATIVE_ENTRY_REQUIRED",
       details: { ...(safeWorkflowName(name) ? { name } : {}), provider: "vercel" },
     })
   }
-  const context: WorkflowExecutionContext<TPayload> = {
+  if (startAt !== undefined && Reflect.get(native, generatedNativeEntryKey) !== true) {
+    throw createWorkflowError({ code: "WORKFLOW_OPERATION_UNSUPPORTED", details: { operation: "delay", provider: "vercel" } })
+  }
+  const context: WorkflowProviderContext<TPayload> & { [workflowStartAtKey]?: number } = {
     name,
     // SAFETY: The optional payload belongs to this Workflow definition's payload contract.
     payload: payload as TPayload,
     provider: "vercel",
+    ...(startAt === undefined ? {} : { [workflowStartAtKey]: startAt }),
   }
   const runtime = await getVercelWorkflowRuntime()
   onDispatch?.()

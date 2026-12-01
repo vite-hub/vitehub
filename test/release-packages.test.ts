@@ -17,7 +17,7 @@ import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { gzipSync } from "node:zlib"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
   createReleaseArtifacts,
@@ -34,6 +34,7 @@ const repoRoot = resolve(import.meta.dirname, "..")
 const scriptPath = resolve(repoRoot, ".github/scripts/release-packages.mjs")
 const sourceSha = "a".repeat(40)
 const sourceRef = "refs/tags/v1.2.3"
+const oidcEnv = { ACTIONS_ID_TOKEN_REQUEST_TOKEN: "github-request-token", ACTIONS_ID_TOKEN_REQUEST_URL: "https://token.actions.test/oidc?api-version=2.0" }
 const temporaryDirectories: string[] = []
 
 interface FixturePackage {
@@ -210,43 +211,72 @@ function fakeRegistryRuntime(packages: ReleaseEntry[], initial = new Map<string,
   const distTags = new Map([...initial].map(([name, entry]) => [name, { tag: entry.tag, version: entry.version }]))
   const calls: Array<{ args: string[], command: string, cwd?: string, timeout?: number }> = []
   const events: string[] = []
-  const incompleteReads = new Map<string, number>()
   let failPublish: string | undefined
+  let publishError = ""
+  let existing: ReturnType<typeof verifiedRegistryEntry> | undefined
   let failAudit = false
+  let installFailures = 0
+  let auditFailures = 0
+  const unattested = new Set<string>()
+  const absentFromNpm = new Set<string>()
+  const untrusted = new Set<string>()
+  const oidcRequests: Array<{ authorization?: string, method?: string, url: string }> = []
   let sleeps = 0
   const byTarball = new Map(packages.map(pkg => [pkg.tarball, pkg]))
   const runtime = {
     exec: async (command: string, args: string[], options: { cwd?: string, timeout?: number } = {}) => {
       calls.push({ args: [...args], command, cwd: options.cwd, timeout: options.timeout })
+      if (command === "npm" && args[0] === "install" && installFailures > 0) {
+        installFailures--
+        throw new Error("npm error code ETARGET")
+      }
       if (command === "npm" && args[0] === "audit") {
         events.push("audit")
+        if (auditFailures > 0) {
+          auditFailures--
+          throw new Error("npm error code E404")
+        }
         if (failAudit) throw new Error("signature audit failed")
       }
       if (command === "npm" && args[0] === "publish" && !args.includes("--dry-run")) {
         const pkg = byTarball.get(args[1]!.slice(2))!
-        if (pkg.name === failPublish) throw new Error(`publish failed for ${pkg.name}`)
+        if (pkg.name === failPublish) {
+          if (existing) {
+            state.set(pkg.name, existing)
+            distTags.set(pkg.name, { tag: existing.tag, version: existing.version })
+          }
+          throw new Error(publishError || `publish failed for ${pkg.name}`)
+        }
         const tag = args[args.indexOf("--tag") + 1]!
-        state.set(pkg.name, verifiedRegistryEntry(pkg, tag))
+        const entry = verifiedRegistryEntry(pkg, tag)
+        if (unattested.has(pkg.name)) entry.attestations = []
+        state.set(pkg.name, entry)
         distTags.set(pkg.name, { tag, version: pkg.version })
       }
       return { stderr: "", stdout: "" }
     },
-    fetch: async (input: string) => {
+    env: oidcEnv,
+    fetch: async (input: string, init: { headers?: Record<string, string>, method?: string } = {}) => {
       const url = new URL(input)
+      if (url.origin === "https://token.actions.test") {
+        oidcRequests.push({ authorization: init.headers?.authorization, method: init.method, url: url.href })
+        return response(200, { value: "github-id-token" })
+      }
+      if (url.pathname.startsWith("/-/npm/v1/oidc/token/exchange/package/")) {
+        oidcRequests.push({ authorization: init.headers?.authorization, method: init.method, url: url.href })
+        const name = decodeURIComponent(url.pathname.slice("/-/npm/v1/oidc/token/exchange/package/".length))
+        return untrusted.has(name) ? response(404, { message: "No matching trusted publisher" }) : response(201, { token: "npm-publish-token" })
+      }
       for (const pkg of packages) {
         const encoded = encodeURIComponent(pkg.name)
         const entry = state.get(pkg.name)
         if (url.href === `https://registry.npmjs.org/${encoded}/${pkg.version}`) {
-          const remaining = incompleteReads.get(pkg.name) || 0
-          if (entry && remaining > 0) {
-            incompleteReads.set(pkg.name, remaining - 1)
-            return response(404)
-          }
           return entry
             ? response(200, { dist: { attestations: { url: `https://registry.npmjs.org/-/npm/v1/attestations/${encoded}@${pkg.version}` }, integrity: entry.integrity } })
             : response(404)
         }
         if (url.href === `https://registry.npmjs.org/${encoded}`) {
+          if (absentFromNpm.has(pkg.name)) return response(404)
           const tagged = distTags.get(pkg.name)
           return response(200, { "dist-tags": tagged ? { [tagged.tag]: tagged.version } : {} })
         }
@@ -263,11 +293,20 @@ function fakeRegistryRuntime(packages: ReleaseEntry[], initial = new Map<string,
     calls,
     events,
     getSleeps: () => sleeps,
+    oidcRequests,
     runtime,
+    setAbsentFromNpm: (name: string) => { absentFromNpm.add(name) },
+    setUntrusted: (name: string) => { untrusted.add(name) },
     setFailAudit: (value = true) => { failAudit = value },
-    setFailPublish: (name?: string) => { failPublish = name },
+    setFailPublish: (name?: string, message = "", entry?: ReturnType<typeof verifiedRegistryEntry>) => {
+      failPublish = name
+      publishError = message
+      existing = entry
+    },
+    setAuditFailures: (count: number) => { auditFailures = count },
+    setUnattested: (name: string) => { unattested.add(name) },
+    setInstallFailures: (count: number) => { installFailures = count },
     setDistTag: (name: string, tag: string, version: string) => distTags.set(name, { tag, version }),
-    setIncompleteReads: (name: string, count: number) => incompleteReads.set(name, count),
     state,
   }
 }
@@ -369,7 +408,6 @@ describe("release package artifacts", () => {
     await expect(verifyReleaseArtifacts({ manifestPath, sourceSha, workspace: root }))
       .resolves.toMatchObject({ releaseVersion: "1.2.3" })
 
-    // A required dependency still forms a cycle even if it is also an optional peer.
     envManifest.dependencies = { "@vite-hub/agent": "1.2.3" }
     await writeFile(envPath, JSON.stringify(envManifest))
     await expect(listReleasePackages(root)).rejects.toThrow("Circular public package dependency")
@@ -432,6 +470,45 @@ describe("release package artifacts", () => {
     await unlink(packagePath)
     await symlink(target, packagePath)
     await expect(verifyReleaseArtifacts({ manifestPath: linked.manifestPath, sourceSha })).rejects.toThrow("Unexpected release artifact entry")
+  })
+
+  it.each([
+    ["dependencies", "https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@abc"],
+    ["dependencies", "http://example.com/pkg.tgz"],
+    ["optionalDependencies", "git+https://github.com/vite-hub/t3code.git"],
+    ["peerDependencies", "github:vite-hub/t3code"],
+    ["dependencies", "file:../provider-runtime"],
+  ])("rejects a packed %s specifier %s", async (section, specifier) => {
+    const root = await temporaryDirectory("vitehub-release-url-dependency-")
+    const content = JSON.stringify({ [section]: { "@t3tools/provider-runtime": specifier }, name: "@vite-hub/agent", version: "1.2.3" })
+    const { manifestPath } = await writeArtifact(root, [{ files: [{ content, path: "package/package.json" }], name: "@vite-hub/agent" }])
+
+    await expect(verifyReleaseArtifacts({ manifestPath, sourceSha }))
+      .rejects.toThrow(`Packed ${section} specifier for @vite-hub/agent -> @t3tools/provider-runtime is ${specifier}`)
+  })
+
+  it.each(["0.1.0-beta.14", "4.45.0", "=1.2.3", "= 1.2.3"])("rejects an exact packed peer %s", async (specifier) => {
+    const root = await temporaryDirectory("vitehub-release-exact-peer-")
+    const content = JSON.stringify({ name: "@vite-hub/agent", peerDependencies: { "@ui-sdk/vue": specifier }, version: "1.2.3" })
+    const { manifestPath } = await writeArtifact(root, [{ files: [{ content, path: "package/package.json" }], name: "@vite-hub/agent" }])
+
+    await expect(verifyReleaseArtifacts({ manifestPath, sourceSha }))
+      .rejects.toThrow(`Packed peerDependencies specifier for @vite-hub/agent -> @ui-sdk/vue is the exact version ${specifier}. Declare a range`)
+  })
+
+  it("accepts registry specifiers and URL specifiers that installers ignore", async () => {
+    const root = await temporaryDirectory("vitehub-release-registry-dependency-")
+    const content = JSON.stringify({
+      dependencies: { "aliased": "npm:effect@4.0.1", "effect": "4.0.1", "yaml": "^2.9.0" },
+      devDependencies: { forges: "https://pkg.pr.new/danielroe/forges@abc" },
+      name: "@vite-hub/agent",
+      peerDependencies: { vite: "*" },
+      repository: { type: "git", url: "git+https://github.com/vite-hub/vitehub.git" },
+      version: "1.2.3",
+    })
+    const { manifestPath } = await writeArtifact(root, [{ files: [{ content, path: "package/package.json" }], name: "@vite-hub/agent" }])
+
+    await expect(verifyReleaseArtifacts({ manifestPath, sourceSha })).resolves.toMatchObject({ releaseVersion: "1.2.3" })
   })
 
   it("rejects symlinked and oversized manifests before parsing", async () => {
@@ -643,6 +720,74 @@ describe("release publication", () => {
     expect(registry.state).toEqual(new Map())
   })
 
+  it("checks that every unpublished package exists and trusts this workflow before mutation", async () => {
+    const root = await temporaryDirectory("vitehub-release-trusted-publisher-")
+    const artifact = await writeArtifact(root, [
+      { name: "@vite-hub/runtime" },
+      { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
+      { dependencies: ["@vite-hub/app"], name: "@vite-hub/new" },
+    ])
+    const registry = fakeRegistryRuntime(artifact.manifest.packages)
+    registry.setUntrusted("@vite-hub/app")
+    registry.setAbsentFromNpm("@vite-hub/new")
+
+    const failure = publishReleaseArtifacts({ manifestPath: artifact.manifestPath, runtime: registry.runtime, sourceRef, sourceSha, tag: "latest" })
+    await expect(failure).rejects.toThrow("Release preflight failed. This run published nothing.")
+    await expect(failure).rejects.toThrow("npm rejected this workflow as the trusted publisher of @vite-hub/app (404: No matching trusted publisher)")
+    await expect(failure).rejects.toThrow("@vite-hub/new does not exist on npm")
+    await expect(failure).rejects.toThrow("node .github/scripts/claim-npm-packages.mjs @vite-hub/new")
+    await expect(failure).rejects.not.toThrow(/github-id-token|npm-publish-token|github-request-token/)
+    expect(registry.calls).toEqual([])
+    expect(registry.oidcRequests).toEqual([
+      { authorization: "Bearer github-request-token", method: undefined, url: "https://token.actions.test/oidc?api-version=2.0&audience=npm%3Aregistry.npmjs.org" },
+      { authorization: "Bearer github-id-token", method: "POST", url: "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@vite-hub%2fruntime" },
+      { authorization: "Bearer github-request-token", method: undefined, url: "https://token.actions.test/oidc?api-version=2.0&audience=npm%3Aregistry.npmjs.org" },
+      { authorization: "Bearer github-id-token", method: "POST", url: "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@vite-hub%2fapp" },
+    ])
+
+    const withoutOidc = fakeRegistryRuntime(artifact.manifest.packages)
+    await expect(publishReleaseArtifacts({ manifestPath: artifact.manifestPath, runtime: { ...withoutOidc.runtime, env: {} }, sourceRef, sourceSha, tag: "latest" }))
+      .rejects.toThrow("Publication needs GitHub Actions OIDC")
+    expect(withoutOidc.calls).toEqual([])
+    expect(withoutOidc.oidcRequests).toEqual([])
+  })
+
+  it("stops on a staged version with a review step, then resumes once it is published and verified", async () => {
+    const root = await temporaryDirectory("vitehub-release-staged-")
+    const artifact = await writeArtifact(root, [
+      { name: "@vite-hub/runtime" },
+      { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/agent" },
+      { dependencies: ["@vite-hub/agent"], name: "@vite-hub/final" },
+    ])
+    const agent = artifact.manifest.packages[1]
+    const registry = fakeRegistryRuntime(artifact.manifest.packages)
+    registry.setFailPublish(agent.name, "npm error code E409\nnpm error 409 Conflict - PUT https://registry.npmjs.org/@vite-hub%2fagent - Cannot publish over previously staged version \"1.2.3\".")
+
+    const failure = publishReleaseArtifacts({ manifestPath: artifact.manifestPath, runtime: registry.runtime, sourceRef, sourceSha, tag: "latest" })
+    await expect(failure).rejects.toThrow("@vite-hub/agent@1.2.3 is staged on npm but not published")
+    await expect(failure).rejects.toThrow(`downloaded tarball has integrity ${agent.integrity}`)
+    await expect(failure).rejects.toThrow("compare the staged dist-tag with latest using `npm stage view <stage-id>`")
+    await expect(failure).rejects.toThrow(`verify release.yml provenance for ${sourceRef} at ${sourceSha}`)
+    await expect(failure).rejects.toThrow("Cannot publish over previously staged version")
+    expect(registry.calls.filter(call => call.args[0] === "publish").map(call => call.args[1])).toEqual([
+      `./${artifact.manifest.packages[0].tarball}`,
+      `./${agent.tarball}`,
+    ])
+    expect(registry.events).not.toContain("audit")
+
+    registry.setFailPublish()
+    registry.state.set(agent.name, verifiedRegistryEntry(agent))
+    registry.calls.splice(0)
+    registry.setDistTag(agent.name, "next", agent.version)
+    await expect(publishReleaseArtifacts({ manifestPath: artifact.manifestPath, runtime: registry.runtime, sourceRef, sourceSha, tag: "latest" }))
+      .rejects.toThrow("Registry dist-tag latest does not point to @vite-hub/agent@1.2.3")
+    expect(registry.calls).toEqual([])
+
+    registry.setDistTag(agent.name, "latest", agent.version)
+    await publishReleaseArtifacts({ manifestPath: artifact.manifestPath, runtime: registry.runtime, sourceRef, sourceSha, tag: "latest" })
+    expect(registry.calls.filter(call => call.args[0] === "publish").map(call => call.args[1])).toEqual([`./${artifact.manifest.packages[2].tarball}`])
+  })
+
   it("stops after a publish failure and resumes from verified registry state", async () => {
     const root = await temporaryDirectory("vitehub-release-resume-")
     const artifact = await writeArtifact(root, [
@@ -653,7 +798,7 @@ describe("release publication", () => {
     const registry = fakeRegistryRuntime(artifact.manifest.packages)
     registry.setFailPublish("@vite-hub/app")
 
-    await expect(publishReleaseArtifacts({ attempts: 1, manifestPath: artifact.manifestPath, runtime: registry.runtime, sourceRef, sourceSha, tag: "latest" }))
+    await expect(publishReleaseArtifacts({ manifestPath: artifact.manifestPath, runtime: registry.runtime, sourceRef, sourceSha, tag: "latest" }))
       .rejects.toThrow("publish failed")
     expect(registry.calls.filter(call => call.args[0] === "publish").map(call => call.args[1])).toEqual([
       `./${artifact.manifest.packages[0].tarball}`,
@@ -662,7 +807,12 @@ describe("release publication", () => {
 
     registry.setFailPublish()
     registry.calls.splice(0)
-    await publishReleaseArtifacts({ attempts: 1, manifestPath: artifact.manifestPath, runtime: registry.runtime, sourceRef, sourceSha, tag: "latest" })
+    registry.oidcRequests.splice(0)
+    await publishReleaseArtifacts({ manifestPath: artifact.manifestPath, runtime: registry.runtime, sourceRef, sourceSha, tag: "latest" })
+    expect(registry.oidcRequests.filter(request => request.method === "POST").map(request => request.url)).toEqual([
+      "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@vite-hub%2fapp",
+      "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@vite-hub%2ffinal",
+    ])
     expect(registry.calls.filter(call => call.args[0] === "publish").map(call => call.args[1])).toEqual([
       `./${artifact.manifest.packages[1].tarball}`,
       `./${artifact.manifest.packages[2].tarball}`,
@@ -674,32 +824,168 @@ describe("release publication", () => {
     expect(registry.calls.every(call => call.args.includes("--registry=https://registry.npmjs.org/"))).toBe(true)
   })
 
-  it("retries registry propagation before auditing the fully verified set", async () => {
-    const root = await temporaryDirectory("vitehub-release-propagation-")
-    const artifact = await writeArtifact(root, [{ name: "@vite-hub/runtime" }])
+  it("publishes the whole set without waiting between packages, then verifies every package", async () => {
+    const root = await temporaryDirectory("vitehub-release-no-wait-")
+    const artifact = await writeArtifact(root, [
+      { name: "@vite-hub/runtime" },
+      { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
+    ])
     const registry = fakeRegistryRuntime(artifact.manifest.packages)
-    registry.setIncompleteReads("@vite-hub/runtime", 2)
 
-    await publishReleaseArtifacts({ attempts: 3, manifestPath: artifact.manifestPath, runtime: registry.runtime, sourceRef, sourceSha, tag: "latest" })
+    await publishReleaseArtifacts({ manifestPath: artifact.manifestPath, runtime: registry.runtime, sourceRef, sourceSha, tag: "latest" })
 
-    expect(registry.getSleeps()).toBe(2)
-    expect(registry.events).toEqual(["verified:@vite-hub/runtime", "audit"])
+    expect(registry.getSleeps()).toBe(0)
+    expect(registry.events).toEqual(["verified:@vite-hub/runtime", "verified:@vite-hub/app", "audit"])
+    expect(registry.calls.filter(call => call.args[0] === "publish").map(call => call.args[1])).toEqual(artifact.manifest.packages.map(pkg => `./${pkg.tarball}`))
+
+    const unattested = fakeRegistryRuntime(artifact.manifest.packages)
+    unattested.setUnattested("@vite-hub/app")
+    await expect(publishReleaseArtifacts({ attempts: 1, manifestPath: artifact.manifestPath, runtime: unattested.runtime, sourceRef, sourceSha, tag: "latest" }))
+      .rejects.toThrow("Registry attestations are incomplete for @vite-hub/app@1.2.3")
+    expect(unattested.events).not.toContain("audit")
   })
 
-  it("reports exhausted propagation and signature audit failures", async () => {
-    const propagationRoot = await temporaryDirectory("vitehub-release-propagation-failure-")
-    const propagation = await writeArtifact(propagationRoot, [{ name: "@vite-hub/runtime" }])
-    const delayed = fakeRegistryRuntime(propagation.manifest.packages)
-    delayed.setIncompleteReads("@vite-hub/runtime", 2)
-    await expect(publishReleaseArtifacts({ attempts: 2, manifestPath: propagation.manifestPath, runtime: delayed.runtime, sourceRef, sourceSha, tag: "latest" }))
-      .rejects.toThrow("Registry did not verify @vite-hub/runtime@1.2.3 after 2 attempts")
-    expect(delayed.events).not.toContain("audit")
+  it("shares one verification window across the whole published set", async () => {
+    const root = await temporaryDirectory("vitehub-release-shared-window-")
+    const artifact = await writeArtifact(root, [
+      { name: "@vite-hub/runtime" },
+      { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
+      { dependencies: ["@vite-hub/app"], name: "@vite-hub/final" },
+    ])
+    const registry = fakeRegistryRuntime(artifact.manifest.packages)
+    for (const pkg of artifact.manifest.packages) registry.setUnattested(pkg.name)
+
+    await expect(publishReleaseArtifacts({ attempts: 3, manifestPath: artifact.manifestPath, runtime: registry.runtime, sourceRef, sourceSha, tag: "latest" }))
+      .rejects.toThrow("Registry attestations are incomplete for @vite-hub/runtime@1.2.3")
+    expect(registry.getSleeps()).toBe(2)
+  })
+
+  it("stops the whole-set verification at its deadline, even inside a round", async () => {
+    const root = await temporaryDirectory("vitehub-release-deadline-")
+    const artifact = await writeArtifact(root, [
+      { name: "@vite-hub/runtime" },
+      { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
+      { dependencies: ["@vite-hub/app"], name: "@vite-hub/final" },
+    ])
+    const registry = fakeRegistryRuntime(artifact.manifest.packages)
+    for (const pkg of artifact.manifest.packages) registry.setUnattested(pkg.name)
+    let now = 1_000_000
+    let published = 0
+    const requests: string[] = []
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
+    const runtime = {
+      ...registry.runtime,
+      exec: async (command: string, args: string[], options?: { cwd?: string, timeout?: number }) => {
+        if (args[0] === "publish") published++
+        return registry.runtime.exec(command, args, options)
+      },
+      fetch: async (input: string) => {
+        if (published === artifact.manifest.packages.length) requests.push(input)
+        now += 400
+        return registry.runtime.fetch(input)
+      },
+    }
+    try {
+      await expect(publishReleaseArtifacts({ attempts: 20, verifyTimeoutMs: 1_000, manifestPath: artifact.manifestPath, runtime, sourceRef, sourceSha, tag: "latest" }))
+        .rejects.toThrow("Registry attestations are incomplete for @vite-hub/runtime@1.2.3")
+    }
+    finally {
+      clock.mockRestore()
+    }
+    expect(requests).toHaveLength(3)
+    expect(registry.getSleeps()).toBe(0)
+  })
+
+  it("shares one verification deadline between a conflict and the final set", async () => {
+    const root = await temporaryDirectory("vitehub-release-release-deadline-")
+    const artifact = await writeArtifact(root, [
+      { name: "@vite-hub/runtime" },
+      { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
+    ])
+    const [runtimePackage] = artifact.manifest.packages
+    const registry = fakeRegistryRuntime(artifact.manifest.packages)
+    registry.setFailPublish(runtimePackage.name, "npm error code EPUBLISHCONFLICT", verifiedRegistryEntry(runtimePackage))
+    registry.setUnattested("@vite-hub/app")
+    let now = 1_000_000
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now)
+    const runtime = {
+      ...registry.runtime,
+      fetch: async (input: string) => {
+        now += 400
+        return registry.runtime.fetch(input)
+      },
+    }
+    try {
+      await expect(publishReleaseArtifacts({ attempts: 20, verifyTimeoutMs: 1_500, manifestPath: artifact.manifestPath, runtime, sourceRef, sourceSha, tag: "latest" }))
+        .rejects.toThrow("Registry request failed for @vite-hub/app")
+    }
+    finally {
+      clock.mockRestore()
+    }
+    expect(registry.getSleeps()).toBe(0)
+  })
+
+  it("verifies an already published version before its dependents and stops on other publish conflicts", async () => {
+    const root = await temporaryDirectory("vitehub-release-conflict-")
+    const artifact = await writeArtifact(root, [
+      { name: "@vite-hub/runtime" },
+      { dependencies: ["@vite-hub/runtime"], name: "@vite-hub/app" },
+    ])
+    const [runtimePackage] = artifact.manifest.packages
+    const conflict = "npm error code EPUBLISHCONFLICT\nnpm error cannot publish over the previously published versions: 1.2.3."
+
+    const matching = fakeRegistryRuntime(artifact.manifest.packages)
+    matching.setFailPublish(runtimePackage.name, conflict, verifiedRegistryEntry(runtimePackage))
+    await publishReleaseArtifacts({ manifestPath: artifact.manifestPath, runtime: matching.runtime, sourceRef, sourceSha, tag: "latest" })
+    expect(matching.calls.filter(call => call.args[0] === "publish").map(call => call.args[1])).toEqual(artifact.manifest.packages.map(pkg => `./${pkg.tarball}`))
+    expect(matching.events).toEqual([`verified:${runtimePackage.name}`, "verified:@vite-hub/app", "audit"])
+
+    const foreign = verifiedRegistryEntry(runtimePackage)
+    foreign.integrity = `sha512-${Buffer.alloc(64, 1).toString("base64")}`
+    const different = fakeRegistryRuntime(artifact.manifest.packages)
+    different.setFailPublish(runtimePackage.name, conflict, foreign)
+    await expect(publishReleaseArtifacts({ attempts: 1, manifestPath: artifact.manifestPath, runtime: different.runtime, sourceRef, sourceSha, tag: "latest" }))
+      .rejects.toThrow("Registry integrity mismatch")
+    expect(different.calls.filter(call => call.args[0] === "publish").map(call => call.args[1])).toEqual([`./${runtimePackage.tarball}`])
+
+    const missing = fakeRegistryRuntime(artifact.manifest.packages)
+    missing.setFailPublish(runtimePackage.name, conflict)
+    await expect(publishReleaseArtifacts({ attempts: 1, manifestPath: artifact.manifestPath, runtime: missing.runtime, sourceRef, sourceSha, tag: "latest" }))
+      .rejects.toThrow(`Registry does not show ${runtimePackage.name}@1.2.3`)
+
+    const processing = fakeRegistryRuntime(artifact.manifest.packages)
+    processing.setFailPublish(runtimePackage.name, "npm error code E409\nnpm error 409 Conflict")
+    await expect(publishReleaseArtifacts({ manifestPath: artifact.manifestPath, runtime: processing.runtime, sourceRef, sourceSha, tag: "latest" }))
+      .rejects.toThrow("E409")
+    expect(processing.events).not.toContain("audit")
+  })
+
+  it("retries the signature audit while npm catches up, then reports audit failures", async () => {
+    const root = await temporaryDirectory("vitehub-release-audit-retry-")
+    const artifact = await writeArtifact(root, [{ name: "@vite-hub/runtime" }])
+    const delayed = fakeRegistryRuntime(artifact.manifest.packages)
+    delayed.setInstallFailures(2)
+    await publishReleaseArtifacts({ manifestPath: artifact.manifestPath, runtime: delayed.runtime, sourceRef, sourceSha, tag: "latest" })
+    expect(delayed.getSleeps()).toBe(2)
+    expect(delayed.events).toEqual(["verified:@vite-hub/runtime", "audit"])
+
+    const unsigned = fakeRegistryRuntime(artifact.manifest.packages)
+    unsigned.setAuditFailures(2)
+    await publishReleaseArtifacts({ manifestPath: artifact.manifestPath, runtime: unsigned.runtime, sourceRef, sourceSha, tag: "latest" })
+    expect(unsigned.getSleeps()).toBe(2)
+    expect(unsigned.events).toEqual(["verified:@vite-hub/runtime", "audit", "audit", "audit"])
+
+    const exhausted = fakeRegistryRuntime(artifact.manifest.packages)
+    exhausted.setInstallFailures(3)
+    await expect(publishReleaseArtifacts({ attempts: 2, manifestPath: artifact.manifestPath, runtime: exhausted.runtime, sourceRef, sourceSha, tag: "latest" }))
+      .rejects.toThrow("ETARGET")
+    expect(exhausted.events).not.toContain("audit")
 
     const auditRoot = await temporaryDirectory("vitehub-release-audit-failure-")
     const audit = await writeArtifact(auditRoot, [{ name: "@vite-hub/runtime" }])
     const registry = fakeRegistryRuntime(audit.manifest.packages)
     registry.setFailAudit()
-    await expect(publishReleaseArtifacts({ attempts: 1, manifestPath: audit.manifestPath, runtime: registry.runtime, sourceRef, sourceSha, tag: "latest" }))
+    await expect(publishReleaseArtifacts({ manifestPath: audit.manifestPath, runtime: registry.runtime, sourceRef, sourceSha, tag: "latest" }))
       .rejects.toThrow("signature audit failed")
     expect(registry.events).toEqual(["verified:@vite-hub/runtime", "audit"])
   })

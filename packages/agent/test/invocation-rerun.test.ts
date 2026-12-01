@@ -4,7 +4,8 @@ import * as v from "valibot"
 import { agentInvocationCallerAbortSignal, markAgentInvocationCallerAbortSignal } from "../src/internal/invocation-input.ts"
 import { portableResolvedAgentInvokerInput, restoreResolvedAgentInvokerInput, withResolvedAgentInvokerInput } from "../src/invoker.ts"
 
-import { agentInvocationRerunInput, defineAgent, defineCapability, runAgent, startAgentInvocation } from "../src/index.ts"
+import { agentInvocationRerunInput, defineAgent, defineCapability, startAgentInvocation } from "../src/index.ts"
+import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
 
 import type { AgentInvocationsOptions } from "../src/server.ts"
@@ -20,7 +21,7 @@ function runtime(runId: string) {
   }
 }
 
-async function journaled(input: Parameters<typeof runAgent>[2], options: Partial<AgentInvocationsOptions> = {}, resolve?: () => { id: string, kind: "user", label: string }, profileId = "reviewer", runMetadata: Partial<NonNullable<Parameters<typeof runAgent>[1]["run"]>> = {}) {
+async function journaled(input: Parameters<typeof runAgentWithContext>[2], options: Partial<AgentInvocationsOptions> = {}, resolve?: () => { id: string, kind: "user", label: string }, profileId = "reviewer", runMetadata: Partial<NonNullable<Parameters<typeof runAgentWithContext>[1]["run"]>> = {}) {
   const invocations = defineAgentInvocations({ metadataContent: ["input.messages", "input.prompt"], ...options, store: createMemoryAgentInvocationStore() })
   const agent = defineAgent({
     data: v.unknown(),
@@ -30,7 +31,7 @@ async function journaled(input: Parameters<typeof runAgent>[2], options: Partial
     runtime: false,
   })
   const runId = `rerun-${Math.random().toString(36).slice(2)}`
-  await runAgent(agent, { ...runtime(runId), run: { runId, ...runMetadata } }, input)
+  await runAgentWithContext(agent, { ...runtime(runId), run: { runId, ...runMetadata } }, input)
   await vi.waitFor(async () => {
     expect(await invocations.getByRunId(runId)).toMatchObject({ status: "completed" })
   })
@@ -97,7 +98,7 @@ describe("agentInvocationRerunInput", () => {
           runtime: false,
         })
     const runId = `rewrite-${source}`
-    await runAgent(agent, runtime(runId), { prompt: "original" })
+    await runAgentWithContext(agent, runtime(runId), { prompt: "original" })
     await vi.waitFor(async () => { expect(await invocations.getByRunId(runId)).toMatchObject({ status: "completed" }) })
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ prompt: "wrapped:original" }))
     expect(agentInvocationRerunInput((await invocations.getByRunId(runId))!)).toEqual({ available: false, reason: "input-prompt-changed" })
@@ -114,7 +115,7 @@ describe("agentInvocationRerunInput", () => {
       invocations,
       runtime: false,
     })
-    await runAgent(agent, runtime("command-replay"), { prompt: "/review changes" })
+    await runAgentWithContext(agent, runtime("command-replay"), { prompt: "/review changes" })
     await vi.waitFor(async () => { expect(await invocations.getByRunId("command-replay")).toMatchObject({ status: "completed" }) })
     expect(call).toHaveBeenCalledOnce()
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ prompt: "Review this: changes" }))
@@ -134,7 +135,7 @@ describe("agentInvocationRerunInput", () => {
       invoker: { profiles: [{ id: "reviewer", kind: "person" }] },
       runtime: false,
     })
-    await runAgent(agent, runtime("mutated-profile"), { context: { invokerProfile: profile }, prompt: "original" })
+    await runAgentWithContext(agent, runtime("mutated-profile"), { context: { invokerProfile: profile }, prompt: "original" })
     await vi.waitFor(async () => { expect(await invocations.getByRunId("mutated-profile")).toMatchObject({ status: "completed" }) })
     expect(profile).toEqual({ id: "reviewer" })
     expect(agentInvocationRerunInput((await invocations.getByRunId("mutated-profile"))!)).toEqual({ available: false, reason: "input-has-context" })
@@ -153,7 +154,7 @@ describe("agentInvocationRerunInput", () => {
       runtime: false,
     })
     const runId = `replace-${reason}`
-    await runAgent(agent, runtime(runId), input)
+    await runAgentWithContext(agent, runtime(runId), input)
     await vi.waitFor(async () => { expect(await invocations.getByRunId(runId)).toMatchObject({ status: "completed" }) })
     expect(agentInvocationRerunInput((await invocations.getByRunId(runId))!)).toEqual({ available: false, reason })
   })
@@ -238,7 +239,7 @@ describe("agentInvocationRerunInput", () => {
       invocations,
       runtime: false,
     })
-    await runAgent(agent, runtime("replacement-signal"), { prompt: "Hi" })
+    await runAgentWithContext(agent, runtime("replacement-signal"), { prompt: "Hi" })
     await vi.waitFor(async () => { expect(await invocations.getByRunId("replacement-signal")).toMatchObject({ status: "completed" }) })
     expect(agentInvocationRerunInput((await invocations.getByRunId("replacement-signal"))!)).toEqual({ available: false, reason: "input-has-abort-signal" })
   })
@@ -279,6 +280,60 @@ describe("agentInvocationRerunInput", () => {
     expect(agentInvocationRerunInput(record)).toEqual({ available: true, invokerProfileId: "reviewer", prompt: "Summarize the release notes." })
   })
 
+  it.each([false, true])("preserves a selected profile for a prepared invoker with portable restore %s", async portable => {
+    let input = withResolvedAgentInvokerInput({ context: { invokerProfileId: "reviewer" }, prompt: "Hi" }, { id: "request-owner", kind: "user" })
+    if (portable) input = restoreResolvedAgentInvokerInput(portableResolvedAgentInvokerInput(input))
+    const record = await journaled(input)
+    expect(record.observations.find(observation => observation.name === "agent.invocation.start")?.attributes)
+      .toMatchObject({ "input.hasInvoker": false, "input.hasContext": false, "input.hasResolvedInvoker": false })
+    const rerun = agentInvocationRerunInput(record)
+    expect(rerun).toEqual({ available: true, invokerProfileId: "reviewer", prompt: "Hi" })
+    if (!rerun.available) throw new Error("Expected a profile rerun.")
+    const resolve = vi.fn(() => ({ id: "console-owner", kind: "user" as const, label: "Console" }))
+    const replay = await journaled({ context: { invokerProfileId: rerun.invokerProfileId }, prompt: rerun.prompt }, {}, resolve)
+    expect(resolve).toHaveBeenCalledOnce()
+    expect(replay.observations.find(observation => observation.name === "agent.invocation.start")?.attributes)
+      .toMatchObject({ "agent.invoker.id": "console-owner" })
+  })
+
+  it.each(["invoker"])("retains direct caller %s authority after trusted preparation", async key => {
+    const input = withResolvedAgentInvokerInput({ context: { [key]: { id: "caller", kind: "user" }, invokerProfileId: "reviewer" }, prompt: "Hi" }, { id: "request-owner", kind: "user" })
+    expect(agentInvocationRerunInput(await journaled(input))).toEqual({ available: false, reason: "input-has-invoker" })
+  })
+
+  it("retains custom caller context after trusted preparation", async () => {
+    const input = withResolvedAgentInvokerInput({ context: { invokerProfileId: "reviewer", tenant: "acme" }, prompt: "Hi" }, { id: "request-owner", kind: "user" })
+    expect(agentInvocationRerunInput(await journaled(input))).toEqual({ available: false, reason: "input-has-context" })
+  })
+
+  it("retains custom context added after trusted preparation", async () => {
+    const prepared = withResolvedAgentInvokerInput({ context: { invokerProfileId: "reviewer" }, prompt: "Hi" }, { id: "request-owner", kind: "user" })
+    const input = { ...prepared, context: { ...prepared.context, tenant: "acme" } }
+    expect(agentInvocationRerunInput(await journaled(input))).toEqual({ available: false, reason: "input-has-context" })
+  })
+
+  it.each(["invoker"])("blocks a cloned replacement of prepared %s authority", async key => {
+    const prepared = withResolvedAgentInvokerInput({ context: { invokerProfileId: "reviewer" }, prompt: "Hi" }, { id: "request-owner", kind: "user" })
+    const input = { ...prepared, context: { ...prepared.context, [key]: { id: "replacement", kind: "user" } } }
+    expect(agentInvocationRerunInput(await journaled(input))).toEqual({ available: false, reason: "input-has-invoker" })
+  })
+
+  it("keeps captured direct caller provenance immutable", async () => {
+    const input = withResolvedAgentInvokerInput({ context: { invokerProfileId: "reviewer", invoker: { id: "caller", kind: "user" } }, prompt: "Hi" }, { id: "request-owner", kind: "user" })
+    const provenanceKey = Object.getOwnPropertySymbols(input.context!).find(key => key.description === "resolved Agent Invoker replay provenance")
+    if (!provenanceKey) throw new Error("Expected trusted provenance.")
+    const provenance: unknown = Reflect.get(input.context!, provenanceKey)
+    if (!v.is(v.record(v.string(), v.unknown()), provenance)) throw new Error("Expected provenance metadata.")
+    expect(Object.isFrozen(provenance)).toBe(true)
+    expect(Reflect.set(provenance, "hasInvoker", false)).toBe(false)
+    expect(agentInvocationRerunInput(await journaled(input))).toEqual({ available: false, reason: "input-has-invoker" })
+  })
+
+  it("blocks an unprofiled prepared invoker", async () => {
+    const input = withResolvedAgentInvokerInput({ prompt: "Hi" }, { id: "request-owner", kind: "user" })
+    expect(agentInvocationRerunInput(await journaled(input))).toEqual({ available: false, reason: "input-has-invoker" })
+  })
+
   it("keeps prompt replay available when unrelated metadata is bounded", async () => {
     const record = await journaled({ context: { invokerProfileId: "reviewer" }, prompt: "Complete prompt." }, {}, () => ({ id: "resolved", kind: "user", label: "x".repeat(2_000) }))
     expect(agentInvocationRerunInput(record)).toEqual({ available: true, invokerProfileId: "reviewer", prompt: "Complete prompt." })
@@ -312,7 +367,7 @@ describe("agentInvocationRerunInput", () => {
       runtime: false,
     })
     const runId = `request-derived-${selectedProfile}`
-    await runAgent(agent, { ...runtime(runId), request: new Request("https://consumer.test/run", { headers: { "x-actor": "request-actor" } }) }, {
+    await runAgentWithContext(agent, { ...runtime(runId), request: new Request("https://consumer.test/run", { headers: { "x-actor": "request-actor" } }) }, {
       prompt: "Hi",
       ...(selectedProfile ? { context: { invokerProfileId: "reviewer" } } : {}),
     })
@@ -327,7 +382,7 @@ describe("agentInvocationRerunInput", () => {
       : { available: false, reason: "input-has-invoker" })
     if (selectedProfile && rerun.available) {
       const rerunId = `${runId}-rerun`
-      await runAgent(agent, { ...runtime(rerunId), request: new Request("https://console.test/rerun") }, {
+      await runAgentWithContext(agent, { ...runtime(rerunId), request: new Request("https://console.test/rerun") }, {
         prompt: rerun.prompt, context: { invokerProfileId: rerun.invokerProfileId },
       })
       await vi.waitFor(async () => { expect(await invocations.getByRunId(rerunId)).toMatchObject({ status: "completed" }) })
@@ -350,7 +405,7 @@ describe("agentInvocationRerunInput", () => {
       .toEqual({ available: true, invokerProfileId: "reviewer", prompt: "Hi" })
   })
 
-  it.each(["invoker", "actor"])("rejects a direct %s even with a profile", async (key) => {
+  it.each(["invoker"])("rejects a direct %s even with a profile", async (key) => {
     for (const invokerProfileId of [undefined, "reviewer"]) {
       const record = await journaled({ context: { [key]: { id: "direct-user", kind: "user" }, invokerProfileId }, prompt: "Hi" })
       expect(agentInvocationRerunInput(record)).toEqual({ available: false, reason: "input-has-invoker" })
@@ -387,8 +442,14 @@ describe("agentInvocationRerunInput", () => {
     )))
     const record = await journaled(input)
     expect(record.observations.find(observation => observation.name === "agent.invocation.start")?.attributes)
-      .toMatchObject({ "agent.invoker.id": "resolved-user", "agent.invoker.profile.id": "removed-profile" })
-    expect(agentInvocationRerunInput(record)).toEqual({ available: false, reason: "input-has-context" })
+      .toMatchObject({
+        "agent.invoker.id": "resolved-user",
+        "agent.invoker.profile.id": "removed-profile",
+        "input.hasInvoker": false,
+        "input.hasContext": false,
+        "input.hasResolvedInvoker": true,
+      })
+    expect(agentInvocationRerunInput(record)).toEqual({ available: false, reason: "input-has-invoker" })
   })
 
   it("disables rerun when a redactor rewrites the captured prompt", async () => {

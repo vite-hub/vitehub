@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { discoverRateLimitDeclarations, extractRateLimitDeclarations } from "../src/discovery.ts"
+import { inspectRateLimitDefinitions } from "../src/inspect.ts"
 
 const roots: string[] = []
 
@@ -23,10 +24,34 @@ describe("Rate Limit declarations", () => {
     ].join("\n")
 
     expect(extractRateLimitDeclarations(file, source)).toEqual([{
+      guard: "requireRateLimit",
       name: "image-upload",
       policy: { enforcement: "best-effort", failure: "deny", limit: 5, window: "1m" },
       source: { column: 9, file, line: 3 },
     }])
+  })
+
+  it("collects checkRateLimit() calls like requireRateLimit() calls", () => {
+    expect(extractRateLimitDeclarations("server/api/og.ts", [
+      'import { checkRateLimit as check } from "vite-hub/rate-limit"',
+      'import * as rateLimit from "@vite-hub/rate-limit"',
+      "export default async (event) => {",
+      '  await check(event, "og-image", { limit: 20, window: "1m" })',
+      '  await rateLimit.checkRateLimit(event, "og-search", { limit: 5, window: "10s" })',
+      '  await checkRateLimit(event, "og-auto", { limit: 1, window: "1m" })',
+      "}",
+    ].join("\n")).map(declaration => declaration.name)).toEqual(["og-image", "og-search", "og-auto"])
+    expect(() => extractRateLimitDeclarations("args.ts", 'import { checkRateLimit } from "vite-hub/rate-limit"\ncheckRateLimit(event, "og")'))
+      .toThrow("`checkRateLimit()` requires an event, a stable ID, and a static options object.")
+  })
+
+  it("collects refundRateLimit() calls, so a refund with another policy fails like a guard", () => {
+    expect(extractRateLimitDeclarations("server/api/tutor.ts", [
+      'import { refundRateLimit } from "vite-hub/rate-limit"',
+      '  await refundRateLimit(event, "tutor", { key: learner, limit: 5, window: "1d" })',
+    ].join("\n"))).toMatchObject([{ name: "tutor", policy: { limit: 5, window: "1d" } }])
+    expect(() => extractRateLimitDeclarations("server/api/tutor.ts", 'import { refundRateLimit } from "vite-hub/rate-limit"\nrefundRateLimit(event, "tutor", { limit: 5, message: "No.", window: "1d" })'))
+      .toThrow("`refundRateLimit()` does not support the \"message\" option.")
   })
 
   it("collects framework auto-imported guards", () => {
@@ -128,14 +153,51 @@ describe("Rate Limit declarations", () => {
     const imported = 'import { requireRateLimit } from "@vite-hub/rate-limit"\n'
     expect(() => extractRateLimitDeclarations("args.ts", `${imported}requireRateLimit(event, "uploads")`))
       .toThrow("requires an event, a stable ID, and a static options object")
-    expect(() => extractRateLimitDeclarations("dynamic.ts", `${imported}const limit = 1\nrequireRateLimit(event, "uploads", { limit, window: "1m" })`))
+    expect(() => extractRateLimitDeclarations("dynamic.ts", `${imported}let limit = 1\nrequireRateLimit(event, "uploads", { limit, window: "1m" })`))
       .toThrow('option "limit" must be a static literal')
-    expect(() => extractRateLimitDeclarations("id.ts", `${imported}const id = "uploads"\nrequireRateLimit(event, id, { limit: 1, window: "1m" })`))
+    expect(() => extractRateLimitDeclarations("computed.ts", `${imported}const limit = base * 2\nrequireRateLimit(event, "uploads", { limit, window: "1m" })`))
+      .toThrow('option "limit" must be a static literal')
+    expect(() => extractRateLimitDeclarations("id.ts", `${imported}let id = "uploads"\nrequireRateLimit(event, id, { limit: 1, window: "1m" })`))
       .toThrow("non-empty static string ID")
     expect(() => extractRateLimitDeclarations("spread.ts", `${imported}requireRateLimit(event, "uploads", { ...policy, key })`))
       .toThrow("cannot use object spreads")
     expect(() => extractRateLimitDeclarations("unknown.ts", `${imported}requireRateLimit(event, "uploads", { limit: 1, route: "/", window: "1m" })`))
       .toThrow('does not support the "route" option')
+  })
+
+  it("reads a const with a literal value in the same file", () => {
+    const source = [
+      'import { checkRateLimit } from "vite-hub/rate-limit"',
+      "export const PUBLISH_BURST = 30",
+      'const WINDOW = "1m" as const',
+      'const ID = "file-upload"',
+      "export async function publishBurst(event, ownerId) {",
+      "  return await checkRateLimit(event, ID, { key: ownerId, limit: PUBLISH_BURST, window: WINDOW })",
+      "}",
+    ].join("\n")
+
+    expect(extractRateLimitDeclarations("/project/server/utils/publish-burst.ts", source)).toMatchObject([{
+      name: "file-upload",
+      policy: { limit: 30, window: "1m" },
+    }])
+  })
+
+  it("reads the nearest const and not a binding that shadows it", () => {
+    const imported = 'import { requireRateLimit } from "@vite-hub/rate-limit"\n'
+    const local = `${imported}const LIMIT = 5\nexport async function route(event) {\n  const LIMIT = 10\n  await requireRateLimit(event, "search", { limit: LIMIT, window: "1m" })\n}`
+    expect(extractRateLimitDeclarations("local.ts", local)).toMatchObject([{ policy: { limit: 10 } }])
+    const parameter = `${imported}const LIMIT = 5\nexport async function route(event, LIMIT) {\n  await requireRateLimit(event, "search", { limit: LIMIT, window: "1m" })\n}`
+    expect(() => extractRateLimitDeclarations("parameter.ts", parameter)).toThrow('option "limit" must be a static literal')
+  })
+
+  it("reads message and code of requireRateLimit() as runtime values", () => {
+    const source = [
+      'import { checkRateLimit, requireRateLimit } from "@vite-hub/rate-limit"',
+      'requireRateLimit(event, "sync", { code: t.code, key, limit: 3, message: t("tooManyTries"), window: "1m" })',
+    ].join("\n")
+    expect(extractRateLimitDeclarations("worded.ts", source)).toMatchObject([{ name: "sync", policy: { limit: 3, window: "1m" } }])
+    expect(() => extractRateLimitDeclarations("check.ts", 'import { checkRateLimit } from "@vite-hub/rate-limit"\ncheckRateLimit(event, "sync", { limit: 3, message: "Slow down.", window: "1m" })'))
+      .toThrow('does not support the "message" option')
   })
 
   it("unwraps transparent TypeScript assertions", () => {
@@ -278,13 +340,26 @@ describe("Rate Limit declarations", () => {
     expect(extractRateLimitDeclarations("default-parameter.ts", source)).toMatchObject([{ name: "default-parameter" }])
   })
 
-  it("deduplicates identical IDs and policies", async () => {
+  it("labels each inspected Rate Limit with the guard that declares it", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-inspect-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "api"), { recursive: true })
+    await writeFile(join(root, "server", "api", "og.ts"), 'import { checkRateLimit } from "vite-hub/rate-limit"\ncheckRateLimit(event, "og", { limit: 1, window: "1m" })\n')
+    await writeFile(join(root, "server", "api", "login.ts"), 'import { requireRateLimit } from "vite-hub/rate-limit"\nrequireRateLimit(event, "login", { limit: 1, window: "1m" })\n')
+
+    expect(inspectRateLimitDefinitions({ projectRoot: root, rootDir: root }).map(({ name, source }) => ({ name, source }))).toEqual([
+      { name: "login", source: "require-rate-limit" },
+      { name: "og", source: "check-rate-limit" },
+    ])
+  })
+
+  it("deduplicates policies with equivalent windows", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-declarations-"))
     roots.push(root)
     await mkdir(join(root, "server", "api"), { recursive: true })
     const declaration = 'import { requireRateLimit } from "vite-hub/rate-limit"\nrequireRateLimit(event, "uploads", { limit: 1, window: "1m" })\n'
     await writeFile(join(root, "server", "api", "first.ts"), declaration)
-    await writeFile(join(root, "server", "api", "second.ts"), declaration)
+    await writeFile(join(root, "server", "api", "second.ts"), declaration.replace('"1m"', '"1 minute"'))
 
     expect(discoverRateLimitDeclarations({ rootDir: root })).toHaveLength(1)
   })

@@ -1,5 +1,4 @@
 import type {
-  LeaseStore,
   MaybePromise,
   TraceEvent,
 } from "@vite-hub/runtime"
@@ -19,23 +18,28 @@ export type BrowserAction =
 
 export type BrowserActionInput = string | ({ url?: string } & Record<string, unknown>)
 
+export interface BrowserContentOptions {
+  /** `"html"` returns the rendered HTML. `"markdown"` returns the page as Markdown, for a model or a search index. Default `"html"`. */
+  format?: "html" | "markdown"
+}
+
 export interface BrowserFeatures {
   liveHandoff: boolean
 }
 
 export type BrowserIsolation = "process" | "provider" | "trusted-host"
 
-export interface BrowserProviderInfo {
+export interface BrowserDriverInfo {
   features: BrowserFeatures
   isolation: BrowserIsolation
   name: string
 }
 
-export interface BrowserProviderOpenOptions {
+export interface BrowserDriverOpenOptions {
   idleTimeoutMs?: number
 }
 
-export interface BrowserProviderSession<TConnection = unknown> {
+export interface BrowserDriverSession<TConnection = unknown> {
   close(): MaybePromise<void>
   connection: TConnection
   expiresAt?: Date | string
@@ -43,8 +47,8 @@ export interface BrowserProviderSession<TConnection = unknown> {
   id: string
 }
 
-export interface BrowserProvider<TConnection = unknown> extends BrowserProviderInfo {
-  open(options?: BrowserProviderOpenOptions): MaybePromise<BrowserProviderSession<TConnection>>
+export interface BrowserDriver<TConnection = unknown> extends BrowserDriverInfo {
+  open(options?: BrowserDriverOpenOptions): MaybePromise<BrowserDriverSession<TConnection>>
 }
 
 export interface BrowserControllerLease<TClient> {
@@ -59,7 +63,7 @@ export interface BrowserControl<TClient> {
 }
 
 export interface BrowserControllerContext {
-  provider: BrowserProviderInfo
+  driver: BrowserDriverInfo
   sessionId: string
 }
 
@@ -110,7 +114,7 @@ export interface BrowserSession<TConnection = unknown> {
 
 export interface BrowserClient<TConnection = unknown> {
   claim(ref: BrowserSessionRef, options: BrowserClaimOptions): Promise<BrowserSession<TConnection>>
-  open(options?: BrowserProviderOpenOptions): Promise<BrowserSession<TConnection>>
+  open(options?: BrowserDriverOpenOptions): Promise<BrowserSession<TConnection>>
 }
 
 export interface BrowserPolicy {
@@ -119,9 +123,9 @@ export interface BrowserPolicy {
 }
 
 export interface CreateBrowserOptions<TConnection> {
-  leaseStore?: LeaseStore
+  /** The driver that opens browser sessions, such as `cloudflareBrowser()` or `localBrowser()`. */
+  driver: BrowserDriver<TConnection>
   policy?: BrowserPolicy
-  provider: BrowserProvider<TConnection>
   trace?: (event: TraceEvent) => MaybePromise<void>
 }
 
@@ -160,8 +164,8 @@ export interface BrowserPageSession {
 }
 
 export interface BrowserDefinitionBrowser {
-  content(input: BrowserActionInput): Promise<string>
-  open(options?: BrowserProviderOpenOptions): Promise<BrowserPageSession>
+  content(input: BrowserActionInput, options?: BrowserContentOptions): Promise<string>
+  open(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession>
   run(action: BrowserAction, input: BrowserActionInput): Promise<Response>
 }
 
@@ -185,8 +189,19 @@ export type BrowserDefinitionRegistry = Record<
   BrowserDefinition | (() => Promise<BrowserDefinition | { default?: BrowserDefinition }>)
 >
 
+/**
+ * Whether this build enables Browser. ViteHub generates it for each build; an unavailable build says why and how to
+ * enable Browser.
+ */
+export type BrowserAvailability =
+  | { available: true }
+  | { available: false, host?: string, reason: string, fix: string }
+
 export interface BrowserRuntimeConfig {
   binding: string
   engine: BrowserEngine
-  provider?: "cloudflare"
+  driver?: "cloudflare"
+  getWorkerEnv?: () => Record<string, unknown> | undefined
+  /** The host of the build. Off Cloudflare, Browser runs on the provider that `BROWSER_CDP_URL` or `BROWSER_EXECUTABLE_PATH` names. */
+  host?: string
 }

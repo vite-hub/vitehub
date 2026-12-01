@@ -1,20 +1,25 @@
+import { ownSourceOption } from "./runtime-options.ts"
 import { createWorkspaceTools } from "../ai.ts"
 import { workspaceError } from "../core/errors.ts"
 import { normalizeWorkspacePath } from "../core/path.ts"
+import { createWorkspaceHistory, createWorkspaceHistoryReader, forwardWorkspaceHistoryFiles, forwardWorkspaceHistoryMerge } from "../core/history.ts"
+import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
 import { appendWorkspaceFile, copyWorkspacePath } from "../fs-ops.ts"
 import { createBasicWorkspaceSession } from "../session/basic.ts"
 import { createMemoryWorkspaceStore } from "../storage/memory.ts"
 import { registerWorkspaceStoreAlias } from "../storage/identity.ts"
-import { resolveWorkspaceRawWriteTarget, setWorkspaceRawWriteTarget } from "../storage/raw-write-target.ts"
-import { forwardWorkspaceStoreTarget, resolveWorkspaceStoreTarget, workspaceStoreTarget, type WorkspaceStoreTargetCarrier } from "../storage/target.ts"
-import { createWorkspaceMetadataTarget, forwardWorkspaceMetadataTarget, resolveWorkspaceMetadataTarget, workspaceMetadataTarget } from "../storage/metadata-target.ts"
+import { forwardWorkspaceStoreTarget, provideWorkspaceStoreTarget, resolveWorkspaceStoreTarget } from "../storage/target.ts"
+import { createWorkspaceMetadataTarget, forwardWorkspaceMetadataTarget, resolveWorkspaceMetadataMutationTarget, resolveWorkspaceMetadataTarget, setWorkspaceMetadata, attachWorkspaceMetadataTarget, type WorkspaceMetadataTarget } from "../storage/metadata-target.ts"
 import { copyWorkspaceSourceMetadata, normalizeWorkspaceSource, normalizeWorkspaceSources, workspaceSourceRequestDescriptorPath } from "./config.ts"
+import { isInternalWorkspaceMetaKey } from "../storage/metadata-keys.ts"
 import { prepareWorkspaceSource } from "./preparation.ts"
 import { markLiveWorkspaceSource } from "./live.ts"
 import { attachWorkspaceSourceRequestExecution, createWorkspaceSourceRequestExecution, getWorkspaceSourceRequestExecution } from "./request-execution.ts"
 import { resolveWorkspacePath } from "./resolver.ts"
 import { createWorkspaceSourceView, type WorkspaceSourceWriteGrant } from "./view.ts"
+import { isWorkspaceSourceSyncMetaKey } from "./sync-state.ts"
+import { isRecord as isPlainRecord } from "@vite-hub/internal/object"
 
 import type {
   ReadonlyWorkspaceFacade,
@@ -39,6 +44,10 @@ import type {
   WorkspaceSearchHit,
   WorkspaceSearchQuery,
   WorkspaceStore,
+  WorkspaceHistoryCommitOptions,
+  WorkspaceMergeOptions,
+  WorkspaceOpenPullRequestOptions,
+  WorkspaceHistoryDeleteRefOptions,
   WorkspaceSession,
   WorkspaceSessionOptions,
   WorkspaceSessionWriteFileOptions,
@@ -63,11 +72,6 @@ export interface WorkspaceSourceResolutionFacade<Name extends WorkspaceName = Wo
   workspace: ReadonlyWorkspaceFacade<Name>
 }
 
-type WorkspaceMetadataTarget = {
-  getMeta?(key: string): Promise<unknown>
-  setMeta?(key: string, value: unknown): Promise<void>
-}
-
 export function hasWorkspaceSourceResolvers(definition: Pick<WorkspaceDefinition, "sources"> | undefined): boolean {
   return normalizeWorkspaceSources(definition?.sources).some(source => typeof source.source.resolve === "function")
 }
@@ -75,6 +79,104 @@ export function hasWorkspaceSourceResolvers(definition: Pick<WorkspaceDefinition
 function isWritableWorkspaceFacade<Name extends WorkspaceName>(workspace: ReadonlyWorkspaceFacade<Name>): workspace is WritableWorkspaceFacade<Name> {
   return typeof (workspace as WritableWorkspaceFacade<Name>).fs.writeFile === "function"
 }
+
+// Resolution lineage is private: copying a public fingerprint cannot grant
+// a replacement Source authority over an enclosing Source's files.
+const sourceBindingLineage = new WeakMap<object, WorkspaceSourceInput>()
+
+function sameWorkspaceSourceBinding(key: string, left: WorkspaceSourceInput | undefined, right: WorkspaceSourceInput | undefined): boolean {
+  if (left === right) return true
+  if (!left || !right) return false
+  if (typeof left !== "object" || typeof right !== "object") return false
+  if ((sourceBindingLineage.get(left) ?? left) !== (sourceBindingLineage.get(right) ?? right)) return false
+  const leftBinding = normalizeWorkspaceSource(key, left)
+  const rightBinding = normalizeWorkspaceSource(key, right)
+  if (leftBinding.source.fingerprint === undefined || rightBinding.source.fingerprint === undefined) return false
+  return sameWorkspaceSourceValue({
+    cache: leftBinding.cache,
+    materialize: leftBinding.materialize,
+    mountPath: leftBinding.mountPath,
+    source: leftBinding.source.fingerprint,
+    sync: leftBinding.sync,
+  }, {
+    cache: rightBinding.cache,
+    materialize: rightBinding.materialize,
+    mountPath: rightBinding.mountPath,
+    source: rightBinding.source.fingerprint,
+    sync: rightBinding.sync,
+  })
+}
+
+// Within the same private lineage, only plain data can confirm unchanged options.
+// Custom serializers, accessors, cycles, and exotic objects retain the outer guard.
+function sameWorkspaceSourceValue(left: unknown, right: unknown, ancestors = new Set<object>()): boolean {
+  try {
+    // SAFETY: Fingerprints accept unknown values; only plain data is compared below.
+    if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) {
+      return Object.is(left, right)
+    }
+    // Node exposes a non-observable proxy brand check. Use it before any
+    // reflection so proxy traps cannot run during source authority checks.
+    // An unavailable detector cannot establish that either value is safe to
+    // reflect. Fail closed so proxy traps cannot run in non-Node runtimes.
+    const leftProxy = isWorkspaceSourceProxy(left)
+    const rightProxy = isWorkspaceSourceProxy(right)
+    if (leftProxy !== false || rightProxy !== false) return false
+    const prototype = Object.getPrototypeOf(left)
+    if (Array.isArray(left) !== Array.isArray(right)
+      || prototype !== Object.getPrototypeOf(right)
+      || (prototype !== Object.prototype && prototype !== Array.prototype && prototype !== null)
+      || "toJSON" in left || "toJSON" in right
+      || ancestors.has(left) || ancestors.has(right)) return false
+    const leftKeys = Reflect.ownKeys(left)
+    const rightKeys = Reflect.ownKeys(right)
+    if (leftKeys.length !== rightKeys.length) return false
+    const leftProperties = leftKeys.map(key => Object.getOwnPropertyDescriptor(left, key))
+    const rightProperties = rightKeys.map(key => Object.getOwnPropertyDescriptor(right, key))
+    // Inspect descriptors before structuredClone: cloning an accessor reads it.
+    if (leftProperties.some(property => !property || !("value" in property))
+      || rightProperties.some(property => !property || !("value" in property))) return false
+    ancestors.add(left)
+    ancestors.add(right)
+    try {
+      // Preserve property order, array length, and holes. Source Sync uses JSON order.
+      return leftKeys.every((key, index) => {
+        if (key !== rightKeys[index]) return false
+        const leftProperty = leftProperties[index]
+        const rightProperty = rightProperties[index]
+        return !!leftProperty && !!rightProperty
+          && "value" in leftProperty && "value" in rightProperty
+          && leftProperty.enumerable === rightProperty.enumerable
+          && sameWorkspaceSourceValue(leftProperty.value, rightProperty.value, ancestors)
+      })
+    } finally {
+      ancestors.delete(left)
+      ancestors.delete(right)
+    }
+  } catch {
+    // Unknown fingerprints may contain proxies or other values that cannot be inspected.
+    return false
+  }
+}
+
+const isWorkspaceSourceProxy: (value: object) => boolean | undefined = (() => {
+  try {
+    // doctor-disable-next-line typescript/strict/require-safety-comment-for-type-assertion -- Node's optional process bridge is inspected at runtime to avoid importing Node-only modules in provider bundles.
+    const process = (globalThis as typeof globalThis & {
+      process?: { getBuiltinModule?: (name: string) => unknown }
+    }).process
+    const getBuiltinModule = process?.getBuiltinModule
+    if (typeof getBuiltinModule !== "function") return (_value: object) => undefined
+    // doctor-disable-next-line typescript/strict/require-safety-comment-for-type-assertion -- getBuiltinModule returns an unknown namespace that is narrowed by the guarded predicate below.
+    const util = getBuiltinModule.call(process, "util") as {
+      types?: { isProxy?: (value: object) => boolean }
+    } | undefined
+    return typeof util?.types?.isProxy === "function" ? util.types.isProxy : (_value: object) => undefined
+  }
+  catch {
+    return (_value: object) => undefined
+  }
+})()
 
 function workspaceSessionStarter<Name extends WorkspaceName>(workspace: ReadonlyWorkspaceFacade<Name>): Pick<Workspace, "startSession"> | undefined {
   return typeof (workspace as ReadonlyWorkspaceFacade<Name> & Partial<Pick<Workspace, "startSession">>).startSession === "function"
@@ -96,7 +198,8 @@ function writeOperations(options: WritableWorkspaceFacadeToolOptions | undefined
 function createOverlaySourceStore<Name extends WorkspaceName>(
   workspace: ReadonlyWorkspaceFacade<Name>,
   fallback: (path: string) => boolean,
-): WorkspaceStore & WorkspaceStoreTargetCarrier & { isTombstoned(path: string): boolean } {
+  backingMetadataTarget?: WorkspaceMetadataTarget,
+): WorkspaceStore & { isTombstoned(path: string): boolean } {
   const memory = createMemoryWorkspaceStore()
   const tombstones = new Set<string>()
 
@@ -151,9 +254,7 @@ function createOverlaySourceStore<Name extends WorkspaceName>(
     }
   }
 
-  return {
-    // Snapshot metadata falls back to this Store, so its format must match too.
-    [workspaceStoreTarget]: async () => await resolveWorkspaceStoreTarget(workspace) ?? { provider: "memory" },
+  const store: WorkspaceStore & { isTombstoned(path: string): boolean } = {
     isTombstoned,
     async readFile(path) {
       return await memory.readFile(path) || await readBaseFile(path)
@@ -194,22 +295,40 @@ function createOverlaySourceStore<Name extends WorkspaceName>(
         ?? await workspace.getMeta?.(key)
     },
     async setMeta(key, value) {
+      // Source Sync state must survive overlay recreation. Keep other internal
+      // metadata local to this overlay because it describes materialized files.
+      if (isInternalWorkspaceMetaKey(key) && isWorkspaceSourceSyncMetaKey(key)) {
+        const mutationTarget = backingMetadataTarget
+          ? resolveWorkspaceMetadataMutationTarget(backingMetadataTarget)
+          : undefined
+        if (mutationTarget && await setWorkspaceMetadata(mutationTarget, key, value)) return
+      }
       await memory.setMeta?.(key, value)
     },
   }
+  // Snapshot metadata falls back to this Store, so its format must match too.
+  provideWorkspaceStoreTarget(store, async () => await resolveWorkspaceStoreTarget(workspace) ?? { provider: "memory" })
+  return store
 }
 
-const sourceSyncStores = new WeakMap<WritableWorkspaceFacade, WorkspaceStore>()
+const sourceSyncStores = new WeakMap<object, (definition: WorkspaceDefinition) => WorkspaceStore>()
 
-function createWritableFacadeStore(workspace: WritableWorkspaceFacade, sourceSync = false): WorkspaceStore {
+/** Preserve internal Source Sync routing when wrapping a writable facade. */
+export function forwardWorkspaceFacade(source: WritableWorkspaceFacade, target: WritableWorkspaceFacade): void {
+  forwardWorkspaceMetadataTarget(source, target)
+  const syncStore = sourceSyncStores.get(source.fs)
+  if (syncStore) sourceSyncStores.set(target.fs, syncStore)
+}
+
+function createWritableFacadeStore(workspace: WritableWorkspaceFacade, sourceSync?: WorkspaceDefinition): WorkspaceStore {
   // Nested resolution must keep syncing to the backing Store, not a prior overlay.
-  const backingSyncStore = sourceSync ? sourceSyncStores.get(workspace) : undefined
+  const backingSyncStore = sourceSync ? sourceSyncStores.get(workspace.fs)?.(sourceSync) : undefined
   if (backingSyncStore) return backingSyncStore
   const meta = new Map<string, unknown>()
   const metadata = workspace as WritableWorkspaceFacade & WorkspaceMetadataTarget
   const store: WorkspaceStore = {
     async readFile(path) {
-      const target = sourceSync ? await resolveWorkspaceMetadataTarget(workspace) : undefined
+      const target = sourceSync ? resolveWorkspaceMetadataMutationTarget(await resolveWorkspaceMetadataTarget(workspace) ?? {}) : undefined
       if (target?.readFile) return await target.readFile(path)
       try {
         const stat = await workspace.fs.stat(path as never)
@@ -227,7 +346,7 @@ function createWritableFacadeStore(workspace: WritableWorkspaceFacade, sourceSyn
     },
     async writeFile(path, file) {
       // Source Sync owns its provenance; public writes must still enforce write policy.
-      const target = sourceSync ? await resolveWorkspaceMetadataTarget(workspace) : undefined
+      const target = sourceSync ? resolveWorkspaceMetadataMutationTarget(await resolveWorkspaceMetadataTarget(workspace) ?? {}) : undefined
       if (target?.writeFile) return await target.writeFile(path, file)
       // SAFETY: Store paths are checked by the facade at runtime; the generic facade has no statically known named Workspace paths.
       await workspace.fs.writeFile(path as never, file.content, { mediaType: file.mediaType, metadata: file.metadata })
@@ -247,12 +366,12 @@ function createWritableFacadeStore(workspace: WritableWorkspaceFacade, sourceSyn
       }
     },
     async mkdir(path, options) {
-      const target = sourceSync ? await resolveWorkspaceMetadataTarget(workspace) : undefined
+      const target = sourceSync ? resolveWorkspaceMetadataMutationTarget(await resolveWorkspaceMetadataTarget(workspace) ?? {}) : undefined
       if (target?.mkdir) return await target.mkdir(path, options)
       await workspace.fs.mkdir(path as never, options)
     },
     async rm(path, options) {
-      const target = sourceSync ? await resolveWorkspaceMetadataTarget(workspace) : undefined
+      const target = sourceSync ? resolveWorkspaceMetadataMutationTarget(await resolveWorkspaceMetadataTarget(workspace) ?? {}) : undefined
       if (target?.rm) return await target.rm(path, options)
       await workspace.fs.rm(path as never, options)
     },
@@ -270,7 +389,15 @@ function createWritableFacadeStore(workspace: WritableWorkspaceFacade, sourceSyn
       return meta.get(key)
     },
     async setMeta(key, value) {
+      // Source Sync state uses internal keys, which public setMeta rejects.
+      const target = sourceSync ? resolveWorkspaceMetadataMutationTarget(await resolveWorkspaceMetadataTarget(workspace) ?? {}) : undefined
+      if (target) {
+        if (await setWorkspaceMetadata(target, key, value)) return
+      }
       if (metadata.setMeta) {
+        if (isInternalWorkspaceMetaKey(key)) {
+          throw workspaceError("[vitehub] Source Sync cannot write internal metadata without a private metadata target.")
+        }
         await metadata.setMeta(key, value)
         return
       }
@@ -317,15 +444,27 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
   const sourceRequestExecution = createWorkspaceSourceRequestExecution(resolvedDefinition, {
     selectedWorkspaceScope: options.selectedWorkspaceScope,
   }) ?? getWorkspaceSourceRequestExecution(workspace.fs)
-  if (!options.overlay && resolvedDefinition === definition && !sourceRequestExecution) return { definition, workspace }
+  if (!options.overlay && resolvedDefinition === definition && !sourceRequestExecution && (!options.selectedWorkspaceScope || options.selectedWorkspaceScope.all)) return { definition, workspace }
 
   const selectedWorkspaceScope = options.selectedWorkspaceScope
   const sourceViewDefinition = createScopedSourceViewDefinition(resolvedDefinition, selectedWorkspaceScope)
+  // Capture the backing target before creating the overlay. Source Sync uses a
+  // private setter, so its internal state must bypass the overlay's volatile
+  // metadata map and reach the Workspace Store even after the facade is rebuilt.
+  const backingMetadataTarget = await resolveWorkspaceMetadataTarget(workspace)
   const overlayStore = createOverlaySourceStore(workspace, path =>
     !isLazySourcePath(resolvedDefinition, path)
     || selectedScopeCanSee(selectedWorkspaceScope, path) && isUnchangedStartupSourcePath(definition, resolvedDefinition, path),
+    backingMetadataTarget,
   )
   const sourceView = createWorkspaceSourceView(sourceViewDefinition, overlayStore, { reuseStartupSnapshots: true })
+  function requireCompleteHistory() {
+    if (selectedWorkspaceScope && !selectedWorkspaceScope.all) {
+      throw workspaceErrorDiagnostics.WORKSPACE_R0069({ message: "[vitehub] Retained folder history requires access to the complete Workspace. A selected path or Source scope cannot inspect or replace its full history." })
+    }
+    return workspace.history
+  }
+  const history = createWorkspaceHistoryReader(workspace.history, !selectedWorkspaceScope || selectedWorkspaceScope.all)
   const materializeSources = async (options = {}) => await sourceView.materializeSources(options)
   const canUseBase = (path: string) => !overlayStore.isTombstoned(normalizeWorkspacePath(path))
   let readWorkspace!: Workspace
@@ -416,10 +555,10 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
 
   if (isWritableWorkspaceFacade(workspace)) {
     const writePolicy = createWorkspaceWritePolicy(resolvedDefinition)
-    const syncStore = createWritableFacadeStore(workspace, true)
+    const syncStore = createWritableFacadeStore(workspace, resolvedDefinition)
     // Source Sync must share the overlay's mutation queue with guarded writes
     // and materialization, even though it uses a facade Store wrapper.
-    registerWorkspaceStoreAlias(syncStore, overlayStore)
+    if (!sourceSyncStores.has(workspace.fs)) registerWorkspaceStoreAlias(syncStore, overlayStore)
     let writeWorkspace!: Workspace
 
     async function previousStat(path: string) {
@@ -431,19 +570,38 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
       }
     }
 
-    // Every base write needs a Source write grant for its exact path.
-    // SAFETY: Write paths are checked by the base facade at runtime; the generic facade has no statically known named Workspace paths.
-    const rawWrites = resolveWorkspaceRawWriteTarget(workspace)
-    // Built-in facades register a raw target to avoid recursing through their
-    // resolved overlay. Facade wrappers keep using their writable fs
-    // implementation, which remains the underlying authorized write path.
-    const writes = rawWrites ?? workspace.fs
+    // Every base write needs both the outer facade's policy and this view's
+    // Source grant. Always compose through the facade so nested resolutions
+    // retain guards established by their parent view.
+    const writes = {
+      // SAFETY: Source grant validation checks these runtime paths before forwarding to the typed facade.
+      writeFile: async (path: string, content: WorkspaceContent, options?: WriteFileOptions) =>
+        await workspace.fs.writeFile(path as never, content, options),
+      // SAFETY: The enclosing write guard validates this directory path at runtime.
+      mkdir: async (path: string, options?: MkdirOptions) =>
+        await workspace.fs.mkdir(path as never, options),
+      // SAFETY: The enclosing write guard validates this removal path at runtime.
+      rm: async (path: string, options?: RmOptions) =>
+        await workspace.fs.rm(path as never, options),
+    }
     const baseWrites = {
       mkdir: sourceView.requireWriteGrant(async (path, options?: MkdirOptions) => await writes.mkdir(path, options)),
       rm: sourceView.requireWriteGrant(async (path, options?: RmOptions) => await writes.rm(path, options)),
       writeFile: sourceView.requireWriteGrant(async (path, content: WorkspaceContent, options?: WriteFileOptions) => await writes.writeFile(path, content, options)),
     }
     const baseRebase = sourceView.requireRebaseGrants(async options => await workspace.history.rebase(options))
+    const resolvedHistory = createWorkspaceHistory(resolvedDefinition, {
+      ...overlayStore,
+      history: {
+        ...createWorkspaceHistoryReader(workspace.history, true),
+        commit: async options => await workspace.history.commit(forwardWorkspaceHistoryFiles(options)),
+      },
+    }, sourceView)
+
+    async function commitHistory(options: WorkspaceHistoryCommitOptions) {
+      requireCompleteHistory()
+      return await resolvedHistory.commit(options)
+    }
 
     // A takeRemote path replaces local content, so Source-backed paths are rejected.
     async function rebase(options?: WorkspaceRebaseOptions) {
@@ -554,17 +712,13 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
     }, sourceRequestExecution)
     writeWorkspace = attachWorkspaceSourceRequestExecution({
       name: resolvedDefinition.name,
+      history: { ...workspace.history, ...history, commit: commitHistory },
       diff: workspace.diff,
       exists: writeFs.exists,
       glob: writeFs.glob,
       list: writeFs.list,
       materializeSources,
       mkdir: writeFs.mkdir,
-      publish: async (options) => {
-        const { publishWorkspace } = await import("../lifecycle.ts")
-        const resolvedStore = createWritableFacadeStore({ ...workspace, fs: writeFs })
-        await publishWorkspace(resolvedDefinition, resolvedStore, options)
-      },
       rebase,
       readFile: writeFs.readFile,
       rm: writeFs.rm,
@@ -573,11 +727,11 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
       startSession: async (options) => {
         const paths = options?.paths?.length ? options.paths : [""]
         if (options?.materializeSources !== false) await Promise.all(paths.map(path => materializeSources({ path })))
-        const startBoxSession: unknown = Reflect.get(workspace, Symbol.for("vitehub.workspace.start-box-session"))
+        const startSandboxSession: unknown = Reflect.get(workspace, Symbol.for("vitehub.workspace.start-sandbox-session"))
         const session = options?.host
           ? await startOverlayWorkspaceSession(resolvedDefinition, writeWorkspace, options)
-          : typeof startBoxSession === "function"
-          ? await (startBoxSession as (target: Workspace, options?: WorkspaceSessionOptions) => Promise<WorkspaceSession>)(writeWorkspace, options)
+          : typeof startSandboxSession === "function"
+          ? await (startSandboxSession as (target: Workspace, options?: WorkspaceSessionOptions) => Promise<WorkspaceSession>)(writeWorkspace, options)
           : await startOverlayWorkspaceSession(resolvedDefinition, writeWorkspace, options)
         return withSessionSourceGuards(session)
       },
@@ -607,21 +761,84 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
     writeTools.inspect = createTools as WorkspaceWriteToolSet["inspect"]
     writeTools.none = (() => ({})) as WorkspaceWriteToolSet["none"]
     writeTools.write = createWriteTools as WorkspaceWriteToolSet["write"]
+    // Bind delegated methods to their original receiver, including custom class instances.
+    const baseHistory = workspace.history
+    const writableHistory: WritableWorkspaceFacade["history"] = {
+      ...history,
+      // Writes that only some Stores have. They need the complete Workspace, as a commit does.
+      ...(baseHistory.merge ? { merge: async (options: WorkspaceMergeOptions) => {
+        requireCompleteHistory()
+        return await baseHistory.merge!(forwardWorkspaceHistoryMerge(options, async (commitOptions, apply) => {
+          const validator = createWorkspaceHistory(resolvedDefinition, {
+            ...overlayStore,
+            history: { ...createWorkspaceHistoryReader(workspace.history, true), commit: apply },
+          }, sourceView)
+          return await validator.commit(commitOptions)
+        }))
+      } } : {}),
+      ...(baseHistory.openPullRequest ? { openPullRequest: async (options: WorkspaceOpenPullRequestOptions) => { requireCompleteHistory(); return await baseHistory.openPullRequest!(options) } } : {}),
+      deleteRef: async (options: WorkspaceHistoryDeleteRefOptions) => {
+        requireCompleteHistory()
+        return await baseHistory.deleteRef(options)
+      },
+      commit: commitHistory,
+      checkpoint: baseHistory.checkpoint.bind(baseHistory),
+      rebase,
+    }
     const writableWorkspace: WritableWorkspaceFacade<Name> = {
       ...workspace,
+      async capabilities() {
+        const capabilities = await workspace.capabilities()
+        return { ...capabilities, retainedHistory: capabilities.retainedHistory === true && (!selectedWorkspaceScope || selectedWorkspaceScope.all) }
+      },
       diff: writeWorkspace.diff,
       fs: writeFs,
-      history: { ...workspace.history, rebase },
+      history: writableHistory,
       materializeSources,
-      publish: writeWorkspace.publish,
       snapshot: writeWorkspace.snapshot,
       startSession: writeWorkspace.startSession,
       sync: writeWorkspace.sync,
       tools: writeTools,
     }
-    setWorkspaceRawWriteTarget(writableWorkspace, writes)
-    sourceSyncStores.set(writableWorkspace, syncStore)
-    forwardWorkspaceMetadataTarget({ [workspaceMetadataTarget]: () => createWorkspaceMetadataTarget(overlayStore, resolvedDefinition.name) }, writableWorkspace)
+    sourceSyncStores.set(writableWorkspace.fs, (childDefinition) => {
+      // Only the same Source binding retains its sync authority through a
+      // parent view. Renamed or replaced bindings must pass the parent's guard.
+      const guardDefinition = {
+        ...sourceViewDefinition,
+        sources: Object.fromEntries(Object.entries(sourceViewDefinition.sources ?? {}).filter(([key, source]) => {
+          const resolvedSource = resolvedDefinition.sources?.[key]
+          return childDefinition.name !== resolvedDefinition.name
+            || !sameWorkspaceSourceBinding(key, resolvedSource, childDefinition.sources?.[key])
+            || !normalizeWorkspaceSource(key, resolvedSource ?? source).sync
+        })),
+      }
+      const guard = createWorkspaceSourceView(guardDefinition, overlayStore, { reuseStartupSnapshots: true })
+      const backing = createWritableFacadeStore(workspace, childDefinition)
+      // The child's sync holds the backing queue. Check every enclosing view
+      // without entering that queue again or stripping file provenance.
+      const guarded: WorkspaceStore = {
+        ...backing,
+        async readFile(path) {
+          await guard.assertWritableCurrentPath(normalizeWorkspacePath(path))
+          return await backing.readFile(path)
+        },
+        async writeFile(path, file) {
+          await guard.assertWritableCurrentPath(normalizeWorkspacePath(path))
+          await backing.writeFile(path, file)
+        },
+        async mkdir(path, options) {
+          await guard.assertWritableCurrentPath(normalizeWorkspacePath(path))
+          await backing.mkdir(path, options)
+        },
+        async rm(path, options) {
+          await guard.assertWritableCurrentPath(normalizeWorkspacePath(path))
+          await backing.rm(path, options)
+        },
+      }
+      registerWorkspaceStoreAlias(guarded, syncStore)
+      return guarded
+    })
+    attachWorkspaceMetadataTarget(writableWorkspace, () => createWorkspaceMetadataTarget(overlayStore, resolvedDefinition.name))
     forwardWorkspaceStoreTarget(workspace, writableWorkspace)
 
     return {
@@ -632,9 +849,10 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
 
   const readonlyWorkspace: ReadonlyWorkspaceFacade<Name> & Partial<Pick<Workspace, "startSession">> = {
     fs,
+    history,
     tools,
   }
-  forwardWorkspaceMetadataTarget({ [workspaceMetadataTarget]: () => createWorkspaceMetadataTarget(overlayStore, resolvedDefinition.name) }, readonlyWorkspace)
+  attachWorkspaceMetadataTarget(readonlyWorkspace, () => createWorkspaceMetadataTarget(overlayStore, resolvedDefinition.name))
   forwardWorkspaceStoreTarget(workspace, readonlyWorkspace)
   const starter = workspaceSessionStarter(workspace)
   if (starter) {
@@ -676,10 +894,12 @@ async function resolveWorkspaceSource(
   if (!resolved) return undefined
 
   const resolvedSource = withResolvedSourceRuntimeDefaults(applyResolvedWorkspaceSourceBinding(input, resolved))
+  // Normalization carries policy from every enclosing binding.
+  if (source.skills === false) resolvedSource.skills = false
   const normalized = normalizeWorkspaceSource(key, resolvedSource)
   if (!selectedScopeIntersectsSource(options.selectedWorkspaceScope, normalized)) return undefined
 
-  return copyWorkspaceSourceMetadata(resolvedSource, {
+  const result = copyWorkspaceSourceMetadata(resolvedSource, {
     ...resolvedSource,
     fingerprint: {
       source: resolvedSource.fingerprint,
@@ -696,6 +916,8 @@ async function resolveWorkspaceSource(
       },
     },
   })
+  sourceBindingLineage.set(result, typeof input === "object" ? sourceBindingLineage.get(input) ?? input : input)
+  return result
 }
 
 function applyResolvedWorkspaceSourceBinding(input: WorkspaceSourceInput, source: WorkspaceSource): WorkspaceSource {
@@ -718,21 +940,18 @@ function copyDefinedWorkspaceBindingOption<TKey extends "cache" | "materialize" 
   input: Record<string, unknown>,
   key: TKey,
 ) {
-  if (input[key] !== undefined) {
+  if (Object.hasOwn(input, key) && input[key] !== undefined) {
     target[key] = input[key] as never
   }
 }
 
 function withResolvedSourceRuntimeDefaults(source: WorkspaceSource): WorkspaceSource {
-  if (source.materialize || source.mount && typeof source.mount === "object" && source.mount.materialize) {
+  const mount = ownSourceOption(source, "mount")
+  if (ownSourceOption(source, "materialize") || mount && typeof mount === "object" && ownSourceOption(mount, "materialize")) {
     return source
   }
-  if (source.sync) return source
+  if (ownSourceOption(source, "sync")) return source
   return copyWorkspaceSourceMetadata(source, { ...source, materialize: "lazy" })
-}
-
-function isPlainRecord(input: unknown): input is Record<string, unknown> {
-  return !!input && typeof input === "object" && !Array.isArray(input)
 }
 
 function isSourcePath(definition: WorkspaceDefinition, path: string): boolean {

@@ -1,0 +1,235 @@
+import { defineErrors, isRuntimeDiagnostic } from "@vite-hub/runtime"
+
+import { agentDiagnostics } from "./agent-diagnostics.ts"
+
+import type { Result, ResultError } from "@vite-hub/runtime"
+import type { AgentRunInput, AgentRunMetadata } from "./types.ts"
+
+// Errors that `enqueueChannelTask()` and `cancelChannelTask()` return as `[error, undefined]`. Each code has a heading on the docs page.
+const channelTaskErrors = /*#__PURE__*/ defineErrors({
+  docs: "https://vitehub.dev/docs/agents/diagnostics",
+  codes: {
+    CHANNEL_TASK_FAILED: {
+      why: ({ channel, task }: { channel: string, task: string }) => `The task "${task}" of Channel "${channel}" could not be queued or cancelled.`,
+      fix: "Read `error.cause` for the queue or state error. Retry when the Agent State store is available again.",
+    },
+    CHANNEL_TASK_REJECTED: {
+      why: ({ detail }: { detail: string }) => detail,
+      fix: "Read `error.cause.fix` for the change that the call needs.",
+    },
+  },
+})
+
+/** Codes of the errors that `enqueueChannelTask()` and `cancelChannelTask()` return. */
+export type ChannelTaskErrorCode = "CHANNEL_TASK_FAILED" | "CHANNEL_TASK_REJECTED"
+
+// The Agent codes of a call that cannot run as written. `CHANNEL_TASK_REJECTED` keeps the code with its fix as `cause`.
+const channelTaskRejections = new Set([
+  "AGENT_CHANNEL_STATE_QUEUE_UNSUPPORTED",
+  "AGENT_CHANNEL_TASK_AGENT_AMBIGUOUS",
+  "AGENT_CHANNEL_TASK_DELAY_INVALID",
+  "AGENT_CHANNEL_TASK_KEY_INVALID",
+  "AGENT_CHANNEL_TASK_NAME_MISSING",
+  "AGENT_CHANNEL_TASK_NOT_BEFORE_INVALID",
+  "AGENT_CHANNEL_TASK_QUEUE_MISSING",
+  "AGENT_CHANNEL_TASK_START_CONFLICT",
+  "AGENT_CHANNEL_TASK_TRIGGER_AMBIGUOUS",
+  "AGENT_CHANNEL_TASK_UNDECLARED",
+  "AGENT_CHANNEL_WEBHOOK_MISSING",
+])
+
+function channelTaskError(error: unknown, channel: unknown, task: unknown): ResultError<ChannelTaskErrorCode> {
+  if (isRuntimeDiagnostic(error) && channelTaskRejections.has(error.code)) {
+    return channelTaskErrors.CHANNEL_TASK_REJECTED({ cause: error, detail: error.why.replace(/^\[vitehub\] /, "") })
+  }
+  return channelTaskErrors.CHANNEL_TASK_FAILED({ cause: error, channel: String(channel), task: String(task) })
+}
+
+export interface EnqueueChannelTaskOptions {
+  /** Earliest time the task may start. Defaults to now. Set it or `delayMs`, not both. */
+  notBefore?: Date | number
+  /** Milliseconds from now before the task may start. */
+  delayMs?: number
+  /**
+   * A later enqueue of the same trigger's task with the same key replaces a queued task that has not started.
+   * `cancelChannelTask()` drops it. The new start time does not extend from the old one.
+   */
+  key?: string
+  /** The trigger that declares the task. Needed only when more than one trigger of the Channel declares it. */
+  trigger?: string
+  /** Run metadata for the Invocation, such as `annotations` that the task's `failed` callback reads. */
+  run?: Omit<AgentRunMetadata, "runId">
+}
+
+export interface CancelChannelTaskOptions {
+  /** The `key` that the task was enqueued with. */
+  key: string
+  /** The trigger that declares the task. Needed only when more than one trigger of the Channel declares it. */
+  trigger?: string
+}
+
+export interface ChannelTaskReceipt {
+  /** The queue delivery ID. The Console lists the task under it. */
+  deliveryId: string
+  /** The Invocation run ID that the task gets when it starts. */
+  runId: string
+  /** Earliest start time, in milliseconds since the epoch. */
+  notBefore: number
+}
+
+/** Internal: a running webhook queue that can take Channel tasks. */
+export interface ChannelTaskQueue {
+  agentName: string
+  cancel: (channel: string, task: string, options: CancelChannelTaskOptions) => Promise<number>
+  enqueue: (channel: string, task: string, input: AgentRunInput, options: EnqueueChannelTaskOptions & { absoluteStart: boolean; notBefore: number }) => Promise<ChannelTaskReceipt>
+  /** Runs a trigger's `invoke` with `input` and admits its result to the webhook queue. */
+  trigger: (channel: string, trigger: string, input: unknown) => Promise<{ deliveryId: string, queued: boolean }>
+}
+
+interface ChannelTaskRegistry {
+  queues: Map<string, Set<ChannelTaskQueue>>
+  starting: Set<Promise<unknown>>
+  starters?: Set<() => void>
+}
+
+const registryKey = Symbol.for("vitehub.agent.channelTaskQueues")
+
+// The route chunk and the public entry can load as separate module instances in dev, so they share one registry.
+function channelTaskRegistry(): ChannelTaskRegistry {
+  const holder = globalThis as typeof globalThis & { [registryKey]?: ChannelTaskRegistry }
+  return holder[registryKey] ??= { queues: new Map(), starting: new Set() }
+}
+
+/** Internal: a persistent host can start its queue on demand before its background startup timer fires. */
+export function registerChannelTaskQueueStarter(start: () => void): () => void {
+  installChannelTriggerDispatcher()
+  const starters = channelTaskRegistry().starters ??= new Set()
+  starters.add(start)
+  return () => { starters.delete(start) }
+}
+
+/** Internal: a webhook queue that is starting. Channel task calls wait for it, so a call right after startup finds its Channel. */
+export function startingChannelTaskQueue(starting: Promise<unknown>): void {
+  const registry = channelTaskRegistry()
+  const settled = starting.catch(() => undefined).finally(() => registry.starting.delete(settled))
+  registry.starting.add(settled)
+}
+
+/** Internal: the webhook queue of an Agent registers the Channels it serves while it runs. Returns the unregister function. */
+export function registerChannelTaskQueue(channels: readonly string[], queue: ChannelTaskQueue): () => void {
+  installChannelTriggerDispatcher()
+  const { queues } = channelTaskRegistry()
+  for (const channel of channels) {
+    const registered = queues.get(channel) ?? new Set()
+    registered.add(queue)
+    queues.set(channel, registered)
+  }
+  return () => {
+    for (const channel of channels) {
+      const registered = queues.get(channel)
+      registered?.delete(queue)
+      if (registered?.size === 0) queues.delete(channel)
+    }
+  }
+}
+
+async function channelTaskQueue(channel: string): Promise<ChannelTaskQueue> {
+  const registry = channelTaskRegistry()
+  for (const start of registry.starters ?? []) start()
+  await Promise.all(registry.starting)
+  const registered = [...registry.queues.get(channel) ?? []]
+  if (registered.length === 1) return registered[0]!
+  if (registered.length > 1) {
+    throw agentDiagnostics.AGENT_CHANNEL_TASK_AGENT_AMBIGUOUS({ channel, agents: registered.map(queue => queue.agentName).join(", ") })
+  }
+  throw agentDiagnostics.AGENT_CHANNEL_TASK_QUEUE_MISSING({ channel })
+}
+
+function validTaskName(channel: unknown, task: unknown): channel is string {
+  return typeof channel === "string" && channel.trim() !== "" && typeof task === "string" && task.trim() !== ""
+}
+
+function startTime(options: EnqueueChannelTaskOptions): number {
+  const { delayMs, notBefore } = options
+  if (notBefore !== undefined && delayMs !== undefined) {
+    throw agentDiagnostics.AGENT_CHANNEL_TASK_START_CONFLICT()
+  }
+  if (delayMs !== undefined) {
+    if (!Number.isSafeInteger(delayMs) || delayMs < 0) throw agentDiagnostics.AGENT_CHANNEL_TASK_DELAY_INVALID()
+    return Date.now() + delayMs
+  }
+  if (notBefore === undefined) return Date.now()
+  const at = notBefore instanceof Date ? notBefore.getTime() : notBefore
+  if (!Number.isFinite(at)) throw agentDiagnostics.AGENT_CHANNEL_TASK_NOT_BEFORE_INVALID()
+  return at
+}
+
+function validKey(key: unknown): boolean {
+  return typeof key === "string" && key.trim() !== ""
+}
+
+/**
+ * Queue a task that a Channel trigger declares, to run at `notBefore` or after `delayMs`. The task runs through the
+ * Channel's webhook queue like a queued webhook delivery: its `prepare` and `failed`, retries, concurrency, restart
+ * replay and Console view all apply. Tasks with the same name run one at a time.
+ * Call from the same persistent Node server as the Agent webhook host. Standalone serverless Schedule and API entries
+ * cannot access its process-local queue registry. On persistent Nitro hosts, calls start the queue on demand.
+ *
+ * `input` is the Agent run input that the trigger's `invoke` would return for the task, such as `{ data, prompt }`.
+ *
+ * @example
+ * const [error] = await enqueueChannelTask("airtable", "close-duplicate", { data: { closeId, survivorId } }, {
+ *   notBefore: nextWorkingDay(),
+ *   key: `duplicate-pair:${closeId}:${survivorId}`,
+ * })
+ */
+export async function enqueueChannelTask(
+  channel: string,
+  task: string,
+  input: AgentRunInput,
+  options: EnqueueChannelTaskOptions = {},
+): Promise<Result<ChannelTaskReceipt, ChannelTaskErrorCode>> {
+  try {
+    if (!validTaskName(channel, task)) throw agentDiagnostics.AGENT_CHANNEL_TASK_NAME_MISSING({ method: "enqueueChannelTask", target: "task" })
+    if (options.key !== undefined && !validKey(options.key)) throw agentDiagnostics.AGENT_CHANNEL_TASK_KEY_INVALID({ method: "enqueueChannelTask" })
+    const notBefore = startTime(options)
+    return [undefined, await (await channelTaskQueue(channel)).enqueue(channel, task, input, { ...options, absoluteStart: options.notBefore !== undefined, notBefore })]
+  }
+  catch (error) {
+    return [channelTaskError(error, channel, task), undefined]
+  }
+}
+
+/** Drop the queued tasks that `enqueueChannelTask()` queued with this `key`, from the same persistent Node host. A task that has started keeps running. */
+export async function cancelChannelTask(
+  channel: string,
+  task: string,
+  options: CancelChannelTaskOptions,
+): Promise<Result<{ cancelled: number }, ChannelTaskErrorCode>> {
+  try {
+    if (!validTaskName(channel, task)) throw agentDiagnostics.AGENT_CHANNEL_TASK_NAME_MISSING({ method: "cancelChannelTask", target: "task" })
+    if (!validKey(options?.key)) throw agentDiagnostics.AGENT_CHANNEL_TASK_KEY_INVALID({ method: "cancelChannelTask" })
+    return [undefined, { cancelled: await (await channelTaskQueue(channel)).cancel(channel, task, options) }]
+  }
+  catch (error) {
+    return [channelTaskError(error, channel, task), undefined]
+  }
+}
+
+/** The queue debounce key of one trigger's Channel task key. */
+export function channelTaskDebounceKey(trigger: string, task: string, key: string): string {
+  return `task:${JSON.stringify([trigger, task, key])}`
+}
+
+// `sendChannelTrigger()` in `@vite-hub/channels` calls the Agent delivery core through this global, because the
+// Channels package does not depend on the Agent package.
+const triggerDispatcherKey = Symbol.for("vitehub.channels.triggerDispatcher")
+
+async function dispatchChannelTrigger(channel: string, trigger: string, input: unknown): Promise<{ deliveryId: string, queued: boolean }> {
+  if (!validTaskName(channel, trigger)) throw agentDiagnostics.AGENT_CHANNEL_TASK_NAME_MISSING({ method: "sendChannelTrigger", target: "trigger" })
+  return await (await channelTaskQueue(channel)).trigger(channel, trigger, input)
+}
+
+function installChannelTriggerDispatcher(): void {
+  (globalThis as typeof globalThis & { [triggerDispatcherKey]?: typeof dispatchChannelTrigger })[triggerDispatcherKey] = dispatchChannelTrigger
+}

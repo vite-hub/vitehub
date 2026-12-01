@@ -1,27 +1,34 @@
-import { mkdir, writeFile } from "node:fs/promises"
-import { dirname, relative, resolve } from "node:path"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
+import { resolve } from "node:path"
 
 import type { DiscoveredScheduleDefinition } from "./types.ts"
 
-export function createScheduleTypes(file: string, definitions: DiscoveredScheduleDefinition[], importBase = "@vite-hub/schedule"): string {
-  const entries = definitions.filter(definition => definition.allowRuntimeSchedules).map((definition) => {
-    const path = relative(dirname(file), definition.handler).replaceAll("\\", "/")
-    const specifier = path.startsWith(".") ? path : `./${path}`
-    return `    ${JSON.stringify(definition.name)}: typeof import(${JSON.stringify(specifier)}).default`
-  })
+export const scheduleTypesFile = ".vitehub/schedule.d.ts"
+
+function registryEntries(definitions: DiscoveredScheduleDefinition[]): string[] {
+  return [...new Set(definitions.map(definition => definition.name))].sort().map(name => `    ${JSON.stringify(name)}: true`)
+}
+
+/** Types the names that `runSchedule()` (`ScheduleRegistry`) and `startSchedule()` (`StartableScheduleRegistry`) accept. */
+export function createScheduleTypes(definitions: DiscoveredScheduleDefinition[], startableDefinitions: DiscoveredScheduleDefinition[], importBase = "@vite-hub/schedule"): string {
   return [
     `import ${JSON.stringify(importBase)}`,
     `declare module ${JSON.stringify(importBase)} {`,
-    '  interface ScheduleTargetRegistry {',
-    ...entries,
-    '  }',
-    '}',
-    '',
+    "  interface ScheduleRegistryState {",
+    "    generated: true",
+    "  }",
+    "  interface ScheduleRegistry {",
+    ...registryEntries(definitions),
+    "  }",
+    "  interface StartableScheduleRegistry {",
+    ...registryEntries(startableDefinitions),
+    "  }",
+    "}",
+    "",
   ].join("\n")
 }
 
-export async function writeScheduleTypes(root: string, definitions: DiscoveredScheduleDefinition[], importBase = "@vite-hub/schedule"): Promise<void> {
-  const file = resolve(root, ".vitehub/schedule.d.ts")
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, createScheduleTypes(file, definitions, importBase), "utf8")
+/** Writes `.vitehub/schedule.d.ts` when its contents change. */
+export async function writeScheduleTypes(root: string, definitions: DiscoveredScheduleDefinition[], startableDefinitions: DiscoveredScheduleDefinition[], importBase = "@vite-hub/schedule"): Promise<void> {
+  await writeFileIfChanged(resolve(root, scheduleTypesFile), createScheduleTypes(definitions, startableDefinitions, importBase))
 }

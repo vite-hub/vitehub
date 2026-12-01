@@ -1,50 +1,37 @@
 import { describe, expect, it, vi } from "vitest"
-import { agentWithColocatedInstructions, agentWithSkills, defineAgent, defineCapability, runAgent } from "../src/index.ts"
+import { agentWithColocatedInstructions, agentWithSkills, codexDriver, defineAgent, defineCapability } from "../src/index.ts"
+import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { getAgentLayerOptions } from "../src/agent-layers.ts"
 import { colocatedAgentSkillsSymbol, withColocatedAgentSkills } from "../src/internal/colocated-agent-skills.ts"
 import { markWorkspaceAgentDefinitionRegistered, workspaceAgentUsesRegisteredDefinition, workspaceAgentWithSourceRoot } from "../src/workspace-agent.ts"
 
-describe("named Agent presets", () => {
-  it("runs a selected published definition with local overrides", async () => {
+describe("Agent presets from a package", () => {
+  it("runs an extended published definition with local overrides", async () => {
     const run = vi.fn(() => ({ text: "notes" }))
-    const unused = vi.fn(() => ({ text: "unused" }))
     const notetaker = defineAgent({ name: "published-notetaker", driver: { run } })
-    const agent = defineAgent({
-      preset: "notetaker",
-      presets: { notetaker, other: defineAgent({ driver: { run: unused } }) },
-      description: "Local notes",
-    })
-    await runAgent(agent, { runtime: "unknown", memo: vi.fn(), waitUntil: vi.fn() }, { prompt: "Summarize this" })
+    const agent = defineAgent({ extends: notetaker, description: "Local notes" })
+    await runAgentWithContext(agent, { runtime: "unknown", memo: vi.fn(), waitUntil: vi.fn() }, { prompt: "Summarize this" })
     expect(run).toHaveBeenCalledTimes(1)
-    expect(unused).not.toHaveBeenCalled()
     expect(agent.name).toBeUndefined()
     expect(agent.description).toBe("Local notes")
     expect(notetaker.name).toBe("published-notetaker")
     expect(agent.resolve).not.toBe(notetaker.resolve)
   })
 
-  it("keeps registries local and composes named presets through multiple generations", () => {
-    const first = defineAgent({ driver: { kind: "codex", model: "first" }, workspace: {} })
-    const second = defineAgent({ preset: "notes", presets: { notes: first }, driver: { model: "second" } })
-    const third = defineAgent({ preset: "notes", presets: { notes: second }, description: "third" })
+  it("composes presets through multiple generations", () => {
+    const first = defineAgent({ driver: codexDriver({ model: "first" }), workspace: {} })
+    const second = defineAgent({ extends: first, driver: { model: "second" } })
+    const third = defineAgent({ extends: second, description: "third" })
     expect(second.__vitehubWorkspaceAgentOptions.driver).toMatchObject({ model: "second" })
     expect(third.__vitehubWorkspaceAgentOptions.driver).toMatchObject({ model: "second" })
-    expect(third.__vitehubWorkspaceAgentOptions).not.toHaveProperty("presets")
-    expect(third.__vitehubWorkspaceAgentOptions).not.toHaveProperty("preset")
     expect(first.__vitehubWorkspaceAgentOptions.driver).toMatchObject({ model: "first" })
   })
 
-  it.each([undefined, null, false, 42, {}, [], "", " "])("rejects malformed preset %j without a registry", (preset) => {
-    expect(() => defineAgent({ preset } as never)).toThrow("requires a non-empty preset name")
-  })
-
-  it("rejects missing, inherited, invalid and ambiguous selections", () => {
-    const base = defineAgent({ driver: "codex" })
-    expect(() => defineAgent({ preset: "missing", presets: { notes: base } } as never)).toThrow('preset "missing" is not defined')
-    expect(() => defineAgent({ preset: "toString", presets: {} } as never)).toThrow('preset "toString" is not defined')
-    expect(() => defineAgent({ presets: { notes: base } } as never)).toThrow("requires a non-empty preset name")
-    expect(() => defineAgent({ preset: "notes", presets: { notes: {} } } as never)).toThrow("requires an Agent Definition")
-    expect(() => defineAgent({ preset: "notes", presets: { notes: base }, extends: base } as never)).toThrow("Select one Agent parent")
+  it("rejects the removed preset and presets options", () => {
+    const base = defineAgent({ driver: codexDriver() })
+    expect(() => defineAgent({ preset: "notes", presets: { notes: base } } as never)).toThrow("Pass the parent Agent Definition as extends")
+    expect(() => defineAgent({ presets: { notes: base } } as never)).toThrow("has no preset or presets option")
+    expect(() => defineAgent({ preset: "notes" } as never)).toThrow("has no preset or presets option")
   })
 })
 
@@ -55,7 +42,7 @@ describe("configured Agent presets", () => {
     child.self = child
     const preset = defineAgent({
       options: { left: shared, right: shared, child: {} as typeof child },
-      configure: () => defineAgent({ driver: "codex" }),
+      configure: () => defineAgent({ driver: codexDriver() }),
     })
     const extended = defineAgent({ extends: preset, options: { left: { value: 2 }, right: { value: 3 }, child } })
     expect(extended.options.left.value).toBe(2)
@@ -70,7 +57,7 @@ describe("configured Agent presets", () => {
     const defaults: { value: number, self?: unknown, nested: { parent?: unknown } } = { value: 1, nested: {} }
     defaults.self = defaults
     defaults.nested.parent = defaults
-    const configure = vi.fn((_options: typeof defaults) => defineAgent({ driver: "codex" }))
+    const configure = vi.fn((_options: typeof defaults) => defineAgent({ driver: codexDriver() }))
     const preset = defineAgent({ options: defaults, configure })
     const extended = defineAgent({ extends: preset, options: { value: 2, ...overrides } })
     const options = extended.options
@@ -93,7 +80,7 @@ describe("configured Agent presets", () => {
     }))
     const preset = defineAgent({ options: defaults, configure: factory })
     const second = defineAgent({
-      preset: "repair", presets: { repair: preset },
+      extends: preset,
       options: { filter: { author: { allow: ["replacement"] } }, autoMerge: false },
       description: "application",
       name: "second",
@@ -105,7 +92,7 @@ describe("configured Agent presets", () => {
     expect(third.name).toBeUndefined()
     expect(third.options.autoMerge).toBe(false)
     expect(defaults.filter.author.allow).toEqual(["original"])
-    const result = await runAgent(third, { runtime: "unknown", memo: vi.fn(), waitUntil: vi.fn() }, { prompt: "repair" })
+    const result = await runAgentWithContext(third, { runtime: "unknown", memo: vi.fn(), waitUntil: vi.fn() }, { prompt: "repair" })
     expect(result).toMatchObject({ text: expect.stringContaining('"autoMerge":false') })
     expect(third.resolve).not.toBe(second.resolve)
   })
@@ -115,27 +102,27 @@ describe("configured Agent presets", () => {
     const replacement = vi.fn(() => false)
     const preset = defineAgent({
       options: { filter: { when: original } },
-      configure: options => defineAgent({ driver: "codex", workspace: {}, description: String(options.filter.when()) }),
+      configure: options => defineAgent({ driver: codexDriver(), workspace: {}, description: String(options.filter.when()) }),
     })
-    const agent = defineAgent({ preset: "repair", presets: { repair: preset }, options: { filter: { when: replacement } } })
+    const agent = defineAgent({ extends: preset, options: { filter: { when: replacement } } })
     expect(agent.description).toBe("false")
     expect(agent.__vitehubWorkspaceAgentOptions).not.toHaveProperty("options")
     expect(agent.__vitehubWorkspaceAgentOptions).not.toHaveProperty("configure")
   })
 
   it("rejects malformed configuration and nonconfigurable parents", () => {
-    const base = defineAgent({ driver: "codex" })
-    const preset = defineAgent({ options: { autoMerge: false }, configure: () => defineAgent({ driver: "codex" }) })
+    const base = defineAgent({ driver: codexDriver() })
+    const preset = defineAgent({ options: { autoMerge: false }, configure: () => defineAgent({ driver: codexDriver() }) })
     expect(() => defineAgent({ options: {}, configure: () => ({}) } as never)).toThrow("configure must return an Agent Definition")
     expect(() => defineAgent({ options: {}, configure: false } as never)).toThrow("configure callback")
-    expect(() => defineAgent({ options: {}, driver: "codex" } as never)).toThrow("options require a preset")
+    expect(() => defineAgent({ options: {}, driver: codexDriver() } as never)).toThrow("options require a preset")
     expect(() => defineAgent({ extends: base, options: {} } as never)).toThrow("options require a preset")
     expect(() => defineAgent({ extends: preset, options: false } as never)).toThrow("options must be an object")
   })
 })
 
 it("keeps shared definitions separate when configure returns the same parent", () => {
-  const base = defineAgent({ driver: "codex" })
+  const base = defineAgent({ driver: codexDriver() })
   const first = defineAgent({ options: { enabled: true }, configure: () => base })
   const second = defineAgent({ options: { enabled: false }, configure: () => base })
   expect(first).not.toBe(base)
@@ -150,7 +137,7 @@ it("isolates plain objects inside option arrays from callback mutations", () => 
   const preset = defineAgent({ options: defaults, configure: options => {
     options.steps[0]!.name = "changed"
     options.steps[0]!.nested[0]!.enabled = false
-    return defineAgent({ driver: "codex" })
+    return defineAgent({ driver: codexDriver() })
   } })
   const child = defineAgent({ extends: preset })
   expect(defaults.steps[0]).toEqual({ name: "original", nested: [{ enabled: true }] })
@@ -160,7 +147,7 @@ it("isolates plain objects inside option arrays from callback mutations", () => 
 
 it("keeps configured presets extendable after colocated Skills and Workspace discovery", () => {
   const preset = defineAgent({ options: { autoMerge: false }, configure: options => defineAgent({
-    driver: "codex", workspace: {}, description: String(options.autoMerge),
+    driver: codexDriver(), workspace: {}, description: String(options.autoMerge),
   }) })
   const skills = { review: { content: "Review the change.", mount: "review", workspacePath: "SKILL.md" } }
   const discovered = workspaceAgentWithSourceRoot(withColocatedAgentSkills(preset, skills), "/app/agents/repair/workspace")
@@ -174,9 +161,22 @@ it("keeps configured presets extendable after colocated Skills and Workspace dis
   expect(getAgentLayerOptions(preset)?.workspace).not.toHaveProperty("sourceRootDir")
 })
 
+it("keeps preset discovery when configure returns a shared discovered Agent", () => {
+  const base = defineAgent({ runtime: false, driver: { run: () => "ok" } })
+  const baseSkills = { base: { content: "Base", workspacePath: ".agents/skills/base/SKILL.md" } }
+  withColocatedAgentSkills(base, baseSkills)
+  const preset = defineAgent({ options: { enabled: true }, configure: () => base })
+  const local = { preset: { content: "Preset", workspacePath: ".agents/skills/preset/SKILL.md" } }
+  withColocatedAgentSkills(preset, local)
+  const child = defineAgent({ extends: preset, options: { enabled: false } })
+  expect(Reflect.get(child, colocatedAgentSkillsSymbol)).toEqual({ ...baseSkills, ...local })
+  withColocatedAgentSkills(preset, undefined)
+  expect(Reflect.get(child, colocatedAgentSkillsSymbol)).toEqual(baseSkills)
+})
+
 it("keeps Skills returned by a configured preset callback", () => {
   const preset = defineAgent({ options: { skill: "first" }, configure: options => agentWithSkills(
-    defineAgent({ driver: "codex" }),
+    defineAgent({ driver: codexDriver() }),
     { [options.skill]: options.skill },
   ) })
   const discovered = withColocatedAgentSkills(preset, { inherited: { content: "parent", workspacePath: "SKILL.md" } })
@@ -187,10 +187,10 @@ it("keeps Skills returned by a configured preset callback", () => {
 })
 
 it("keeps plain Agents extendable after colocated Skills discovery", () => {
-  const base = defineAgent({ driver: "codex" })
+  const base = defineAgent({ driver: codexDriver() })
   const skills = { review: { content: "Review.", workspacePath: "SKILL.md" } }
   const discovered = withColocatedAgentSkills(base, skills)
-  expect(getAgentLayerOptions(discovered)?.driver).toBe("codex")
+  expect(getAgentLayerOptions(discovered)?.driver).toEqual(codexDriver())
   const child = defineAgent({ extends: discovered, description: "Child" })
   expect(child.description).toBe("Child")
   expect(Reflect.get(child, colocatedAgentSkillsSymbol)).toEqual(skills)
@@ -198,7 +198,7 @@ it("keeps plain Agents extendable after colocated Skills discovery", () => {
 })
 
 it("keeps configured options and discovered instructions through further extension", () => {
-  const preset = defineAgent({ options: { enabled: false }, configure: options => defineAgent({ driver: "codex", description: String(options.enabled) }) })
+  const preset = defineAgent({ options: { enabled: false }, configure: options => defineAgent({ driver: codexDriver(), description: String(options.enabled) }) })
   const discovered = agentWithColocatedInstructions(preset, "Check migration safety.")
   const child = defineAgent({ extends: discovered, options: { enabled: true } })
   expect(child.description).toBe("true")
@@ -207,15 +207,19 @@ it("keeps configured options and discovered instructions through further extensi
 })
 
 it("reconfigures driver options after discovering instructions", () => {
-  const preset = defineAgent({ options: { model: "first" }, configure: options => defineAgent({ driver: { kind: "codex", model: options.model } }) })
+  const preset = defineAgent({ options: { model: "first" }, configure: options => defineAgent({ driver: codexDriver({ model: options.model }) }) })
   const discovered = agentWithColocatedInstructions(preset, "Check the repository.")
   const child = defineAgent({ extends: discovered, options: { model: "second" } })
   expect(getAgentLayerOptions(child)?.driver).toMatchObject({ model: "second", instructions: "Check the repository." })
 })
 
+// A model Driver stores colocated instructions as a Workspace Source. A Provider Driver gets them as
+// Driver instructions instead (#2658), so these discovery-default tests use a model Driver.
+const model = {} as never
+
 it("keeps discovery defaults below reconfigured workspace values", () => {
   const preset = defineAgent({ options: { mode: "read" as "read" | "write", sourceRootDir: undefined as string | undefined }, configure: options => defineAgent({
-    driver: "codex", workspace: { mode: options.mode, ...(options.sourceRootDir ? { sourceRootDir: options.sourceRootDir } : {}) },
+    driver: { model }, workspace: { mode: options.mode, ...(options.sourceRootDir ? { sourceRootDir: options.sourceRootDir } : {}) },
   }) })
   const discovered = workspaceAgentWithSourceRoot(preset, "/discovered", "Repository context.")
   const child = defineAgent({ extends: discovered, options: { mode: "write", sourceRootDir: "/configured" } })
@@ -225,8 +229,8 @@ it("keeps discovery defaults below reconfigured workspace values", () => {
 
 it("does not restore discovered Workspace access when configure returns a plain Agent", () => {
   const preset = defineAgent({ options: { workspace: true }, configure: options => options.workspace
-    ? defineAgent({ driver: "codex", workspace: {} })
-    : defineAgent({ driver: "codex" }) })
+    ? defineAgent({ driver: { model }, workspace: {} })
+    : defineAgent({ driver: { model } }) })
   const discovered = workspaceAgentWithSourceRoot(preset, "/discovered", "Repository context.")
   const plain = defineAgent({ extends: discovered, options: { workspace: false } })
   expect(plain).not.toHaveProperty("__vitehubWorkspaceAgent")
@@ -242,8 +246,8 @@ it("does not restore discovered Workspace access when configure returns a plain 
 
 it.each(["capability", "channel", "channel factory"])("preserves discovered defaults when a plain callback gains Workspace through a %s", (kind) => {
   const preset = defineAgent({ options: { workspace: true }, configure: options => options.workspace
-    ? defineAgent({ driver: "codex", workspace: {} })
-    : defineAgent({ driver: "codex" }) })
+    ? defineAgent({ driver: { model }, workspace: {} })
+    : defineAgent({ driver: { model } }) })
   const discovered = workspaceAgentWithSourceRoot(preset, "/discovered", "Repository context.")
   const capability = defineCapability({ id: "storage", workspace: {} })
   const channel = { kind: "custom" as const, capabilities: [capability] }
@@ -261,11 +265,11 @@ it.each(["capability", "channel", "channel factory"])("preserves discovered defa
 })
 
 it("promotes configured presets when capabilities or channels contribute Workspace access", () => {
-  const plain = defineAgent({ options: { enabled: true }, configure: () => defineAgent({ driver: "codex" }) })
+  const plain = defineAgent({ options: { enabled: true }, configure: () => defineAgent({ driver: codexDriver() }) })
   const capability = defineCapability({ id: "workspace", workspace: {} })
-  const selected = defineAgent({ preset: "plain", presets: { plain }, capabilities: [capability] })
+  const selected = defineAgent({ extends: plain, capabilities: [capability] })
   const extended = defineAgent({ extends: plain, capabilities: [capability] })
-  const channel = defineAgent({ preset: "plain", presets: { plain }, channels: { custom: { kind: "custom", capabilities: [capability] } } })
+  const channel = defineAgent({ extends: plain, channels: { custom: { kind: "custom", capabilities: [capability] } } })
   for (const agent of [selected, extended, channel, defineAgent({ extends: channel })]) {
     expect(agent.__vitehubWorkspaceAgent).toBe(true)
     expect(agent.options).toEqual({ enabled: true })
@@ -273,7 +277,7 @@ it("promotes configured presets when capabilities or channels contribute Workspa
 })
 
 it("removes contributed Workspace access when its last channel or capability is replaced", () => {
-  const plain = defineAgent({ options: {}, configure: () => defineAgent({ driver: "codex" }) })
+  const plain = defineAgent({ options: {}, configure: () => defineAgent({ driver: codexDriver() }) })
   const capability = defineCapability({ id: "workspace", workspace: {} })
   const replacement = defineCapability({ id: "workspace", metadata: {} })
   const channel = defineAgent({ extends: plain, channels: { custom: { kind: "custom", capabilities: [capability] } } })
@@ -292,21 +296,21 @@ it("removes contributed Workspace access when its last channel or capability is 
   expect(Object.getOwnPropertyDescriptor(callbackChild, decoration)?.value).toEqual({ published: true })
   expect(defineAgent({ extends: callbackPreset, workspace: {} })).toHaveProperty("publishedMetadata", { published: true })
   const withCapability = defineAgent({ extends: plain, capabilities: [capability] })
-  const removedCapability = defineAgent({ preset: "base", presets: { base: withCapability }, capabilities: [replacement] })
+  const removedCapability = defineAgent({ extends: withCapability, capabilities: [replacement] })
   expect(removedCapability).not.toHaveProperty("__vitehubWorkspaceAgent")
   const explicit = defineAgent({ extends: channel, workspace: {} })
   expect(defineAgent({ extends: explicit, channels: { custom: { kind: "custom" } } }).__vitehubWorkspaceAgent).toBe(true)
 })
 
 it.each([new EventTarget(), new ReadableStream(), new WritableStream(), new TransformStream(), [], () => true, new Request("https://example.com"), new Response(), new Blob([]), new File([], "input"), new Date(), new WeakMap(), new WeakSet(), new Error(), new AbortController(), new AbortController().signal, new class Client { connect() { return true } }()])("rejects non-record configured option roots", options => {
-  expect(() => defineAgent({ options, configure: () => defineAgent({ driver: "codex" }) } as never)).toThrow("requires only options defaults and a configure callback")
+  expect(() => defineAgent({ options, configure: () => defineAgent({ driver: codexDriver() }) } as never)).toThrow("requires only options defaults and a configure callback")
 })
 
 it("keeps Workspace registration state separate from configured definitions", () => {
-  const base = defineAgent({ name: "base", driver: "codex", workspace: {} })
+  const base = defineAgent({ name: "base", driver: codexDriver(), workspace: {} })
   markWorkspaceAgentDefinitionRegistered(base, "base")
   const preset = defineAgent({ options: { enabled: true }, configure: () => base })
-  const selected = defineAgent({ preset: "base", presets: { base: preset }, name: "selected" })
+  const selected = defineAgent({ extends: preset, name: "selected" })
   const extended = defineAgent({ extends: preset, name: "extended" })
   for (const definition of [preset, selected, extended]) {
     expect(workspaceAgentUsesRegisteredDefinition(definition, "base")).toBe(false)
@@ -325,7 +329,7 @@ it("preserves nested streams through preset configuration", () => {
     expect(options.input).toBe(streams.input)
     expect(options.output).toBe(streams.output)
     expect(options.transform).toBe(streams.transform)
-    return defineAgent({ driver: "codex" })
+    return defineAgent({ driver: codexDriver() })
   })
   const preset = defineAgent({ options: streams, configure })
   defineAgent({ extends: preset })
@@ -333,19 +337,19 @@ it("preserves nested streams through preset configuration", () => {
 })
 
 describe("module-style Agent presets", () => {
-  it("applies named options selected through a preset registry", () => {
+  it("applies named options of an extended preset", () => {
     const preset = defineAgent({
       configKey: "repair",
       options: { enabled: true },
-      configure: options => defineAgent({ driver: "codex", description: String(options.enabled) }),
+      configure: options => defineAgent({ driver: codexDriver(), description: String(options.enabled) }),
     })
-    const selected = defineAgent({ preset: "selected", presets: { selected: preset }, repair: { enabled: false } })
+    const selected = defineAgent({ extends: preset, repair: { enabled: false } })
     expect(selected.configKey).toBe("repair")
     expect(selected.options.enabled).toBe(false)
     expect(selected.description).toBe("false")
     const child = defineAgent({ extends: selected, repair: { enabled: true } })
     expect(child.options.enabled).toBe(true)
-    expect(() => defineAgent({ preset: "selected", presets: { selected: preset }, repair: {}, options: {} } as never)).toThrow("Select preset options")
+    expect(() => defineAgent({ extends: preset, repair: {}, options: {} } as never)).toThrow("Select preset options")
   })
 
   it("merges named and tuple options while retaining the config key", async () => {
@@ -367,13 +371,15 @@ describe("module-style Agent presets", () => {
   })
 
   it("rejects malformed tuples, unknown options and conflicting selectors", () => {
-    const preset = defineAgent({ configKey: "repair", options: { enabled: true }, configure: () => defineAgent({ driver: "codex" }) })
+    const preset = defineAgent({ configKey: "repair", options: { enabled: true }, configure: () => defineAgent({ driver: codexDriver() }) })
     for (const extension of [[], [preset], [preset, false], [preset, []], [preset, new Date()], [preset, {}, {}]]) {
       expect(() => defineAgent({ extends: extension } as never)).toThrow("requires [preset, options]")
     }
     expect(() => defineAgent({ extends: preset, repair: { typo: true } } as never)).toThrow('Unknown Agent repair option "typo"')
     expect(() => defineAgent({ extends: [preset, { typo: true }] } as never)).toThrow('Unknown Agent repair option "typo"')
     expect(() => defineAgent({ extends: preset, options: {}, repair: {} } as never)).toThrow("Select preset options")
-    expect(() => defineAgent({ configKey: "driver", options: {}, configure: () => defineAgent({ driver: "codex" }) } as never)).toThrow("non-reserved")
+    for (const configKey of ["driver", "preset", "presets"]) {
+      expect(() => defineAgent({ configKey, options: {}, configure: () => defineAgent({ driver: codexDriver() }) } as never)).toThrow("non-reserved")
+    }
   })
 })

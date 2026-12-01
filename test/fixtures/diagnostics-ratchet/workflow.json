@@ -1,0 +1,14 @@
+{
+  "rawErrors": {
+    "packages/workflow/src/errors.ts": 1
+  },
+  "codesWithoutFix": [],
+  "invariants": {
+    "packages/workflow/src/runtime/cloudflare-concurrency-counter.ts": 2,
+    "packages/workflow/src/runtime/concurrency.ts": 1,
+    "packages/workflow/src/runtime/execute.ts": 1,
+    "packages/workflow/src/runtime/openworkflow-slots.ts": 1,
+    "packages/workflow/src/runtime/openworkflow.ts": 1,
+    "packages/workflow/src/vite.ts": 1
+  }
+}

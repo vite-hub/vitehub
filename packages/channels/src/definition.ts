@@ -1,51 +1,126 @@
-import type { ChannelConnectorMap, ChannelDefinition } from "./types.ts"
+import { parseDuration } from "@vite-hub/runtime"
+
+import type { Duration } from "@vite-hub/runtime"
+import type { ChannelAdapter, ChannelDefinition, ChannelDefinitionOptions } from "./types.ts"
+import { channelDefinitionBrand } from "./brand.ts"
 import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
 
-function isConnector(value: unknown): value is { send: unknown } {
-  return Boolean(value) && typeof value === "object" && typeof (value as { send?: unknown }).send === "function"
+function isObject(value: unknown): value is Record<PropertyKey, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
 }
 
-function validateChannelDefinition(value: unknown): asserts value is ChannelDefinition {
-  const definition = value as ChannelDefinition
-  if (!definition || typeof definition !== "object") {
-    throw channelsErrorDiagnostics.CHANNELS_C0001({ message: "`defineOutboundChannel()` expects an object with connectors." })
-  }
+/** Whether `value` came from `defineChannel()`. */
+export function isChannelDefinition(value: unknown): value is ChannelDefinition {
+  return isObject(value) && value[channelDefinitionBrand] === true
+}
 
-  if (!definition.connectors || typeof definition.connectors !== "object" || Array.isArray(definition.connectors)) {
-    throw channelsErrorDiagnostics.CHANNELS_C0002({ message: "`defineOutboundChannel()` expects a connectors object." })
-  }
+/** Whether the adapter receives webhooks from an HTTP sender, such as `webhook()` or `stripe()`. */
+export function isWebhookChannelAdapter(adapter: unknown): adapter is ChannelAdapter & { webhook: Record<string, unknown> } {
+  return isObject(adapter) && isObject(adapter.webhook)
+}
 
-  const connectorNames = Object.keys(definition.connectors)
-  if (connectorNames.length === 0) {
-    throw channelsErrorDiagnostics.CHANNELS_C0003({ message: "`defineOutboundChannel()` requires at least one connector." })
-  }
+const verifyHint = "Use `webhook({ signature, secret })`, such as `webhook({ signature: 'bearer', secret: 'HOOKS_SECRET' })`. To accept requests that anyone can send, use `webhook({ secret: false })`."
 
-  for (const name of connectorNames) {
-    if (!isConnector(definition.connectors[name])) {
-      throw channelsErrorDiagnostics.CHANNELS_C0004({ message: `Channel connector "${name}" must expose a send function.` })
+const variableName = /^[A-Z_][A-Z0-9_]*$/i
+
+const signatureNames = new Set(["bearer", "token", "github", "stripe"])
+
+const renamedSignatures: Record<string, string> = { "github-sha256": "github", "stripe-sha256": "stripe" }
+
+function signatureProblem(signature: unknown): [problem: string, fix: string] | undefined {
+  if (typeof signature === "string") {
+    if (signatureNames.has(signature)) return
+    const renamed = renamedSignatures[signature]
+    return renamed
+      ? [`uses \`signature: '${signature}'\`, which is now \`'${renamed}'\``, `Set \`signature: '${renamed}'\`.`]
+      : [`has an unknown \`signature\``, "Set `signature` to `'bearer'`, `'token'`, `'github'`, `'stripe'`, `{ type: 'hmac-sha256' }`, `{ type: 'stripe', tolerance }`, or `{ verify }`."]
+  }
+  if (!isObject(signature)) return [`has an unknown \`signature\``, "Set `signature` to `'bearer'`, `'token'`, `'github'`, `'stripe'`, `{ type: 'hmac-sha256' }`, `{ type: 'stripe', tolerance }`, or `{ verify }`."]
+  if (typeof signature.verify === "function") return
+  if ("preset" in signature) {
+    const type = signature.preset === "stripe-sha256" ? "stripe" : String(signature.preset)
+    return [`sets \`signature: { preset }\`, which is now \`signature: { type }\``, `Set \`signature: { type: '${type}' }\`${"toleranceSeconds" in signature ? " and `tolerance`, such as `tolerance: '5m'`" : ""}.`]
+  }
+  if (signature.type === "hmac-sha256") return
+  if (signature.type !== "stripe") return [`has an unknown \`signature.type\``, "Set `type: 'hmac-sha256'` or `type: 'stripe'`."]
+  if ("toleranceSeconds" in signature) return ["sets `toleranceSeconds`, which is now `tolerance`", "Set `tolerance` to a duration, such as `tolerance: '5m'`."]
+  if (signature.tolerance === undefined) return
+  try {
+    parseDuration(signature.tolerance as Duration, "tolerance")
+  }
+  catch {
+    return ["sets a `tolerance` that is not a duration", "Set `tolerance` to a duration, such as `tolerance: '5m'` or `tolerance: '30s'`."]
+  }
+}
+
+function validateWebhookVerification(kind: string, webhook: Record<string, unknown>): void {
+  const { header, secret, signature } = webhook
+  const fail = (problem: string, fix = verifyHint) => {
+    throw channelsErrorDiagnostics.CHANNELS_C0011({ message: `The "${kind}" webhook adapter ${problem}. ${fix}` })
+  }
+  if (secret === false) {
+    if (signature !== undefined) fail("sets `secret: false` and a `signature`, so it does not verify requests", "Remove `signature` to accept unsigned requests, or set a `secret`.")
+    return
+  }
+  if (signature === undefined && secret === undefined) fail("has no `signature` and no `secret`, so anyone can send it events")
+  if (signature === undefined) fail("has a `secret` but no `signature`, so it cannot verify requests")
+  if (secret === undefined) fail("has a `signature` but no `secret`, so it cannot verify requests")
+  if (typeof secret === "string" && !variableName.test(secret)) {
+    fail("has a `secret` string that is not a server variable name", "Set `secret` to the name of the server variable that holds the secret, such as `secret: 'PREFECT_WEBHOOK_SECRET'`, or to a function that returns it, such as `secret: () => useServerEnv().prefect.webhookSecret`.")
+  }
+  const problem = signatureProblem(signature)
+  if (problem) fail(...problem)
+  if (signature === "token" && (typeof header !== "string" || !header.trim())) {
+    fail("uses `signature: 'token'`, which needs a `header`", "Set `header` to the header that carries the secret, such as `header: 'x-gitlab-token'`.")
+  }
+}
+
+export function validateChannelDefinition(value: unknown): asserts value is ChannelDefinitionOptions {
+  if (!isObject(value)) {
+    throw channelsErrorDiagnostics.CHANNELS_C0001({ message: "`defineChannel()` expects an object with an `adapter`." })
+  }
+  const adapter = value.adapter
+  if (!isObject(adapter) || typeof adapter.kind !== "string" || !adapter.kind.trim()) {
+    throw channelsErrorDiagnostics.CHANNELS_C0007({ message: "`defineChannel()` needs an `adapter` with a non-empty `kind`, such as `stripe()`, `webhook()`, or `slack()` from `vite-hub/channels/adapters`, or `{ kind, send }`." })
+  }
+  if (adapter.send !== undefined && typeof adapter.send !== "function") {
+    throw channelsErrorDiagnostics.CHANNELS_C0008({ message: `The "${adapter.kind}" adapter \`send\` must be a function.` })
+  }
+  if (isWebhookChannelAdapter(adapter)) validateWebhookVerification(adapter.kind, adapter.webhook)
+  if (value.on === undefined) return
+  if (!isObject(value.on)) {
+    throw channelsErrorDiagnostics.CHANNELS_C0009({ message: "`defineChannel({ on })` expects an object of targets by event name." })
+  }
+  for (const [name, target] of Object.entries(value.on)) {
+    if (!name.trim()) {
+      throw channelsErrorDiagnostics.CHANNELS_C0009({ message: "`defineChannel({ on })` event names must be non-empty." })
+    }
+    if (typeof target === "function") {
+      if (!isWebhookChannelAdapter(adapter)) {
+        throw channelsErrorDiagnostics.CHANNELS_C0010({ message: `The \`on\` handler "${name}" needs an adapter that receives webhooks, such as \`webhook()\` or \`stripe()\`. The "${adapter.kind}" adapter sends its messages to the Agent that lists the Channel. Use \`defineChannelTrigger()\` for a custom trigger.` })
+      }
+      continue
+    }
+    if (!isObject(target) || typeof target.invoke !== "function") {
+      throw channelsErrorDiagnostics.CHANNELS_C0009({ message: `The \`on\` target "${name}" must be a function or a trigger from \`defineChannelTrigger()\`.` })
     }
   }
-
-  if (definition.defaultConnector !== undefined && !connectorNames.includes(definition.defaultConnector)) {
-    throw channelsErrorDiagnostics.CHANNELS_C0005({ message: `Channel default connector "${definition.defaultConnector}" is not configured.` })
-  }
 }
 
 /**
- * Defines an outbound Channel: a named destination that sends text through one of its connectors.
- * Agent Channel Kinds use `defineChannel()` from `@vite-hub/agent/channels` instead.
+ * Defines a Channel: one connection to a platform, in both directions. Put it in `server/channels/<name>.ts`.
+ * Inbound events go to the targets in `on`, or to the Agent that lists the Channel. `useChannel(name).send()` sends
+ * through the adapter.
+ *
+ * @example
+ * export default defineChannel({
+ *   adapter: stripe(),
+ *   on: { 'checkout.session.completed': event => sendQueue('fulfil', event.data) },
+ * })
  */
-export function defineOutboundChannel<
-  TConnectors extends ChannelConnectorMap,
-  TDefault extends keyof TConnectors & string = never,
->(
-  definition: ChannelDefinition<TConnectors, TDefault>,
-): ChannelDefinition<TConnectors, TDefault> {
+export function defineChannel<TAdapter extends ChannelAdapter<never, never>>(
+  definition: ChannelDefinitionOptions<TAdapter>,
+): ChannelDefinition<TAdapter> {
   validateChannelDefinition(definition)
-  return definition
+  return Object.defineProperty({ ...definition }, channelDefinitionBrand, { value: true }) as ChannelDefinition<TAdapter>
 }
-
-/**
- * @deprecated Use `defineOutboundChannel()`. This alias will be removed in the next release.
- */
-export const defineChannel: typeof defineOutboundChannel = defineOutboundChannel

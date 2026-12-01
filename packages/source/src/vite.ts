@@ -1,51 +1,124 @@
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises"
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import {
   resolveViteHubProjectRoot,
+  VITEHUB_APP_BASE_URL,
   VITEHUB_NITRO_CONFIG_CONTEXT,
   VITEHUB_PROJECT_ROOT,
   VITEHUB_SERVER_DIRS,
 } from "@vite-hub/internal/build/vite"
-import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
-import { findExportNames } from "mlly"
+import { exportNames } from "@vite-hub/internal/build/scan-module"
+import type { ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
+import type { ContributionContext } from "@vite-hub/internal/contributions"
+import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS, type ViteHubHintsConfig } from "@vite-hub/internal/hints"
+import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
+import { ownModule } from "@vite-hub/internal/build/paths"
+import { isRecord } from "@vite-hub/internal/object"
 
-import type { Plugin } from "vite"
-import { encodeCollectionRouteSegment } from "./internal/collection-route.ts"
+import type { Plugin, ResolvedConfig, UserConfig } from "vite"
+import { installContentTypesWriter } from "./internal/content-types-writer.ts"
+import { renderContentTypesPlugin } from "./internal/content-types-plugin.injected.ts"
+import { inspectCollectionDefinitions } from "./inspect.ts"
+import { BUNDLED_GLOB_ID_PATTERN, findGlobCalls, loadBundledGlob, rewriteGlobCalls } from "./internal/bundle-glob.ts"
+import { collectCollectionFiles, discoverCollections, inspectCollectionSource } from "./internal/collection-discovery.ts"
+import type { DiscoveredCollection } from "./internal/collection-discovery.ts"
+import { discoverSources } from "./internal/source-discovery.ts"
+import type { DiscoveredSource } from "./internal/source-discovery.ts"
+import { collectionRoutePath } from "./internal/collection-route.ts"
 import { sourceErrorDiagnostics } from "./error-diagnostics.ts"
 
+export { inspectCollectionDefinitions, type CollectionInspectionOptions } from "./inspect.ts"
+
 const collectionTypesEntry = ".vitehub/types/source/collections.d.ts"
-const collectionTypesPackageEntry = ".vitehub/types/source/vitehub-source-registry.d.ts"
-const legacyCollectionTypesEntry = ".vitehub/source/collections.d.ts"
+const sourceTypesEntry = ".vitehub/types/source/sources.d.ts"
+const sourceRegistryEntry = ".vitehub/source/registry.mjs"
+const retiredCollectionTypesWrapper = ".vitehub/types/source/vitehub-source-registry.d.ts"
 const collectionRoutesDirectory = ".vitehub/source/routes"
 const contentRouteEntry = ".vitehub/content/route.mjs"
-// Auth owns this virtual module. Generated routes import it only when Auth is enabled.
+const contentPreviewEntry = ".vitehub/content/preview.mjs"
+const contentSitemapEntry = ".vitehub/content/sitemap.mjs"
+const contentRobotsEntry = ".vitehub/content/robots.mjs"
+const contentMarkdownEntry = ".vitehub/content/markdown.mjs"
+const contentRssEntry = ".vitehub/content/rss.mjs"
+const contentMcpEntry = ".vitehub/content/mcp.mjs"
+const contentLlmsEntry = ".vitehub/content/llms.mjs"
+const contentSqliteEntry = ".vitehub/content/sqlite.mjs"
+const contentGitHubWebhookEntry = ".vitehub/content/github-webhook.mjs"
+const contentPrewarmQueueEntry = ".vitehub/content/prewarm-queue.mjs"
+const contentPrewarmQueue = "vitehub-content-prewarm"
+const contentPreviewRoutesEntry = ".vitehub/content/preview-routes.mjs"
+const contentTypesPluginEntry = ".vitehub/content/types.mjs"
+const contentTypesEntry = ".vitehub/types/content.d.ts"
 const authServerModuleId = "#vitehub/auth/server"
 const initialHostRefreshRetryDelay = 25
 const maximumHostRefreshRetryDelay = 1_000
 const hostRestartOwnerSettlementTimeout = 30_000
 
-export interface GeneratedSourceHandler {
+/** A file ViteHub generates for Nitro: a route handler, or a Nitro plugin such as the Content preview scope. */
+export type GeneratedSourceHandler = GeneratedSourceRoute | GeneratedSourcePlugin
+
+export interface GeneratedSourceRoute {
   handler: string
-  method?: "get"
+  method?: "get" | "post"
+  /** Runs for every request and passes through when it does not answer, as Content's `<url>.md` copies do. */
+  middleware?: true
+  /**
+   * `false` loads the handler when the server starts. Middleware that reads the response of later handlers needs it,
+   * because a lazy handler does not receive `next`. Such a handler must load heavy modules itself, on demand.
+   */
+  lazy?: false
+  /** The Nitro route meta, such as `ownAccessRouteMeta` for a route that checks its own access. */
+  meta?: object
+  plugin?: never
   route: string
+}
+
+/** A generated Nitro plugin. It registers no route, so it never conflicts with one. */
+export interface GeneratedSourcePlugin {
+  handler: string
+  method?: never
+  plugin: true
+  /** Install request interception before an async plugin can let the server accept requests. */
+  position?: "start" | "end"
+  route?: never
 }
 
 export interface SourceGenerationOptions {
   /** Pass Auth's `withAuthorization` to generated Collection routes. Requires the Auth Vite plugin. */
   auth?: boolean
+  /** The routes that the app serves for the whole site, with the Content pages, so Content does not add them. */
+  appSeo?: { sitemap?: boolean, robots?: boolean }
   contentImportBase?: string
   importBase?: string
   projectRoot: string
   serverDirs?: string[]
+  /**
+   * The app has ViteHub Queue: the GitHub push webhook of Content sends the pages that a push changed to the
+   * `vitehub-content-prewarm` Queue. Without it, the webhook prewarms them itself.
+   */
+  queue?: boolean
+  /** The import of `defineQueue` and `dynamicQueue`, such as `vite-hub/queue`. */
+  queueImport?: string
 }
 
 export interface SourceVitePluginOptions {
   /** Pass Auth's `withAuthorization` to generated Collection routes when the Auth Vite plugin has a Definition. */
-  auth?: boolean | ((input: { configuredAuth?: boolean, projectRoot: string, serverDirs?: string[] }) => boolean)
+  auth?: boolean | ((input: { projectRoot: string, serverDirs?: string[] }) => boolean)
+  /** The routes that the app serves for the whole site, with the Content pages, so Content does not add them. */
+  appSeo?: { sitemap?: boolean, robots?: boolean }
   contentImportBase?: string
   importBase?: string
+  /** The app has ViteHub Queue, so Content prewarms the pages of a GitHub push through it. */
+  queue?: boolean
+  /** The import of `defineQueue` and `dynamicQueue`. Defaults to `@vite-hub/queue`. */
+  queueImport?: string
+}
+
+/** The discovered `server/content.ts` file. Its default export is the Content runtime. */
+export interface ContentDefinitionFile {
+  handler: string
 }
 
 export type GeneratedSourceHandlersListener = (handlers: GeneratedSourceHandler[]) => Promise<void> | void
@@ -55,29 +128,24 @@ export interface GeneratedSourceHandlersListenerOptions {
   projectRoot?: string
 }
 
-interface DiscoveredCollection {
-  exportName: string
-  file: string
-  name: string
-}
-
 interface NitroGeneratedConfig {
-  handlers?: Array<{ handler: string, method?: string, route?: string }>
+  handlers?: Array<{ handler: string, method?: string, middleware?: boolean, route?: string }>
   modules?: unknown[]
+  plugins?: unknown[]
 }
 
 interface SourceNitroHost extends NitroRouteGuard {
-  options: NitroGeneratedConfig
+  options: NitroGeneratedConfig & NonNullable<NitroRouteGuard["options"]>
   routing: { sync(): void }
 }
 
 interface NitroRouteGuard {
-  hooks: { hook(name: "build:before", callback: () => void): void }
-  scannedHandlers: Array<{ method?: string, route?: string }>
+  options?: { dev?: boolean, runtimeConfig?: Record<string, unknown> }
+  hooks: { hook(name: "build:before" | "close", callback: () => void | Promise<void>): void }
+  scannedHandlers: Array<{ method?: string, middleware?: boolean, route?: string }>
 }
 
 interface SourcePluginConfig {
-  auth?: false | Record<string, never>
   base?: string
   define?: Record<string, string>
   nitro?: unknown
@@ -103,9 +171,18 @@ async function snapshotGeneratedSourceArtifacts(projectRoot: string): Promise<Ge
   const files = new Map<string, string>()
   const fixedEntries = [
     collectionTypesEntry,
-    collectionTypesPackageEntry,
-    legacyCollectionTypesEntry,
+    sourceTypesEntry,
+    sourceRegistryEntry,
     contentRouteEntry,
+    contentPreviewEntry,
+    contentSitemapEntry,
+    contentRobotsEntry,
+    contentMarkdownEntry,
+    contentRssEntry,
+    contentLlmsEntry,
+    contentSqliteEntry,
+    contentTypesPluginEntry,
+    contentTypesEntry,
   ]
   for (const entry of fixedEntries) {
     const path = resolve(projectRoot, entry)
@@ -134,9 +211,18 @@ async function restoreGeneratedSourceArtifacts(
   await rm(routesDirectory, { force: true, recursive: true })
   for (const entry of [
     collectionTypesEntry,
-    collectionTypesPackageEntry,
-    legacyCollectionTypesEntry,
+    sourceTypesEntry,
+    sourceRegistryEntry,
     contentRouteEntry,
+    contentPreviewEntry,
+    contentSitemapEntry,
+    contentRobotsEntry,
+    contentMarkdownEntry,
+    contentRssEntry,
+    contentLlmsEntry,
+    contentSqliteEntry,
+    contentTypesPluginEntry,
+    contentTypesEntry,
   ]) {
     const path = resolve(projectRoot, entry)
     if (!snapshot.files.has(path)) await rm(path, { force: true })
@@ -151,18 +237,20 @@ function methodsOverlap(left: string | undefined, right: string | undefined): bo
   return !left || !right || left.toLowerCase() === right.toLowerCase()
 }
 
-function generatedRouteOwner(handler: GeneratedSourceHandler): "Collection" | "Content" {
-  return handler.route === "/api/content/**" ? "Content" : "Collection"
+function generatedRouteOwner(handler: GeneratedSourceRoute): "Collection" | "Content" {
+  return handler.middleware || handler.route === "/api/content/**" || handler.route === "/_vitehub/content/github" || handler.route === "/sitemap.xml" || handler.route === "/robots.txt" || handler.route === "/rss.xml" || handler.route === "/mcp" ? "Content" : "Collection"
 }
 
-function generatedRouteDescription(handler: GeneratedSourceHandler): string {
+function generatedRouteDescription(handler: GeneratedSourceRoute): string {
   return handler.method ? `${handler.method.toUpperCase()} handler` : "handler"
 }
 
 function assertGeneratedRoutes(nitro: NitroRouteGuard, generatedHandlers: GeneratedSourceHandler[]): void {
   for (const generatedHandler of generatedHandlers) {
+    if (generatedHandler.plugin || generatedHandler.middleware) continue
     const duplicate = nitro.scannedHandlers.some(candidate =>
-      candidate.route === generatedHandler.route
+      !candidate.middleware
+      && candidate.route === generatedHandler.route
       && methodsOverlap(candidate.method, generatedHandler.method))
     if (duplicate) {
       throw sourceErrorDiagnostics.SOURCE_B0001({ message: `[vitehub] Generated ${generatedRouteOwner(generatedHandler)} route ${JSON.stringify(generatedHandler.route)} conflicts with an existing ${generatedRouteDescription(generatedHandler)}. Remove the matching server route.` })
@@ -173,8 +261,10 @@ function assertGeneratedRoutes(nitro: NitroRouteGuard, generatedHandlers: Genera
 function generatedRouteGuard(generatedHandlers: GeneratedSourceHandler[]) {
   return {
     name: "vite-hub/generated-route-guard",
-    setup(nitro: NitroRouteGuard) {
+    async setup(nitro: NitroRouteGuard) {
       nitro.hooks.hook("build:before", () => assertGeneratedRoutes(nitro, generatedHandlers))
+      const typesPlugin = generatedHandlers.find(handler => handler.plugin && handler.handler.replaceAll("\\", "/").endsWith(`/${contentTypesPluginEntry}`))
+      if (typesPlugin) await installContentTypesWriter(nitro, typesPlugin.handler)
     },
   }
 }
@@ -187,21 +277,29 @@ export function mergeGeneratedSourceNitroConfig(
   if (Object(value) === value && !Array.isArray(value)) Object.assign(nitro, value)
   if (generatedHandlers.length === 0) return nitro
   const kit = createNitroServerKit(nitro)
-  // SAFETY: The kit materializes Nitro handler entries as the generated source handler shape.
-  const handlers = kit.config.handlers as Array<GeneratedSourceHandler>
+  // SAFETY: The kit materializes Nitro handler entries as the generated route shape, plus Nitro's middleware flag.
+  const handlers = kit.config.handlers as Array<GeneratedSourceRoute & { middleware?: boolean }>
 
   for (const handler of generatedHandlers) {
+    if (handler.plugin) {
+      kit.addPlugin(handler.handler, handler.position)
+      continue
+    }
     const exact = handlers.some(candidate =>
       candidate.handler === handler.handler
       && candidate.route === handler.route
       && candidate.method?.toLowerCase() === handler.method?.toLowerCase())
     if (exact) continue
-    const duplicate = handlers.some(candidate =>
-      candidate.route === handler.route && methodsOverlap(candidate.method, handler.method))
+    const duplicate = handler.middleware ? undefined : handlers.find(candidate =>
+      !candidate.middleware && candidate.route === handler.route && methodsOverlap(candidate.method, handler.method))
+    if (duplicate && handler.route === "/mcp") {
+      const other = duplicate.handler.replaceAll("\\", "/").includes("/.vitehub/nitro/mcp/") ? "the app MCP server of vitehub({ mcp })" : `the handler ${duplicate.handler}`
+      throw sourceErrorDiagnostics.SOURCE_B0010({ route: handler.route, other })
+    }
     if (duplicate) {
       throw sourceErrorDiagnostics.SOURCE_B0002({ message: `[vitehub] Generated ${generatedRouteOwner(handler)} route ${JSON.stringify(handler.route)} conflicts with an existing ${generatedRouteDescription(handler)}. Remove the matching server route.` })
     }
-    kit.addHandler(handler)
+    kit.addHandler({ ...handler, lazy: handler.lazy ?? true })
   }
 
   const modules = Array.isArray(nitro.modules) ? [...nitro.modules] : []
@@ -222,58 +320,9 @@ export function toTypeModuleSpecifier(file: string): string {
   return file.replaceAll("\\", "/")
 }
 
-async function collectCollectionFiles(directory: string): Promise<string[]> {
-  let entries
-  try {
-    entries = await readdir(directory, { withFileTypes: true })
-  }
-  catch (error) {
-    if (error instanceof Error && Reflect.get(error, "code") === "ENOENT") return []
-    throw error
-  }
-  const files: string[] = []
-  for (const entry of entries) {
-    const path = join(directory, entry.name)
-    if (entry.isDirectory()) files.push(...await collectCollectionFiles(path))
-    else if (entry.isFile() && /\.(?:[cm]?[jt]s)$/.test(entry.name) && !/\.d\.[cm]?ts$/.test(entry.name)) files.push(path)
-  }
-  return files
-}
-
-async function discoverCollections(options: SourceGenerationOptions): Promise<DiscoveredCollection[]> {
-  const serverDirs = options.serverDirs === undefined
-    ? [resolve(options.projectRoot, "server")]
-    : options.serverDirs.map(directory => resolve(options.projectRoot, directory))
-  const collections = (await Promise.all(serverDirs.map(async (serverDir) => {
-    const directory = resolve(serverDir, "collections")
-    return await Promise.all((await collectCollectionFiles(directory)).sort().map(async (file) => {
-      const extension = extname(file)
-      const exportName = basename(file, extension)
-      if (!/^[A-Z_$][\w$]*$/i.test(exportName)) {
-        throw sourceErrorDiagnostics.SOURCE_B0003({ message: `[vitehub] Collection file ${JSON.stringify(relative(options.projectRoot, file))} must use a valid JavaScript identifier as its filename.` })
-      }
-      const name = relative(directory, file).slice(0, -extension.length).replaceAll("\\", "/")
-      if (!findExportNames(await readFile(file, "utf8")).includes(exportName)) {
-        throw sourceErrorDiagnostics.SOURCE_B0004({ message: `[vitehub] Collection file ${JSON.stringify(relative(options.projectRoot, file))} must export a Collection named ${JSON.stringify(exportName)} to match its filename.` })
-      }
-      return { exportName, file, name }
-    }))
-  }))).flat().sort((left, right) => left.name.localeCompare(right.name))
-
-  const generatedPaths = new Map<string, DiscoveredCollection>()
-  for (const collection of collections) {
-    const generatedPath = `${collection.name}.mjs`.toLowerCase()
-    const previous = generatedPaths.get(generatedPath)
-    if (previous?.name === collection.name) {
-      throw sourceErrorDiagnostics.SOURCE_B0005({ message: `[vitehub] Collection name ${JSON.stringify(collection.name)} is defined in more than one server directory.` })
-    }
-    if (previous) {
-      const [firstName, secondName] = [previous.name, collection.name].sort()
-      throw sourceErrorDiagnostics.SOURCE_B0006({ message: `[vitehub] Collection names ${JSON.stringify(firstName)} and ${JSON.stringify(secondName)} generate the same route module on case-insensitive filesystems.` })
-    }
-    generatedPaths.set(generatedPath, collection)
-  }
-  return collections
+/** Inspects the named Collection export without running application code. The docs snippet check calls it. */
+export function inspectCollectionModule(file: string, source: string, exportName: string): { exported: boolean, routeEnabled: boolean } {
+  return inspectCollectionSource(file, source, exportName)
 }
 
 async function writeFileIfChanged(path: string, contents: string): Promise<void> {
@@ -294,22 +343,21 @@ async function writeCollectionArtifacts(
   collections: DiscoveredCollection[],
 ): Promise<GeneratedSourceHandler[]> {
   const output = resolve(options.projectRoot, collectionTypesEntry)
-  const packageOutput = resolve(options.projectRoot, collectionTypesPackageEntry)
-  await rm(resolve(options.projectRoot, legacyCollectionTypesEntry), { force: true })
   const routesDirectory = resolve(options.projectRoot, collectionRoutesDirectory)
+  await rm(resolve(options.projectRoot, retiredCollectionTypesWrapper), { force: true })
   if (collections.length === 0) {
     await Promise.all([
       rm(output, { force: true }),
-      rm(packageOutput, { force: true }),
       rm(routesDirectory, { force: true, recursive: true }),
     ])
     return []
   }
 
+  const routedCollections = collections.filter(collection => collection.route)
   await writeFileIfChanged(output, [
     "declare global {",
     "  interface ViteHubCollectionMap {",
-    ...collections.map(({ exportName, file, name }) =>
+    ...routedCollections.map(({ exportName, file, name }) =>
       `    ${JSON.stringify(name)}: typeof import(${JSON.stringify(toTypeModuleSpecifier(file))})[${JSON.stringify(exportName)}]`),
     "  }",
     "}",
@@ -317,12 +365,11 @@ async function writeCollectionArtifacts(
     "export {}",
     "",
   ].join("\n"))
-  await writeFileIfChanged(packageOutput, '/// <reference path="./collections.d.ts" />\n')
 
-  const expectedRoutes = new Set(collections.map(({ name }) => resolve(routesDirectory, `${name}.mjs`)))
+  const expectedRoutes = new Set(routedCollections.map(({ name }) => resolve(routesDirectory, `${name}.mjs`)))
   const existingRoutes = await collectCollectionFiles(routesDirectory)
   await Promise.all(existingRoutes.filter(file => !expectedRoutes.has(file)).map(file => rm(file, { force: true })))
-  return await Promise.all(collections.map(async ({ exportName, file, name }) => {
+  return await Promise.all(routedCollections.map(async ({ exportName, file, name }) => {
     const handler = resolve(routesDirectory, `${name}.mjs`)
     await writeFileIfChanged(handler, [
       `import { defineCollectionHandler } from ${JSON.stringify(`${options.importBase ?? "@vite-hub/source"}/server`)}`,
@@ -337,12 +384,46 @@ async function writeCollectionArtifacts(
     return {
       handler,
       method: "get" as const,
-      route: `/api/${name.split("/").map(encodeCollectionRouteSegment).join("/")}`,
+      route: collectionRoutePath(name),
     }
   }))
 }
 
-async function discoverContent(options: SourceGenerationOptions): Promise<string | undefined> {
+async function writeSourceArtifacts(options: SourceGenerationOptions, sources: DiscoveredSource[]): Promise<GeneratedSourceHandler[]> {
+  const types = resolve(options.projectRoot, sourceTypesEntry)
+  const registry = resolve(options.projectRoot, sourceRegistryEntry)
+  if (sources.length === 0) {
+    await Promise.all([types, registry].map(path => rm(path, { force: true })))
+    return []
+  }
+  await writeFileIfChanged(types, [
+    "declare global {",
+    "  interface ViteHubSourceMap {",
+    ...sources.map(({ file, name }) => `    ${JSON.stringify(name)}: typeof import(${JSON.stringify(toTypeModuleSpecifier(file))})["default"]`),
+    "  }",
+    "}",
+    "",
+    "export {}",
+    "",
+  ].join("\n"))
+  await writeFileIfChanged(registry, [
+    `import { registerSourceLoaders } from ${JSON.stringify(toRuntimeModuleSpecifier(ownModule(import.meta.url, "internal/registry")))}`,
+    "",
+    "registerSourceLoaders({",
+    ...sources.map(({ file, name }) => `  [${JSON.stringify(name)}]: () => import(${JSON.stringify(toRuntimeModuleSpecifier(file))}),`),
+    "})",
+    "",
+    "export default () => {}",
+    "",
+  ].join("\n"))
+  return [{ handler: registry, plugin: true, position: "start" }]
+}
+
+/**
+ * Find the `server/content.{ts,js}` file whose default export is the application Content runtime. Returns undefined when
+ * the project has none. The generated `/api/content/**` route and the Console content editor import the same file.
+ */
+export async function findContentEntry(options: Pick<SourceGenerationOptions, "projectRoot" | "serverDirs">): Promise<string | undefined> {
   const serverDirs = options.serverDirs === undefined
     ? [resolve(options.projectRoot, "server")]
     : options.serverDirs.map(directory => resolve(options.projectRoot, directory))
@@ -364,10 +445,223 @@ async function discoverContent(options: SourceGenerationOptions): Promise<string
   if (candidates.length > 1) throw sourceErrorDiagnostics.SOURCE_B0007({ message: "[vitehub] Content is defined in more than one server directory." })
   const file = candidates[0]
   if (!file) return
-  if (!findExportNames(await readFile(file, "utf8")).includes("content")) {
-    throw sourceErrorDiagnostics.SOURCE_B0008({ message: `[vitehub] Content file ${JSON.stringify(relative(options.projectRoot, file))} must export a Comark Content instance named "content".` })
+  const exports = exportNames(await readFile(file, "utf8"), file)
+  if (!exports.includes("default")) {
+    const name = JSON.stringify(relative(options.projectRoot, file))
+    if (exports.includes("content")) {
+      throw sourceErrorDiagnostics.SOURCE_B0009({ message: `[vitehub] Content file ${name} exports \`content\` by name. Content is now the default export: \`export default defineContent({ ... })\`.` })
+    }
+    throw sourceErrorDiagnostics.SOURCE_B0008({ message: `[vitehub] Content file ${name} must default-export the result of defineContent(): \`export default defineContent({ ... })\`.` })
   }
   return file
+}
+
+/** What a Content module's `defineContent()` call may define, as far as reading the file without running it can tell. */
+export interface ContentEntryFeatures {
+  /** Public HTTP route. True unless `route` is literally false. */
+  route: boolean
+  /** Editable `collections`. True when discovery cannot follow the options. */
+  collections: boolean
+  /** `seo: { sitemap }` that is not literally false. */
+  sitemap: boolean
+  /** `seo: { robots }` that is not literally false. */
+  robots: boolean
+  /** `seo: { markdown }` that is not literally false, or `seo: { llms }` on, whose links need the Markdown copies. */
+  markdown: boolean
+  /** `seo: { rss }` that is not literally false. */
+  rss: boolean
+  /** Whether `seo.mcp` is enabled, or unknown when discovery cannot follow its value. */
+  mcp: boolean | "unknown"
+  /** `seo: { llms }` that is not literally false. */
+  llms: boolean
+  /** `live` that is not literally false: Content edits Markdown documents live where Realtime has a room authority. */
+  live: boolean
+  /** `previews` that is set and not literally false: Content serves refs of its `github()` Source at `/tree`, `/blob`, and `/pr` URLs. */
+  previews: boolean
+  /** The module imports `sqlite` from `vite-hub/content/sqlite`, so SQLite WASM must load when a Worker starts. */
+  sqlite: boolean
+  /** The module imports `github` from `vite-hub/source`, so a push webhook route can move the head of its Sources. */
+  github: boolean
+}
+
+type AstNode = Record<string, unknown> & { type?: unknown }
+
+const contentModules: ReadonlySet<string> = new Set(["vite-hub/content", "@vite-hub/content"])
+
+function isAstNode(value: unknown): value is AstNode {
+  return value !== null && Object(value) === value && !Array.isArray(value)
+}
+
+function astNodes(value: unknown): AstNode[] {
+  return Array.isArray(value) ? value.filter(isAstNode) : []
+}
+
+function astName(node: unknown): string | undefined {
+  if (!isAstNode(node)) return
+  if (node.type === "Identifier" && String(node.name) === node.name) return node.name
+  if (node.type === "Literal" && String(node.value) === node.value) return node.value
+}
+
+function unwrapAst(node: unknown): unknown {
+  let current = node
+  while (isAstNode(current) && ["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "ParenthesizedExpression"].includes(String(current.type))) {
+    current = current.expression
+  }
+  return current
+}
+
+/**
+ * Read the `defineContent()` call that the default export holds. Collections count as present unless the call
+ * provably has no non-empty `collections` object. SEO routes count only when the call has a `seo` option: a literal
+ * `sitemap`, `robots`, `markdown`, `rss`, `mcp`, or `llms` that is not `false`, or a `seo` value that discovery cannot follow.
+ */
+export function inspectContentModule(program: unknown, contentImportBase?: string): ContentEntryFeatures {
+  return { ...inspectContentOptions(program, contentImportBase), sqlite: importsContentSqlite(program, contentImportBase), github: importsGitHubSource(program) }
+}
+
+const sourceModules: ReadonlySet<string> = new Set(["vite-hub/source", "@vite-hub/source"])
+
+function importsGitHubSource(program: unknown): boolean {
+  return (isAstNode(program) ? astNodes(program.body) : []).some(statement => statement.type === "ImportDeclaration"
+    && isAstNode(statement.source) && sourceModules.has(String(statement.source.value))
+    && astNodes(statement.specifiers).some(specifier => specifier.type === "ImportSpecifier" && astName(specifier.imported) === "github"))
+}
+
+function importsContentSqlite(program: unknown, contentImportBase?: string): boolean {
+  const bases = contentImportBase ? new Set([...contentModules, contentImportBase]) : contentModules
+  const modules = new Set([...bases].map(base => `${base}/sqlite`))
+  return (isAstNode(program) ? astNodes(program.body) : [])
+    .some(statement => statement.type === "ImportDeclaration" && isAstNode(statement.source) && modules.has(String(statement.source.value)))
+}
+
+function inspectContentOptions(program: unknown, contentImportBase?: string): Omit<ContentEntryFeatures, "github" | "sqlite"> {
+  const maybe: Omit<ContentEntryFeatures, "github" | "sqlite"> = { route: true, collections: true, sitemap: false, robots: false, markdown: false, rss: false, mcp: false, llms: false, live: true, previews: false }
+  const body = isAstNode(program) ? astNodes(program.body) : []
+  const constants = new Map<string, unknown>()
+  const defineContentNames = new Set<string>()
+  const defineContentNamespaces = new Set<string>()
+  const modules = contentImportBase ? new Set([...contentModules, contentImportBase]) : contentModules
+  let contentInit: unknown
+  let contentLocal: string | undefined
+  for (const statement of body) {
+    if (statement.type === "ImportDeclaration" && isAstNode(statement.source) && modules.has(String(statement.source.value))) {
+      for (const specifier of astNodes(statement.specifiers)) {
+        if (specifier.type === "ImportSpecifier" && astName(specifier.imported) === "defineContent") {
+          const local = astName(specifier.local)
+          if (local) defineContentNames.add(local)
+        }
+        if (specifier.type === "ImportNamespaceSpecifier") {
+          const local = astName(specifier.local)
+          if (local) defineContentNamespaces.add(local)
+        }
+      }
+    }
+    const exported = statement.type === "ExportNamedDeclaration"
+    const declaration = exported ? statement.declaration : statement
+    if (isAstNode(declaration) && declaration.type === "VariableDeclaration") {
+      for (const declarator of astNodes(declaration.declarations)) {
+        const local = astName(declarator.id)
+        if (local && declaration.kind === "const") constants.set(local, declarator.init)
+      }
+    }
+    if (statement.type === "ExportDefaultDeclaration") {
+      const value = unwrapAst(statement.declaration)
+      if (isAstNode(value) && value.type === "Identifier") contentLocal = astName(value)
+      else contentInit = statement.declaration
+    }
+    if (exported && !statement.source) {
+      for (const specifier of astNodes(statement.specifiers)) {
+        if (astName(specifier.exported) === "default") contentLocal = astName(specifier.local)
+      }
+    }
+  }
+  if (contentInit === undefined && contentLocal) contentInit = constants.get(contentLocal)
+  const resolveNode = (node: unknown): unknown => {
+    const value = unwrapAst(node)
+    const local = isAstNode(value) && value.type === "Identifier" ? astName(value) : undefined
+    return local && constants.has(local) ? unwrapAst(constants.get(local)) : value
+  }
+  const properties = (node: unknown): Map<string, unknown> | undefined => {
+    if (!isAstNode(node) || node.type !== "ObjectExpression") return
+    const result = new Map<string, unknown>()
+    for (const property of Array.isArray(node.properties) ? node.properties : []) {
+      if (!isAstNode(property)) return
+      if (property.type === "SpreadElement") {
+        const spread = properties(resolveNode(property.argument))
+        if (!spread) return
+        for (const [key, value] of spread) result.set(key, value)
+        continue
+      }
+      if (property.type !== "Property" || property.computed) return
+      const key = astName(property.key)
+      if (key) result.set(key, property.value)
+    }
+    return result
+  }
+
+  const call = unwrapAst(contentInit)
+  if (!isAstNode(call) || call.type !== "CallExpression") return maybe
+  const calleeNode = unwrapAst(call.callee)
+  const callee = astName(calleeNode)
+  const namespaceCall = isAstNode(calleeNode)
+    && calleeNode.type === "MemberExpression"
+    && !calleeNode.computed
+    && defineContentNamespaces.has(astName(calleeNode.object) ?? "")
+    && astName(calleeNode.property) === "defineContent"
+  if ((!callee || !defineContentNames.has(callee)) && !namespaceCall) return maybe
+  const [argument, ...rest] = Array.isArray(call.arguments) ? call.arguments : []
+  if (argument === undefined) return { route: true, collections: false, sitemap: false, robots: false, markdown: false, rss: false, mcp: false, llms: false, live: true, previews: false }
+  const options = rest.length ? undefined : properties(resolveNode(argument))
+  if (!options) return { route: true, collections: true, sitemap: true, robots: true, markdown: true, rss: true, mcp: "unknown", llms: true, live: true, previews: true }
+
+  const route = resolveNode(options.get("route"))
+  const live = unwrapAst(options.get("live"))
+  const previews = resolveNode(options.get("previews"))
+  const features: Omit<ContentEntryFeatures, "github" | "sqlite"> = {
+    route: !(isAstNode(route) && route.type === "Literal" && route.value === false),
+    collections: false,
+    sitemap: false,
+    robots: false,
+    markdown: false,
+    rss: false,
+    mcp: false,
+    llms: false,
+    live: !(isAstNode(live) && live.type === "Literal" && live.value === false),
+    previews: options.has("previews") && !(isAstNode(previews) && previews.type === "Literal" && previews.value === false),
+  }
+  if (options.has("collections")) {
+    const value = resolveNode(options.get("collections"))
+    features.collections = !isAstNode(value) || value.type !== "ObjectExpression" || (Array.isArray(value.properties) && value.properties.length > 0)
+  }
+  if (options.has("seo")) {
+    const seo = properties(resolveNode(options.get("seo")))
+    if (!seo) return { ...features, sitemap: true, robots: true, markdown: true, rss: true, mcp: "unknown", llms: true }
+    for (const key of ["sitemap", "robots", "markdown", "rss", "mcp", "llms"] as const) {
+      if (!seo.has(key)) continue
+      const value = key === "mcp" ? resolveNode(seo.get(key)) : unwrapAst(seo.get(key))
+      if (key === "mcp" && (!isAstNode(value) || (value.type !== "Literal" && value.type !== "ObjectExpression"))) features.mcp = "unknown"
+      else features[key] = !(isAstNode(value) && value.type === "Literal" && value.value === false)
+    }
+    if (features.llms) features.markdown = true
+  }
+  return features
+}
+
+async function inspectContentEntryForGeneration(file: string, contentImportBase?: string): Promise<ContentEntryFeatures> {
+  const { parseAst } = await import("vite")
+  const code = await readFile(file, "utf8")
+  return inspectContentModule(parseAst(code, { lang: /\.[cm]?ts$/.test(file) ? "ts" : "js" }), contentImportBase)
+}
+
+/** Read what the Content module defines without running it. A file that does not parse counts as defining everything. */
+export async function inspectContentEntry(file: string, contentImportBase?: string): Promise<ContentEntryFeatures> {
+  try {
+    return await inspectContentEntryForGeneration(file, contentImportBase)
+  }
+  catch (error) {
+    if (!isRecord(error) || error.code !== "PARSE_ERROR") throw error
+    return { route: true, collections: true, sitemap: true, robots: true, markdown: true, rss: true, mcp: "unknown", llms: true, live: true, previews: true, sqlite: false, github: false }
+  }
 }
 
 async function writeContentArtifact(
@@ -375,32 +669,160 @@ async function writeContentArtifact(
   file: string | undefined,
 ): Promise<GeneratedSourceHandler[]> {
   const output = resolve(options.projectRoot, contentRouteEntry)
+  const preview = resolve(options.projectRoot, contentPreviewEntry)
+  const sitemap = resolve(options.projectRoot, contentSitemapEntry)
+  const robots = resolve(options.projectRoot, contentRobotsEntry)
+  const markdown = resolve(options.projectRoot, contentMarkdownEntry)
+  const rss = resolve(options.projectRoot, contentRssEntry)
+  const mcp = resolve(options.projectRoot, contentMcpEntry)
+  const llms = resolve(options.projectRoot, contentLlmsEntry)
+  const sqlite = resolve(options.projectRoot, contentSqliteEntry)
+  const githubWebhook = resolve(options.projectRoot, contentGitHubWebhookEntry)
+  const prewarmQueue = resolve(options.projectRoot, contentPrewarmQueueEntry)
+  const previewRoutes = resolve(options.projectRoot, contentPreviewRoutesEntry)
+  const typesPlugin = resolve(options.projectRoot, contentTypesPluginEntry)
+  const types = resolve(options.projectRoot, contentTypesEntry)
   if (!file) {
-    await rm(output, { force: true })
+    await Promise.all([output, preview, sitemap, robots, markdown, rss, mcp, llms, sqlite, githubWebhook, prewarmQueue, previewRoutes, typesPlugin, types].map(path => rm(path, { force: true })))
     return []
   }
-  await writeFileIfChanged(output, [
-    `import { defineContentHandler } from ${JSON.stringify(options.contentImportBase ?? "@vite-hub/content")}`,
-    `import { content } from ${JSON.stringify(toRuntimeModuleSpecifier(file))}`,
+  const importBase = JSON.stringify(options.contentImportBase ?? "@vite-hub/content")
+  const contentModule = JSON.stringify(toRuntimeModuleSpecifier(file))
+  const inspected = await inspectContentEntryForGeneration(file, options.contentImportBase ?? "@vite-hub/content")
+  const features = { ...inspected, ...options.appSeo?.sitemap ? { sitemap: false } : {}, ...options.appSeo?.robots ? { robots: false } : {} }
+  const sessionUser = (useAuth: string) => `async request => (await ${useAuth}(request).api.getSession({ headers: request.headers }))?.user ?? null`
+  const authImport = options.auth ? [`import { useAuth } from ${JSON.stringify(authServerModuleId)}`] : []
+  const readerOptions = options.auth ? `, { user: ${sessionUser("useAuth")} }` : ""
+  const lazyUser = options.auth ? `user: ${sessionUser(`(await import(${JSON.stringify(authServerModuleId)})).useAuth`)}` : ""
+  if (features.route) await writeFileIfChanged(output, [
+    `import { defineContentHandler } from ${importBase}`,
+    ...authImport,
+    `import content from ${contentModule}`,
     "",
-    "export default defineContentHandler(content)",
+    `export default defineContentHandler(content${readerOptions})`,
     "",
   ].join("\n"))
-  return [{ handler: output, route: "/api/content/**" }]
+  else await rm(output, { force: true })
+  const handlers: GeneratedSourceHandler[] = []
+  await writeFileIfChanged(preview, [
+    `import { defineContentPreviewPlugin } from ${JSON.stringify(`${options.contentImportBase ?? "@vite-hub/content"}/preview`)}`,
+    "",
+    `export default defineContentPreviewPlugin(() => import(${contentModule}).then(module => module.default))`,
+    "",
+  ].join("\n"))
+  handlers.push({ handler: preview, plugin: true })
+  if (features.sqlite) {
+    await writeFileIfChanged(sqlite, [
+      `import { sqlite } from ${JSON.stringify(`${options.contentImportBase ?? "@vite-hub/content"}/sqlite`)}`,
+      "",
+      "// Returning the import keeps it in the bundle. A bare import is dropped, because the packages have no side effects.",
+      "export default () => sqlite",
+      "",
+    ].join("\n"))
+    handlers.push({ handler: sqlite, plugin: true })
+  }
+  else await rm(sqlite, { force: true })
+  await writeFileIfChanged(typesPlugin, renderContentTypesPlugin(importBase, contentModule))
+  handlers.push({ handler: typesPlugin, plugin: true })
+  if (!await readFile(types, "utf8").then(() => true, () => false)) await writeFileIfChanged(types, "export {}\n")
+  if (features.route) handlers.push({ handler: output, route: "/api/content/**" })
+  if (features.github) {
+    const queueImport = JSON.stringify(options.queueImport ?? "@vite-hub/queue")
+    await writeFileIfChanged(githubWebhook, options.queue
+      ? [
+          `import { defineContentGitHubWebhookHandler } from ${importBase}`,
+          `import { dynamicQueue } from ${queueImport}`,
+          `import content from ${contentModule}`,
+          "",
+          `export default defineContentGitHubWebhookHandler(content, { prewarm: job => dynamicQueue.send(${JSON.stringify(contentPrewarmQueue)}, job) })`,
+          "",
+        ].join("\n")
+      : [
+          `import { defineContentGitHubWebhookHandler } from ${importBase}`,
+          `import content from ${contentModule}`,
+          "",
+          "export default defineContentGitHubWebhookHandler(content)",
+          "",
+        ].join("\n"))
+    handlers.push({ handler: githubWebhook, meta: { ...ownAccessRouteMeta }, method: "post", route: "/_vitehub/content/github" })
+  }
+  else await rm(githubWebhook, { force: true })
+  if (!features.github || !options.queue) await rm(prewarmQueue, { force: true })
+  if (features.previews) {
+    await writeFileIfChanged(previewRoutes, [
+      `import { defineContentPreviewRoutesPlugin } from ${JSON.stringify(`${options.contentImportBase ?? "@vite-hub/content"}/preview`)}`,
+      'import { useRuntimeConfig } from "nitro/runtime-config"',
+      "",
+      `export default defineContentPreviewRoutesPlugin(() => import(${contentModule}).then(module => module.default), { app: useRuntimeConfig().app${lazyUser ? `, ${lazyUser}` : ""} })`,
+      "",
+    ].join("\n"))
+    handlers.push({ handler: previewRoutes, plugin: true, position: "start" })
+  }
+  else await rm(previewRoutes, { force: true })
+  for (const [enabled, path, helper, routes] of [
+    [features.sitemap, sitemap, "defineContentSitemapHandler", ["/sitemap.xml"]],
+    [features.robots, robots, "defineContentRobotsHandler", ["/robots.txt"]],
+    [features.rss, rss, "defineContentRssHandler", ["/rss.xml"]],
+    [features.mcp, mcp, "defineContentMcpHandler", ["/mcp"]],
+    [features.llms, llms, "defineContentLlmsHandler", ["/llms.txt", "/llms-full.txt", "/:locale/llms-full.txt", "/sitemap.md"]],
+  ] as const) {
+    if (!enabled) {
+      await rm(path, { force: true })
+      continue
+    }
+    const conditionalMcp = routes[0] === "/mcp" && enabled === "unknown"
+    const helperOptions = helper === "defineContentRobotsHandler" ? "" : readerOptions
+    await writeFileIfChanged(path, [
+      `import { ${helper} } from ${importBase}`,
+      ...helperOptions ? authImport : [],
+      `import content from ${contentModule}`,
+      "",
+      ...conditionalMcp ? [
+        `const handler = ${helper}(content${helperOptions})`,
+        "export default async event => {",
+        "  if (!content.seo?.mcp) return",
+        "  return await handler.fetch(event.req)",
+        "}",
+      ] : [`export default ${helper}(content${helperOptions})`],
+      "",
+    ].join("\n"))
+    for (const route of routes) handlers.push(conditionalMcp ? { handler: path, middleware: true, route } : route === "/mcp" ? { handler: path, route } : { handler: path, method: "get", route })
+  }
+  if (features.markdown) {
+    await writeFileIfChanged(markdown, [
+      `import { defineContentMarkdownHandler } from ${JSON.stringify(`${options.contentImportBase ?? "@vite-hub/content"}/markdown`)}`,
+      `import { serverFetch } from "nitro"`,
+      "",
+      `export default defineContentMarkdownHandler(() => import(${contentModule}).then(module => module.default), { render: request => serverFetch(request)${lazyUser ? `, ${lazyUser}` : ""} })`,
+      "",
+    ].join("\n"))
+    handlers.push({ handler: markdown, middleware: true, lazy: false, route: "/**" })
+  }
+  else await rm(markdown, { force: true })
+  return handlers
+}
+
+async function prepareSourceArtifacts(options: SourceGenerationOptions): Promise<{ content?: ContentDefinitionFile, handlers: GeneratedSourceHandler[] }> {
+  const [collections, content, sources] = await Promise.all([
+    discoverCollections(options),
+    findContentEntry(options),
+    discoverSources(options),
+  ])
+  const handlers = [
+    ...await writeSourceArtifacts(options, sources),
+    ...await writeCollectionArtifacts(options, collections),
+    ...await writeContentArtifact(options, content),
+  ].sort((left, right) => (left.route ?? "").localeCompare(right.route ?? ""))
+  return { handlers, ...(content ? { content: { handler: content } } : {}) }
 }
 
 export async function prepareSourceGeneration(options: SourceGenerationOptions): Promise<GeneratedSourceHandler[]> {
-  const [collections, content] = await Promise.all([
-    discoverCollections(options),
-    discoverContent(options),
-  ])
-  return [
-    ...await writeCollectionArtifacts(options, collections),
-    ...await writeContentArtifact(options, content),
-  ].sort((left, right) => left.route.localeCompare(right.route))
+  return (await prepareSourceArtifacts(options)).handlers
 }
 
-function applicationBaseURL(base: string | undefined): string {
+function applicationBaseURL(config: { base?: string }): string {
+  const configured: unknown = Reflect.get(config, VITEHUB_APP_BASE_URL)
+  const base = typeof configured === "string" ? configured : config.base
   return base?.startsWith("/") && !base.startsWith("//") ? base : "/"
 }
 
@@ -423,11 +845,13 @@ function generatedSourceNitroContribution(
   const merged = mergeGeneratedSourceNitroConfig(existing, generatedHandlers)
   const handlers = merged.handlers?.slice(Array.isArray(existing.handlers) ? existing.handlers.length : 0)
   const modules = merged.modules?.slice(Array.isArray(existing.modules) ? existing.modules.length : 0)
-  if (!handlers?.length && !modules?.length) return
-  return {
-    ...(handlers?.length ? { handlers } : {}),
-    ...(modules?.length ? { modules } : {}),
-  }
+  const plugins = merged.plugins?.filter(plugin => !existing.plugins?.includes(plugin))
+  if (!handlers?.length && !modules?.length && !plugins?.length) return
+  const contribution: NitroGeneratedConfig = {}
+  if (handlers?.length) contribution.handlers = handlers
+  if (modules?.length) contribution.modules = modules
+  if (plugins?.length) contribution.plugins = plugins
+  return contribution
 }
 
 function sourceDefinitionPath(file: string, projectRoot: string, serverDirs: string[] | undefined): boolean {
@@ -439,19 +863,24 @@ function sourceDefinitionPath(file: string, projectRoot: string, serverDirs: str
     if (path.startsWith("../") || isAbsolute(path)) return false
     return /^content\.(?:[cm]?[jt]s)$/.test(path)
       || /^auth\.(?:[cm]?[jt]s)$/.test(path)
-      || (/^collections\/.+\.(?:[cm]?[jt]s)$/.test(path) && !/\.d\.[cm]?ts$/.test(path))
+      || (/^(?:collections|sources)\/.+\.(?:[cm]?[jt]s)$/.test(path) && !/\.d\.[cm]?ts$/.test(path))
   })
 }
 
 export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
   api: {
+    /** The `server/content.ts` file found by the last preparation of `projectRoot` (default: the latest root). */
+    getContentDefinition: (projectRoot?: string) => ContentDefinitionFile | undefined
     onGeneratedHandlersChanged: (
       listener: GeneratedSourceHandlersListener,
       options?: GeneratedSourceHandlersListenerOptions,
     ) => () => void
-    prepareSources: (options: Omit<SourceGenerationOptions, "auth" | "contentImportBase" | "importBase">) => Promise<GeneratedSourceHandler[]>
+    prepareSources: (options: Omit<SourceGenerationOptions, "appSeo" | "auth" | "contentImportBase" | "importBase" | "queue" | "queueImport">) => Promise<GeneratedSourceHandler[]>
   }
-  nitro: { name: string, setup(nitro: SourceNitroHost): void }
+  nitro: { name: string, setup(nitro: SourceNitroHost): Promise<void> }
+  vitehub: ViteHubInspectionPluginMetadata & {
+    queues: (context: ContributionContext) => Promise<Array<{ name: string, definition: { module: string }, reason: string }>>
+  }
 } {
   const refreshAuthByRoot = new Map<string, () => unknown>()
   let nitroHost: SourceNitroHost | undefined
@@ -459,7 +888,6 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
   const nitroHandlers: GeneratedSourceHandler[] = []
   let latestProjectRoot: string | undefined
   const configuredStateByRoot = new Map<string, {
-    configuredAuth?: boolean
     handlerKey: string
     nitroContribution?: NitroGeneratedConfig
     serverDirs?: string[]
@@ -471,32 +899,40 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
     resume: () => void
   }>()
   const sourcePreparationByRoot = new Map<string, Promise<unknown>>()
+  const contentDefinitionByRoot = new Map<string, ContentDefinitionFile>()
+  const getContentDefinition = (projectRoot?: string) => {
+    const root = projectRoot ? resolve(projectRoot) : latestProjectRoot
+    return root ? contentDefinitionByRoot.get(root) : undefined
+  }
   const configurationTransitionByRoot = new Map<string, Promise<unknown>>()
+  let legacyServerBuild = false
+  let nitroBuildHints: ViteHubHintsConfig | undefined
+  let resolvedConfig: ResolvedConfig | undefined
   const generatedHandlersListeners = new Set<{
     handlesHostRestart?: boolean
     listener: GeneratedSourceHandlersListener
     projectRoot?: string
   }>()
   const prepareSources = (
-    input: Omit<SourceGenerationOptions, "auth" | "contentImportBase" | "importBase">,
-    configuredAuth?: boolean,
+    input: Omit<SourceGenerationOptions, "appSeo" | "auth" | "contentImportBase" | "importBase" | "queue" | "queueImport">,
   ) => {
     const root = resolve(input.projectRoot)
     const previousPreparation = sourcePreparationByRoot.get(root) ?? Promise.resolve()
     const runPreparation = () => {
-      const configuredState = configuredStateByRoot.get(root)
-      const resolvedConfiguredAuth = configuredAuth === undefined
-        ? configuredState?.configuredAuth
-        : configuredAuth
-      // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The Auth option is an untagged boolean-or-callback union; callability selects the callback.
       const auth = typeof options.auth === "function"
-        ? options.auth({ configuredAuth: resolvedConfiguredAuth, projectRoot: root, serverDirs: input.serverDirs })
-        : options.auth && resolvedConfiguredAuth !== false && Boolean(refreshAuthByRoot.get(root)?.())
-      return prepareSourceGeneration({
+        ? options.auth({ projectRoot: root, serverDirs: input.serverDirs })
+        : options.auth && Boolean(refreshAuthByRoot.get(root)?.())
+      return prepareSourceArtifacts({
         ...input,
         auth,
+        ...options.appSeo ? { appSeo: options.appSeo } : {},
         importBase: options.importBase,
         contentImportBase: options.contentImportBase,
+        ...options.queue ? { queue: true, ...options.queueImport ? { queueImport: options.queueImport } : {} } : {},
+      }).then(({ content, handlers }) => {
+        if (content) contentDefinitionByRoot.set(root, content)
+        else contentDefinitionByRoot.delete(root)
+        return handlers
       })
     }
     const preparation = previousPreparation.then(runPreparation, runPreparation)
@@ -555,24 +991,107 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
     if (Array.isArray(nitro.modules) && contributedModules.length > 0) {
       nitro.modules = nitro.modules.filter(module => !contributedModules.includes(module))
     }
+    const contributedPlugins = configuredNitroContribution?.plugins ?? []
+    if (Array.isArray(nitro.plugins) && contributedPlugins.length > 0) {
+      nitro.plugins = nitro.plugins.filter(plugin => !contributedPlugins.includes(plugin))
+    }
     return mergeGeneratedSourceNitroConfig(nitro, handlers)
   }
   return {
     name: "@vite-hub/source/vite",
     enforce: "post",
-    api: { onGeneratedHandlersChanged, prepareSources },
-    nitro: {
-      name: "@vite-hub/source/generated-routes",
-      setup(nitro) {
-        nitroHost = nitro
-        nitroHostContribution = undefined
-        generatedRouteGuard(nitroHandlers).setup(nitro)
+    api: { getContentDefinition, onGeneratedHandlersChanged, prepareSources },
+    resolveId: {
+      filter: { id: BUNDLED_GLOB_ID_PATTERN },
+      handler(id) {
+        return id
       },
     },
-    async config(config) {
+    load: {
+      filter: { id: BUNDLED_GLOB_ID_PATTERN },
+      async handler(id) {
+        const { code, watched } = await loadBundledGlob(id, latestProjectRoot ?? resolveViteHubProjectRoot(process.cwd()))
+        for (const file of watched) this.addWatchFile(file)
+        return code
+      },
+    },
+    transform: {
+      filter: { id: { exclude: /\/node_modules\// }, code: /\bvite-hub\/source["'`]/ },
+      handler(code, id, options) {
+        const environment = this.environment?.config
+        const nitroBuild = environment ? undefined : nitroBuildHints
+        const server = environment
+          ? environment.consumer === "server"
+          : options?.ssr === true && (legacyServerBuild || nitroBuild)
+        if (!server || (environment && environment.command !== "build")) return
+        const file = id.split(/[?#]/, 1)[0] ?? id
+        const lang = /\.[cm]?tsx$/.test(file) ? "tsx" : /\.[cm]?jsx$/.test(file) ? "jsx" : /\.[cm]?ts$/.test(file) ? "ts" : "js"
+        const ast = this.parse(code, nitroBuild ? { lang } : undefined)
+        // SAFETY: Rolldown's ESTree program is a plain node with type, start, end and a body of child nodes.
+        const calls = findGlobCalls(ast as unknown as Parameters<typeof findGlobCalls>[0])
+        for (const call of calls.filter(call => call.input === undefined)) {
+          const hint = sourceErrorDiagnostics.SOURCE_GLOB_OPTIONS_NOT_LITERAL()
+          const config = environment ?? nitroBuild ?? resolvedConfig
+          if (!config) {
+            this.warn({ message: `[vitehub] ${hint.why}`, pos: call.start })
+            continue
+          }
+          const lines = code.slice(0, call.start).split("\n")
+          hint.sources = [`${relative(config.root, file)}:${lines.length}:${lines.at(-1)!.length + 1}`]
+          reportViteHubHint(config, hint)
+        }
+        if (calls.some(call => call.input !== undefined)) return { code: rewriteGlobCalls(code, calls), map: null }
+      },
+    },
+    vitehub: {
+      async queues(context) {
+        if (!options.queue) return []
+        const projectRoot = resolve(context.projectRoot)
+        const file = await findContentEntry({ projectRoot, ...context.serverDirs ? { serverDirs: [...context.serverDirs] } : {} })
+        if (!file || !(await inspectContentEntry(file, options.contentImportBase)).github) return []
+        const module = resolve(projectRoot, contentPrewarmQueueEntry)
+        await writeFileIfChanged(module, [
+          `import { defineQueue } from ${JSON.stringify(options.queueImport ?? "@vite-hub/queue")}`,
+          `import { prewarmContentPage } from ${JSON.stringify(options.contentImportBase ?? "@vite-hub/content")}`,
+          `import content from ${JSON.stringify(toRuntimeModuleSpecifier(file))}`,
+          "",
+          "export default defineQueue(job => prewarmContentPage(content, job.payload))",
+          "",
+        ].join("\n"))
+        return [{ name: contentPrewarmQueue, definition: { module }, reason: "Prewarms the pages that a GitHub push changed, for the `github()` Sources of `server/content.ts`." }]
+      },
+      inspect: () => ({
+        definitions: [{
+          kind: "collection",
+          label: "Collections",
+          list: () => {
+            const projectRoot = latestProjectRoot ?? resolveViteHubProjectRoot(process.cwd())
+            return inspectCollectionDefinitions({ projectRoot, serverDirs: configuredStateByRoot.get(projectRoot)?.serverDirs })
+          },
+        }],
+      }),
+    },
+    nitro: {
+      name: "@vite-hub/source/generated-routes",
+      async setup(nitro) {
+        nitroHost = nitro
+        nitroHostContribution = undefined
+        await generatedRouteGuard(nitroHandlers).setup(nitro)
+      },
+    },
+    async config(config, env) {
       // SAFETY: Vite passes its user config with ViteHub's shared symbols attached.
       const viteConfig = config as SourcePluginConfig
-      if (viteConfig[VITEHUB_NITRO_CONFIG_CONTEXT]) return
+      if (viteConfig[VITEHUB_NITRO_CONFIG_CONTEXT]) {
+        nitroBuildHints = env.command === "build" ? {
+          ...config,
+          command: env.command,
+          root: viteConfig[VITEHUB_PROJECT_ROOT] ?? config.root ?? process.cwd(),
+          [VITEHUB_NUXT_HINTS]: true,
+        } : undefined
+        return
+      }
+      legacyServerBuild = env.command === "build" && config.build?.ssr === true
       const projectRoot = viteConfig[VITEHUB_PROJECT_ROOT]
         ? resolve(viteConfig[VITEHUB_PROJECT_ROOT])
         : resolveViteHubProjectRoot(viteConfig.root || process.cwd())
@@ -585,17 +1104,16 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
         const previousConfiguredState = configuredStateByRoot.get(projectRoot)
         previousLifecycle?.pause()
         try {
-          const handlers = await prepareSources({ projectRoot, serverDirs }, viteConfig.auth === false ? false : viteConfig.auth ? true : undefined)
+          const handlers = await prepareSources({ projectRoot, serverDirs })
           const handlerKey = await generatedHandlerKey(handlers)
           const nitro = generatedSourceNitroContribution(viteConfig.nitro, handlers)
           configuredStateByRoot.set(projectRoot, {
-            configuredAuth: viteConfig.auth === false ? false : viteConfig.auth ? true : undefined,
             handlerKey,
             nitroContribution: nitro,
             serverDirs: serverDirs?.slice(),
           })
           const contribution: SourcePluginConfig = {
-            define: { __VITEHUB_APP_BASE_URL__: JSON.stringify(applicationBaseURL(viteConfig.base)) },
+            define: { __VITEHUB_APP_BASE_URL__: JSON.stringify(applicationBaseURL(viteConfig)) },
             ...(nitro ? { nitro } : {}),
           }
           previousLifecycle?.close()
@@ -623,9 +1141,13 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
           configurationTransitionByRoot.delete(projectRoot)
         }
       }).catch(() => {})
-      return transition
+      // SAFETY: Vite merges the contribution into its user config. Its `nitro` key is Nitro's own config shape, which
+      // this package types loosely so it does not depend on Nitro's types.
+      return transition as Promise<Omit<UserConfig, "plugins"> | undefined>
     },
     async configResolved(config) {
+      startViteHubHints(config)
+      resolvedConfig = config
       // SAFETY: Vite's resolved config retains the ViteHub symbols added during the config hook.
       const viteConfig = config as SourcePluginConfig
       const projectRoot = viteConfig[VITEHUB_PROJECT_ROOT]
@@ -633,34 +1155,34 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
         : resolveViteHubProjectRoot(config.root)
       latestProjectRoot = projectRoot
       bindUnresolvedListenerRoots(projectRoot)
-      // Auth owns discovery. Refresh it during preparation so watcher listener order cannot leave stale imports.
       const authPlugin = (config.plugins ?? []).flat(Infinity).find(plugin => plugin.name === "@vite-hub/auth/vite")
       const refreshAuth: unknown = Reflect.get(Object(Reflect.get(Object(authPlugin), "api")), "refresh")
       if (refreshAuth instanceof Function) refreshAuthByRoot.set(projectRoot, () => refreshAuth())
       else refreshAuthByRoot.delete(projectRoot)
       viteConfig.define ??= {}
-      viteConfig.define.__VITEHUB_APP_BASE_URL__ = JSON.stringify(applicationBaseURL(config.base))
+      viteConfig.define.__VITEHUB_APP_BASE_URL__ = JSON.stringify(applicationBaseURL(config))
       const previousTransition = configurationTransitionByRoot.get(projectRoot) ?? Promise.resolve()
       const runTransition = async () => {
         const configuredState = configuredStateByRoot.get(projectRoot)
         const serverDirs = viteConfig[VITEHUB_SERVER_DIRS] ?? configuredState?.serverDirs
-        const handlers = await prepareSources({ projectRoot, serverDirs }, viteConfig.auth === false ? false : viteConfig.auth ? true : undefined)
+        const handlers = await prepareSources({ projectRoot, serverDirs })
         const handlerKey = await generatedHandlerKey(handlers)
         if (nitroHost && !viteConfig[VITEHUB_NITRO_CONFIG_CONTEXT]) {
-          // Nitro initializes before post-enforced config hooks. Reconcile its routes once
-          // Vite has resolved the root and server directories from all config contributions.
           assertGeneratedRoutes(nitroHost, handlers)
           const nitro = replaceConfiguredNitroContribution(nitroHost.options, handlers, nitroHostContribution)
           nitroHostContribution = {
             handlers: nitro.handlers?.filter(handler => handlers.some(generated =>
-              handler.handler === generated.handler && handler.route === generated.route && handler.method === generated.method)),
+              !generated.plugin && handler.handler === generated.handler && handler.route === generated.route && handler.method === generated.method)),
+            plugins: handlers.flatMap(generated => generated.plugin ? [generated.handler] : []),
           }
           nitroHost.options.handlers = nitro.handlers
+          nitroHost.options.plugins = nitro.plugins
           nitroHandlers.splice(0, nitroHandlers.length, ...handlers)
+          const typesPlugin = handlers.find(handler => handler.plugin && handler.handler.replaceAll("\\", "/").endsWith(`/${contentTypesPluginEntry}`))
+          if (typesPlugin) await installContentTypesWriter(nitroHost, typesPlugin.handler)
           nitroHost.routing.sync()
         }
         configuredStateByRoot.set(projectRoot, {
-          configuredAuth: viteConfig.auth === false ? false : viteConfig.auth ? true : undefined,
           handlerKey,
           nitroContribution: configuredState?.nitroContribution,
           serverDirs: serverDirs?.slice(),

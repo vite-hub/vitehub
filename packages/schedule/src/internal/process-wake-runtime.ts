@@ -1,365 +1,258 @@
-import { Cause, Clock, Data, Duration, Effect, Exit, FiberSet, Queue, Ref, Semaphore } from "effect"
-
-import { isRuntimeScheduleDue } from "../runtime/due.ts"
-
-import type { RuntimeScheduleRecord, RuntimeScheduleWake } from "../types.ts"
-import type { RuntimeScheduleWakeDriverContext } from "../runtime/driver.ts"
+import { isScheduleDue } from "../runtime/due.ts"
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 
-export class ProcessWakeBoundaryError extends Data.TaggedError("ProcessWakeBoundaryError")<{
-  readonly cause: unknown
-}> {}
+import type { ScheduleCronRecord } from "../runtime/due.ts"
+import type { ProcessScheduleRuntimeOptions } from "../runtime/process.ts"
 
-function interruptionError(signal?: AbortSignal): unknown {
-  if (signal?.aborted && signal.reason !== undefined) return signal.reason
-  const error = scheduleErrorDiagnostics.SCHEDULE_R0001({ message: "[vitehub] Process Schedule Wake Driver operation was interrupted." })
-  error.name = "AbortError"
-  return error
+/** One Static Schedule that the process checks each minute. */
+export type ProcessScheduleEntry = ScheduleCronRecord
+
+/** One due occurrence of a Static Schedule. */
+export interface ProcessScheduleWake {
+  scheduleId: string
+  scheduledAt: Date
+  /** Last minute, in epoch milliseconds, in which the occurrence can start. Defaults to `scheduledAt` plus `catchUpMs`. */
+  startBy?: number
 }
 
-function processWakeCauseValues(
-  cause: Cause.Cause<unknown>,
-  signal?: AbortSignal,
-): unknown[] {
-  return cause.reasons.map((reason) => {
-    if (Cause.isFailReason(reason)) {
-      return reason.error instanceof ProcessWakeBoundaryError ? reason.error.cause : reason.error
-    }
-    if (Cause.isDieReason(reason)) return reason.defect
-    return interruptionError(signal)
-  })
+export interface ProcessWakeContext {
+  /** Newest cron-triggered run time, or `undefined` when none exists. */
+  latestScheduledAt?(scheduleId: string): Promise<Date | undefined>
+  /** Occurrences held by another process or awaiting a lease-store retry. */
+  retries?(): readonly ProcessScheduleWake[]
+  reportError(error: unknown): void
+  wake(input: ProcessScheduleWake): Promise<void>
 }
 
-export async function unwrapProcessWakeExit<A>(
-  promise: Promise<Exit.Exit<A, ProcessWakeBoundaryError>>,
-  signal?: AbortSignal,
-): Promise<A> {
-  const exit = await promise
-  if (Exit.isSuccess(exit)) return exit.value
-  const causes = processWakeCauseValues(exit.cause, signal)
-  if (causes.length === 1) throw causes[0]
-  throw new AggregateError(causes, "[vitehub] Process Schedule Wake Driver operation failed for multiple reasons.")
+export type ProcessWakeDriverOptions = Pick<ProcessScheduleRuntimeOptions, "catchUpMs" | "concurrency" | "intervalMs" | "now">
+
+export interface ProcessWakeDriver {
+  close(): Promise<void>
+  reconcile(entries: readonly ProcessScheduleEntry[]): Promise<void>
 }
 
-interface ProcessWakeState {
-  readonly active: Set<string>
-  readonly closed: boolean
-  readonly closing: boolean
-  readonly dispatched: Set<string>
-  readonly occurrenceMinute?: number
-  readonly queued: Map<string, RuntimeScheduleWake>
-  readonly schedules: Map<string, RuntimeScheduleRecord>
-  readonly started: boolean
-}
+const minuteMs = 60_000
+const DEFAULT_INTERVAL_MS = 60_000
+const DEFAULT_CONCURRENCY = 1
+export const DEFAULT_CATCH_UP_MS = 60 * 60_000
 
-export interface ProcessWakeRuntime {
-  readonly close: Effect.Effect<void>
-  readonly reconcile: (
-    records: readonly RuntimeScheduleRecord[],
-  ) => Effect.Effect<void, ProcessWakeBoundaryError>
-}
-
-export interface ProcessWakeRuntimeOptions {
-  readonly concurrency: number
-  readonly context: RuntimeScheduleWakeDriverContext
-  readonly intervalMs: number
-  readonly now?: () => Date
-}
-
-function cloneState(state: ProcessWakeState, patch: Partial<ProcessWakeState>): ProcessWakeState {
-  return {
-    active: patch.active ?? state.active,
-    closed: patch.closed ?? state.closed,
-    closing: patch.closing ?? state.closing,
-    dispatched: patch.dispatched ?? state.dispatched,
-    occurrenceMinute: patch.occurrenceMinute ?? state.occurrenceMinute,
-    queued: patch.queued ?? state.queued,
-    schedules: patch.schedules ?? state.schedules,
-    started: patch.started ?? state.started,
+function validateDriverOptions(options: ProcessWakeDriverOptions): { catchUpMs: number, concurrency: number, intervalMs: number } {
+  const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS
+  const concurrency = options.concurrency ?? DEFAULT_CONCURRENCY
+  const catchUpMs = options.catchUpMs ?? DEFAULT_CATCH_UP_MS
+  if (!Number.isFinite(catchUpMs) || catchUpMs < 0) {
+    throw scheduleErrorDiagnostics.SCHEDULE_R0024({ message: "Process Schedule Runtime catchUpMs must be a finite number of zero or more." })
   }
+  if (!Number.isFinite(intervalMs) || intervalMs <= 0 || intervalMs > DEFAULT_INTERVAL_MS) {
+    throw scheduleErrorDiagnostics.SCHEDULE_R0024({ message: "Process Schedule Runtime intervalMs must be a positive number no greater than 60000." })
+  }
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw scheduleErrorDiagnostics.SCHEDULE_R0025({ message: "Process Schedule Runtime concurrency must be a positive integer." })
+  }
+  return { catchUpMs, concurrency, intervalMs }
 }
 
-function floorUTCMinute(date: Date): Date {
-  return new Date(
-    Date.UTC(
-      date.getUTCFullYear(),
-      date.getUTCMonth(),
-      date.getUTCDate(),
-      date.getUTCHours(),
-      date.getUTCMinutes(),
-    ),
-  )
+function floorUTCMinute(date: Date): number {
+  return Math.floor(date.getTime() / minuteMs) * minuteMs
 }
 
-function occurrenceKey(input: RuntimeScheduleWake): string {
+function occurrenceKey(input: ProcessScheduleWake): string {
   return `${input.scheduleId}:${input.scheduledAt.getTime()}`
 }
 
-function reportError(
-  context: RuntimeScheduleWakeDriverContext,
-  error: unknown,
-): Effect.Effect<void> {
-  return Effect.sync(() => {
+function byScheduledAt(left: ProcessScheduleWake, right: ProcessScheduleWake): number {
+  return left.scheduledAt.getTime() - right.scheduledAt.getTime()
+}
+
+/**
+ * Creates the in-process minute scanner. `reconcile()` replaces the checked Schedules and starts the scanner on the
+ * first call. `close()` stops the scanner and waits for active wakes. Timers do not keep the process alive.
+ */
+export function createProcessWakeDriver(options: ProcessWakeDriverOptions, context: ProcessWakeContext): ProcessWakeDriver {
+  const { catchUpMs, concurrency, intervalMs } = validateDriverOptions(options)
+  const now = options.now ?? (() => new Date(Date.now()))
+
+  let schedules = new Map<string, ProcessScheduleEntry>()
+  const queued = new Map<string, ProcessScheduleWake>()
+  const active = new Set<string>()
+  let dispatched = new Set<string>()
+  let occurrenceMinute: number | undefined
+  let scannedThrough: number | undefined
+  let started = false
+  let closing = false
+  let closed = false
+  let timer: ReturnType<typeof setInterval> | undefined
+  let workers = 0
+  let onIdle: (() => void) | undefined
+  let closePromise: Promise<void> | undefined
+
+  let lock: Promise<unknown> = Promise.resolve()
+  function exclusive<T>(operation: () => T | Promise<T>): Promise<T> {
+    const result = lock.then(operation)
+    lock = result.then(() => {}, () => {})
+    return result
+  }
+
+  function reportError(error: unknown): void {
     try {
       context.reportError(error)
-    } catch {}
-  })
-}
+    }
+    catch {}
+  }
 
-function wrapBoundary<A>(operation: () => A): Effect.Effect<A, ProcessWakeBoundaryError> {
-  return Effect.try({
-    try: operation,
-    catch: (cause) => new ProcessWakeBoundaryError({ cause }),
-  })
-}
-
-export const makeProcessWakeRuntime = Effect.fn("ScheduleProcessDriver.make")(function* (
-  options: ProcessWakeRuntimeOptions,
-) {
-  const clock = yield* Clock.Clock
-  const operationLock = yield* Semaphore.make(1)
-  const queue = yield* Queue.bounded<RuntimeScheduleWake, Cause.Done>(options.concurrency)
-  const enqueueFibers = yield* FiberSet.make()
-  const scannerFibers = yield* FiberSet.make()
-  const workerFibers = yield* FiberSet.make()
-  const state = yield* Ref.make<ProcessWakeState>({
-    active: new Set(),
-    closed: false,
-    closing: false,
-    dispatched: new Set(),
-    queued: new Map(),
-    schedules: new Map(),
-    started: false,
-  })
-
-  const currentDate = options.now
-    ? wrapBoundary(() => options.now!())
-    : Effect.map(clock.currentTimeMillis, (millis) => new Date(millis))
-
-  const claimOccurrence = Effect.fn("ScheduleProcessDriver.claim")(function* (
-    input: RuntimeScheduleWake,
-  ): Effect.fn.Return<boolean, ProcessWakeBoundaryError> {
-    const key = occurrenceKey(input)
-    const snapshot = yield* Ref.get(state)
-    const queuedOccurrence = snapshot.queued.get(key)
-    if (!queuedOccurrence) return false
-
-    const schedule = snapshot.schedules.get(input.scheduleId)
-    const due = schedule?.enabled
-      ? yield* wrapBoundary(() => isRuntimeScheduleDue(schedule, input.scheduledAt))
-      : false
-
-    return yield* Ref.modify(state, (current) => {
-      if (
-        current.queued.get(key) !== queuedOccurrence ||
-        current.schedules.get(input.scheduleId) !== schedule
-      ) {
-        return [undefined, current] as const
-      }
-
-      const queued = new Map(current.queued)
+  function take(): ProcessScheduleWake | undefined {
+    for (const [key, input] of queued) {
       queued.delete(key)
-      if (!due) {
-        const dispatched = new Set(current.dispatched)
-        if (current.occurrenceMinute === input.scheduledAt.getTime() && !current.active.has(key)) {
-          dispatched.delete(input.scheduleId)
-        }
-        return [false, cloneState(current, { dispatched, queued })] as const
-      }
-
-      const active = new Set(current.active)
-      active.add(key)
-      return [true, cloneState(current, { active, queued })] as const
-    }).pipe(
-      Effect.flatMap((claimed) =>
-        claimed === undefined ? claimOccurrence(input) : Effect.succeed(claimed),
-      ),
-    )
-  })
-
-  const dispatch = Effect.fn("ScheduleProcessDriver.dispatch")(function* (
-    input: RuntimeScheduleWake,
-  ) {
-    const key = occurrenceKey(input)
-    const claimed = yield* claimOccurrence(input).pipe(
-      Effect.match({
-        onFailure: (error) => ({ error }),
-        onSuccess: (value) => ({ value }),
-      }),
-    )
-    if ("error" in claimed) {
-      yield* reportError(options.context, claimed.error.cause)
-      return
+      if (floorUTCMinute(now()) > (input.startBy ?? input.scheduledAt.getTime() + catchUpMs)) continue
+      return input
     }
-    if (!claimed.value) return
+    return undefined
+  }
 
-    yield* Effect.tryPromise({
-      try: () => Promise.resolve(options.context.wake(input)),
-      catch: (cause) => new ProcessWakeBoundaryError({ cause }),
-    }).pipe(
-      Effect.catchTag("ProcessWakeBoundaryError", (error) =>
-        reportError(options.context, error.cause),
-      ),
-      Effect.ensuring(
-        Ref.update(state, (current) => {
-          const active = new Set(current.active)
-          active.delete(key)
-          return cloneState(current, { active })
-        }),
-      ),
-    )
-  })
-
-  const worker = Effect.forever(Effect.flatMap(Queue.take(queue), dispatch)).pipe(
-    Effect.catchCauseIf(Cause.isDone, () => Effect.void),
-  )
-
-  yield* Effect.forEach(
-    Array.from({ length: options.concurrency }),
-    () => FiberSet.run(workerFibers, worker, { startImmediately: true }),
-    { discard: true },
-  )
-
-  const scanUnlocked = Effect.fn("ScheduleProcessDriver.scan")(function* () {
-    const scheduledAt = floorUTCMinute(yield* currentDate)
-    const snapshot = yield* Ref.get(state)
-    const dueIds: string[] = []
-    for (const schedule of snapshot.schedules.values()) {
-      if (!schedule.enabled) continue
-      const result = yield* wrapBoundary(() => isRuntimeScheduleDue(schedule, scheduledAt)).pipe(
-        Effect.match({
-          onFailure: (error) => ({ error }),
-          onSuccess: (due) => ({ due }),
-        }),
-      )
-      if ("error" in result) {
-        yield* reportError(options.context, result.error.cause)
-      } else if (result.due) {
-        dueIds.push(schedule.id)
-      }
-    }
-
-    const occurrences = yield* Ref.modify(state, (current) => {
-      if (current.closed || current.closing) return [[] as RuntimeScheduleWake[], current] as const
-      const dispatched =
-        current.occurrenceMinute === scheduledAt.getTime()
-          ? new Set(current.dispatched)
-          : new Set<string>()
-      const queued = new Map(current.queued)
-      const occurrences: RuntimeScheduleWake[] = []
-      for (const scheduleId of dueIds) {
-        const input = { scheduleId, scheduledAt }
+  async function work(): Promise<void> {
+    try {
+      for (let input = take(); input; input = take()) {
         const key = occurrenceKey(input)
-        if (dispatched.has(scheduleId) || queued.has(key) || current.active.has(key)) continue
-        dispatched.add(scheduleId)
-        queued.set(key, input)
-        occurrences.push(input)
+        active.add(key)
+        try {
+          await context.wake(input)
+        }
+        catch (error) {
+          reportError(error)
+        }
+        finally {
+          active.delete(key)
+        }
       }
-      return [
-        occurrences,
-        cloneState(current, {
-          dispatched,
-          occurrenceMinute: scheduledAt.getTime(),
-          queued,
-        }),
-      ] as const
+    }
+    finally {
+      workers -= 1
+      if (workers === 0) onIdle?.()
+    }
+  }
+
+  function startWorkers(): void {
+    while (workers < concurrency && queued.size > 0) {
+      workers += 1
+      void work()
+    }
+  }
+
+  function dueOccurrences(entries: Iterable<ProcessScheduleEntry>, first: number, last: number): ProcessScheduleWake[] {
+    const due: ProcessScheduleWake[] = []
+    for (const schedule of entries) {
+      for (let minute = Math.ceil(first / minuteMs) * minuteMs; minute <= last; minute += minuteMs) {
+        const scheduledAt = new Date(minute)
+        let isDue: boolean
+        try {
+          isDue = isScheduleDue(schedule, scheduledAt)
+        }
+        catch (error) {
+          reportError(error)
+          break
+        }
+        if (isDue) due.push({ scheduleId: schedule.id, scheduledAt })
+      }
+    }
+    return due.sort(byScheduledAt)
+  }
+
+  function enqueue(due: readonly ProcessScheduleWake[], currentMinute: number, retries: readonly ProcessScheduleWake[] = []): void {
+    if (closing) return
+    if (occurrenceMinute !== undefined && currentMinute < occurrenceMinute) return
+    if (occurrenceMinute !== currentMinute) dispatched = new Set()
+    for (const input of due) {
+      const key = occurrenceKey(input)
+      if (queued.has(key) || active.has(key)) continue
+      if (input.scheduledAt.getTime() === currentMinute) {
+        if (dispatched.has(input.scheduleId)) continue
+        dispatched.add(input.scheduleId)
+      }
+      queued.set(key, input)
+    }
+    for (const input of retries) {
+      const key = occurrenceKey(input)
+      const schedule = schedules.get(input.scheduleId)
+      if (!schedule || queued.has(key) || active.has(key) || !isScheduleDue(schedule, input.scheduledAt)) continue
+      queued.set(key, input)
+    }
+    occurrenceMinute = currentMinute
+    scannedThrough = Math.max(scannedThrough ?? currentMinute, currentMinute)
+    startWorkers()
+  }
+
+  function scan(): void {
+    const currentMinute = floorUTCMinute(now())
+    const first = scannedThrough === undefined
+      ? currentMinute
+      : Math.min(currentMinute, Math.max(scannedThrough + minuteMs, currentMinute - catchUpMs))
+    enqueue(dueOccurrences(schedules.values(), first, currentMinute), currentMinute, context.retries?.() ?? [])
+  }
+
+  async function catchUp(entries: readonly ProcessScheduleEntry[]): Promise<void> {
+    if (!context.latestScheduledAt || catchUpMs <= 0) return
+    const currentMinute = floorUTCMinute(now())
+    const due: ProcessScheduleWake[] = []
+    for (const schedule of entries) {
+      let latest: Date | undefined
+      try {
+        latest = await context.latestScheduledAt(schedule.id)
+      }
+      catch (error) {
+        reportError(error)
+      }
+      if (!latest) continue
+      const first = Math.max(floorUTCMinute(latest) + minuteMs, currentMinute - catchUpMs)
+      due.push(...dueOccurrences([schedule], first, currentMinute - minuteMs))
+    }
+    enqueue(due.sort(byScheduledAt), currentMinute)
+  }
+
+  async function reconcile(records: readonly ProcessScheduleEntry[]): Promise<void> {
+    const scheduledAt = new Date(floorUTCMinute(now()))
+    for (const record of records) isScheduleDue(record, scheduledAt)
+
+    const next = new Map(records.map(record => [record.id, { ...record }]))
+    for (const [key, input] of queued) {
+      const schedule = next.get(input.scheduleId)
+      if (schedule && isScheduleDue(schedule, input.scheduledAt)) continue
+      queued.delete(key)
+      if (occurrenceMinute === input.scheduledAt.getTime() && !active.has(key)) dispatched.delete(input.scheduleId)
+    }
+    schedules = next
+
+    if (closing) return
+    const startScanner = !started
+    if (startScanner) await catchUp(records)
+    scan()
+    if (startScanner) {
+      timer = setInterval(() => {
+        exclusive(() => {
+          if (!closing) scan()
+        }).catch(reportError)
+      }, intervalMs)
+      timer.unref?.()
+      started = true
+    }
+  }
+
+  async function close(): Promise<void> {
+    await exclusive(() => {
+      closing = true
+      queued.clear()
+      clearInterval(timer)
     })
+    if (workers > 0) await new Promise<void>((resolve) => { onIdle = resolve })
+    closed = true
+  }
 
-    return occurrences
-  })
-
-  const enqueue = (occurrences: readonly RuntimeScheduleWake[]) =>
-    occurrences.length === 0
-      ? Effect.void
-      : FiberSet.run(enqueueFibers, Queue.offerAll(queue, occurrences), { startImmediately: true })
-  const scan = operationLock.withPermits(1)(Effect.flatMap(scanUnlocked(), enqueue))
-  const scanIteration = scan.pipe(
-    Effect.catchTag("ProcessWakeBoundaryError", (error) =>
-      reportError(options.context, error.cause),
-    ),
-  )
-  const scanLoop = Effect.forever(
-    Effect.andThen(
-      clock.sleep(Duration.millis(options.intervalMs)),
-      FiberSet.run(scannerFibers, scanIteration, { startImmediately: true }),
-    ),
-  )
-
-  const reconcile = Effect.fn("ScheduleProcessDriver.reconcile")(function* (
-    records: readonly RuntimeScheduleRecord[],
-  ) {
-    yield* operationLock.withPermits(1)(
-      Effect.gen(function* () {
-        const snapshot = yield* Ref.get(state)
-        if (snapshot.closed) {
-          return yield* Effect.fail(
-            new ProcessWakeBoundaryError({
-              cause: scheduleErrorDiagnostics.SCHEDULE_R0002({ message: "Process Schedule Wake Driver is closed." }),
-            }),
-          )
-        }
-
-        const scheduledAt = floorUTCMinute(yield* currentDate)
-        for (const record of records) {
-          if (!record.enabled) continue
-          yield* wrapBoundary(() => isRuntimeScheduleDue(record, scheduledAt))
-        }
-
-        const schedules = new Map(records.map((record) => [record.id, { ...record }]))
-        const startScanner = yield* Ref.modify(state, (current) => {
-          const dispatched = new Set(current.dispatched)
-          const queued = new Map(current.queued)
-          for (const [key, input] of queued) {
-            const schedule = schedules.get(input.scheduleId)
-            if (schedule?.enabled && isRuntimeScheduleDue(schedule, input.scheduledAt)) continue
-            queued.delete(key)
-            if (
-              current.occurrenceMinute === input.scheduledAt.getTime() &&
-              !current.active.has(key)
-            ) {
-              dispatched.delete(input.scheduleId)
-            }
-          }
-          return [
-            !current.started,
-            cloneState(current, {
-              dispatched,
-              queued,
-              schedules,
-            }),
-          ] as const
-        })
-
-        if (!snapshot.closing) {
-          yield* Effect.flatMap(scanUnlocked(), enqueue)
-          if (startScanner) {
-            yield* FiberSet.run(scannerFibers, scanLoop, { startImmediately: true })
-            yield* Ref.update(state, current => cloneState(current, { started: true }))
-          }
-        }
-      }),
-    )
-  })
-
-  const close = Effect.fn("ScheduleProcessDriver.close")(function* () {
-    const shouldClose = yield* operationLock.withPermits(1)(
-      Ref.modify(
-        state,
-        (current) =>
-          [
-            !current.closed && !current.closing,
-            cloneState(current, { closing: true, queued: new Map() }),
-          ] as const,
-      ),
-    )
-    if (!shouldClose) return
-
-    yield* FiberSet.clear(scannerFibers)
-    yield* FiberSet.awaitEmpty(enqueueFibers)
-    yield* Queue.end(queue)
-    yield* FiberSet.awaitEmpty(workerFibers)
-    yield* Ref.update(state, (current) => cloneState(current, { closed: true }))
-  })
-
-  return { close: close(), reconcile }
-})
+  return {
+    close() {
+      return closePromise ??= close()
+    },
+    reconcile(entries) {
+      if (closed) return Promise.reject(scheduleErrorDiagnostics.SCHEDULE_R0026({ message: "Process Schedule Runtime is closed." }))
+      return exclusive(() => reconcile(entries))
+    },
+  }
+}

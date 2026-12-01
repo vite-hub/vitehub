@@ -31,8 +31,17 @@ describe("blob cloudflare provision step", () => {
   }
 
   async function plan(fetchImpl: typeof globalThis.fetch) {
-    return await createBlobCloudflareProvisionStep(() => ({ driver: "cloudflare-r2", bucketName: "assets" })).plan(context(fetchImpl))
+    return await createBlobCloudflareProvisionStep(() => ({ driver: "cloudflare", bucketName: "assets" })).plan(context(fetchImpl))
   }
+
+  it("names the Wrangler login when it skips without credentials", async () => {
+    const warn = vi.fn()
+    const fetchImpl = vi.fn<typeof globalThis.fetch>()
+
+    await expect(createBlobCloudflareProvisionStep(() => ({ driver: "cloudflare", bucketName: "assets" })).plan({ env: {}, fetch: fetchImpl, logger: { log: () => {}, warn } })).resolves.toEqual([])
+    expect(warn).toHaveBeenCalledExactlyOnceWith("blob: skipping Cloudflare R2, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN. Install Wrangler in the project and run `npx wrangler login`, or set both variables. With more than one Cloudflare account, also set CLOUDFLARE_ACCOUNT_ID.")
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
 
   it("finds an existing R2 bucket on the second cursor page", async () => {
     const urls: URL[] = []
@@ -68,6 +77,23 @@ describe("blob cloudflare provision step", () => {
     expect(actions[0]!.exists).toBe(false)
     await actions[0]!.apply()
     expect(posted).toEqual([{ name: "assets" }])
+  })
+
+  it.each([
+    {},
+    { buckets: {} },
+    { buckets: [null] },
+    [],
+  ])("rejects malformed Cloudflare R2 bucket lists: %s", async (result) => {
+    const fetchImpl = mockFetch(async () => jsonResponse({ success: true, result }))
+
+    await expect(plan(fetchImpl)).rejects.toMatchObject({ code: "BLOB_R0018" })
+  })
+
+  it("rejects a Cloudflare bucket-list response without a result envelope", async () => {
+    const fetchImpl = mockFetch(async () => jsonResponse({ success: true }))
+
+    await expect(plan(fetchImpl)).rejects.toMatchObject({ code: "BLOB_R0018" })
   })
 
   it("rejects a repeated R2 pagination cursor", async () => {
@@ -112,12 +138,25 @@ describe("blob cloudflare provision step", () => {
     })
 
     const actions = await plan(fetchImpl)
-    await expect(actions[0]!.apply()).resolves.toEqual({})
+    await expect(actions[0]!.apply()).resolves.toEqual({ ids: { cloudflare: { r2: { default: "default/assets" } } } })
     expect(requests.map(request => [request.method, request.url.pathname])).toEqual([
       ["GET", "/client/v4/accounts/acc/r2/buckets"],
       ["POST", "/client/v4/accounts/acc/r2/buckets"],
       ["GET", "/client/v4/accounts/acc/r2/buckets/assets"],
     ])
+  })
+
+  it("accepts the documented R2 duplicate-bucket code after the exact bucket becomes visible", async () => {
+    const fetchImpl = mockFetch(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith("/r2/buckets/assets")) return jsonResponse({ success: true, result: { name: "assets" } })
+      // https://developers.cloudflare.com/r2/api/error-codes/
+      if (init?.method === "POST") return jsonResponse({ errors: [{ code: 10073, message: "Bucket name already exists." }], success: false }, 409)
+      return jsonResponse({ success: true, result: { buckets: [] } })
+    })
+
+    const actions = await plan(fetchImpl)
+    await expect(actions[0]!.apply()).resolves.toEqual({ ids: { cloudflare: { r2: { default: "default/assets" } } } })
   })
 
   it("does not treat another Cloudflare 400 response as a duplicate bucket", async () => {
@@ -197,6 +236,132 @@ describe("blob cloudflare provision step", () => {
     await second[0]!.apply()
     expect(creates).toBe(1)
   })
+
+  function jurisdictionFetch(existing: Record<string, string[]>) {
+    const requests: Array<{ body?: unknown, jurisdiction: string | null, method: string, path: string }> = []
+    const fetchImpl = mockFetch(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input))
+      const jurisdiction = new Headers(init?.headers).get("cf-r2-jurisdiction")
+      const method = init?.method ?? "GET"
+      requests.push({ ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}), jurisdiction, method, path: url.pathname.replace("/client/v4/accounts/acc", "") })
+      const names = existing[jurisdiction ?? "default"] ?? []
+      if (method === "POST") return jsonResponse({ success: false, errors: [{ code: 10004 }] }, names.length ? 409 : 200)
+      if (url.pathname.endsWith("/r2/buckets")) return jsonResponse({ success: true, result: { buckets: names.map(name => ({ name })) } })
+      return jsonResponse({ success: true, result: { name: names[0] } })
+    })
+    return { fetchImpl, requests }
+  }
+
+  it("finds an existing R2 bucket in its jurisdiction", async () => {
+    const { fetchImpl, requests } = jurisdictionFetch({ eu: ["assets"] })
+
+    const actions = await createBlobCloudflareProvisionStep(() => ({ bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" })).plan(context(fetchImpl))
+
+    expect(actions.map(action => [action.name, action.exists])).toEqual([["assets (eu)", true]])
+    await actions[0]!.apply()
+    expect(requests).toEqual([{ jurisdiction: "eu", method: "GET", path: "/r2/buckets" }])
+  })
+
+  it("creates a missing R2 bucket in its jurisdiction", async () => {
+    const { fetchImpl, requests } = jurisdictionFetch({ default: ["assets"] })
+
+    const actions = await createBlobCloudflareProvisionStep(() => ({ bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" })).plan(context(fetchImpl))
+
+    expect(actions.map(action => [action.name, action.exists])).toEqual([["assets (eu)", false]])
+    await actions[0]!.apply()
+    expect(requests).toEqual([
+      { jurisdiction: "eu", method: "GET", path: "/r2/buckets" },
+      { body: { name: "assets" }, jurisdiction: "eu", method: "POST", path: "/r2/buckets" },
+    ])
+  })
+
+  it("reads a duplicate R2 bucket in its jurisdiction", async () => {
+    const requests: Array<[string, string | null]> = []
+    let created = false
+    const fetchImpl = mockFetch(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input))
+      requests.push([`${init?.method ?? "GET"} ${url.pathname.replace("/client/v4/accounts/acc", "")}`, new Headers(init?.headers).get("cf-r2-jurisdiction")])
+      if (init?.method === "POST") {
+        created = true
+        return jsonResponse({ success: false, errors: [{ code: 10004 }] }, 409)
+      }
+      if (url.pathname.endsWith("/r2/buckets/assets")) return jsonResponse({ success: true, result: { name: created ? "assets" : undefined } })
+      return jsonResponse({ success: true, result: { buckets: [] } })
+    })
+
+    const actions = await createBlobCloudflareProvisionStep(() => ({ bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" })).plan(context(fetchImpl))
+    await actions[0]!.apply()
+
+    expect(requests).toEqual([
+      ["GET /r2/buckets", "eu"],
+      ["POST /r2/buckets", "eu"],
+      ["GET /r2/buckets/assets", "eu"],
+    ])
+  })
+
+  it("plans the same bucket name separately in each jurisdiction", async () => {
+    const { fetchImpl, requests } = jurisdictionFetch({ default: ["assets"] })
+
+    const actions = await createBlobCloudflareProvisionStep(() => ({
+      stores: {
+        default: { bucketName: "assets", driver: "cloudflare" },
+        eu: { binding: "EU", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
+        euAlias: { binding: "EU", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
+      },
+    })).plan(context(fetchImpl))
+
+    expect(actions.map(action => [action.name, action.exists])).toEqual([["assets", true], ["assets (eu)", false]])
+    expect(requests.map(request => request.jurisdiction)).toEqual([null, "eu"])
+  })
+
+  it("records the bucket name and jurisdiction of each R2 Store, also for an existing bucket", async () => {
+    const { fetchImpl } = jurisdictionFetch({ default: ["assets"] })
+
+    const actions = await createBlobCloudflareProvisionStep(() => ({
+      stores: {
+        default: { bucketName: "assets", driver: "cloudflare" },
+        eu: { binding: "EU", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
+        euAlias: { binding: "EU_ALIAS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
+      },
+    })).plan(context(fetchImpl))
+
+    await expect(Promise.all(actions.map(action => action.apply()))).resolves.toEqual([
+      { ids: { cloudflare: { r2: { default: "default/assets" } } } },
+      { ids: { cloudflare: { r2: { eu: "eu/assets", euAlias: "eu/assets" } } } },
+    ])
+  })
+
+  it("describes the R2 bucket names it records without network access", () => {
+    const step = createBlobCloudflareProvisionStep(() => ({
+      stores: {
+        default: { driver: "fs" },
+        files: { bucketName: "files", driver: "cloudflare" },
+        uploads: { bucketName: "uploads", driver: "cloudflare", jurisdiction: "eu" },
+      },
+    }))
+
+    const [category] = step.recordedState?.({ env: {} }) ?? []
+    expect(category).toMatchObject({ category: "r2", declared: ["files", "uploads"] })
+    expect(category?.declaredResourceIdentity?.("files")).toBe("r2:default/files")
+    expect(category?.declaredResourceIdentity?.("uploads")).toBe("r2:eu/uploads")
+    expect(category?.declaredResourceIdentity?.("removed")).toBeUndefined()
+    expect(category?.deleteHint({ id: "old-assets", key: "old" })).toBe("run `wrangler r2 bucket delete old-assets` (add `--jurisdiction <jurisdiction>` if the bucket has one)")
+    expect(category?.deleteHint({ id: "$(touch /tmp/x)", key: "old" })).toBe("delete the R2 bucket in the Cloudflare dashboard")
+  })
+
+  it("keeps recorded jurisdictions distinct and treats legacy bucket names as unknown identities", () => {
+    const step = createBlobCloudflareProvisionStep(() => ({ bucketName: "assets", driver: "cloudflare" }))
+    const [category] = step.recordedState?.({ env: {} }) ?? []
+
+    expect(category?.resourceIdentity?.({ id: "default/assets", key: "current" })).toBe("r2:default/assets")
+    expect(category?.resourceIdentity?.({ id: "eu/assets", key: "old" })).toBe("r2:eu/assets")
+    expect(category?.resourceIdentity?.({ id: "assets", key: "legacy" })).toBeUndefined()
+    expect(category?.deleteHint({ id: "default/assets", key: "old" })).toBe("run `wrangler r2 bucket delete assets`")
+    for (const jurisdiction of ["eu", "us", "fedramp"]) {
+      expect(category?.deleteHint({ id: `${jurisdiction}/assets`, key: "old" })).toBe(`run \`wrangler r2 bucket delete assets --jurisdiction ${jurisdiction}\``)
+    }
+    expect(category?.deleteHint({ id: "eu/$(touch /tmp/x)", key: "old" })).toBe("delete the R2 bucket in the Cloudflare dashboard")
+  })
 })
 
 describe("blob vercel provision step", () => {
@@ -216,7 +381,7 @@ describe("blob vercel provision step", () => {
     const markPlanUnchecked = vi.fn()
     const warn = vi.fn()
 
-    const actions = await createBlobVercelProvisionStep(() => ({ driver: "vercel-blob" })).plan({
+    const actions = await createBlobVercelProvisionStep(() => ({ access: "public", driver: "vercel" })).plan({
       env: { VERCEL_TOKEN: "vtoken" },
       fetch: fetchImpl,
       logger: { log: () => {}, warn },
@@ -262,7 +427,7 @@ describe("blob vercel provision step", () => {
       return jsonResponse({ stores: [{ id: "store_1", name: "vitehub-blob", type: "blob" }] })
     })
 
-    const actions = await createBlobVercelProvisionStep(() => ({ driver: "vercel-blob" })).plan(context(fetchImpl))
+    const actions = await createBlobVercelProvisionStep(() => ({ access: "public", driver: "vercel" })).plan(context(fetchImpl))
     expect(actions).toHaveLength(1)
     expect(actions[0]!.exists).toBe(true)
     expect(actions[0]!.pending).toBe(true)
@@ -293,13 +458,39 @@ describe("blob vercel provision step", () => {
       return jsonResponse({ stores: [{ access: "private", id: "store_private", name: "vitehub-blob", type: "blob" }] })
     })
 
-    const actions = await createBlobVercelProvisionStep(() => ({ access: "private", driver: "vercel-blob" })).plan(context(fetchImpl))
+    const actions = await createBlobVercelProvisionStep(() => ({ access: "private", driver: "vercel" })).plan(context(fetchImpl))
     expect(actions).toHaveLength(1)
     expect(actions[0]!.exists).toBe(true)
     expect(actions[0]!.pending).toBe(false)
     await actions[0]!.apply()
 
     expect(fetchImpl).toHaveBeenCalledTimes(3)
+  })
+
+  it.each([
+    [["BLOB_READ_WRITE_TOKEN"], true],
+    [["BLOB_READ_WRITE_TOKEN", "BLOB_STORE_ID", "BLOB_WEBHOOK_PUBLIC_KEY"], false],
+    [[], false],
+    [undefined, false],
+  ])("warns about a connection without BLOB_STORE_ID when it lists %j", async (environmentVariables, warns) => {
+    const warn = vi.fn()
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      if (init?.method === "POST") throw new Error("must not reconnect an equivalent store")
+      if (String(input).includes("/storage/stores/store_1")) {
+        return jsonResponse({ store: { projectsMetadata: [{ ...connectedProject(), environmentVariables }] } })
+      }
+      return jsonResponse({ stores: [{ id: "store_1", name: "vitehub-blob", type: "blob" }] })
+    })
+
+    const actions = await createBlobVercelProvisionStep(() => ({ access: "public", driver: "vercel" })).plan({ env, fetch: fetchImpl, logger: { log: () => {}, warn } })
+
+    expect(actions[0]!.pending).toBe(false)
+    if (warns) {
+      expect(warn).toHaveBeenCalledExactlyOnceWith("blob: Vercel Blob store vitehub-blob is connected without BLOB_STORE_ID, so deployments use BLOB_READ_WRITE_TOKEN. Reconnect the store to the project in the Vercel dashboard to use OIDC.")
+    }
+    else {
+      expect(warn).not.toHaveBeenCalled()
+    }
   })
 
   it.each([false, true])("accepts a complete matching connection regardless of entry order with completeFirst=%s", async (completeFirst) => {
@@ -313,7 +504,7 @@ describe("blob vercel provision step", () => {
       return jsonResponse({ stores: [{ id: "store_1", type: "blob" }] })
     })
 
-    const actions = await createBlobVercelProvisionStep(() => ({ driver: "vercel-blob" })).plan(context(fetchImpl))
+    const actions = await createBlobVercelProvisionStep(() => ({ access: "public", driver: "vercel" })).plan(context(fetchImpl))
     expect(actions[0]!.exists).toBe(true)
     expect(actions[0]!.pending).toBe(false)
     await expect(actions[0]!.apply()).resolves.toEqual({})
@@ -333,7 +524,7 @@ describe("blob vercel provision step", () => {
       return jsonResponse({ stores: [{ id: "store_1", type: "blob" }] })
     })
 
-    await expect(createBlobVercelProvisionStep(() => ({ driver: "vercel-blob" })).plan(context(fetchImpl)))
+    await expect(createBlobVercelProvisionStep(() => ({ access: "public", driver: "vercel" })).plan(context(fetchImpl)))
       .rejects.toThrow("without all required environments")
     expect(fetchImpl).toHaveBeenCalledTimes(2)
   })
@@ -353,7 +544,7 @@ describe("blob vercel provision step", () => {
     })
     const fetchImpl = fetchMock
 
-    const step = createBlobVercelProvisionStep(() => ({ driver: "vercel-blob" }))
+    const step = createBlobVercelProvisionStep(() => ({ access: "public", driver: "vercel" }))
     await (await step.plan(context(fetchImpl)))[0]!.apply()
     await (await step.plan(context(fetchImpl)))[0]!.apply()
 
@@ -379,7 +570,7 @@ describe("blob vercel provision step", () => {
       return jsonResponse({ stores: [{ access: "public", id: "store_public", name: "existing-public", type: "blob" }] })
     })
 
-    const actions = await createBlobVercelProvisionStep(() => ({ access: "private", driver: "vercel-blob" })).plan(context(fetchImpl))
+    const actions = await createBlobVercelProvisionStep(() => ({ driver: "vercel", serve: { authorize: true } })).plan(context(fetchImpl))
     expect(actions).toHaveLength(1)
     expect(actions[0]!.exists).toBe(false)
     expect(actions[0]!.pending).toBe(true)
@@ -405,6 +596,49 @@ describe("blob vercel provision step", () => {
     ])
   })
 
+  it("reuses the store connected to the project instead of another project's store", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      if (init?.method === "POST") throw new Error("must not connect another project's store")
+      if (url.includes("/storage/stores/store_other")) return jsonResponse({ store: { projectsMetadata: [connectedProject("prj_other")] } })
+      if (url.includes("/storage/stores/store_own")) return jsonResponse({ store: { projectsMetadata: [connectedProject()] } })
+      return jsonResponse({ stores: [
+        { access: "private", id: "store_other", name: "other-project-blob", type: "blob" },
+        { access: "private", id: "store_own", name: "own-project-blob", type: "blob" },
+      ] })
+    })
+
+    const actions = await createBlobVercelProvisionStep(() => ({ access: "private", driver: "vercel" })).plan(context(fetchImpl))
+    expect(actions).toHaveLength(1)
+    expect(actions[0]!.name).toBe("own-project-blob")
+    expect(actions[0]!.exists).toBe(true)
+    expect(actions[0]!.pending).toBe(false)
+    await expect(actions[0]!.apply()).resolves.toEqual({})
+  })
+
+  it("creates a store when every matching store belongs to another project", async () => {
+    const posts: string[] = []
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      if (init?.method === "POST") {
+        posts.push(url)
+        if (url.includes("/v1/storage/stores/blob")) return jsonResponse({ store: { access: "private", id: "store_new", name: "vitehub-blob", type: "blob" } })
+        return jsonResponse({}, 201)
+      }
+      if (url.includes("/storage/stores/store_other")) return jsonResponse({ store: { projectsMetadata: [connectedProject("prj_other")] } })
+      if (url.includes("/storage/stores/store_new")) return jsonResponse({ store: { projectsMetadata: [] } })
+      return jsonResponse({ stores: [{ access: "private", id: "store_other", name: "other-project-blob", type: "blob" }] })
+    })
+
+    const actions = await createBlobVercelProvisionStep(() => ({ access: "private", driver: "vercel" })).plan(context(fetchImpl))
+    expect(actions[0]!.exists).toBe(false)
+    await actions[0]!.apply()
+    expect(posts).toEqual([
+      expect.stringContaining("/v1/storage/stores/blob"),
+      expect.stringContaining("/v1/storage/stores/store_new/connections"),
+    ])
+  })
+
   it("rejects an existing project connection with incomplete environments", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       if (init?.method === "POST") throw new Error("must not create a duplicate project connection")
@@ -415,7 +649,7 @@ describe("blob vercel provision step", () => {
       return jsonResponse({ stores: [{ id: "store_1", type: "blob" }] })
     })
 
-    await expect(createBlobVercelProvisionStep(() => ({ driver: "vercel-blob" })).plan(context(fetchImpl)))
+    await expect(createBlobVercelProvisionStep(() => ({ access: "public", driver: "vercel" })).plan(context(fetchImpl)))
       .rejects.toThrow("without all required environments")
     expect(fetchImpl).toHaveBeenCalledTimes(2)
   })
@@ -431,7 +665,7 @@ describe("blob vercel provision step", () => {
       return jsonResponse({ stores: [{ id: "store_1", type: "blob" }] })
     })
 
-    const actions = await createBlobVercelProvisionStep(() => ({ driver: "vercel-blob" })).plan(context(fetchImpl))
+    const actions = await createBlobVercelProvisionStep(() => ({ access: "public", driver: "vercel" })).plan(context(fetchImpl))
     expect(actions[0]!.pending).toBe(true)
     await expect(actions[0]!.apply()).rejects.toThrow("without all required environments")
     expect(fetchImpl).toHaveBeenCalledTimes(3)
@@ -449,13 +683,31 @@ describe("blob vercel provision step", () => {
       return jsonResponse({ stores: [{ id: "store_1", type: "blob" }] })
     })
 
-    const actions = await createBlobVercelProvisionStep(() => ({ driver: "vercel-blob" })).plan(context(fetchImpl))
+    const actions = await createBlobVercelProvisionStep(() => ({ access: "public", driver: "vercel" })).plan(context(fetchImpl))
+    await expect(actions[0]!.apply()).resolves.toEqual({})
+    expect(reads).toBe(3)
+  })
+
+  it("reads the store again after a 409 conflict on connect", async () => {
+    let reads = 0
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      if (init?.method === "POST") return jsonResponse({ error: { message: "conflict" } }, 409)
+      if (url.includes("/storage/stores/store_1")) {
+        reads++
+        return jsonResponse({ store: { projectsMetadata: reads <= 2 ? [] : [connectedProject()] } })
+      }
+      return jsonResponse({ stores: [{ id: "store_1", type: "blob" }] })
+    })
+
+    const actions = await createBlobVercelProvisionStep(() => ({ access: "public", driver: "vercel" })).plan(context(fetchImpl))
     await expect(actions[0]!.apply()).resolves.toEqual({})
     expect(reads).toBe(3)
   })
 
   it("does not treat an invalid connection type or a different project as success", async () => {
     const leakedSecret = "provider-secret-in-error-body"
+    let connectedElsewhere = false
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input)
       if (init?.method === "POST") {
@@ -464,15 +716,16 @@ describe("blob vercel provision step", () => {
           projectId: "prj_1",
           type: "integration",
         }))
+        connectedElsewhere = true
         return jsonResponse({ error: { code: "invalid_connection_type", detail: leakedSecret } }, 400)
       }
       if (url.includes("/storage/stores/store_1")) {
-        return jsonResponse({ store: { projectsMetadata: [connectedProject("prj_other")] } })
+        return jsonResponse({ store: { projectsMetadata: connectedElsewhere ? [connectedProject("prj_other")] : [] } })
       }
       return jsonResponse({ stores: [{ id: "store_1", type: "blob" }] })
     })
 
-    const actions = await createBlobVercelProvisionStep(() => ({ driver: "vercel-blob" })).plan(context(fetchImpl))
+    const actions = await createBlobVercelProvisionStep(() => ({ access: "public", driver: "vercel" })).plan(context(fetchImpl))
     let provisionError: Error | undefined
     try {
       await actions[0]!.apply()
@@ -492,7 +745,7 @@ describe("blob vercel provision step", () => {
       return jsonResponse({ stores: [{ id: "store_1", type: "blob" }] })
     })
 
-    await expect(createBlobVercelProvisionStep(() => ({ driver: "vercel-blob" })).plan(context(fetchImpl)))
+    await expect(createBlobVercelProvisionStep(() => ({ access: "public", driver: "vercel" })).plan(context(fetchImpl)))
       .rejects.toThrow("GET /storage/stores/store_1 (403)")
     expect(fetchImpl).toHaveBeenCalledTimes(2)
   })

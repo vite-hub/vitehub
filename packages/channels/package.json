@@ -1,14 +1,16 @@
 {
   "name": "@vite-hub/channels",
-  "version": "0.0.4",
+  "version": "0.6.1",
   "description": "Provider-neutral channel primitives and Vite integration for ViteHub.",
   "keywords": [
     "channels",
     "messaging",
+    "notifications",
+    "typescript",
     "vite",
     "vitehub"
   ],
-  "homepage": "https://github.com/vite-hub/vitehub#readme",
+  "homepage": "https://vitehub.dev",
   "bugs": "https://github.com/vite-hub/vitehub/issues",
   "license": "Apache-2.0",
   "author": "onmax <maximogarciamtnez@gmail.com>",
@@ -31,18 +33,41 @@
     }
   },
   "exports": {
-    ".": "./dist/index.js",
-    "./server": "./dist/server.js",
-    "./vite": "./dist/vite.js",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./adapters": {
+      "types": "./dist/adapters.d.ts",
+      "import": "./dist/adapters.js",
+      "default": "./dist/adapters.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js",
+      "default": "./dist/server.js"
+    },
+    "./simulator": {
+      "types": "./dist/simulator.d.ts",
+      "import": "./dist/simulator.js",
+      "default": "./dist/simulator.js"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "import": "./dist/vite.js",
+      "default": "./dist/vite.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
     "build": "vp pack",
     "dev": "vp pack --watch",
-    "typecheck": "tsc --noEmit -p ./tsconfig.json",
-    "test": "vp run -t @vite-hub/channels#build && vp test"
+    "typecheck": "vp run --cache -t @vite-hub/channels#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
+    "test": "vp run --cache -t @vite-hub/channels#build && vp test"
   },
   "dependencies": {
+    "@vite-hub/runtime": "workspace:*",
     "nostics": "catalog:runtime",
     "pathe": "catalog:unjs"
   },
@@ -64,6 +89,6 @@
     }
   },
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=24.15.0"
   }
 }

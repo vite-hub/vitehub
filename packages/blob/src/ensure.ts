@@ -1,54 +1,64 @@
-import { createError } from "h3"
+import { createError } from "nitro/h3"
 
-import type { BlobEnsureOptions, BlobType, SizeUnit } from "./types.ts"
+import { isActiveContentType } from "./internal/active-content.ts"
+import { blobSizeToBytes } from "./internal/size.ts"
 
-const FILESIZE_UNITS = ["B", "KB", "MB", "GB"] as const
+import type { BlobEnsureOptions, BlobType } from "./types.ts"
 
 function fileSizeToBytes(input: string) {
-  const regex = new RegExp(`^(\\d+)\\s*(${FILESIZE_UNITS.join("|")})$`, "i")
-  const match = input.match(regex)
-  if (!match) {
+  const bytes = blobSizeToBytes(input)
+  if (bytes === undefined) {
     throw createError({ statusCode: 400, message: `Invalid file size format: ${input}` })
   }
-
-  const sizeValue = Number.parseFloat(match[1]!)
-  // SAFETY: The regex matches only FILESIZE_UNITS, which are valid SizeUnit values after uppercasing.
-  const sizeUnit = match[2]!.toUpperCase() as SizeUnit
-  if (!FILESIZE_UNITS.includes(sizeUnit)) {
-    throw createError({ statusCode: 400, message: `Invalid file size unit: ${sizeUnit}` })
-  }
-
-  return Math.floor(sizeValue * Math.pow(1024, FILESIZE_UNITS.indexOf(sizeUnit)))
+  return bytes
 }
 
-export function ensureBlob(blob: Blob, options: BlobEnsureOptions = {}): void {
+function requireEnsureOptions(options: BlobEnsureOptions): void {
   if (!options.maxSize && !options.types?.length) {
     throw createError({
       statusCode: 400,
       message: "ensureBlob() requires at least one of maxSize or types to be set.",
     })
   }
+}
 
-  if (options.maxSize) {
-    const maxFileSizeBytes = fileSizeToBytes(options.maxSize)
-    if (blob.size > maxFileSizeBytes) {
-      throw createError({
-        statusCode: 400,
-        message: `File size must be less than ${options.maxSize}`,
-      })
-    }
+/** Bytes that `options.maxSize` allows, or `undefined` without a limit. Throws 400 for a malformed size. */
+export function ensureMaxBytes(options: BlobEnsureOptions): number | undefined {
+  requireEnsureOptions(options)
+  return options.maxSize ? fileSizeToBytes(options.maxSize) : undefined
+}
+
+/** Throws the `ensureBlob()` size error when `size` is above `options.maxSize`. */
+export function ensureBlobSize(size: number, options: BlobEnsureOptions): void {
+  const maxBytes = ensureMaxBytes(options)
+  if (maxBytes !== undefined && size > maxBytes) {
+    throw createError({
+      statusCode: 400,
+      message: `File size must be less than ${options.maxSize}`,
+    })
   }
+}
 
-  const blobShortType = blob.type.split("/")[0]
+/** Throws the `ensureBlob()` type error when `type` is not in `options.types`. */
+export function ensureBlobType(type: string, options: BlobEnsureOptions): void {
+  requireEnsureOptions(options)
+  // A broad type such as `image` or `text` does not accept a type that a browser opens as a page, such as SVG or HTML.
+  // The app must list that type exactly.
+  const shortType = isActiveContentType(type) ? undefined : type.split("/")[0]
   if (
     options.types?.length
-    && !options.types.includes(blob.type as BlobType)
-    && !options.types.includes(blobShortType as BlobType)
-    && !(options.types.includes("pdf") && blob.type === "application/pdf")
+    && !options.types.includes(type as BlobType)
+    && !(shortType && options.types.includes(shortType as BlobType))
+    && !(options.types.includes("pdf") && type === "application/pdf")
   ) {
     throw createError({
       statusCode: 400,
       message: `File type is invalid, must be: ${options.types.join(", ")}`,
     })
   }
+}
+
+export function ensureBlob(blob: Blob, options: BlobEnsureOptions = {}): void {
+  ensureBlobSize(blob.size, options)
+  ensureBlobType(blob.type, options)
 }

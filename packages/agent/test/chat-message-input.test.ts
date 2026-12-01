@@ -3,8 +3,13 @@ import { describe, expect, it } from "vitest"
 import { createChatMessageTriggerInput, resolveChatSessionId } from "../src/chat-message-input.ts"
 
 describe("chat message trigger input", () => {
-  it.each(["none" as const, { maxMessages: 1, source: "thread" as const }])("retains coalesced queue input with history %j", (triggerHistory) => {
-    const result = createChatMessageTriggerInput({ concurrency: "queue", triggerHistory }, {
+  it.each([
+    ["queue", "none" as const],
+    ["queue", { maxMessages: 1, source: "thread" as const }],
+    ["steer", "none" as const],
+    ["steer", { maxMessages: 1, source: "thread" as const }],
+  ])("retains coalesced %s input with history %j", (concurrency, triggerHistory) => {
+    const result = createChatMessageTriggerInput({ concurrency, triggerHistory }, {
       messages: [
         { id: "old", parts: [{ type: "text", text: "old history" }], role: "user" },
         { id: "retained", parts: [{ type: "text", text: "retained input" }], role: "user" },
@@ -94,7 +99,6 @@ describe("chat message trigger input", () => {
       session: { id: "b" },
       user: { id: "user_1" },
     })
-    expect(result.input.context).not.toHaveProperty("chat.identity")
     expect(result.input.context?.invoker).toMatchObject({
       email: {
         address: "support@example.com",
@@ -285,7 +289,6 @@ describe("chat message trigger input", () => {
       user: { email: "support@example.com" },
     })
 
-    expect(result.input.context).not.toHaveProperty("chat.identity")
     expect(result.input.context?.invoker).toEqual({
       email: {
         address: "support@example.com",
@@ -349,7 +352,6 @@ describe("chat message trigger input", () => {
     expect(result.input.context?.chat).toMatchObject({
       meta: { email: "support@example.com" },
     })
-    expect(result.input.context).not.toHaveProperty("chat.identity")
     expect(result.input.context?.invoker).toBeUndefined()
   })
 
@@ -439,7 +441,6 @@ describe("chat message trigger input", () => {
 
     expect(result.input.messages).toHaveLength(1)
     expect(result.input.messages?.[0]?.id).toBe("latest")
-    expect(result.input.context).not.toHaveProperty("vitehub.eve.approvedTools")
   })
 
   it("preserves UI data parts in follow-up history", () => {

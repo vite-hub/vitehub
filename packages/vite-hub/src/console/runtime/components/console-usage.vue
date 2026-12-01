@@ -1,31 +1,41 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { RollNumber } from "@vite-hub/ui";
+import { consoleNumber } from "../client/format";
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import * as v from "valibot";
 
 import { useRoute, useRouter } from "vue-router";
 import { encodeAgentRouteParam, resolveConsoleRouteName } from "../console-route";
-import { requestConsole } from "../client/request";
+import { requestConsole, requestConsoleUsage } from "../client/request";
+import ConsolePageHeader from "./console-page-header.vue";
+import ConsoleState from "./console-state.vue";
 import ConsoleUsageChart from "./console-usage-chart.vue";
 import ConsoleUsageModelDetail from "./console-usage-model-detail.vue";
 import ConsoleUsageShareBar from "./console-usage-share-bar.vue";
+import Icon from "./console-icon.vue";
 import {
   consoleUsageCacheHitRate,
   consoleUsageMetricValue,
   consoleUsageModelShare,
+  consoleUsageChartPoint,
   consoleUsageTokenSegments,
   formatConsoleUsageCost as formatCost,
   formatConsoleUsageCostEvidence as formatCostEvidence,
+  formatConsoleUsageDateTime as formatDateTime,
   formatConsoleUsagePeriod as formatPeriod,
   formatConsoleUsageShare,
+  formatConsoleUsageTimestamp as formatTimestamp,
   formatConsoleUsageTokenEvidence as formatTokenEvidence,
   formatConsoleUsageTokens as formatTokens,
   formatConsoleUsageValue,
   sortConsoleUsageModels,
+  type ConsoleUsageChartPoint,
   type ConsoleUsageMetric as UsageMetric,
 } from "./console-usage-model";
 
 type UsageBreakdown = "model" | "time";
-type UsageWindow = "24h" | "7d" | "30d" | "90d";
+type UsageSection = "overview" | "sessions" | "accounts";
+type UsageWindow = "24h" | "7d" | "14d" | "30d" | "90d";
 const usageTotalsEntries = {
   cacheWriteTokens: v.number(),
   cacheWriteTokensAvailable: v.boolean(),
@@ -87,6 +97,14 @@ const providerStatusSchema = v.object({
       checkedAt: v.string(),
       stale: v.boolean(),
       reason: v.optional(v.string()),
+      modelCompatibility: v.optional(v.object({
+        status: v.picklist(["ready", "unavailable", "unknown", "unsupported"]),
+        reason: v.optional(v.string()),
+      })),
+      workspaceCapacity: v.optional(v.object({
+        status: v.picklist(["ready", "unavailable", "unknown", "unsupported"]),
+        reason: v.optional(v.string()),
+      })),
       installed: v.optional(v.boolean()),
       authenticated: v.optional(v.boolean()),
       usageLimits: v.optional(
@@ -137,16 +155,45 @@ function setFilter(key: string, value: string) {
 }
 const window = computed<UsageWindow>({
   get: () => {
-    const parsed = v.safeParse(v.picklist(["24h", "7d", "30d", "90d"]), route.query.window);
+    const parsed = v.safeParse(v.picklist(["24h", "7d", "14d", "30d", "90d"]), route.query.window);
     return parsed.success ? parsed.output : "30d";
   },
   set: value => setFilter("window", value),
 });
-const metric = ref<UsageMetric>("cost");
-const breakdown = ref<UsageBreakdown>("model");
-const section = ref("overview");
-const sections = [{ label: "Overview", value: "overview" }, { label: "Sessions", value: "sessions" }, { label: "Accounts", value: "accounts" }];
+// The section, metric, and breakdown live in the query, so a reload or a shared link keeps the view.
+// Each setter keeps the other query values, including the filters.
+const section = computed<UsageSection>({
+  get: () => {
+    const parsed = v.safeParse(v.picklist(["overview", "sessions", "accounts"]), route.query.section);
+    return parsed.success ? parsed.output : "overview";
+  },
+  set: value => setFilter("section", value === "overview" ? "" : value),
+});
+// An explicit choice stays in the query. Without one, the page shows cost when the Agents record it.
+const metric = computed<UsageMetric>({
+  get: () => {
+    const parsed = v.safeParse(v.picklist(["cost", "sessions", "tokens"]), route.query.metric);
+    const requested = parsed.success ? parsed.output : costSupported.value ? "cost" : "tokens";
+    return requested === "cost" && !costSupported.value ? "tokens" : requested;
+  },
+  set: value => setFilter("metric", value),
+});
+const breakdown = computed<UsageBreakdown>({
+  get: () => {
+    const parsed = v.safeParse(v.picklist(["model", "time"]), route.query.breakdown);
+    return parsed.success ? parsed.output : "model";
+  },
+  set: value => setFilter("breakdown", value === "model" ? "" : value),
+});
+// Each tab renders its panel through the item slot, so every tab controls a real `tabpanel`.
+const sections = [
+  { label: "Overview", value: "overview", slot: "overview" as const },
+  { label: "Sessions", value: "sessions", slot: "sessions" as const },
+  { label: "Accounts", value: "accounts", slot: "accounts" as const },
+];
 const summary = ref<UsageSummary>();
+const summaryWindow = ref<UsageWindow>(window.value);
+const keptSummary = ref(false);
 const loading = ref(true);
 const error = ref<unknown>();
 const agent = computed(() => String(route.query.agent || ""));
@@ -162,6 +209,28 @@ const status = computed({
   set: (value: string) => setFilter("status", value === "all" ? "" : value),
 });
 const search = computed(() => String(route.query.search || "").trim());
+const filtered = computed(() => Boolean(agent.value || search.value || status.value !== "all"));
+const emptyState = computed(() =>
+  filtered.value
+    ? {
+        "data-usage-empty": "no-match",
+        icon: "i-lucide-search-x",
+        title: "No sessions match these filters",
+        description: `No session from the last ${windowOptions.find(option => option.value === window.value)?.label ?? "period"} matches the search, Agent, and status filters.`,
+        actions: [{ label: "Clear filters", icon: "i-lucide-x", color: "neutral" as const, variant: "outline" as const, onClick: clearFilters }],
+      }
+    : {
+        icon: "i-lucide-inbox",
+        title: "No sessions in this period",
+        description: "Finished Agent sessions appear here with their token and cost evidence.",
+      },
+);
+function clearFilters() {
+  clearTimeout(searchTimer);
+  searchInput.value = "";
+  const { agent: _agent, search: _search, status: _status, ...query } = route.query;
+  void router.replace({ query });
+}
 const searchInput = ref(search.value);
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 watch(search, value => { searchInput.value = value; });
@@ -194,6 +263,26 @@ const statusError = ref<string>();
 const runCursor = ref<string>();
 const previousCursors = ref<Array<string | undefined>>([]);
 const costSupported = computed(() => summary.value?.costSupported === true);
+// A partial total keeps its "recorded" note, but the note is quieter than the number it qualifies.
+const totals = computed(() => {
+  const value = summary.value;
+  if (!value) return [];
+  const items = [
+    { label: "Sessions", text: `${consoleNumber(value.sessionCount)}${value.totals.invocationsAvailable ? "" : " recorded"}` },
+    { label: "Tokens", text: formatTokenEvidence(value.totals.totalTokens, value.totals.totalTokensAvailable) },
+  ];
+  if (costSupported.value) {
+    items.push(
+      { label: "Cost", text: formatCostEvidence(value.totals.costUsd, value.totals.costEstimated, value.totals.costAvailable) },
+      { label: "Average per priced session", text: value.totals.averageCostUsd === undefined ? "Unavailable" : formatCost(value.totals.averageCostUsd, value.totals.costEstimated) },
+    );
+  }
+  return items.map(({ label, text }) => ({
+    label,
+    note: text.endsWith(" recorded") ? "recorded" : undefined,
+    value: text.replace(/ recorded$/, ""),
+  }));
+});
 const agentOptions = computed(() => [
   { label: "All agents", value: "all" },
   ...[
@@ -212,43 +301,71 @@ function runRoute(run: { id: string; agent: string }) {
   } catch { return undefined; }
 }
 
+const historyHeading = useTemplateRef<HTMLElement>("historyHeading");
+// The page buttons are disabled while a page loads, so focus moves to the heading at the start of the new rows.
+async function showHistoryPage(page: Promise<void>): Promise<void> {
+  await page;
+  if (error.value) return;
+  await nextTick();
+  historyHeading.value?.scrollIntoView({ block: "start" });
+  historyHeading.value?.focus({ preventScroll: true });
+}
 function nextRuns() {
   if (loading.value || !summary.value?.cursor) return;
-  void loadPage({ cursor: summary.value.cursor, previous: [...previousCursors.value, runCursor.value] });
+  void showHistoryPage(loadPage({ cursor: summary.value.cursor, previous: [...previousCursors.value, runCursor.value] }));
 }
 function previousRuns() {
   if (loading.value || !previousCursors.value.length) return;
-  void loadPage({ cursor: previousCursors.value.at(-1), previous: previousCursors.value.slice(0, -1) });
+  void showHistoryPage(loadPage({ cursor: previousCursors.value.at(-1), previous: previousCursors.value.slice(0, -1) }));
 }
 
 let request: AbortController | undefined;
 
+// The range picker offers the common views. A link can still ask for 24 hours or 90 days.
 const windowOptions: Array<{ label: string; value: UsageWindow }> = [
-  { label: "24 hours", value: "24h" },
   { label: "7 days", value: "7d" },
+  { label: "14 days", value: "14d" },
   { label: "30 days", value: "30d" },
-  { label: "90 days", value: "90d" },
 ];
+const windowLabels: Record<UsageWindow, string> = { "24h": "24 hours", "7d": "7 days", "14d": "14 days", "30d": "30 days", "90d": "90 days" };
+const spendLabel = computed(() => summary.value?.totals.costEstimated === false ? "Spend" : "Est. spend");
 const metricOptions = computed<Array<{ label: string; value: UsageMetric }>>(() => [
-  ...(costSupported.value ? [{ label: "Cost", value: "cost" as const }] : []),
+  { label: "Sessions", value: "sessions" },
   { label: "Tokens", value: "tokens" },
+  ...(costSupported.value ? [{ label: spendLabel.value, value: "cost" as const }] : []),
 ]);
+// The big numbers of the period. Each one also picks the metric of the chart and the ranking.
+const headline = computed(() => {
+  const value = summary.value;
+  if (!value) return [];
+  return metricOptions.value.map(option => ({
+    ...option,
+    note: option.value === "cost" && value.totals.costEstimated ? "models.dev prices" : undefined,
+    count: option.value === "sessions" ? value.sessionCount : consoleUsageMetricValue(value.totals, option.value),
+    text: option.value === "sessions"
+      ? `${consoleNumber(value.sessionCount)}${value.totals.invocationsAvailable ? "" : " recorded"}`
+      : formatConsoleUsageValue(value.totals, option.value).replace(/^~/, ""),
+  }));
+});
+/** Neutral steps from the text color, so the share bar reads by rank and never looks like a status color. */
+const shareColors = [100, 72, 52, 36, 24, 16].map(percent => `color-mix(in oklab, var(--foreground) ${percent}%, var(--background))`);
+const modelSegments = computed(() => breakdownModels.value
+  .map((model, index) => ({ color: shareColors[Math.min(index, shareColors.length - 1)]!, key: model.model, label: model.model, value: consoleUsageMetricValue(model, metric.value) }))
+  .filter(segment => segment.value > 0));
+const updatedAt = computed(() => summary.value ? formatTimestamp(summary.value.generatedAt) : undefined);
+const agentRows = computed(() => (summary.value?.agents ?? []).map(row => ({ agent: row.agent, count: row.invocations })));
 const breakdownOptions = computed<Array<{ label: string; value: UsageBreakdown }>>(() => [
   { label: "Model", value: "model" },
   { label: summary.value?.resolution === "hour" ? "Hour" : "Day", value: "time" },
 ]);
-const metricComplete = (totals: UsageTotals): boolean =>
-  metric.value === "cost" ? totals.costAvailable : totals.totalTokensAvailable;
-const value = (totals: UsageTotals): number => consoleUsageMetricValue(totals, metric.value);
-const chartPoints = computed(() =>
-  (summary.value?.buckets ?? []).map(bucket => ({
-    label: `${formatPeriod(bucket.start, summary.value?.resolution ?? "day")}: ${formatValue(bucket)}`,
-    partial: !metricComplete(bucket),
-    start: bucket.start,
-    value: value(bucket),
-  })),
+const chartPoints = computed<ConsoleUsageChartPoint[]>(() =>
+  (summary.value?.buckets ?? []).map(bucket =>
+    consoleUsageChartPoint(bucket.start, bucket, metric.value, summary.value?.resolution ?? "day")),
 );
-const partialChart = computed(() => chartPoints.value.some(point => point.partial && point.value > 0));
+const partialChart = computed(() => chartPoints.value.some(point => point.evidence === "partial"));
+const chartTitle = computed(() => `${summary.value?.resolution === "hour" ? "Hourly" : "Daily"} ${metric.value === "cost" ? "spend" : metric.value}`);
+// Unknown cost is not zero. When no period has cost evidence, offer the token trend instead.
+const tokenEvidence = computed(() => Boolean(summary.value && (summary.value.totals.totalTokensAvailable || summary.value.totals.totalTokens > 0)));
 const breakdownBuckets = computed(() =>
   (summary.value?.buckets ?? [])
     .filter(
@@ -262,6 +379,23 @@ const breakdownModels = computed(() => sortConsoleUsageModels(summary.value?.mod
 const breakdownPeak = computed(() =>
   Math.max(0, ...breakdownModels.value.map(model => consoleUsageMetricValue(model, metric.value))),
 );
+// Header and chart summary show the totals. This grid splits processed tokens by type.
+const tokenTypeStats = computed(() => {
+  const totals = summary.value?.totals;
+  if (!totals) return [];
+  return [
+    { label: "Input", note: "Including cache", value: totals.inputTokens, available: totals.inputTokensAvailable },
+    { label: "Cached input", value: totals.cachedInputTokens, available: totals.cachedInputTokensAvailable },
+    { label: "Cache writes", value: totals.cacheWriteTokens, available: totals.cacheWriteTokensAvailable },
+    { label: "Output", value: totals.outputTokens, available: totals.outputTokensAvailable },
+    { label: "Reasoning", note: "Included in output", value: totals.reasoningTokens, available: totals.reasoningTokensAvailable },
+  ];
+});
+// Agents first, then models. The kind label tells the two apart in one list.
+const averageRows = computed(() => [
+  ...(summary.value?.agents ?? []).map(row => ({ ...row, key: `agent:${row.agent}`, kind: "Agent", label: row.agent })),
+  ...(summary.value?.models ?? []).map(row => ({ ...row, key: `model:${row.model}`, kind: "Model", label: row.model })),
+]);
 const tokenSegments = computed(() => summary.value ? consoleUsageTokenSegments(summary.value.totals) : undefined);
 const cacheHitRate = computed(() => summary.value ? consoleUsageCacheHitRate(summary.value.totals) : null);
 const selectedModelName = ref<string>();
@@ -288,6 +422,7 @@ function formatValue(totals: UsageTotals): string {
 }
 
 function formatMetricNumber(value: number): string {
+  if (metric.value === "sessions") return value.toLocaleString("en");
   return metric.value === "cost" ? formatCost(String(value)) : formatTokens(value);
 }
 
@@ -309,12 +444,13 @@ async function loadPage(page: { cursor: string | undefined; previous: Array<stri
   request = controller;
   loading.value = true;
   error.value = undefined;
+  const requestedWindow = window.value;
   try {
     const result = v.parse(
       usageSummarySchema,
-      await requestConsole(props.base, {
+      await requestConsoleUsage(props.base, {
         query: {
-          window: window.value,
+          window: requestedWindow,
           ...(agent.value ? { agent: agent.value } : {}),
           ...(status.value !== "all" ? { status: status.value } : {}),
           ...(search.value ? { search: search.value } : {}),
@@ -325,13 +461,19 @@ async function loadPage(page: { cursor: string | undefined; previous: Array<stri
     );
     if (request !== controller) return;
     summary.value = result;
+    summaryWindow.value = requestedWindow;
+    keptSummary.value = false;
     runCursor.value = page.cursor;
     previousCursors.value = page.previous;
     error.value = undefined;
-    if (!result.costSupported) metric.value = "tokens";
   } catch (value) {
     if (value instanceof Object && "name" in value && value.name === "AbortError") return;
-    if (request === controller) error.value = value;
+    if (request === controller) {
+      error.value = value;
+      // The numbers of another period must not stay next to the error.
+      if (keptSummary.value) summary.value = undefined;
+      keptSummary.value = false;
+    }
   } finally {
     if (request === controller) {
       request = undefined;
@@ -354,10 +496,14 @@ async function loadStatus(): Promise<void> {
 }
 watch(
   [() => props.base, window, agent, status, search],
-  () => {
+  ([base], previous) => {
     runCursor.value = undefined;
     previousCursors.value = [];
-    summary.value = undefined;
+    // Another period or filter keeps the numbers on the page until the new ones arrive, so the headline stays and its
+    // digits roll to the new totals. Another usage endpoint starts empty.
+    if (base !== previous?.[0]) summary.value = undefined;
+    keptSummary.value = Boolean(summary.value);
+    selectedModelName.value = undefined;
     void load();
   },
   { immediate: true },
@@ -367,523 +513,286 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
 </script>
 
 <template>
-  <UDashboardPanel id="console-usage" class="console-usage" :ui="{ body: 'min-h-0 overflow-y-auto p-0 gap-0' }">
+  <UDashboardPanel id="console-usage" :ui="{ body: 'min-h-0 overflow-hidden p-0 sm:p-0 gap-0 sm:gap-0' }">
     <template #header>
-      <UDashboardNavbar title="Usage" :toggle="false" :ui="{ root: 'border-b border-default' }">
+      <ConsolePageHeader title="Usage" :toggle="false">
         <template #right>
-          <UButton class="md:hidden" aria-label="Open agent sessions" color="neutral" icon="i-lucide-list" label="Sessions" size="sm" variant="ghost" @click="emit('open-sessions')" />
-          <USelect v-model="window" aria-label="Usage period" class="w-28" size="sm" value-key="value" :items="windowOptions" />
-          <UButton aria-label="Refresh usage" color="neutral" icon="i-lucide-refresh-cw" size="sm" variant="ghost" :disabled="loading" @click="refresh(); loadStatus();" />
+          <span v-if="updatedAt && !keptSummary" class="hidden text-xs text-dimmed tabular-nums sm:inline">Updated {{ updatedAt }}</span>
+          <UButton class="md:hidden" aria-label="Open agent sessions" color="neutral" icon="i-lucide-list" label="Sessions" size="sm" variant="ghost" data-compact @click="emit('open-sessions')" />
+          <UTooltip text="Refresh usage">
+            <UButton aria-label="Refresh usage" color="neutral" icon="i-lucide-refresh-cw" size="sm" variant="ghost" :loading="loading" @click="refresh(); loadStatus();" />
+          </UTooltip>
         </template>
-      </UDashboardNavbar>
+      </ConsolePageHeader>
     </template>
     <template #body>
-      <main class="mx-auto flex w-full max-w-7xl flex-col gap-3 px-4 py-5 sm:px-6" :aria-busy="loading">
-        <div class="flex flex-wrap items-center gap-2" role="search" aria-label="Session history filters">
-          <UInput v-model="searchInput" type="search" icon="i-lucide-search" placeholder="Search sessions" aria-label="Search session history" class="min-w-40 flex-1 sm:max-w-80" size="sm" />
-          <USelect v-model="selectedAgent" :items="agentOptions" value-key="value" aria-label="Agent" size="sm" class="w-40 max-w-full" />
-          <USelect v-model="status" :items="statusOptions" value-key="value" aria-label="Session status" size="sm" class="w-36" />
-        </div>
-        <UAlert v-if="errorMessage(error)" color="error" variant="subtle" title="Could not load session history" :description="errorMessage(error)" :actions="[{ label: 'Try again', onClick: load }]" />
-        <p v-if="summary?.partial" class="flex items-start gap-2 text-xs text-muted" role="status">
-          <UIcon name="i-lucide-info" class="mt-0.5 size-3.5 shrink-0" />
-          Some usage is unavailable. Recorded totals include only the evidence received.
-        </p>
-        <template v-if="summary">
-          <dl class="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4" aria-label="Session history totals">
-            <div><dt class="text-xs text-muted">Sessions</dt><dd class="mt-1 text-2xl font-semibold tabular-nums">{{ summary.sessionCount.toLocaleString('en') }}{{ summary.totals.invocationsAvailable ? '' : ' recorded' }}</dd></div>
-            <div><dt class="text-xs text-muted">Tokens</dt><dd class="mt-1 text-lg font-semibold tabular-nums">{{ formatTokenEvidence(summary.totals.totalTokens, summary.totals.totalTokensAvailable) }}</dd></div>
-            <div v-if="costSupported"><dt class="text-xs text-muted">Cost</dt><dd class="mt-1 text-lg font-semibold tabular-nums">{{ formatCostEvidence(summary.totals.costUsd, summary.totals.costEstimated, summary.totals.costAvailable) }}</dd></div>
-            <div v-if="costSupported"><dt class="text-xs text-muted">Average per priced session</dt><dd class="mt-1 text-lg font-semibold tabular-nums">{{ summary.totals.averageCostUsd === undefined ? 'Unavailable' : formatCost(summary.totals.averageCostUsd, summary.totals.costEstimated) }}</dd></div>
-          </dl>
-        </template>
-        <p v-else-if="loading" class="py-5 text-sm text-muted" role="status">Loading session history...</p>
-        <UTabs v-model="section" :items="sections" :content="false" size="sm" class="w-fit" aria-label="Usage sections" />
-        <section v-if="summary && section === 'sessions'" aria-labelledby="session-history-heading">
-          <div class="mb-3 flex items-baseline justify-between gap-3">
-            <h2 id="session-history-heading" class="text-sm font-semibold">Session history</h2>
-            <span class="text-xs text-muted">Newest first</span>
-          </div>
-          <div v-if="summary.sessions.length" class="overflow-x-auto">
-            <table class="w-full min-w-[42rem] table-fixed text-xs" data-slot="session-history">
-              <thead class="border-b border-default text-left text-xs text-muted">
-                <tr>
-                  <th class="w-[34%] py-2 pr-4 font-medium" scope="col">Session</th>
-                  <th class="w-[19%] py-2 pr-4 font-medium" scope="col">Agent / model</th>
-                  <th class="w-[15%] py-2 pr-4 font-medium" scope="col">Last activity</th>
-                  <th class="w-[13%] py-2 pr-4 font-medium" scope="col">Status</th>
-                  <th class="py-2 pl-2 text-right font-medium" scope="col">Tokens</th>
-                  <th v-if="costSupported" class="py-2 pl-4 text-right font-medium" scope="col">Cost</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="session in summary.sessions" :key="session.id" class="border-b border-default/50 hover:bg-elevated/40">
-                  <td class="py-2 pr-3 align-top">
-                    <RouterLink v-if="runRoute(session)" :to="runRoute(session)!" class="block truncate font-medium text-highlighted underline-offset-4 hover:underline focus-visible:underline" :title="session.title || session.id">{{ session.title || session.id }}</RouterLink>
-                    <span v-else class="block truncate" :title="session.title || session.id">{{ session.title || session.id }}</span>
-                  </td>
-                  <td class="py-2 pr-3 align-top"><span class="block truncate" :title="session.agent">{{ session.agent || 'Unknown agent' }}</span><span class="block truncate text-xs text-muted" :title="session.models.join(', ')">{{ session.models.length ? session.models.join(', ') : 'Model unavailable' }}</span></td>
-                  <td class="py-2 pr-3 align-top text-xs text-muted"><time :datetime="session.at" :title="new Date(session.at).toLocaleString()">{{ formatPeriod(session.at, 'hour') }}</time></td>
-                  <td class="py-2 pr-3 align-top"><span class="inline-flex items-center gap-1.5 text-xs" :class="session.status === 'failed' ? 'text-error' : 'text-muted'"><UIcon :name="statusIcons[session.status]" class="size-3.5 shrink-0" />{{ statusLabels[session.status] }}</span></td>
-                  <td class="py-2 pl-2 text-right align-top text-xs tabular-nums" :class="session.totals.totalTokensAvailable ? 'text-highlighted' : 'text-muted'">{{ formatTokenEvidence(session.totals.totalTokens, session.totals.totalTokensAvailable) }}</td>
-                  <td v-if="costSupported" class="py-2 pl-4 text-right align-top text-xs font-medium tabular-nums" :class="session.totals.costAvailable ? 'text-highlighted' : 'text-muted'">{{ formatCostEvidence(session.totals.costUsd, session.totals.costEstimated, session.totals.costAvailable) }}</td>
-                </tr>
-
-              </tbody>
-            </table>
-          </div>
-          <p v-if="!summary.sessions.length" class="py-6 text-sm text-muted">{{ !summary.totals.invocationsAvailable ? 'Session history is still loading.' : 'No sessions match this period and filters.' }}</p>
-          <div class="mt-3 flex items-center justify-between gap-3 text-xs text-muted">
-            <span>{{ summary.sessions.length ? `${previousCursors.length * 50 + 1}–${previousCursors.length * 50 + summary.sessions.length} of ${summary.sessionCount}` : `${summary.sessionCount} sessions` }}{{ summary.totals.invocationsAvailable ? '' : ' recorded' }}</span>
-            <div class="flex gap-1">
-              <UButton label="Previous" aria-label="Previous history page" color="neutral" variant="ghost" size="xs" :disabled="!previousCursors.length || loading" @click="previousRuns" />
-              <UButton label="Next" aria-label="Next history page" color="neutral" variant="ghost" size="xs" :disabled="!summary.cursor || loading" @click="nextRuns" />
+      <div class="usage-page">
+        <main class="usage-page__main" :aria-busy="loading">
+          <div class="usage-page__controls">
+            <nav class="usage-toggles" aria-label="Usage sections">
+              <button v-for="item in sections" :key="item.value" type="button" :data-tab="item.value" :aria-current="section === item.value ? 'page' : undefined" @click="section = item.value as UsageSection">{{ item.label }}</button>
+            </nav>
+            <span class="usage-toggles__divider" aria-hidden="true" />
+            <div class="usage-toggles" role="group" aria-label="Usage period">
+              <button v-for="option in windowOptions" :key="option.value" type="button" :aria-pressed="window === option.value" @click="window = option.value">{{ option.label }}</button>
             </div>
           </div>
-        </section>
-        <section v-if="summary?.available && section === 'overview'">
-
-          <div class="mt-4 flex flex-col gap-3">
-            <div class="flex gap-1" aria-label="Usage metric">
-              <UButton v-for="option in metricOptions" :key="option.value" :label="option.label" color="neutral" size="xs" :variant="metric === option.value ? 'soft' : 'ghost'" :aria-pressed="metric === option.value" @click="metric = option.value" />
+          <ConsoleState v-if="error" compact :error="error" title="Could not load usage" :retry="load" />
+          <p v-if="summary?.partial && !keptSummary" class="flex items-start gap-2 text-xs text-muted" role="status">
+            <Icon name="i-lucide-info" class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            Some usage is unavailable. Recorded totals include only the evidence received.
+          </p>
+          <!-- The skeleton has the height of the numbers, so they do not push the page down when they arrive. -->
+          <div v-if="loading && (!summary || (keptSummary && (section === 'sessions' || !summary.available)))" class="usage-headline" role="status" aria-label="Loading usage">
+            <div v-for="index in 3" :key="index" class="grid gap-1.5">
+              <USkeleton class="h-3.5 w-16" />
+              <USkeleton class="h-10 w-28" />
+              <USkeleton class="h-3 w-20" />
             </div>
+          </div>
 
-          <section class="overflow-hidden">
-            <div class="grid lg:grid-cols-[17rem_minmax(0,1fr)]">
-              <div
-                class="flex flex-col justify-between gap-4 border-b border-default p-3 lg:border-r lg:border-b-0 sm:p-3"
-              >
-                <div>
-                  <p class="text-xs font-medium text-muted">
-                    Total {{ metric === "cost" ? "cost" : "processed tokens" }}
-                  </p>
-                  <p class="mt-2 text-3xl font-semibold tracking-tight tabular-nums">
-                    {{ formatValue(summary.totals) }}
-                  </p>
-                  <p class="mt-2 text-xs text-muted">
-                    {{ formatPeriod(summary.from, summary.resolution) }} to
-                    {{ formatPeriod(summary.to, summary.resolution) }}
-                  </p>
-                </div>
-                <dl class="grid grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <dt class="text-muted">Sessions</dt>
-                    <dd class="mt-1 font-medium tabular-nums">
-                      {{
-                        formatTokenEvidence(
-                          summary.totals.invocations,
-                          summary.totals.invocationsAvailable,
-                        )
-                      }}
-                    </dd>
-                  </div>
-                  <div v-if="costSupported">
-                    <dt class="text-muted">Total cost</dt>
-                    <dd class="mt-1 font-medium tabular-nums">
-                      {{
-                        formatCostEvidence(
-                          summary.totals.costUsd,
-                          summary.totals.costEstimated,
-                          summary.totals.costAvailable,
-                        )
-                      }}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-muted">Processed</dt>
-                    <dd class="mt-1 font-medium tabular-nums">
-                      {{
-                        formatTokenEvidence(
-                          summary.totals.totalTokens,
-                          summary.totals.totalTokensAvailable,
-                        )
-                      }}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt class="text-muted">Resolution</dt>
-                    <dd class="mt-1 font-medium">
-                      {{ summary.resolution === "hour" ? "Hourly" : "Daily" }}
-                    </dd>
-                  </div>
-                </dl>
+          <template v-if="section === 'overview'">
+            <UEmpty v-if="summary && !keptSummary && !summary.available && summary.totals.invocationsAvailable" v-bind="emptyState" variant="naked" />
+            <template v-if="summary?.available">
+              <!-- Big numbers with small labels. Each one picks the metric of the chart and the ranking below. -->
+              <div class="usage-headline" role="group" aria-label="Usage metric">
+                <button
+                  v-for="item in headline"
+                  :key="item.value"
+                  type="button"
+                  class="usage-headline__item"
+                  :aria-pressed="metric === item.value"
+                  @click="metric = item.value"
+                >
+                  <span class="usage-headline__label">{{ item.label }}</span>
+                  <!-- The digits that change roll, up when the total grows. -->
+                  <RollNumber class="usage-headline__value" :value="item.count" :text="item.text.replace(/ recorded$/, '')" />
+                  <span class="usage-headline__note">{{ item.text.endsWith(" recorded") ? "recorded" : item.note ?? "" }}&nbsp;</span>
+                </button>
               </div>
-
-              <div class="min-w-0 p-3 sm:p-3">
-                <div class="flex items-baseline justify-between gap-3">
-                  <h2 class="text-sm font-semibold">
-                    {{ summary.resolution === "hour" ? "Hourly" : "Daily" }}
-                    {{ metric === "cost" ? "cost" : "tokens" }}
-                  </h2>
-                  <p
-                    v-if="partialChart"
-                    class="inline-flex items-center gap-1.5 text-xs text-warning"
-                  >
-                    <span class="size-1.5 rounded-full bg-warning" /> Partial points
-                  </p>
-                </div>
-                <ConsoleUsageChart
-                  class="mt-6"
-                  :points="chartPoints"
-                  :format="formatMetricNumber"
-                  :empty="`No recorded ${metric} for this period`"
-                  :from="formatPeriod(summary.from, summary.resolution)"
-                  :to="formatPeriod(summary.to, summary.resolution)"
-                />
-              </div>
-            </div>
-          </section>
-
-          <section>
-            <div class="mb-3 flex items-baseline justify-between gap-3">
-              <h2 class="text-sm font-semibold">Totals</h2>
-              <p class="text-xs text-muted">Provider-reported evidence</p>
-            </div>
-            <dl
-              class="grid overflow-hidden border-t border-default sm:grid-cols-2 lg:grid-cols-4"
-            >
-              <div v-if="costSupported" class="border-b border-default p-3 sm:border-r">
-                <dt class="text-xs text-muted">Total cost</dt>
-                <dd class="mt-1.5 font-semibold tabular-nums">
-                  {{
-                    formatCostEvidence(
-                      summary.totals.costUsd,
-                      summary.totals.costEstimated,
-                      summary.totals.costAvailable,
-                    )
-                  }}
-                </dd>
-              </div>
-              <div class="border-b border-default p-3 lg:border-r">
-                <dt class="text-xs text-muted">Processed tokens</dt>
-                <dd class="mt-1.5 font-semibold tabular-nums">
-                  {{
-                    formatTokenEvidence(
-                      summary.totals.totalTokens,
-                      summary.totals.totalTokensAvailable,
-                    )
-                  }}
-                </dd>
-              </div>
-              <div class="border-b border-r border-default p-3 sm:border-r lg:border-r">
-                <dt class="text-xs text-muted">Sessions</dt>
-                <dd class="mt-1.5 font-semibold tabular-nums">
-                  {{
-                    formatTokenEvidence(
-                      summary.totals.invocations,
-                      summary.totals.invocationsAvailable,
-                    )
-                  }}
-                </dd>
-              </div>
-              <div class="border-b border-default p-3">
-                <dt class="text-xs text-muted">Input tokens</dt>
-                <dd class="mt-1.5 font-semibold tabular-nums">
-                  {{
-                    formatTokenEvidence(
-                      summary.totals.inputTokens,
-                      summary.totals.inputTokensAvailable,
-                    )
-                  }}
-                </dd>
-              </div>
-              <div class="border-b border-default p-3 sm:border-r sm:border-b-0 lg:border-r">
-                <dt class="text-xs text-muted">Cached input</dt>
-                <dd class="mt-1.5 font-semibold tabular-nums">
-                  {{
-                    formatTokenEvidence(
-                      summary.totals.cachedInputTokens,
-                      summary.totals.cachedInputTokensAvailable,
-                    )
-                  }}
-                </dd>
-              </div>
-              <div class="border-b border-default p-3 sm:border-b-0 lg:border-r">
-                <dt class="text-xs text-muted">Cache writes</dt>
-                <dd class="mt-1.5 font-semibold tabular-nums">
-                  {{
-                    formatTokenEvidence(
-                      summary.totals.cacheWriteTokens,
-                      summary.totals.cacheWriteTokensAvailable,
-                    )
-                  }}
-                </dd>
-              </div>
-              <div class="border-b border-r border-default p-3 sm:border-b-0">
-                <dt class="text-xs text-muted">Output tokens</dt>
-                <dd class="mt-1.5 font-semibold tabular-nums">
-                  {{
-                    formatTokenEvidence(
-                      summary.totals.outputTokens,
-                      summary.totals.outputTokensAvailable,
-                    )
-                  }}
-                </dd>
-              </div>
-              <div class="p-3">
-                <dt class="text-xs text-muted">Reasoning tokens</dt>
-                <dd class="mt-1.5 font-semibold tabular-nums">
-                  {{
-                    formatTokenEvidence(
-                      summary.totals.reasoningTokens,
-                      summary.totals.reasoningTokensAvailable,
-                    )
-                  }}
-                </dd>
-              </div>
-            </dl>
-          </section>
-
-          <section
-            v-if="tokenSegments?.segments.length && summary.totals.totalTokens > 0"
-            class="grid gap-x-12 gap-y-6 py-2 lg:grid-cols-2"
-            aria-label="Usage mix"
-          >
-            <ConsoleUsageShareBar
-              label="Tokens by type"
-              :segments="tokenSegments.segments"
-              :format="formatTokens"
-              :note="tokenSegments.complete ? undefined : 'Recorded evidence only. Some sessions did not report every token type. Input can include their cache tokens.'"
-            >
-              <template v-if="cacheHitRate !== null" #aside>
-                <span class="text-xs text-muted">Cache hit <span class="text-highlighted tabular-nums">{{ formatConsoleUsageShare(cacheHitRate) }}</span></span>
-              </template>
-            </ConsoleUsageShareBar>
-          </section>
-
-          <section class="overflow-hidden border-t border-default">
-            <div
-              class="flex items-center justify-between gap-3 border-b border-default px-4 py-3 sm:px-5"
-            >
-              <h2 class="text-sm font-semibold">Breakdown</h2>
-              <div class="inline-flex rounded-md bg-elevated p-0.5" aria-label="Usage breakdown">
-                <UButton
-                  v-for="option in breakdownOptions"
-                  :key="option.value"
-                  :label="option.label"
-                  color="neutral"
-                  size="xs"
-                  :variant="breakdown === option.value ? 'solid' : 'ghost'"
-                  @click="breakdown = option.value"
-                />
-              </div>
-            </div>
-            <div class="overflow-x-auto">
-              <table v-if="breakdown === 'model' && summary.models.length" class="w-full min-w-2xl text-xs" data-slot="usage-model-breakdown">
-                <thead class="text-left text-xs text-muted">
-                  <tr>
-                    <th class="w-10 py-3 pr-2 pl-4 font-medium sm:pl-5" scope="col">#</th>
-                    <th class="py-3 pr-4 font-medium" scope="col">Model</th>
-                    <th class="px-4 py-3 text-right font-medium" scope="col">Runs</th>
-                    <th v-if="costSupported" class="px-4 py-3 text-right font-medium" scope="col">Cost</th>
-                    <th class="px-4 py-3 text-right font-medium" scope="col">Share</th>
-                    <th class="px-4 py-3 text-right font-medium sm:px-5" scope="col">Tokens</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr
-                    v-for="(model, index) in breakdownModels"
-                    :key="model.model"
-                    class="relative border-t border-default transition-colors hover:bg-elevated/50 has-focus-visible:bg-elevated/50"
-                  >
-                    <td class="py-3 pr-2 pl-4 text-muted tabular-nums sm:pl-5">{{ index + 1 }}</td>
-                    <td class="py-3 pr-4">
-                      <!-- The button overlay makes the whole row open the model. Focus shows as the row fill. -->
-                      <button
-                        type="button"
-                        class="text-left font-medium outline-none after:absolute after:inset-0"
-                        :aria-label="`${model.model} usage details`"
-                        @click="selectedModelName = model.model"
-                      >
-                        {{ model.model }}
-                      </button>
-                      <div aria-hidden="true" class="mt-1.5 h-0.5 max-w-48">
-                        <div class="h-full rounded-full bg-primary" :style="{ width: modelBarWidth(model) }" />
-                      </div>
-                    </td>
-                    <td class="px-4 py-3 text-right tabular-nums text-muted">
-                      {{ formatTokenEvidence(model.invocations, model.invocationsAvailable) }}
-                    </td>
-                    <td v-if="costSupported" class="px-4 py-3 text-right tabular-nums" :class="model.pricedInvocations ? '' : 'text-muted'">
-                      {{
-                        formatCostEvidence(model.costUsd, model.costEstimated, model.costAvailable)
-                      }}
-                    </td>
-                    <td class="px-4 py-3 text-right tabular-nums text-muted">
-                      {{ modelShare(model) }}
-                    </td>
-                    <td class="px-4 py-3 text-right tabular-nums sm:px-5">
-                      {{ formatTokenEvidence(model.totalTokens, model.totalTokensAvailable) }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-              <table v-else-if="breakdown === 'time' && summary.buckets.length" class="w-full min-w-2xl text-xs">
-                <thead class="text-left text-xs text-muted">
-                  <tr>
-                    <th class="px-4 py-3 font-medium sm:px-5">
-                      {{ summary.resolution === "hour" ? "Hour" : "Day" }}
-                    </th>
-                    <th class="px-4 py-3 text-right font-medium">Sessions</th>
-                    <th v-if="costSupported" class="px-4 py-3 text-right font-medium">Cost</th>
-                    <th class="px-4 py-3 text-right font-medium sm:px-5">Tokens</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr
-                    v-for="bucket in breakdownBuckets"
-                    :key="bucket.start"
-                    class="border-t border-default"
-                  >
-                    <td class="px-4 py-3 font-medium sm:px-5">
-                      {{ formatPeriod(bucket.start, summary.resolution) }}
-                    </td>
-                    <td class="px-4 py-3 text-right tabular-nums text-muted">
-                      {{ formatTokenEvidence(bucket.invocations, bucket.invocationsAvailable) }}
-                    </td>
-                    <td v-if="costSupported" class="px-4 py-3 text-right tabular-nums">
-                      {{
-                        formatCostEvidence(
-                          bucket.costUsd,
-                          bucket.costEstimated,
-                          bucket.costAvailable,
-                        )
-                      }}
-                    </td>
-                    <td class="px-4 py-3 text-right tabular-nums sm:px-5">
-                      {{ formatTokenEvidence(bucket.totalTokens, bucket.totalTokensAvailable) }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
-          <section v-if="costSupported && summary.totals.pricedInvocations" class="overflow-hidden border-t border-default">
-            <div class="border-b border-default px-3 py-2">
-              <h2 class="text-sm font-semibold">Average cost per run</h2>
-              <p class="mt-1 text-xs text-muted">
-                {{ summary.totals.pricedInvocations }} of {{ summary.totals.invocations }} runs have
-                cost evidence. Averages use priced runs. ~ indicates estimated cost.
+              <p class="usage-page__caption">
+                <span v-if="keptSummary">Previous results · </span>{{ windowLabels[summaryWindow] }} · {{ formatPeriod(summary.from, summary.resolution) }} to {{ formatPeriod(summary.to, summary.resolution) }} UTC
+                <span v-if="partialChart && !keptSummary" class="ms-2 inline-flex items-center gap-1.5 text-default">
+                  <span class="size-1.5 rounded-full bg-warning" aria-hidden="true" /> Partial points
+                </span>
               </p>
-            </div>
-            <div class="overflow-x-auto">
-              <table class="w-full min-w-lg text-sm">
-                <thead class="text-left text-xs text-muted">
-                  <tr>
-                    <th class="px-3 py-2 font-medium">Agent / model</th>
-                    <th class="px-3 py-2 text-right font-medium">Priced runs</th>
-                    <th class="px-3 py-2 text-right font-medium">Average</th>
-                    <th class="px-3 py-2 text-right font-medium">Recorded cost</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr
-                    v-for="item in [
-                      ...summary.agents.map((row) => ({
-                        ...row,
-                        label: row.agent,
-                        key: `agent:${row.agent}`,
-                      })),
-                      ...summary.models.map((row) => ({
-                        ...row,
-                        label: row.model,
-                        key: `model:${row.model}`,
-                      })),
-                    ]"
-                    :key="item.key"
-                    class="border-t border-default"
+            </template>
+
+            <template v-if="summary?.available && !keptSummary">
+              <section v-if="metric !== 'sessions' && modelSegments.length > 1" aria-label="Share by model" class="usage-share">
+                <div role="img" :aria-label="`Share of ${metric === 'cost' ? 'spend' : metric} by model: ${breakdownModels.map(model => `${model.model} ${modelShare(model)}`).join(', ')}`" class="usage-share__bar">
+                  <span v-for="segment in modelSegments" :key="segment.key" :style="{ flex: `${segment.value} 1 0`, backgroundColor: segment.color }" :title="`${segment.label} · ${formatMetricNumber(segment.value)}`" />
+                </div>
+              </section>
+
+              <ConsoleUsageChart
+                :points="chartPoints"
+                :format="formatMetricNumber"
+                :title="chartTitle"
+                :value-label="metric === 'cost' ? spendLabel : metric === 'sessions' ? 'Sessions' : 'Tokens'"
+                :empty="`No recorded ${metric === 'cost' ? 'spend' : metric} for this period`"
+                :unavailable="metric === 'cost' ? 'Spend is unavailable for this period' : 'Usage is unavailable for this period'"
+                :from="formatPeriod(summary.from, summary.resolution)"
+                :to="formatPeriod(summary.to, summary.resolution)"
+              >
+                <template #unavailable>
+                  <UButton v-if="metric === 'cost' && tokenEvidence" label="Show tokens" color="neutral" variant="outline" size="xs" @click="metric = 'tokens'" />
+                </template>
+              </ConsoleUsageChart>
+
+              <section class="usage-ranked" aria-labelledby="usage-ranked-heading">
+                <header>
+                  <h2 id="usage-ranked-heading">{{ breakdown === "model" ? "Models" : summary.resolution === "hour" ? "Hours" : "Days" }}</h2>
+                  <div class="usage-toggles usage-toggles--small" role="group" aria-label="Usage breakdown">
+                    <button v-for="option in breakdownOptions" :key="option.value" type="button" :aria-pressed="breakdown === option.value" @click="breakdown = option.value">{{ option.label }}</button>
+                  </div>
+                </header>
+                <ol v-if="breakdown === 'model' && summary.models.length" data-slot="usage-model-breakdown">
+                  <li class="usage-ranked__head" aria-hidden="true">
+                    <span /><span>Model</span><span>Sessions</span><span>{{ metric === "sessions" ? "Tokens" : metricOptions.find(option => option.value === metric)?.label }}</span><span v-if="metric !== 'sessions'">Share</span>
+                  </li>
+                  <li v-for="(model, index) in breakdownModels" :key="model.model">
+                    <span class="usage-ranked__rank">{{ index + 1 }}</span>
+                    <span class="usage-ranked__name">
+                      <button type="button" :aria-label="`${model.model} usage details`" @click="selectedModelName = model.model">{{ model.model }}</button>
+                      <span aria-hidden="true" class="usage-ranked__bar" :style="{ width: modelBarWidth(model) }" />
+                    </span>
+                    <span>{{ formatTokenEvidence(model.invocations, model.invocationsAvailable) }}</span>
+                    <span class="text-highlighted">{{ metric === "sessions" ? formatTokenEvidence(model.totalTokens, model.totalTokensAvailable) : formatValue(model).replace(/^~/, "") }}</span>
+                    <span v-if="metric !== 'sessions'">{{ modelShare(model) }}</span>
+                  </li>
+                </ol>
+                <ol v-else-if="breakdown === 'time' && summary.buckets.length">
+                  <li class="usage-ranked__head" aria-hidden="true">
+                    <span /><span>{{ summary.resolution === "hour" ? "Hour (UTC)" : "Day (UTC)" }}</span><span>Sessions</span><span>Tokens</span><span>{{ costSupported ? spendLabel : "" }}</span>
+                  </li>
+                  <li v-for="bucket in breakdownBuckets" :key="bucket.start">
+                    <span class="usage-ranked__rank" />
+                    <span class="usage-ranked__name">{{ formatPeriod(bucket.start, summary.resolution) }}</span>
+                    <span>{{ formatTokenEvidence(bucket.invocations, bucket.invocationsAvailable) }}</span>
+                    <span class="text-highlighted">{{ formatTokenEvidence(bucket.totalTokens, bucket.totalTokensAvailable) }}</span>
+                    <span>{{ costSupported ? formatCostEvidence(bucket.costUsd, bucket.costEstimated, bucket.costAvailable) : "" }}</span>
+                  </li>
+                </ol>
+              </section>
+
+              <section v-if="tokenSegments?.segments.length && summary.totals.totalTokens > 0" aria-label="Tokens by type">
+                <ConsoleUsageShareBar
+                  label="Tokens by type"
+                  :segments="tokenSegments.segments"
+                  :format="formatTokens"
+                  :note="tokenSegments.complete ? undefined : 'Recorded evidence only. Some sessions did not report every token type. Input can include their cache tokens.'"
+                >
+                  <template v-if="cacheHitRate !== null" #aside>
+                    <span class="text-xs text-muted">Cache hit <span class="text-highlighted tabular-nums">{{ formatConsoleUsageShare(cacheHitRate) }}</span></span>
+                  </template>
+                </ConsoleUsageShareBar>
+                <p v-if="summary.totals.reasoningTokens > 0" class="mt-2 text-xs text-muted">
+                  Output includes {{ formatTokenEvidence(summary.totals.reasoningTokens, summary.totals.reasoningTokensAvailable) }} reasoning tokens.
+                </p>
+              </section>
+
+              <section v-if="costSupported && summary.expensive.length" class="usage-ranked" aria-labelledby="usage-expensive-heading">
+                <header>
+                  <h2 id="usage-expensive-heading">Most expensive sessions</h2>
+                  <span class="text-xs text-dimmed">{{ summary.totals.pricedInvocations }} of {{ summary.totals.invocations }} sessions priced</span>
+                </header>
+                <ol>
+                  <li v-for="(run, index) in summary.expensive" :key="run.id">
+                    <span class="usage-ranked__rank">{{ index + 1 }}</span>
+                    <span class="usage-ranked__name">
+                      <RouterLink v-if="runRoute(run)" :to="runRoute(run)!" :title="run.id">{{ run.usage?.model || run.agent }}</RouterLink>
+                      <span v-else :title="run.id">{{ run.usage?.model || run.agent }}</span>
+                      <small><time :datetime="run.at" :title="formatDateTime(run.at)">{{ formatTimestamp(run.at) }}</time> · {{ run.agent }}</small>
+                    </span>
+                    <span class="capitalize">{{ run.status }}</span>
+                    <span>{{ run.usage?.totalTokens === undefined ? "Unavailable" : formatTokens(run.usage.totalTokens) }}</span>
+                    <span class="text-highlighted">{{ run.usage?.cost ? formatCost(run.usage.cost.usd, run.usage.cost.estimated) : "Unavailable" }}</span>
+                  </li>
+                </ol>
+              </section>
+            </template>
+          </template>
+          <template v-else-if="section === 'sessions'">
+            <section v-if="summary && !keptSummary" aria-labelledby="session-history-heading">
+              <div class="mb-3 flex items-baseline justify-between gap-3">
+                <h2 id="session-history-heading" ref="historyHeading" class="scroll-mt-4 text-sm font-semibold outline-none" tabindex="-1">Session history</h2>
+                <span class="text-xs text-muted">Newest first</span>
+              </div>
+              <div v-if="summary.sessions.length" class="overflow-x-auto">
+                <table class="w-full min-w-[42rem] table-fixed text-xs" data-slot="session-history">
+                  <thead class="text-left text-dimmed">
+                    <tr>
+                      <th class="h-9 w-[34%] px-3 font-medium" scope="col">Session</th>
+                      <th class="h-9 w-[19%] px-3 font-medium" scope="col">Agent / model</th>
+                      <th class="h-9 w-[15%] px-3 font-medium" scope="col">Last activity</th>
+                      <th class="h-9 w-[13%] px-3 font-medium" scope="col">Status</th>
+                      <th class="h-9 px-3 text-right font-medium" scope="col">Tokens</th>
+                      <th v-if="costSupported" class="h-9 px-3 text-right font-medium" scope="col">Cost</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="session in summary.sessions" :key="session.id" class="border-t border-default hover:bg-elevated/40">
+                      <td class="px-3 py-2.5 align-top">
+                        <RouterLink v-if="runRoute(session)" :to="runRoute(session)!" class="block truncate font-medium text-highlighted underline-offset-4 hover:underline focus-visible:underline" :title="session.title || session.id">{{ session.title || session.id }}</RouterLink>
+                        <span v-else class="block truncate" :title="session.title || session.id">{{ session.title || session.id }}</span>
+                      </td>
+                      <td class="px-3 py-2.5 align-top"><span class="block truncate" :title="session.agent">{{ session.agent || 'Unknown agent' }}</span><span class="block truncate text-xs text-muted" :title="session.models.join(', ')">{{ session.models.length ? session.models.join(', ') : 'Model unavailable' }}</span></td>
+                      <td class="px-3 py-2.5 align-top text-muted"><time :datetime="session.at" :title="formatDateTime(session.at)">{{ formatTimestamp(session.at) }}</time></td>
+                      <td class="px-3 py-2.5 align-top"><span class="inline-flex items-center gap-1.5 text-xs" :class="session.status === 'failed' ? 'text-default' : 'text-muted'"><Icon :name="statusIcons[session.status]" class="size-3.5 shrink-0" :class="session.status === 'failed' ? 'text-error' : ''" aria-hidden="true" />{{ statusLabels[session.status] }}</span></td>
+                      <td class="px-3 py-2.5 text-right align-top tabular-nums" :class="session.totals.totalTokensAvailable ? 'text-highlighted' : 'text-muted'">{{ formatTokenEvidence(session.totals.totalTokens, session.totals.totalTokensAvailable) }}</td>
+                      <td v-if="costSupported" class="px-3 py-2.5 text-right align-top font-medium tabular-nums" :class="session.totals.costAvailable ? 'text-highlighted' : 'text-muted'">{{ formatCostEvidence(session.totals.costUsd, session.totals.costEstimated, session.totals.costAvailable) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p v-if="!summary.sessions.length && !summary.totals.invocationsAvailable" class="py-6 text-sm text-muted" role="status">Session history is still loading…</p>
+              <UEmpty v-else-if="!summary.sessions.length" v-bind="emptyState" variant="naked" />
+              <div v-if="summary.sessions.length || previousCursors.length" class="mt-3 flex items-center justify-between gap-3 text-xs text-muted">
+                <span>{{ summary.sessions.length ? `${previousCursors.length * 50 + 1}–${previousCursors.length * 50 + summary.sessions.length} of ${summary.sessionCount}` : `${summary.sessionCount} sessions` }}{{ summary.totals.invocationsAvailable ? '' : ' recorded' }}</span>
+                <div class="flex gap-1">
+                  <UButton label="Previous" aria-label="Previous history page" color="neutral" variant="ghost" size="xs" :disabled="!previousCursors.length || loading" @click="previousRuns" />
+                  <UButton label="Next" aria-label="Next history page" color="neutral" variant="ghost" size="xs" :disabled="!summary.cursor || loading" @click="nextRuns" />
+                </div>
+              </div>
+            </section>
+          </template>
+          <template v-else>
+            <section aria-labelledby="usage-accounts-heading">
+              <h2 id="usage-accounts-heading" class="text-sm font-semibold">Provider accounts</h2>
+              <p class="mt-0.5 mb-3 text-xs text-muted">Provider limits apply to the shared account or credential. Recorded session tokens and API cost estimates are shown separately.</p>
+
+              <p v-if="statusError" class="flex items-start gap-2 p-3 text-sm" role="status">
+                <Icon name="i-lucide-triangle-alert" class="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+                {{ statusError }}
+              </p>
+              <div v-else class="grid gap-x-8 lg:grid-cols-2">
+                <article
+                  v-for="status in accounts"
+                  :key="status.account?.id || status.agent"
+                  class="space-y-3 border-t border-default py-4"
+                >
+                  <div class="flex items-center justify-between gap-3">
+                    <div>
+                      <h3 class="text-sm font-medium">{{ status.provider || "Provider" }} · {{ status.account ? 'Shared credential' : 'Identity unavailable' }}</h3>
+                      <p class="text-xs text-muted">{{ status.agents.join(', ') }}</p>
+                    </div>
+                    <UBadge
+                      :color="
+                        status.readiness === 'ready' && !status.stale
+                          ? 'success'
+                          : status.readiness === 'unavailable'
+                            ? 'error'
+                            : 'neutral'
+                      "
+                      variant="subtle"
+                      >{{ status.stale ? "Stale" : status.readiness }}</UBadge
+                    >
+                  </div>
+                  <p v-if="status.reason" class="text-xs text-muted">{{ status.reason }}</p>
+                  <p v-if="status.modelCompatibility" class="text-xs text-muted">
+                    Model compatibility: {{ status.modelCompatibility.reason || status.modelCompatibility.status }}
+                  </p>
+                  <p v-if="status.workspaceCapacity" class="text-xs text-muted">
+                    Workspace capacity: {{ status.workspaceCapacity.reason || status.workspaceCapacity.status }}
+                  </p>
+                  <div class="flex flex-wrap gap-3 text-xs text-muted">
+                    <span v-if="status.authenticated !== undefined"
+                      >Account: {{ status.authenticated ? "Signed in" : "Signed out" }}</span
+                    >
+                    <span>Checked <time :datetime="status.checkedAt" :title="formatDateTime(status.checkedAt)">{{ formatTimestamp(status.checkedAt) }}</time></span>
+                  </div>
+                  <div
+                    v-for="limit in status.usageLimits?.windows ?? []"
+                    :key="limit.id"
+                    class="space-y-1.5"
                   >
-                    <td class="px-3 py-2">{{ item.label }}</td>
-                    <td class="px-3 py-2 text-right tabular-nums">
-                      {{ item.pricedInvocations }} / {{ item.invocations }}
-                    </td>
-                    <td class="px-3 py-2 text-right tabular-nums">
-                      {{
-                        item.averageCostUsd === undefined
-                          ? "Unavailable"
-                          : formatCost(item.averageCostUsd, item.costEstimated)
-                      }}
-                    </td>
-                    <td class="px-3 py-2 text-right tabular-nums">
-                      {{
-                        item.pricedInvocations
-                          ? formatCost(item.costUsd, item.costEstimated)
-                          : "Unavailable"
-                      }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <section
-            v-for="table in [
-              { key: 'expensive', title: 'Most expensive runs', rows: summary.expensive },
-            ].filter((table) => table.rows.length && costSupported)"
-            :key="table.key"
-            class="overflow-hidden border-t border-default"
-          >
-            <div class="flex items-center justify-between gap-3 border-b border-default px-3 py-2">
-              <h2 class="text-sm font-semibold">{{ table.title }}</h2>
-              <span class="text-xs text-muted">{{
-                table.key === "expensive" ? "Top 10 with cost evidence" : "Newest first"
-              }}</span>
-            </div>
-            <div class="overflow-x-auto">
-              <table class="w-full min-w-2xl text-xs">
-                <thead class="text-left text-xs text-muted">
-                  <tr>
-                    <th class="px-3 py-2 font-medium">Run</th>
-                    <th class="px-3 py-2 font-medium">Agent / model</th>
-                    <th class="px-3 py-2 font-medium">Status</th>
-                    <th class="px-3 py-2 text-right font-medium">Tokens</th>
-                    <th v-if="costSupported" class="px-3 py-2 text-right font-medium">Cost</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="run in table.rows" :key="run.id" class="border-t border-default">
-                    <td class="px-3 py-2">
-                      <RouterLink
-                        v-if="runRoute(run)"
-                        :to="runRoute(run)!"
-                        class="font-medium text-primary hover:underline"
-                         :title="run.id">{{ run.id.length > 24 ? `${run.id.slice(0, 20)}…` : run.id }}</RouterLink
-                      >
-                      <p class="mt-1 text-xs text-muted">{{ formatPeriod(run.at, "hour") }}</p>
-                    </td>
-                    <td class="px-3 py-2">
-                      {{ run.agent }}
-                      <p class="mt-1 text-xs text-muted">
-                        {{ run.usage?.model || "Model unavailable" }}
-                      </p>
-                    </td>
-                    <td class="px-3 py-2">
-                      <UBadge color="neutral" variant="subtle">{{ run.status }}</UBadge>
-                    </td>
-                    <td class="px-3 py-2 text-right tabular-nums">
-                      {{
-                        run.usage?.totalTokens === undefined
-                          ? "Unavailable"
-                          : formatTokens(run.usage.totalTokens)
-                      }}
-                    </td>
-                    <td v-if="costSupported" class="px-3 py-2 text-right tabular-nums">
-                      {{
-                        run.usage?.cost
-                          ? formatCost(run.usage.cost.usd, run.usage.cost.estimated)
-                          : "Unavailable"
-                      }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-          </section>
-
-          </div>
-        </section>
+                    <div class="flex justify-between gap-3 text-xs">
+                      <span>{{ limit.label }}</span
+                      ><span class="tabular-nums">{{ limit.usedPercent.toFixed(0) }}% used</span>
+                    </div>
+                    <progress
+                      class="h-1.5 w-full accent-primary"
+                      :value="Math.min(100, Math.max(0, limit.usedPercent))"
+                      max="100"
+                      :aria-label="limit.label"
+                    />
+                    <p v-if="limit.resetsAt" class="text-xs text-muted">
+                      Resets <time :datetime="limit.resetsAt" :title="formatDateTime(limit.resetsAt)">{{ formatTimestamp(limit.resetsAt) }}</time>
+                    </p>
+                  </div>
+                  <p v-if="status.usageLimits?.unavailable" class="text-xs text-muted">
+                    Subscription usage
+                    {{
+                      status.usageLimits.unavailable.reason === "unsupported"
+                        ? "is not reported by this provider"
+                        : "could not be checked"
+                    }}.
+                  </p>
+                </article>
+              </div>
+            </section>
+          </template>
         <USlideover
           v-model:open="modelDetailOpen"
           :title="selectedModel?.model || 'Model'"
@@ -904,75 +813,378 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
             />
           </template>
         </USlideover>
-        <section v-if="section === 'accounts'">
-          <p class="mb-3 text-xs text-muted">Provider limits apply to the shared account or credential. Recorded session tokens and API cost estimates are shown separately.</p>
+        </main>
 
-          <p v-if="statusError" class="p-3 text-sm text-warning">{{ statusError }}</p>
-          <div v-else class="grid divide-y divide-default lg:grid-cols-2 lg:divide-y-0">
-            <article
-              v-for="status in accounts"
-              :key="status.account?.id || status.agent"
-              class="space-y-3 p-3"
-            >
-              <div class="flex items-center justify-between gap-3">
-                <div>
-                  <h3 class="text-sm font-medium">{{ status.provider || "Provider" }} · {{ status.account ? 'Shared credential' : 'Identity unavailable' }}</h3>
-                  <p class="text-xs text-muted">{{ status.agents.join(', ') }}</p>
-                </div>
-                <UBadge
-                  :color="
-                    status.readiness === 'ready' && !status.stale
-                      ? 'success'
-                      : status.readiness === 'unavailable'
-                        ? 'error'
-                        : 'neutral'
-                  "
-                  variant="subtle"
-                  >{{ status.stale ? "Stale" : status.readiness }}</UBadge
-                >
-              </div>
-              <p v-if="status.reason" class="text-xs text-muted">{{ status.reason }}</p>
-              <div class="flex flex-wrap gap-3 text-xs text-muted">
-                <span v-if="status.authenticated !== undefined"
-                  >Account: {{ status.authenticated ? "Signed in" : "Signed out" }}</span
-                >
-                <span>Checked {{ formatPeriod(status.checkedAt, "hour") }}</span>
-              </div>
-              <div
-                v-for="limit in status.usageLimits?.windows ?? []"
-                :key="limit.id"
-                class="space-y-1.5"
-              >
-                <div class="flex justify-between gap-3 text-xs">
-                  <span>{{ limit.label }}</span
-                  ><span class="tabular-nums">{{ limit.usedPercent.toFixed(0) }}% used</span>
-                </div>
-                <progress
-                  class="h-1.5 w-full accent-primary"
-                  :value="Math.min(100, Math.max(0, limit.usedPercent))"
-                  max="100"
-                  :aria-label="limit.label"
-                />
-                <p v-if="limit.resetsAt" class="text-xs text-muted">
-                  Resets {{ formatPeriod(limit.resetsAt, "hour") }}
-                </p>
-              </div>
-              <p v-if="status.usageLimits?.unavailable" class="text-xs text-muted">
-                Subscription usage
-                {{
-                  status.usageLimits.unavailable.reason === "unsupported"
-                    ? "is not reported by this provider"
-                    : "could not be checked"
-                }}.
-              </p>
-            </article>
-          </div>
-        </section>
-      </main>
+        <!-- A quiet column for filters, like the sidebar of a usage dashboard. -->
+        <aside class="usage-filters" aria-label="Usage filters">
+          <UInput v-model="searchInput" type="search" icon="i-lucide-search" placeholder="Search sessions" aria-label="Search sessions" size="sm" variant="ghost" class="w-full" :ui="{ base: 'text-base sm:text-sm' }" />
+          <section aria-labelledby="usage-filter-agents">
+            <h2 id="usage-filter-agents"><span>Agents</span><small v-if="!keptSummary && agentRows.length">{{ agentRows.length }}</small></h2>
+            <ul>
+              <li>
+                <button type="button" :aria-pressed="selectedAgent === 'all'" @click="selectedAgent = 'all'">
+                  <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name">All agents</span>
+                  <span class="usage-filters__count">{{ keptSummary ? "" : summary?.sessionCount ?? "" }}</span>
+                </button>
+              </li>
+              <li v-for="row in agentRows" :key="row.agent">
+                <button type="button" :aria-pressed="selectedAgent === `agent:${row.agent}`" @click="selectedAgent = `agent:${row.agent}`">
+                  <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name" :title="row.agent">{{ row.agent }}</span>
+                  <span class="usage-filters__count">{{ keptSummary ? "" : row.count }}</span>
+                </button>
+              </li>
+            </ul>
+          </section>
+          <section aria-labelledby="usage-filter-status">
+            <h2 id="usage-filter-status"><span>Status</span></h2>
+            <ul>
+              <li v-for="option in statusOptions" :key="option.value">
+                <button type="button" :aria-pressed="status === option.value" @click="status = option.value">
+                  <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name">{{ option.label }}</span>
+                </button>
+              </li>
+            </ul>
+          </section>
+          <button v-if="filtered" type="button" class="usage-filters__clear" @click="clearFilters">Clear filters</button>
+          <p class="usage-filters__note">Filters apply to every view. Est. spend adds the cost that each session recorded, estimated or reported. <code>vitehub agent usage</code> reads the same data.</p>
+        </aside>
+      </div>
     </template>
   </UDashboardPanel>
 </template>
 
-<style scoped>
-:global(.dark .console-usage) { background: #000; }
+<style>
+/* Usage reads like a dashboard of numbers: text toggles, big tabular figures, hairline rows, and no boxed cards. */
+.usage-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16rem;
+  height: 100%;
+  min-height: 0;
+}
+
+.usage-page__main {
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
+  max-width: 78rem;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.5rem 1.5rem 4rem;
+  width: 100%;
+}
+
+.usage-page__controls {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.usage-toggles {
+  display: flex;
+  gap: 1rem;
+}
+
+.usage-toggles button {
+  border-block-end: 1px solid transparent;
+  position: relative;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  padding-block: 0.25rem;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+
+/* The text toggles are short. The hit area grows to 40 px tall and stays inside the 1 rem gap to the next one. */
+.usage-toggles button::before {
+  content: "";
+  inset: -0.5rem -0.375rem;
+  position: absolute;
+}
+
+.usage-toggles button:hover {
+  color: var(--foreground);
+}
+
+.usage-toggles button:is([aria-pressed="true"], [aria-current="page"]) {
+  border-block-end-color: var(--foreground);
+  color: var(--foreground);
+}
+
+.usage-toggles--small button {
+  font-size: 0.75rem;
+}
+
+.usage-toggles__divider {
+  background: var(--border);
+  height: 1rem;
+  width: 1px;
+}
+
+.usage-headline {
+  display: grid;
+  gap: 1.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+}
+
+.usage-headline__item {
+  display: grid;
+  gap: 0.25rem;
+  justify-items: start;
+  text-align: start;
+}
+
+.usage-headline__label {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+.usage-headline__value {
+  color: var(--ui-text-dimmed);
+  font-size: 2.25rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 2.5rem;
+  transition: color 150ms ease;
+}
+
+.usage-headline__item:hover .usage-headline__value,
+.usage-headline__item[aria-pressed="true"] .usage-headline__value {
+  color: var(--foreground);
+}
+
+.usage-headline__item[aria-pressed="true"] .usage-headline__label {
+  color: var(--foreground);
+}
+
+.usage-headline__note {
+  color: var(--ui-text-dimmed);
+  font-size: 0.6875rem;
+}
+
+.usage-page__caption {
+  color: var(--ui-text-dimmed);
+  font-size: 0.75rem;
+  margin-block-start: -1rem;
+}
+
+.usage-share__bar {
+  display: flex;
+  gap: 2px;
+  height: 0.375rem;
+}
+
+.usage-share__bar > span {
+  min-width: 0.25rem;
+  user-select: none;
+}
+
+.usage-share__bar > span:first-child {
+  border-end-start-radius: 9999px;
+  border-start-start-radius: 9999px;
+}
+
+.usage-share__bar > span:last-child {
+  border-end-end-radius: 9999px;
+  border-start-end-radius: 9999px;
+}
+
+.usage-ranked > header {
+  align-items: baseline;
+  display: flex;
+  justify-content: space-between;
+  margin-block-end: 0.5rem;
+}
+
+.usage-ranked h2 {
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.usage-ranked ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.usage-ranked li {
+  align-items: center;
+  border-block-start: 1px solid var(--border);
+  color: var(--muted-foreground);
+  column-gap: 1rem;
+  display: grid;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  grid-template-columns: 1.5rem minmax(0, 1fr) 5rem 7rem 4.5rem;
+  min-height: 2.75rem;
+  padding-block: 0.5rem;
+}
+
+.usage-ranked li > span:nth-child(n + 3) {
+  text-align: end;
+}
+
+.usage-ranked li.usage-ranked__head {
+  border-block-start: 0;
+  color: var(--ui-text-dimmed);
+  font-size: 0.6875rem;
+  min-height: 1.5rem;
+  padding-block: 0;
+}
+
+.usage-ranked__rank {
+  color: var(--ui-text-dimmed);
+  font-size: 0.75rem;
+}
+
+.usage-ranked__name {
+  display: grid;
+  gap: 0.375rem;
+  justify-items: start;
+  min-width: 0;
+}
+
+.usage-ranked__name > :is(button, a, span:not(.usage-ranked__bar)) {
+  color: var(--foreground);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-ranked__name > :is(button, a):hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.usage-ranked__name small {
+  color: var(--ui-text-dimmed);
+  font-size: 0.6875rem;
+}
+
+.usage-ranked__bar {
+  background: var(--foreground);
+  pointer-events: none;
+  border-radius: 9999px;
+  height: 2px;
+  max-width: 12rem;
+}
+
+.usage-filters {
+  border-inline-start: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1rem 1rem 2rem;
+}
+
+.usage-filters h2 {
+  align-items: baseline;
+  color: var(--foreground);
+  display: flex;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  gap: 0.375rem;
+  margin-block-end: 0.375rem;
+}
+
+.usage-filters h2 small {
+  color: var(--ui-text-dimmed);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.usage-filters ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.usage-filters li button {
+  align-items: center;
+  color: var(--muted-foreground);
+  display: flex;
+  font-size: 0.8125rem;
+  gap: 0.5rem;
+  min-height: 2rem;
+  text-align: start;
+  transition: color 150ms ease;
+  width: 100%;
+}
+
+.usage-filters li button:hover,
+.usage-filters li button[aria-pressed="true"] {
+  color: var(--foreground);
+}
+
+.usage-filters__check {
+  border: 1px solid var(--ui-border-accented);
+  border-radius: 0.1875rem;
+  flex: none;
+  height: 0.75rem;
+  width: 0.75rem;
+}
+
+[aria-pressed="true"] > .usage-filters__check {
+  background: var(--foreground);
+  border-color: var(--foreground);
+}
+
+.usage-filters__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-filters__count {
+  color: var(--ui-text-dimmed);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-filters__clear {
+  align-self: start;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.usage-filters__note {
+  color: var(--ui-text-dimmed);
+  font-size: 0.6875rem;
+  line-height: 1.5;
+}
+
+/* A narrow screen stacks the filters under the numbers, and the whole page scrolls. */
+@media (max-width: 64rem) {
+  .usage-page {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .usage-page__main,
+  .usage-filters {
+    overflow: visible;
+  }
+
+  .usage-filters {
+    border-block-start: 1px solid var(--border);
+    border-inline-start: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .usage-toggles button,
+  .usage-headline__value,
+  .usage-filters li button {
+    transition: none;
+  }
+}
 </style>

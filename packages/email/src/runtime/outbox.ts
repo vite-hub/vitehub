@@ -2,6 +2,7 @@ import * as v from "valibot"
 import { redactInspectionText, redactInspectionValue } from "@vite-hub/internal/inspect"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
 
+import { emailCaptureKey } from "./capture.ts"
 import { createEmailDriverResolver } from "../driver.ts"
 import { addresses, formatAddress } from "../drivers/shared.ts"
 
@@ -49,16 +50,12 @@ export interface EmailOutboxMessage {
   /** Outbox id, for example `outbox-3`. The id is not a provider message id. */
   id: string
   metadata?: Record<string, string>
-  preheader?: string
   /** Provider driver that sends the message, or that would send it in capture-only mode. */
   provider: string
   replyTo?: string[]
   scheduledAt?: string
-  stream?: string
   subject: string
   tags?: Array<{ name: string, value: string }>
-  /** Provider template id or alias, when the message uses one. */
-  template?: string
   text?: string
   to: string[]
 }
@@ -77,7 +74,6 @@ interface EmailOutboxState {
   nextId: number
 }
 
-// The generated Email definition and the Console reader are separate bundles in one runtime. They share this state.
 const outboxState = Symbol.for("vitehub.email.outbox")
 
 type OutboxGlobal = typeof globalThis & { [outboxState]?: Map<string, EmailOutboxState> }
@@ -96,7 +92,7 @@ export function disposeEmailOutbox(runtimeId: string): void {
 }
 
 function normalizeLimit(value: number | undefined): number {
-  if (value === undefined) return defaultEmailOutboxLimit
+  if (value === undefined || !Number.isFinite(value)) return defaultEmailOutboxLimit
   return Math.min(Math.max(Math.trunc(value), 1), maximumEmailOutboxLimit)
 }
 
@@ -115,13 +111,7 @@ function installState(limit: number, runtimeId: string): EmailOutboxState {
   return created
 }
 
-/**
- * Returns the development outbox of this runtime, or `undefined` when no outbox is installed. The outbox exists only
- * after the first send in `vite dev` with `outbox` enabled.
- */
-export function getEmailOutbox(runtimeId = "default"): EmailOutboxStore | undefined {
-  const current = state(runtimeId)
-  if (!current) return
+function storeOf(current: EmailOutboxState): EmailOutboxStore {
   return {
     clear() {
       const count = current.messages.length
@@ -134,6 +124,30 @@ export function getEmailOutbox(runtimeId = "default"): EmailOutboxStore | undefi
     },
     list: () => [...current.messages],
   }
+}
+
+/**
+ * Returns the development outbox of this runtime, or `undefined` when no outbox is installed. The outbox exists only
+ * after the first send in `vite dev` with `outbox` enabled.
+ */
+export function getEmailOutbox(runtimeId = "default"): EmailOutboxStore | undefined {
+  const current = state(runtimeId)
+  return current && storeOf(current)
+}
+
+/**
+ * Returns the newest installed outbox. The `email.outbox-*` operations are not generated per app, so they cannot
+ * name the runtime id, and one app runs one outbox.
+ */
+export function getActiveEmailOutbox(): EmailOutboxStore | undefined {
+  const registry = (globalThis as OutboxGlobal)[outboxState]
+  const current = registry ? [...registry.values()].at(-1) : undefined
+  return current && storeOf(current)
+}
+
+export function emailOutboxCapture(): boolean | "build" | undefined {
+  const capture = (globalThis as typeof globalThis & { [key: symbol]: unknown })[Symbol.for(emailCaptureKey)]
+  return capture === true || capture === false || capture === "build" ? capture : undefined
 }
 
 function addressList(value: EmailAddressList | undefined): string[] | undefined {
@@ -171,11 +185,6 @@ export function summarizeEmailOutboxMessage(
   message: EmailMessage,
   options: { capturedAt: Date, delivery: EmailOutboxDelivery, id: string, provider: string },
 ): EmailOutboxMessage {
-  if (message.personalizations?.length === 1) {
-    const personalization = message.personalizations[0]!
-    message = { ...message, bcc: personalization.bcc ?? message.bcc, cc: personalization.cc ?? message.cc, subject: personalization.subject ?? message.subject, to: personalization.to }
-  }
-  const template = message.template?.id ?? message.template?.alias
   return {
     attachments: (message.attachments ?? []).map(attachment => ({
       ...optional("cid", attachment.cid),
@@ -193,25 +202,34 @@ export function summarizeEmailOutboxMessage(
     ...optional("html", message.html),
     id: options.id,
     ...optional("metadata", message.metadata ? redactMetadata(message.metadata) : undefined),
-    ...optional("preheader", message.preheader),
     provider: options.provider,
     ...optional("replyTo", addressList(message.replyTo)),
     ...optional("scheduledAt", message.scheduledAt === undefined ? undefined : isoDate(message.scheduledAt)),
-    ...optional("stream", message.stream),
     subject: message.subject,
     ...optional("tags", message.tags?.map(tag => ({ name: tag.name, value: tag.value }))),
-    ...optional("template", template),
     ...optional("text", message.text),
     to: addressList(message.to) ?? [],
   }
 }
 
+const uninspectableFailure = "Email delivery failed with an uninspectable error."
+
+function inspectQuietly<T>(read: () => T): T | undefined {
+  try {
+    return read()
+  }
+  catch {
+    return undefined
+  }
+}
+
 function failedDelivery(error: unknown): EmailOutboxDelivery {
-  const shape = getViteHubErrorShape(error)
-  const coded = v.safeParse(v.object({ code: v.optional(v.string()) }), error)
-  const code = shape?.code ?? (coded.success ? coded.output.code : undefined)
-  const message = error instanceof Error ? error.message : String(error)
-  return { error: { ...optional("code", code), message: redactInspectionText(message) }, status: "failed" }
+  const code = getViteHubErrorShape(error)?.code ?? inspectQuietly(() => {
+    const coded = v.safeParse(v.object({ code: v.optional(v.string()) }), error)
+    return coded.success ? coded.output.code : undefined
+  })
+  const message = inspectQuietly(() => redactInspectionText(error instanceof Error ? error.message : String(error))) ?? uninspectableFailure
+  return { error: { ...optional("code", code), message }, status: "failed" }
 }
 
 export interface EmailDevOutboxDriverOptions {
@@ -245,9 +263,9 @@ export async function createEmailDevOutboxDriver(options: EmailDevOutboxDriverOp
   if (!options.deliver) {
     return {
       name: "outbox",
-      send(message, context) {
+      send(message) {
         const { id } = record(message, { status: "captured" })
-        return { data: { at: new Date(), driver: "outbox", id, stream: context.stream }, error: null }
+        return [undefined, { at: new Date(), driver: "outbox", id }]
       },
     }
   }
@@ -257,7 +275,6 @@ export async function createEmailDevOutboxDriver(options: EmailDevOutboxDriverOp
     driver = await createEmailDriverResolver(options.driver)()
   }
   catch (error) {
-    // Keep the message visible when the provider options cannot be resolved, then report the original failure.
     return {
       name: options.provider,
       send(message) {
@@ -279,7 +296,16 @@ export async function createEmailDevOutboxDriver(options: EmailDevOutboxDriverOp
         captured.delivery = failedDelivery(error)
         throw error
       }
-      captured.delivery = result.error ? failedDelivery(result.error) : { id: result.data.id, status: "sent" }
+      const [failure, sent] = result
+      if (failure) {
+        captured.delivery = failedDelivery(failure)
+      }
+      else if (v.safeParse(v.pipe(v.string(), v.check(id => id.trim().length > 0)), sent.id).success) {
+        captured.delivery = { id: sent.id, status: "sent" }
+      }
+      else {
+        captured.delivery = failedDelivery(new Error("Email driver returned an invalid message id."))
+      }
       return result
     },
   }

@@ -1,33 +1,42 @@
 import { posix } from "node:path";
 
-import { assertWorkspaceDigest, workspaceConflict, workspaceError } from "../../core/errors.ts";
+import { assertWorkspaceDigest, isWorkspaceConflict, workspaceConflict, workspaceError } from "../../core/errors.ts";
 import { createWorkspaceGlobMatcher } from "../../core/glob.ts";
 import {
   contentStreamToBytes,
+  contentToBytes,
   isExcludedWorkspacePath,
   normalizeSafeWorkspacePath,
   normalizeSafeWorkspacePattern,
   normalizeWorkspacePath,
 } from "../../core/path.ts";
 import { createSnapshotFromEntries, diffSnapshots } from "../../storage/utils.ts";
-import { workspaceStoreTarget } from "../../storage/target.ts";
-import { workspaceRevisionMaterializer } from "../../storage/materialization.ts";
+import { workspaceStoreDiscard } from "../../storage/discard.ts";
+import { provideWorkspaceStoreTarget } from "../../storage/target.ts";
+import { provideWorkspaceRevisionMaterializer, type WorkspaceRevisionMaterializer } from "../../storage/materialization.ts";
 import {
+  assertNoGitHubRepositoryKey,
   commitGitHubChanges,
-  createGitHubBlob,
-  createGitHubFileUpdate,
+  connectGitHubRepository,
+  githubBranchMovedConflict,
   gitBlobSha,
+  gitFileMode,
   joinGitPath,
   readGitHubArchive,
-  readGitHubRawFile,
   readGitHubBranchState,
+  readGitHubFile,
   requireGitHubOption,
   resolveGitHubBranchOption,
+  resolveGitHubRefsOption,
   resolveGitHubRepositoryOption,
   resolveGitHubRootOption,
-  resolveGitHubTokenOption,
+  resolveGitHubCredential,
+  type GitFileMode,
+  type GitHubBranchState,
+  type GitHubRepository,
   type GitHubTreeEntry,
 } from "./shared.ts";
+import { createGitHubWorkspaceHistory, githubHeadCacheMs } from "./history.ts";
 
 import type {
   DiffOptions,
@@ -45,6 +54,7 @@ import type {
   WorkspaceStat,
   WorkspaceStreamFile,
   WorkspaceStore,
+  WorkspaceStoreHistory,
 } from "../../core/types.ts";
 
 interface GitHubWorkspaceStoreFile {
@@ -55,14 +65,65 @@ interface GitHubWorkspaceStoreFile {
   metadata?: Record<string, unknown>;
   path: string;
   size?: number;
-  uploaded?: boolean;
+}
+
+const fileMetadataPrefix = ".vitehub/file-metadata/";
+
+function isFileMetadataPath(path: string): boolean {
+  return path.startsWith(fileMetadataPrefix) && path.endsWith(".json");
+}
+
+function fileMetadataPath(path: string): string {
+  return `${fileMetadataPrefix}${encodeURIComponent(path)}.json`;
+}
+
+function filePathFromMetadataPath(path: string): string {
+  try {
+    return decodeURIComponent(path.slice(fileMetadataPrefix.length, -5));
+  }
+  catch {
+    return "";
+  }
+}
+
+function portableMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(metadata).filter(([key]) => key !== "gitMode" && key !== "symlinkTarget"));
+}
+
+function fileAttributesBytes(file: Pick<GitHubWorkspaceStoreFile, "mediaType" | "metadata">): Uint8Array | undefined {
+  const metadata = file.metadata && portableMetadata(file.metadata);
+  if (file.mediaType === undefined && (!metadata || Object.keys(metadata).length === 0)) return undefined;
+  return contentToBytes(JSON.stringify({
+    ...(file.mediaType === undefined ? {} : { mediaType: file.mediaType }),
+    ...(metadata && Object.keys(metadata).length > 0 ? { metadata } : {}),
+  }));
+}
+
+function parseFileAttributes(bytes: Uint8Array): { mediaType?: string; metadata?: Record<string, unknown> } {
+  try {
+    const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    const record = value as Record<string, unknown>;
+    const metadata = record.metadata;
+    return {
+      ...(typeof record.mediaType === "string" ? { mediaType: record.mediaType } : {}),
+      ...(metadata && typeof metadata === "object" && !Array.isArray(metadata) ? { metadata: portableMetadata(metadata as Record<string, unknown>) } : {}),
+    };
+  }
+  catch {
+    return {};
+  }
+}
+
+function sameFileAttributes(left: Pick<GitHubWorkspaceStoreFile, "mediaType" | "metadata"> | undefined, right: Pick<GitHubWorkspaceStoreFile, "mediaType" | "metadata">): boolean {
+  return left?.mediaType === right.mediaType && JSON.stringify(left?.metadata) === JSON.stringify(right.metadata);
 }
 
 function sameGitHubTreeEntry(
   left: GitHubTreeEntry | undefined,
   right: GitHubTreeEntry | undefined,
 ): boolean {
-  return left?.sha === right?.sha && (left?.mode || "100644") === (right?.mode || "100644");
+  return left?.sha === right?.sha && left?.mode === right?.mode;
 }
 
 function matchesGitHubRemote(
@@ -70,14 +131,23 @@ function matchesGitHubRemote(
   remote: GitHubTreeEntry | undefined,
 ): boolean {
   return (
-    file?.gitSha === remote?.sha && gitHubFileMode(file?.metadata) === (remote?.mode || "100644")
+    file?.gitSha === remote?.sha && (file ? gitHubFileMode(file.metadata) : undefined) === remote?.mode
   );
 }
 
-function githubRemoteFile(path: string, entry: GitHubTreeEntry): GitHubWorkspaceStoreFile {
+function githubRemoteFile(
+  path: string,
+  entry: GitHubTreeEntry,
+  attributes?: { mediaType?: string; metadata?: Record<string, unknown> },
+): GitHubWorkspaceStoreFile {
+  const treeMetadata = gitHubFileMetadata(entry);
+  const metadata = treeMetadata || attributes?.metadata
+    ? { ...treeMetadata, ...attributes?.metadata }
+    : undefined;
   return {
-    gitSha: entry.sha!,
-    metadata: gitHubFileMetadata(entry),
+    gitSha: entry.sha,
+    ...(attributes?.mediaType === undefined ? {} : { mediaType: attributes.mediaType }),
+    ...(metadata ? { metadata } : {}),
     path,
     size: entry.size,
   };
@@ -88,25 +158,17 @@ function isReservedWorkspacePath(path: string): boolean {
   return root === ".git" || root === ".vitehub";
 }
 
-function contentLength(content: string | Uint8Array): number {
-  return ArrayBuffer.isView(content)
-    ? content.byteLength
-    : new TextEncoder().encode(content).byteLength;
-}
-
 function readStringMetadata(metadata: Record<string, unknown> | undefined, key: string): string | undefined {
   const value = metadata?.[key];
   return Object.prototype.toString.call(value) === "[object String]" ? String(value) : undefined;
 }
 
 function gitHubFileMetadata(entry: GitHubTreeEntry): Record<string, unknown> | undefined {
-  return entry.mode === "120000" || entry.mode === "100755" ? { gitMode: entry.mode } : undefined;
+  return entry.mode === "100644" ? undefined : { gitMode: entry.mode };
 }
 
-function gitHubFileMode(metadata: Record<string, unknown> | undefined): string {
-  return metadata?.gitMode === "120000" || metadata?.gitMode === "100755"
-    ? metadata.gitMode
-    : "100644";
+function gitHubFileMode(metadata: Record<string, unknown> | undefined): GitFileMode {
+  return gitFileMode(metadata?.gitMode);
 }
 
 function inheritedGitHubFileMetadata(
@@ -149,40 +211,79 @@ async function waitForGitHubOperation<T>(read: Promise<T>, signal?: AbortSignal)
 }
 
 class GitHubWorkspaceStore implements WorkspaceStore {
+  #sessionArchive: { revision: string; read: Promise<Uint8Array> } | undefined;
   #baseline: WorkspaceSnapshot | undefined;
-  #archive: { bytes: Uint8Array; revision: string } | undefined;
-  #archiveReads = new Map<string, Promise<Uint8Array>>();
   #baselineRefSha: string | undefined;
-  #baselineTreeSha: string | undefined;
-  #branch: string;
   #dirty = false;
   #files = new Map<string, GitHubWorkspaceStoreFile>();
+  #loadedAt = 0;
   #mutationQueue: Promise<void> = Promise.resolve();
   #ready: Promise<void> | undefined;
   #remoteFiles = new Map<string, GitHubTreeEntry>();
-  #repository: string;
-  #root: string;
-  #token: string;
+  #remoteMetadataFiles = new Map<string, GitHubTreeEntry>();
+  #resolved: { branch: string; client: GitHubRepository; repository: string; root: string } | undefined;
+  #history: WorkspaceStoreHistory | undefined;
 
   constructor(
-    options: GitHubWorkspaceStoreOptions,
+    private options: GitHubWorkspaceStoreOptions,
     private workspaceName: string,
   ) {
-    this.#repository = requireGitHubOption(
-      "store",
-      "a repository",
-      resolveGitHubRepositoryOption(options),
-    );
-    this.#branch = resolveGitHubBranchOption(options);
-    this.#root = resolveGitHubRootOption(options, workspaceName);
-    this.#token = requireGitHubOption("store", "a token", resolveGitHubTokenOption(options));
+    provideWorkspaceStoreTarget(this, () => this.#storeTarget());
+    provideWorkspaceRevisionMaterializer(this, this.#revisionMaterializer);
   }
 
-  [workspaceStoreTarget]() {
-    return { provider: "github" as const, branch: this.#branch, repository: this.#repository };
+  /**
+   * The repository, branch, root, and token resolve on first use. The Store is created when the Workspace Definition
+   * loads, even in a build that has no token, and a missing option fails at the first request.
+   */
+  get #connection() {
+    return this.#resolved ||= (() => {
+      const repository = requireGitHubOption(
+        "a repository",
+        resolveGitHubRepositoryOption(this.options),
+      );
+      return {
+        branch: resolveGitHubBranchOption(this.options),
+        client: connectGitHubRepository(repository, resolveGitHubCredential(this.options)),
+        repository,
+        root: resolveGitHubRootOption(this.options, this.workspaceName),
+      };
+    })();
   }
 
-  [workspaceRevisionMaterializer] = {
+  get #branch() { return this.#connection.branch; }
+  get #client() { return this.#connection.client; }
+  get #repository() { return this.#connection.repository; }
+  get #root() { return this.#connection.root; }
+
+  get history(): WorkspaceStoreHistory {
+    return this.#history ||= createGitHubWorkspaceHistory(() => ({
+      branch: this.#branch,
+      client: this.#client,
+      refs: resolveGitHubRefsOption(this.options),
+      repository: this.#repository,
+      root: this.#root,
+    }));
+  }
+
+  /** Drops the staged writes. The next call loads the branch again, as the first call does. */
+  async [workspaceStoreDiscard](): Promise<void> {
+    await this.#mutate(async () => {
+      this.#dirty = false;
+      this.#ready = undefined;
+    });
+  }
+
+  #storeTarget() {
+    return {
+      provider: "github" as const,
+      branch: this.#branch,
+      repository: this.#repository,
+      ...(this.options.database === undefined ? {} : { database: this.options.database }),
+    };
+  }
+
+  #revisionMaterializer: WorkspaceRevisionMaterializer = {
     currentRevision: async (options?: { abortSignal?: AbortSignal; refresh?: boolean }) => {
       await waitForGitHubOperation(
         this.#mutate(async () => await this.#ensure({ refresh: options?.refresh !== false })),
@@ -200,26 +301,11 @@ class GitHubWorkspaceStore implements WorkspaceStore {
       const files = [...this.#remoteFiles.keys()].filter(path =>
         !isReservedWorkspacePath(path) && (!paths || paths.some(root => path === root || path.startsWith(`${root}/`))),
       ).length;
-      if (!this.#dirty && paths === undefined && this.#archive?.revision !== revision) {
-        let read = this.#archiveReads.get(revision);
-        if (!read) {
-          read = readGitHubArchive({
-            ref: revision,
-            repository: this.#repository,
-            token: this.#token,
-          });
-          this.#archiveReads.set(revision, read);
-          void read.finally(() => {
-            if (this.#archiveReads.get(revision) === read) this.#archiveReads.delete(revision);
-          }).catch(() => {});
-        }
-        this.#archive = {
-          bytes: await waitForGitHubOperation(read, options?.abortSignal),
-          revision,
-        };
-      }
+      const archive = !this.#dirty && paths === undefined
+        ? await waitForGitHubOperation(this.#readSessionArchive(revision), options?.abortSignal)
+        : undefined;
       return {
-        ...(!this.#dirty && paths === undefined ? { archive: this.#archive!.bytes } : {}),
+        ...(!this.#dirty && archive ? { archive: archive.slice() } : {}),
         files,
         paths,
         revision,
@@ -228,16 +314,26 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     },
   };
 
+  #readSessionArchive(revision: string) {
+    if (this.#sessionArchive?.revision === revision) return this.#sessionArchive.read;
+    const entry = { revision, read: readGitHubArchive(this.#client, revision) };
+    this.#sessionArchive = entry;
+    void entry.read.catch(() => {
+      if (this.#sessionArchive === entry) this.#sessionArchive = undefined;
+    });
+    return entry.read;
+  }
+
   async readFile(path: string): Promise<WorkspaceFile | undefined> {
     const normalized = normalizeSafeWorkspacePath(path);
-    await this.#ensure({ refresh: false });
+    await this.#mutate(async () => await this.#ensure({ refresh: "expired" }));
     return await this.#readWorkspaceFile(normalized);
   }
 
   async writeFile(path: string, file: WorkspaceFile): Promise<void> {
     await this.#mutate(async () => {
       const normalized = normalizeSafeWorkspacePath(path);
-      await this.#ensure({ refresh: false });
+      await this.#ensure({ refresh: "expired" });
       await this.#writeFile(normalized, file);
     });
   }
@@ -258,31 +354,26 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     const content = gitHubFileMode(metadata) === "120000" && symlinkTarget !== undefined
       ? symlinkTarget
       : file.content;
-    const update = await createGitHubFileUpdate(normalized, this.#root, content);
-    if (current?.gitSha === update.gitSha) {
-      if (gitHubFileMode(current.metadata) !== gitHubFileMode(metadata)) this.#dirty = true;
+    const bytes = contentToBytes(content);
+    const gitSha = await gitBlobSha(bytes);
+    if (current?.gitSha === gitSha) {
+      if (gitHubFileMode(current.metadata) !== gitHubFileMode(metadata) || !sameFileAttributes(current, { mediaType: file.mediaType, metadata })) this.#dirty = true;
       this.#files.set(normalized, {
         ...current,
+        bytes,
         mediaType: file.mediaType,
         metadata,
-        size: contentLength(content),
+        size: bytes.byteLength,
       });
       return;
     }
-    await createGitHubBlob({
-      bytes: update.bytes,
-      kind: "store",
-      repository: this.#repository,
-      token: this.#token,
-    });
     this.#files.set(normalized, {
-      bytes: update.bytes,
-      gitSha: update.gitSha,
+      bytes,
+      gitSha,
       mediaType: file.mediaType,
       metadata,
       path: normalized,
-      size: contentLength(content),
-      uploaded: true,
+      size: bytes.byteLength,
     });
     this.#dirty = true;
   }
@@ -344,7 +435,7 @@ class GitHubWorkspaceStore implements WorkspaceStore {
   async rm(path: string, options: RmOptions = {}): Promise<void> {
     await this.#mutate(async () => {
       const normalized = normalizeSafeWorkspacePath(path);
-      await this.#ensure({ refresh: false });
+      await this.#ensure({ refresh: "expired" });
       const file = this.#files.get(normalized);
       if (options.ifDigest !== undefined) assertWorkspaceDigest(path, options.ifDigest, file ? (await this.#fileEntry(file)).digest : undefined)
       const removedFile = Boolean(file && !isReservedWorkspacePath(normalized));
@@ -376,76 +467,99 @@ class GitHubWorkspaceStore implements WorkspaceStore {
   async rebase(options: WorkspaceRebaseOptions = {}): Promise<void> {
     await this.#mutate(async () => {
       await this.#ensure({ refresh: false });
-      const remote = await readGitHubBranchState({
-        branch: this.#branch,
-        kind: "store",
-        repository: this.#repository,
-        root: this.#root,
-        token: this.#token,
-      });
-      const takeRemote = options.takeRemote || [];
-      const shouldTakeRemote = (path: string) => takeRemote.some(
-        root => path === root || path.startsWith(`${root}/`),
-      );
-      const local = new Map(this.#files);
-      const previousRemoteFiles = this.#remoteFiles;
-      const changed = new Set([...previousRemoteFiles.keys(), ...local.keys()]);
-      if (remote.refSha === this.#baselineRefSha) {
-        for (const path of changed) {
-          if (!shouldTakeRemote(path)) continue;
-          const file = remote.files.get(path);
-          if (file) this.#files.set(path, githubRemoteFile(path, file));
-          else this.#files.delete(path);
-        }
-        this.#dirty = [...new Set([...this.#remoteFiles.keys(), ...this.#files.keys()])].some(
-          path => !matchesGitHubRemote(this.#files.get(path), this.#remoteFiles.get(path)),
-        );
-        return;
-      }
-
-      for (const path of changed) {
-        if (matchesGitHubRemote(local.get(path), previousRemoteFiles.get(path))) {
-          changed.delete(path);
-          continue;
-        }
-        const previous = previousRemoteFiles.get(path);
-        const current = remote.files.get(path);
-        if (
-          !sameGitHubTreeEntry(previous, current) &&
-          !shouldTakeRemote(path) &&
-          !matchesGitHubRemote(local.get(path), current)
-        ) {
-          throw workspaceConflict(
-            `[vitehub] GitHub Workspace Store rebase conflict for ${this.#repository}@${this.#branch}: ${path} changed locally and remotely.`,
-          );
-        }
-      }
-
-      this.#baselineRefSha = remote.refSha;
-      this.#baselineTreeSha = remote.treeSha;
-      this.#remoteFiles = remote.files;
-      this.#files = new Map(
-        [...remote.files].map(([path, entry]) => [path, githubRemoteFile(path, entry)]),
-      );
-      this.#baseline = await createSnapshotFromEntries(
-        await this.#listEntries("", { recursive: true }, false),
-        "github-workspace-store-rebase",
-      );
-
-      for (const path of changed) {
-        if (shouldTakeRemote(path)) continue;
-        const file = local.get(path);
-        if (file) this.#files.set(path, file);
-        else this.#files.delete(path);
-      }
-      this.#dirty = [...new Set([...this.#remoteFiles.keys(), ...this.#files.keys()])].some(
-        (path) => !matchesGitHubRemote(this.#files.get(path), this.#remoteFiles.get(path)),
-      );
+      await this.#rebase(options);
     });
   }
 
-  async #snapshot(options: SnapshotOptions): Promise<WorkspaceSnapshot> {
-    await this.#ensure({ refresh: false });
+  /** Move the staged writes onto the current branch head. A path that changed on both sides fails with its name in `details.paths`. */
+  async #rebase(options: WorkspaceRebaseOptions, loaded?: GitHubBranchState): Promise<void> {
+    const remote = loaded ?? await readGitHubBranchState({
+      branch: this.#branch,
+      repository: this.#client,
+      root: this.#root,
+    });
+    const remoteFiles = new Map([...remote.files].filter(([path]) => !isFileMetadataPath(path)));
+    const remoteMetadataFiles = new Map([...remote.files].filter(([path]) => isFileMetadataPath(path)));
+    const remoteAttributes = new Map<string, { mediaType?: string; metadata?: Record<string, unknown> }>();
+    await Promise.all([...remoteMetadataFiles].map(async ([path, entry]) => {
+      const bytes = await readGitHubFile(this.#client, entry, remote.refSha);
+      remoteAttributes.set(filePathFromMetadataPath(path), parseFileAttributes(bytes));
+    }));
+    const takeRemote = options.takeRemote || [];
+    const shouldTakeRemote = (path: string) => takeRemote.some(
+      root => path === root || path.startsWith(`${root}/`),
+    );
+    const local = new Map(this.#files);
+    const previousRemoteFiles = this.#remoteFiles;
+    const previousRemoteMetadataFiles = this.#remoteMetadataFiles;
+    const changed = new Set([...previousRemoteFiles.keys(), ...local.keys()]);
+    if (remote.refSha === this.#baselineRefSha) {
+      for (const path of changed) {
+        if (!shouldTakeRemote(path)) continue;
+        const file = remoteFiles.get(path);
+        if (file) this.#files.set(path, githubRemoteFile(path, file, remoteAttributes.get(path)));
+        else this.#files.delete(path);
+      }
+      this.#dirty = await this.#hasRemoteChanges();
+      return;
+    }
+
+    const conflicts: string[] = [];
+    for (const path of changed) {
+      if (await this.#matchesRemote(
+        local.get(path),
+        previousRemoteFiles.get(path),
+        previousRemoteMetadataFiles.get(fileMetadataPath(path)),
+      )) {
+        changed.delete(path);
+        continue;
+      }
+      const previous = previousRemoteFiles.get(path);
+      const current = remoteFiles.get(path);
+      const previousMetadata = previousRemoteMetadataFiles.get(fileMetadataPath(path));
+      const currentMetadata = remoteMetadataFiles.get(fileMetadataPath(path));
+      if (
+        (!sameGitHubTreeEntry(previous, current) || !sameGitHubTreeEntry(previousMetadata, currentMetadata)) &&
+        !shouldTakeRemote(path) &&
+        !await this.#matchesRemote(local.get(path), current, currentMetadata)
+      ) conflicts.push(path);
+    }
+    if (conflicts.length) {
+      conflicts.sort();
+      throw workspaceConflict(
+        `[vitehub] GitHub Workspace Store rebase conflict for ${this.#repository}@${this.#branch}: ${conflicts.join(", ")} changed locally and remotely.`,
+        { details: { branch: this.#branch, paths: conflicts, repository: this.#repository } },
+      );
+    }
+
+    this.#baselineRefSha = remote.refSha;
+    this.#loadedAt = Date.now();
+    this.#remoteFiles = remoteFiles;
+    this.#remoteMetadataFiles = remoteMetadataFiles;
+    this.#files = new Map(
+      [...remoteFiles].map(([path, entry]) => [path, githubRemoteFile(path, entry, remoteAttributes.get(path))]),
+    );
+    this.#baseline = await createSnapshotFromEntries(
+      await this.#listEntries("", { recursive: true }, false),
+      "github-workspace-store-rebase",
+    );
+
+    for (const path of changed) {
+      if (shouldTakeRemote(path)) continue;
+      const file = local.get(path);
+      if (file) this.#files.set(path, file);
+      else this.#files.delete(path);
+    }
+    this.#dirty = await this.#hasRemoteChanges();
+  }
+
+  /**
+   * Commit the staged writes. When the branch moved since the Store loaded, for example because another isolate
+   * committed, the Store moves the staged writes onto the new head and commits once more. A path that changed on
+   * both sides, or a second move, fails with `WORKSPACE_CONFLICT`.
+   */
+  async #snapshot(options: SnapshotOptions, retry = true): Promise<WorkspaceSnapshot> {
+    await this.#ensure({ refresh: "expired" });
     const snapshot = await createSnapshotFromEntries(
       await this.#listEntries("", { recursive: true }),
       options.name,
@@ -458,61 +572,84 @@ class GitHubWorkspaceStore implements WorkspaceStore {
 
     const remote = await readGitHubBranchState({
       branch: this.#branch,
-      kind: "store",
-      repository: this.#repository,
+      repository: this.#client,
       root: this.#root,
-      token: this.#token,
     });
     if (this.#baselineRefSha && remote.refSha !== this.#baselineRefSha) {
-      throw workspaceConflict(
-        `[vitehub] GitHub Workspace Store conflict for ${this.#repository}@${this.#branch}: the branch changed after this Workspace Store loaded. Snapshotting requires a Workspace Store loaded from the current branch head.`,
-      );
+      if (retry) {
+        await this.#rebase({}, remote);
+        return await this.#snapshot(options, false);
+      }
+      throw githubBranchMovedConflict({
+        actualHead: remote.refSha,
+        branch: this.#branch,
+        expectedHead: this.#baselineRefSha,
+        repository: this.#repository,
+      });
     }
-    this.#remoteFiles = remote.files;
+    const remoteFiles = new Map([...remote.files].filter(([path]) => !isFileMetadataPath(path)));
+    const remoteMetadataFiles = new Map([...remote.files].filter(([path]) => isFileMetadataPath(path)));
+    this.#remoteFiles = remoteFiles;
+    this.#remoteMetadataFiles = remoteMetadataFiles;
     this.#baselineRefSha = remote.refSha;
-    this.#baselineTreeSha = remote.treeSha;
 
     const changedFiles = [...this.#files.values()].filter(
-      (file) => {
-        const remote = this.#remoteFiles.get(file.path);
-        return remote?.sha !== file.gitSha || (remote.mode || "100644") !== gitHubFileMode(file.metadata);
-      },
+      (file) => !matchesGitHubRemote(file, this.#remoteFiles.get(file.path)),
     );
+    const changedMetadataFiles = (await Promise.all([...this.#files.values()].map(async file => {
+      const bytes = fileAttributesBytes(file);
+      const remote = this.#remoteMetadataFiles.get(fileMetadataPath(file.path));
+      if (!bytes) return undefined;
+      return remote?.sha === await gitBlobSha(bytes) ? undefined : file;
+    }))).filter((file): file is GitHubWorkspaceStoreFile => Boolean(file));
     const deletePaths = [...this.#remoteFiles]
       .filter(([path]) => !this.#files.has(path))
-      .map(([, entry]) => entry.path);
+      .map(([, entry]) => entry.path)
+      .concat([...this.#remoteMetadataFiles]
+        .filter(([path]) => !this.#files.has(filePathFromMetadataPath(path)) || !fileAttributesBytes(this.#files.get(filePathFromMetadataPath(path))!))
+        .map(([, entry]) => entry.path));
 
-    if (!changedFiles.length && !deletePaths.length) {
+    if (!changedFiles.length && !changedMetadataFiles.length && !deletePaths.length) {
       this.#dirty = false;
       this.#baseline = snapshot;
       return snapshot;
     }
 
-    const files = changedFiles.map((file) => {
-      return {
-        bytes: file.uploaded ? undefined : file.bytes,
-        fullPath: joinGitPath(this.#root, file.path),
-        gitSha: file.gitSha,
-        mode: gitHubFileMode(file.metadata),
-      };
-    });
-    const commit = await commitGitHubChanges({
-      baseTreeSha: this.#baselineTreeSha,
-      branch: this.#branch,
-      branchExists: remote.branchExists,
-      deletePaths,
-      files,
-      message: options.name || "chore: update workspace snapshot",
-      parentSha: this.#baselineRefSha,
-      repository: this.#repository,
-      token: this.#token,
-    });
+    const files = await Promise.all(changedFiles.map(async file => ({
+      bytes: await this.#readFileBytes(file),
+      fullPath: joinGitPath(this.#root, file.path),
+      mode: gitHubFileMode(file.metadata),
+    })));
+    for (const file of changedMetadataFiles) {
+      const bytes = fileAttributesBytes(file);
+      if (bytes) files.push({ bytes, fullPath: joinGitPath(this.#root, fileMetadataPath(file.path)), mode: "100644" });
+    }
+    let commitSha: string;
+    try {
+      commitSha = await commitGitHubChanges({
+        branch: this.#branch,
+        branchExists: remote.branchExists,
+        deletePaths,
+        files,
+        message: options.name || "chore: update workspace snapshot",
+        ...(options.author ? { author: options.author } : {}),
+        parentSha: this.#baselineRefSha,
+        remoteModes: new Map([...this.#remoteFiles.values()].map(entry => [entry.path, entry.mode])),
+        repository: this.#client,
+      });
+    }
+    catch (error) {
+      if (!retry || !isWorkspaceConflict(error)) throw error;
+      await this.#rebase({});
+      return await this.#snapshot(options, false);
+    }
 
     this.#dirty = false;
-    this.#baselineRefSha = commit.commitSha;
-    this.#baselineTreeSha = commit.treeSha;
+    this.#baselineRefSha = commitSha;
+    this.#loadedAt = Date.now();
     this.#remoteFiles = this.#toRemoteFiles();
-    this.#baseline = { ...snapshot, id: commit.commitSha };
+    this.#remoteMetadataFiles = await this.#toRemoteMetadataFiles();
+    this.#baseline = { ...snapshot, id: commitSha };
     return this.#baseline;
   }
 
@@ -538,7 +675,8 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     return await this.#mutate(async () => {
       await this.#ensure({ refresh: true });
       const file = await this.#readWorkspaceFile(this.#metaPath(key));
-      if (!file) return undefined;
+      // Earlier versions wrote `undefined` as an empty file.
+      if (!file?.bytes.byteLength) return undefined;
       return JSON.parse(new TextDecoder().decode(file.bytes));
     });
   }
@@ -546,9 +684,13 @@ class GitHubWorkspaceStore implements WorkspaceStore {
   async setMeta(key: string, value: unknown): Promise<void> {
     await this.#mutate(async () => {
       const path = this.#metaPath(key);
-      const content = JSON.stringify(value);
-      const bytes = new TextEncoder().encode(content);
-      await this.#ensure({ refresh: false });
+      await this.#ensure({ refresh: "expired" });
+      // `undefined` removes the key, as JSON has no value for it.
+      if (value === undefined) {
+        if (this.#files.delete(path)) this.#dirty = true;
+        return;
+      }
+      const bytes = new TextEncoder().encode(JSON.stringify(value));
       this.#files.set(path, {
         bytes,
         gitSha: await gitBlobSha(bytes),
@@ -559,37 +701,75 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     });
   }
 
-  async #ensure(options: { refresh: boolean }): Promise<void> {
+  /**
+   * Load the branch once. Without staged writes, `refresh: true` reads the head again, and `"expired"` reads it again
+   * when the Store loaded it more than `githubHeadCacheMs` ago. A Store that one isolate keeps for many requests so
+   * sees commits from other writers before it stages new writes.
+   */
+  async #ensure(options: { refresh: boolean | "expired" }): Promise<void> {
     const wasReady = !!this.#ready;
-    this.#ready ||= this.#load();
+    // A failed load, such as a GitHub API error, lets the next call try again.
+    this.#ready ||= this.#load().catch((error: unknown) => {
+      this.#ready = undefined;
+      throw error;
+    });
     await this.#ready;
-    if (wasReady && options.refresh && !this.#dirty) await this.#load();
+    if (!wasReady || this.#dirty || !options.refresh) return;
+    if (options.refresh === "expired" && Date.now() - this.#loadedAt < githubHeadCacheMs) return;
+    await this.#load();
+  }
+
+  async #matchesRemote(
+    file: GitHubWorkspaceStoreFile | undefined,
+    remote: GitHubTreeEntry | undefined,
+    remoteMetadata: GitHubTreeEntry | undefined,
+  ): Promise<boolean> {
+    if (!matchesGitHubRemote(file, remote)) return false;
+    const attributes = file && fileAttributesBytes(file);
+    if (!attributes) return !remoteMetadata;
+    return remoteMetadata?.sha === await gitBlobSha(attributes);
+  }
+
+  async #hasRemoteChanges(): Promise<boolean> {
+    const paths = new Set([...this.#remoteFiles.keys(), ...this.#files.keys()]);
+    for (const path of paths) {
+      if (!await this.#matchesRemote(
+        this.#files.get(path),
+        this.#remoteFiles.get(path),
+        this.#remoteMetadataFiles.get(fileMetadataPath(path)),
+      )) return true;
+    }
+    return false;
   }
 
   async #load(): Promise<void> {
     const previousFiles = this.#files;
     const remote = await readGitHubBranchState({
       branch: this.#branch,
-      kind: "store",
-      repository: this.#repository,
+      repository: this.#client,
       root: this.#root,
-      token: this.#token,
     });
     this.#baselineRefSha = remote.refSha;
-    this.#baselineTreeSha = remote.treeSha;
-    this.#remoteFiles = remote.files;
+    this.#loadedAt = Date.now();
+    const remoteFiles = new Map([...remote.files].filter(([path]) => !isFileMetadataPath(path)));
+    const remoteMetadataFiles = new Map([...remote.files].filter(([path]) => isFileMetadataPath(path)));
+    const attributes = new Map<string, { mediaType?: string; metadata?: Record<string, unknown> }>();
+    await Promise.all([...remoteMetadataFiles].map(async ([path, entry]) => {
+      const bytes = await readGitHubFile(this.#client, entry, remote.refSha);
+      attributes.set(filePathFromMetadataPath(path), parseFileAttributes(bytes));
+    }));
+    this.#remoteFiles = remoteFiles;
+    this.#remoteMetadataFiles = remoteMetadataFiles;
     if (!this.#dirty) {
       this.#files = new Map(
-        [...remote.files].map(([path, entry]) => {
+        [...remoteFiles].map(([path, entry]) => {
           const previous = previousFiles.get(path);
+          const fileAttributes = attributes.get(path);
           return [path, {
-            ...(previous && previous.gitSha === entry.sha && gitHubFileMode(previous.metadata) === (entry.mode || "100644")
+            ...githubRemoteFile(path, entry, fileAttributes),
+            ...(previous && previous.gitSha === entry.sha && gitHubFileMode(previous.metadata) === entry.mode
               ? { bytes: previous.bytes }
               : {}),
-            gitSha: entry.sha!,
-            metadata: gitHubFileMetadata(entry),
-            path,
-            size: entry.size,
           }];
         }),
       );
@@ -633,12 +813,11 @@ class GitHubWorkspaceStore implements WorkspaceStore {
 
   async #readFileBytes(file: GitHubWorkspaceStoreFile): Promise<Uint8Array> {
     if (!file.bytes) {
-      file.bytes = await readGitHubRawFile({
+      file.bytes = await readGitHubFile(this.#client, {
+        mode: gitHubFileMode(file.metadata),
         path: joinGitPath(this.#root, file.path),
-        ref: this.#baselineRefSha!,
-        repository: this.#repository,
-        token: this.#token,
-      });
+        sha: file.gitSha,
+      }, this.#baselineRefSha!);
       file.size = file.bytes.byteLength;
     }
     return file.bytes;
@@ -707,14 +886,27 @@ class GitHubWorkspaceStore implements WorkspaceStore {
       [...this.#files.values()].map((file) => [
         file.path,
         {
+          mode: gitHubFileMode(file.metadata),
           path: joinGitPath(this.#root, file.path),
           sha: file.gitSha,
           size: file.size,
-          type: "blob",
-          mode: gitHubFileMode(file.metadata),
         },
       ]),
     );
+  }
+
+  async #toRemoteMetadataFiles(): Promise<Map<string, GitHubTreeEntry>> {
+    const entries: Array<readonly [string, GitHubTreeEntry] | undefined> = await Promise.all([...this.#files.values()].map(async file => {
+        const bytes = fileAttributesBytes(file);
+        if (!bytes) return undefined;
+        return [fileMetadataPath(file.path), {
+          mode: "100644",
+          path: joinGitPath(this.#root, fileMetadataPath(file.path)),
+          sha: await gitBlobSha(bytes),
+          size: bytes.byteLength,
+        }] as const;
+      }));
+    return new Map(entries.filter((entry): entry is readonly [string, GitHubTreeEntry] => entry !== undefined));
   }
 }
 
@@ -722,5 +914,6 @@ export function createGitHubWorkspaceStore(
   options: GitHubWorkspaceStoreOptions,
   workspaceName: string,
 ): WorkspaceStore {
+  assertNoGitHubRepositoryKey(options);
   return new GitHubWorkspaceStore(options, workspaceName);
 }

@@ -7,7 +7,8 @@ import type {
   AgentUsageRecord,
   MaybePromise,
 } from "../types.ts"
-import { hasRuntimeType, isRuntimeRecord } from "./runtime-type.ts"
+import { isProviderHarness, providerHarnessProfile } from "./provider-profiles.ts"
+import { isRuntimeRecord } from "./runtime-type.ts"
 
 export interface AgentUsagePricingContext {
   model?: AgentUsageRecord["model"]
@@ -138,7 +139,7 @@ function pricedTokens(usage: AgentUsage, price: StaticModelPrice): string | unde
     .filter((item): item is { scale: bigint, units: bigint } => Boolean(item)))
 }
 
-function decimalStringFromNumber(value: number): string {
+export function decimalStringFromNumber(value: number): string {
   const [coefficient, rawExponent] = value.toString().split("e")
   if (rawExponent === undefined) return coefficient
   const digits = coefficient.replace(".", "")
@@ -149,7 +150,7 @@ function decimalStringFromNumber(value: number): string {
 }
 
 function normalizeModelsDevPrice(value: unknown): string | undefined {
-  if (!hasRuntimeType(value, "number") || !Number.isFinite(value) || value < 0) return
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return
   const parts = decimalToParts(decimalStringFromNumber(value))
   return addDecimalParts([{
     scale: parts.scale * 1_000_000n,
@@ -165,7 +166,7 @@ function normalizeModelsDevTier(value: unknown): NonNullable<StaticModelPrice["t
   const conditionRecord = condition
   if (conditionRecord.type !== "context") return
   const size = conditionRecord.size
-  if (!hasRuntimeType(size, "number") || !Number.isFinite(size) || size < 0) return
+  if (typeof size !== "number" || !Number.isFinite(size) || size < 0) return
   return {
     input: normalizeModelsDevPrice(tier.input),
     inputCacheRead: normalizeModelsDevPrice(tier.cache_read),
@@ -199,10 +200,8 @@ function modelsDevModelCandidates(provider: string, model: string): string[] {
   return [...new Set(candidates)]
 }
 
-function modelsDevProviderCandidates(provider: string): string[] {
-  if (provider === "codex") return [provider, "openai"]
-  if (provider === "claude-code") return [provider, "anthropic"]
-  return [provider]
+function modelsDevProviderCandidates(provider: string): readonly string[] {
+  return isProviderHarness(provider) ? providerHarnessProfile(provider).pricing.providers : [provider]
 }
 
 function priceForUsage(price: StaticModelPrice, usage: AgentUsage): StaticModelPrice {
@@ -258,9 +257,9 @@ export function modelsDevPricing(options: ModelsDevPricingOptions = {}): AgentUs
 
   return async ({ model, provider, transport, usage }) => {
     if (usage.inputTokens === undefined || usage.outputTokens === undefined) return
-    const modelId = hasRuntimeType(model, "string") ? model.trim() : ""
+    const modelId = typeof model === "string" ? model.trim() : ""
     if (!modelId) return
-    const providerId = hasRuntimeType(provider, "string") && provider.trim()
+    const providerId = typeof provider === "string" && provider.trim()
       ? provider.trim()
       : transport === "gateway"
         ? "vercel"
@@ -268,7 +267,7 @@ export function modelsDevPricing(options: ModelsDevPricingOptions = {}): AgentUs
           ? modelId.slice(0, modelId.indexOf("/"))
           : ""
     if (!providerId) return
-    if ((providerId === "codex" || providerId === "claude-code") && usage.inputTokenDetails?.cacheReadTokens === undefined) return
+    if (isProviderHarness(providerId) && providerHarnessProfile(providerId).pricing.requiresCacheReadTokens && usage.inputTokenDetails?.cacheReadTokens === undefined) return
     const prices = await loadCatalog()
     const price = modelsDevProviderCandidates(providerId)
       .flatMap(candidateProvider => {

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { createKVCloudflareProvisionStep } from "../src/provision.ts"
 
 import type { ProvisionContext } from "@vite-hub/internal/provision"
-import type { CloudflareKVStoreConfig, KVModuleOptions } from "../src/types.ts"
+import type { CloudflareKVStoreConfig, KVOptions } from "../src/types.ts"
 
 const credentials = { CLOUDFLARE_ACCOUNT_ID: "acc", CLOUDFLARE_API_TOKEN: "token" }
 
@@ -28,7 +28,7 @@ function createContext(handler: (url: URL, init?: RequestInit) => Response, env:
 }
 
 function namedStore(namespaceName: string, options: { binding?: string, namespaceId?: string } = {}): CloudflareKVStoreConfig {
-  return { driver: "cloudflare-kv-binding", namespaceName, ...options }
+  return { driver: "cloudflare", namespaceName, ...options }
 }
 
 describe("KV Cloudflare provision step", () => {
@@ -59,7 +59,7 @@ describe("KV Cloudflare provision step", () => {
         cache: namedStore("shared", { binding: "CACHE" }),
         pinned: namedStore("pinned", { binding: "PINNED", namespaceId: "configured-id" }),
         sessions: namedStore("shared", { binding: "SESSIONS" }),
-        default: { binding: "UNNAMED", driver: "cloudflare-kv-binding" },
+        default: { binding: "UNNAMED", driver: "cloudflare" },
       },
     })).plan(context)
 
@@ -68,6 +68,16 @@ describe("KV Cloudflare provision step", () => {
       ids: { cloudflare: { kv: { cache: "ns-new", sessions: "ns-new" } } },
     })
     expect(requests.filter(request => request.method === "POST").map(request => request.body)).toEqual([{ title: "shared" }])
+  })
+
+  it("accepts Cloudflare create responses that only contain the id", async () => {
+    const { context } = createContext((_url, init) => init?.method === "POST"
+      ? jsonResponse({ success: true, result: { id: "ns-new" } })
+      : jsonResponse({ success: true, result: [] }))
+
+    const actions = await createKVCloudflareProvisionStep(() => namedStore("app-cache")).plan(context)
+
+    await expect(actions[0]!.apply()).resolves.toEqual({ ids: { cloudflare: { kv: { default: "ns-new" } } } })
   })
 
   it("pages through the namespace list", async () => {
@@ -101,7 +111,7 @@ describe("KV Cloudflare provision step", () => {
   it("reads the id back when another run created the namespace first", async () => {
     let listCalls = 0
     const { context } = createContext((_url, init) => {
-      if (init?.method === "POST") return jsonResponse({ success: false, errors: [{ message: "exists" }] }, 400)
+      if (init?.method === "POST") return jsonResponse({ success: false, errors: [{ code: 10014, message: "a namespace with this account ID and title already exists" }] }, 400)
       listCalls++
       return jsonResponse({ success: true, result: listCalls === 1 ? [] : [{ id: "ns-race", title: "app-cache" }] })
     })
@@ -118,7 +128,34 @@ describe("KV Cloudflare provision step", () => {
 
     const actions = await createKVCloudflareProvisionStep(() => namedStore("app-cache")).plan(context)
 
-    await expect(actions[0]!.apply()).rejects.toMatchObject({ name: "ProvisionRequestError", status: 403 })
+    await expect(actions[0]!.apply()).rejects.toMatchObject({ code: "INTERNAL_R0013", status: 403 })
+  })
+
+  it("reads the id back after a 409 conflict", async () => {
+    let listCalls = 0
+    const { context } = createContext((_url, init) => {
+      if (init?.method === "POST") return jsonResponse({ success: false, errors: [] }, 409)
+      listCalls++
+      return jsonResponse({ success: true, result: listCalls === 1 ? [] : [{ id: "ns-race", title: "app-cache" }] })
+    })
+
+    const actions = await createKVCloudflareProvisionStep(() => namedStore("app-cache")).plan(context)
+
+    await expect(actions[0]!.apply()).resolves.toEqual({ ids: { cloudflare: { kv: { default: "ns-race" } } } })
+  })
+
+  it("fails an invalid create without reusing a namespace that appeared since the plan", async () => {
+    let listCalls = 0
+    const { context, requests } = createContext((_url, init) => {
+      if (init?.method === "POST") return jsonResponse({ success: false, errors: [{ message: "invalid title" }] }, 400)
+      listCalls++
+      return jsonResponse({ success: true, result: listCalls === 1 ? [] : [{ id: "ns-other", title: "app-cache" }] })
+    })
+
+    const actions = await createKVCloudflareProvisionStep(() => namedStore("app-cache")).plan(context)
+
+    await expect(actions[0]!.apply()).rejects.toMatchObject({ codes: [], kind: "invalid", code: "INTERNAL_R0013", status: 400 })
+    expect(requests.map(request => request.method)).toEqual(["GET", "POST"])
   })
 
   it("rethrows a duplicate-looking 400 when the namespace is still absent", async () => {
@@ -128,15 +165,36 @@ describe("KV Cloudflare provision step", () => {
 
     const actions = await createKVCloudflareProvisionStep(() => namedStore("app-cache")).plan(context)
 
-    await expect(actions[0]!.apply()).rejects.toMatchObject({ name: "ProvisionRequestError", status: 400 })
+    await expect(actions[0]!.apply()).rejects.toMatchObject({ code: "INTERNAL_R0013", status: 400 })
   })
 
-  it("skips without credentials and never calls the API", async () => {
+  it("describes the KV Store ids it records without network access", () => {
+    const step = createKVCloudflareProvisionStep(() => ({
+      stores: {
+        cache: namedStore("shared"),
+        default: { driver: "fs-lite" },
+        pinned: namedStore("pinned", { namespaceId: "configured-id" }),
+        sessions: namedStore("shared"),
+      },
+    }))
+
+    const [category] = step.recordedState?.({ env: {} }) ?? []
+    expect(category).toMatchObject({ category: "kv", declared: ["cache", "pinned", "sessions"] })
+    expect(category?.deleteHint({ id: "ns-old", key: "old" })).toBe("run `wrangler kv namespace delete --namespace-id ns-old`")
+    expect(category?.deleteHint({ id: "$(touch /tmp/x)", key: "old" })).toBe("delete the KV namespace in the Cloudflare dashboard")
+
+    const [envCategory] = step.recordedState?.({ env: { KV_NAMESPACE_ID: "env-id" } }) ?? []
+    expect(envCategory?.declared).toEqual(["cache", "pinned", "sessions"])
+  })
+
+  it("skips without credentials, marks the plan unchecked, and never calls the API", async () => {
     const handler = vi.fn(() => jsonResponse({ success: true, result: [] }))
+    const markPlanUnchecked = vi.fn()
     const { context, warn } = createContext(handler, {})
 
-    await expect(createKVCloudflareProvisionStep(() => namedStore("app-cache")).plan(context)).resolves.toEqual([])
-    expect(warn).toHaveBeenCalledWith("kv: skipping Cloudflare KV, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN.")
+    await expect(createKVCloudflareProvisionStep(() => namedStore("app-cache")).plan({ ...context, markPlanUnchecked })).resolves.toEqual([])
+    expect(warn).toHaveBeenCalledWith("kv: skipping Cloudflare KV, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN. Install Wrangler in the project and run `npx wrangler login`, or set both variables. With more than one Cloudflare account, also set CLOUDFLARE_ACCOUNT_ID.")
+    expect(markPlanUnchecked).toHaveBeenCalledExactlyOnceWith()
     expect(handler).not.toHaveBeenCalled()
   })
 
@@ -147,10 +205,10 @@ describe("KV Cloudflare provision step", () => {
     for (const options of [
       undefined,
       false,
-      { driver: "cloudflare-kv-binding" },
+      { driver: "cloudflare" },
       namedStore("app-cache", { namespaceId: "configured-id" }),
       { driver: "upstash", token: "t", url: "https://example.upstash.io" },
-    ] satisfies Array<KVModuleOptions | undefined>) {
+    ] satisfies Array<KVOptions | undefined>) {
       await expect(createKVCloudflareProvisionStep(() => options).plan(context)).resolves.toEqual([])
     }
     expect(handler).not.toHaveBeenCalled()
@@ -164,4 +222,22 @@ describe("KV Cloudflare provision step", () => {
     await expect(createKVCloudflareProvisionStep(() => namedStore("app-cache")).plan(context)).resolves.toEqual([])
     expect(handler).not.toHaveBeenCalled()
   })
+})
+
+describe("Cloudflare namespace response validation", () => {
+  for (const result of [
+    { title: "app-cache" },
+    { id: "ns-app" },
+    { id: 123, title: "app-cache" },
+    { id: "ns-app", title: 123 },
+  ]) {
+    it(`rejects malformed namespace records: ${JSON.stringify(result)}`, async () => {
+      const { context } = createContext(() => jsonResponse({ success: true, result: [result] }))
+
+      await expect(createKVCloudflareProvisionStep(() => namedStore("app-cache")).plan(context)).rejects.toMatchObject({
+        code: "KV_PROVISION_FAILED",
+        why: "Cloudflare KV provisioning failed. Cloudflare returned an invalid KV namespace list.",
+      })
+    })
+  }
 })

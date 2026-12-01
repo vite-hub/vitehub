@@ -1,4 +1,5 @@
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { realpathSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -13,27 +14,27 @@ import { discoverQueueDefinitions } from "../../../packages/queue/src/discovery.
 import { getCloudflareQueueBindingName } from "../../../packages/queue/src/integrations/cloudflare.ts"
 import { getCloudflareQueueName } from "../../../packages/queue/src/internal/cloudflare-resource-name.ts"
 import { getVercelQueueTopicName } from "../../../packages/queue/src/integrations/vercel.ts"
-import { discoverRateLimitCatalog } from "../../../packages/rate-limit/src/discovery.ts"
-import { createCloudflareRateLimitBindings } from "../../../packages/rate-limit/src/internal/provider-output.ts"
+import { discoverRateLimitDeclarations } from "../../../packages/rate-limit/src/discovery.ts"
+import { createCloudflareRateLimitBindings } from "../../../packages/rate-limit/src/internal/cloudflare-bindings.ts"
 import { discoverScheduleDefinitions } from "../../../packages/schedule/src/discovery.ts"
 import { getVercelSchedulePath } from "../../../packages/schedule/src/integrations/vercel.ts"
 import { readDefinitionCrons } from "../../../packages/schedule/src/internal/provider-output.ts"
-import { defaultCloudflareSandboxBinding, defaultCloudflareSandboxClassName, defaultCloudflareSandboxMigrationTag, configureCloudflareSandbox, writeCloudflareSandboxDockerfile } from "../../../packages/sandbox/src/cloudflare.ts"
-import { resolveSandboxProject } from "../../../packages/sandbox/src/project.ts"
-import { discoverServerSandboxDefinitions } from "../../../packages/sandbox/src/discovery.ts"
-import { bundleSandboxDefinition } from "../../../packages/sandbox/src/bundle.ts"
-import { resolveSandboxFeatureConfig, sandboxProviderRuntimeExport } from "../../../packages/sandbox/src/feature.ts"
-import { finalizeCloudflareWranglerConfig } from "../../../packages/sandbox/src/internal/shared/cloudflare-wrangler.ts"
+import { defaultCloudflareSandboxBinding, defaultCloudflareSandboxClassName, defaultCloudflareSandboxMigrationTag, configureCloudflareSandbox, writeCloudflareSandboxDockerfile } from "../../../packages/sandbox/src/task/cloudflare.ts"
+import { resolveSandboxTaskProject } from "../../../packages/sandbox/src/task/project.ts"
+import { discoverServerSandboxTaskDefinitions } from "../../../packages/sandbox/src/task/discovery.ts"
+import { bundleSandboxTaskDefinition } from "../../../packages/sandbox/src/task/bundle.ts"
+import { resolveSandboxTaskFeatureConfig, sandboxTaskProviderRuntimeExport } from "../../../packages/sandbox/src/task/feature.ts"
+import { finalizeCloudflareWranglerConfig } from "../../../packages/sandbox/src/task/internal/shared/cloudflare-wrangler.ts"
 import { normalizeWorkspaceOptions } from "../../../packages/workspace/src/config.ts"
 import { discoverViteWorkspaceDefinitions } from "../../../packages/workspace/src/build/discovery.ts"
 import { configureCloudflareArtifacts } from "../../../packages/workspace/src/integrations/cloudflare.ts"
 import { normalizeWorkflowOptions } from "../../../packages/workflow/src/config.ts"
 import { discoverWorkflowDefinitions } from "../../../packages/workflow/src/discovery.ts"
-import { createWorkflowRegistryContents } from "../../../packages/workflow/src/internal/vite-build.ts"
+import { buildVercelNativeWorkflowOutput, createVercelWorkflowTransformPlugin, createWorkflowRegistryContents, writeVercelNativeWorkflowFiles } from "../../../packages/workflow/src/internal/vite-build.ts"
 import { createCloudflareWorkflowBindings, getCloudflareWorkflowClassName } from "../../../packages/workflow/src/integrations/cloudflare.ts"
 import { defaultCloudflareCompatibilityDate } from "@vite-hub/internal/build/cloudflare"
 import { copyClientOutput, hasStaticIndex } from "@vite-hub/internal/build/client-output"
-import { bundleEsmEntry } from "@vite-hub/internal/build/esbuild"
+import { bundleEsmEntry } from "@vite-hub/internal/build/rolldown"
 import { createImportPath, ensureGeneratedDir } from "@vite-hub/internal/build/paths"
 import { toSafeAppName } from "@vite-hub/internal/build/user-entry"
 import { createNodeFunctionConfig, createVercelConfigJson } from "@vite-hub/internal/build/vercel-config"
@@ -44,9 +45,9 @@ import type { ResolvedBlobModuleOptions } from "../../../packages/blob/src/types
 import type { ResolvedDBViteConfig } from "../../../packages/database/src/types.ts"
 import type { ResolvedKVModuleOptions } from "../../../packages/kv/src/types.ts"
 import type { ResolvedQueueOptions } from "../../../packages/queue/src/types.ts"
-import type { AgentSandboxConfig } from "../../../packages/sandbox/src/module-types.ts"
+import type { AgentSandboxTaskConfig } from "../../../packages/sandbox/src/task/module-types.ts"
 import type { ResolvedWorkspaceModuleOptions } from "../../../packages/workspace/src/core/types.ts"
-import type { ResolvedWorkflowOptions } from "../../../packages/workflow/src/types.ts"
+import type { DiscoveredWorkflowDefinition, ResolvedWorkflowOptions } from "../../../packages/workflow/src/types.ts"
 import type { Plugin } from "vite"
 
 const currentDir = dirname(fileURLToPath(import.meta.url))
@@ -71,9 +72,8 @@ interface ViteE2EComposerOptions {
   db?: ResolvedDBViteConfig
   hosting: HostedProvider
   kv?: false | ResolvedKVModuleOptions
-  providerImportAliases?: Record<string, string>
   rootDir: string
-  sandbox?: false | AgentSandboxConfig
+  sandbox?: false | AgentSandboxTaskConfig
   queue?: false | ResolvedQueueOptions
   rateLimit?: false | { namespace: string }
   schedule?: false | true
@@ -109,14 +109,15 @@ interface GeneratedFeatureArtifacts {
   generatedDir: string
   queueDefinitions: Array<{ name: string, handler: string }>
   queueRegistryFile?: string
-  rateLimitDeclarations: ReturnType<typeof discoverRateLimitCatalog>["declarations"]
+  rateLimitDeclarations: ReturnType<typeof discoverRateLimitDeclarations>
   scheduleCrons: Map<string, string>
   scheduleDefinitions: Array<{ name: string, handler: string }>
   scheduleRegistryFile?: string
-  sandboxConfig?: false | AgentSandboxConfig
+  sandboxTaskConfig?: false | AgentSandboxTaskConfig
   workflowBindings: Array<{ binding: string, class_name: string, name: string }>
-  workflowDefinitions: Array<{ name: string, handler: string }>
+  workflowDefinitions: DiscoveredWorkflowDefinition[]
   workflowRegistryFile?: string
+  workflowVercelNativeFiles: Record<string, string>
   workspaceRegistryFile?: string
 }
 
@@ -152,7 +153,6 @@ function resolveIsomorphicGitDependency(specifier: string) {
 }
 
 function resolveSandboxClassName(config: { className?: unknown } | undefined) {
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The playground accepts provider configuration at this runtime boundary.
   return typeof config?.className === "string" ? config.className : defaultCloudflareSandboxClassName
 }
 
@@ -166,29 +166,35 @@ function withoutCloudflareWorkspaceAliases(alias: Record<string, string>) {
 
 function renderDbRuntimeModule(file: string, config: ResolvedDBViteConfig) {
   const schemaImports = config.databaseNames.map((name, index) =>
-    `import schema_${index} from ${JSON.stringify(createImportPath(file, config.generatedSchemaFilesByDatabase[name]!))}`)
+    `import schema_${index}, { relations as relations_${index} } from ${JSON.stringify(createImportPath(file, config.generatedSchemaFilesByDatabase[name]!))}`)
   const databaseEntries = config.databaseNames.map((name, index) => [
     `  ${JSON.stringify(name)}: {`,
-    `    db: createHostedDrizzleDb(${JSON.stringify(config.databases[name], null, 4)}, schema_${index}),`,
+    `    db: createHostedDrizzleDb(${JSON.stringify(config.databases[name], null, 4)}, relations_${index}),`,
+    `    relations: relations_${index},`,
     `    schema: schema_${index},`,
     "  },",
   ].join("\n"))
 
   return [
     `import { createHostedDrizzleDb } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(dbPackageDir, "runtime/hosted")))}`,
+    `import { createDatabaseBindingLookup } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(dbPackageDir, "runtime/agent")))}`,
+    `import { readPostgresConnectionUrl } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(dbPackageDir, "runtime/postgres-connection")))}`,
+    `import { ensureDatabaseMigrations } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(dbPackageDir, "runtime/migrate-on-start")))}`,
     "",
     ...schemaImports,
     "export const databases = {",
     ...databaseEntries,
     "}",
-    "export function useDatabase(name) { return databases[name] }",
+    "export function useDatabase(name) {",
+    "  if (!Object.hasOwn(databases, name)) throw new Error(`The database \"${name}\" is not configured.`)",
+    "  return databases[name]",
+    "}",
+    "export const useDatabaseBinding = createDatabaseBindingLookup(databases)",
+    "export function getPostgresConnectionUrl(name = \"default\") { return readPostgresConnectionUrl(databases, name) }",
+    "export function ensureMigrations(name) { return ensureDatabaseMigrations({ databases, load: async () => ({ allowDataLoss: false, databases: {}, unsupported: 'Hosted test output does not ship migrations.' }) }, name === undefined ? undefined : [name]) }",
     "",
-    ...(config.databaseNames.includes("default")
-      ? [
-          "export const db = databases.default.db",
-          "export const schema = databases.default.schema",
-        ]
-      : []),
+    "export const db = databases.default?.db ?? new Proxy({}, { get() { throw new Error('The database \"default\" is not configured.') } })",
+    "export const schema = databases.default?.schema ?? {}",
     "",
   ].join("\n")
 }
@@ -200,11 +206,11 @@ function renderBlobRuntimeModule(file: string, config: false | ResolvedBlobModul
     `import { setBlobRuntimeConfig, setBlobRuntimeStorage } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(blobPackageDir, "runtime/state")))}`,
   ]
 
-  if (config?.store.driver === "cloudflare-r2") {
+  if (config?.store.driver === "cloudflare") {
     const driver = hosting === "cloudflare" ? "drivers/cloudflare-native" : "drivers/cloudflare"
     imports.push(`import { createDriver } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(blobPackageDir, driver)))}`)
   }
-  else if (config?.store.driver === "vercel-blob") {
+  else if (config?.store.driver === "vercel") {
     imports.push(`import { resolveRuntimeVercelBlobStore } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(blobPackageDir, "config")))}`)
     imports.push(`import { createBundledVercelBlobDriver } from ${JSON.stringify(createImportPath(file, resolve(blobPackageDir, "src/drivers/vercel-bundled.ts")))}`)
   }
@@ -214,7 +220,7 @@ function renderBlobRuntimeModule(file: string, config: false | ResolvedBlobModul
 
   const storageExpression = !config
     ? "undefined"
-    : config.store.driver === "vercel-blob"
+    : config.store.driver === "vercel"
       ? "createBlobStorage(createBundledVercelBlobDriver(resolveRuntimeVercelBlobStore(blobConfig.store, process.env)))"
       : "createBlobStorage(createDriver(blobConfig.store))"
 
@@ -236,7 +242,7 @@ function renderKvRuntimeModule(file: string, config: false | ResolvedKVModuleOpt
       "const disabled = async () => { throw new Error('[vitehub] `@vite-hub/kv` runtime is disabled.') }",
       "export const kv = {",
       "  clear: disabled,",
-      "  del: disabled,",
+      "  delete: disabled,",
       "  get: disabled,",
       "  has: disabled,",
       "  keys: disabled,",
@@ -251,12 +257,11 @@ function renderKvRuntimeModule(file: string, config: false | ResolvedKVModuleOpt
     `import { kvResult } from ${JSON.stringify(createImportPath(file, resolve(kvPackageDir, "src/errors.ts")))}`,
   ]
 
-  if (config.store.driver === "cloudflare-kv-binding") {
-    // Use the KV package's Cloudflare storage so the local run proves how it resolves the request binding.
+  if (config.store.driver === "cloudflare") {
     imports.push(`import { createCloudflareKVStorage } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(kvPackageDir, "runtime/cloudflare-kv")))}`)
   }
   else if (config.store.driver === "upstash") {
-    imports.push(`import createDriver from ${JSON.stringify(createImportPath(file, resolvePackageDependency(kvPackageDir, "unstorage/drivers/upstash")))}`)
+    imports.push(`import createDriver from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(kvPackageDir, "runtime/upstash-driver")))}`)
     imports.push(`import { resolveRuntimeKVOptions } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(kvPackageDir, "runtime/upstash")))}`)
   }
   else {
@@ -272,12 +277,12 @@ function renderKvRuntimeModule(file: string, config: false | ResolvedKVModuleOpt
     "",
     `const kvConfig = ${JSON.stringify(config, null, 2)}`,
     `const resolvedKvConfig = ${resolvedConfigExpression}`,
-    config.store.driver === "cloudflare-kv-binding"
+    config.store.driver === "cloudflare"
       ? "const storage = createCloudflareKVStorage(resolvedKvConfig.store)"
       : "const storage = createStorage({ driver: createDriver(resolvedKvConfig.store) })",
     "export const kv = {",
     "  async clear(base, options) { return kvResult(\"clear\", \"default\", async () => { await storage.clear(base, options) }) },",
-    "  async del(key, options) { return kvResult(\"del\", \"default\", async () => { await storage.removeItem(key, options) }) },",
+    "  async delete(key, options) { return kvResult(\"delete\", \"default\", async () => { await storage.removeItem(key, options) }) },",
     "  async get(key, options) { return kvResult(\"get\", \"default\", () => storage.getItem(key, options)) },",
     "  async has(key, options) { return kvResult(\"has\", \"default\", () => storage.hasItem(key, options)) },",
     "  async keys(base, options) { return kvResult(\"keys\", \"default\", () => storage.getKeys(base, options)) },",
@@ -291,7 +296,7 @@ function renderQueueRuntimeModule(file: string) {
   return [
     `export { defineQueue } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/definition.ts")))}`,
     `export { createQueueMessageId } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/enqueue.ts")))}`,
-    `export { deferQueue, getQueue, runQueue } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/runtime/client.ts")))}`,
+    `export { deferQueue, sendQueue, useQueue } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/runtime/client.ts")))}`,
     `export { createQueueClient } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/runtime/create-client.ts")))}`,
     "",
   ].join("\n")
@@ -304,12 +309,12 @@ function renderScheduleRuntimeModule(file: string) {
   ].join("\n")
 }
 
-function renderSandboxRuntimeModule(file: string) {
+function renderSandboxTaskRuntimeModule(file: string) {
   return [
-    `export { defineSandbox } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "runtime/registry")))}`,
-    `export { runSandbox } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "runtime/public")))}`,
-    `export { readValidatedPayload } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "internal/shared/validation")))}`,
-    `export { readRequestPayload } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "internal/shared/request-payload")))}`,
+    `export { defineSandboxTask } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "task/runtime/registry")))}`,
+    `export { runSandboxTask } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "task/runtime/public")))}`,
+    `export { readValidatedPayload } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "task/internal/shared/validation")))}`,
+    `export { readRequestPayload } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "task/internal/shared/request-payload")))}`,
     "",
   ].join("\n")
 }
@@ -317,7 +322,7 @@ function renderSandboxRuntimeModule(file: string) {
 function renderWorkflowRuntimeModule(file: string) {
   return [
     `export { defineWorkflow } from ${JSON.stringify(createImportPath(file, resolve(workflowPackageDir, "src/definition.ts")))}`,
-    `export { createWorkflow, deferWorkflow, getWorkflowRun, runWorkflow } from ${JSON.stringify(createImportPath(file, resolve(workflowPackageDir, "src/runtime/client.ts")))}`,
+    `export { createWorkflow, deferWorkflow, getWorkflowRun, startWorkflow } from ${JSON.stringify(createImportPath(file, resolve(workflowPackageDir, "src/runtime/client.ts")))}`,
     `export { readRequestPayload, readValidatedPayload, validatePayload } from ${JSON.stringify(createImportPath(file, resolve(workflowPackageDir, "src/runtime/payload.ts")))}`,
     "",
   ].join("\n")
@@ -433,7 +438,7 @@ function renderWorkspaceRuntimeModule(file: string, assetsRegistryFile: string) 
     `import assetsRegistry from ${JSON.stringify(createImportPath(file, assetsRegistryFile))}`,
     "",
     `export const defineWorkspace = definition => definition`,
-    `export const source = { custom: source => source, fetch: options => createHostedSourceStub("fetch", options), file: input => createHostedSourceStub("file", input), github: options => createHostedSourceStub("github", options), glob: options => createHostedSourceStub("glob", options), markdown: options => createHostedSourceStub("markdown", options), mcpResources: options => createHostedSourceStub("mcpResources", options) }`,
+    `export const source = { custom: source => source, file: input => createHostedSourceStub("file", input), github: options => createHostedSourceStub("github", options), glob: options => createHostedSourceStub("glob", options), markdown: options => createHostedSourceStub("markdown", options), mcpResources: options => createHostedSourceStub("mcpResources", options), url: options => createHostedSourceStub("fetch", options) }`,
     "const stores = new Map()",
     "function normalizePath(path = '', allowEmpty = true) {",
     "  const raw = String(path).replace(/\\\\/g, '/')",
@@ -655,11 +660,11 @@ function renderWorkspaceShellRuntimeModule() {
   ].join("\n")
 }
 
-function toSandboxArtifactName(name: string) {
+function toSandboxTaskArtifactName(name: string) {
   return name.replace(/[^a-z0-9/_:-]/gi, "_").replace(/\//g, "__").replace(/:/g, "__")
 }
 
-function renderSandboxRegistryModule(definitions: Array<{ name: string, file: string }>) {
+function renderSandboxTaskRegistryModule(definitions: Array<{ name: string, file: string }>) {
   return [
     "const registry = {",
     ...definitions.map(definition => `  ${JSON.stringify(definition.name)}: async () => import(${JSON.stringify(definition.file)}),`),
@@ -669,18 +674,18 @@ function renderSandboxRegistryModule(definitions: Array<{ name: string, file: st
   ].join("\n")
 }
 
-function renderSandboxProviderLoaderModule(file: string, provider: "cloudflare" | "vercel") {
-  const providerExport = sandboxProviderRuntimeExport(provider)
-  const runtimeProviderFile = resolvePackageRuntime(sandboxPackageDir, `runtime/providers/${provider}`)
+function renderSandboxTaskProviderLoaderModule(file: string, provider: "cloudflare" | "vercel") {
+  const providerExport = sandboxTaskProviderRuntimeExport(provider)
+  const runtimeProviderFile = resolvePackageRuntime(sandboxPackageDir, `task/runtime/providers/${provider}`)
 
   return [
-    `import { ${providerExport} as resolveSandboxBox } from ${JSON.stringify(createImportPath(file, runtimeProviderFile))}`,
+    `import { ${providerExport} as resolveTaskSandbox } from ${JSON.stringify(createImportPath(file, runtimeProviderFile))}`,
     "",
-    "export async function loadSandboxRuntimeProvider(selectedProvider) {",
+    "export async function loadSandboxTaskRuntimeProvider(selectedProvider) {",
     `  if (selectedProvider !== ${JSON.stringify(provider)})`,
     "    throw new Error(`[vitehub] Unsupported sandbox provider for this hosted build: ${selectedProvider}`)",
     "  return {",
-    "    resolveSandboxBox,",
+    "    resolveTaskSandbox,",
     "  }",
     "}",
     "",
@@ -699,7 +704,7 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
     ? discoverQueueDefinitions({ mode: "server-queues", scanDirs: [resolve(options.rootDir, "server")] })
     : []
   const rateLimitDeclarations = options.rateLimit
-    ? discoverRateLimitCatalog({ rootDir: options.rootDir, scanDirs: [resolve(options.rootDir, "src")] }).declarations
+    ? discoverRateLimitDeclarations({ rootDir: options.rootDir, scanDirs: [resolve(options.rootDir, "src")] })
     : []
   const scheduleDefinitions = options.schedule
     ? discoverScheduleDefinitions({ rootDir: options.rootDir })
@@ -707,8 +712,8 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
   const workflowDefinitions = options.workflow
     ? discoverWorkflowDefinitions({ mode: "server-workflows", scanDirs: [resolve(options.rootDir, "server")] })
     : []
-  const sandboxDefinitions = options.sandbox
-    ? discoverServerSandboxDefinitions([resolve(options.rootDir, "server")])
+  const sandboxTaskDefinitions = options.sandbox
+    ? discoverServerSandboxTaskDefinitions([resolve(options.rootDir, "server")])
     : []
   const workspaceDefinitions = options.workspace
     ? discoverViteWorkspaceDefinitions(options.rootDir)
@@ -729,25 +734,26 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
   }
 
   let workflowRegistryFile: string | undefined
+  const workflowVercelNativeFiles = workflowDefinitions.length && resolveHostedProvider(options.hosting) === "vercel"
+    ? await writeVercelNativeWorkflowFiles(ensureGeneratedDir(options.rootDir, "workflow"), workflowDefinitions)
+    : {}
   if (workflowDefinitions.length) {
     workflowRegistryFile = resolve(generatedDir, "workflow-registry.mjs")
-    runtimeWrites.push(writeFile(workflowRegistryFile, createWorkflowRegistryContents(workflowRegistryFile, workflowDefinitions), "utf8"))
+    runtimeWrites.push(writeFile(workflowRegistryFile, createWorkflowRegistryContents(workflowRegistryFile, workflowDefinitions, {}, workflowVercelNativeFiles), "utf8"))
   }
 
   if (options.db) {
     const dbRuntimeFile = resolve(generatedDir, "database-runtime.mjs")
-    alias["@vite-hub/database/drizzle"] = dbRuntimeFile
+    alias["@vite-hub/database/runtime/registry"] = dbRuntimeFile
     runtimeWrites.push(writeFile(dbRuntimeFile, renderDbRuntimeModule(dbRuntimeFile, options.db), "utf8"))
   }
 
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The compatibility composer distinguishes omitted provider configuration.
   if (typeof options.blob !== "undefined") {
     const blobRuntimeFile = resolve(generatedDir, "blob-runtime.mjs")
     alias["@vite-hub/blob"] = blobRuntimeFile
     runtimeWrites.push(writeFile(blobRuntimeFile, renderBlobRuntimeModule(blobRuntimeFile, options.blob, options.hosting), "utf8"))
   }
 
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The compatibility composer distinguishes omitted provider configuration.
   if (typeof options.kv !== "undefined") {
     const kvRuntimeFile = resolve(generatedDir, "kv-runtime.mjs")
     const kvViteRuntimeGuardFile = resolve(generatedDir, "kv-vite-runtime-guard.mjs")
@@ -759,11 +765,10 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
     alias["@vite-hub/kv"] = kvRuntimeFile
     runtimeWrites.push(
       writeFile(kvRuntimeFile, renderKvRuntimeModule(kvRuntimeFile, options.kv), "utf8"),
-      writeFile(kvViteRuntimeGuardFile, "export const hubKv = () => { throw new Error('[vitehub] `@vite-hub/kv/vite` is config-only.') }\n", "utf8"),
+      writeFile(kvViteRuntimeGuardFile, "export const hubKV = () => { throw new Error('[vitehub] `@vite-hub/kv/vite` is config-only.') }\n", "utf8"),
     )
   }
 
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The compatibility composer distinguishes omitted provider configuration.
   if (typeof options.queue !== "undefined") {
     const queueRuntimeFile = resolve(generatedDir, "queue-runtime.mjs")
     alias["@vite-hub/queue"] = queueRuntimeFile
@@ -774,29 +779,25 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
     alias["@vite-hub/rate-limit"] = resolve(rateLimitPackageDir, "src/index.ts")
   }
 
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The compatibility composer distinguishes omitted provider configuration.
   if (typeof options.schedule !== "undefined") {
     const scheduleRuntimeFile = resolve(generatedDir, "schedule-runtime.mjs")
     alias["@vite-hub/schedule"] = scheduleRuntimeFile
     runtimeWrites.push(writeFile(scheduleRuntimeFile, renderScheduleRuntimeModule(scheduleRuntimeFile), "utf8"))
   }
 
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The compatibility composer distinguishes omitted provider configuration.
   if (typeof options.sandbox !== "undefined") {
-    const sandboxRuntimeFile = resolve(generatedDir, "sandbox-runtime.mjs")
-    alias["@vite-hub/sandbox/runtime/state"] = resolve(sandboxPackageDir, "src/runtime/state.ts")
-    alias["@vite-hub/sandbox"] = sandboxRuntimeFile
-    runtimeWrites.push(writeFile(sandboxRuntimeFile, renderSandboxRuntimeModule(sandboxRuntimeFile), "utf8"))
+    const sandboxTaskRuntimeFile = resolve(generatedDir, "sandbox-runtime.mjs")
+    alias["@vite-hub/sandbox/task/runtime/state"] = resolve(sandboxPackageDir, "src/task/runtime/state.ts")
+    alias["@vite-hub/sandbox/task"] = sandboxTaskRuntimeFile
+    runtimeWrites.push(writeFile(sandboxTaskRuntimeFile, renderSandboxTaskRuntimeModule(sandboxTaskRuntimeFile), "utf8"))
   }
 
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The compatibility composer distinguishes omitted provider configuration.
   if (typeof options.workflow !== "undefined") {
     const workflowRuntimeFile = resolve(generatedDir, "workflow-runtime.mjs")
     alias["@vite-hub/workflow"] = workflowRuntimeFile
     runtimeWrites.push(writeFile(workflowRuntimeFile, renderWorkflowRuntimeModule(workflowRuntimeFile), "utf8"))
   }
 
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The compatibility composer distinguishes omitted provider configuration.
   if (typeof options.workspace !== "undefined") {
     const workspaceRuntimeFile = resolve(generatedDir, "workspace-runtime.mjs")
     const workspaceStateRuntimeFile = resolve(generatedDir, "workspace-state-runtime.mjs")
@@ -808,7 +809,6 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
     alias["@vite-hub/workspace/internal/runtime/workspace"] = workspaceRuntimeFile
     alias["@vite-hub/workspace/runtime"] = workspaceStateRuntimeFile
     alias["@vite-hub/workspace/loader"] = resolve(workspacePackageDir, "src/loader.ts")
-    alias["@vite-hub/workspace/publish"] = resolve(workspacePackageDir, "src/publish.ts")
     alias["@vite-hub/workspace/test"] = resolve(workspacePackageDir, "src/test.ts")
     alias["@vite-hub/workspace"] = workspaceRuntimeFile
     alias["@vite-hub/shell/workspace"] = workspaceShellRuntimeFile
@@ -832,18 +832,18 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
   }
   const scheduleCrons = await readDefinitionCrons(scheduleDefinitions)
 
-  let sandboxConfig: false | AgentSandboxConfig | undefined
+  let sandboxTaskConfig: false | AgentSandboxTaskConfig | undefined
   if (options.sandbox) {
-    sandboxConfig = resolveSandboxFeatureConfig(options.sandbox, options.hosting)
-    const sandboxProvider = sandboxConfig.provider === "vercel" ? "vercel" : "cloudflare"
+    sandboxTaskConfig = resolveSandboxTaskFeatureConfig(options.sandbox, options.hosting)
+    const sandboxTaskProvider = sandboxTaskConfig.driver === "vercel" ? "vercel" : "cloudflare"
 
-    const emittedDefinitions = await Promise.all(sandboxDefinitions.map(async (definition) => {
-      const file = resolve(generatedDir, "runtime", "sandbox-definitions", `${toSandboxArtifactName(definition.name)}.mjs`)
+    const emittedDefinitions = await Promise.all(sandboxTaskDefinitions.map(async (definition) => {
+      const file = resolve(generatedDir, "runtime", "sandbox-task-definitions", `${toSandboxTaskArtifactName(definition.name)}.mjs`)
       const [source, project] = await Promise.all([
         readFile(definition._meta.sourcePath, "utf8"),
-        resolveSandboxProject(definition.handler, options.rootDir, { readSandboxOptions: true }),
+        resolveSandboxTaskProject(definition.handler, options.rootDir, { readSandboxTaskOptions: true }),
       ])
-      const bundle = await bundleSandboxDefinition(source, definition._meta.sourcePath, {
+      const bundle = await bundleSandboxTaskDefinition(source, definition._meta.sourcePath, {
         execution: "module",
         project,
       })
@@ -852,26 +852,26 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
       return { file, name: definition.name }
     }))
 
-    const sandboxRegistryFile = resolve(generatedDir, "runtime", "sandbox-registry.mjs")
-    const sandboxProviderLoaderFile = resolve(generatedDir, "runtime", "sandbox-provider-loader.mjs")
+    const sandboxTaskRegistryFile = resolve(generatedDir, "runtime", "sandbox-task-registry.mjs")
+    const sandboxTaskProviderLoaderFile = resolve(generatedDir, "runtime", "sandbox-task-provider-loader.mjs")
 
     await Promise.all([
-      writeFile(sandboxRegistryFile, renderSandboxRegistryModule(emittedDefinitions), "utf8"),
-      writeFile(sandboxProviderLoaderFile, renderSandboxProviderLoaderModule(sandboxProviderLoaderFile, sandboxProvider), "utf8"),
+      writeFile(sandboxTaskRegistryFile, renderSandboxTaskRegistryModule(emittedDefinitions), "utf8"),
+      writeFile(sandboxTaskProviderLoaderFile, renderSandboxTaskProviderLoaderModule(sandboxTaskProviderLoaderFile, sandboxTaskProvider), "utf8"),
     ])
 
-    alias["#vitehub-sandbox-registry"] = sandboxRegistryFile
+    alias["#vitehub-sandbox-task-registry"] = sandboxTaskRegistryFile
     for (const key of [
-      "vitehub-sandbox-provider-loader",
-      "@vite-hub/sandbox/runtime/provider-loader",
-      "virtual:vitehub-sandbox-provider-loader",
-      "#vitehub-sandbox-provider-loader",
+      "vitehub-sandbox-task-provider-loader",
+      "@vite-hub/sandbox/task/runtime/provider-loader",
+      "virtual:vitehub-sandbox-task-provider-loader",
+      "#vitehub-sandbox-task-provider-loader",
     ]) {
-      alias[key] = sandboxProviderLoaderFile
+      alias[key] = sandboxTaskProviderLoaderFile
     }
 
-    if (sandboxProvider === "cloudflare") {
-      alias["@cloudflare/sandbox"] = resolvePackageDependency(sandboxPackageDir, "@cloudflare/sandbox")
+    if (sandboxTaskProvider === "cloudflare") {
+      alias["@cloudflare/sandbox"] = realpathSync(resolve(sandboxPackageDir, "node_modules/@cloudflare/sandbox/dist/index.mjs"))
     }
   }
 
@@ -892,10 +892,11 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
     scheduleCrons,
     scheduleDefinitions,
     scheduleRegistryFile,
-    sandboxConfig,
+    sandboxTaskConfig,
     workflowBindings: createCloudflareWorkflowBindings(workflowDefinitions, options.workflow) || [],
     workflowDefinitions,
     workflowRegistryFile,
+    workflowVercelNativeFiles,
     workspaceRegistryFile,
   } satisfies GeneratedFeatureArtifacts
 }
@@ -904,7 +905,7 @@ export function renderCloudflareEntry(file: string, options: ViteE2EComposerOpti
   const appEntry = resolve(options.rootDir, "src/server.e2e.ts")
   const resolveApp = resolve(packagesDir, "internal/src/runtime/app.ts")
   const cloudflareEnv = resolve(packagesDir, "internal/src/runtime/cloudflare-env.ts")
-  const workspaceProvider = options.workspace && options.workspace.store.provider
+  const workspaceDriver = options.workspace && options.workspace.store.driver
   const workspaceRuntimeState = artifacts.alias["@vite-hub/workspace/runtime"] || resolve(workspacePackageDir, "src/runtime/state.ts")
   const queueNamePrefix = options.queue ? options.queue.namePrefix : ""
   const queueDefinitionNames = Object.fromEntries(artifacts.queueDefinitions.map(definition => [getCloudflareQueueName(definition.name, queueNamePrefix), definition.name]))
@@ -923,14 +924,14 @@ export function renderCloudflareEntry(file: string, options: ViteE2EComposerOpti
     `import { runWithWorkflowRuntimeEvent, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from ${JSON.stringify(createImportPath(file, resolve(workflowPackageDir, "src/runtime/state.ts")))}`,
     `import { setBlobRuntimeConfig } from ${JSON.stringify(createImportPath(file, resolve(blobPackageDir, "src/runtime/state.ts")))}`,
     `import { setRateLimitRuntimeConfig } from ${JSON.stringify(createImportPath(file, resolve(rateLimitPackageDir, "src/runtime/state.ts")))}`,
-    `import { setSandboxRuntimeConfig, setSandboxRuntimeRegistry } from ${JSON.stringify(createImportPath(file, resolve(sandboxPackageDir, "src/runtime/state.ts")))}`,
+    `import { setSandboxTaskRuntimeConfig, setSandboxTaskRuntimeRegistry } from ${JSON.stringify(createImportPath(file, resolve(sandboxPackageDir, "src/task/runtime/state.ts")))}`,
     `import { setWorkspaceHostedStoreLoader, setWorkspaceRuntimeConfig, setWorkspaceRuntimeRegistry } from ${JSON.stringify(createImportPath(file, workspaceRuntimeState))}`,
   ]
 
-  if (workspaceProvider === "cloudflare-artifacts") {
+  if (workspaceDriver === "cloudflare") {
     imports.push(`import { createCloudflareArtifactsWorkspaceStore } from ${JSON.stringify(createImportPath(file, resolve(workspacePackageDir, "src/providers/cloudflare/artifacts-store.ts")))}`)
   }
-  if (workspaceProvider === "github") {
+  if (workspaceDriver === "github") {
     imports.push(`import { createGitHubWorkspaceStore } from ${JSON.stringify(createImportPath(file, resolve(workspacePackageDir, "src/providers/github/store.ts")))}`)
   }
 
@@ -943,15 +944,17 @@ export function renderCloudflareEntry(file: string, options: ViteE2EComposerOpti
   if (artifacts.workflowRegistryFile) {
     imports.push(`import workflowRegistry from ${JSON.stringify(createImportPath(file, artifacts.workflowRegistryFile))}`)
   }
-  if (artifacts.alias["#vitehub-sandbox-registry"]) {
-    imports.push(`import sandboxRegistry from ${JSON.stringify(createImportPath(file, artifacts.alias["#vitehub-sandbox-registry"]))}`)
+  if (artifacts.alias["#vitehub-sandbox-task-registry"]) {
+    imports.push(`import sandboxTaskRegistry from ${JSON.stringify(createImportPath(file, artifacts.alias["#vitehub-sandbox-task-registry"]))}`)
   }
   if (artifacts.workflowBindings.length) {
     imports.push(`import { WorkflowEntrypoint } from "cloudflare:workers"`)
     imports.push(`import { NonRetryableError } from "cloudflare:workflows"`)
   }
-  if (artifacts.sandboxConfig && options.sandbox) {
-    imports.push(`import { Sandbox as CloudflareSandbox } from "@cloudflare/sandbox"`)
+  if (artifacts.sandboxTaskConfig && options.sandbox) {
+    imports.push(`import { DurableObject } from "cloudflare:workers"`)
+    imports.push(`import { Files, SandboxFileError } from "@cloudflare/sandbox"`)
+    imports.push(`import { createCloudflareSandboxDurableObject } from ${JSON.stringify(createImportPath(file, resolve(sandboxPackageDir, "src/internal/cloudflare-durable-object.ts")))}`)
   }
 
   const workflowClassExports = artifacts.workflowDefinitions.map((definition, index) => {
@@ -973,28 +976,28 @@ export function renderCloudflareEntry(file: string, options: ViteE2EComposerOpti
     `const queueDefinitionNames = ${JSON.stringify(queueDefinitionNames, null, 2)}`,
     `const workflowConfig = ${JSON.stringify(options.workflow || false, null, 2)}`,
     `const blobConfig = ${JSON.stringify(options.blob || false, null, 2)}`,
-    `const sandboxConfig = ${JSON.stringify(artifacts.sandboxConfig || false, null, 2)}`,
+    `const sandboxTaskConfig = ${JSON.stringify(artifacts.sandboxTaskConfig || false, null, 2)}`,
     `const workspaceConfig = ${JSON.stringify(options.workspace || false, null, 2)}`,
     "setQueueRuntimeConfig(queueConfig, createCloudflareQueueRuntimeClient)",
     `setQueueRuntimeRegistry(${artifacts.queueRegistryFile ? "queueRegistry" : "undefined"})`,
     "setWorkflowRuntimeConfig(workflowConfig)",
     `setWorkflowRuntimeRegistry(${artifacts.workflowRegistryFile ? "workflowRegistry" : "undefined"})`,
     "setBlobRuntimeConfig(blobConfig)",
-    ...(options.rateLimit ? ["setRateLimitRuntimeConfig({ provider: 'cloudflare' })"] : []),
-    "setSandboxRuntimeConfig(sandboxConfig)",
-    `setSandboxRuntimeRegistry(${artifacts.alias["#vitehub-sandbox-registry"] ? "sandboxRegistry" : "undefined"})`,
+    ...(options.rateLimit ? ["setRateLimitRuntimeConfig({ driver: 'cloudflare' })"] : []),
+    "setSandboxTaskRuntimeConfig(sandboxTaskConfig)",
+    `setSandboxTaskRuntimeRegistry(${artifacts.alias["#vitehub-sandbox-task-registry"] ? "sandboxTaskRegistry" : "undefined"})`,
     "setWorkspaceRuntimeConfig(workspaceConfig)",
-    ...(workspaceProvider === "cloudflare-artifacts"
+    ...(workspaceDriver === "cloudflare"
       ? [
           "setWorkspaceHostedStoreLoader((store, workspaceName) => {",
-          "  if (store.provider !== 'cloudflare-artifacts') throw new Error(`[vitehub] Unsupported workspace store for Cloudflare build: ${store.provider}`)",
+          "  if (store.driver !== 'cloudflare') throw new Error(`[vitehub] Unsupported workspace store for Cloudflare build: ${store.driver}`)",
           "  return createCloudflareArtifactsWorkspaceStore(store, workspaceName)",
           "})",
         ]
-      : workspaceProvider === "github"
+      : workspaceDriver === "github"
         ? [
             "setWorkspaceHostedStoreLoader((store, workspaceName) => {",
-            "  if (store.provider !== 'github') throw new Error(`[vitehub] Unsupported workspace store for Cloudflare build: ${store.provider}`)",
+            "  if (store.driver !== 'github') throw new Error(`[vitehub] Unsupported workspace store for Cloudflare build: ${store.driver}`)",
             "  return createGitHubWorkspaceStore(store, workspaceName)",
             "})",
           ]
@@ -1004,8 +1007,8 @@ export function renderCloudflareEntry(file: string, options: ViteE2EComposerOpti
     "const appHandler = resolveAppFetch('vitehub', app)",
     "",
     ...workflowClassExports,
-    artifacts.sandboxConfig && options.sandbox
-      ? `export class ${resolveSandboxClassName(artifacts.sandboxConfig)} extends CloudflareSandbox {}`
+    artifacts.sandboxTaskConfig && options.sandbox
+      ? `export class ${resolveSandboxClassName(artifacts.sandboxTaskConfig)} extends createCloudflareSandboxDurableObject({ DurableObject, Files, SandboxFileError }) {}`
       : "",
     "",
     "const worker = {",
@@ -1020,15 +1023,15 @@ export function renderCloudflareEntry(file: string, options: ViteE2EComposerOpti
     "    })",
     "  },",
     "  async queue(batch, env, context) {",
-    "    if (queueConfig === false || queueConfig?.provider !== 'cloudflare') return",
+    "    if (queueConfig === false || queueConfig?.driver !== 'cloudflare') return",
     "    return await runWithActiveCloudflareEnv(env, async () => {",
     "      try {",
     "        const definition = await loadQueueDefinition(queueDefinitionNames[batch.queue])",
     "        if (!definition) return",
     "        const runtimeEvent = createCloudflareRuntimeEvent(env, context)",
     "        await createCloudflareQueueBatchHandler({",
-    "          concurrency: definition.options?.concurrency,",
-    "          onError: definition.options?.onError,",
+    "          concurrency: definition.concurrency,",
+    "          onError: definition.onError,",
     "          onMessage: async (message, currentBatch) => {",
     "            await runWithQueueRuntimeEvent(runtimeEvent, async () => {",
     "              await definition.handler(createQueueJob(message, currentBatch))",
@@ -1066,8 +1069,9 @@ export function renderCloudflareEntry(file: string, options: ViteE2EComposerOpti
 function renderVercelEntry(file: string, options: ViteE2EComposerOptions, artifacts: GeneratedFeatureArtifacts) {
   const appEntry = resolve(options.rootDir, "src/server.e2e.ts")
   const resolveApp = resolve(packagesDir, "internal/src/runtime/app.ts")
-  const workspaceProvider = options.workspace && options.workspace.store.provider
-  const preloadVercelQueue = options.queue && options.queue.provider === "vercel"
+  const workspaceDriver = options.workspace && options.workspace.store.driver
+  const preloadVercelQueue = options.queue && options.queue.driver === "vercel"
+  const nativeWorkflow = Object.keys(artifacts.workflowVercelNativeFiles).length > 0
   const workspaceRuntimeState = artifacts.alias["@vite-hub/workspace/runtime"] || resolve(workspacePackageDir, "src/runtime/state.ts")
 
   const imports = [
@@ -1079,18 +1083,25 @@ function renderVercelEntry(file: string, options: ViteE2EComposerOptions, artifa
     `import { setQueueRuntimeConfig, setQueueRuntimeRegistry, runWithQueueRuntimeEvent } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/internal/runtime/state.ts")))}`,
     `import { setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry, runWithWorkflowRuntimeEvent } from ${JSON.stringify(createImportPath(file, resolve(workflowPackageDir, "src/runtime/state.ts")))}`,
     `import { setBlobRuntimeConfig } from ${JSON.stringify(createImportPath(file, resolve(blobPackageDir, "src/runtime/state.ts")))}`,
-    `import { setSandboxRuntimeConfig, setSandboxRuntimeRegistry } from ${JSON.stringify(createImportPath(file, resolve(sandboxPackageDir, "src/runtime/state.ts")))}`,
+    `import { setSandboxTaskRuntimeConfig, setSandboxTaskRuntimeRegistry } from ${JSON.stringify(createImportPath(file, resolve(sandboxPackageDir, "src/task/runtime/state.ts")))}`,
     `import { setWorkspaceHostedStoreLoader, setWorkspaceRuntimeConfig, setWorkspaceRuntimeRegistry } from ${JSON.stringify(createImportPath(file, workspaceRuntimeState))}`,
     `import app from ${JSON.stringify(createImportPath(file, appEntry))}`,
   ]
   if (preloadVercelQueue) {
     imports.push(`import * as __vitehubVercelQueue from ${JSON.stringify(createImportPath(file, resolvePackageDependency(queuePackageDir, "@vercel/queue")))}`)
   }
+  if (nativeWorkflow) {
+    imports.push(
+      `import { setVercelWorkflowRuntimeModules } from ${JSON.stringify(createImportPath(file, resolve(workflowPackageDir, "src/runtime/vercel.ts")))}`,
+      `import * as workflowApi from "workflow/api"`,
+      `import * as workflowRuntime from "workflow/runtime"`,
+    )
+  }
 
-  if (workspaceProvider === "vercel-blob") {
+  if (workspaceDriver === "vercel") {
     imports.push(`import { createVercelBlobWorkspaceStore } from ${JSON.stringify(createImportPath(file, resolve(workspacePackageDir, "src/providers/vercel/blob-store.ts")))}`)
   }
-  if (workspaceProvider === "github") {
+  if (workspaceDriver === "github") {
     imports.push(`import { createGitHubWorkspaceStore } from ${JSON.stringify(createImportPath(file, resolve(workspacePackageDir, "src/providers/github/store.ts")))}`)
   }
 
@@ -1100,8 +1111,8 @@ function renderVercelEntry(file: string, options: ViteE2EComposerOptions, artifa
   if (artifacts.workflowRegistryFile) {
     imports.push(`import workflowRegistry from ${JSON.stringify(createImportPath(file, artifacts.workflowRegistryFile))}`)
   }
-  if (artifacts.alias["#vitehub-sandbox-registry"]) {
-    imports.push(`import sandboxRegistry from ${JSON.stringify(createImportPath(file, artifacts.alias["#vitehub-sandbox-registry"]))}`)
+  if (artifacts.alias["#vitehub-sandbox-task-registry"]) {
+    imports.push(`import sandboxTaskRegistry from ${JSON.stringify(createImportPath(file, artifacts.alias["#vitehub-sandbox-task-registry"]))}`)
   }
   return [
     ...imports,
@@ -1110,27 +1121,28 @@ function renderVercelEntry(file: string, options: ViteE2EComposerOptions, artifa
     `const queueConfig = ${JSON.stringify(options.queue || false, null, 2)}`,
     `const workflowConfig = ${JSON.stringify(options.workflow || false, null, 2)}`,
     `const blobConfig = ${JSON.stringify(options.blob || false, null, 2)}`,
-    `const sandboxConfig = ${JSON.stringify(artifacts.sandboxConfig || false, null, 2)}`,
+    `const sandboxTaskConfig = ${JSON.stringify(artifacts.sandboxTaskConfig || false, null, 2)}`,
     `const workspaceConfig = ${JSON.stringify(options.workspace || false, null, 2)}`,
     "setQueueRuntimeConfig(queueConfig, createVercelQueueRuntimeClient)",
     `setQueueRuntimeRegistry(${artifacts.queueRegistryFile ? "queueRegistry" : "undefined"})`,
     "setWorkflowRuntimeConfig(workflowConfig)",
     `setWorkflowRuntimeRegistry(${artifacts.workflowRegistryFile ? "workflowRegistry" : "undefined"})`,
+    nativeWorkflow ? "setVercelWorkflowRuntimeModules(workflowApi, workflowRuntime)" : "",
     "setBlobRuntimeConfig(blobConfig)",
-    "setSandboxRuntimeConfig(sandboxConfig)",
-    `setSandboxRuntimeRegistry(${artifacts.alias["#vitehub-sandbox-registry"] ? "sandboxRegistry" : "undefined"})`,
+    "setSandboxTaskRuntimeConfig(sandboxTaskConfig)",
+    `setSandboxTaskRuntimeRegistry(${artifacts.alias["#vitehub-sandbox-task-registry"] ? "sandboxTaskRegistry" : "undefined"})`,
     "setWorkspaceRuntimeConfig(workspaceConfig)",
-    ...(workspaceProvider === "vercel-blob"
+    ...(workspaceDriver === "vercel"
       ? [
           "setWorkspaceHostedStoreLoader((store, workspaceName) => {",
-          "  if (store.provider !== 'vercel-blob') throw new Error(`[vitehub] Unsupported workspace store for Vercel build: ${store.provider}`)",
+          "  if (store.driver !== 'vercel') throw new Error(`[vitehub] Unsupported workspace store for Vercel build: ${store.driver}`)",
           "  return createVercelBlobWorkspaceStore(store, workspaceName)",
           "})",
         ]
-      : workspaceProvider === "github"
+      : workspaceDriver === "github"
         ? [
             "setWorkspaceHostedStoreLoader((store, workspaceName) => {",
-            "  if (store.provider !== 'github') throw new Error(`[vitehub] Unsupported workspace store for Vercel build: ${store.provider}`)",
+            "  if (store.driver !== 'github') throw new Error(`[vitehub] Unsupported workspace store for Vercel build: ${store.driver}`)",
             "  return createGitHubWorkspaceStore(store, workspaceName)",
             "})",
           ]
@@ -1151,7 +1163,7 @@ function renderVercelEntry(file: string, options: ViteE2EComposerOptions, artifa
 }
 
 function renderVercelQueueWrapper(file: string, queueRegistryFile: string, definitionName: string, queueConfig: false | ResolvedQueueOptions | undefined) {
-  const preloadVercelQueue = queueConfig && queueConfig.provider === "vercel"
+  const preloadVercelQueue = queueConfig && queueConfig.driver === "vercel"
   const imports = [
     "import { H3 } from 'h3'",
     "import { toNodeHandler } from 'h3/node'",
@@ -1175,7 +1187,7 @@ function renderVercelQueueWrapper(file: string, queueRegistryFile: string, defin
     "app.use(async (event) => {",
     `  const definition = await loadQueueDefinition(${JSON.stringify(definitionName)})`,
     "  if (!definition) throw new Error('Missing queue definition.')",
-    `  return await handleHostedVercelQueueCallback(event, ${JSON.stringify(definitionName)}, definition)`,
+    `  return await handleHostedVercelQueueCallback(event.req, ${JSON.stringify(definitionName)}, definition)`,
     "})",
     "",
     "const handler = toNodeHandler(app)",
@@ -1254,7 +1266,7 @@ function createCloudflareQueueBindings(definitions: Array<{ name: string }>, nam
 }
 
 function createCloudflareR2Bindings(config: false | ResolvedBlobModuleOptions | undefined) {
-  if (!config || config.store.driver !== "cloudflare-r2" || !config.store.bucketName) {
+  if (!config || config.store.driver !== "cloudflare" || !config.store.bucketName) {
     return undefined
   }
   return [{ binding: config.store.binding, bucket_name: config.store.bucketName }]
@@ -1297,23 +1309,13 @@ async function writeCloudflareOutput(options: ViteE2EComposerOptions, artifacts:
       "cloudflare:workers",
       "cloudflare:workflows",
       "files-sdk",
-      "files-sdk/akamai",
       "files-sdk/azure",
-      "files-sdk/box",
-      "files-sdk/digitalocean-spaces",
-      "files-sdk/dropbox",
       "files-sdk/fs",
       "files-sdk/gcs",
-      "files-sdk/google-drive",
-      "files-sdk/hetzner",
       "files-sdk/minio",
       "files-sdk/netlify-blobs",
-      "files-sdk/onedrive",
       "files-sdk/r2",
       "files-sdk/s3",
-      "files-sdk/storj",
-      "files-sdk/supabase",
-      "files-sdk/uploadthing",
       "files-sdk/vercel-blob",
       "node:async_hooks",
       "node:child_process",
@@ -1359,20 +1361,18 @@ async function writeCloudflareOutput(options: ViteE2EComposerOptions, artifacts:
 
   if (options.kv) {
     // SAFETY: The fixture owns the Cloudflare config object and supplies the shape expected by this integration.
-    configureCloudflareKV({ cloudflare: { wrangler: wranglerConfig } as never }, options.kv)
+    configureCloudflareKV({ cloudflare: { wrangler: wranglerConfig } as never }, options.kv, readProvisionStateSync(options.rootDir))
   }
   // SAFETY: The fixture owns the Cloudflare config object and supplies the shape expected by this integration.
   configureCloudflareArtifacts({ cloudflare: { wrangler: wranglerConfig } as never }, options.workspace || false)
 
-  if (artifacts.sandboxConfig && artifacts.sandboxConfig.provider === "cloudflare") {
-    const sandboxClassName = resolveSandboxClassName(artifacts.sandboxConfig)
+  if (artifacts.sandboxTaskConfig && artifacts.sandboxTaskConfig.driver === "cloudflare") {
+    const sandboxClassName = resolveSandboxClassName(artifacts.sandboxTaskConfig)
     // SAFETY: The fixture owns the Cloudflare config object and supplies the shape expected by this integration.
     configureCloudflareSandbox({ cloudflare: { wrangler: wranglerConfig } as never }, {
-      // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Provider configuration is untyped until this runtime boundary validates it.
-      binding: typeof artifacts.sandboxConfig.binding === "string" ? artifacts.sandboxConfig.binding : defaultCloudflareSandboxBinding,
+      binding: typeof artifacts.sandboxTaskConfig.binding === "string" ? artifacts.sandboxTaskConfig.binding : defaultCloudflareSandboxBinding,
       className: sandboxClassName,
-      // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Provider configuration is untyped until this runtime boundary validates it.
-      migrationTag: typeof artifacts.sandboxConfig.migrationTag === "string" ? artifacts.sandboxConfig.migrationTag : defaultCloudflareSandboxMigrationTag,
+      migrationTag: typeof artifacts.sandboxTaskConfig.migrationTag === "string" ? artifacts.sandboxTaskConfig.migrationTag : defaultCloudflareSandboxMigrationTag,
       name: toSafeAppName(`${workerName}-${sandboxClassName}`),
     })
     await writeCloudflareSandboxDockerfile(outputRoot)
@@ -1390,6 +1390,11 @@ async function writeVercelOutput(options: ViteE2EComposerOptions, artifacts: Gen
   const functionsRoot = resolve(outputRoot, "functions")
   const sourceEntry = resolve(artifacts.generatedDir, "vercel-entry.mjs")
   const staticIndex = hasStaticIndex(clientDir)
+  const nativeWorkflowFiles = Object.values(artifacts.workflowVercelNativeFiles)
+  const nativeWorkflowIds = new Set(nativeWorkflowFiles.map(file => file.replaceAll("\\", "/")))
+  const workflowTransformPlugin = nativeWorkflowIds.size
+    ? await createVercelWorkflowTransformPlugin(options.rootDir, options.rootDir, id => nativeWorkflowIds.has(id), "step")
+    : undefined
 
   await writeFile(sourceEntry, renderVercelEntry(sourceEntry, options, artifacts), "utf8")
   await rm(outputRoot, { force: true, recursive: true })
@@ -1401,31 +1406,19 @@ async function writeVercelOutput(options: ViteE2EComposerOptions, artifacts: Gen
     external: [
       "@agntn/web",
       "cloudflare:workers",
-      "files-sdk/akamai",
       "files-sdk/azure",
-      "files-sdk/box",
-      "files-sdk/digitalocean-spaces",
-      "files-sdk/dropbox",
       "files-sdk/fs",
       "files-sdk/gcs",
-      "files-sdk/google-drive",
-      "files-sdk/hetzner",
       "files-sdk/minio",
       "files-sdk/netlify-blobs",
-      "files-sdk/onedrive",
       "files-sdk/r2",
       "files-sdk/s3",
-      "files-sdk/storj",
-      "files-sdk/supabase",
-      "files-sdk/uploadthing",
       "isomorphic-git",
       "isomorphic-git/http/web",
-      "workflow",
-      "workflow/api",
-      "workflow/runtime",
     ],
     format: "esm",
     platform: "node",
+    plugins: workflowTransformPlugin ? [workflowTransformPlugin] : [],
   })
 
   // SAFETY: This extends the owned Vercel config with its supported optional cron entries.
@@ -1442,6 +1435,10 @@ async function writeVercelOutput(options: ViteE2EComposerOptions, artifacts: Gen
     writeFile(resolve(outputRoot, "config.json"), `${JSON.stringify(vercelConfig, null, 2)}\n`, "utf8"),
     staticIndex ? copyClientOutput(clientDir, resolve(outputRoot, "static")) : Promise.resolve(),
   ])
+
+  if (nativeWorkflowFiles.length) {
+    await buildVercelNativeWorkflowOutput(options.rootDir, artifacts.workflowDefinitions, {}, nativeWorkflowFiles)
+  }
 
   const scheduleRegistryFile = artifacts.scheduleRegistryFile
   if (artifacts.scheduleDefinitions.length && scheduleRegistryFile) {
@@ -1503,7 +1500,7 @@ async function writeVercelOutput(options: ViteE2EComposerOptions, artifacts: Gen
       writeFile(resolve(functionDir, ".vc-config.json"), `${JSON.stringify(createNodeFunctionConfig({
         memory: 1024,
         supportsResponseStreaming: false,
-        ...(options.queue && options.queue.provider === "vercel"
+        ...(options.queue && options.queue.driver === "vercel"
           ? {
               experimentalTriggers: [{
                 consumer,
@@ -1528,6 +1525,12 @@ async function generateViteE2EOutputs(options: ViteE2EComposerOptions): Promise<
   await writeVercelOutput(options, artifacts)
 }
 
+export function withoutProviderOutput<T extends Plugin>(plugin: T): T {
+  delete plugin.buildEnd
+  delete plugin.closeBundle
+  return plugin
+}
+
 export function createViteE2EComposer(options: ViteE2EComposerOptions): Plugin {
   let resolvedAlias: Record<string, string> | undefined
 
@@ -1537,7 +1540,6 @@ export function createViteE2EComposer(options: ViteE2EComposerOptions): Plugin {
     async config() {
       const artifacts = await prepareFeatureArtifacts(options)
       resolvedAlias = artifacts.alias
-      if (options.providerImportAliases) Object.assign(options.providerImportAliases, resolvedAlias)
       return {
         resolve: {
           alias: Object.entries(resolvedAlias)
@@ -1559,18 +1561,31 @@ export function createViteE2EComposer(options: ViteE2EComposerOptions): Plugin {
   }
 }
 
+export function resolveViteE2EModuleOptions(hosting: string, env: Record<string, string | undefined> = process.env) {
+  const cloudflare = resolveHostedProvider(hosting) === "cloudflare"
+  const kvNamespaceName = cloudflare ? env.VITEHUB_KV_NAMESPACE_NAME?.trim() : undefined
+  const queueNamePrefix = cloudflare ? env.VITEHUB_QUEUE_NAME_PREFIX?.trim() : undefined
+  const workflowName = cloudflare ? env.VITEHUB_CLOUDFLARE_WORKFLOW_NAME?.trim() : undefined
+  return {
+    kv: kvNamespaceName ? { driver: "cloudflare" as const, namespaceName: kvNamespaceName } : undefined,
+    queue: queueNamePrefix ? { namePrefix: queueNamePrefix } : {},
+    workflow: workflowName ? { name: workflowName } : {},
+  }
+}
+
 export function resolveViteE2EOptions(rootDir: string, hosting: string) {
   const provider = resolveHostedProvider(hosting)
+  const moduleOptions = resolveViteE2EModuleOptions(hosting)
   return {
-    blob: normalizeBlobOptions(provider === "vercel" ? { access: "private", driver: "vercel-blob" } : undefined, { hosting }),
+    blob: normalizeBlobOptions(provider === "vercel" ? { access: "private", driver: "vercel" } : undefined, { hosting }),
     db: resolveDBViteConfig(undefined, rootDir),
     hosting: provider,
-    kv: normalizeKVOptions(undefined, { hosting }),
-    queue: normalizeQueueOptions({}, { hosting }) || false,
+    kv: normalizeKVOptions(moduleOptions.kv, { hosting }),
+    queue: normalizeQueueOptions(moduleOptions.queue, { hosting }) || false,
     rateLimit: provider === "cloudflare" ? { namespace: "vitehub-playground-vite-e2e" } : false,
     schedule: true,
-    sandbox: resolveSandboxFeatureConfig({}, hosting),
+    sandbox: resolveSandboxTaskFeatureConfig({}, hosting),
     workspace: normalizeWorkspaceOptions({}, { env: process.env, hosting, rootDir }),
-    workflow: normalizeWorkflowOptions({}, { hosting }) || false,
+    workflow: normalizeWorkflowOptions(moduleOptions.workflow, { hosting }) || false,
   }
 }

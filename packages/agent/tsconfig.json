@@ -5,96 +5,98 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "paths": {
-      "@vite-hub/box": [
-        "packages/box/src/index.ts"
+      "@vite-hub/sandbox": [
+        "../../packages/sandbox/src/index.ts"
       ],
-      "@vite-hub/box/_internal/toolchain": [
-        "packages/box/src/internal/host-toolchain.ts"
+      "@vite-hub/sandbox/internal/toolchain": [
+        "../../packages/sandbox/src/internal/host-toolchain.ts"
       ],
       "#vitehub/agent/registry": [
-        "packages/agent/src/runtime/empty-registry.ts"
+        "../../packages/agent/src/runtime/registry.ts"
       ],
       "#vitehub/agent/provider-agent": [
-        "packages/agent/src/provider-agent.ts"
+        "../../packages/agent/src/provider-agent.ts"
       ],
-      "#vitehub-sandbox-provider-loader": [
-        "packages/sandbox/src/runtime/provider-loader.ts"
+      "#vitehub-sandbox-task-provider-loader": [
+        "../../packages/sandbox/src/task/runtime/provider-loader.ts"
       ],
-      "virtual:vitehub-sandbox-provider-loader": [
-        "packages/sandbox/src/runtime/provider-loader.ts"
+      "virtual:vitehub-sandbox-task-provider-loader": [
+        "../../packages/sandbox/src/task/runtime/provider-loader.ts"
       ],
-      "vitehub-sandbox-provider-loader": [
-        "packages/sandbox/src/runtime/provider-loader.ts"
+      "vitehub-sandbox-task-provider-loader": [
+        "../../packages/sandbox/src/task/runtime/provider-loader.ts"
       ],
-      "@vite-hub/sandbox/runtime/provider-loader": [
-        "packages/sandbox/src/runtime/provider-loader.ts"
+      "@vite-hub/sandbox/task/runtime/provider-loader": [
+        "../../packages/sandbox/src/task/runtime/provider-loader.ts"
       ],
-      "#vitehub-sandbox-registry": [
-        "packages/sandbox/src/runtime/empty-registry.ts"
+      "#vitehub-sandbox-task-registry": [
+        "../../packages/sandbox/src/task/runtime/empty-registry.ts"
       ],
       "#vitehub-workspace-assets-registry": [
-        "packages/workspace/src/runtime/empty-assets-registry.ts"
+        "../../packages/workspace/src/runtime/empty-assets-registry.ts"
       ],
       "#vitehub-workspace-registry": [
-        "packages/workspace/src/runtime/empty-registry.ts"
+        "../../packages/workspace/src/runtime/empty-registry.ts"
       ],
       "@vite-hub/internal/*": [
-        "packages/internal/src/*.ts"
+        "../../packages/internal/src/*.ts"
       ],
       "@vite-hub/agent": [
-        "packages/agent/src/index.ts"
+        "../../packages/agent/src/index.ts"
+      ],
+      "@vite-hub/agent/invocations": [
+        "../../packages/agent/src/invocations/index.ts"
       ],
       "@vite-hub/agent/*": [
-        "packages/agent/src/*"
+        "../../packages/agent/src/*"
       ],
       "@vite-hub/runtime": [
-        "packages/runtime/src/index.ts"
+        "../../packages/runtime/src/index.ts"
       ],
       "@vite-hub/rate-limit": [
-        "packages/rate-limit/src/index.ts"
+        "../../packages/rate-limit/src/index.ts"
       ],
       "@vite-hub/rate-limit/*": [
-        "packages/rate-limit/src/*"
+        "../../packages/rate-limit/src/*"
       ],
-      "@vite-hub/sandbox": [
-        "packages/sandbox/src/index.ts"
+      "@vite-hub/sandbox/task": [
+        "../../packages/sandbox/src/task/index.ts"
       ],
-      "@vite-hub/sandbox/runtime/state": [
-        "packages/sandbox/src/runtime/state.ts"
+      "@vite-hub/sandbox/task/runtime/state": [
+        "../../packages/sandbox/src/task/runtime/state.ts"
       ],
       "@vite-hub/shell": [
-        "packages/shell/src/index.ts"
+        "../../packages/shell/src/index.ts"
       ],
       "@vite-hub/shell/providers/just-bash": [
-        "packages/shell/src/providers/just-bash.ts"
+        "../../packages/shell/src/providers/just-bash.ts"
       ],
       "@vite-hub/shell/workspace": [
-        "packages/shell/src/workspace/index.ts"
+        "../../packages/shell/src/workspace/index.ts"
       ],
       "@vite-hub/source": [
-        "packages/source/src/index.ts"
+        "../../packages/source/src/index.ts"
       ],
       "@vite-hub/workspace": [
-        "packages/workspace/src/index.ts"
+        "../../packages/workspace/src/index.ts"
       ],
       "@vite-hub/workspace/*": [
-        "packages/workspace/src/*"
+        "../../packages/workspace/src/*"
       ],
       "@vite-hub/workflow": [
-        "packages/workflow/src/index.ts"
+        "../../packages/workflow/src/index.ts"
       ],
       "@vite-hub/workflow/runtime/state": [
-        "packages/workflow/src/runtime/state.ts"
+        "../../packages/workflow/src/runtime/state.ts"
       ],
       "@vite-hub/env/*": [
-        "packages/env/src/*.ts"
+        "../../packages/env/src/*.ts"
       ],
       "@vite-hub/agent/env-identity": [
-        "packages/agent/src/env-identity.ts"
+        "../../packages/agent/src/env-identity.ts"
       ]
     },
     "rootDir": "..",
-    "baseUrl": "../.."
   },
   "include": [
     "src/**/*.ts",

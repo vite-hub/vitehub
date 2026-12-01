@@ -1,16 +1,20 @@
-import { discoveredAgentName } from "./internal/discovered-agent-name.ts"
+import { invariant } from "@vite-hub/internal/invariant"
+import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { discoveredAgentName, discoveredAgentWorkspace } from "./internal/discovered-agent-name.ts"
 import { agentDefinitionSourceSymbol } from "./internal/agent-definition-source.ts"
-import { registeredWorkspaceAgentNames } from "./internal/workspace-agent-registration.ts"
-import { hasRuntimeType } from "./internal/runtime-type.ts"
+import { declaredAgentWorkspace, registeredWorkspaceAgentNames } from "./internal/workspace-agent-registration.ts"
 import { resolveAgentPresetExtension } from "./agent-presets.ts"
-import type { AgentDefinition, AgentInterceptOutputCarrier, AgentSettings } from "./types.ts"
+import { mergeAgentChannels } from "./internal/named-channels.ts"
+import { joinInstructionParts, resolveAgentInstructions } from "./agent-instructions.ts"
+import type { AgentAdapterInstructions, AgentAdapterMetadataContext, AgentDefinition, AgentInterceptOutputCarrier, AgentSettings } from "./types.ts"
 
 type LayerAgentDefinition = Omit<AgentDefinition, keyof AgentInterceptOutputCarrier> & AgentInterceptOutputCarrier
 
 interface ConfiguredLayer {
   options: Record<string, unknown>
   configure: (options: Record<string, unknown>) => unknown
-  overrides: Record<string, unknown>
+  // Each child layer's overrides, oldest first. They apply one at a time so `{ extend }` receives the complete parent document.
+  overrides: readonly Record<string, unknown>[]
   configKey?: string
 }
 
@@ -25,7 +29,7 @@ export const agentLayerMetadata: unique symbol = Symbol("vitehub.agent.layer")
 const colocatedSkills = Symbol.for("vitehub.agent.colocatedSkills")
 
 function layerMetadata(value: unknown): AgentLayerMetadata | undefined {
-  if (!value || !hasRuntimeType(value, "object")) return
+  if (!value || typeof value !== "object") return
   // SAFETY: This private symbol is attached only by this module.
   return (value as { [agentLayerMetadata]?: AgentLayerMetadata })[agentLayerMetadata]
 }
@@ -45,28 +49,170 @@ function inheritColocatedSkills(parent: Record<string, unknown>, child: Record<s
   })
 }
 
+function nativePrototype(value: unknown, constructor: { readonly prototype: object }): boolean {
+  if (value === null || typeof value !== "object") return false
+  const prototype = Object.getPrototypeOf(value)
+  if (prototype === constructor.prototype) return true
+  if (prototype === null || typeof prototype !== "object") return false
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, "constructor")
+  if (!descriptor || !("value" in descriptor) || typeof descriptor.value !== "function") return false
+  return Function.prototype.toString.call(descriptor.value) === Function.prototype.toString.call(constructor)
+    && Object.getOwnPropertyDescriptor(descriptor.value, "prototype")?.value === prototype
+}
+
+function nativeBuffer(value: unknown): boolean {
+  if (globalThis.Buffer === undefined || value === null || typeof value !== "object") return false
+  const prototype = Object.getPrototypeOf(value)
+  if (!prototype || typeof prototype !== "object") return false
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, "constructor")
+  if (!descriptor || !("value" in descriptor) || typeof descriptor.value !== "function") return false
+  // A subclass inherits Buffer's static helpers, while each native Buffer
+  // constructor owns them. This also works when the constructor is foreign.
+  return Function.prototype.toString.call(descriptor.value) === Function.prototype.toString.call(Buffer)
+    && Object.getOwnPropertyDescriptor(descriptor.value, "from") !== undefined
+    && Object.getOwnPropertyDescriptor(descriptor.value, "alloc") !== undefined
+    && Object.getOwnPropertyDescriptor(descriptor.value, "isBuffer") !== undefined
+    && Object.getOwnPropertyDescriptor(descriptor.value, "prototype")?.value === prototype
+}
+
 function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && hasRuntimeType(value, "object")
+  return value !== null && typeof value === "object"
     && !Array.isArray(value)
-    && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
+    && (Object.getPrototypeOf(value) === null || nativePrototype(value, Object))
 }
 
 // These maps contain definitions and callbacks, not configuration to merge recursively.
-const opaqueOptions = new Set(["data", "messages.meta", "messages.state", "invocations", "runtime", "github", "driver.output", "driver.model", "driver.launch"])
-const definitionMaps = new Set(["channels", "workspace.sources", "workspace.skills", "hooks"])
+const opaqueOptions = new Set(["data", "messages.meta", "messages.state", "invocations", "runtime", "github", "driver.output", "driver.model", "driver.launch", "driver.gateway"])
+const definitionMaps = new Set(["workspace.sources", "workspace.skills"])
+
+type RequirementsExtension = (inherited: readonly string[]) => unknown
+
+function requirementsExtension(value: unknown): RequirementsExtension | undefined {
+  // SAFETY: Driver validation checks the list that the function returns.
+  return typeof value === "function" ? value as RequirementsExtension : undefined
+}
+
+// A function in `driver.requirements` receives the inherited list. An array replaces it.
+function inheritRequirements(parent: unknown, child: Record<string, unknown>): Record<string, unknown> {
+  const extend = requirementsExtension(child.requirements)
+  if (!extend) return child
+  const inherited = record(parent) ? parent.requirements : undefined
+  const inheritedExtension = requirementsExtension(inherited)
+  if (inheritedExtension) {
+    return { ...child, requirements: (list: readonly string[]) => extend(asRequirementList(inheritedExtension(list))) }
+  }
+  // Keep the function until a layer provides a list. resolveDriverExtensions() applies it to [] at the end.
+  if (!Array.isArray(inherited)) return child
+  return { ...child, requirements: extend([...inherited]) }
+}
+
+function asRequirementList(value: unknown): readonly string[] {
+  // SAFETY: Driver validation rejects a final value that is not a list of command names.
+  return Array.isArray(value) ? value as string[] : []
+}
+
+type InstructionsExtension = (inherited: string) => string
+
+function instructionsExtension(value: unknown): InstructionsExtension | undefined {
+  if (!record(value) || typeof value.extend !== "function" || "template" in value || "mode" in value) return
+  // SAFETY: extendInstructions() checks the document that the function returns.
+  return value.extend as InstructionsExtension
+}
+
+function extendInstructions(extend: InstructionsExtension, inherited: string): string {
+  const document: unknown = extend(inherited)
+  if (typeof document !== "string") throw agentDiagnostics.AGENT_INSTRUCTIONS_EXTEND_INVALID()
+  return document
+}
+
+// `{ extend }` in `driver.instructions` receives the inherited document. Other values replace it or fill its template slot.
+function inheritInstructions(parent: unknown, extend: InstructionsExtension): unknown {
+  // Keep the function until a layer provides instructions. resolveDriverExtensions() applies it to "" at the end.
+  if (parent === undefined) return { extend }
+  const parentExtend = instructionsExtension(parent)
+  if (parentExtend) return { extend: (inherited: string) => extendInstructions(extend, extendInstructions(parentExtend, inherited)) }
+  const parts = [parent].flat()
+  if (parts.every(part => typeof part === "string")) return extendInstructions(extend, joinInstructionParts(parts))
+  // Callbacks and templates resolve for each Invocation, so the child receives their document then.
+  return async (context: AgentAdapterMetadataContext) =>
+    // SAFETY: defineAgent() typed the parent layer value as Driver instructions.
+    extendInstructions(extend, await resolveAgentInstructions(parent as AgentAdapterInstructions, context))
+}
+
+/** Resolve a remaining `driver.requirements` or `driver.instructions` extension without a parent value. */
+function resolveDriverExtensions(settings: unknown): unknown {
+  if (!record(settings) || !record(settings.driver)) return settings
+  const extendRequirements = requirementsExtension(settings.driver.requirements)
+  const extend = instructionsExtension(settings.driver.instructions)
+  if (!extendRequirements && !extend) return settings
+  return {
+    ...settings,
+    driver: {
+      ...settings.driver,
+      ...(extendRequirements ? { requirements: extendRequirements([]) } : {}),
+      ...(extend ? { instructions: extendInstructions(extend, "") } : {}),
+    },
+  }
+}
+
+interface ExtensibleCapability {
+  id: string
+  extend?: unknown
+}
+
+function extensibleCapability(value: unknown): value is ExtensibleCapability {
+  return record(value) && typeof value.id === "string"
+}
+
+// A child Capability with `extend()` combines with the parent's Capability of the same `id`.
+function extendCapability(inherited: unknown, capability: ExtensibleCapability): unknown {
+  if (inherited === undefined || inherited === capability || typeof capability.extend !== "function") return capability
+  const extended: unknown = Reflect.apply(capability.extend, capability, [inherited])
+  if (!extensibleCapability(extended) || extended.id !== capability.id) {
+    throw agentDiagnostics.AGENT_CAPABILITY_EXTEND_ID_CHANGED({ id: capability.id })
+  }
+  return extended
+}
+
+// A hook that both layers define runs the parent's hook first, then the child's.
+function composeHooks(parent: Record<string, unknown>, child: Record<string, unknown>): Record<string, unknown> {
+  const hooks = { ...parent }
+  for (const [name, hook] of Object.entries(child)) {
+    if (name === "__proto__" || name === "constructor" || name === "prototype") continue
+    const inherited = hooks[name]
+    hooks[name] = inherited === undefined || inherited === hook ? hook : composeHook(name, inherited, hook)
+  }
+  return hooks
+}
+
+function composeHook(name: string, parent: unknown, child: unknown): unknown {
+  if (name === "hook:observe") return [...hookList(parent), ...hookList(child)]
+  if (typeof parent !== "function" || typeof child !== "function") return child
+  return async (...args: unknown[]) => {
+    const inherited: unknown = await Reflect.apply(parent, undefined, args)
+    const own: unknown = await Reflect.apply(child, undefined, args)
+    // Outcome hooks can return delivery effects. Keep the effects of both hooks.
+    return inherited && own ? [inherited, own] : inherited || own
+  }
+}
+
+function hookList(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : value === undefined ? [] : [value]
+}
 
 function merge(parent: unknown, child: unknown, path: string): unknown {
   if (child === undefined) return parent
   if (path === "driver.instructions") {
+    const extend = instructionsExtension(child)
+    if (extend) return inheritInstructions(parent, extend)
     if (record(child)) return child
     if (record(parent) && "template" in parent) return { ...parent, content: child }
     return child
   }
   if (path === "driver") {
-    if (hasRuntimeType(parent, "string")) parent = { kind: parent }
-    if (hasRuntimeType(child, "string")) child = { kind: child }
+    if (record(child)) child = inheritRequirements(parent, child)
     if (record(child) && record(parent) && !("kind" in parent) && !("kind" in child)
-      && "model" in parent && hasRuntimeType(child.model, "object") && !("run" in child)) {
+      && "model" in parent && typeof child.model === "object" && !("run" in child)) {
       return {
         ...parent,
         ...child,
@@ -83,22 +229,33 @@ function merge(parent: unknown, child: unknown, path: string): unknown {
       }
       return child
     }
-    if (record(child) && hasRuntimeType(child.model, "object")) return child
+    if (record(child) && typeof child.model === "object") return child
   }
-  if (path === "workspace" && record(parent) && record(child) && (("name" in parent) !== ("name" in child))) return child
+  if (path === "workspace" && parent && child && typeof parent === "object" && typeof child === "object"
+    && !Array.isArray(parent) && !Array.isArray(child)) {
+    const parentIsReference = Object.hasOwn(parent, "name") && typeof (parent as Record<string, unknown>).name === "string"
+    const childIsReference = Object.hasOwn(child, "name") && typeof (child as Record<string, unknown>).name === "string"
+    if (parentIsReference !== childIsReference) return child
+    parent = { ...parent }
+    child = { ...child }
+  }
   if (opaqueOptions.has(path)) return child
   if (path === "capabilities") {
     if (!Array.isArray(parent) || !Array.isArray(child)) return child
     const capabilities = new Map<string, unknown>()
-    for (const capability of [...parent, ...child]) {
-      if (!record(capability) || !hasRuntimeType(capability.id, "string")) {
-        throw new TypeError("[vitehub] Agent layers require explicit capability definitions with stable IDs.")
+    const inherited = new Map<string, unknown>()
+    for (const [index, capability] of [...parent, ...child].entries()) {
+      if (!extensibleCapability(capability)) {
+        throw agentDiagnostics.AGENT_CAPABILITY_ID_MISSING()
       }
-      capabilities.set(capability.id, capability)
+      if (index < parent.length) inherited.set(capability.id, capability)
+      capabilities.set(capability.id, index < parent.length ? capability : extendCapability(inherited.get(capability.id), capability))
     }
     return [...capabilities.values()]
   }
   if (!record(parent) || !record(child)) return child
+  if (path === "hooks") return composeHooks(parent, child)
+  if (path === "channels") return mergeAgentChannels(parent, child)
   if (definitionMaps.has(path)) return { ...parent, ...child }
   if (path === "driver" && child.kind !== undefined && child.kind !== parent.kind) {
     return {
@@ -123,39 +280,41 @@ export function resolveAgentLayerOptions(input: unknown, ownsWorkspace: (setting
   input = resolveAgentPresetExtension(input, resolvePreset, mergePresetOptions)
   if (!record(input)) return input
   if (!("extends" in input)) {
-    if ("options" in input) throw new TypeError("[vitehub] Agent options require a preset with options and configure.")
-    return input
+    if ("options" in input) throw agentDiagnostics.AGENT_PRESET_OPTIONS_WITHOUT_CONFIGURE()
+    return resolveDriverExtensions(input)
   }
   const { extends: parent, options: presetOptions, ...overrides } = input
-  if (!parent || !hasRuntimeType(parent, "object") || !layerMetadata(parent)) {
-    throw new TypeError("[vitehub] defineAgent({ extends }) requires an Agent Definition created by defineAgent().")
+  if (!parent || typeof parent !== "object" || !layerMetadata(parent)) {
+    throw agentDiagnostics.AGENT_EXTENDS_INVALID()
   }
   const inherited = layerMetadata(parent)!
   const configured = inherited.configured
   if (!configured && "options" in input) {
-    throw new TypeError("[vitehub] Agent options require a preset with options and configure.")
+    throw agentDiagnostics.AGENT_PRESET_OPTIONS_WITHOUT_CONFIGURE()
   }
   if (configured) {
     if (presetOptions !== undefined && !record(presetOptions)) {
-      throw new TypeError("[vitehub] Agent preset options must be an object.")
+      throw agentDiagnostics.AGENT_PRESET_OPTIONS_INVALID({ name: "preset" })
     }
     const options = mergePresetOptions(configured.options, presetOptions)
     const definition = configured.configure(mergePresetOptions({}, options))
     assertLayerDefinition(definition)
-    const { name: _inheritedName, ...parentOverrides } = configured.overrides
-    const inheritedOverrides = merge(parentOverrides, overrides, "")
-    if (!record(inheritedOverrides)) throw new TypeError("[vitehub] Invalid Agent layer overrides.")
+    const inheritedOverrides = [...configured.overrides, overrides]
     const { name: _parentName, ...defaults } = layerMetadata(definition)!.options
-    const settings = merge(defaults, inheritedOverrides, "")
-    if (!record(settings)) throw new TypeError("[vitehub] Invalid Agent layer options.")
+    const settings = inheritedOverrides.reduce<unknown>((document, layer, index) => {
+      // Only the newest layer keeps its name.
+      const { name: _inheritedName, ...rest } = layer
+      return merge(document, index === inheritedOverrides.length - 1 ? layer : rest, "")
+    }, defaults)
+    invariant(record(settings), "merge() of record defaults and record layers returns a record")
     const { workspace: discoveredWorkspace, ...discoveryDefaults } = inherited.defaults ?? {}
     // Inspect final settings before discovery defaults can create Workspace access.
     // SAFETY: These settings combine a registered definition with its overrides.
     const applicableDefaults = ownsWorkspace(settings as AgentSettings)
       ? { ...discoveryDefaults, workspace: discoveredWorkspace }
       : discoveryDefaults
-    const resolved = merge(applicableDefaults, settings, "")
-    if (!record(resolved)) throw new TypeError("[vitehub] Invalid Agent layer options.")
+    const resolved = resolveDriverExtensions(merge(applicableDefaults, settings, ""))
+    invariant(record(resolved), "merge() of record defaults and record overrides returns a record")
     // SAFETY: Resolved settings merge a registered definition with its overrides.
     rememberLayerMetadata(resolved, { options: resolved as AgentSettings, configured: { ...configured, options, overrides: inheritedOverrides }, defaults: inherited.defaults, parent })
     // Preserve application-owned decorations from the configure result on every reconfiguration.
@@ -163,15 +322,17 @@ export function resolveAgentLayerOptions(input: unknown, ownsWorkspace: (setting
     copyDefinitionDecorations(asMetadataTarget(definition), asMetadataTarget(resolved))
     const skills = Object.getOwnPropertyDescriptor(definition, colocatedSkills)
     const inheritedSkills = Object.getOwnPropertyDescriptor(parent, colocatedSkills)
-    // Preserve discovered Skill source identity when configuration only copied the decoration.
-    if (skills && inheritedSkills && "value" in skills && "value" in inheritedSkills) Object.defineProperty(resolved, colocatedSkills, inheritedSkills)
+    // A data property on the callback definition is discovered Skills, while a
+    // manual composition uses a getter. Preserve the preset's live discovery
+    // layer for the former; re-evaluate manual Skills with the new options.
+    if (skills && inheritedSkills && "value" in skills) inheritColocatedSkills(asMetadataTarget(parent), asMetadataTarget(resolved))
     else if (skills) Object.defineProperty(resolved, colocatedSkills, skills)
     else inheritColocatedSkills(asMetadataTarget(parent), asMetadataTarget(resolved))
     return resolved
   }
   const { name: _parentName, ...defaults } = layerMetadata(parent)!.options
-  const resolved = merge(defaults, overrides, "")
-  if (!record(resolved)) throw new TypeError("[vitehub] Invalid Agent layer options.")
+  const resolved = resolveDriverExtensions(merge(defaults, overrides, ""))
+  invariant(record(resolved), "merge() of record defaults and record overrides returns a record")
   inheritColocatedSkills(asMetadataTarget(parent), asMetadataTarget(resolved))
   // SAFETY: Resolved settings merge a registered definition with its overrides.
   rememberLayerMetadata(resolved, { options: resolved as AgentSettings, defaults: inherited.defaults, parent })
@@ -182,10 +343,10 @@ export type DefinitionDecorationCarrier = Record<PropertyKey, unknown>
 
 export function copyDefinitionDecorations(source: DefinitionDecorationCarrier, target: DefinitionDecorationCarrier): void {
   const frameworkProperties = new Set<PropertyKey>([
-    discoveredAgentName, agentDefinitionSourceSymbol, registeredWorkspaceAgentNames, "options", "configKey", "__vitehubAgentSettings", "__vitehubWorkspaceAgent", "__vitehubWorkspaceAgentOptions", agentLayerMetadata,
-    "resolve", "run", "health", "status", "box", "github", "capabilities", "channels", "chat", "cli", "description",
+    discoveredAgentName, discoveredAgentWorkspace, agentDefinitionSourceSymbol, declaredAgentWorkspace, registeredWorkspaceAgentNames, "options", "configKey", "__vitehubAgentSettings", "__vitehubWorkspaceAgent", "__vitehubWorkspaceAgentOptions", agentLayerMetadata,
+    "resolve", "run", "health", "status", "sandbox", "github", "capabilities", "channels", "chat", "cli", "description",
     "driver", "hooks", "invoker", "invocations", "messages", "name", "runtime", "runEvents", "uiMessageStream", "version", "workspace",
-    "bindings", "commit", "loaders", "plugins", "publish", "rootDir", "rules", "sourceRootDir", "sources", "store", "mode",
+    "bindings", "commit", "loaders", "plugins", "rootDir", "rules", "sourceRootDir", "sources", "store", "mode",
     Symbol.for("vitehub.baseAgentResolve"), Symbol.for("vitehub.baseAgentDefinitionResolve"),
     Symbol.for("vitehub.baseAgentCapabilitiesResolver"), Symbol.for("vitehub.baseAgentModel"),
     Symbol.for("vitehub.baseAgentDriverKind"), Symbol.for("vitehub.baseAgentDriver"),
@@ -206,7 +367,7 @@ export function rememberAgentLayerOptions<T extends LayerAgentDefinition>(defini
   const inherited = layerMetadata(source)
   // SAFETY: Agent definitions are mutable metadata carriers owned by this package.
   const metadataTarget = asMetadataTarget(definition)
-  rememberLayerMetadata(metadataTarget, { options: { ...options }, configured: inherited?.configured, defaults: inherited?.defaults })
+  rememberLayerMetadata(metadataTarget, { options: { ...options }, configured: inherited?.configured, defaults: inherited?.defaults, parent: inherited?.parent })
   copyDefinitionDecorations(asMetadataTarget(source), metadataTarget)
   if (inherited?.parent && !Object.prototype.hasOwnProperty.call(definition, colocatedSkills)) {
     inheritColocatedSkills(asMetadataTarget(inherited.parent), asMetadataTarget(definition))
@@ -217,8 +378,8 @@ export function rememberAgentLayerOptions<T extends LayerAgentDefinition>(defini
 }
 
 function assertLayerDefinition(value: unknown): asserts value is LayerAgentDefinition {
-  if (!value || !hasRuntimeType(value, "object") || !layerMetadata(value)) {
-    throw new TypeError("[vitehub] Agent configure must return an Agent Definition created by defineAgent().")
+  if (!value || typeof value !== "object" || !layerMetadata(value)) {
+    throw agentDiagnostics.AGENT_CONFIGURE_RESULT_INVALID()
   }
 }
 
@@ -271,7 +432,6 @@ function mergePresetOptionsWithMemo(parent: Record<string, unknown>, child: Reco
   return result
 }
 
-// doctor-disable-next-line typescript/evidence/no-object-parameters -- Descriptor copying accepts arbitrary built-in and plain option objects.
 function clonePresetDescriptors(source: object, target: object, memo: WeakMap<object, unknown>, active: WeakMap<object, unknown>): void {
   for (const key of Reflect.ownKeys(source)) {
     const descriptor = Object.getOwnPropertyDescriptor(source, key)
@@ -284,14 +444,14 @@ function clonePresetDescriptors(source: object, target: object, memo: WeakMap<ob
   }
 }
 
-function variablePresetBacking(value: ArrayBufferLike): boolean {
-  const prototype = value instanceof ArrayBuffer ? ArrayBuffer.prototype : SharedArrayBuffer.prototype
-  const property = value instanceof ArrayBuffer ? "resizable" : "growable"
+function variablePresetBacking(value: ArrayBufferLike, shared: boolean): boolean {
+  const prototype = shared ? SharedArrayBuffer.prototype : ArrayBuffer.prototype
+  const property = shared ? "growable" : "resizable"
   return Object.getOwnPropertyDescriptor(prototype, property)?.get?.call(value) === true
 }
 
-function detachedPresetBacking(value: ArrayBufferLike): boolean {
-  if (!(value instanceof ArrayBuffer)) return false
+function detachedPresetBacking(value: ArrayBufferLike, shared: boolean): boolean {
+  if (shared) return false
   try {
     new Uint8Array(value)
     return false
@@ -301,51 +461,64 @@ function detachedPresetBacking(value: ArrayBufferLike): boolean {
   }
 }
 
-function clonePresetBacking(value: ArrayBufferLike): ArrayBufferLike {
-  const prototype = value instanceof ArrayBuffer ? ArrayBuffer.prototype : SharedArrayBuffer.prototype
+function clonePresetBacking(value: ArrayBufferLike, shared: boolean): ArrayBufferLike {
+  const prototype = shared ? SharedArrayBuffer.prototype : ArrayBuffer.prototype
   // SAFETY: The intrinsic accessor returns the backing store size without invoking application properties.
   const byteLength = Object.getOwnPropertyDescriptor(prototype, "byteLength")!.get!.call(value) as number
-  const clone = value instanceof ArrayBuffer ? new ArrayBuffer(byteLength) : new SharedArrayBuffer(byteLength)
+  const clone = shared ? new SharedArrayBuffer(byteLength) : new ArrayBuffer(byteLength)
   new Uint8Array(clone).set(new Uint8Array(value))
   return clone
 }
 
+function presetBackingKind(value: unknown): "array" | "shared" | undefined {
+  if (value === null || typeof value !== "object") return
+  try {
+    Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!.call(value)
+    return "array"
+  }
+  catch {
+    if (globalThis.SharedArrayBuffer === undefined) return
+    try {
+      Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get!.call(value)
+      return "shared"
+    }
+    catch {
+      return
+    }
+  }
+}
+
 function clonePresetOption(value: unknown, memo = new WeakMap<object, unknown>(), active = new WeakMap<object, unknown>()): unknown {
-  if (value === null || !hasRuntimeType(value, "object")) return value
+  if (value === null || typeof value !== "object") return value
   if (active.has(value)) return active.get(value)
   if (memo.has(value)) return memo.get(value)
-  // doctor-disable-next-line typescript/evidence/no-object-parameters -- Each clone has its own built-in shape; this step only copies descriptors.
   const finish = (clone: object) => {
     memo.set(value, clone)
     clonePresetDescriptors(value, clone, memo, active)
     return clone
   }
   if (Array.isArray(value)) {
-    if (Object.getPrototypeOf(value) !== Array.prototype) return value
+    if (!nativePrototype(value, Array)) return value
     const clone: unknown[] = []
     clone.length = value.length
     return finish(clone)
   }
-  if (value instanceof Date) {
-    if (Object.getPrototypeOf(value) !== Date.prototype) return value
+  if (nativePrototype(value, Date)) {
     return finish(new Date(Date.prototype.getTime.call(value)))
   }
-  if (value instanceof Map) {
-    if (Object.getPrototypeOf(value) !== Map.prototype) return value
+  if (nativePrototype(value, Map)) {
     const clone = new Map<unknown, unknown>()
     memo.set(value, clone)
     for (const [key, entry] of Map.prototype.entries.call(value)) clone.set(clonePresetOption(key, memo, active), clonePresetOption(entry, memo, active))
     return finish(clone)
   }
-  if (value instanceof Set) {
-    if (Object.getPrototypeOf(value) !== Set.prototype) return value
+  if (nativePrototype(value, Set)) {
     const clone = new Set<unknown>()
     memo.set(value, clone)
     for (const entry of Set.prototype.values.call(value)) clone.add(clonePresetOption(entry, memo, active))
     return finish(clone)
   }
-  if (value instanceof RegExp) {
-    if (Object.getPrototypeOf(value) !== RegExp.prototype) return value
+  if (nativePrototype(value, RegExp)) {
     // SAFETY: Intrinsic accessors read RegExp slots without invoking own properties.
     const source = Object.getOwnPropertyDescriptor(RegExp.prototype, "source")!.get!.call(value) as string
     const flags = [
@@ -354,25 +527,24 @@ function clonePresetOption(value: unknown, memo = new WeakMap<object, unknown>()
     ].filter(([property]) => Object.getOwnPropertyDescriptor(RegExp.prototype, property)?.get?.call(value)).map(([, flag]) => flag).join("")
     return finish(new RegExp(source, flags))
   }
-  if (value instanceof URL) {
-    if (Object.getPrototypeOf(value) !== URL.prototype) return value
+  if (nativePrototype(value, URL)) {
     // SAFETY: The intrinsic accessor reads URL state without invoking an own href property.
     const href = Object.getOwnPropertyDescriptor(URL.prototype, "href")!.get!.call(value) as string
     return finish(new URL(href))
   }
-  if (value instanceof URLSearchParams) {
-    if (Object.getPrototypeOf(value) !== URLSearchParams.prototype) return value
+  if (nativePrototype(value, URLSearchParams)) {
     return finish(new URLSearchParams(URLSearchParams.prototype.toString.call(value)))
   }
-  if (value instanceof ArrayBuffer) {
-    if (Object.getPrototypeOf(value) !== ArrayBuffer.prototype) return value
-    if (variablePresetBacking(value) || detachedPresetBacking(value)) return value
-    return finish(clonePresetBacking(value))
+  if (nativePrototype(value, ArrayBuffer)) {
+    // SAFETY: ArrayBuffer's intrinsic accessors accept only genuine ArrayBuffers;
+    // the nativePrototype check excludes application-defined subclasses.
+    if (variablePresetBacking(value as ArrayBuffer, false) || detachedPresetBacking(value as ArrayBuffer, false)) return value
+    // SAFETY: nativePrototype and the guarded backing checks establish an ArrayBuffer internal slot.
+    return finish(clonePresetBacking(value as ArrayBuffer, false))
   }
-  if (globalThis.SharedArrayBuffer && value instanceof SharedArrayBuffer) {
-    if (Object.getPrototypeOf(value) !== SharedArrayBuffer.prototype) return value
-    if (variablePresetBacking(value) || detachedPresetBacking(value)) return value
-    return finish(clonePresetBacking(value))
+  if (globalThis.SharedArrayBuffer && nativePrototype(value, SharedArrayBuffer)) {
+    if (variablePresetBacking(value as SharedArrayBuffer, true) || detachedPresetBacking(value as SharedArrayBuffer, true)) return value
+    return finish(clonePresetBacking(value as SharedArrayBuffer, true))
   }
   if (ArrayBuffer.isView(value)) {
     const typedArrayPrototype: object = Object.getPrototypeOf(Uint8Array.prototype)
@@ -381,26 +553,30 @@ function clonePresetOption(value: unknown, memo = new WeakMap<object, unknown>()
       readonly prototype: object
       readonly BYTES_PER_ELEMENT: number
     }[] = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array]
-    const TypedArray = constructors.find(ctor => Object.getPrototypeOf(value) === ctor.prototype)
-    const isBuffer = globalThis.Buffer !== undefined && Object.getPrototypeOf(value) === Buffer.prototype
-    const isDataView = Object.getPrototypeOf(value) === DataView.prototype
+    const TypedArray = constructors.find(ctor => nativePrototype(value, ctor))
+    const isBuffer = nativeBuffer(value)
+    const isDataView = nativePrototype(value, DataView)
     if (!TypedArray && !isBuffer && !isDataView) return value
     const prototype = isDataView ? DataView.prototype : typedArrayPrototype
     // SAFETY: Intrinsic view accessors return the backing buffer and numeric range without invoking application properties.
     const buffer = Object.getOwnPropertyDescriptor(prototype, "buffer")!.get!.call(value) as ArrayBufferLike
     // The platform cannot report whether a view tracks buffer length. Preserve these
     // views atomically, including out-of-bounds views whose range accessors throw.
-    if (variablePresetBacking(buffer) || detachedPresetBacking(buffer)) return value
+    const backingKind = presetBackingKind(buffer)
+    if (!backingKind) return value
+    const sharedBuffer = backingKind === "shared"
+    if (variablePresetBacking(buffer, sharedBuffer) || detachedPresetBacking(buffer, sharedBuffer)) return value
     // SAFETY: The intrinsic byteOffset accessor returns a number.
     const byteOffset = Object.getOwnPropertyDescriptor(prototype, "byteOffset")!.get!.call(value) as number
     // SAFETY: The intrinsic byteLength accessor returns a number.
     const byteLength = Object.getOwnPropertyDescriptor(prototype, "byteLength")!.get!.call(value) as number
-    const bufferPrototype = Object.getPrototypeOf(buffer)
-    const standardBuffer = bufferPrototype === ArrayBuffer.prototype || (globalThis.SharedArrayBuffer && bufferPrototype === SharedArrayBuffer.prototype)
+    // Every recognized view has an ArrayBuffer or SharedArrayBuffer backing
+    // store. Clone it even when its realm's intrinsic prototype is foreign.
+    const standardBuffer = true
     const populateBacking = standardBuffer && !memo.has(buffer) && !active.has(buffer)
     // Allocate the backing store before traversing its properties. It may point back to this view.
     // SAFETY: Buffer clones and existing memo entries retain the backing store type.
-    const clonedBuffer = (populateBacking ? clonePresetBacking(buffer) : active.get(buffer) ?? memo.get(buffer) ?? buffer) as ArrayBufferLike
+    const clonedBuffer = (populateBacking ? clonePresetBacking(buffer, sharedBuffer) : active.get(buffer) ?? memo.get(buffer) ?? buffer) as ArrayBufferLike
     if (populateBacking) memo.set(buffer, clonedBuffer)
     const clone = isBuffer ? Buffer.from(clonedBuffer, byteOffset, byteLength)
       : isDataView ? new DataView(clonedBuffer, byteOffset, byteLength)
@@ -420,15 +596,15 @@ function clonePresetOption(value: unknown, memo = new WeakMap<object, unknown>()
 
 export function createConfiguredAgentDefinition(input: unknown, create: (options: AgentSettings) => LayerAgentDefinition): LayerAgentDefinition | undefined {
   if (!record(input) || !("configure" in input)) return undefined
-  if (!record(input.options) || !hasRuntimeType(input.configure, "function")
+  if (!record(input.options) || typeof input.configure !== "function"
     || Object.keys(input).some(key => key !== "options" && key !== "configure" && key !== "configKey")) {
-    throw new TypeError("[vitehub] A configured Agent requires only options defaults and a configure callback.")
+    throw agentDiagnostics.AGENT_CONFIGURED_OPTIONS_INVALID()
   }
-  if (input.configKey !== undefined && (!hasRuntimeType(input.configKey, "string") || !/^[a-z][a-zA-Z0-9]*$/.test(input.configKey)
-    || ["extends", "preset", "presets", "options", "configure", "driver", "workspace", "channels", "capabilities", "name", "description", "hooks", "data", "intercept", "github", "runtime", "invoker", "invocations", "messages", "box", "version", "resolve", "run", "health", "status", "chat", "cli", "configKey", "constructor", "prototype"].includes(input.configKey))) {
-    throw new TypeError("[vitehub] Agent configKey must be a non-reserved configuration key.")
+  if (input.configKey !== undefined && (typeof input.configKey !== "string" || !/^[a-z][a-zA-Z0-9]*$/.test(input.configKey)
+    || ["extends", "preset", "presets", "options", "configure", "driver", "workspace", "channels", "capabilities", "name", "description", "hooks", "data", "intercept", "github", "runtime", "invoker", "invocations", "messages", "sandbox", "version", "resolve", "run", "health", "status", "chat", "cli", "configKey", "constructor", "prototype"].includes(input.configKey))) {
+    throw agentDiagnostics.AGENT_CONFIG_KEY_INVALID()
   }
-  const configKey = hasRuntimeType(input.configKey, "string") ? input.configKey : undefined
+  const configKey = typeof input.configKey === "string" ? input.configKey : undefined
   const callback = input.configure
   const configure = (options: Record<string, unknown>): unknown => callback(options)
   const options = mergePresetOptions({}, input.options)
@@ -439,7 +615,7 @@ export function createConfiguredAgentDefinition(input: unknown, create: (options
   copyDefinitionDecorations(asMetadataTarget(definition), asMetadataTarget(configured))
   inheritColocatedSkills(asMetadataTarget(definition), asMetadataTarget(configured))
   inheritAgentLayerOptions(asMetadataTarget(definition), asMetadataTarget(configured))
-  rememberConfiguredLayer(configured, { options, configure, overrides: {}, configKey })
+  rememberConfiguredLayer(configured, { options, configure, overrides: [], configKey })
   return configured
 }
 
@@ -466,10 +642,21 @@ export function getAgentLayerOptions(definition: LayerAgentDefinition): AgentSet
   return options ? { ...options } : undefined
 }
 
+/** The definitions that `defineAgent({ extends })` layered under a definition, nearest first. */
+export function agentLayerParents(definition: unknown): object[] {
+  const parents: object[] = []
+  let current = layerMetadata(definition)?.parent
+  while (current && !parents.includes(current)) {
+    parents.push(current)
+    current = layerMetadata(current)?.parent
+  }
+  return parents
+}
+
 /** Keep discovery defaults available without pinning configured values on future extensions. */
 export function inheritAgentLayerOptions(parent: unknown, child: unknown, defaults?: Partial<AgentSettings>): void {
   const metadata = layerMetadata(parent)
-  if (!metadata || !child || !hasRuntimeType(child, "object")) return
+  if (!metadata || !child || typeof child !== "object") return
   // SAFETY: Discovery supplies typed defaults for settings of a registered definition.
   rememberLayerMetadata(child as Record<string, unknown>, {
     // SAFETY: merge preserves the AgentSettings shape from typed metadata and defaults.
@@ -477,5 +664,6 @@ export function inheritAgentLayerOptions(parent: unknown, child: unknown, defaul
     configured: metadata.configured,
     // SAFETY: merge preserves the optional partial settings shape.
     defaults: merge(metadata.defaults, defaults, "") as Partial<AgentSettings> | undefined,
+    parent: metadata.parent,
   })
 }

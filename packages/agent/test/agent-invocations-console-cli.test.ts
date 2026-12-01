@@ -1,7 +1,10 @@
+import { createConsoleKeyPair } from "@vite-hub/internal/console-signature"
+import { operationCredentialHint } from "@vite-hub/internal/operations"
 import { describe, expect, it, vi } from "vitest"
 
 import { runAgentInvocationsCli } from "../src/cli.ts"
 import { isRuntimeRecord } from "../src/internal/runtime-type.ts"
+import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 
 function stream() {
   let value = ""
@@ -29,18 +32,20 @@ interface ConsoleCall {
 function deployedConsole(reply: (call: ConsoleCall) => unknown) {
   const calls: ConsoleCall[] = []
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
-    const envelope: unknown = JSON.parse(String(init?.body))
-    if (!isRuntimeRecord(envelope) || !isRuntimeRecord(envelope.input) || typeof envelope.method !== "string") throw new Error("Invalid Console envelope")
-    const call = { headers: new Headers(init?.headers), input: envelope.input, method: envelope.method, url }
+    const envelope = operationRpcRequest(init?.body)
+    if (!isRuntimeRecord(envelope.input)) throw new Error("Invalid Console call")
+    const call = { headers: new Headers(init?.headers), input: envelope.input, method: envelope.operation, url }
     calls.push(call)
     const value = reply(call)
-    return value instanceof Response ? value : Response.json({ ok: true, value })
+    return value instanceof Response ? value : operationRpcResponse(init?.body, { ok: true, value })
   })
   // SAFETY: The mock implements the fetch call shape that the CLI uses.
   return { calls, fetch: fetch as unknown as typeof globalThis.fetch }
 }
 
-async function run(args: string[], fetch: typeof globalThis.fetch, env: NodeJS.ProcessEnv = { VITEHUB_CONSOLE_COOKIE: "vitehub_console.session_token=abc" }) {
+const signingKey = { VITEHUB_CONSOLE_PRIVATE_KEY_CI: (await createConsoleKeyPair()).privateKey }
+
+async function run(args: string[], fetch: typeof globalThis.fetch, env: NodeJS.ProcessEnv = signingKey) {
   const stdout = stream()
   const stderr = stream()
   const exitCode = await runAgentInvocationsCli(args, { env, stderr, stdout }, { fetch, sleep: async () => undefined })
@@ -48,37 +53,31 @@ async function run(args: string[], fetch: typeof globalThis.fetch, env: NodeJS.P
 }
 
 describe("vitehub agent invocations with a deployed Console", () => {
-  it("cancels through the Console RPC endpoint with the Console credentials", async () => {
+  it("cancels through the Console RPC endpoint with a signed call", async () => {
     const host = deployedConsole(() => ({ delivery: "local", id: "ainv_1", outcome: "requested", status: "running" }))
     const result = await run(["cancel", "ainv_1", "--url", "https://agent.example.com"], host.fetch)
 
     expect(result).toMatchObject({ exitCode: 0, stdout: "ainv_1 cancel requested\n" })
     expect(host.calls).toHaveLength(1)
     const [call] = host.calls
-    expect(call!.url).toBe("https://agent.example.com/_vitehub/rpc/__call")
-    expect(call!.method).toBe("vitehub:console:invocation")
-    expect(call!.input).toEqual({ body: { action: "cancel" }, id: "ainv_1", method: "POST" })
+    expect(call!.url).toBe("https://agent.example.com/_vitehub/rpc")
+    expect(call!.method).toBe("invocations.cancel")
+    expect(call!.input).toEqual({ id: "ainv_1" })
     expect(call!.headers.get("x-vitehub-console")).toBe("1")
-    expect(call!.headers.get("cookie")).toBe("vitehub_console.session_token=abc")
+    expect(call!.headers.get("x-vitehub-signature")).toContain("key=CI")
+    expect(call!.headers.has("cookie")).toBe(false)
   })
 
   it.each([
-    ["https://agent.example.com/_vitehub", "https://agent.example.com/_vitehub/rpc/__call"],
-    ["https://agent.example.com/_vitehub/agents/support", "https://agent.example.com/_vitehub/rpc/__call"],
-    ["https://example.com/app/", "https://example.com/app/_vitehub/rpc/__call"],
-    ["http://localhost:3000/_vitehub", "http://localhost:3000/_vitehub/rpc/__call"],
-  ])("resolves the Console RPC endpoint from %s", async (url, endpoint) => {
+    ["https://agent.example.com", "https://agent.example.com/_vitehub/rpc"],
+    ["https://example.com/app/", "https://example.com/app/_vitehub/rpc"],
+    ["http://localhost:3000", "http://localhost:3000/_vitehub/rpc"],
+  ])("resolves the Console RPC endpoint from the app URL %s", async (url, endpoint) => {
     const host = deployedConsole(() => ({ invocations: [] }))
     expect((await run(["list", "--url", url], host.fetch)).exitCode).toBe(0)
     expect(host.calls[0]!.url).toBe(endpoint)
   })
 
-  it("keeps a localhost URL without a Console path on the local invocation endpoint", async () => {
-    const fetch = vi.fn(async () => Response.json({ invocations: [] }))
-    // SAFETY: The mock implements the fetch call shape that the CLI uses.
-    expect((await run(["list", "--url", "http://localhost:5173/api/invocations"], fetch as unknown as typeof globalThis.fetch)).exitCode).toBe(0)
-    expect(fetch).toHaveBeenCalledWith("http://localhost:5173/api/invocations", expect.anything())
-  })
 
   it.each([
     ["http://agent.example.com", "must use HTTPS"],
@@ -103,7 +102,7 @@ describe("vitehub agent invocations with a deployed Console", () => {
 
     expect(result.exitCode).toBe(0)
     expect(JSON.parse(result.stdout).invocations.map((record: { id: string }) => record.id)).toEqual(["b", "c"])
-    expect(host.calls.map(call => call.input.query)).toEqual([{ limit: "100" }, { cursor: "page-2", limit: "100" }])
+    expect(host.calls.map(call => call.input)).toEqual([{ limit: 100 }, { cursor: "page-2", limit: 100 }])
   })
 
   it("rejects an unknown status for the Console", async () => {
@@ -117,7 +116,7 @@ describe("vitehub agent invocations with a deployed Console", () => {
     const host = deployedConsole(() => ({ cursor: "next", invocations: [summary("a", "running"), summary("b", "running")] }))
     const result = await run(["list", "--url", "https://agent.example.com", "--limit", "2"], host.fetch)
     expect(result.stdout.trim().split("\n")).toHaveLength(2)
-    expect(host.calls.map(call => call.input.query)).toEqual([{ limit: "2" }])
+    expect(host.calls.map(call => call.input)).toEqual([{ limit: 2 }])
   })
 
   it("tails with the Console observation cursor and prints each observation once", async () => {
@@ -132,28 +131,37 @@ describe("vitehub agent invocations with a deployed Console", () => {
     expect(result.exitCode).toBe(1)
     expect(result.stdout.trim().split("\n").map(line => line.split(" ")[2])).toEqual(["agent.invocation.start", "agent.invocation.cancel"])
     expect(host.calls.map(call => call.input)).toEqual([
-      { id: "ainv_1", method: "GET" },
-      { id: "ainv_1", method: "GET", query: { observationCount: "1", observationCursor: "1-a" } },
+      { id: "ainv_1" },
+      { id: "ainv_1", observationCount: 1, observationCursor: "1-a" },
     ])
   })
 
   it.each([
-    [401, { message: "Unauthorized", ok: false, status: 401 }, "Console authentication failed with HTTP 401: Unauthorized. Set VITEHUB_CONSOLE_AUTHORIZATION"],
-    [302, undefined, "Console authentication failed with HTTP 302. Set VITEHUB_CONSOLE_AUTHORIZATION"],
+    [401, { message: "Unauthorized", ok: false, status: 401 }, "Console authentication failed with HTTP 401: Unauthorized. Set VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>"],
+    [302, undefined, "Console authentication failed with HTTP 302. Set VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>"],
     [404, { message: "Invocation not found", ok: false, status: 404 }, "Console request failed with HTTP 404: Invocation not found."],
-    [404, "<html>Not found</html>", "https://agent.example.com/ did not answer as a ViteHub Console (HTTP 404)."],
+    [404, "<html>Not found</html>", "https://agent.example.com/ did not answer as a ViteHub app (HTTP 404). A production build answers only when `vitehub()` sets `console`."],
   ])("reports a Console HTTP %s response", async (status, body, message) => {
     const host = deployedConsole(() => new Response(typeof body === "string" ? body : body ? JSON.stringify(body) : null, { status }))
-    const result = await run(["show", "ainv_1", "--url", "https://agent.example.com"], host.fetch)
+    const result = await run(["get", "ainv_1", "--url", "https://agent.example.com"], host.fetch)
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain(message)
+  })
+
+  it("keeps the code and fix of an app that does not have the feature", async () => {
+    const off = () => Response.json({ code: "CONSOLE_FEATURE_DISABLED", fix: "Add an Agent Definition.", message: "This app does not serve `invocations.get`, because its feature is off.", ok: false, status: 404 }, { status: 404 })
+    const result = await run(["get", "ainv_1", "--url", "https://agent.example.com"], deployedConsole(off).fetch)
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("[AGENT_R0511] Console request failed with HTTP 404: CONSOLE_FEATURE_DISABLED: This app does not serve `invocations.get`, because its feature is off.\n")
+    expect(result.stderr).toContain("fix: Add an Agent Definition.")
   })
 
   it("adds the credential hint to a 403 only when no Console credential is set", async () => {
     const forbidden = () => Response.json({ message: "Forbidden.", ok: false, status: 403 }, { status: 403 })
     const anonymous = await run(["cancel", "ainv_1", "--url", "https://agent.example.com"], deployedConsole(forbidden).fetch, {})
-    expect(anonymous.stderr).toBe("Console denied the request with HTTP 403: Forbidden. Set VITEHUB_CONSOLE_AUTHORIZATION, VITEHUB_CONSOLE_COOKIE, or CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET.\n")
+    expect(anonymous.stderr).toContain(`[AGENT_R0511] Console denied the request with HTTP 403: Forbidden. ${operationCredentialHint}\n`)
     const signedIn = await run(["cancel", "ainv_1", "--url", "https://agent.example.com"], deployedConsole(forbidden).fetch)
-    expect(signedIn.stderr).toBe("Console denied the request with HTTP 403: Forbidden.\n")
+    expect(signedIn.stderr).toContain("[AGENT_R0511] Console denied the request with HTTP 403: Forbidden.\n")
+    expect(signedIn.stderr).not.toContain(operationCredentialHint)
   })
 })

@@ -4,9 +4,9 @@ import {
 } from "../capability-runtime.ts"
 
 import type {
+  AgentCapabilityContext,
   AgentCapabilityDefinition,
   AgentCapabilityMode,
-  AgentGitHub,
   AgentToolPolicyContext,
   AgentToolPolicyDecision,
   AgentToolSet,
@@ -15,12 +15,10 @@ import type {
 import type { WorkspaceSession } from "@vite-hub/workspace"
 import type { JSONSchema7 } from "json-schema"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { isRuntimeString } from "../internal/runtime-value.ts"
+import { forgeGitEnvironment, forgeGitScope } from "../internal/forge-access.ts"
 import {
   preparePullRequestCheckout,
-  pullRequestCheckoutEnvironment,
   pullRequestCheckoutPlan,
-  pullRequestRepositories,
   shellQuote,
 } from "../internal/pull-request-checkout.ts"
 
@@ -288,10 +286,7 @@ function isGitRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-type GitToolContext = {
-  context?: { get(key: string): unknown }
-  runtimeContext?: { githubIdentity?: AgentGitHub }
-}
+type GitToolContext = AgentCapabilityContext
 
 function gitSessionWorkspacePath(cwd: string, context: GitToolContext): string {
   const workspacePath = workspacePathFromGitCwd(cwd)
@@ -309,13 +304,13 @@ async function preparePullRequestGitSession(
   const plan = pullRequestCheckoutPlan(context.context)
   if (!plan || workspacePath !== plan.mount) return false
   return await preparePullRequestCheckout(session, plan, {
-    env: await pullRequestCheckoutEnvironment(context.runtimeContext?.githubIdentity, plan.repository, undefined, plan.headRepository),
+    env: await forgeGitEnvironment(context, context.runtimeContext, plan),
     timeout,
   })
 }
 
 function gitCommandFromArgs(args: unknown): string | undefined {
-  if (!Array.isArray(args) || !args.length || !args.every(arg => isRuntimeString(arg) && arg.length > 0)) return
+  if (!Array.isArray(args) || !args.length || !args.every(arg => typeof arg === "string" && arg.length > 0)) return
   const words = args[0] === "git" ? args : ["git", ...args]
   return words.map(word => /^[A-Za-z0-9_./:@%+=,-]+$/.test(word) ? word : shellQuote(word)).join(" ")
 }
@@ -399,7 +394,10 @@ function gitTools(
       throw agentDiagnostics.AGENT_R0074({ message: "[vitehub] git command must be a non-empty string." })
     }
     const args = parseGitCommand(input.command)
-    write ? assertGitWrite(args) : assertGitRead(args)
+    if (write)
+      assertGitWrite(args)
+    else
+      assertGitRead(args)
     const cwd = normalizeCwd(input.cwd)
     const handle = await getSession(cwd)
     const { session } = handle
@@ -520,13 +518,7 @@ export function git(options: GitCapabilityOptions = {}): AgentCapabilityDefiniti
       policy: options.policy,
       timeout,
     }, getSessionResolver(context), defaultGitCwd(context), async () => {
-      const scope = pullRequestCheckoutPlan(context.context) ?? pullRequestRepositories(context.context)
-      return await pullRequestCheckoutEnvironment(
-        context.runtimeContext?.githubIdentity,
-        scope?.repository,
-        undefined,
-        scope?.headRepository,
-      )
+      return await forgeGitEnvironment(context, context.runtimeContext, forgeGitScope(context.context, context.workspaceDefinition))
     }),
     close: closeSession,
   })

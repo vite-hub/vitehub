@@ -1,9 +1,33 @@
 import type { IncomingMessage } from "node:http"
 import type { Plugin } from "vite"
 
-import type { ConsoleRpcInput, ConsoleRpcResult } from "../../packages/vite-hub/src/console/runtime/rpc.ts"
+import { operationRpcPath, operationRpcRefusal, readOperationRpcCall } from "../../packages/internal/src/operation-rpc.ts"
+import { consoleDiagnosticBody, consoleStatusDiagnosticCode } from "../../packages/vite-hub/src/console/runtime/diagnostics.ts"
+import type { ConsoleRpcResult } from "../../packages/vite-hub/src/console/runtime/rpc.ts"
+import { consolePublicURL } from "../../packages/vite-hub/src/console/runtime/server/request.ts"
+import { authConsoleActionOperations, authConsoleReadOperations } from "../../packages/vite-hub/src/console/runtime/auth-operations.ts"
+import { authFixture } from "./auth-fixture.ts"
+import { cacheFixture } from "./cache-fixture.ts"
+import { channelsFixture } from "./channels-fixture.ts"
+import { callCommentsFixture, openCommentsFixture } from "./comments.ts"
+import { mcpClientFixture } from "./mcp-client-fixture.ts"
+import { servedSkillsFixture } from "./served-skills-fixture.ts"
+import { webhooksFixture } from "./webhooks-fixture.ts"
 
-const consoleRpcCallPath = "/_vitehub/rpc/__call"
+const authReads = new Map<string, string>(Object.entries(authConsoleReadOperations).map(([read, operation]) => [operation, read]))
+const authActions = new Map<string, string>(Object.entries(authConsoleActionOperations).map(([action, operation]) => [operation, action]))
+
+function authOperationFixture(operation: string, input: Record<string, unknown>): ConsoleRpcResult | undefined {
+  const events = process.env.VITEHUB_PLAYGROUND_AUTH_EVENTS !== "off"
+  const read = authReads.get(operation)
+  if (read) {
+    const { cursor, group, id, ...query } = input
+    return { ok: true, value: authFixture({ activity: { cursor, group, limit: query.limit, userId: query.userId }, id, operation: read, query }, events) }
+  }
+  const action = authActions.get(operation)
+  if (action) return { ok: true, value: authFixture({ ...input, action }, events) }
+  return undefined
+}
 
 async function readBody(request: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = []
@@ -11,43 +35,133 @@ async function readBody(request: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString("utf8")
 }
 
-// Map one Console call to the synthetic HTTP route that serves its fixture data.
-export async function callConsoleFixture(origin: string, payload: { input?: ConsoleRpcInput; method: string }): Promise<ConsoleRpcResult> {
+const fixtureRoutes: Record<string, string> = {
+  "agents.list": "agents",
+  "blob.list": "blob",
+  "databases.browse": "database",
+  "definitions.list": "definitions",
+  "env.get": "env",
+  "env.inspect": "env-inspect",
+  "invocations.capabilities": "invocation-capabilities",
+  "invocations.list": "invocations",
+  "invocations.usage": "usage",
+  "kv.list": "kv",
+  "logs.list": "logs",
+  "search.query": "search",
+  "sections.list": "sections",
+  "skills.inspect": "skills",
+  "status.get": "status",
+}
+
+const projectFixture = {
+  build: {
+    commit: { author: "Maxi", branch: "main", message: "feat(content): add the ferry schedule to the travel guide", repository: "vite-hub/vitehub", sha: "4f9c2e1a7b3d5e6f8a9b0c1d2e3f4a5b6c7d8e9f" },
+    framework: { name: "nuxt", version: "5.0.2" },
+    host: { name: "cloudflare", preset: "cloudflare-module" },
+    time: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+  },
+  name: "playground-console",
+  operations: ["site.access"],
+  protocol: 1,
+  sections: [],
+  vitehub: "0.0.0-playground",
+}
+
+export async function callConsoleFixture(origin: string, payload: { input?: Record<string, unknown>; operation: string }, cookie?: string): Promise<ConsoleRpcResult> {
+  if (payload.operation.startsWith("mcp-client.")) return mcpClientFixture(origin, payload)
+  if (payload.operation === "project.get") return { ok: true, value: { ...projectFixture, comments: { open: openCommentsFixture() } } }
   const input = payload.input ?? {}
-  let operation = payload.method.replace("vitehub:console:", "")
-  if (operation === "invocation") operation = `invocations/${encodeURIComponent(input.id ?? "")}`
-  if (operation === "agent-invocations") operation = `agents/${encodeURIComponent(input.agent ?? "")}/invocations`
-  const url = new URL(`/api/_vitehub/console/${operation}`, origin)
-  for (const [key, value] of Object.entries(input.query ?? {})) {
-    for (const entry of Array.isArray(value) ? value : [value]) url.searchParams.append(key, entry)
+  const auth = authOperationFixture(payload.operation, input)
+  if (auth) return auth
+  const comment = callCommentsFixture(payload.operation, input)
+  if (comment) return comment
+  const channel = channelsFixture(payload.operation, input)
+  if (channel) return channel
+  const cache = await cacheFixture(payload.operation, input)
+  if (cache) return cache
+  const servedSkills = servedSkillsFixture(payload.operation, input)
+  if (servedSkills) return servedSkills
+  const webhooks = webhooksFixture(payload.operation, input)
+  if (webhooks) return webhooks
+  let route = fixtureRoutes[payload.operation]
+  let method = "GET"
+  let body: unknown
+  const query = { ...input }
+  if (payload.operation === "invocations.get") route = `invocations/${encodeURIComponent(String(input.id ?? ""))}`
+  if (payload.operation === "invocations.workspace") route = `invocations/${encodeURIComponent(String(input.id ?? ""))}/workspace`
+  if (payload.operation === "invocations.cancel" || payload.operation === "invocations.delete") {
+    route = `invocations/${encodeURIComponent(String(input.id ?? ""))}`
+    method = "POST"
+    body = { action: payload.operation.split(".")[1] }
+  }
+  if (payload.operation === "agents.invoke") {
+    const { agent, ...rest } = input
+    route = `agents/${encodeURIComponent(String(agent ?? ""))}/invocations`
+    method = "POST"
+    body = rest
+  }
+  if (payload.operation === "kv.get") {
+    route = "kv"
+    method = "POST"
+    body = input
+  }
+  const writes: Record<string, string> = { "blob.delete": "blob", "blob.put": "blob", "kv.delete": "kv", "kv.set": "kv", "rate-limit.peek": "rate-limit", "rate-limit.reset": "rate-limit" }
+  if (writes[payload.operation]) {
+    route = writes[payload.operation]
+    method = "POST"
+    body = { ...input, action: payload.operation.split(".")[1] }
+  }
+  if (!route) return { code: "CONSOLE_REQUEST_INVALID", message: `The playground has no fixture for ${payload.operation}.`, ok: false, status: 404 }
+  const url = new URL(`/_vitehub/api/${route}`, origin)
+  if (method === "GET") {
+    for (const [key, value] of Object.entries(query)) {
+      if (key === "id" && payload.operation !== "invocations.list") continue
+      for (const entry of Array.isArray(value) ? value : [value]) url.searchParams.append(key, String(entry))
+    }
   }
   const response = await fetch(url, {
-    body: input.body === undefined ? undefined : JSON.stringify(input.body),
-    headers: { "content-type": "application/json" },
-    method: input.method ?? "GET",
+    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) },
+    method,
   })
-  if (!response.ok) return { message: await response.text(), ok: false, status: response.status }
+  if (!response.ok) return { ...consoleDiagnosticBody(consoleStatusDiagnosticCode(response.status), await response.text()), ok: false, status: response.status }
   return { ok: true, value: await response.json() }
 }
 
-// Serve the Console's stateless RPC endpoint from this playground's synthetic HTTP fixtures.
 export function consoleMockRPC(): Plugin {
   return {
     name: "vitehub-console-playground-rpc",
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
-        if (request.method !== "POST" || request.url?.split("?")[0] !== consoleRpcCallPath) {
+        const path = request.url?.split("?")[0] ?? ""
+        const mcpPath = path === "/mcp-client" || path.endsWith("/mcp-client")
+        if (request.method !== "POST" || (path !== operationRpcPath && !mcpPath)) {
           next()
           return
         }
         void (async () => {
-          const origin = server.resolvedUrls?.local[0] ?? server.resolvedUrls?.network[0]
+          const call = readOperationRpcCall(JSON.parse(await readBody(request)))
+          if (!call || mcpPath !== call.m.startsWith("mcp-client.")) {
+            response.statusCode = 400
+            response.setHeader("content-type", "application/json")
+            response.end(JSON.stringify(operationRpcRefusal({ code: "CONSOLE_REQUEST_INVALID", message: "Invalid Console request.", status: 400 })))
+            return
+          }
+          const payload = { operation: call.m, input: call.a[0] instanceof Object && !Array.isArray(call.a[0]) ? Object.fromEntries(Object.entries(call.a[0])) : {} }
+          const origin = payload.operation.startsWith("mcp-client.")
+            ? consolePublicURL(new Request(new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`), { headers: Object.entries(request.headers).flatMap(([name, value]) => value === undefined ? [] : [[name, Array.isArray(value) ? value.join(", ") : value]]) })).origin
+            : server.resolvedUrls?.local[0] ?? server.resolvedUrls?.network[0]
           if (!origin) throw new Error("Playground server is not listening")
-          const result = await callConsoleFixture(origin, JSON.parse(await readBody(request)))
+          const result = await callConsoleFixture(origin, payload, request.headers.cookie)
           response.statusCode = result.ok ? 200 : result.status
           response.setHeader("cache-control", "no-store")
           response.setHeader("content-type", "application/json")
-          response.end(JSON.stringify(result))
+          if (result.ok) {
+            response.end(JSON.stringify({ t: "s", i: call.i, r: result.value }))
+            return
+          }
+          const { ok: _ok, ...failure } = result
+          response.end(JSON.stringify({ t: "s", i: call.i, e: failure }))
         })().catch(next)
       })
     },

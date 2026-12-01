@@ -3,9 +3,10 @@ import { basename, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const docsRoot = resolve(import.meta.dirname, "..");
-const uiDocsRoot = resolve(docsRoot, "content/docs/ui");
-const examplesRoot = resolve(docsRoot, "app/components/content/examples");
-const previewPattern = /^::component-preview\{name="([A-Za-z]+)"[^}]*\}$/gm;
+const contentRoot = resolve(docsRoot, "content");
+const uiDocsRoot = resolve(contentRoot, "docs/ui");
+const examplesRoot = resolve(docsRoot, "app/examples");
+const previewPattern = /^::example\{name="([A-Za-z]+)"[^}]*\}$/gm;
 
 function markdownFiles(root: string): string[] {
   return readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
@@ -19,27 +20,21 @@ const pages = markdownFiles(uiDocsRoot).map((path) => ({
   name: relative(uiDocsRoot, path),
   source: readFileSync(path, "utf8"),
 }));
+const guideGroups = /^navigation\.group: (?:Start|AI components)$/m;
 const componentPages = pages.filter(
-  (page) => !["index.md", "installation.md"].includes(page.name) && !page.name.startsWith("blocks/"),
+  (page) => !guideGroups.test(page.source) && !page.name.startsWith("blocks/") && !page.name.startsWith("diagnostics/"),
 );
 const blockPages = pages.filter((page) => page.name.startsWith("blocks/"));
 const previewNames = (source: string) => Array.from(source.matchAll(previewPattern), (match) => match[1]!);
 
 describe("UI documentation", () => {
-  it("lists component pages in the overview through the generated gallery", () => {
-    const source = readFileSync(resolve(uiDocsRoot, "index.md"), "utf8");
-
-    expect(source).toContain("::ui-component-gallery");
-    expect(source).not.toContain(":::u-page-card\n\n---");
-    expect(existsSync(resolve(docsRoot, "app/components/content/UiComponentGallery.vue"))).toBe(true);
-  });
-
-  it("keeps the overview's text list in sync for raw Markdown readers", () => {
-    const source = readFileSync(resolve(uiDocsRoot, "index.md"), "utf8");
-    const gallery = source.split("::ui-component-gallery\n")[1]?.split("\n::\n")[0] ?? "";
+  it("keeps the AI components text list in sync for raw Markdown readers", () => {
+    const source = readFileSync(resolve(uiDocsRoot, "ai-components.md"), "utf8");
+    const gallery = source.split('::page-list{exclude="Start, AI components"}\n')[1]?.split("\n::\n")[0] ?? "";
+    expect(gallery).not.toBe("");
     for (const page of [...componentPages, ...blockPages]) {
       const path = `/docs/ui/${page.name.replace(/\.md$/, "")}`;
-      expect(gallery, `index.md should list ${path}`).toContain(`](${path})`);
+      expect(gallery, `ai-components.md should list ${path}`).toContain(`](${path})`);
     }
   });
 
@@ -50,10 +45,10 @@ describe("UI documentation", () => {
     }
   });
 
-  it("gives every component page the same section order", () => {
-    const sections = ["## Usage", "## API reference", "## Accessibility", "## Related"];
+  it("gives every component page the shadcn/ui section order", () => {
+    const sections = ["## Installation", "## Usage", "## Accessibility", "## API Reference"];
     for (const page of componentPages) {
-      const firstPreview = page.source.indexOf("::component-preview{");
+      const firstPreview = page.source.indexOf("::example{");
       expect(firstPreview, `${page.name} should open with a live preview`).toBeGreaterThan(0);
       let previous = firstPreview;
       for (const section of sections) {
@@ -61,19 +56,21 @@ describe("UI documentation", () => {
         expect(index, `${page.name} should have ${section} after the previous section`).toBeGreaterThan(previous);
         previous = index;
       }
+      const related = page.source.indexOf("\n## Related\n");
+      if (related !== -1) expect(related, `${page.name} should end with ## Related`).toBeGreaterThan(previous);
     }
   });
 
   it("gives every block page a full-width, resettable preview", () => {
-    expect(blockPages.length).toBeGreaterThanOrEqual(3);
+    expect(blockPages.length).toBeGreaterThanOrEqual(2);
     for (const page of blockPages) {
-      expect(page.source, page.name).toMatch(/::component-preview\{name="[A-Za-z]+Block" flush reset\}/);
-      expect(page.source, page.name).toContain("navigation.group: Console");
+      expect(page.source, page.name).toMatch(/::example\{name="[A-Za-z]+Block" flush reset height=\d+\}/);
+      expect(page.source, page.name).toContain("navigation.group: Blocks");
     }
   });
 
   it("backs every preview with one example file and leaves no example unused", () => {
-    const used = new Set(pages.flatMap((page) => previewNames(page.source)));
+    const used = new Set(markdownFiles(contentRoot).flatMap((path) => previewNames(readFileSync(path, "utf8"))));
     for (const name of used) {
       expect(existsSync(resolve(examplesRoot, `${name}.vue`)), `${name}.vue should exist`).toBe(true);
     }
@@ -91,84 +88,11 @@ describe("UI documentation", () => {
     }
   });
 
-  it("renders previews with a live stage and the running source", () => {
-    const preview = readFileSync(
-      resolve(docsRoot, "app/components/content/ComponentPreview.vue"),
-      "utf8",
-    );
-
-    expect(preview).toContain('import highlighter from "#mdc-highlighter"');
-    expect(preview).toContain('import.meta.glob("./examples/*.vue")');
-    expect(preview).toContain('query: "?raw"');
-    expect(preview).toContain("Live example");
-    expect(preview).toContain('class="component-preview-source border-t border-default"');
-    expect(preview).not.toContain('role="tablist"');
-    expect(preview).not.toContain('role="tab"');
-    expect(preview).toContain('<MDC :value="sourceBlock"');
-    expect(preview).toContain(':parser-options="sourceParserOptions"');
-    expect(preview).toContain('@click="copy(source)"');
-    expect(preview).toContain('<component :is="example" :key="resetKey" />');
-    expect(preview).not.toContain("<code>{{ source }}</code>");
-  });
-
-  it("loads previews through the public Nuxt module", () => {
-    const config = readFileSync(resolve(docsRoot, "nuxt.config.ts"), "utf8");
-    const manifest = readFileSync(resolve(docsRoot, "package.json"), "utf8");
-
-    expect(config).toContain('"@vite-hub/ui/nuxt"');
-    expect(manifest).toContain('"@vite-hub/ui": "workspace:*"');
-  });
-
-  it("uses the wide component layout without the desktop outline", () => {
-    const page = readFileSync(resolve(docsRoot, "app/pages/docs/[...slug].vue"), "utf8");
-    const styles = readFileSync(resolve(docsRoot, "app/assets/main.css"), "utf8");
-
-    expect(page).toContain('path.startsWith("/docs/ui/")');
-    expect(page).toContain('root: "lg:!grid-cols-1 lg:!gap-0"');
-    expect(page).toContain('<DocsAsideRight v-if="!isUiPage"');
-    expect(styles).toContain(".docs-ui-page-shell");
-    expect(styles).toContain("max-width: 68rem");
-  });
-
-  it("gives invocation previews fixed-height containing blocks", () => {
-    const invocation = readFileSync(resolve(examplesRoot, "InvocationExample.vue"), "utf8");
-    const inspector = readFileSync(
-      resolve(examplesRoot, "InvocationInspectorExample.vue"),
-      "utf8",
-    );
-
-    expect(invocation).toContain('<div class="h-[34rem]');
-    expect(invocation).toContain('class="h-full"');
-    expect(inspector).toContain('<div class="mx-auto h-[36rem]');
-    expect(inspector).toContain('class="h-full border-x border-default"');
-  });
-
-  it("uses a static context link instead of a product disclosure control", () => {
-    const sidebarTop = readFileSync(resolve(docsRoot, "app/components/DocsAsideLeftTop.vue"), "utf8");
-
-    expect(sidebarTop).toContain("vh-docs-context");
-    expect(sidebarTop).toContain('<NuxtLink');
-    expect(sidebarTop).not.toContain("USelectMenu");
-    expect(sidebarTop).not.toContain("getDocsSectionSelectItems");
-  });
-
-  it("keeps the docs sidebar visible without disclosure toggles", () => {
-    const sidebar = readFileSync(resolve(docsRoot, "app/components/DocsAsideLeftBody.vue"), "utf8");
-    const layout = readFileSync(resolve(docsRoot, "app/layouts/docs.vue"), "utf8");
-
-    expect(sidebar).toContain("flex: 1 1 0");
-    expect(sidebar).toContain("min-height: 0");
-    expect(sidebar).not.toContain("<details");
-    expect(sidebar).not.toContain("<summary");
-    expect(layout).toContain("height: calc(100dvh - var(--ui-header-height));");
-    expect(layout).toContain("overflow: hidden;");
-  });
-
-  it("lists the Vue ecosystem perspective in the getting started sidebar", () => {
+  it("links the Vue ecosystem perspective from the introduction instead of the beginner sidebar", () => {
     const page = readFileSync(resolve(docsRoot, "content/docs/getting-started/built-for-vue.md"), "utf8");
 
-    expect(page).not.toContain("navigation: false");
-    expect(page).toContain("navigation.title: Built for the Vue ecosystem");
-    expect(page).toContain("I am Maxi");
+    expect(page).toContain("navigation: false");
+    expect(readFileSync(resolve(docsRoot, "content/docs/getting-started/index.md"), "utf8"))
+      .toContain("/docs/getting-started/built-for-vue");
   });
 });

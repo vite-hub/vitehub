@@ -1,6 +1,9 @@
 # Capabilities and authority
 
-Use this whenever an Agent receives a tool, secret-backed operation, browser, storage, shell, repository, rate-limit, telemetry, or custom action.
+Use this whenever an Agent receives a tool, secret-backed operation, browser,
+storage, shell, repository, rate-limit, telemetry, or custom action. A
+Capability is the named permission that exposes one operation and its checks to
+an Agent.
 
 ## Select current pages
 
@@ -12,7 +15,7 @@ Every Capability changes what an Agent may observe or do. For each one, name:
 
 - operations exposed to the model;
 - data and secret sources;
-- actor, scope, rate, and policy checks;
+- Invoker, scope, rate, and policy checks;
 - persistence or external side effects;
 - artifacts or traces available for inspection.
 

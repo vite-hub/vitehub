@@ -1,6 +1,16 @@
-import { statSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, parse, resolve } from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
+
+import { readViteHubDevServerFile, removeViteHubDevServerFile, writeViteHubDevServerFile } from "../cli.ts"
+import { isRecord } from "../object.ts"
+
+import type { NuxtServerDirOptions } from "./paths.ts"
+import type { ConfigEnv, EnvironmentOptions, UserConfig, ViteDevServer } from "vite"
+
+export type { NuxtServerDirOptions } from "./paths.ts"
+export { addNuxtVueImports, type NuxtVueImportContext } from "./nuxt-vue-imports.ts"
 
 type NoExternalValue = string | true | RegExp | (string | RegExp)[] | undefined
 type WatchIgnoredMatcher = string | RegExp | ((testString: string, ...args: unknown[]) => boolean)
@@ -42,11 +52,24 @@ const projectRootDirectoryMarkers = [
 ]
 const projectRootFileMarkers = [
   ["package.json"],
+  ["nuxt.config.ts"],
+  ["nuxt.config.mts"],
+  ["nuxt.config.js"],
+  ["nuxt.config.mjs"],
 ]
 
 export const VITEHUB_ENV_PUBLIC_ID = "#vitehub/env/public" as const
 export const VITEHUB_ENV_SERVER_ID = "#vitehub/env/server" as const
 export const VITEHUB_ENV_DESCRIPTION_ID = "#vitehub/env/description" as const
+
+/** Record a selected plugin in its pre config hook, before other plugins consume the selection. */
+export function markViteConfigPlugin(env: ConfigEnv, name: string): void {
+  Reflect.set(env, Symbol.for(`vitehub.config-plugin:${name}`), true)
+}
+
+export function hasViteConfigPlugin(env: ConfigEnv, name: string): boolean {
+  return Reflect.get(env, Symbol.for(`vitehub.config-plugin:${name}`)) === true
+}
 
 // Config hooks for existing ViteHub packages need the complete merged value,
 // while newer hooks can return only additions for Vite's array merge behavior.
@@ -73,6 +96,143 @@ export function isServerEnvironment(name: string, config: { consumer?: string })
   return name === "ssr" || config.consumer === "server"
 }
 
+/** Nitro RC externalizes dependencies by default; explicit inlining still needs CommonJS pre-bundling in workerd. */
+export function workerdDependencyConfig(name: string, config: EnvironmentOptions, env: ConfigEnv): EnvironmentOptions | undefined {
+  if (env.command !== "serve" || !isServerEnvironment(name, config) || config.resolve?.noExternal !== true) return
+  if (!config.resolve.conditions?.some(condition => condition === "workerd" || condition === "worker")) return
+  // Keep Nitro's route-bearing app out of the pre-bundle and respect an app's explicit discovery setting.
+  return { optimizeDeps: { noDiscovery: config.optimizeDeps?.noDiscovery ?? false, exclude: ["nitro"] } }
+}
+
+export interface ProviderOutputEnvironmentOwner {
+  /** Install as the plugin's `buildApp` hook. */
+  buildApp: (builder: { environments: Record<string, { isBuilt: boolean }> }) => Promise<void>
+  /** Install as the plugin's `nitro` module. */
+  nitro: { name: string, setup: (nitro: { options: NitroPackageLoadingOptions & { static?: boolean } }) => void }
+  /** Whether a later environment of the same Vite build writes Provider Output. */
+  defers: (context: { environment?: object } | undefined) => boolean
+}
+
+/**
+ * Lets a plugin write Provider Output once per Vite build. Nitro builds the `nitro` environment after
+ * the client and SSR environments, so those earlier environments defer to it. A `vite build()` call
+ * without `buildApp` or a static Nitro build has no later environment and does not defer.
+ */
+export function createProviderOutputEnvironmentOwner(name: string): ProviderOutputEnvironmentOwner {
+  let builder: { environments: Record<string, { isBuilt: boolean }> } | undefined
+  let nitroBuildsServer = false
+  return {
+    async buildApp(next) {
+      builder = next
+    },
+    nitro: {
+      name,
+      setup(nitro) {
+        nitroBuildsServer = !nitro.options.static
+      },
+    },
+    defers(context) {
+      const nitro = builder?.environments.nitro
+      return Boolean(nitroBuildsServer && nitro && !nitro.isBuilt && context?.environment && context.environment !== nitro)
+    },
+  }
+}
+
+type NitroPackageLoadingOptions = { devServer?: { runner?: string } }
+
+/**
+ * Use one app's effective Nitro runner for both environment configuration and generated imports.
+ * `configureEnvironment` reads the runner after Nitro's `build:before` hooks and saves the decision for `load`.
+ */
+export function createNativePackageLoading(ssrPackageEntries: readonly string[] = []) {
+  let nitro: { options: NitroPackageLoadingOptions } | undefined
+  let native = false
+  let nativeSsr = false
+  const ssrDistDirs = ssrPackageEntries.map(entry => dirname(fileURLToPath(entry)).replace(/\\/g, "/") + "/")
+  return {
+    nitro: {
+      setup(instance: { options: NitroPackageLoadingOptions }): void {
+        nitro = instance
+      },
+    },
+    configureEnvironment(name: string, env: { command: string, isSsrTargetWebworker?: boolean }, options?: EnvironmentOptions): boolean {
+      if (name === "ssr") {
+        nativeSsr = env.command === "serve" && !env.isSsrTargetWebworker && !options?.resolve?.conditions?.some(condition =>
+          condition === "worker" || condition === "workerd" || condition === "browser" || condition === "edge-light" || condition === "deno",
+        )
+      }
+      if (name !== "nitro") return false
+      const runner = nitro?.options.devServer?.runner || process.env.NITRO_DEV_RUNNER || "node-worker"
+      native = env.command === "serve" && (runner === "node-worker" || runner === "node-process")
+      return native
+    },
+    load(id: string, environmentName: string | undefined): string | undefined {
+      if (environmentName === "nitro" && native) return loadNativePackageModule(id)
+      if (environmentName === "ssr" && nativeSsr && ssrDistDirs.length) {
+        const file = id.startsWith("file:") ? fileURLToPath(id) : id
+        const path = file.replace(/\\/g, "/")
+        if (/^vitehub-grants(?:-[\w-]+)?\.js$/.test(basename(path)) && ssrDistDirs.some(dir => dirname(path) + "/" === dir)) {
+          return reexportNativeModule(file)
+        }
+      }
+    },
+  }
+}
+
+// The installed dist files of the packages that Node loads in `vite dev`. A linked workspace package is outside
+// `node_modules`, and Vite inlines it, so its files keep loading through Vite.
+const nativePackageDistFile = /\/node_modules\/@vite-hub\/(?:agent|connections|runtime|workspace)\/dist\/.+\.js$/
+
+/**
+ * Generated code imports the runtime files of its owner by path. Vite gives Node only bare package names, so in the
+ * Nitro environment of `vite dev` it would inline a second copy of a package that Node already loaded, with its own
+ * registries. This returns a module that lets Node load the file instead, so the app and the generated code share one
+ * instance. Use it as the `load` hook result for the file. It returns nothing for other files and environments.
+ */
+function loadNativePackageModule(id: string): string | undefined {
+  // A dynamic import that Vite cannot analyze reaches the hook as a `file:` URL.
+  const file = id.startsWith("file:") ? fileURLToPath(id) : id
+  if (!nativePackageDistFile.test(file.replace(/\\/g, "/"))) return
+  return reexportNativeModule(file)
+}
+
+function reexportNativeModule(file: string): string {
+  const url = JSON.stringify(pathToFileURL(realpathSync(file)).href)
+  const hasDefault = /^export\s+default\b|^export\s*\{[^}]*\bdefault\s*[,}]/m.test(readFileSync(file, "utf8"))
+  // Vite's module runner gives a `data:` import to Node unchanged, and Node resolves its absolute `file:` import.
+  const native = JSON.stringify(`data:text/javascript,${encodeURIComponent(`export * from ${url}${hasDefault ? `\nexport { default } from ${url}` : ""}`)}`)
+  return `export * from ${native}\n${hasDefault ? `export { default } from ${native}\n` : ""}`
+}
+
+/** A generated module, and the package export that receives it when Node loads the package in `vite dev`. */
+export interface NativePackageInstall {
+  /** The generated module, such as `./registry.mjs`. Omit it to clear a previous installation. */
+  module?: string
+  /** The package entry that exports `install`. */
+  from: string
+  /** The export that receives the module namespace. */
+  install: string
+}
+
+/**
+ * Render a Nitro plugin for `vite dev` that hands generated modules to the packages that read them.
+ * A package that Node loads resolves its `#vitehub/*` imports to its own fallback module, which keeps what the plugin
+ * installs. The install runs when Nitro evaluates the plugin, so it runs again when a reload re-evaluates a module.
+ */
+export function renderNativePackageInstallPlugin(installs: readonly NativePackageInstall[]): string {
+  return [
+    ...installs.flatMap(({ from, install, module }, index) => [
+      `import { ${install} as viteHubInstall${index} } from ${JSON.stringify(from)}`,
+      ...(module ? [`import * as viteHubModule${index} from ${JSON.stringify(module)}`] : []),
+    ]),
+    "",
+    ...installs.map(({ module }, index) => `viteHubInstall${index}(${module ? `viteHubModule${index}` : "undefined"})`),
+    "",
+    "export default function viteHubNativePackagesPlugin() {}",
+    "",
+  ].join("\n")
+}
+
 interface NitroVercelConfig {
   environments?: Record<string, { build?: { outDir?: string } }>
   nitro?: { preset?: string }
@@ -82,7 +242,161 @@ interface NitroVercelConfig {
 export const VITEHUB_NITRO_CONFIG_CONTEXT = "__vitehubNitroConfigContext" as const
 export const VITEHUB_GENERATED_ROOT = "__vitehubGeneratedRoot" as const
 export const VITEHUB_PROJECT_ROOT = "__vitehubProjectRoot" as const
+/** The application's mount path, which can differ from Nuxt's Vite asset base. */
+export const VITEHUB_APP_BASE_URL = "__vitehubAppBaseURL" as const
+/**
+ * Server directories that ViteHub scans for Definitions. The first entry is the application.
+ * Later entries are Nuxt layers in Nuxt priority order.
+ */
 export const VITEHUB_SERVER_DIRS = "__vitehubServerDirs" as const
+/**
+ * Server Env declarations that ViteHub features add before `hubEnv()` builds the registry, such as the Server Env of
+ * discovered Channels. The application's `env.server` wins field by field.
+ */
+export const VITEHUB_ENV_SERVER = "__vitehubEnvServer" as const
+
+/** A host variable that a ViteHub package reads for the provider that the application configured. */
+export interface PackageServerEnvField {
+  /** The host variable names, in read order. The first name that is set supplies the value. */
+  names: readonly string[]
+  /** One sentence that says what the value unlocks. `inspectServerEnv()` and Setup pages show it. */
+  description: string
+  secret: boolean
+  sourcePatterns?: Record<string, string>
+}
+
+/** Server Env fields by key. A nested object groups the fields of one store or Definition. */
+export interface PackageServerEnvFields { [key: string]: PackageServerEnvField | PackageServerEnvFields }
+
+function isPackageServerEnvField(value: PackageServerEnvField | PackageServerEnvFields): value is PackageServerEnvField {
+  return Array.isArray(value.names)
+}
+
+/** The kind of a contributed field. `hubEnv()` declares it as an optional `env()` with a non-canonical source. */
+export const PACKAGE_SERVER_ENV_FIELD = "vitehub-package-env-field" as const
+function packageServerEnvDeclarations(fields: PackageServerEnvFields): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(fields).flatMap(([key, field]) => {
+    if (!isPackageServerEnvField(field)) {
+      const group = packageServerEnvDeclarations(field)
+      return Object.keys(group).length ? [[key, group]] : []
+    }
+    return [[key, { kind: PACKAGE_SERVER_ENV_FIELD, names: [...field.names], description: field.description, secret: field.secret, sourcePatterns: field.sourcePatterns }]]
+  }))
+}
+function isServerEnvGroup(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && value.kind !== "env-variable" && value.kind !== PACKAGE_SERVER_ENV_FIELD
+}
+
+function mergeServerEnvGroups(base: Record<string, unknown>, added: Record<string, unknown>): Record<string, unknown> {
+  const merged = { ...base }
+  for (const [key, value] of Object.entries(added)) {
+    const current = merged[key]
+    merged[key] = isServerEnvGroup(current) && isServerEnvGroup(value) ? mergeServerEnvGroups(current, value) : current ?? value
+  }
+  return merged
+}
+
+/**
+ * Declare in Server Env the host variables that a package reads for its configured provider, under
+ * `env.server.<group>`, so `inspectServerEnv()` and Setup pages list them with a description. Each value is optional:
+ * the package reports a missing value when it uses the provider, and `deployment.json` keeps the deploy rule. The
+ * source claims no canonical name, so the application can also read the variable under its own key. Declarations
+ * that another feature already added at the same path stay, and the application's `env.server` wins field by field.
+ */
+export function contributeServerEnv(config: object, group: string, fields: PackageServerEnvFields): void {
+  const declarations = packageServerEnvDeclarations(fields)
+  if (!Object.keys(declarations).length) return
+  const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER)
+  const server = isRecord(contributed) ? contributed : {}
+  Reflect.set(config, VITEHUB_ENV_SERVER, mergeServerEnvGroups(server, { [group]: declarations }))
+}
+
+const deferredServerEnv = "__vitehubDeferredServerEnv"
+
+type ServerEnvContributor = (config: UserConfig) => void
+
+function serverEnvContributors(config: object): ServerEnvContributor[] {
+  const contributors: unknown = Reflect.get(config, deferredServerEnv)
+  return Array.isArray(contributors) ? contributors : []
+}
+
+/** Register a contribution that needs the root returned by application config hooks. */
+export function deferServerEnv(config: object, contribute: ServerEnvContributor): void {
+  Reflect.set(config, deferredServerEnv, [...serverEnvContributors(config), contribute])
+}
+
+/** Collect static and deferred Server Env declarations without changing the config. */
+export function collectServerEnv(config: object): unknown {
+  const collected = { ...config }
+  for (const contribute of serverEnvContributors(config)) contribute(collected)
+  return Reflect.get(collected, VITEHUB_ENV_SERVER)
+}
+/** The deployment host that `vitehub()` selected, such as `"cloudflare"`. */
+export const VITEHUB_DEPLOYMENT_HOST = "__vitehubDeploymentHost" as const
+/**
+ * Feature options that `vitehub()` and `vite-hub/nuxt` resolve for owner plugins during config hooks, such as the Queue
+ * provider of the host. Apps set features only in `vitehub()`, so this key is private.
+ */
+export const VITEHUB_FEATURES = "__vitehubFeatures" as const
+
+/** The features whose resolved options ViteHub passes to their owner plugins through the Vite config. */
+export type ViteHubResolvedFeature = "blob" | "database" | "queue" | "rateLimit" | "sandboxTask"
+
+/** The options that ViteHub resolved for a feature on this Vite config. The owner plugin names their type. */
+export function getResolvedFeatureOptions<T>(config: object, feature: ViteHubResolvedFeature): T | undefined {
+  const features: unknown = Reflect.get(config, VITEHUB_FEATURES)
+  if (!features || typeof features !== "object") return undefined
+  // SAFETY: Only ViteHub writes this private key, with the option type of the owner plugin for each feature.
+  return Reflect.get(features, feature) as T | undefined
+}
+
+/** Passes resolved options of a feature to its owner plugin. Call it from a config hook, before the owner reads them. */
+export function setResolvedFeatureOptions(config: object, feature: ViteHubResolvedFeature, value: unknown): void {
+  const features: unknown = Reflect.get(config, VITEHUB_FEATURES)
+  Reflect.set(config, VITEHUB_FEATURES, { ...(features && typeof features === "object" ? features : {}), [feature]: value })
+}
+
+/** The deployment host that `vitehub()` selected on this Vite config. */
+export function getDeploymentHost(config: object): string | undefined {
+  const host: unknown = Reflect.get(config, VITEHUB_DEPLOYMENT_HOST)
+  return typeof host === "string" ? host : undefined
+}
+/**
+ * Set by `vite-hub/nuxt` when it replays Vite config hooks for `nuxt prepare`. Prepare uses `command: "build"` to write
+ * the same types as the build, but it builds nothing.
+ */
+export const VITEHUB_PREPARE = "__vitehubPrepare" as const
+
+/** Reports a Vite config hook call for a production build. `nuxt prepare` is not a build: it only writes types. */
+export function isProductionBuild(config: object, environment: { command: string } | undefined): boolean {
+  return environment?.command === "build" && Reflect.get(config, VITEHUB_PREPARE) !== true
+}
+
+/**
+ * Lists the server directory of the application and of each Nuxt layer it extends.
+ * The application comes first. Layers follow in Nuxt priority order, like Nuxt's own Nitro scan directories.
+ */
+export function resolveNuxtServerDirs(options: NuxtServerDirOptions): string[] | undefined {
+  const appRoot = options.rootDir ? resolve(options.rootDir) : undefined
+  let appDirectory = options.serverDir ? resolve(options.serverDir) : undefined
+  const layerDirectories: string[] = []
+  for (const layer of options._layers ?? []) {
+    const root = layer.config?.rootDir ?? layer.cwd
+    const isApp = Boolean(root && appRoot && resolve(root) === appRoot)
+    if (isApp && appDirectory) continue
+    // Nuxt resolves the application layer from its own options, as `getLayerDirectories()` in `@nuxt/kit` does.
+    const config = isApp ? options : layer.config ?? {}
+    const sourceDir = config.srcDir ?? layer.cwd ?? root
+    if (!sourceDir) continue
+    const directory = resolve(sourceDir, config.serverDir ?? "server")
+    if (isApp) appDirectory = directory
+    else layerDirectories.push(directory)
+  }
+  // The first entry always stands for the application, so layers never take its precedence.
+  if (!appDirectory && layerDirectories.length && appRoot) appDirectory = resolve(appRoot, "server")
+  const directories = [...new Set([...(appDirectory ? [appDirectory] : []), ...layerDirectories])]
+  return directories.length ? directories : undefined
+}
 
 function includesNitroVitePlugin(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(includesNitroVitePlugin)
@@ -107,7 +421,7 @@ export function resolveNitroVercelFunctionName(
   const clientOutDir = config.environments?.client?.build?.outDir
   const vercel = preset
     ? preset.startsWith("vercel")
-    : env.VITEHUB_HOSTING === "vercel"
+    : env.VITEHUB_HOST === "vercel"
       || Boolean(env.VERCEL)
       || Boolean(clientOutDir && /(^|[/\\])\.vercel[/\\]output([/\\]|$)/.test(clientOutDir))
   return nitro && vercel
@@ -115,19 +429,14 @@ export function resolveNitroVercelFunctionName(
     : undefined
 }
 
-export function shouldSkipViteProviderBuild(command: "build" | "serve" | undefined, mode?: string): boolean {
-  return command === "serve" || mode === "e2e"
+export function shouldSkipViteProviderBuild(command: "build" | "serve" | undefined): boolean {
+  return command === "serve"
 }
 
 // Vite concatenates arrays when it merges a config hook result. Return only the missing pattern.
 export function generatedViteHubWatchIgnoredAddition(ignored: WatchIgnoredValue): string[] | undefined {
   const values = Array.isArray(ignored) ? ignored : [ignored]
   return values.includes(generatedViteHubFilesPattern) ? undefined : [generatedViteHubFilesPattern]
-}
-
-/** Compatibility name used by Vite config hooks. Vite concatenates array values while merging config hooks. */
-export function mergeGeneratedViteHubWatchIgnored(ignored: WatchIgnoredValue): string[] | undefined {
-  return generatedViteHubWatchIgnoredAddition(ignored)
 }
 
 export function resolveViteHubProjectRoot(root: string, options: { projectRoot?: string } = {}): string {
@@ -138,7 +447,7 @@ export function resolveViteHubProjectRoot(root: string, options: { projectRoot?:
 
   if (basename(resolvedRoot) === "app") {
     const parent = dirname(resolvedRoot)
-    if (parent !== sharedTemporaryRoot && hasProjectRootDirectoryMarker(parent)) return parent
+    if (parent !== sharedTemporaryRoot && (hasProjectRootDirectoryMarker(parent) || hasProjectRootFileMarker(parent, ["nuxt.config.ts", "nuxt.config.mts", "nuxt.config.js", "nuxt.config.mjs"]))) return parent
   }
 
   let current = resolvedRoot
@@ -158,7 +467,7 @@ export function resolveViteHubGeneratedRoot(config: {
 }): string {
   return config[VITEHUB_GENERATED_ROOT]
     ? resolve(config[VITEHUB_GENERATED_ROOT])
-    : resolve(config.root ?? process.cwd(), ".vitehub")
+    : resolve(resolveViteHubProjectRoot(config.root ?? process.cwd()), ".vitehub")
 }
 
 function hasProjectRootDirectoryMarker(root: string): boolean {
@@ -167,7 +476,7 @@ function hasProjectRootDirectoryMarker(root: string): boolean {
       if (statSync(resolve(root, ...marker)).isDirectory()) return true
     }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+      if (!isMissingProjectMarker(error)) throw error
     }
   }
   return false
@@ -175,15 +484,36 @@ function hasProjectRootDirectoryMarker(root: string): boolean {
 
 function hasProjectRootMarker(root: string): boolean {
   if (hasProjectRootDirectoryMarker(root)) return true
-  for (const marker of projectRootFileMarkers) {
+  return hasProjectRootFileMarker(root, projectRootFileMarkers.flat())
+}
+
+function hasProjectRootFileMarker(root: string, markers: string[][] | string[]): boolean {
+  for (const marker of markers) {
+    const path = Array.isArray(marker) ? marker : [marker]
     try {
-      if (statSync(resolve(root, ...marker)).isFile()) return true
+      if (statSync(resolve(root, ...path)).isFile()) return true
     }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+      if (!isMissingProjectMarker(error)) throw error
     }
   }
   return false
+}
+
+function isMissingProjectMarker(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code
+  return code === "ENOENT" || code === "ENOTDIR"
+}
+
+/**
+ * Whether the app at `root` installs `name`, in its own `node_modules` or one of its parents. `require.resolve` would
+ * also read `NODE_PATH`, which pnpm bin scripts point at every hoisted package.
+ */
+export function installsPackage(root: string, name: string): boolean {
+  for (let directory = resolve(root); ; directory = dirname(directory)) {
+    if (existsSync(resolve(directory, "node_modules", name, "package.json"))) return true
+    if (dirname(directory) === directory) return false
+  }
 }
 
 export function viteHubEnvAmbientTypesPath(root: string): string {
@@ -216,4 +546,43 @@ export function createViteHubEnvImportAliases(root: string): Record<string, stri
     [VITEHUB_ENV_SERVER_ID]: viteHubEnvServerModulePath(root),
     [VITEHUB_ENV_DESCRIPTION_ID]: viteHubEnvDescriptionModulePath(root),
   }
+}
+
+const publishedDevServers = new WeakSet<NonNullable<ViteDevServer["httpServer"]>>()
+
+/**
+ * Tell `vitehub` commands where this dev server listens: `.vitehub/dev-server.json` in the project root, removed when
+ * the server closes. A host that runs Vite in middleware mode has no listening server and writes nothing.
+ */
+export function publishViteHubDevServer(server: ViteDevServer): void {
+  const http = server.httpServer
+  // In middleware mode another server owns the listener and publishes it, as the Nuxt module does.
+  if (!http || server.config.server.middlewareMode || publishedDevServers.has(http)) return
+  publishedDevServers.add(http)
+  const root = resolve(server.config.root)
+  let publishedUrl: string | undefined
+  const write = () => {
+    const address = http.address()
+    if (!address || typeof address === "string") return
+    const host = address.address === "::" || address.address === "0.0.0.0" ? "localhost" : address.family === "IPv6" ? `[${address.address}]` : address.address
+    const url = server.resolvedUrls?.local[0] ?? `${server.config.server.https ? "https" : "http"}://${host}:${address.port}${server.config.base}`
+    try {
+      writeViteHubDevServerFile(root, { root, url })
+      publishedUrl = url
+    }
+    catch {
+      // A read-only project root only means commands must pass --url.
+    }
+  }
+  const remove = () => {
+    try {
+      if (publishedUrl && readViteHubDevServerFile(root)?.url === publishedUrl) removeViteHubDevServerFile(root)
+    }
+    catch {
+      // The file is advisory.
+    }
+  }
+  if (http.listening) write()
+  else http.once("listening", write)
+  http.once("close", remove)
 }

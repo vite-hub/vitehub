@@ -1,114 +1,251 @@
+import { BinCmdOperator, LangVariant, RedirOperator, createSourceIndex, walk, type File, type Stmt, type Word, type WordPart } from "sh-syntax"
+
 import { shellErrorDiagnostics } from "../error-diagnostics.ts"
+import { parseShell } from "./sh-syntax.ts"
 
-export function parseShellCommand(command: string, mode: "execution" | "inspection" = "execution"): string[] {
-  const words: string[] = []
-  let current = ""
-  let wordStarted = false
-  let quote: "'" | "\"" | undefined
-  let escaped = false
+type SourceIndex = (byteOffset: number) => number
 
-  for (let index = 0; index < command.length; index += 1) {
-    const char = command[index]!
-    if (escaped) {
-      if (char !== "\n") {
-        current += char
-        wordStarted = true
-      }
-      escaped = false
-      continue
-    }
-    if (quote) {
-      if (char === quote) quote = undefined
-      else {
-        if (char === "\\" && quote === '"' && /[\\$`"\n]/.test(command[index + 1] ?? "")) escaped = true
-        else current += char
-      }
-      wordStarted = true
-      continue
-    }
-    if (char === "\\") {
-      escaped = true
-      continue
-    }
-    if (char === "'" || char === "\"") {
-      quote = char
-      wordStarted = true
-      continue
-    }
-    if (/\s/.test(char)) {
-      if (wordStarted) {
-        words.push(current)
-        current = ""
-        wordStarted = false
-      }
-      continue
-    }
-    current += char
-    wordStarted = true
-  }
-
-  if (mode === "execution") {
-    if (escaped) {
-      current += "\\"
-      wordStarted = true
-    }
-    if (quote) throw shellErrorDiagnostics.SHELL_R0003({ message: "unterminated quote" })
-  }
-  if (wordStarted) words.push(current)
-  return words
+export function wordText(word: Word, source: string, toIndex: SourceIndex = createSourceIndex(source)): string {
+  return word.parts.map(part => wordPartText(part, source, toIndex, false)).join("")
 }
 
-export function splitShellCommandSegments(command: string) {
-  const segments: Array<{ command: string, followsPipe: boolean, separatorAfter?: "&&" | "||" | "|" | ";" | "\n" }> = []
-  let current = ""
-  let quote: "'" | "\"" | undefined
-  let escaped = false
+function wordPartText(part: WordPart, source: string, toIndex: SourceIndex, doubleQuoted: boolean): string {
+  switch (part.type) {
+    case "Lit":
+      return doubleQuoted ? unescapeDoubleQuoted(part.value) : unescapeUnquoted(part.value)
+    case "SglQuoted":
+      return part.value
+    case "DblQuoted":
+      return part.parts.map(nested => wordPartText(nested, source, toIndex, true)).join("")
+    default:
+      return source.slice(toIndex(part.start), toIndex(part.end))
+  }
+}
+
+function unescapeUnquoted(value: string): string {
+  return value.replace(/\\(\n|.)/gs, (_, next: string) => next === "\n" ? "" : next)
+}
+
+function unescapeDoubleQuoted(value: string): string {
+  let result = ""
+  for (let index = 0; index < value.length; index++) {
+    const char = value[index]!
+    if (char === "\\" && index + 1 < value.length && /[\\$`"\n]/.test(value[index + 1]!)) {
+      const next = value[index + 1]!
+      if (next !== "\n") result += next
+      index += 1
+      continue
+    }
+    result += char
+  }
+  return result
+}
+
+export async function parseShellCommand(command: string, mode: "execution" | "inspection" = "execution"): Promise<string[]> {
+  let file
+  try {
+    file = await parseShell(command, {
+      recoverErrors: mode === "inspection" ? 1 : 0,
+      variant: LangVariant.LangBash,
+    })
+  }
+  catch (error) {
+    if (mode === "inspection") return []
+    throw shellErrorDiagnostics.SHELL_R0003({
+      message: error instanceof Error ? error.message : "invalid shell command",
+    })
+  }
+
+  const stmt = file.stmts[0]
+  return stmt ? statementWords(stmt, command, createSourceIndex(command)) : []
+}
+
+function statementWords(stmt: Stmt, command: string, toIndex: SourceIndex, negated = stmt.negated): string[] {
+  const words = commandWords(stmt, command, toIndex)
+  return negated && words[0] !== "!" ? ["!", ...words] : words
+}
+
+function commandWords(stmt: Stmt, command: string, toIndex: SourceIndex): string[] {
+  const call = stmt.cmd
+  if (call?.type === "FuncDecl") return [`${call.name?.value ?? ""}()`]
+  if (call?.type !== "CallExpr") {
+    const firstToken = command.slice(toIndex(stmt.start), toIndex(stmt.end)).trim().match(/^\S+/)
+    return firstToken ? [firstToken[0]] : []
+  }
+
+  return [
+    ...call.assigns.map(assign => command.slice(toIndex(assign.start), toIndex(assign.end))),
+    ...call.args.map(arg => wordText(arg, command, toIndex)),
+    ...stmt.redirs.map(redir => command.slice(toIndex(redir.start), toIndex((redir.hdoc ? redir.word : redir)?.end ?? redir.end))),
+  ]
+}
+
+export interface ShellCommandSegment {
+  command: string
+  followsPipe: boolean
+  invalid?: boolean
+  separatorAfter?: "&&" | "||" | "|" | ";" | "\n"
+  words: string[]
+}
+
+interface StatementSeparator {
+  kind: NonNullable<ShellCommandSegment["separatorAfter"]>
+  offset: number
+  length: number
+}
+
+export async function splitShellCommandSegments(command: string): Promise<ShellCommandSegment[]> {
+  let file
+  try {
+    file = await parseShell(command, { keepComments: true, variant: LangVariant.LangBash })
+  }
+  catch {
+    return [{ command, followsPipe: false, invalid: true, words: [] }]
+  }
+  const toIndex = createSourceIndex(command)
+  if (hasUnterminatedHeredoc(file)) {
+    return [{ command, followsPipe: false, invalid: true, words: [] }]
+  }
+  const leaves: StatementLeaf[] = []
+  file.stmts.forEach((stmt, index) => {
+    flattenStatement(stmt, statementSeparator(file.stmts, index, command, toIndex), toIndex, leaves)
+  })
+
+  const segments: ShellCommandSegment[] = []
+  let cursor = 0
   let followsPipe = false
+  for (const { negated, stmt, separator } of leaves) {
+    const trailingComment = stmt.comments.find(comment => comment.start >= stmt.end)
+    const rawEnd = separator?.offset ?? (trailingComment ? toIndex(trailingComment.start) : toIndex(stmt.end))
+    const raw = stripLineContinuations(command.slice(cursor, Math.max(cursor, rawEnd)))
+    segments.push({
+      command: raw,
+      followsPipe,
+      ...(separator ? { separatorAfter: separator.kind } : {}),
+      words: statementWords(stmt, command, toIndex, negated),
+    })
+    if (separator) cursor = separator.offset + separator.length
+    followsPipe = separator?.kind === "|"
+  }
+  return segments
+}
+
+function hasUnterminatedHeredoc(file: File): boolean {
+  let unterminated = false
+  walk(file, (node) => {
+    if (node.type === "Redirect" && (node.op === RedirOperator.Hdoc || node.op === RedirOperator.DashHdoc) && node.closePos.offset === 0) {
+      unterminated = true
+    }
+    return !unterminated
+  })
+  return unterminated
+}
+
+interface StatementLeaf {
+  negated: boolean
+  separator?: StatementSeparator
+  stmt: Stmt
+}
+
+function flattenStatement(
+  stmt: Stmt,
+  outer: StatementSeparator | undefined,
+  toIndex: SourceIndex,
+  leaves: StatementLeaf[],
+  negated = false,
+) {
+  if (stmt.cmd?.type === "BinaryCmd") {
+    const operator = binaryOperator(stmt.cmd.op, toIndex(stmt.cmd.opPos.offset))
+    flattenStatement(stmt.cmd.x!, operator, toIndex, leaves, negated || stmt.negated)
+    flattenStatement(stmt.cmd.y!, outer, toIndex, leaves)
+    return
+  }
+  leaves.push({ negated: negated || stmt.negated, stmt, ...(outer ? { separator: outer } : {}) })
+}
+
+function statementSeparator(
+  stmts: Stmt[],
+  index: number,
+  command: string,
+  toIndex: SourceIndex,
+): StatementSeparator | undefined {
+  const stmt = stmts[index]!
+  if (stmt.semicolon.offset > 0) return { kind: ";", offset: toIndex(stmt.semicolon.offset), length: 1 }
+  const next = stmts[index + 1]
+  if (!next) return undefined
+  for (let offset = toIndex(stmt.end); offset < toIndex(next.start); offset++) {
+    if (command[offset] === "\n") return { kind: "\n", offset, length: 1 }
+  }
+  return undefined
+}
+
+function binaryOperator(op: number, offset: number): StatementSeparator | undefined {
+  switch (op) {
+    case BinCmdOperator.Pipe:
+      return { kind: "|", offset, length: 1 }
+    case BinCmdOperator.PipeAll:
+      return { kind: "|", offset, length: 2 }
+    case BinCmdOperator.AndStmt:
+      return { kind: "&&", offset, length: 2 }
+    case BinCmdOperator.OrStmt:
+      return { kind: "||", offset, length: 2 }
+    default:
+      return undefined
+  }
+}
+
+function stripLineContinuations(command: string) {
+  let result = ""
+  let quote: "'" | "\"" | undefined
+  let ansiCQuoted = false
+  let escaped = false
+  let comment = false
   for (let index = 0; index < command.length; index++) {
     const char = command[index]!
+    if (comment) {
+      result += char
+      if (char === "\n") comment = false
+      continue
+    }
     if (escaped) {
-      current += char
+      if (char === "\n" && !ansiCQuoted) {
+        result = result.slice(0, -1)
+        escaped = false
+        continue
+      }
+      result += char
       escaped = false
       continue
     }
-    if (char === "\\") {
-      current += char
+    if (char === "\\" && (quote !== "'" || ansiCQuoted)) {
+      result += char
       escaped = true
       continue
     }
     if (quote) {
-      if (char === quote) quote = undefined
-      current += char
+      if (char === quote) {
+        quote = undefined
+        ansiCQuoted = false
+      }
+      result += char
+      continue
+    }
+    if (char === "$" && command[index + 1] === "'") {
+      quote = "'"
+      ansiCQuoted = true
+      result += "$'"
+      index += 1
+      continue
+    }
+    if (char === "#" && (index === 0 || /[\s;|&()]/.test(command[index - 1]!))) {
+      comment = true
+      result += char
       continue
     }
     if (char === "'" || char === "\"") {
       quote = char
-      current += char
-      continue
     }
-    const next = command[index + 1]
-    if (char === "&" && next === "&") {
-      segments.push({ command: current, followsPipe, separatorAfter: "&&" })
-      current = ""
-      followsPipe = false
-      index += 1
-      continue
-    }
-    if (char === "|" && next === "|") {
-      segments.push({ command: current, followsPipe, separatorAfter: "||" })
-      current = ""
-      followsPipe = false
-      index += 1
-      continue
-    }
-    if (char === "|" || char === ";" || char === "\n") {
-      segments.push({ command: current, followsPipe, separatorAfter: char })
-      current = ""
-      followsPipe = char === "|"
-      continue
-    }
-    current += char
+    result += char
   }
-  segments.push({ command: current, followsPipe })
-  return segments
+  return result
 }

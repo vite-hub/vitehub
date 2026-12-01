@@ -3,55 +3,82 @@ title: Tool List
 description: "Render Agent tool contracts with labels, schemas, MCP origin, and call counts."
 navigation.order: 35
 navigation.group: Agent work
-icon: i-ph-wrench-light
+icon: i-lucide-wrench
 ---
 
-`AgentToolList` renders a list of tool contracts. Each tool shows its name, label, icon, and call count. A tool with a description or schemas expands to show them, with a table of input fields. Use it to show which tools an Agent had and which it used. The inspectors use it, and the Capability reference pages in these docs use it too.
+`ToolList` shows a list of tool contracts (what each tool takes and returns). Use it to show which tools an Agent had and which it used. The inspectors and the Capability reference pages in these docs use it.
 
-::component-preview{name="ToolListExample"}
+::example{name="ToolListExample" height=20}
 ::
+
+## Installation
+
+Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the component. In Vue with Vite, import it from `vite-hub/ui`:
+
+```ts
+import { ToolList } from "vite-hub/ui";
+```
 
 ## Usage
 
-```vue
-<AgentToolList :tools="configuration.tools" :calls="{ search_meals: 3 }" @select="showFirstCall" />
+```ts
+import { ToolList, type AgentToolInspection } from "vite-hub/ui";
 ```
 
-## Examples
+```vue
+<template>
+  <ToolList :tools="configuration.tools" :calls="{ search_meals: 3 }" @select="showFirstCall" />
+</template>
+```
 
-### Contracts without usage
+## Features
 
-Leave out `calls` to show the contracts only, for example for a build-time reference. MCP tools show their server and original tool name.
+- Shows the name, label, icon, and call count of each tool.
+- A tool with a description or schemas expands to show them, with a table of input fields.
+- MCP tools show their server and original tool name.
 
-::component-preview{name="ToolListContractsExample"}
+## Contracts Without Usage
+
+Leave out `calls` to show only the contracts, such as for a build-time reference.
+
+::example{name="ToolListContractsExample" height=16}
 ::
 
-## Call counts
+## Call Counts
 
 - Without `calls`, rows show no usage.
-- With `calls`, a used tool shows **n calls**. An unused tool shows a dash with the accessible name **Not used**.
+- With `calls`, a used tool shows **n calls**. An unused tool shows a dash named **Not used**.
 - The count is a button only when you listen to `select`. Selecting it does not toggle the row.
 
-## API reference
+## Accessibility
 
-### AgentToolList
+- Tools with details use native `<details>` disclosures.
+- The call count button has the name **n calls, show the first call**.
+
+## API Reference
+
+### ToolList
+
+Renders tool contracts with optional call counts.
 
 #### Props
 
 | Prop    | Type                                 | Default  | Description                                  |
 | ------- | ------------------------------------ | -------- | -------------------------------------------- |
-| `tools` | `readonly AgentToolInspection[]`     | Required | The tool contracts to render.                |
+| `tools` | `readonly AgentToolInspection[]`     | Required | The tool contracts. |
 | `calls` | `Readonly<Record<string, number>>`   |          | Call counts by tool name.                    |
 
 #### Events
 
 | Event    | Payload        | Description                                       |
 | -------- | -------------- | ------------------------------------------------- |
-| `select` | `name: string` | The viewer selected the call count of a used tool. |
+| `select` | `name: string` | The call count of a used tool was selected. |
 
 #### Types
 
 ```ts
+import type { AgentInspectionValue } from "vite-hub/ui"
+
 interface AgentToolInspection {
   name: string;
   /** Short past-tense label from the tool's title, for example "Searched meals". */
@@ -67,14 +94,9 @@ interface AgentToolInspection {
 }
 ```
 
-Icons render through the `UIcon` component that `createViteHubUI()` registers. Without it, rows show no icon.
-
-## Accessibility
-
-- Tools with details use native `<details>` disclosures.
-- The call count button has the name **n calls, show the first call**.
+Icons use Nuxt UI's `UIcon`. To replace it, see [Nuxt UI components](/docs/ui/installation#nuxt-ui-components).
 
 ## Related
 
-- [Capability inspector](/docs/ui/capability-inspector) groups tools by Capability.
-- [Invocation inspector](/docs/ui/invocation-inspector) lists every tool of a run.
+- [Console](/docs/console) groups the tools of a run by Capability.
+- [Code block](/docs/ui/code-block) shows the input and output of a tool call.

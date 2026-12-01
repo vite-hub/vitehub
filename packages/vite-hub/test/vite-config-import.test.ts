@@ -34,15 +34,15 @@ const config = {
   root: process.cwd(),
   plugins: [vitehub({
     // Queue and Sandbox require a preset that provides both capabilities.
-    preset: "cloudflare",
+    host: "cloudflare",
     agent: true,
     auth: true,
     blob: true,
-    console: true,
+    console: { auth: false },
     database: true,
     kv: true,
     queue: true,
-    sandbox: true,
+    sandboxTask: true,
     schedule: true,
     workflow: true,
     workspace: true,
@@ -50,7 +50,8 @@ const config = {
 }
 const imported = [...loaded]
 await resolveConfig(config, "serve")
-process.stdout.write(JSON.stringify({ imported, resolved: loaded }))
+// The included Nitro starts its dev runner worker while the config resolves, and the probe never closes it.
+process.stdout.write(JSON.stringify({ imported, resolved: loaded }), () => process.exit(0))
 `
 
 function packageName(url: string): string | undefined {
@@ -78,7 +79,6 @@ describe("vite-hub config import", () => {
       const viteEntry = import.meta.resolve("vite")
       const { stdout } = await execFileAsync(process.execPath, [probeFile, entry, viteEntry], {
         cwd: root,
-        env: { ...process.env, VITEHUB_CONSOLE_FIXTURE: "" },
         timeout: 60_000,
       })
       const loaded: unknown = JSON.parse(stdout)
@@ -92,7 +92,7 @@ describe("vite-hub config import", () => {
       expect(deferredPackages.filter(name => importedPackages.has(name))).toEqual([])
       const packages = new Set(resolved.map(packageName))
       expect(requestTimePackages.filter(name => packages.has(name))).toEqual([])
-      await access(join(root, ".vitehub/nitro/console/plugin.mjs"))
+      await access(join(root, ".vitehub/nitro/console/app-dev.mjs"))
     }
     finally {
       await rm(root, { force: true, recursive: true })

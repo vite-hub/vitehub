@@ -1,22 +1,34 @@
 ---
 title: Capabilities
-description: Give an Agent tools and behavior without handing it unrestricted server access.
-navigation.title: Overview
-navigation.order: 101
-navigation.group: Capabilities
+description: Give an Agent the tools and behavior it needs, without full access to your server.
+navigation.title: Capabilities
+navigation.order: 21
+navigation.group: Instructions and tools
 icon: i-lucide-blocks
+navigation.kind: Concepts
 ---
 
-Capabilities give an Agent a named ability through `defineAgent({ capabilities })`.
-They can add tools, triggers, input processing, output metadata, and checks that run before an invocation.
+A Capability gives an Agent one named ability, such as web search, through `defineAgent({ capabilities })`. It can add tools, triggers, input processing, output metadata, and checks that run before an Invocation (one Agent run).
 
-A Capability is not a server primitive.
-Server primitives give trusted app code authority.
-Capabilities decide which operations an Agent Invocation can use.
+App code calls Server Primitives with full trust. A Capability picks which operations the Agent can use. Write the behavior in [Instructions](/docs/agents/instructions) first, then attach the tools it needs.
+
+## Choose a Capability by task
+
+| Task | Start with |
+| --- | --- |
+| Read project files | [Workspace tools](/docs/workspace/agent-capability) and [Skills](/docs/agents/capabilities/skills) |
+| Query application data | [Database](/docs/database/agent-capability), [KV](/docs/kv/agent-capability), or [Blob](/docs/blob/agent-capability) |
+| Search or call an external service | [Web search](/docs/agents/capabilities/web-search), [Fetch](/docs/agents/capabilities/fetch), [OpenAPI](/docs/agents/capabilities/openapi), or [MCP](/docs/agents/capabilities/mcp) |
+| Work the person's open page | [Page](/docs/agents/capabilities/page) |
+| Continue a conversation | [Chat](/docs/agents/capabilities/chat), [Chat History](/docs/agents/chat-history-sessions), and [Memory](/docs/agents/capabilities/memory) |
+| Restrict work | [Access](/docs/agents/capabilities/access), [Budget](/docs/agents/capabilities/budget), and [Rate Limit](/docs/rate-limit/agent-capability) |
+| Inspect cost and results | [Usage](/docs/agents/capabilities/usage), [Diagnostics](/docs/agents/capabilities/diagnostics), and [OTLP](/docs/agents/capabilities/otlp) |
+
+The [official catalog](/docs/agents/capabilities/official) lists more. Write a [custom Capability](/docs/agents/capabilities/custom) for your own tools.
 
 ## Choose the API by its caller
 
-Installing a Server Primitive does not give an Agent access to it. Attach a Capability when the Agent needs that operation.
+Installing a Server Primitive does not give the Agent access. Attach a Capability for that.
 
 | | Server Primitive | Capability |
 | --- | --- | --- |
@@ -25,98 +37,68 @@ Installing a Server Primitive does not give an Agent access to it. Attach a Capa
 | Selection | Application code calls it | The Agent Definition or invocation selects it |
 | Model access | None | Only the operations the Capability contributes |
 
-A Capability does not expose the full Runtime Context or unrestricted host access. Its tools, requirements, policy, and metadata define what the Agent can inspect and use. Application code can still call the same Server Primitives through their server APIs.
-
-## Capability lifecycle
-
-ViteHub applies Capabilities in the order listed or returned by the Agent Definition.
-It validates duplicate ids, checks runtime requirements, applies Capability Trigger Contributions, and then runs configure, prepare, bind, input, resolve, and output phases for each invocation.
-
-`access()` is the only official Capability with a fixed position rule.
-Place it first so later Capabilities receive the restricted Workspace and tool access.
+A Capability never gives the full Runtime Context or host access. Its tools, requirements, policy, and metadata set what the Agent can use. App code still calls the primitives through their server APIs.
 
 ## Attach a Capability
 
-Import official factories from `@vite-hub/agent/capabilities`.
-Import the factory from the Capabilities entry point:
+Import factories from `vite-hub/agent/capabilities`, or `@vite-hub/agent/capabilities` in a standalone package.
 
 ```ts [server/agents/support.ts]
 import { defineAgent } from 'vite-hub/agent'
 import { workspaceShell } from 'vite-hub/agent/capabilities'
+import { file } from 'vite-hub/workspace'
 
 export default defineAgent({
-  driver: { model },
-  workspace,
+  driver: { model: 'openai/gpt-5.1-mini' },
+  workspace: { sources: { policy: file('support.md') } },
   capabilities: [
     workspaceShell({ mode: 'read' }),
   ],
 })
 ```
 
-Attaching a Capability opts the Agent into that ability. Model-facing tool policy defaults to `allow`. Set `policy: 'require-approval'` or `policy: 'deny'` when a tool needs another runtime check. Modes, scopes, allowlists, requirements, and input validation still restrict the operation before policy runs.
+Create `support.md` in the project root first.
 
-Use a callback when invocation context decides the Agent Definition's Capability list. ViteHub calls it once after resolving the Agent Invoker and before Capability setup; Capabilities contributed by the active Channel still compose normally.
+Tool policy defaults to `allow`. Set `policy: 'require-approval'` or `'deny'` when a tool needs another runtime check. Modes, scopes, allowlists, requirements, and input validation still apply before policy.
 
-```ts [server/agents/support.ts]
+To pick Capabilities per run, pass a callback. ViteHub calls it once, after it resolves the Agent Invoker (who started the run) and before Capability setup. Capabilities from the active Channel still apply.
+
+```ts [server/agents/support.ts] fragment
 export default defineAgent({
   driver: { model },
-  capabilities: ({ actor }) => [
+  capabilities: ({ invoker }) => [
     workspaceShell({ mode: 'read' }),
-    ...(actor.meta?.support === true ? [internalDiagnostics] : []),
+    ...(invoker.meta?.support === true ? [internalDiagnostics] : []),
   ],
 })
 ```
 
-Return only invocation-scoped behavior from the callback. Capabilities that contribute Agent Triggers, chat admission, or static Workspace Sources must stay in a static list because ViteHub registers those contributions before an invocation exists.
-
-## Use an Eve extension
-
-ViteHub detects compatible Eve extension packages in a static Capability list and compiles their tools into a Capability. Install the extension, then use its existing factory and options:
-
-```bash
-pnpm add @github-tools/eve-extension
-```
-
-```ts [server/agents/reviewer.ts]
-import github from '@github-tools/eve-extension'
-import { defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  driver: { model },
-  capabilities: [
-    github({ preset: 'code-review' }),
-  ],
-})
-```
-
-`repositoryHost()` and `repositoryHostContext()` are no longer built in. Replace their GitHub tools with the extension above. GitHub Channel invocations still expose trusted pull request context through `pullRequest.read(invocation)` from `vite-hub/agent/channels`; ViteHub no longer creates a provider-neutral repository client or materialized repository context.
-
-The Vite plugin reads the package's Eve manifest and fails the build when a declared contract version is unsupported. The bridge supports one mount per extension package, direct default-import factory calls, static tools, and dynamic tools with one `session.started` or `step.started` handler. It preserves tool schemas, output conversion, and Eve's `always`, `never`, and `once` approval modes. ViteHub maps the supported dynamic handler to Capability tool resolution at the start of each Agent Invocation and uses the invocation's `runId` as the Eve session ID, so every invocation resolves a fresh tool set without relying on process-local state. The built-in HTTP chat route persists pending approvals in its configured Chat state, reconstructs the authoritative tool call server-side, and consumes each response once under a session lock. Client-supplied chat history never creates approval authority. Eve `once` approvals come only from that Chat state for the current invoker and chat session. The route passes them to the Invocation as a request-scoped grant, so Invocation context values, including values set by `admission.context` or `mapInput`, cannot approve a tool. Unsupported dynamic events fail when ViteHub resolves the extension's tools for an Agent Invocation.
-
-This bridge is not yet a complete Eve runtime. Tool and approval contexts do not support `getSandbox()`, `getSkill()`, `getToken()`, or `requireAuth()`; using one throws at runtime. Session authentication and turn sequence metadata are unavailable. A `step.started` handler resolves once per ViteHub Agent Invocation, not before every model step. ViteHub Agent Invocations are not Eve durable sessions, so extensions that depend on one `session.started` resolution spanning several invocations are not supported yet.
+Keep Capabilities that add Agent Triggers, chat admission, or static Workspace Sources in a static list. ViteHub registers those before a run exists.
 
 ## What Capabilities can contribute
 
 | Contribution | What it changes |
 | --- | --- |
-| Requirements | Primitive, Workspace mode, Workspace path, or policy checks that must pass before the Capability applies. |
-| Tools | Model-facing operations exposed only to compatible Agent Drivers. |
+| Requirements | Primitive, Workspace mode, path, or policy checks that must pass first. |
+| Tools | Model operations, for compatible Drivers only. |
 | Provider tools | Provider-native tool requests, such as model web search mode. |
-| Agent Triggers | Product events that start Agent Invocations through the Agent Package trigger API. |
-| Input behavior | Pre-invocation input transforms, transcription, decisions, gates, and rate limits. |
+| Agent Triggers | Events that start runs through the trigger API. |
+| Input behavior | Input transforms, transcription, decisions, gates, and rate limits before the run. |
 | Output behavior | Stream renderers, finish extensions, usage records, titles, and summaries. |
-| Metadata | Inspectable configuration for runtime diagnostics and CLI inspection. |
+| Metadata | Configuration for diagnostics and CLI inspection. |
 
-Capability metadata appears under the Capability id in Agent inspection output. ViteHub keeps JSON values, sorts object keys and Capability ids, drops unsupported or cyclic values, and redacts keys shaped like auth, API keys, credentials, passwords, secrets, or tokens. Metadata must describe configuration or an explicit check result; it must not include Env values, authentication material, or credentials.
+Agent inspection lists every Capability id, and `vitehub agent get` counts them. A Capability that sets `metadata` shows it under its id. ViteHub keeps JSON values, sorts keys and ids, drops unsupported or cyclic values, and redacts keys that look like auth, API keys, credentials, passwords, secrets, or tokens.
 
-Use `defineCapability({ finish })` for metadata read by evals, finish hooks, or channel delivery code after an invocation.
-Agent Evals expose those values through `observation.extensions.get(capabilityId)` and the `hasCapabilityExtension(capabilityId)` scorer.
+> [!WARNING]
+> Metadata must describe configuration or a check result. Never put Env values, authentication material, or credentials in it.
+
+For data read after a run by evals, finish hooks, or Channel delivery, use `defineCapability({ finish })`. Agent Evals read it with `observation.extensions.get(capabilityId)` and the `hasCapabilityExtension(capabilityId)` scorer.
 
 ## Finish without the Driver
 
-A Capability `input` phase can finish an Invocation only with a `Response`. When app code decides the result for some inputs, such as mail rules that label an email before a model runs, use `defineAgent({ data, intercept })` instead. `intercept` returns a typed value that becomes the Invocation output, and `runAgent()` types its output as the union of that value and the Driver output.
+A Capability `input` phase can finish an Invocation only with a `Response`. When app code decides the result for some inputs, such as mail rules that label an email before a model runs, use `defineAgent({ data, intercept })` instead. `intercept` returns a typed value that becomes the Invocation output, and `runAgent()` types `result.output` as the union of that value and the Driver output.
 
-```ts [server/agents/labeller.ts]
+```ts [server/agents/labeller.ts] fragment
 export default defineAgent({
   data: email,
   intercept: ({ data }) => data.from.endsWith('@github.com') ? { source: 'rule' as const, label: 'GitHub' } : undefined,
@@ -128,14 +110,22 @@ Read [Finish before the Driver](/docs/agents/agent-definitions#finish-before-the
 
 ## Driver support
 
-A model-backed Agent Driver can consume model-facing tools and Provider Tool contributions.
-A provider-backed Agent Driver receives Agent tools through the private MCP bridge and scoped Workspace behavior. Provider-backed Drivers do not support model-specific Capability Provider Tool contributions such as `webSearch({ mode: 'model' })`.
-A custom-run-backed Agent Driver receives prepared input and invocation context; the `driver.run` implementation decides which Capability outputs to read.
+- **Model-backed** Drivers use model tools and Provider Tools (tools the provider runs, such as model web search).
+- **Provider-backed** Drivers get Agent tools through a private MCP bridge and scoped Workspace behavior. They do not support model-specific Provider Tools such as `webSearch({ mode: 'model' })`.
+- **Custom-run** Drivers get prepared input and run context. `driver.run` decides which Capability outputs to read.
 
-Free-form guidance about when and why to use a Capability belongs in Agent Driver Instructions or deterministic imported instruction Markdown. Tool descriptions and schemas remain part of the model-facing tool contract.
+Put guidance on when to use a Capability in the Driver Instructions or deterministic imported instruction Markdown. Tool descriptions and schemas stay part of the model's tool contract.
+
+## Capability lifecycle
+
+ViteHub applies Capabilities in list order. It checks duplicate ids and runtime requirements, applies trigger contributions, then runs configure, prepare, bind, input, resolve, and output for each run.
+
+Only `access()` has a fixed position: first, so later Capabilities get the restricted Workspace and tools.
 
 ## Next steps
 
 - [Official capabilities](/docs/agents/capabilities/official)
 - [Custom capabilities](/docs/agents/capabilities/custom)
-- [Agent definitions](/docs/agents/agent-definitions)
+- [Instructions](/docs/agents/instructions)
+- [Chat History and sessions](/docs/agents/chat-history-sessions)
+- [Workspace context](/docs/agents/workspace-context)

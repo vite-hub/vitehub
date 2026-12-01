@@ -2,12 +2,15 @@ import { channelDeliveryHandlers } from "../src/internal/channel-delivery-handle
 import { describe, expect, it } from "vitest"
 
 import { createAiSdkAdapter } from "../src/ai-sdk.ts"
-import { discord, teams, telegram } from "../src/channels.ts"
-import { createAgentInspectionMetadata, defineAgent, resolveAgentInspectionMetadata, runAgent, runAgentTrigger } from "../src/index.ts"
+import { channelAdapter, discord, teams, telegram } from "../src/channels.ts"
+import { defineAgent, runAgentTrigger } from "../src/index.ts"
+import { createAgentInspectionMetadata, resolveAgentInspectionMetadata } from "../src/workspace-agent.ts"
+import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { bindMessageChannelInstructions, inheritMessageChannelInstructions, markAuxiliaryMessageChannelInstructionContext, resolveMessageChannelInstructions } from "../src/internal/channels.ts"
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
 import { createMessage } from "../src/messages.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
+import { createExecutionBudget } from "@vite-hub/runtime/internal/execution-budget"
 
 import type { AgentRuntimeContext } from "../src/index.ts"
 
@@ -49,12 +52,18 @@ const outputSchema = {
   },
 }
 
-function createModel() {
+function createModel(withUsage = true) {
   const doGenerateCalls: Array<{ prompt: Array<{ content: string, role: string }>, responseFormat?: unknown }> = []
   return {
     doGenerate: async (options: { prompt: Array<{ content: string, role: string }>, responseFormat?: unknown }) => {
       doGenerateCalls.push(options)
-      return generateResult
+      return withUsage ? generateResult : {
+        ...generateResult,
+        usage: {
+          inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 0, total: 0 },
+          outputTokens: { reasoning: 0, text: 0, total: 0 },
+        },
+      }
     },
     doGenerateCalls,
     doStream: async () => {
@@ -359,7 +368,7 @@ describe("Channel instructions", () => {
       },
     })
 
-    await runAgent(agent, runtime, {
+    await runAgentWithContext(agent, runtime, {
       context: {
         channel: {
           run: { origin: "spoofed", runId: "spoofed" },
@@ -425,7 +434,6 @@ describe("Channel instructions", () => {
 
     // SAFETY: The test supplies every invocation field read by the adapter path under test.
     await adapter.generate({
-      actor: invoker,
       context: createAgentInvocationContextStore({
         "agent.channelInstructions": "Injected Channel instructions.",
       }),
@@ -447,6 +455,44 @@ describe("Channel instructions", () => {
     expect(systemMessages[0]!.content).not.toContain("Injected Channel instructions.")
   })
 
+  it("charges model usage against the Invocation execution budget", async () => {
+    const controlBudget = createExecutionBudget()
+    const budget = createExecutionBudget()
+    try {
+      const controlModel = createModel(false)
+      const controlAdapter = createAiSdkAdapter({
+        // SAFETY: createModel implements the AI SDK methods exercised by this test.
+        model: controlModel as never,
+      })
+      const model = createModel()
+      const adapter = createAiSdkAdapter({ model: model as never })
+      const invoker = { id: "budget-test", kind: "user" }
+
+      const request = {
+        context: createAgentInvocationContextStore(),
+        input: {},
+        invoker,
+        messages: [createMessage({ role: "user", text: "Count this input." })],
+        runtime,
+      }
+      await controlAdapter.generate({ ...request, executionBudget: controlBudget } as never)
+      await adapter.generate({
+        ...request,
+        executionBudget: budget,
+      } as never)
+
+      // AI SDK reports tokens, so the adapter charges the documented four-byte
+      // estimate per token for both input and output, in addition to the
+      // serialized prompt and generated content charged by the middleware.
+      expect(budget.snapshot().usage.inputBytes - controlBudget.snapshot().usage.inputBytes).toBe(12)
+      expect(budget.snapshot().usage.outputBytes - controlBudget.snapshot().usage.outputBytes).toBe(4)
+    }
+    finally {
+      controlBudget.dispose()
+      budget.dispose()
+    }
+  })
+
   it("does not apply final-response guidance to auxiliary model calls", async () => {
     const model = createModel()
     const adapter = createAiSdkAdapter({
@@ -460,7 +506,6 @@ describe("Channel instructions", () => {
 
     // SAFETY: The test supplies every invocation field read by the auxiliary adapter path.
     await adapter.generate(markAuxiliaryMessageChannelInstructionContext({
-      actor: invoker,
       context,
       input: {},
       invoker,
@@ -476,7 +521,74 @@ describe("Channel instructions", () => {
   })
 })
 
- describe("Teams formula guidance", () => {
+describe("Channel instructions option", () => {
+  const ticketRules = "Label each ticket with its product area."
+
+  it("adds the instructions of a custom Channel to the Invocations it starts", async () => {
+    const model = createModel()
+    const agent = defineAgent({
+      channels: {
+        tickets: channelAdapter("tickets", {
+          instructions: ticketRules,
+          messages: false,
+          triggers: {
+            opened: { invoke: () => ({ input: { messages: [createMessage({ role: "user", text: "New ticket" })] } }) },
+          },
+        }),
+      },
+      driver: {
+        instructions: agentInstructions,
+        // SAFETY: createModel implements the AI SDK methods exercised by this test.
+        model: model as never,
+      },
+    })
+
+    await runAgentTrigger(agent, runtime, "tickets.opened", {})
+
+    const systemMessages = model.doGenerateCalls[0]!.prompt.filter(message => message.role === "system")
+    expect(systemMessages).toHaveLength(1)
+    expectInstructionsOnceInOrder(systemMessages[0]!.content, [agentInstructions, ticketRules])
+    expect(createAgentInspectionMetadata(agent).instructions).toEqual([`Channel "tickets" instructions:\n\n${ticketRules}`])
+  })
+
+  it("does not add Channel instructions to direct runs", async () => {
+    const model = createModel()
+    const agent = defineAgent({
+      channels: { tickets: channelAdapter("tickets", { instructions: ticketRules, messages: false }) },
+      // SAFETY: createModel implements the AI SDK methods exercised by this test.
+      driver: { instructions: agentInstructions, model: model as never },
+    })
+
+    await runAgentWithContext(agent, runtime, { messages: [createMessage({ role: "user", text: "Hello" })] })
+
+    const system = model.doGenerateCalls[0]!.prompt.filter(message => message.role === "system").map(message => message.content).join("\n")
+    expect(system).not.toContain(ticketRules)
+  })
+
+  it("adds the app instructions after the built-in guidance of a Channel", () => {
+    const agent = defineAgent({
+      channels: { support: telegram({ instructions: ticketRules }) },
+      // SAFETY: Inspection reads Agent metadata without invoking the placeholder model.
+      driver: { model: {} as never },
+    })
+    expect(createAgentInspectionMetadata(agent).instructions).toEqual([`Channel "support" instructions:\n\n${telegramInstructions}\n\n${ticketRules}`])
+  })
+
+  it.each(["", "  ", 1])("rejects the instructions value %j", (instructions) => {
+    // SAFETY: The test passes invalid runtime values on purpose.
+    expect(() => channelAdapter("tickets", { instructions: instructions as never })).toThrow("instructions must be a non-empty string")
+  })
+})
+
+describe("Teams formatting guidance", () => {
+  it("requests verified Markdown source links instead of native citation markers", async () => {
+    const { modelCall } = await modelCallFor("teams")
+    const system = modelCall.prompt.filter(message => message.role === "system").map(message => message.content).join("\n")
+    expect(system).toContain("Cite sources with descriptive Markdown links")
+    expect(system).toContain("Never emit native citation markers")
+    expect(system).toContain("If a source URL is unavailable")
+  })
+
   it("adds plain-text math guidance only to Teams messages", async () => {
     const { modelCall } = await modelCallFor("teams")
     const system = modelCall.prompt.filter(message => message.role === "system").map(message => message.content).join("\n")

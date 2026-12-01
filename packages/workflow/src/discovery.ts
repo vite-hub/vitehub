@@ -7,6 +7,7 @@ import {
   createDirectoryDefinitionSource,
   createSuffixDefinitionSource,
   discoverDefinitions,
+  isDefinitionSourceFile,
   isGitRepositoryDirectory,
   mergeDefinitions,
   normalizePathDefinitionName,
@@ -15,14 +16,13 @@ import {
   resolveDefinitionScanRoots,
   sortDefinitions,
 } from "@vite-hub/internal/definition-catalog"
-import { maskSourceLiterals } from "@vite-hub/internal/source-scanner"
+import { maskLiterals, scanModule } from "@vite-hub/internal/build/scan-module"
 
 import type { DiscoveredWorkflowDefinition } from "./types.ts"
 
 const workflowSuffixPattern = /\.workflow\.(?:c|m)?[jt]s$/i
 const agentSuffixPattern = /\.agent\.(?:c|m)?[jt]s$/i
 const sourceFilePattern = /\.(?:c|m)?[jt]s$/i
-const declarationFilePattern = /\.d\.(?:c|m)?[jt]s$/i
 const stepFilePattern = /^\d+[.-].*\.(?:c|m)?[jt]s$/i
 const folderAgentFilePattern = /^agent\.(?:c|m)?[jt]s$/i
 const folderAgentIndexFilePattern = /^index\.(?:c|m)?[jt]s$/i
@@ -51,7 +51,7 @@ function readDirEntries(root: string) {
 }
 
 function isSourceFile(file: string) {
-  return sourceFilePattern.test(file) && !declarationFilePattern.test(file)
+  return sourceFilePattern.test(file) && isDefinitionSourceFile(file)
 }
 
 function findDefineAgentObjectStart(masked: string, start: number): number | undefined {
@@ -129,6 +129,10 @@ function resolveAgentReExport(file: string, source: string, masked: string): str
   return undefined
 }
 
+function maskSourceLiterals(source: string, file: string): string {
+  return maskLiterals(scanModule(source, file))
+}
+
 function isFolderAgentImplementationTarget(file: string): boolean {
   const fileName = normalize(file).split("/").pop()!
   if (/^definition\.(?:c|m)?[jt]s$/i.test(fileName)) return true
@@ -140,7 +144,7 @@ function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?:
   if (seen.has(file)) return undefined
   seen.add(file)
   const source = readFileSync(file, "utf8")
-  const masked = maskSourceLiterals(source)
+  const masked = maskSourceLiterals(source, file)
   const start = findAgentObjectStart(source, masked)
   if (start === undefined) {
     const target = resolveAgentReExport(file, source, masked)
@@ -158,6 +162,10 @@ function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?:
     }
     else if (depth === 1) {
       const previous = masked.slice(0, index).trimEnd().at(-1)
+      // An Agent with `driver: "external"` has no runtime, as `runtime: false`. Another runtime fails in `defineAgent()`.
+      if ((previous === "{" || previous === ",") && /^(?:driver|(["'])driver\1)\s*:\s*(["'`])external\2\s*(?:,|})/.test(source.slice(index))) {
+        return { masked: "false", raw: "false" }
+      }
       if ((previous === "{" || previous === ",") && /^runtime\s*(?:,|})/.test(masked.slice(index))) {
         return { masked: "runtime", raw: "runtime" }
       }
@@ -187,7 +195,7 @@ function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?:
 function extractAgentWorkflowName(file: string, fallbackName: string): string | undefined {
   const runtime = extractAgentRuntime(file)
   if (!runtime) return undefined
-  const workflowPattern = /^(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))\s*)*workflow\s*\(\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))\s*)*(["'`])([^"'`]+)\1\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))\s*)*\)(?:\s*(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$)))*\s*$/
+  const workflowPattern = /^(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))\s*)*agentWorkflow\s*\(\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))\s*)*(["'`])([^"'`]+)\1\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))\s*)*\)(?:\s*(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$)))*\s*$/
   const match = workflowPattern.exec(runtime.raw || "")
   if (match) {
     return match[2] || fallbackName
@@ -196,7 +204,7 @@ function extractAgentWorkflowName(file: string, fallbackName: string): string | 
   const shorthand = /^([A-Za-z_$][\w$]*)$/.exec(runtime.masked || "")?.[1]
   if (shorthand) {
     const source = readFileSync(file, "utf8")
-    const masked = maskSourceLiterals(source)
+    const masked = maskSourceLiterals(source, file)
     const declaration = new RegExp(`\\b(?:const|let|var)\\s+${shorthand}\\s*(?::(?:=>|[^=])*?)?=\\s*`).exec(masked)
     if (declaration) {
       const start = declaration.index + declaration[0].length
@@ -288,7 +296,7 @@ function discoverFlatServerAgentWorkflowDefinitions(scanDirs: string[]): Discove
   const folderAgentDirs = new Set(folderAgentFiles.map(file => normalize(resolve(file, ".."))))
   const folderAgentTargets = new Set(folderAgentFiles.flatMap((file) => {
     const source = readFileSync(file, "utf8")
-    const target = resolveAgentReExport(file, source, maskSourceLiterals(source))
+    const target = resolveAgentReExport(file, source, maskSourceLiterals(source, file))
     const relativeTarget = target && normalize(relative(resolve(file, ".."), target))
     return target && relativeTarget && relativeTarget !== ".." && !relativeTarget.startsWith("../") && isFolderAgentImplementationTarget(target)
       ? [normalize(target)]
@@ -335,7 +343,7 @@ function discoverConfiguredServerAgentWorkflowDefinitions(scanDirs: string[]): D
     const files = findFolderAgentFiles(agentsDir)
     const targets = new Set(files.flatMap((file) => {
       const source = readFileSync(file, "utf8")
-      const target = resolveAgentReExport(file, source, maskSourceLiterals(source))
+      const target = resolveAgentReExport(file, source, maskSourceLiterals(source, file))
       const relativeTarget = target && normalize(relative(resolve(file, ".."), target))
       return target && relativeTarget && relativeTarget !== ".." && !relativeTarget.startsWith("../") ? [normalize(target)] : []
     }))
@@ -414,7 +422,7 @@ function discoverFlatServerWorkflowDefinitions(scanDirs: string[], source: NonNu
 }
 
 export function discoverWorkflowDefinitions(options:
-  | { mode?: "vite-suffix", rootDir: string, scanDirs?: string[], serverDirs?: string[] }
+  | { mode?: "vite-suffix" | "standalone", rootDir: string, scanDirs?: string[], serverDirs?: string[] }
   | { mode: "server-workflows", scanDirs: string[] }
 ): DiscoveredWorkflowDefinition[] {
   if (options.mode === "server-workflows") {
@@ -438,6 +446,6 @@ export function discoverWorkflowDefinitions(options:
     ]),
     discoverFlatServerWorkflowDefinitions(serverScanDirs, "server-workflows"),
     folderDefinitions,
-    discoverAgentWorkflowDefinitions(roots, serverScanDirs),
+    options.mode === "standalone" ? [] : discoverAgentWorkflowDefinitions(roots, serverScanDirs),
   )
 }

@@ -1,4 +1,7 @@
+import { getViteHubErrorShape } from "@vite-hub/runtime"
+
 import { browserProviderError } from "../errors.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 import type { BrowserController } from "../types.ts"
 import type { PlaywrightBrowserConnection } from "../internal/connections.ts"
@@ -19,6 +22,77 @@ export interface CDPControllerOptions {
   connect?: (connection: PlaywrightBrowserConnection) => Promise<CDPSocket>
 }
 
+const CDP_SOCKET_SETUP_TIMEOUT_MS = 30_000
+
+type CDPMessage =
+  | { kind: "event", method: string, params?: unknown, sessionId?: string }
+  | { kind: "response", error?: { message: string }, id: number, result?: unknown, sessionId?: string }
+
+function isString(value: unknown): value is string {
+  return typeof value === "string"
+}
+
+function isSafeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value)
+}
+
+function malformed(problem: string) {
+  return browserProviderError("cdp", "parse a protocol message", { cause: problem })
+}
+
+function parseMessage(data: unknown): CDPMessage {
+  const parsed: unknown = JSON.parse(String(data))
+  if (!isRecord(parsed)) throw malformed("CDP message must be an object")
+
+  if (Object.hasOwn(parsed, "id")) {
+    if (!isSafeInteger(parsed.id) || Object.hasOwn(parsed, "method")) {
+      throw malformed("CDP response id must be a safe integer")
+    }
+    const hasError = Object.hasOwn(parsed, "error")
+    const hasResult = Object.hasOwn(parsed, "result")
+    if (hasError === hasResult) throw malformed("CDP response must include exactly one result or error")
+    if (hasResult && !isRecord(parsed.result)) {
+      throw malformed("CDP response result must be an object")
+    }
+    let error: { message: string } | undefined
+    if (hasError) {
+      const candidate = parsed.error
+      if (!isRecord(candidate) || !isString(candidate.message)) {
+        throw malformed("CDP response error must include a message")
+      }
+      error = { message: candidate.message }
+    }
+    const sessionId = parsed.sessionId
+    if (sessionId !== undefined && !isString(sessionId)) {
+      throw malformed("CDP response sessionId must be a string")
+    }
+    const response: Extract<CDPMessage, { kind: "response" }> = {
+      error,
+      id: parsed.id,
+      kind: "response",
+      result: hasResult ? parsed.result : undefined,
+    }
+    if (sessionId !== undefined) response.sessionId = sessionId
+    return response
+  }
+
+  if (!isString(parsed.method) || !parsed.method) throw malformed("CDP event method must be a non-empty string")
+  if (Object.hasOwn(parsed, "params") && !isRecord(parsed.params)) {
+    throw malformed("CDP event parameters must be an object")
+  }
+  const sessionId = parsed.sessionId
+  if (sessionId !== undefined && !isString(sessionId)) {
+    throw malformed("CDP event sessionId must be a string")
+  }
+  const event: Extract<CDPMessage, { kind: "event" }> = {
+    kind: "event",
+    method: parsed.method,
+    params: parsed.params,
+  }
+  if (sessionId !== undefined) event.sessionId = sessionId
+  return event
+}
+
 async function cloudflareSocket(
   connection: Extract<PlaywrightBrowserConnection, { kind: "cloudflare-binding" }>,
 ): Promise<CDPSocket> {
@@ -36,6 +110,7 @@ async function cloudflareSocket(
     },
   }) as Response & { webSocket?: CDPSocket | null }
   if (!response.webSocket) {
+    void response.body?.cancel().catch(() => {})
     throw browserProviderError("cdp", "connect through the Cloudflare Browser binding", { status: response.status })
   }
   response.webSocket.accept?.()
@@ -50,8 +125,42 @@ async function localSocket(
   }
   const socket = new WebSocket(connection.endpoint)
   await new Promise<void>((resolve, reject) => {
-    socket.addEventListener("open", () => resolve(), { once: true })
-    socket.addEventListener("error", () => reject(browserProviderError("cdp", "connect to the browser")), { once: true })
+    let setupTimer: ReturnType<typeof setTimeout> | undefined
+    let settled = false
+    const cleanup = () => {
+      socket.removeEventListener("open", onOpen)
+      socket.removeEventListener("error", onFailure)
+      socket.removeEventListener("close", onFailure)
+      if (setupTimer !== undefined) clearTimeout(setupTimer)
+    }
+    const onOpen = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolve()
+    }
+    const onFailure = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(browserProviderError("cdp", "connect to the browser"))
+    }
+    const onTimeout = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      try {
+        socket.close()
+        reject(browserProviderError("cdp", "connect to the browser"))
+      }
+      catch (cause) {
+        reject(browserProviderError("cdp", "connect to the browser", { cause }))
+      }
+    }
+    setupTimer = setTimeout(onTimeout, CDP_SOCKET_SETUP_TIMEOUT_MS)
+    socket.addEventListener("open", onOpen, { once: true })
+    socket.addEventListener("error", onFailure, { once: true })
+    socket.addEventListener("close", onFailure, { once: true })
   })
   return socket
 }
@@ -71,21 +180,29 @@ export function cdp(options: CDPControllerOptions = {}): BrowserController<CDPCl
       let releasePromise: Promise<void> | undefined
       const pending = new Map<number, { reject(error: unknown): void, resolve(value: unknown): void }>()
       const listeners = new Map<string, Set<(params: unknown, sessionId?: string) => void>>()
+      const rejectPending = (error: unknown) => {
+        for (const request of pending.values()) request.reject(error)
+        pending.clear()
+      }
       socket.addEventListener("message", (event) => {
-        const message = JSON.parse(String((event as MessageEvent).data)) as {
-          error?: { message?: string }
-          id?: number
-          method?: string
-          params?: unknown
-          result?: unknown
-          sessionId?: string
+        let message: CDPMessage
+        try {
+          message = parseMessage("data" in event ? event.data : undefined)
         }
-        if (!message.id) {
-          if (message.method) {
-            for (const listener of listeners.get(message.method) ?? []) {
-              listener(message.params, message.sessionId)
-            }
+        catch (cause) {
+          rejectPending(getViteHubErrorShape(cause)?.code === "BROWSER_PROVIDER_ERROR" ? cause : browserProviderError("cdp", "parse a protocol message", { cause }))
+          return
+        }
+        if (message.kind === "event") {
+          for (const listener of listeners.get(message.method) ?? []) {
+            listener(message.params, message.sessionId)
           }
+          return
+        }
+        if (message.id < 1 || message.id > nextId) {
+          rejectPending(browserProviderError("cdp", "parse a protocol message", {
+            cause: new TypeError("CDP response id was never sent"),
+          }))
           return
         }
         const request = pending.get(message.id)
@@ -95,8 +212,7 @@ export function cdp(options: CDPControllerOptions = {}): BrowserController<CDPCl
         else request.resolve(message.result)
       })
       socket.addEventListener("close", () => {
-        for (const request of pending.values()) request.reject(browserProviderError("cdp", "complete a command before disconnect"))
-        pending.clear()
+        rejectPending(browserProviderError("cdp", "complete a command before disconnect"))
       })
 
       return {
@@ -105,17 +221,28 @@ export function cdp(options: CDPControllerOptions = {}): BrowserController<CDPCl
             const methodListeners = listeners.get(method) ?? new Set()
             methodListeners.add(listener)
             listeners.set(method, methodListeners)
+            let active = true
             return () => {
+              if (!active) return
+              active = false
               methodListeners.delete(listener)
               if (methodListeners.size === 0) listeners.delete(method)
             }
           },
           async send<TResult>(method: string, params: object = {}, sessionId?: string): Promise<TResult> {
             if (releasing) throw browserProviderError("cdp", "send a command after release")
+            if (socket.readyState !== 1) throw browserProviderError("cdp", "send a command without an open connection")
             return await new Promise<TResult>((resolve, reject) => {
               const id = ++nextId
+              const message = JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })
               pending.set(id, { reject, resolve: value => resolve(value as TResult) })
-              socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
+              try {
+                socket.send(message)
+              }
+              catch (error) {
+                pending.delete(id)
+                reject(error)
+              }
             })
           },
         },

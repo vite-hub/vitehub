@@ -3,6 +3,9 @@ import { createRequire } from "node:module"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
+import { createCliDiscoveryNitroCloser, rethrowCliViteImportError, viteCliProjectConfig } from "@vite-hub/internal/cli"
+import { loadAllEnv } from "@vite-hub/internal/vite-stage"
+
 import type { ConfigEnv, InlineConfig, ResolvedConfig } from "vite"
 
 const configExtensions = ["js", "mjs", "cjs", "ts", "mts", "cts"]
@@ -20,7 +23,9 @@ type ResolveViteConfig = (
 type LoadNuxt = (options: {
   cwd: string
   dev: boolean
-  overrides: { devtools: { enabled: false }, vitehubCliDiscovery: true }
+  dotenv?: false
+  envName?: string
+  overrides: { dev?: boolean, devtools: { enabled: false }, vite?: { mode: string }, vitehubCliDiscovery: true }
   ready: true
 }) => Promise<{
   close?: () => Promise<void> | void
@@ -30,11 +35,18 @@ type LoadNuxt = (options: {
   }
 }>
 
-async function resolveNuxtLoader(rootDir: string): Promise<LoadNuxt> {
+type LoadNuxtConfig = (options: Omit<Parameters<LoadNuxt>[0], "ready">) => Promise<Awaited<ReturnType<LoadNuxt>>["options"]>
+
+type NuxtKit = {
+  loadNuxt: LoadNuxt
+  loadNuxtConfig: LoadNuxtConfig
+  writeTypes: (nuxt: Awaited<ReturnType<LoadNuxt>>) => Promise<void>
+}
+
+async function resolveNuxtKit(rootDir: string): Promise<NuxtKit> {
   const require = createRequire(join(rootDir, "package.json"))
-  // SAFETY: nuxt/kit owns this public loadNuxt export and require.resolve selects that installed module.
-  const module = await import(pathToFileURL(require.resolve("nuxt/kit")).href) as { loadNuxt: LoadNuxt }
-  return module.loadNuxt
+  // SAFETY: nuxt/kit owns these public config loaders and require.resolve selects that installed module.
+  return await import(pathToFileURL(require.resolve("nuxt/kit")).href) as NuxtKit
 }
 
 async function defaultResolveViteConfig(
@@ -42,36 +54,64 @@ async function defaultResolveViteConfig(
   command: ConfigEnv["command"],
   mode: string,
 ): Promise<Pick<ResolvedConfig, "plugins" | "root">> {
-  const { resolveConfig } = await import("vite")
-  return await resolveConfig(inlineConfig, command, mode)
+  const { resolveConfig } = await import("vite").catch((error: unknown) => rethrowCliViteImportError(error, import.meta.filename))
+  const nitro = createCliDiscoveryNitroCloser()
+  try {
+    const { root, ...rest } = inlineConfig
+    const project = root && inlineConfig.configFile === undefined ? viteCliProjectConfig(root) : undefined
+    const config: InlineConfig = project ? { ...rest, ...project, plugins: [...rest.plugins ?? [], ...project.plugins] } : inlineConfig
+    return await resolveConfig({ ...config, plugins: [...config.plugins ?? [], nitro.plugin] }, command, mode)
+  }
+  finally {
+    await nitro.close()
+  }
 }
 
 export async function loadViteHubCliConfig(
   rootDir: string,
   command: ConfigEnv["command"] = "serve",
+  mode?: string,
   dependencies: {
     loadNuxt?: LoadNuxt
+    loadNuxtConfig?: LoadNuxtConfig
     resolveViteConfig?: ResolveViteConfig
+    prepareNuxtTypes?: boolean
   } = {},
 ): Promise<Pick<ResolvedConfig, "plugins" | "root"> & { vitehubConfigResolved: true }> {
-  const mode = command === "build" ? "production" : "development"
+  const resolvedMode = mode ?? (command === "build" ? "production" : "development")
   const resolveViteConfig = dependencies.resolveViteConfig ?? defaultResolveViteConfig
   if (!hasConfig(rootDir, "nuxt")) {
     return {
       // SAFETY: vitehubCliDiscovery is an internal marker consumed by ViteHub's plugin before Vite reads the config.
-      ...await resolveViteConfig({ root: rootDir, vitehubCliDiscovery: true } as InlineConfig, command, mode),
+      ...await resolveViteConfig({ root: rootDir, vitehubCliDiscovery: true } as InlineConfig, command, resolvedMode),
       vitehubConfigResolved: true,
     }
   }
 
-  const loadNuxt = dependencies.loadNuxt ?? await resolveNuxtLoader(rootDir)
-  const nuxt = await loadNuxt({
+  const loadNuxt = dependencies.loadNuxt ?? (await resolveNuxtKit(rootDir)).loadNuxt
+  const options: Parameters<LoadNuxt>[0] = {
     cwd: rootDir,
     dev: command === "serve",
-    overrides: { devtools: { enabled: false }, vitehubCliDiscovery: true },
+    // Nuxt reads `$development` and `$production` from NODE_ENV, which `nuxt dev` and `nuxt build` set and a CLI command
+    // does not. Without it, discovery would resolve another config than the dev server and rewrite its generated files.
+    envName: resolvedMode,
+    overrides: { devtools: { enabled: false }, ...(mode ? { vite: { mode } } : {}), vitehubCliDiscovery: true },
     ready: true,
-  })
+  }
+  if (mode) {
+    // Resolve directories without loading the project .env or installing modules first.
+    const loadNuxtConfig = dependencies.loadNuxtConfig ?? (await resolveNuxtKit(rootDir)).loadNuxtConfig
+    const config = await loadNuxtConfig({ ...options, dotenv: false, overrides: { ...options.overrides, dev: options.dev } })
+    const nuxtRoot = config.rootDir || rootDir
+    const viteRoot = resolve(nuxtRoot, config.vite?.root || nuxtRoot)
+    const envDir = config.vite?.envDir === false ? false : resolve(viteRoot, config.vite?.envDir || ".")
+    const { loadEnv } = await import("vite")
+    Object.assign(process.env, loadAllEnv(loadEnv, mode, envDir))
+    options.dotenv = false
+  }
+  const nuxt = await loadNuxt(options)
   try {
+    if (dependencies.prepareNuxtTypes) await (await resolveNuxtKit(rootDir)).writeTypes(nuxt)
     const nuxtRoot = nuxt.options.rootDir || rootDir
     const viteRoot = resolve(nuxtRoot, typeof nuxt.options.vite?.root === "string" ? nuxt.options.vite.root : nuxtRoot)
     return {
@@ -81,7 +121,7 @@ export async function loadViteHubCliConfig(
         configFile: false,
         root: viteRoot,
         vitehubCliDiscovery: true,
-      } as InlineConfig, command, mode),
+      } as InlineConfig, command, resolvedMode),
       vitehubConfigResolved: true,
     }
   }

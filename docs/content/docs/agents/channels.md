@@ -1,396 +1,155 @@
 ---
-title: Channels
-description: Connect an Agent to web chat and messaging platforms without mixing transport with identity.
+title: Agent Channels
+navigation.title: Channels
+description: Agent Channels connect an Agent to web chat, Slack, Discord, Teams, Telegram, GitHub, and other platforms, and keep transport apart from identity.
 navigation.order: 40
-navigation.group: Connect
+navigation.group: Channels
 icon: i-lucide-radio
+navigation.kind: Guides
 ---
 
-A Channel describes where an Agent Invocation came from and how replies return there. It carries transport, event, thread, message, and delivery facts. It does not prove who the caller is.
+A Channel connects your Agent to a place where people send messages, such as a web chat, Slack, or GitHub. When a message arrives, the Channel starts an Invocation, one run of the Agent, and sends the reply back to the same place.
 
-Use [Agent Actors](/docs/agents/actors) for trusted identity and [Input Commands](/docs/agents/capabilities/input-commands) for explicit command handling.
+Use [Trusted Invokers](/docs/agents/trusted-invokers) for trusted identity and [Input Commands](/docs/agents/capabilities/input-commands) for explicit command handling.
+
+## Supported channels
+
+Set up provider credentials and permissions first.
+
+::supported-channels
+::
+
+A Channel is a connection in `server/channels/<name>.ts` defined with `defineChannel()` from `vite-hub/channels`, or inline in the Agent. Server code sends through it with `useChannel(name).send()`. For HTTP webhooks routed to handlers, Queues, or Workflows, see [Channels](/docs/channels).
 
 ## Add a Channel
 
-Import Channel helpers from `@vite-hub/agent/channels`.
+::copy-prompt
+Add a Channel to this app in `server/channels/` and list it in the Agent that answers it. Follow https://vitehub.dev/docs/agents/channels#add-a-channel
+::
+
+Install the Channels package in the app. An Agent with a Channel needs it, also when the Channel is inline in the Agent file. Without it, the build stops with `VITE_HUB_R0136` and this command:
+
+```bash pm
+pnpm add @vite-hub/channels
+```
+
+Define the Channel in `server/channels` with an adapter from `vite-hub/channels/adapters`:
+
+```ts [server/channels/portal.ts]
+import { webChat } from 'vite-hub/channels/adapters'
+import { defineChannel } from 'vite-hub/channels'
+
+export default defineChannel({ adapter: webChat() })
+```
+
+```ts [server/channels/github.ts]
+import { github } from 'vite-hub/channels/adapters'
+import { defineChannel } from 'vite-hub/channels'
+
+export default defineChannel({ adapter: github() })
+```
+
+Then list the Channel names in the Agent:
 
 ```ts [server/agents/support.ts]
 import { defineAgent } from 'vite-hub/agent'
-import { github, webChat } from 'vite-hub/agent/channels'
 
 export default defineAgent({
-  channels: {
-    portal: webChat(),
-    github: github({ pullRequest: true }),
-  },
+  channels: ['portal', 'github'],
   driver: { model: 'openai/gpt-5.1-mini' },
 })
 ```
 
-Built-in helpers include `discord()`, `github()`, [`gmail()`](/docs/agents/gmail), `http()`, `slack()`, `teams()`, `telegram()`, and `webChat()`. Use `defineChannel()` for an application-owned Channel Kind.
+- The Agent answers the messages of each Channel that it lists. A Channel sends its messages to one Agent, so two Agents cannot list the same name.
+- ViteHub reads the names from the Agent file, so write them as string literals.
+- A Channel that adds an Agent Workspace goes inline: `channels: { github: github({ pullRequest: { workspace: true } }) }`.
+- Code that builds an Agent outside `server/agents`, such as a test, also passes its Channels inline, by name.
+- Server code, such as a Schedule, sends through any of these Channels with `useChannel(name).send()`, also when the Channel is inline: `useChannel('slack').send('Deploy finished.', { recipient: { user: 'U0456' } })`. See [Send through a chat adapter](/docs/channels/server-api#send-through-a-chat-adapter).
+- The `github()`, `gitlab()`, and `forgejo()` Channels talk to the Forge through [Forge](/docs/forge). Install it with `pnpm add @vite-hub/forge`. The build stops with this command when the app uses one of these Channels without it. Apps without them do not install or bundle Forge.
 
-`webChat()` enables a generated AI SDK chat route by default. `http()` is a generic HTTP Channel and keeps its route disabled unless you pass `http({ route: true })`.
+The server bundle contains only the adapters that you import. Every Channel also answers webhooks at `/_vitehub/channels/<name>`. See [Webhook paths](/docs/agents/channel-webhooks#webhook-paths).
 
-## Act on the Channel message in hooks
+Built-in adapters include `discord()`, `github()`, [`gitlab()` and `forgejo()`](/docs/agents/forge-channels), [`gmail()`](/docs/agents/gmail), `slack()`, `teams()`, `telegram()`, and `webChat()`. Use `channelAdapter(kind, options)` for platforms without a built-in adapter.
 
-The Channel defines the connector. The Agent reacts in its hooks. `agent:finish` and `agent:error` hooks receive `event.message`, a handle for the Channel message that started the Invocation.
+- `webChat()` adds a generated AI SDK chat route by default. See [Web chat](/docs/agents/web-chat).
+- `teams()` tells the Agent to cite sources as descriptive Markdown links to verified URLs. A native web citation that the Chat SDK cannot resolve shows `[source link unavailable]`, also while streaming. Codex app-server gives no citation-ID-to-URL map, so those links cannot be recovered. Ordinary links stay as they are.
 
-Declare the handle's methods with `defineChannel(kind, { message })`. The Trigger returns JSON `message` data that identifies the provider message. Each method receives the Channel context first. `context.message` is the Trigger's data, validated by the `message.data` Standard Schema when you set one.
+## Try Channels without credentials
 
-```ts [server/agents/labeller.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { defineChannel, defineChannelTrigger } from 'vite-hub/agent/channels'
-import * as v from 'valibot'
-import { applyLabels, readEmail } from '../lib/mailbox'
+Set `agent.channels.simulate` to talk to the Agent through its Slack, Discord, Teams, and Telegram Channels in `vite dev` before you create any bot or token:
 
-const mailbox = defineChannel('mailbox', {
-  message: {
-    data: v.object({ id: v.string() }),
-    methods: {
-      label: (context, labels: string[]) => applyLabels(context.message.id, labels),
-      subject: {
-        read: true,
-        handler: async context => (await readEmail(context.message.id)).subject,
-      },
-    },
-  },
-  messages: false,
-  triggers: {
-    received: defineChannelTrigger({
-      input: v.object({ id: v.string(), subject: v.string() }),
-      invoke(context, email) {
-        return {
-          input: { prompt: `Choose one label for: ${email.subject}` },
-          message: { id: email.id },
-          run: { channelId: context.trigger.channelId, origin: 'mailbox', runId: `mailbox:${email.id}` },
-        }
-      },
-    }),
-  },
-})
-
-export default defineAgent({
-  channels: { mailbox },
-  driver: { model: 'openai/gpt-5.1-mini' },
-  hooks: {
-    async 'agent:finish'(event) {
-      if (event.message?.channel !== 'mailbox' || !event.text) return
-      await event.message.label([event.text.trim()])
-    },
-  },
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: { agent: { channels: { simulate: true } } },
 })
 ```
+:::
 
-`event.message` has these properties:
+:::tabs-item{label="Nitro"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+import { nitro } from 'nitro/vite'
 
-| Property | Value |
-| --- | --- |
-| `channel` | The Channel name in the Agent's `channels` map. |
-| `kind` | The Channel Kind, such as `'mailbox'` or `'telegram'`. |
-| `data` | The Trigger's `message` data, typed by `message.data`. |
-| Methods | One async function per method, without the context argument. |
-
-TypeScript infers the handle from the Agent's `channels`. With several Channels, `event.message` is a union that `event.message.channel` narrows. Invocations without a Channel have `event.message` set to `undefined`. The names `channel`, `data`, and `kind` are reserved.
-
-Built-in Channels add the methods that their provider adapter supports. `discord()`, `slack()`, `teams()`, and `telegram()` provide `reply()` when an adapter is configured and messages are enabled. `github()` provides `reply()`, `reaction()`, and `status()` when it has a GitHub App. `event.reply()` still returns a reply that ViteHub delivers after the hook. For a custom Channel, a `reply` method handles it.
-
-### Dry run
-
-Set `dryRun: true` in the Invocation input to run an Agent against real messages without changing them. A Trigger can set it in its returned `input`; a direct caller passes it to `runAgent()`.
-
-A method declared as a function is a write. In a dry run, ViteHub does not call write methods or built-in delivery, including the automatic reply. It records each call as a skipped delivery in the Invocation trace, and the call returns `undefined`. Methods declared as `{ read: true, handler }` still run.
-
-The Console shows the recorded call, such as `label(["Receipts"])`. The call text is Invocation content. A stored Invocation keeps it only with `content: 'content'` or when `metadataContent` lists `channel.effect.content`. The Console store lists it.
-
-## Replay Channel history
-
-Add `history` to a Channel to run an Agent on messages that arrived before the Agent existed, or to run them again after a change. `history.collection` is a [Collection](/docs/source/server-api#expose-a-typed-collection). Each item has the shape of the Channel trigger input, so a replayed message takes the same trigger path as a live one. `history.key` returns a stable key for each item, such as the provider message ID.
-
-```ts [server/agents/labeller.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { defineChannel, defineChannelTrigger } from 'vite-hub/agent/channels'
-import { defineCollection } from 'vite-hub/source'
-import * as v from 'valibot'
-import { applyLabels, listEmails } from '../lib/mailbox'
-
-const email = v.object({ id: v.string(), subject: v.string() })
-
-// Keep history Collections out of server/collections. That directory is a public read model.
-const inbox = defineCollection(async ({ cursor, limit, query }) => {
-  return await listEmails({ after: cursor, folder: query.folder, limit })
-}, {
-  cursor: message => message.id,
-  cursorSchema: v.string(),
-  querySchema: v.object({ folder: v.optional(v.picklist(['archive', 'inbox']), 'inbox') }),
-})
-
-const mailbox = defineChannel('mailbox', {
-  history: { collection: inbox, key: message => message.id },
-  message: {
-    data: v.object({ id: v.string() }),
-    methods: {
-      label: (context, labels: string[]) => applyLabels(context.message.id, labels),
-    },
-  },
-  messages: false,
-  triggers: {
-    received: defineChannelTrigger({
-      input: email,
-      invoke: (context, message) => ({
-        input: { prompt: `Choose one label for: ${message.subject}` },
-        message: { id: message.id },
-      }),
-    }),
-  },
-})
-
-export default defineAgent({
-  channels: { mailbox },
-  driver: { model: 'openai/gpt-5.1-mini' },
-  hooks: {
-    async 'agent:finish'(event) {
-      if (event.message?.channel === 'mailbox' && event.text) await event.message.label([event.text.trim()])
-    },
-  },
+export default defineConfig({
+  plugins: [vitehub({ agent: { channels: { simulate: true } } }), nitro()],
 })
 ```
+:::
 
-Set `history.trigger` when the Channel has more than one trigger. Replay the history from the terminal with [`vitehub channels replay`](/docs/development/cli#download-channel-history):
-
-```sh
-pnpm vitehub channels replay --agent labeller --channel mailbox --folder archive --dry-run
-```
-
-Or call `replayChannel()` from trusted server code:
-
-```ts [server/api/backfill.post.ts]
-import { replayChannel } from 'vite-hub/agent/server'
-import { getRuntimeContext } from 'vite-hub/runtime/h3'
-import labeller from '../agents/labeller'
-
-export default defineEventHandler(async (event) => {
-  await requireAdmin(event)
-  const { cursor } = await readBody<{ cursor?: string }>(event)
-  return await replayChannel(labeller, 'mailbox', {
-    cursor,
-    limit: 50,
-    query: { folder: 'inbox' },
-    runtime: getRuntimeContext(event),
-  })
-})
-```
-
-`replayChannel()` validates `query` with the Collection's query schema, then reads pages until it reaches `limit` or the end of the history. It returns `processed`, `skipped`, and `failed` counts, one entry per item, and `nextCursor`. Pass `nextCursor` as `cursor` to continue. It is `null` when no history remains.
-
-An unconfirmed pending Invocation held by another claim reports a retryable failure. Workflow dispatch records its attempt before calling the provider. If recovery cannot observe that run, the Invocation stays pending and reports a retryable failure; a later replay checks the provider again. A provider status of `unknown` does not prove that an attempted dispatch was rejected. A reservation that records no dispatch attempt can be recovered after its claim expires. Older journals without this marker remain pending while provider status is unknown. Use `force` only when you intend to start a separate Invocation with a fresh ID. Running Invocations and confirmed Workflow dispatches are skipped. Replay also checks journals created with the earlier `channel-replay:<channel>:<key>` IDs before starting a new Invocation.
-
-Each item gets the Invocation run ID `channel:<channel>:<key>`; percent signs and colons in each component are escaped. Replay skips terminal Invocations and confirmed Workflow dispatches. An active claim prevents concurrent execution of the same item. Inline runs remain recoverable until their terminal status is stored; after process loss, a retry can claim the item when the lease expires. A live message that a trigger [dispatches](#start-several-invocations-from-one-webhook) with the same key has the same ID. This needs an Invocation journal: configure `invocations` or enable the [Console](/docs/development/console). Pass `force: true` to replay handled items again; each forced item gets a new ID. Pass `dryRun: true` to [record Channel message writes](#dry-run) instead of sending them. Dry runs use `channel-dry-run:` IDs, so they never block a later live replay.
-
-An inline Agent runs each item before it reads the next one and reports it as `completed`. An Agent with a [Workflow runtime](/docs/agents/invocations) starts one durable Workflow run per item and reports it as `started`. A trigger error, such as invalid item input, marks that item `failed`, and replay continues.
-
-[`gmail()`](/docs/agents/gmail#replay-past-mail) provides `history` from a Gmail search. The other built-in Channels do not. The Telegram Bot API cannot read past messages. Slack, Discord, Teams, and GitHub history are not built in; define a custom Channel with a history Collection when you need them.
-
-### Start several Invocations from one webhook
-
-Some providers send one webhook for several messages. A Channel trigger can answer the webhook itself and call `context.dispatch(items, { trigger })` to start one Invocation per item through another trigger of the same Channel. Each item has an `input` for that trigger and a `key`. Dispatched items get the same Invocation IDs as a replay, so an item that already has an Invocation is skipped.
-
-On a webhook delivery, `context.channelState` gives the trigger the Channel's State Adapter. Store provider cursors under `context.channelState.keyPrefix`.
-
-```ts
-triggers: {
-  push: defineChannelTrigger({
-    async invoke(context, input: { messageIds: string[] }) {
-      const messages = await readMessages(input.messageIds)
-      context.waitUntil(context.dispatch(messages.map(message => ({ input: message, key: message.id })), { trigger: 'received' }))
-      return new Response(null, { status: 204 })
-    },
-  }),
-  received: defineChannelTrigger({ input: email, invoke: (context, message) => ({ input: { prompt: message.subject }, message: { id: message.id } }), webhooks: [] }),
-},
-```
-
-Set `webhooks: []` on the trigger that only receives dispatched items, so the Channel's webhook route does not reach it.
-
-## Publish Agent activity without opening a chat
-
-Enable `activity` when an invocation should project its lifecycle into a Channel without treating that Channel as the Agent's conversation transport. With GitHub App webhooks enabled, ViteHub creates the authenticated app-owned comment on `pull_request.opened` unless `pullRequest.reconcile.events` explicitly excludes `opened`; later invocations reuse it. If that event is excluded, the first later invocation creates the comment. The comment claims work with a “Starting” row. One table lists the current and recent sessions, newest first, with links, status, GitHub relative start times, and completed durations. Normalized harness task checkboxes and the latest iteration result appear below it. Previous results stay under a collapsed section. The full transcript stays in the linked session when one is configured.
-
-Enable the GitHub App webhook for `pull_request` events and route it to the Agent’s generated webhook endpoint to claim the comment when the PR opens, unless `pullRequest.reconcile.events` explicitly excludes `opened`. If it is excluded or the webhook is not delivered, the first later invocation creates the comment.
-
-Activity updates are ordered within one process. Across concurrent hosts, GitHub delivery is best-effort: intermediate updates can coalesce, separate hosts can temporarily create duplicate managed comments, and overlapping writes can briefly replace newer state. A later update reconciles owned duplicates and stale state when possible. Within one process, older updates do not replace the current or terminal run.
-
-```ts [server/agents/reviewer.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { github } from 'vite-hub/agent/channels'
-
-export const agent = defineAgent({
-  channels: {
-    github: github({
-      activity: { publicUrl: 'https://agent.example.com' },
-      app: true,
-    }),
-  },
-  driver: { model: 'openai/gpt-5.1-mini' },
-})
-```
-
-Set `activity.publicUrl` to the public origin of the Agent's ViteHub Console. GitHub pull request webhook runs then receive a link to their own invocation as soon as they start. Use `activity: true` when the application supplies activity links itself.
-
-Select the Channel and its destination when the application starts the invocation. Links are application-owned; use them for the current session, memory, or another inspection surface.
-
-```ts
-import { runAgent } from 'vite-hub/agent'
-
-await runAgent(agent, {
-  memo: (_key, create) => create(),
-  runtime: 'vite',
-  waitUntil: schedule.waitUntil ?? (() => {}),
-  run: {
-    activity: {
-      links: [
-        { label: 'Session', url: sessionUrl },
-        { label: 'Memory', url: memoryUrl },
-      ],
-      target: { repository: 'acme/storefront', issue: 42 },
-    },
-    channelId: 'github',
-    runId: schedule.runId,
-  },
-}, { prompt: 'Converge this pull request.' }, { schedule, output: 'drained' })
-```
-
-The runtime publishes `queued` before capacity admission, `running` after admission, `waiting` for approval requests, and a terminal state on every exit. `data-agent-plan` stream events update the task list, so Codex and other harnesses that expose normalized plans do not need provider-specific GitHub code. Activity delivery failures are reported without replacing the Agent result.
-
-## Reconcile GitHub pull requests
-
-`pullRequest: true` accepts declared slash commands on pull request comments. Add `pullRequest.reconcile` when selected pull request lifecycle events should also start an invocation. Mention commands are opt-in and application-owned, so ViteHub does not reserve a bot name.
-
-```ts [server/agents/reviewer.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { github } from 'vite-hub/agent/channels'
-
-export default defineAgent({
-  channels: {
-    github: github({
-      activity: true,
-      app: true,
-      pullRequest: {
-        reconcile: {
-          concurrencyLimit: 4,
-          events: ['opened', 'reopened', 'ready_for_review', 'synchronize'],
-          mentions: ['@agent'],
-          prompt: 'Review this pull request and make any needed changes.',
-        },
-      },
-    }),
-  },
-  driver: { kind: 'codex', permissions: 'allow-all' },
-  workspace: { mode: 'write' },
-})
-```
-
-Reconciled deliveries use `pullRequest.reconcile.concurrencyLimit` concurrent invocation slots per repository and pull request. The default is `1`. Set a positive integer such as `4` to allow up to four deliveries for the same pull request to run together. Other pull requests have separate limits. ViteHub ignores bot-authored `synchronize` events to prevent a bot push from immediately triggering itself. Existing slash commands still work when reconciliation is enabled. Reconciliation starts work; merge policy and any required human consent remain application-owned instructions or Capabilities.
-
-Persisted inline webhook executions have a 15-minute default deadline. Set `messages.timeout` in milliseconds to change it, for example `30 * 60_000`. A timeout on the persisted Invocation input takes precedence. The selected timeout must be positive, finite, and at most `2_147_483_647` milliseconds; invalid values use the 15-minute default. Replayed or rehydrated Invocation input can override the deadline after setup, with elapsed setup time deducted. Setup remains bounded by the initial deadline. The deadline includes workspace preparation and cancels the Invocation when it expires.
-
-Queued GitHub reconciliation reloads the PR head, comments, and files before the Driver starts, so each Invocation uses the current PR state. Eligibility is decided when the delivery is accepted and is preserved while queued. Use the default `concurrencyLimit: 1` for tasks that write to the same PR branch.
-
-Set `pullRequest.workspace.mount` to the repository path inside the Workspace. Omitting `workspace` mounts at `portal`. Both `workspace: true` and `workspace: {}` mount at the Workspace root. Set `workspace: false` to disable the pull request Workspace contribution.
-
-When a declared GitHub Source uses the same repository and the same non-root mount, the pull request checkout replaces it for that Invocation. Reads use the pull request head SHA; the declared Source remains unchanged for other Invocations. Different repositories, overlapping parent or child mounts, and Sources contributed by other Capabilities still produce a conflict.
-
-## Connect a web chat
-
-`webChat()` exposes the Agent through `/api/_vitehub/agents/[agent]/chat`. Set `route: false` to keep that Agent unreachable through the shared dispatcher.
-
+:::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
 import { vitehub } from 'vite-hub'
 
 export default defineConfig({
-  plugins: [
-    vitehub({ preset: 'node', agent: true }),
-  ],
+  plugins: [vitehub({ agent: { channels: { simulate: true } } })],
 })
 ```
+:::
+::
 
-Use the Vue client from the application:
+Each simulated Channel replaces its provider with the Chat SDK [web adapter](https://chat-sdk.dev/adapters/official/web). Its webhook route accepts an AI SDK chat request and streams the reply as an AI SDK UI message stream:
 
-```vue [app/components/SupportChat.vue]
-<script setup lang="ts">
-import { useAgent, useChat } from 'vite-hub/agent/vue'
-
-const agent = useAgent('support')
-const { messages, status, sendMessage, stop } = useChat(agent)
-</script>
+```sh
+curl -N http://localhost:3000/_vitehub/agents/support/webhooks/discord \
+  -H 'content-type: application/json' \
+  -d '{"id":"try-1","messages":[{"id":"m1","role":"user","parts":[{"type":"text","text":"Hello"}]}]}'
 ```
 
-`useChat()` also exposes a reactive `invocationId`. It is populated when the generated route accepts a request so an application can link to `/_vitehub/agents/~support/invocations/${invocationId.value}`.
+Open the same URL in a browser to chat in an unofficial simulator page that looks like the platform. It streams replies from the same route, and its top bar links the other simulated Channels of the Agent. You can also point an AI SDK `useChat` client at the route.
 
-Add `route.admission.authenticate` when the generated route needs authentication. ViteHub reads the raw body once, verifies the shared UI-message contract, and copies only fields named in `route.input.trust` after authentication.
+The page comes from `@vite-hub/channels/simulator`. Use `renderSimulatorPage()` from it to draw the same page for a demo, with fixed messages or your own AI SDK chat route. See the [Channels server API](/docs/channels/server-api#draw-a-chat-page-for-a-demo).
 
-Agent chat and webhook routes accept at most 1 MiB by default. Set `route.maxBodyBytes` to a smaller limit or raise it as high as 10 MiB for a web chat with larger JSON payloads. ViteHub checks `Content-Length` and the streamed byte count, so chunked requests cannot bypass the limit.
+To find the simulated Channels:
 
-```ts [server/agents/support.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { webChat } from 'vite-hub/agent/channels'
+- `pnpm vitehub channels list` marks each one and prints the path of its chat page.
+- The `channels.list` operation returns them with `simulated: true` and `simulator`.
+- The Console Channels page marks them and shows the chat page of the selected one with an **Open chat** button.
 
-export default defineAgent({
-  channels: {
-    portal: webChat({
-      route: {
-        admission: {
-          authenticate({ rawBody, request }) {
-            verifyPortalSignature(rawBody, request.headers.get('x-portal-signature'))
-            return { customer: request.headers.get('x-customer') }
-          },
-        },
-        input: { trust: ['meta', 'user', 'session'] },
-      },
-    }),
-  },
-  driver: { run: () => 'ok' },
-})
-```
+What a simulation does and does not do:
 
-Use an application-owned route and [`streamAgentTrigger()`](/docs/agents/triggers#consume-a-capability-trigger) when the shared dispatcher is not the right authentication or request boundary.
+- The Agent still runs as that Channel, with its instructions and message settings.
+- Delivery runs inline in the HTTP request, also with `messages.durable: true` or an active Workflow runtime.
+- A simulated Channel is a direct message with one user. Mentions, threads, cards, and buttons are not simulated.
+- Webhook verification, Telegram polling, and the Discord Gateway are off.
+- The simulated user is `learner`. An `access({ chat })` rule that admits only an owner refuses it. Admit it with the `simulated` flag of the rule's context. See [Chat admission](/docs/agents/capabilities/access#chat-admission).
+- The Channels need no bot token or webhook secret. In a simulated `vite dev`, Server Env declares their values optional, so `useServerEnv()` works without them. A build still requires them.
 
-### Resume a web chat in one process
+The option sets the Server Env value `VITEHUB_CHANNELS=simulate` in `vite dev` only, and `vite dev` prints a line when it does. `VITEHUB_CHANNELS=simulate vite dev` works too. The runtime ignores the value when `NODE_ENV` is `production`.
 
-Set `resume: true` in `useChat()` and opt the generated route into process-scoped replay when a browser should follow an active response after reconnecting.
-
-```ts [server/agents/support.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { webChat } from 'vite-hub/agent/channels'
-
-export default defineAgent({
-  channels: {
-    portal: webChat({
-      route: {
-        admission: {
-          authenticate: ({ request }) => requireSession(request),
-        },
-        resumable: {
-          owner: ({ auth }) => auth.user.id,
-          scope: 'process',
-          ttlMs: 10 * 60 * 1000,
-        },
-      },
-    }),
-  },
-  driver: { model: 'openai/gpt-5.1-mini' },
-})
-```
-
-The route de-duplicates one owner's repeated submission, replays buffered UI-message stream bytes, follows the live response, and retains a completed response for `ttlMs`. `scope: 'process'` is literal: active streams do not survive process replacement and cannot be discovered by another instance. Use this only where deployment keeps a chat on one process, or put durable execution, stream storage, and coordination behind an application-owned route.
+Simulation applies to every app in the same Node.js process. To simulate only one app, start its dev server in a separate process.
 
 ## Connect an adapter platform
 
-Adapter-backed Channels deliver the completed response by default. Set Agent-level `messages.stream: true` to publish draft and edit updates everywhere, or set `messages.stream` on one Channel.
+Adapter Channels connect Discord, Slack, Teams, Telegram, and similar platforms through a Chat SDK adapter. They deliver the completed response by default. Set `messages.stream: true` on the Agent, or `messages.stream` on one Channel, to publish draft and edit updates while the Agent writes.
 
 ```ts [server/agents/support.ts]
 import { defineAgent } from 'vite-hub/agent'
-import { discord } from 'vite-hub/agent/channels'
+import { discord } from 'vite-hub/channels/adapters'
 
 export default defineAgent({
   channels: {
@@ -406,24 +165,33 @@ export default defineAgent({
 })
 ```
 
-Install the matching `@chat-adapter/*` package when a built-in Channel uses provider adapter options. Keep provider credentials in Server Env.
+Install the matching `@chat-adapter/*` package when a built-in Channel uses adapter options, and keep credentials in Server Env. For a full bot, follow the guide for [Slack](/docs/guides/slack-ai-bot), [Discord](/docs/guides/discord-ai-bot), or [Telegram](/docs/guides/telegram-ai-bot).
 
 ### Channel Env
 
-Built-in Channels read credentials from Server Env under `env.server.<channel>`. ViteHub discovers built-in Channel factories in Agent definitions and declares their fields automatically, so applications usually need no separate Env declaration. Explicit Channel options take precedence over Env values. Declare a field yourself when the host variable name or provider differs from the default.
+Built-in Channels read credentials from Server Env, the server environment that ViteHub manages, under `env.server.<channel>`. ViteHub finds Channel factories in Agent files and declares their fields, so most apps declare nothing. Passed options beat Env values. Declare a field yourself for a non-default variable name or provider, or for a Channel outside a discovered Agent file. [Server Env](/docs/env) shows the discovered fields and whether each is required or secret.
 
-Each field first reads its canonical name, `VITEHUB_` and the path in upper snake case, then its vendor names. `telegram()` reads `VITEHUB_TELEGRAM_BOT_TOKEN`, then `TELEGRAM_BOT_TOKEN`. Use the canonical name when the vendor name is taken, for example `VITEHUB_GITHUB_TOKEN` in CI. See [Server Env variable names](/docs/env/configure).
+Each field reads its canonical name first, then vendor names. The canonical name is `VITEHUB_` plus the path in upper snake case. See [Server Env variable names](/docs/env/configure).
 
-Use [Server Env](/docs/env) to inspect the discovered fields and their required or secret status. When a Channel is defined outside a discovered Agent file, declare its Env fields explicitly.
+- `telegram()` reads `VITEHUB_TELEGRAM_BOT_TOKEN`, then `TELEGRAM_BOT_TOKEN`.
+- `github()`, `gitlab()`, and `forgejo()` then read the `FORGES_` name of the [`forges`](https://forges.link/reference/environment-variables) library, such as `FORGES_GITHUB_TOKEN`, but never `GH_TOKEN` or `GITHUB_TOKEN`. In GitHub Actions, set `VITEHUB_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}`.
+- `teams()` always builds its adapter from `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD`, `TEAMS_APP_TENANT_ID`, and `TEAMS_API_URL` in `env.server.teams`, so it needs no credential options. Install `@chat-adapter/teams`.
 
-For Telegram, ViteHub can own the verified webhook route and synchronize it after deployment:
+`TEAMS_API_URL` is optional. Without it, each reply goes to the service URL of its conversation. Set it only to send every call to a gateway or an emulator. Pass `adapter` options such as `userName` or `appType`, or your own adapter or factory:
+
+```ts [server/agents/support.ts] fragment
+teams({ adapter: { userName: 'Support' } })
+```
+
+For Telegram, ViteHub can own the verified webhook route and register it after deploy:
 
 ```ts [server/agents/support.ts]
 import { defineAgent } from 'vite-hub/agent'
+import { telegram } from 'vite-hub/channels/adapters'
 
 export default defineAgent({
   channels: {
-    telegram: { allowedUserIds: ['123'] },
+    telegram: telegram({ allowedUserIds: ['123'] }),
   },
   driver: { run: () => 'Hello from ViteHub.' },
 })
@@ -438,64 +206,16 @@ pnpm vitehub channels sync \
   --json
 ```
 
-The command is a dry run by default. Apply a reviewed plan with `--apply` and the exact `--confirm-origin`; see [CLI channel synchronization](/docs/development/cli#synchronize-channel-webhooks) for deletion and secret safeguards.
-
-## Control admission and delivery
-
-Adapter-backed Channels accept messages without a mention only in a direct conversation with the Agent. Group conversations, channels, and shared chats between people require an explicit Agent mention on every message. A previous mention or thread subscription does not grant permission to answer later unmentioned messages. The same rule applies to queued messages and steering an active invocation.
-
-Use `messages.filter` to add application-specific restrictions before an invocation starts. Returning `false` posts no loading message or fallback error because the Agent never started. Accepted deliveries have `deliveryKind: 'direct'` or `deliveryKind: 'mention'`.
-
-Set `messages.meta` to a Standard Schema when application-owned Channel metadata must be validated before Capabilities, hooks, or the Driver run. The schema may normalize or add defaults, but its output must be an object. Set `metaRevision` to a stable value and change it whenever the schema contract changes so durable Agent Workflows can reuse parsed metadata across processes. Without a revision, durable execution validates the metadata again. Put both settings on shared Agent message settings or on one Channel to override them for that Channel.
-
-```ts
-import { defineAgent } from 'vite-hub/agent'
-import * as v from 'valibot'
-
-export default defineAgent({
-  driver: { run: ({ context }) => context.get('channel')?.meta },
-  messages: {
-    meta: v.object({ audience: v.optional(v.picklist(['support', 'technical'])) }),
-    metaRevision: '1',
-  },
-})
-```
-
-Set `messages.commentary: 'message'` only when the Driver emits explicit commentary phases for public progress. Commentary is hidden by default; ViteHub never publishes reasoning as progress.
-
-Use `messages.delivery: 'manual'` when finish hooks own replies. A generated Workflow may carry manual delivery across a durable boundary when the Channel and host support it. An explicit `messages.timeout` bounds inline execution and the durable handoff's typing indicator, but it does not cap the durable Agent Workflow. `steer` queues overlapping messages and preserves that Workflow handoff. Other overlap policies such as `serial`, `drop`, `queue`, and `reject` remain inline and cannot be combined with required durable delivery.
-
-For a progress message that is edited while the Agent works, configure `messages.loading`. Its required `text` accepts a string, rotating string array, callback, or `null`; `intervalMs` controls the minimum update interval. Set `updates: 'commentary'` to project explicit commentary text into that message. `messages.loading` selects manual delivery, so it cannot be combined with `messages.stream` or `messages.commentary`. Set `messages.final.delivery: 'new-message'` to post the final answer separately and then remove the loading placeholder.
-
-```ts
-messages: {
-  loading: {
-    text: ['Looking into it…', 'Still working…'],
-    intervalMs: 1_500,
-    updates: 'commentary',
-  },
-  final: { delivery: 'new-message' },
-}
-```
-
-## Inspect delivery custody
-
-Every built-in and custom Agent Channel records a delivery timeline before the Agent starts. The record keeps the provider event id separate from ViteHub's delivery id, then appends admission, invocation, retry, outbound, completion, and failure events. Discord Gateway and Telegram polling listeners also emit structured lifecycle events, so a listener gap can be distinguished from an event that reached ViteHub.
-
-The evidence boundary stays explicit: no ViteHub record can prove a provider event existed when it never reached the process. Provider audit logs and Gateway session history remain the source for that side of an incident.
-
-The journal uses the Channel's existing State Adapter and retains the timelines referenced by the 10,000 most recent admissions. Inspection de-duplicates concurrent or retried admissions of the same timeline. Each delivery and its newest 256 events expire 30 days after their last update. Records contain identifiers, timestamps, attempts, provider reply ids, and bounded error messages; ViteHub does not copy message text, attachment data, webhook bodies, or connector options into the journal. Production durability therefore follows the configured Agent state provider, while the default in-memory development state remains process-local.
-
-Invocation hooks and Drivers receive the active record as `context.channelDelivery`. Trace Events repeat `channel.delivery.id`, `channel.delivery.provider`, and `channel.delivery.source.id`, while JSON logs use the `vitehub.channel.delivery` and `vitehub.channel.listener` scopes. The webhook route handler exposes `handler.deliveries(request, webhookId, options)` so host integrations inspect records through the same scoped State Adapter used by the Channel.
+The command is a dry run by default. Apply a reviewed plan with `--apply` and the exact `--confirm-origin`. See [CLI channel synchronization](/docs/cli/agents#synchronize-channel-webhooks) for the safeguards on deletion and secrets.
 
 ## Scope abilities to one Channel
 
-Channel Capabilities apply only when that Channel is active. Agent-level Capabilities remain available to every invocation.
+A Capability gives the Agent an ability, such as API tools. Channel Capabilities apply only when that Channel is active. Agent-level Capabilities apply to every Invocation.
 
 ```ts [server/agents/support.ts]
 import { defineAgent } from 'vite-hub/agent'
 import { openapi } from 'vite-hub/agent/capabilities'
-import { teams, webChat } from 'vite-hub/agent/channels'
+import { teams, webChat } from 'vite-hub/channels/adapters'
 
 const portalApi = openapi({
   cli: { name: 'portal-api' },
@@ -512,40 +232,88 @@ export default defineAgent({
 })
 ```
 
-Channel-scoped Capabilities select abilities, not identity. Authenticate and resolve the Actor at the route, trigger, or `access()` boundary.
+Channel Capabilities select abilities, not identity. Authenticate and resolve the Invoker at the route, trigger, or `access()` boundary.
 
-## Handle attachments
+## Add instructions to one Channel
 
-Adapter Channels preserve incoming images, audio, and files as typed message parts. An attachment on the message selected by the current reply is also current Agent input automatically. Replies reached only through fetched history remain metadata references, so ViteHub does not repeatedly download old media.
+Channel `instructions` apply only to Invocations that the Channel starts. They come after the Agent instructions and after built-in formatting rules, such as those of `teams()` and `telegram()`.
 
-Model-backed Drivers can consume inline data and adapter-owned `fetchData` within one invocation-wide byte budget. The default is 25 MiB; set `driver.execution.attachments.maxBytes` to lower it. A URL-only attachment remains a typed reference; ViteHub does not fetch it from the Agent server. Resolve private or provider-owned files in the Channel adapter so its authentication, destination checks, timeouts, and size limits stay in force.
+```ts [server/agents/support.ts]
+import { defineAgent } from 'vite-hub/agent'
+import { github } from 'vite-hub/channels/adapters'
 
-This rule is adapter-neutral: every Channel that supplies normalized `replyTo.attachments` receives it without another ViteHub option. Thread ids, link previews, and URLs in message text are not reply content and are never resolved implicitly. If a provider does not normalize its native reply into `replyTo`, fix that provider adapter instead of inferring a thread root in the Agent.
+export default defineAgent({
+  channels: {
+    github: github({
+      instructions: 'Review only the files that the pull request changes. Link each finding to its line.',
+    }),
+  },
+  driver: { model: 'openai/gpt-5.1-mini' },
+})
+```
 
-Channel history export archives inline data, size-declared adapter-owned `fetchData`, and Blob data within a 25 MiB total attachment budget and a 35 MiB total response budget. Lazy adapter reads need a trustworthy non-negative `size` within the remaining budget. URL-only attachments remain unavailable references because the Agent server cannot infer an application-owned host trust policy safely. Persist their bytes through the adapter when they must be recoverable. The export stops waiting for each provider history read or adapter-owned read after 30 seconds or when its request is aborted. The Chat SDK history and `fetchData` contracts have no cancellation channel, so their underlying private I/O remains adapter-owned and may settle after the export stops waiting. Attachments that exceed the remaining budget, contain malformed retained data, fail rehydration, omit the size required for a lazy read, or otherwise cannot be read remain in `history.json` as unavailable references. The export fails instead of building an archive above its total response limit.
-
-Provider-backed Drivers materialize inline data and application-owned `fetchData` results. URL-only attachments require the application to validate and resolve the URL through `fetchData` before crossing the provider boundary; the Driver does not fetch arbitrary URLs from the ViteHub host. Provider download URLs and rehydration metadata are removed after adapter-owned content is available so signed locators do not enter durable Workflow input.
+They are trusted text from code. ViteHub reads them when the Invocation runs, so queued deliveries use the current text. Direct `runAgent()` calls and `run` Drivers do not get them. Inspection lists them as `Channel "<name>" instructions`.
 
 ## Separate responsibilities
 
 | Concern | Owner |
 | --- | --- |
 | Origin, event, thread, message, custody, and reply delivery | Channel |
-| Trusted caller identity | Agent Actor |
+| Trusted caller identity | Agent Invoker |
 | User-authored command parsing | Input Commands Capability |
 | Prior conversational messages | Chat History and sessions |
 | Product event to Agent input | Trigger |
 
 ## Channels and Invocations
 
-A Channel and an Agent Invocation are separate records. One Agent Definition can run behind several Channels because of this split.
+A Channel and an Invocation are separate records, so one Agent can run behind several Channels.
 
 | | Channel | Agent Invocation |
 | --- | --- | --- |
-| Describes | Message origin and delivery | Actor, Capabilities, execution, and result |
+| Describes | Message origin and delivery | Invoker, Capabilities, execution, and result |
 | Lifetime | Can contain many messages and Invocations | One request |
 | Can exist alone | Yes. A Channel can receive a message without starting an Agent. | Yes. A route or schedule can start an Invocation without a Channel. |
 
-Use verified Channel metadata to identify the Agent Actor, choose a Capability, or select a Workspace Scope. When a message reaches the wrong Agent, carries the wrong identity, or loses delivery data, inspect the Channel and the [Invocation](/docs/agents/invocations) together.
+Use verified Channel metadata to identify the Agent Invoker, choose a Capability, or select a Workspace Scope. Inspect the Channel and [Invocation](/docs/agents/invocations) together in [Observability](/docs/agents/observability), and verify flows with [Test an Agent](/docs/agents/testing).
 
 To send an application message without an Agent, use the [Channels Server Primitive](/docs/channels).
+
+## Next steps
+
+::card-group
+:::card{title="Web chat" icon="i-lucide-messages-square" to="/docs/agents/web-chat"}
+Connect and resume a browser chat.
+:::
+
+:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/agents/channel-messages"}
+Admission, steering, and custody.
+:::
+
+:::card{title="Conversations" icon="i-lucide-scroll-text" to="/docs/agents/channel-conversations"}
+Export and keep transcripts.
+:::
+
+:::card{title="Webhook routes" icon="i-lucide-webhook" to="/docs/agents/channel-webhooks"}
+Paths, signatures, and slow webhooks.
+:::
+
+:::card{title="Hooks and dispatch" icon="i-lucide-workflow" to="/docs/agents/channel-hooks"}
+Hooks, dispatch, and change logs.
+:::
+
+:::card{title="Replay history" icon="i-lucide-history" to="/docs/agents/channel-replay"}
+Replay without duplicate runs.
+:::
+
+:::card{title="GitHub pull requests" icon="i-lucide-git-branch" to="/docs/agents/github-pull-requests"}
+Reconcile pull requests and hosted CI.
+:::
+
+:::card{title="Pull request triggers" icon="i-lucide-clipboard-check" to="/docs/agents/pull-request-triggers"}
+Act on comments and reviews.
+:::
+
+:::card{title="Attachments and forms" icon="i-lucide-paperclip" to="/docs/agents/channel-attachments-forms"}
+Files, images, and forms.
+:::
+::

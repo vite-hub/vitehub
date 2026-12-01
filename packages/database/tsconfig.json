@@ -6,10 +6,9 @@
       "node",
       "vitest/globals"
     ],
-    "baseUrl": "../..",
     "paths": {
       "@vite-hub/internal/*": [
-        "packages/internal/src/*.ts"
+        "../../packages/internal/src/*.ts"
       ]
     }
   },
@@ -17,9 +16,5 @@
     "src/**/*.d.ts",
     "src/**/*.ts",
     "test/**/*.ts"
-  ],
-  "exclude": [
-    "test/types-published.test-d.ts",
-    "test/types-virtual-published.test-d.ts"
   ]
 }

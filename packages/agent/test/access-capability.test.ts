@@ -1,11 +1,11 @@
-import { asUnknownBoundary, hasRuntimeType } from "../src/internal/runtime-type.ts"
+import { asUnknownBoundary } from "../src/internal/runtime-type.ts"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { AgentToolSet, ResolvedAgentRuntimeContext } from "../src/types.ts"
-import { custom, file, github, type ReadonlyWorkspaceFacade, type WorkspaceDefinition, type WorkspaceEntry, type WorkspaceSearchHit, type WorkspaceSourceRequestDescriptor, type WorkspaceSession, type WorkspaceStat } from "@vite-hub/workspace"
+import { createWorkspace as createRuntimeWorkspace, custom, file, github, type ReadonlyWorkspaceFacade, type WorkspaceDefinition, type WorkspaceEntry, type WorkspaceSearchHit, type WorkspaceSourceRequestDescriptor, type WorkspaceSession, type WorkspaceStat } from "@vite-hub/workspace"
 import { attachWorkspaceSourceRequestExecution, registerWorkspace, useWorkspace } from "@vite-hub/workspace/runtime"
 import { listMaterializedWorkspaceSourceEntries, normalizeWorkspaceSourceMetadata, readWorkspaceSourceMaterializationStatus } from "@vite-hub/workspace/source-metadata"
 
@@ -102,6 +102,7 @@ function createWorkspace(
   }
 
   return {
+    history: createRuntimeWorkspace({ name: "access-fixture", store: { driver: "memory" } }).history,
     fs: executor ? attachWorkspaceSourceRequestExecution(fs, executor) : fs,
     // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     tools: asUnknownBoundary({
@@ -190,6 +191,7 @@ function createWorkspaceWithStaleIngestion(): ReadonlyWorkspaceFacade {
       },
     },
     tools: base.tools,
+    history: base.history,
   }
 }
 
@@ -244,10 +246,29 @@ function createWorkspaceWithCustomerIngestion(): ReadonlyWorkspaceFacade {
       },
     },
     tools: base.tools,
+    history: base.history,
   }
 }
 
 describe("access capability", () => {
+  it("denies complete folder history through a selected path scope", async () => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { access } = await import("../src/capabilities.ts")
+    const workspace = createWorkspace()
+    const head = vi.spyOn(workspace.history, "head")
+    const resolved = await resolveAgentCapabilities({
+      capabilities: [access({ workspace: {
+        defaultScope: "public",
+        scopes: { public: { paths: ["public"] } },
+      } })],
+    }, runtime(), { prompt: "check" }, workspace)
+    const history = resolved.workspace!.history
+    for (const inspect of [() => history.head(), () => history.list(), () => history.refs(), () => history.open("revision"), () => history.usage()]) {
+      await expect(inspect()).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
+    }
+    expect(head).not.toHaveBeenCalled()
+  })
+
   it("accepts chat admission without requiring a workspace", async () => {
     const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     const { access } = await import("../src/capabilities.ts")
@@ -325,7 +346,7 @@ describe("access capability", () => {
       await rm(root, { recursive: true, force: true })
       await rm(`${root}.meta.json`, { force: true })
     })
-    registerWorkspace(name, { sources: { docs: source }, store: { provider, root } })
+    registerWorkspace(name, { sources: { docs: source }, store: { driver: provider, root } })
     const workspace = useWorkspace(name)
     await workspace.fs.list("")
     const resolved = await resolveAgentCapabilities({
@@ -437,7 +458,7 @@ describe("access capability", () => {
           workspace: {
             resolve({ invoker }) {
               if (invoker.kind === "quiverTechnical") return { role: "admin", scope: "quiver" }
-              const customer = hasRuntimeType(invoker.meta?.customer, "string") ? invoker.meta.customer : "public"
+              const customer = typeof invoker.meta?.customer === "string" ? invoker.meta.customer : "public"
               return { role: "viewer", scope: customer }
             },
             scopes: {
@@ -476,7 +497,7 @@ describe("access capability", () => {
             resolve: ({ input }) => {
               // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
               const context = input.get().context as { customer?: unknown } | undefined
-              const customer = hasRuntimeType(context?.customer, "string")
+              const customer = typeof context?.customer === "string"
                 ? context.customer
                 : "public"
               return {
@@ -634,6 +655,7 @@ describe("access capability", () => {
     class Workspace {
       readonly fs = new Files()
       readonly tools = base.tools
+      readonly history = base.history
       readonly #value = "workspace"
 
       async startSession() {
@@ -682,6 +704,7 @@ describe("access capability", () => {
     const workspace = Object.freeze({
       fs,
       tools: base.tools,
+      history: base.history,
       async startSession() {
         return session
       },
@@ -863,7 +886,7 @@ describe("access capability", () => {
 
     expect(result.stdout).toBe("native rg\n")
     expect(startSession).toHaveBeenCalledWith({ paths: ["portal/app"] })
-    expect(exec).toHaveBeenCalledWith("sh", ["-lc", `rg -i "months.*stock" portal/app --max-depth 3`], expect.objectContaining({ cwd: "/workspace" }))
+    expect(exec).toHaveBeenCalledWith("sh", ["-c", `rg -i "months.*stock" portal/app --max-depth 3`], expect.objectContaining({ cwd: "/workspace" }))
     expect(close).toHaveBeenCalled()
   })
 
@@ -1071,7 +1094,7 @@ describe("access capability", () => {
           async resolve({ invocation }) {
             const scope = invocation.context.get("support.customerScope")
             resolverScopes.push(scope)
-            const customer = isTestRecord(scope) && Array.isArray(scope.customers) && hasRuntimeType(scope.customers[0], "string")
+            const customer = isTestRecord(scope) && Array.isArray(scope.customers) && typeof scope.customers[0] === "string"
               ? scope.customers[0]
               : undefined
             if (!customer) return false
@@ -1189,7 +1212,7 @@ describe("access capability", () => {
       sources: {
         ingestion: github(({ channel, selectedWorkspaceScope }) => {
           const customer = channel?.meta?.customer
-          if (!hasRuntimeType(customer, "string") || !customer) return false
+          if (typeof customer !== "string" || !customer) return false
           resolutions.push({ customer, scope: selectedWorkspaceScope?.name, sources: selectedWorkspaceScope?.sources })
           return {
             auth: false,

@@ -1,11 +1,17 @@
+import { Buffer } from "node:buffer"
 import { execFile } from "node:child_process"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
+import { github } from "@vite-hub/workspace"
+import type { WorkspaceDefinition } from "@vite-hub/workspace"
+import { resolveWorkspaceSources } from "@vite-hub/workspace/runtime"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { preparePullRequestCheckout, pullRequestCheckoutEnvironment, pullRequestCheckoutPlan, pullRequestRepositories } from "../src/internal/pull-request-checkout.ts"
+import { forgeAccessKey, forgeGitEnvironment, forgeGitScope } from "../src/internal/forge-access.ts"
+import { preparePullRequestCheckout, pullRequestCheckoutPlan, pullRequestRepositories } from "../src/internal/pull-request-checkout.ts"
+import type { AgentCallbackContext } from "../src/types.ts"
 
 const execFileAsync = promisify(execFile)
 const fixtures: string[] = []
@@ -115,46 +121,110 @@ describe("pull request checkout", () => {
     expect(await git(fixture.bare, ["rev-parse", "refs/heads/feature"])).toBe(fixture.headSha)
   })
 
-  it("selects base and fork credentials by remote URL without persisting tokens", async () => {
+  it("sends base and fork credentials only to their own remote URLs", async () => {
     const fixture = await githubFixture()
-    const access = vi.fn(async (input?: { repository?: string }) => {
-      const token = input?.repository === "contributor/vitehub" ? "fork-token" : "base-token"
-      return {
-        env: {
-          GH_TOKEN: token,
-          GIT_CONFIG_COUNT: "2",
-          GIT_CONFIG_KEY_0: "credential.https://github.com.helper",
-          GIT_CONFIG_KEY_1: "credential.https://github.com.helper",
-          GIT_CONFIG_VALUE_0: "",
-          GIT_CONFIG_VALUE_1: '!f() { printf "username=x-access-token\\npassword=%s\\n" "$GH_TOKEN"; }; f',
-        },
-        token,
-      }
-    })
+    const access = vi.fn(async (_context: AgentCallbackContext, scope: { repository: string }) => ({ token: scope.repository === "contributor/vitehub" ? "fork-token" : "base-token" }))
     const signal = new AbortController().signal
-    const env = cleanEnv(await pullRequestCheckoutEnvironment({ access }, "vite-hub/vitehub", signal, "contributor/vitehub"))
-    expect(access.mock.calls).toEqual([
-      [{ repository: "vite-hub/vitehub", signal }],
-      [{ repository: "contributor/vitehub", signal }],
+    const context = { memo: (_key: string, create: () => unknown) => create(), runtime: "unknown" } as never
+    const env = cleanEnv(await forgeGitEnvironment(context, { [forgeAccessKey]: access }, { repository: "vite-hub/vitehub", headRepository: "contributor/vitehub" }, signal))
+    expect(access.mock.calls.map(([, scope]) => scope)).toEqual([
+      { repository: "vite-hub/vitehub", minLifetime: 55 * 60_000, signal },
+      { repository: "contributor/vitehub", minLifetime: 55 * 60_000, signal },
     ])
     expect(env.GH_TOKEN).toBe("base-token")
-    const fill = async (repository: string) => {
-      return await new Promise<string>((resolve, reject) => {
-        const process = execFile("git", ["credential", "fill"], { cwd: fixture.workspace, env }, (error, stdout) => {
-          if (error) reject(error)
-          else resolve(stdout)
-        })
-        process.stdin?.end(`protocol=https\nhost=github.com\npath=${repository}\n\n`)
-      })
-    }
-    expect(await fill("vite-hub/vitehub.git")).toContain("password=base-token")
-    expect(await fill("contributor/vitehub.git")).toContain("password=fork-token")
-    expect(await fill("contributor/vitehub")).toContain("password=fork-token")
-    expect(await fill("other/vitehub.git")).toContain("password=base-token")
-    expect(Object.entries(env).filter(([key]) => key.startsWith("GIT_CONFIG_VALUE_")).map(([, value]) => value).join("\n")).not.toMatch(/base-token|fork-token/)
+    const header = async (url: string) => await git(fixture.workspace, ["config", "--get-urlmatch", "http.extraheader", url], env).catch(() => "")
+    const basic = (token: string) => `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`
+    expect(await header("https://github.com/vite-hub/vitehub.git/info/refs")).toBe(basic("base-token"))
+    expect(await header("https://github.com/vite-hub/vitehub/info/refs")).toBe(basic("base-token"))
+    expect(await header("https://github.com/contributor/vitehub.git/git-receive-pack")).toBe(basic("fork-token"))
+    expect(await header("https://github.com/other/vitehub.git/info/refs")).toBe("")
+    expect(await header("https://example.com/vite-hub/vitehub.git/info/refs")).toBe("")
   })
 
-  it("creates a real checkout that can fetch, commit, and push with the Agent GitHub environment", async () => {
+  it("gives a run without a pull request credentials for the Agent's GitHub Sources", async () => {
+    const fixture = await githubFixture()
+    const access = vi.fn(async (_context: AgentCallbackContext, scope: { repository: string }) => {
+      if (scope.repository === "other/private") throw new Error("GitHub App is not installed for other/private.")
+      return { token: `${scope.repository.split("/")[1]}-token` }
+    })
+    const context = { memo: (_key: string, create: () => unknown) => create(), runtime: "unknown" } as never
+    const workspace = {
+      sources: {
+        portal: github({ repo: "quiverdk/portal" }),
+        dbt: github({ repo: "quiverdk/ingestion", root: "dbt" }),
+        private: github({ repo: "other/private" }),
+      },
+    } as unknown as WorkspaceDefinition
+    const scope = forgeGitScope({ get: () => undefined }, workspace)
+    expect([...scope?.repositories || []].sort()).toEqual(["other/private", "quiverdk/ingestion", "quiverdk/portal"])
+
+    const env = cleanEnv(await forgeGitEnvironment(context, { [forgeAccessKey]: access }, scope))
+    expect(["portal-token", "ingestion-token"]).toContain(env.GH_TOKEN)
+    const header = async (url: string) => await git(fixture.workspace, ["config", "--get-urlmatch", "http.extraheader", url], env).catch(() => "")
+    const basic = (token: string) => `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`
+    expect(await header("https://github.com/quiverdk/portal.git/info/refs")).toBe(basic("portal-token"))
+    expect(await header("https://github.com/quiverdk/ingestion.git/info/refs")).toBe(basic("ingestion-token"))
+    expect(await header("https://github.com/other/private.git/info/refs")).toBe("")
+    expect(await header("https://github.com/quiverdk/k8s.git/info/refs")).toBe("")
+  })
+
+  it.each([false, true])("uses only effective GitHub Sources for credentials (resolved: %s)", async (resolved) => {
+    const custom = {
+      name: "custom",
+      fingerprint: { repo: "owner/custom" },
+      async getKeys() { return [] },
+      async getItem() { throw new Error("unused") },
+    }
+    const definition = {
+      name: "review",
+      sources: {
+        direct: github({ repo: "owner/direct" }),
+        inferred: { repo: "owner/inferred" },
+        bound: { source: github({ repo: "owner/bound" }), mount: "docs" },
+        dynamic: github(() => ({ repo: "owner/dynamic" })),
+        custom,
+        boundCustom: { source: custom, mount: "custom-docs" },
+        dynamicCustom: { ...custom, async resolve() { return custom } },
+      },
+    }
+    const workspace = resolved
+      ? await resolveWorkspaceSources(definition, {
+          invocation: {
+            context: {
+              entries: () => new Map<string, unknown>().entries(),
+              get: () => undefined,
+              has: () => false,
+              toJSON: () => ({}),
+            },
+          },
+        })
+      : definition
+    const scope = forgeGitScope({ get: () => undefined }, workspace)
+    const repositories = ["owner/bound", "owner/direct", "owner/inferred", ...(resolved ? ["owner/dynamic"] : [])].sort()
+    expect([...scope?.repositories || []].sort()).toEqual(repositories)
+
+    const access = vi.fn(async (_context: AgentCallbackContext, _scope: { repository: string }) => ({ token: "token" }))
+    const context = { memo: (_key: string, create: () => unknown) => create(), runtime: "unknown" } as never
+    await forgeGitEnvironment(context, { [forgeAccessKey]: access }, scope)
+    expect(access.mock.calls.map(([, scope]) => scope.repository).sort()).toEqual(repositories)
+  })
+
+  it("keeps a pull request run scoped to its pull request when the Agent has Sources", () => {
+    const workspace = { sources: { portal: github({ repo: "quiverdk/portal" }) } } as unknown as WorkspaceDefinition
+    const context = { get: (key: string) => key === "pullRequestRepository" ? "vite-hub/vitehub" : undefined }
+    expect(forgeGitScope(context, workspace)).toEqual({ repository: "vite-hub/vitehub" })
+    expect(forgeGitScope({ get: () => undefined }, { sources: {} } as unknown as WorkspaceDefinition)).toBeUndefined()
+  })
+
+  it("has no Git credentials without forge access or a repository", async () => {
+    const context = { memo: (_key: string, create: () => unknown) => create(), runtime: "unknown" } as never
+    const access = vi.fn(async () => ({ token: "token" }))
+    expect(await forgeGitEnvironment(context, {}, { repository: "vite-hub/vitehub" })).toEqual({})
+    expect(await forgeGitEnvironment(context, { [forgeAccessKey]: access }, undefined)).toEqual({})
+    expect(access).not.toHaveBeenCalled()
+  })
+
+  it("creates a real checkout that can fetch, commit, and push with the forge access environment", async () => {
     const fixture = await githubFixture()
     const plan = pullRequestCheckoutPlan({
       get: () => ({
@@ -177,6 +247,11 @@ describe("pull request checkout", () => {
     expect(await git(checkout, ["branch", "--show-current"])).toBe("feature")
     expect(await git(checkout, ["remote", "get-url", "origin"])).toBe("https://github.com/vite-hub/vitehub.git")
     expect(await git(checkout, ["config", "--local", "--get-regexp", "extraheader"]).catch(() => "")).toBe("")
+
+    await expect(preparePullRequestCheckout(fixture.session, plan!, { env: fixture.env })).resolves.toBe(false)
+    await git(checkout, ["remote", "set-url", "origin", "https://github.com/other/repository.git"])
+    await expect(preparePullRequestCheckout(fixture.session, plan!, { env: fixture.env })).rejects.toThrow("wrong origin remote")
+    await git(checkout, ["remote", "set-url", "origin", "https://github.com/vite-hub/vitehub.git"])
 
     await git(checkout, ["fetch", "-q", "origin", "main"], env)
     await writeFile(join(checkout, "CHANGE.md"), "agent\n")
@@ -213,6 +288,102 @@ describe("pull request checkout", () => {
     await git(checkout, ["push", "-q"], env)
     expect(await git(fork, ["rev-parse", "refs/heads/feature"])).toBe(await git(checkout, ["rev-parse", "HEAD"]))
     expect(await git(fixture.bare, ["rev-parse", "refs/heads/feature"])).toBe(fixture.headSha)
+  })
+
+  it.each([false, true].flatMap(forked => [
+    "HEAD:refs/heads/feature",
+    "refs/heads/feature:refs/heads/feature",
+    "feature",
+    "refs/heads/feature",
+    "HEAD",
+    "feature:feature",
+    "feature:refs/heads/feature",
+    "refs/heads/feature:feature",
+    "HEAD:feature",
+  ].map(refspec => [forked, refspec] as const)))("reuses the GitHub host checkout with fork %s and refspec %s", async (forked, refspec) => {
+    const fixture = await githubFixture()
+    const headRepository = forked ? "contributor/vitehub" : "vite-hub/vitehub"
+    const headBare = forked ? join(fixture.workspace, "..", "remotes", "contributor", "vitehub.git") : fixture.bare
+    if (forked) {
+      await mkdir(join(headBare, ".."), { recursive: true })
+      await git(fixture.workspace, ["clone", "-q", "--bare", fixture.bare, headBare])
+    }
+    const env = cleanEnv(fixture.env)
+    const checkout = join(fixture.workspace, "vitehub")
+    // Match createGitHubHost(): origin fetches the base, origin pushes the head,
+    // and the local head branch has an explicit push refspec without an upstream.
+    await git(fixture.workspace, ["clone", "-q", "--no-checkout", "https://github.com/vite-hub/vitehub.git", "vitehub"], env)
+    await git(checkout, ["fetch", "-q", "--no-tags", `https://github.com/${headRepository}.git`, "refs/heads/feature"], env)
+    await git(checkout, ["checkout", "-q", "-B", "feature", "FETCH_HEAD"])
+    await git(checkout, ["remote", "set-url", "--push", "origin", `https://github.com/${headRepository}.git`])
+    // Source-only and explicit forms must push to the same verified head branch.
+    await git(checkout, ["config", "remote.origin.push", refspec])
+    expect(await git(checkout, ["config", "branch.feature.remote"]).catch(() => "")).toBe("")
+    expect(await git(checkout, ["remote"])).toBe("origin")
+
+    await expect(preparePullRequestCheckout(fixture.session, {
+      headBranch: "feature",
+      headRef: "refs/pull/42/head",
+      ...(forked ? { headRepository } : {}),
+      headSha: fixture.headSha,
+      mount: "vitehub",
+      repository: "vite-hub/vitehub",
+    }, { env: fixture.env })).resolves.toBe(false)
+
+    await writeFile(join(checkout, "CHANGE.md"), "host checkout change\n")
+    await git(checkout, ["add", "CHANGE.md"])
+    await git(checkout, ["-c", "user.name=Agent", "-c", "user.email=agent@example.com", "commit", "-qm", "host checkout change"])
+    await git(checkout, ["push", "-q"], env)
+    expect(await git(headBare, ["rev-parse", "refs/heads/feature"])).toBe(await git(checkout, ["rev-parse", "HEAD"]))
+    if (forked) expect(await git(fixture.bare, ["rev-parse", "refs/heads/feature"])).toBe(fixture.headSha)
+  })
+
+  it("reuses a GitHub host checkout with pushes disabled without enabling them", async () => {
+    const fixture = await githubFixture()
+    const env = cleanEnv(fixture.env)
+    const checkout = join(fixture.workspace, "vitehub")
+    await git(fixture.workspace, ["clone", "-q", "--no-checkout", "https://github.com/vite-hub/vitehub.git", "vitehub"], env)
+    await git(checkout, ["fetch", "-q", "origin", "refs/heads/feature"], env)
+    await git(checkout, ["checkout", "-q", "-B", "feature", "FETCH_HEAD"])
+    const disabled = "disabled://pull-request-head-repository-unavailable"
+    await git(checkout, ["remote", "set-url", "--push", "origin", disabled])
+
+    await expect(preparePullRequestCheckout(fixture.session, {
+      headBranch: "feature",
+      headRef: "refs/pull/42/head",
+      headSha: fixture.headSha,
+      mount: "vitehub",
+      repository: "vite-hub/vitehub",
+    }, { env: fixture.env })).resolves.toBe(false)
+    expect(await git(checkout, ["remote", "get-url", "--push", "origin"])).toBe(disabled)
+    await writeFile(join(checkout, "CHANGE.md"), "read-only host checkout\n")
+    await git(checkout, ["add", "CHANGE.md"])
+    await git(checkout, ["-c", "user.name=Agent", "-c", "user.email=agent@example.com", "commit", "-qm", "local change"])
+    await expect(git(checkout, ["push", "-q", "origin", "HEAD:refs/heads/feature"], env)).rejects.toThrow()
+    expect(await git(fixture.bare, ["rev-parse", "refs/heads/feature"])).toBe(fixture.headSha)
+  })
+
+  it.each([
+    ["remote.origin.pushurl", "https://github.com/other/repository.git", "wrong push destination"],
+    ["remote.origin.push", "HEAD:refs/heads/other", "wrong push refspec"],
+    ["remote.origin.push", "feature:other", "wrong push refspec"],
+    ["remote.origin.push", "+feature", "wrong push refspec"],
+    ["remote.origin.push", "+feature:other", "wrong push refspec"],
+    ["remote.origin.mirror", "true", "wrong push refspec"],
+    ["push.default", "matching", "wrong default push configuration"],
+    ["branch.feature.pushRemote", "other", "wrong push remote"],
+  ] as const)("rejects a reused checkout with %s=%s", async (key, value, message) => {
+    const fixture = await githubFixture()
+    const plan = {
+      headBranch: "feature",
+      headRef: "refs/pull/42/head",
+      headSha: fixture.headSha,
+      mount: "vitehub",
+      repository: "vite-hub/vitehub",
+    }
+    await preparePullRequestCheckout(fixture.session, plan, { env: fixture.env })
+    await git(join(fixture.workspace, "vitehub"), ["config", key, value])
+    await expect(preparePullRequestCheckout(fixture.session, plan, { env: fixture.env })).rejects.toThrow(message)
   })
 
   it("rejects a fetched head that differs from the webhook SHA", async () => {

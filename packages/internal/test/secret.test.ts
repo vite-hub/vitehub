@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 
-import { isViteHubBearerSecretEqual, isViteHubSecretEqual } from "../src/secret.ts"
+import { createHmac } from "node:crypto"
+
+import { decodeViteHubBase64Key, deriveViteHubSecret, githubHmacSignatureFormat, isViteHubBearerSecretEqual, isViteHubSecretEqual, readViteHubSecret, verifyViteHubHmacSignature } from "../src/secret.ts"
 
 describe("request secret comparison", () => {
   it("compares secrets in full and rejects missing values", () => {
@@ -26,5 +28,57 @@ describe("request secret comparison", () => {
     expect(isViteHubBearerSecretEqual("Bearer ", "token")).toBe(false)
     expect(isViteHubBearerSecretEqual(null, "token")).toBe(false)
     expect(isViteHubBearerSecretEqual("Bearer token", undefined)).toBe(false)
+  })
+})
+
+describe("root secret derivation", () => {
+  const root = "r".repeat(44)
+
+  it("matches HKDF-SHA256 with the vitehub salt and the purpose as info", async () => {
+    const { hkdfSync } = await import("node:crypto")
+    const expected = Buffer.from(hkdfSync("sha256", root, "vitehub", "vitehub:dispatch", 32)).toString("hex")
+    await expect(deriveViteHubSecret(root, "vitehub:dispatch")).resolves.toBe(expected)
+  })
+
+  it("derives a distinct stable secret for each purpose", async () => {
+    const first = await deriveViteHubSecret(root, "a")
+    expect(first).toMatch(/^[0-9a-f]{64}$/)
+    await expect(deriveViteHubSecret(root, "a")).resolves.toBe(first)
+    await expect(deriveViteHubSecret(root, "b")).resolves.not.toBe(first)
+  })
+
+  it("rejects a short root and an empty purpose", async () => {
+    await expect(deriveViteHubSecret("short", "a")).rejects.toThrow(/at least 32 characters/)
+    await expect(deriveViteHubSecret(root, "")).rejects.toThrow(/purpose/)
+  })
+
+  it("reads only VITEHUB_SECRET", () => {
+    expect(readViteHubSecret({ NUXT_APP_SECRET: "nuxt", VITEHUB_SECRET: "vitehub" })).toBe("vitehub")
+    expect(readViteHubSecret({ NUXT_APP_SECRET: "nuxt", VITEHUB_SECRET: "" })).toBeUndefined()
+    expect(readViteHubSecret({ VITEHUB_SECRET: 1 })).toBeUndefined()
+  })
+})
+
+describe("webhook HMAC signatures", () => {
+  const body = '{"ref":"refs/heads/main"}'
+  const github = `sha256=${createHmac("sha256", "secret").update(body).digest("hex")}`
+
+  it("verifies GitHub's X-Hub-Signature-256 header", async () => {
+    await expect(verifyViteHubHmacSignature("secret", github, body, githubHmacSignatureFormat)).resolves.toBe(true)
+    await expect(verifyViteHubHmacSignature("secret", github.toUpperCase().replace("SHA256=", "sha256="), new TextEncoder().encode(body), githubHmacSignatureFormat)).resolves.toBe(true)
+    await expect(verifyViteHubHmacSignature("other", github, body, githubHmacSignatureFormat)).resolves.toBe(false)
+    await expect(verifyViteHubHmacSignature("secret", github, `${body} `, githubHmacSignatureFormat)).resolves.toBe(false)
+    await expect(verifyViteHubHmacSignature("secret", github.slice(7), body, githubHmacSignatureFormat)).resolves.toBe(false)
+    await expect(verifyViteHubHmacSignature("secret", null, body, githubHmacSignatureFormat)).resolves.toBe(false)
+    await expect(verifyViteHubHmacSignature("", "sha256=", body, githubHmacSignatureFormat)).resolves.toBe(false)
+  })
+
+  it("verifies base64 digests and base64 keys", async () => {
+    const key = Buffer.from("binary-key").toString("base64")
+    const header = `v1=${createHmac("sha256", Buffer.from("binary-key")).update(body).digest("base64")}`
+    await expect(verifyViteHubHmacSignature(key, header, body, { encoding: "base64", prefix: "v1=", secretEncoding: "base64" })).resolves.toBe(true)
+    await expect(verifyViteHubHmacSignature("not base64!", header, body, { encoding: "base64", prefix: "v1=", secretEncoding: "base64" })).resolves.toBe(false)
+    expect(decodeViteHubBase64Key(key)).toEqual(new Uint8Array(Buffer.from("binary-key")))
+    expect(decodeViteHubBase64Key("")).toBeUndefined()
   })
 })

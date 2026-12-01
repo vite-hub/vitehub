@@ -26,7 +26,7 @@ describe("Vercel Blob provision status", () => {
         : { store: { projectsMetadata } }
       return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } })
     })
-    const step = createBlobVercelProvisionStep(() => ({ driver: "vercel-blob" }))
+    const step = createBlobVercelProvisionStep(() => ({ access: "public", driver: "vercel" }))
     const loadConfig = async () => ({
       plugins: [{ vitehub: { cli: { namespaces: [], provision: [step] } } }],
       root: rootDir,
@@ -34,6 +34,7 @@ describe("Vercel Blob provision status", () => {
 
     for (const connection of ["absent", "other-project", "equivalent", "complete-last", "complete-first"]) {
       const connected = ["equivalent", "complete-last", "complete-first"].includes(connection)
+      const reusesStore = connection !== "other-project"
       projectsMetadata = connection === "absent" ? [] : [{
         projectId: connection === "other-project" ? "prj_other" : "prj_1",
         environments: ["production", "preview", "development"],
@@ -42,7 +43,7 @@ describe("Vercel Blob provision status", () => {
       if (connection === "complete-first") projectsMetadata.push({ projectId: "prj_1", environments: ["production"] })
       const stdout = { write: vi.fn<(chunk: string | Uint8Array) => void>() }
       const exitCode = await runViteHubCli({
-        args: ["provision", "status", "--provider", "vercel", ...json ? ["--json"] : []],
+        args: ["provision", "status", "--host", "vercel", ...json ? ["--json"] : []],
         cwd: rootDir,
         env: { VERCEL_TOKEN: "secret-token", VERCEL_PROJECT_ID: "prj_1" },
         loadConfig,
@@ -54,7 +55,7 @@ describe("Vercel Blob provision status", () => {
       if (json) {
         expect(JSON.parse(output)).toMatchObject({
           plan: {
-            actions: [{ exists: true, kind: "vercel-blob-store", name: "existing-blob", pending: !connected, step: "blob:vercel-blob" }],
+            actions: [{ exists: reusesStore, kind: "vercel-blob-store", name: reusesStore ? "existing-blob" : "vitehub-blob", pending: !connected, step: "blob:vercel-blob" }],
             checked: true,
             pending: connected ? 0 : 1,
           },
@@ -62,7 +63,7 @@ describe("Vercel Blob provision status", () => {
         })
       }
       else {
-        expect(output).toContain(`${connected ? "exists" : "pending"}\tvercel-blob-store\texisting-blob\n`)
+        expect(output).toContain(`${reusesStore ? (connected ? "exists" : "pending") : "create"}\tvercel-blob-store\t${reusesStore ? "existing-blob" : "vitehub-blob"}\n`)
         expect(output).toContain(connected ? "plan: no pending actions\n" : "plan: 1 pending action.")
       }
       expect(output).not.toContain("secret-token")
@@ -84,10 +85,10 @@ describe("Vercel Blob provision status", () => {
     const stdout = { write: vi.fn<(chunk: string | Uint8Array) => void>() }
     const stderr = { write: vi.fn<(chunk: string | Uint8Array) => void>() }
     const exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never)
-    const step = createBlobVercelProvisionStep(() => ({ driver: "vercel-blob" }))
+    const step = createBlobVercelProvisionStep(() => ({ access: "public", driver: "vercel" }))
 
     runViteHubCliEntrypoint({
-      args: ["provision", "status", "--provider", "vercel", ...json ? ["--json"] : []],
+      args: ["provision", "status", "--host", "vercel", ...json ? ["--json"] : []],
       cwd: rootDir,
       env: { VERCEL_TOKEN: "secret-token", VERCEL_PROJECT_ID: "prj_1" },
       loadConfig: async () => ({
@@ -114,8 +115,8 @@ describe("Vercel Blob provision status", () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected provider request"))
     const stdout = { write: vi.fn<(chunk: string | Uint8Array) => void>() }
     const stderr = { write: vi.fn<(chunk: string | Uint8Array) => void>() }
-    const step = createBlobVercelProvisionStep(() => ({ driver: "vercel-blob" }))
-    const args = ["provision", "status", "--provider", "vercel", ...json ? ["--json"] : []]
+    const step = createBlobVercelProvisionStep(() => ({ access: "public", driver: "vercel" }))
+    const args = ["provision", "status", "--host", "vercel", ...json ? ["--json"] : []]
 
     const exitCode = await runViteHubCli({
       args,
@@ -139,6 +140,7 @@ describe("Vercel Blob provision status", () => {
         recorded: {},
         schemaVersion: 1,
         stateFile: ".vitehub/provision.json",
+        undeclared: [],
         warnings: [warning],
       })
       expect(stderr.write).not.toHaveBeenCalled()

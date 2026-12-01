@@ -1,37 +1,41 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { findDocsPage } from "@vite-hub/docs";
+import { createDocsManifest } from "@vite-hub/docs/server";
 import { viteHubOpenApi } from "../server/utils/openapi";
-import { rawMarkdownUrl, rewriteLlmsRawLinks } from "../modules/vitehub-docs/runtime/utils/llms-links";
 import { createCapabilityReferences } from "../modules/vitehub-docs/capability-references";
+import config from "../nuxt.config";
 
 const docsRoot = resolve(import.meta.dirname, "..");
+const packageRoot = resolve(docsRoot, "../packages/docs");
 const trustPages = ["about", "contact", "privacy"];
+const workspacePages = ["learn/choices", "learn/first-agent", "learn/first-server-primitive", "playground"];
 
 describe("agent-ready HTTP contracts", () => {
-  it("negotiates Markdown through nuxt-agent-discovery from Docus", () => {
-    const config = readFileSync(resolve(docsRoot, "nuxt.config.ts"), "utf8");
+  it("negotiates Markdown through nuxt-agent-discovery from @vite-hub/docs", async () => {
+    const source = readFileSync(resolve(docsRoot, "nuxt.config.ts"), "utf8");
     const workspace = readFileSync(resolve(docsRoot, "../pnpm-workspace.yaml"), "utf8");
+    const docsPackage = JSON.parse(readFileSync(resolve(packageRoot, "package.json"), "utf8"));
 
-    // Docus main includes nuxt-agent-discovery (nuxt-content/docus#1435), which is not released yet.
-    expect(workspace).toContain("docus: https://pkg.pr.new/docus@c229a86");
-    // Local patch until nuxt-agent-discovery routes negotiated pages through the Cloudflare Worker.
-    expect(workspace).toContain("nuxt-agent-discovery@0.7.0: patches/nuxt-agent-discovery@0.7.0.patch");
-    expect(config).toContain('routes: ["/", "/docs", "/docs/**", "/blog/**", "/about", "/contact", "/privacy"]');
-    expect(config).not.toContain("routeRules:");
-    expect(config).not.toContain("run_worker_first");
-    expect(config).toContain("contentRawMarkdown: false");
+    const modules = config.modules ?? [];
+    const diagnostics = modules.indexOf("./modules/diagnostics");
+    expect(diagnostics).toBeGreaterThanOrEqual(0);
+    expect(modules.indexOf("@vite-hub/docs/nuxt")).toBeGreaterThan(diagnostics);
+    expect(Object.keys(docsPackage.dependencies)).toEqual(expect.arrayContaining(["nuxt-agent-discovery"]));
+    expect(workspace).toContain("nuxt-agent-discovery@0.8.2: patches/nuxt-agent-discovery@0.8.2.patch");
+    const manifest = await createDocsManifest({ dir: resolve(docsRoot, "content"), base: "/docs" });
+    expect(manifest.pages.map(page => page.path).filter(path => path !== "/")).toEqual([...trustPages, ...workspacePages].sort().map(page => `/${page}`));
+    expect(source).not.toContain("routeRules:");
+    expect(source).toContain('{ href: "/openapi.json", rel: "service-desc", type: "application/vnd.oai.openapi+json"');
   });
 
-  it("serves ViteHub-owned raw Markdown artifacts", () => {
-    const module = readFileSync(resolve(docsRoot, "modules/vitehub-docs/index.ts"), "utf8");
-
-    expect(module).toContain('baseURL: "/raw"');
-    expect(module).toContain('dir: resolve(outputDir, "raw")');
-    expect(module).toContain('config.serverAssets.push({ baseName: "vitehub-raw", dir: resolve(outputDir, "raw") })');
-    expect(module).toContain("config.plugins.push(llmsRawLinksPlugin)");
-    expect(module).toContain("const manifest = writeDocsArtifacts({ capabilityReferences, docsRoot, outputDir });");
-    expect(module).toContain("const capabilityReferences = await createCapabilityReferences();");
+  it("configures the ViteHub site through the docs options", () => {
+    expect(config.docs?.site).toMatchObject({ name: "ViteHub", url: "https://vitehub.dev", logo: "/vitehub-mark.svg" });
+    expect(config.docs?.github).toEqual({ repo: "vite-hub/vitehub", dir: "docs/content" });
+    expect(config.docs?.mcp).toMatchObject({ name: "vitehub" });
+    expect(config.docs?.sitemap).toEqual(["/learn", "/examples", "/projects", "/templates"]);
+    expect(typeof config.docs?.rawMarkdown).toBe("function");
   });
 
   it("derives Capability references from the real model-facing tools", async () => {
@@ -53,42 +57,17 @@ describe("agent-ready HTTP contracts", () => {
     expect(references["gmail.draft"]?.tools.map(tool => tool.name)).toEqual(["gmail_draft", "gmail_read", "gmail_search"]);
   });
 
-  it("keeps the compact index routed to raw Markdown", () => {
-    expect(rawMarkdownUrl("https://vitehub.dev/docs", "https://vitehub.dev")).toBe("https://vitehub.dev/raw/docs.md");
-    expect(rawMarkdownUrl("https://vitehub.dev/docs/", "https://vitehub.dev")).toBe("https://vitehub.dev/raw/docs.md");
-    expect(rawMarkdownUrl("/docs/kv#runtime", "https://vitehub.dev")).toBe(
-      "https://vitehub.dev/raw/docs/kv.md#runtime",
-    );
-    expect(rawMarkdownUrl("/blog/agents", "https://vitehub.dev")).toBe("https://vitehub.dev/raw/blog/agents.md");
-    expect(rawMarkdownUrl("https://vitehub.dev/privacy?source=llms", "https://vitehub.dev")).toBe(
-      "https://vitehub.dev/raw/privacy.md?source=llms",
-    );
-    expect(rawMarkdownUrl("/blog", "https://vitehub.dev")).toBe("/blog");
-    expect(rawMarkdownUrl("/pricing", "https://vitehub.dev")).toBe("/pricing");
-    expect(rawMarkdownUrl("https://example.com/docs", "https://vitehub.dev")).toBe("https://example.com/docs");
+  it("routes the llms.txt links on vitehub.dev to raw Markdown or machine resources", async () => {
+    const source = readFileSync(resolve(docsRoot, "nuxt.config.ts"), "utf8");
+    const manifest = await createDocsManifest({ dir: resolve(docsRoot, "content"), base: "/docs" });
+    const links = [...source.matchAll(/href: "https:\/\/vitehub\.dev(\/[^"]*)"/g)].map(match => match[1]!);
+    const machineResources = ["/openapi.json", "/.well-known/skills/vitehub/SKILL.md", "/mcp"];
 
-    const options = {
-      domain: "https://vitehub.dev",
-      sections: [{ links: [
-        { href: "https://vitehub.dev/docs/agents" },
-        { href: "https://vitehub.dev/blog/server-primitives" },
-        { href: "https://vitehub.dev/about" },
-        { href: "https://vitehub.dev/contact" },
-        { href: "https://vitehub.dev/privacy" },
-        { href: "https://vitehub.dev/" },
-        { href: "https://www.npmjs.com/package/vite-hub" },
-      ] }],
-    };
-    rewriteLlmsRawLinks(options);
-    expect(options.sections[0]?.links).toEqual([
-      { href: "https://vitehub.dev/raw/docs/agents.md" },
-      { href: "https://vitehub.dev/raw/blog/server-primitives.md" },
-      { href: "https://vitehub.dev/raw/about.md" },
-      { href: "https://vitehub.dev/raw/contact.md" },
-      { href: "https://vitehub.dev/raw/privacy.md" },
-      { href: "https://vitehub.dev/" },
-      { href: "https://www.npmjs.com/package/vite-hub" },
-    ]);
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links.filter(link => !machineResources.includes(link))) {
+      expect(link).toMatch(/^\/raw\/.+\.md$/);
+      expect(findDocsPage(manifest, link.replace(/^\/raw/, "").replace(/\.md$/, "")), link).not.toBeNull();
+    }
   });
 
   it("documents only the llms indexes that the docs host serves", () => {
@@ -98,20 +77,21 @@ describe("agent-ready HTTP contracts", () => {
     expect(documented.sort()).toEqual(["/llms-full.txt", "/llms.txt"]);
   });
 
-  it("pins the patched Nuxt toolchain and disables DevTools", () => {
+  it("pins the Nuxt 5 toolchain and disables DevTools", () => {
     const config = readFileSync(resolve(docsRoot, "nuxt.config.ts"), "utf8");
     const lockfile = readFileSync(resolve(docsRoot, "../pnpm-lock.yaml"), "utf8");
     const workspace = readFileSync(resolve(docsRoot, "../pnpm-workspace.yaml"), "utf8");
     const cliPackage = JSON.parse(readFileSync(resolve(docsRoot, "../packages/cli/package.json"), "utf8"));
+    const docsPackage = JSON.parse(readFileSync(resolve(docsRoot, "../packages/docs/package.json"), "utf8"));
 
-    expect(workspace).toContain("nuxt: ^4.5.2");
-    expect(lockfile).toContain("nuxt@4.5.2:");
-    expect(lockfile).toContain("'@nuxt/devtools@3.4.2':");
-    expect(lockfile).not.toContain("nuxt@4.4.8:");
-    expect(lockfile).not.toContain("'@nuxt/devtools@3.2.4':");
+    expect(workspace).toMatch(/^ +nuxt: npm:nuxt-nightly@5\./m);
+    expect(lockfile).toMatch(/^ {2}nuxt-nightly@5\.[^:]+:$/m);
+    expect(lockfile).toMatch(/^ {2}nitro@3\.[^:]+:$/m);
+    expect(lockfile).toMatch(/^ {2}'@nuxt\/devtools@3\.[^']+':$/m);
     expect(config).toMatch(/devtools:\s*{\s*enabled:\s*false/);
-    expect(cliPackage.peerDependencies.nuxt).toBe("catalog:nuxt-compat");
+    expect(cliPackage.peerDependencies.nuxt).toBe("^4.7.0 || >=5.0.0-0");
     expect(cliPackage.peerDependenciesMeta.nuxt).toEqual({ optional: true });
+    expect(docsPackage.peerDependencies.nuxt).toBe("^4.7.0 || >=5.0.0-0");
   });
 });
 
@@ -148,48 +128,5 @@ describe("ViteHub OpenAPI document", () => {
         }
       }
     }
-  });
-});
-
-describe("trust and developer discovery content", () => {
-  it("publishes substantive About, Contact, and Privacy source pages", () => {
-    for (const page of trustPages) {
-      const source = readFileSync(resolve(docsRoot, `content/trust/${page}.md`), "utf8");
-      expect(source.length, page).toBeGreaterThan(500);
-      expect(source, page).toContain(`# ${page === "privacy" ? "ViteHub privacy" : `${page[0]!.toUpperCase()}${page.slice(1)} ViteHub`}`);
-    }
-  });
-
-  it("links trust pages from the shared footer and the 404 page", () => {
-    const footer = readFileSync(resolve(docsRoot, "app/components/AppFooter.vue"), "utf8");
-    const error = readFileSync(resolve(docsRoot, "app/error.vue"), "utf8");
-
-    for (const page of trustPages) expect(footer).toContain(`to: "/${page}"`);
-    expect(error).toContain("Documentation index");
-    expect(error).toContain("llms.txt");
-    expect(error).toContain("Sitemap");
-  });
-
-  it("names the OpenAPI, skill, MCP, and npm CLI entry points", () => {
-    const config = readFileSync(resolve(docsRoot, "nuxt.config.ts"), "utf8");
-    const resources = readFileSync(resolve(docsRoot, "content/docs/getting-started/ai-resources/index.md"), "utf8");
-    const combined = `${config}\n${resources}`;
-
-    expect(combined).toContain("When to use ViteHub");
-    expect(combined).toContain("ViteHub OpenAPI");
-    expect(combined).toContain("ViteHub Agent Skill");
-    expect(combined).toContain("ViteHub MCP server");
-    expect(combined).toContain("https://www.npmjs.com/package/vite-hub");
-  });
-
-  it("uses Nuxt Schema.org for truthful product and project identities", () => {
-    const config = readFileSync(resolve(docsRoot, "nuxt.config.ts"), "utf8");
-    const landing = readFileSync(resolve(docsRoot, "app/pages/index.vue"), "utf8");
-
-    expect(config).toContain('"nuxt-schema-org"');
-    expect(landing).toContain("defineOrganization({");
-    expect(landing).toContain("defineSoftwareApp({");
-    expect(landing).toContain('applicationCategory: "DeveloperApplication"');
-    expect(landing).not.toMatch(/telephone|postalCode|streetAddress/);
   });
 });

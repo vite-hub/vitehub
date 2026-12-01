@@ -1,8 +1,12 @@
+import { invariant } from "@vite-hub/internal/invariant"
 import { isAsyncIterable } from "./internal/stream-result.ts"
-import { hasRuntimeType, isRuntimeRecord } from "./internal/runtime-type.ts"
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { usageRecordFromStreamChunk } from "./agent-output.ts"
+import { aiGatewayAuthenticationDiagnostic, chatgptGatewayDiagnostic, diagnosticErrorText, readAgentErrorProperty } from "./agent-error.ts"
+import { hostReadableStream, isResponse } from "./internal/response.ts"
 
 import type { AgentUIMessageStreamProjection, AgentUsageRecord, MaybePromise } from "./types.ts"
+import type { InferUIMessageChunk, UIMessage, UIMessageChunk, UIMessageStreamOnEndCallback, UIMessageStreamOutcome, UIMessageStreamWriterWithOutcome } from "ai"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 
 interface FinalizedStreamOutput<T> {
@@ -27,17 +31,23 @@ const uiMessageStreamHeaders = {
   "x-vercel-ai-ui-message-stream": "v1",
 } as const
 
-export function isUIMessageStreamResult(value: unknown): value is { toUIMessageStream: () => ReadableStream<unknown> } {
-  return isRuntimeRecord(value) && hasRuntimeType(value.toUIMessageStream, "function")
+export function isUIMessageStreamResult(value: unknown): value is { toUIMessageStream: (options?: { onError?: (error: unknown) => string }) => ReadableStream<unknown> } {
+  return isRuntimeRecord(value) && typeof value.toUIMessageStream === "function"
 }
 
 export function isUIMessageStreamResponse(value: unknown): value is Response & { body: ReadableStream<Uint8Array> } {
-  return value instanceof Response
-    && value.body !== null
-    && value.headers.get("x-vercel-ai-ui-message-stream") === "v1"
+  return isResponse(value) && !!value.body && value.headers.get("x-vercel-ai-ui-message-stream") === "v1"
+}
+
+export function normalizeUIMessageStreamResponse(value: unknown): (Response & { body: ReadableStream<Uint8Array> }) | undefined {
+  if (!isUIMessageStreamResponse(value) || value.status < 200 || value.status > 599) return
+  return value
 }
 
 export function uiMessageStreamFromResponse(response: Response & { body: ReadableStream<Uint8Array> }): ReadableStream<unknown> {
+  const normalized = normalizeUIMessageStreamResponse(response)
+  invariant(normalized, "callers pass a Response that isUIMessageStreamResponse() accepted, and a Response status is 200 to 599")
+  const streamBody = hostReadableStream(normalized.body)
   const decoder = new TextDecoder()
   let buffer = ""
   const enqueueFrames = (controller: TransformStreamDefaultController<unknown>, flush = false) => {
@@ -52,7 +62,7 @@ export function uiMessageStreamFromResponse(response: Response & { body: Readabl
       controller.enqueue(JSON.parse(data))
     }
   }
-  return response.body.pipeThrough(new TransformStream<Uint8Array, unknown>({
+  return streamBody.pipeThrough(new TransformStream<Uint8Array, unknown>({
     flush(controller) {
       buffer += decoder.decode()
       if (buffer.trim()) buffer += "\n\n"
@@ -65,7 +75,46 @@ export function uiMessageStreamFromResponse(response: Response & { body: Readabl
   }))
 }
 
-export function createAgentUIMessageStream(options: {
+/**
+ * The error chunk text. A diagnostic with a documented fix, such as `AGENT_R1016`, starts with its code, so a client can
+ * show that fix. Diagnostics that only wrap another layer's message keep the message as it is.
+ */
+/** Codes whose message is the text of another layer, such as the provider. The stream shows that text as it is. */
+const relayedErrorCodes = new Set(["AGENT_R0784", "AGENT_R0785", "AGENT_R0786", "AGENT_R0789", "AGENT_R0800", "AGENT_R0856", "AGENT_R0857"])
+
+function uiMessageStreamErrorText(error: unknown): string {
+  if (!(error instanceof Error)) return "Agent stream failed."
+  const code: unknown = Reflect.get(error, "code")
+  const fix: unknown = Reflect.get(error, "fix")
+  return typeof code === "string" && typeof fix === "string" && !relayedErrorCodes.has(code) ? diagnosticErrorText(code, error.message) : error.message
+}
+
+/**
+ * Diagnostics whose message and fix are built only from the developer's configuration, never from provider, process, or
+ * user text, so a chat client may show them in full.
+ */
+const publicDiagnosticCodes = new Set(["AGENT_R1016", "AGENT_R1017", "AGENT_R1018", "AGENT_R1019", "AGENT_R1020", "AGENT_R1026"])
+
+/**
+ * The `onError` text of an AI SDK UI message stream, which also becomes the `errorText` of a failed tool call. The AI SDK
+ * default hides every error, because a provider or tool error can quote a secret. A ViteHub diagnostic names its code,
+ * so the developer can find the failure; a reviewed public diagnostic also shows its message and fix. Other diagnostic
+ * messages can quote provider or process text, so only the code leaves the server. Every other error keeps the default.
+ * A tool that throws a diagnostic arrives wrapped in AGENT_R0009, so the tool's own diagnostic is read from its cause.
+ */
+function uiMessageStreamOnErrorText(thrown: unknown): string {
+  const gateway = chatgptGatewayDiagnostic(thrown) ?? aiGatewayAuthenticationDiagnostic(thrown)
+  if (gateway) return gateway
+  const error = readAgentErrorProperty(thrown, "code") === "AGENT_R0009" ? readAgentErrorProperty(thrown, "cause") : thrown
+  const code = readAgentErrorProperty(error, "code")
+  const fix = readAgentErrorProperty(error, "fix")
+  const message = readAgentErrorProperty(error, "message")
+  if (typeof code !== "string" || !/^[A-Z][A-Z\d_]*$/.test(code) || typeof fix !== "string" || !fix || relayedErrorCodes.has(code)) return "An error occurred."
+  if (!publicDiagnosticCodes.has(code) || typeof message !== "string") return `${code}: The operation failed. The server error with this code has the message and fix.`
+  return `${diagnosticErrorText(code, message)}\nFix: ${fix}`
+}
+
+function createAgentUIMessageStream(options: {
   execute: (context: { writer: AgentUIMessageStreamWriter }) => MaybePromise<void>
 }): ReadableStream<unknown> {
   return new ReadableStream<unknown>({
@@ -83,10 +132,7 @@ export function createAgentUIMessageStream(options: {
       void Promise.resolve(options.execute({ writer }))
         .catch((error) => {
           try {
-            controller.enqueue({
-              errorText: error instanceof Error ? error.message : "Agent stream failed.",
-              type: "error",
-            })
+            controller.enqueue({ errorText: uiMessageStreamErrorText(error), type: "error" })
           }
           catch {}
         })
@@ -100,29 +146,165 @@ export function createAgentUIMessageStream(options: {
   })
 }
 
+/**
+ * Encodes UI message parts as SSE frames that end with `[DONE]`. When the parts fail, the body ends with an error frame
+ * instead of failing, so the client reads the error and the response always ends.
+ */
+export function encodeUIMessageStream(parts: ReadableStream<unknown>): ReadableStream<string> {
+  const reader = parts.getReader()
+  let lastPartIsError = false
+  return new ReadableStream<string>({
+    async pull(controller) {
+      try {
+        const result = await reader.read()
+        if (!result.done) {
+          controller.enqueue(`data: ${JSON.stringify(result.value)}\n\n`)
+          lastPartIsError = isRuntimeRecord(result.value) && result.value.type === "error"
+          return
+        }
+      }
+      catch (error) {
+        await reader.cancel(error).catch(() => {})
+        if (!lastPartIsError) controller.enqueue(`data: ${JSON.stringify({ errorText: uiMessageStreamErrorText(error), type: "error" })}\n\n`)
+      }
+      controller.enqueue("data: [DONE]\n\n")
+      controller.close()
+    },
+    async cancel(reason) {
+      await reader.cancel(reason)
+    },
+  })
+}
+
 export function createAgentUIMessageStreamResponse(options: {
   headers?: ConstructorParameters<typeof Headers>[0]
   status?: number
   statusText?: string
   stream: ReadableStream<unknown>
-}): Response {
+}): Response & { body: ReadableStream<Uint8Array> } {
   const headers = new Headers(options.headers)
   for (const [key, value] of Object.entries(uiMessageStreamHeaders)) {
     if (!headers.has(key)) headers.set(key, value)
   }
-  const encoder = new TextEncoder()
-  const stream = options.stream.pipeThrough(new TransformStream<unknown, Uint8Array>({
-    flush(controller) {
-      controller.enqueue(encoder.encode("data: [DONE]\n\n"))
-    },
-    transform(part, controller) {
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify(part)}\n\n`))
-    },
-  }))
-  return new Response(stream, {
+  // SAFETY: Constructing a Response with a ReadableStream always creates a non-null body.
+  return new Response(encodeUIMessageStream(options.stream).pipeThrough(new TextEncoderStream()), {
     headers,
     status: options.status,
     statusText: options.statusText,
+  }) as Response & { body: ReadableStream<Uint8Array> }
+}
+
+export async function trackUIMessageStreamFinish<TMessage extends UIMessage>(
+  stream: ReadableStream<unknown>,
+  originalMessages: TMessage[] | undefined,
+  onFinish: UIMessageStreamOnEndCallback<TMessage>,
+  signal: AbortSignal | undefined,
+): Promise<ReadableStream<UIMessageChunk>> {
+  const { createUIMessageStream } = await import("ai")
+  const source = stream.getReader()
+  let resolveDone!: () => void
+  const done = new Promise<void>(resolve => resolveDone = resolve)
+  const lastMessage = originalMessages?.at(-1)
+  let writer: UIMessageStreamWriterWithOutcome<TMessage>
+  let outcome: UIMessageStreamOutcome = { status: "unknown" }
+  let sourceEnded = false
+  let cancelled = false
+  const processed = createUIMessageStream<TMessage>({
+    originalMessages,
+    execute(context) {
+      writer = context.writer
+      return done
+    },
+    async onEnd(event) {
+      try {
+        await onFinish(event)
+      }
+      catch (error) {
+        console.error("[vitehub] Agent stream onFinish callback failed.", error)
+      }
+    },
+  }).getReader()
+  const abort = () => { void source.cancel(signal?.reason).catch(() => {}) }
+  if (signal?.aborted) abort()
+  else signal?.addEventListener("abort", abort, { once: true })
+
+  const endSource = () => {
+    sourceEnded = true
+    signal?.removeEventListener("abort", abort)
+    source.releaseLock()
+    writer.setOutcome(outcome)
+    resolveDone()
+  }
+
+  return new ReadableStream<UIMessageChunk>({
+    async pull(controller) {
+      if (!sourceEnded) {
+        let chunk: UIMessageChunk | undefined
+        try {
+          const result = await source.read()
+          if (!result.done) chunk = result.value as UIMessageChunk
+        }
+        catch (error) {
+          if (!signal?.aborted && !(outcome.status === "failed" && outcome.error)) {
+            outcome = { status: "failed", error }
+            chunk = { type: "error", errorText: uiMessageStreamErrorText(error) }
+          }
+        }
+        if (cancelled) return
+        if (chunk) {
+          if (chunk.type === "start" && lastMessage?.role === "assistant") {
+            chunk = { ...chunk, messageId: lastMessage.id }
+          }
+          if (chunk.type === "error") outcome = { status: "failed", error: outcome.status === "failed" ? outcome.error : uiMessageStreamError(chunk) }
+          else if (chunk.type === "abort") outcome = { status: "aborted" }
+          else if (chunk.type === "finish" && outcome.status === "unknown") {
+            outcome = chunk.finishReason === "error" ? { status: "failed" } : { status: "completed" }
+          }
+          writer.write(chunk as InferUIMessageChunk<TMessage>)
+        }
+        else {
+          if (signal?.aborted && outcome.status === "unknown") {
+            outcome = { status: "aborted" }
+            writer.write({ type: "abort" } as InferUIMessageChunk<TMessage>)
+          }
+          endSource()
+        }
+      }
+      try {
+        const result = await processed.read()
+        if (cancelled) return
+        if (result.done) {
+          processed.releaseLock()
+          controller.close()
+        }
+        else controller.enqueue(result.value)
+      }
+      catch (error) {
+        if (!cancelled) {
+          if (!sourceEnded) {
+            const stopping = source.cancel(error)
+            endSource()
+            await stopping.catch(() => {})
+          }
+          processed.releaseLock()
+          throw error
+        }
+      }
+    },
+    async cancel(reason) {
+      cancelled = true
+      const stopping = sourceEnded ? undefined : source.cancel(reason)
+      if (!sourceEnded) {
+        if (signal?.aborted && outcome.status === "unknown") outcome = { status: "aborted" }
+        endSource()
+      }
+      try {
+        await Promise.all([stopping, processed.cancel(reason)])
+      }
+      finally {
+        processed.releaseLock()
+      }
+    },
   })
 }
 
@@ -180,7 +362,7 @@ export function cancellableAsyncIterableSource(stream: AsyncIterable<unknown>): 
 }
 
 function isReadableAsyncIterable(stream: AsyncIterable<unknown>): stream is AsyncIterable<unknown> & ReadableStream<unknown> {
-  return isRuntimeRecord(stream) && hasRuntimeType(stream.getReader, "function")
+  return isRuntimeRecord(stream) && typeof stream.getReader === "function"
 }
 
 export function withReadableStreamCleanup<T>(
@@ -295,20 +477,20 @@ export function withReadableStreamCleanup<T>(
 }
 
 function textFromRenderedOutput(rendered: unknown): string | undefined {
-  if (hasRuntimeType(rendered, "string")) return rendered
+  if (typeof rendered === "string") return rendered
   if (!isRuntimeRecord(rendered)) return undefined
-  return hasRuntimeType(rendered.text, "string") ? rendered.text : undefined
+  return typeof rendered.text === "string" ? rendered.text : undefined
 }
 
 function streamEventType(event: unknown): string | undefined {
-  return isRuntimeRecord(event) && hasRuntimeType(event.type, "string") ? event.type : undefined
+  return isRuntimeRecord(event) && typeof event.type === "string" ? event.type : undefined
 }
 
 export function uiMessageTextDelta(event: unknown): string | undefined {
   const type = streamEventType(event)
   if ((type !== "text" && type !== "text-delta") || !isRuntimeRecord(event)) return
   const text = event.text ?? event.textDelta ?? event.delta
-  return hasRuntimeType(text, "string") ? text : undefined
+  return typeof text === "string" ? text : undefined
 }
 
 function uiMessageStreamError(event: unknown): Error | undefined {
@@ -316,7 +498,7 @@ function uiMessageStreamError(event: unknown): Error | undefined {
   if (event.recoverable === true) return
   if (event.error instanceof Error) return event.error
   const message = event.errorText ?? event.message ?? event.error
-  return agentDiagnostics.AGENT_R0856({ message: hasRuntimeType(message, "string") && message ? message : "Agent stream failed." })
+  return agentDiagnostics.AGENT_R0856({ message: typeof message === "string" && message ? message : "Agent stream failed." })
 }
 
 function isCapabilityCliInput(input: unknown): input is { argv: string[], input?: unknown, json?: boolean } {
@@ -324,8 +506,8 @@ function isCapabilityCliInput(input: unknown): input is { argv: string[], input?
   const argv = input.argv
   return Object.keys(input).every(key => key === "argv" || key === "input" || key === "json")
     && Array.isArray(argv)
-    && argv.every(arg => hasRuntimeType(arg, "string"))
-    && (input.json === undefined || hasRuntimeType(input.json, "boolean"))
+    && argv.every(arg => typeof arg === "string")
+    && (input.json === undefined || typeof input.json === "boolean")
 }
 
 export function normalizeUiMessageStreamChunk(chunk: unknown): unknown {
@@ -386,7 +568,7 @@ function projectUiMessageStream(
       if (projection.reasoning === "hidden" || projection.commentary === "hidden") {
         if (projection.reasoning === "hidden" && type?.startsWith("reasoning-")) return
         const text = isRuntimeRecord(chunk) ? chunk : {}
-        const id = hasRuntimeType(text.id, "string") ? text.id : undefined
+        const id = typeof text.id === "string" ? text.id : undefined
         if (type === "text-start" && id) {
           hiddenTextIds.delete(id)
           pendingTextStarts.delete(id)
@@ -428,15 +610,14 @@ function isHiddenTextPhase(projection: AgentUIMessageStreamProjection, phase: un
 }
 
 function uiDataType(data: unknown): `data-${string}` {
-  const rawType = isRuntimeRecord(data) && hasRuntimeType(data.type, "string")
+  const rawType = isRuntimeRecord(data) && typeof data.type === "string"
     ? data.type
     : "event"
   const type = rawType.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "")
   return `data-${type || "event"}`
 }
 
-async function writeEventsToUiMessageStream(
-  writer: AgentUIMessageStreamWriter,
+async function* uiMessageChunksFromEvents(
   events: AsyncIterable<unknown>,
   options: {
     onUsageRecord?: (usageRecord: AgentUsageRecord) => void
@@ -444,10 +625,17 @@ async function writeEventsToUiMessageStream(
   } = {},
 ) {
   const messageId = crypto.randomUUID()
-  let textStarted = false
+  let textId: string | undefined
+  let textSource: unknown
+  let textParts = 0
   let finished = false
   const hiddenTextIds = new Set<string>()
-  writer.write({ type: "start", messageId })
+  const endText = () => {
+    const id = textId
+    textId = undefined
+    return { type: "text-end", id }
+  }
+  yield { type: "start", messageId }
   for await (const event of events) {
     const usageRecord = usageRecordFromStreamChunk(event, events)
     if (usageRecord) options.onUsageRecord?.(usageRecord)
@@ -455,7 +643,7 @@ async function writeEventsToUiMessageStream(
     if (!type || !isRuntimeRecord(event)) continue
     if (type === "usage" && usageRecord) continue
     if (options.projection?.reasoning === "hidden" || options.projection?.commentary === "hidden") {
-      const id = hasRuntimeType(event.id, "string") ? event.id : undefined
+      const id = typeof event.id === "string" ? event.id : undefined
       if (type === "text-start" && id) {
         hiddenTextIds.delete(id)
       }
@@ -471,28 +659,33 @@ async function writeEventsToUiMessageStream(
     }
     if (type === "text-delta") {
       const text = event.text ?? event.delta
-      if (!hasRuntimeType(text, "string") || !text) continue
-      if (!textStarted) {
-        writer.write({ type: "text-start", id: messageId })
-        textStarted = true
+      if (typeof text !== "string" || !text) continue
+      const source = event.messageId ?? event.id
+      if (textId && source !== textSource) yield endText()
+      if (!textId) {
+        textId = textParts ? `${messageId}:${textParts}` : messageId
+        textParts++
+        textSource = source
+        yield { type: "text-start", id: textId }
       }
-      writer.write({ type: "text-delta", id: messageId, delta: text })
+      yield { type: "text-delta", id: textId, delta: text }
       continue
     }
     if (type === "tool-call") {
-      writer.write({ type: "tool-input-available", toolCallId: event.id, toolName: event.name, input: event.input })
+      if (textId) yield endText()
+      yield { type: "tool-input-available", toolCallId: event.id, toolName: event.name, input: event.input, ...(typeof event.title === "string" ? { title: event.title } : {}) }
       continue
     }
     if (type === "tool-result") {
-      if (hasRuntimeType(event.error, "string")) {
-        writer.write({ type: "tool-output-error", toolCallId: event.id, toolName: event.name, errorText: event.error })
+      if (typeof event.error === "string") {
+        yield { type: "tool-output-error", toolCallId: event.id, toolName: event.name, errorText: event.error }
         continue
       }
-      writer.write({ type: "tool-output-available", toolCallId: event.id, toolName: event.name, output: event.output })
+      yield { type: "tool-output-available", toolCallId: event.id, toolName: event.name, output: event.output }
       continue
     }
     if (type === "data" || type.startsWith("data-")) {
-      writer.write({ type: type === "data" ? uiDataType(event.data) : type, data: event.data, id: event.id, ...(hasRuntimeType(event.transient, "boolean") ? { transient: event.transient } : {}) })
+      yield { type: type === "data" ? uiDataType(event.data) : type, data: event.data, id: event.id, ...(typeof event.transient === "boolean" ? { transient: event.transient } : {}) }
       continue
     }
     if (type === "finish") {
@@ -501,16 +694,25 @@ async function writeEventsToUiMessageStream(
     }
     if (type === "error") {
       if (event.recoverable === true) {
-        writer.write(normalizeUiMessageStreamChunk(event))
+        yield normalizeUiMessageStreamChunk(event)
         continue
       }
       throw event.error instanceof Error
         ? event.error
-        : agentDiagnostics.AGENT_R0857({ message: hasRuntimeType(event.error, "string") ? event.error : hasRuntimeType(event.message, "string") ? event.message : "Agent stream failed." })
+        : agentDiagnostics.AGENT_R0857({ message: typeof event.error === "string" ? event.error : typeof event.message === "string" ? event.message : "Agent stream failed." })
     }
   }
-  if (textStarted) writer.write({ type: "text-end", id: messageId })
-  writer.write({ type: "finish", finishReason: finished ? "stop" : "unknown" })
+  if (textId) yield endText()
+  yield { type: "finish", finishReason: finished ? "stop" : "unknown" }
+}
+
+async function* withUIMessageStreamErrors(chunks: AsyncIterable<unknown>) {
+  try {
+    yield* chunks
+  }
+  catch (error) {
+    yield { type: "error", errorText: uiMessageStreamErrorText(error) }
+  }
 }
 
 export async function finalizeUiMessageStreamOutput(
@@ -534,14 +736,12 @@ export async function finalizeUiMessageStreamOutput(
   }
   let streamedUsageRecord: AgentUsageRecord | undefined
   const stream = projectUiMessageStream(normalizeUiMessageStream(hasUiMessageStream
-    ? rendered.toUIMessageStream()
+    ? rendered.toUIMessageStream({ onError: uiMessageStreamOnErrorText })
     : hasAsyncIterable
-      ? createAgentUIMessageStream({
-          execute: async ({ writer }) => await writeEventsToUiMessageStream(writer, rendered, {
-            onUsageRecord: usageRecord => { streamedUsageRecord = usageRecord },
-            projection,
-          }),
-        })
+      ? ReadableStream.from(withUIMessageStreamErrors(uiMessageChunksFromEvents(rendered, {
+          onUsageRecord: usageRecord => { streamedUsageRecord = usageRecord },
+          projection,
+        })))
       : createAgentUIMessageStream({
         execute({ writer }) {
           const messageId = crypto.randomUUID()

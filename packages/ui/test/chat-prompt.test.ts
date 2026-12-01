@@ -2,66 +2,25 @@
 
 import type { ChatStatus } from "ai";
 import { flushPromises, mount } from "@vue/test-utils";
-import { defineComponent, effectScope, h } from "vue";
+import { type DefineComponent, defineComponent, effectScope, h } from "vue";
 import { describe, expect, it, vi } from "vitest";
-import { AgentChatPrompt } from "../src/components/agent-chat-prompt.ts";
-import { AgentSession } from "../src/components/agent-session.ts";
+import { PromptInput as PromptInputSFC, PromptInputSubmit, PromptInputTextarea, PromptInputToolbar } from "../src/components/prompt-input.ts";
+import type { PromptInputProps } from "../registry/prompt-input/types.ts";
+import { ChatSession } from "../src/components/chat-session.ts";
 import { nextPromptFiles } from "../src/internal/prompt-files.ts";
 import { useAgentAttachments } from "../src/composables/attachments.ts";
 
-const TrimGuardPrompt = defineComponent({
-  inheritAttrs: false,
-  props: { modelValue: { default: "", type: String } },
-  emits: ["submit", "update:modelValue"],
-  setup(props, { attrs, emit, slots }) {
-    const submit = (event: Event) => {
-      event.preventDefault();
-      if (props.modelValue.trim()) emit("submit", event);
-    };
-    return () =>
-      h("form", { onSubmit: submit }, [
-        h("textarea", {
-          "aria-label": attrs["aria-label"],
-          onInput: (event: Event) =>
-            emit("update:modelValue", (event.target as HTMLTextAreaElement).value),
-          onKeydown: (event: KeyboardEvent) => {
-            if (
-              event.key === "Enter" &&
-              !event.shiftKey &&
-              !event.ctrlKey &&
-              !event.metaKey &&
-              !event.altKey &&
-              !event.isComposing
-            ) {
-              submit(event);
-            }
-          },
-          onPaste: attrs.onPaste,
-          value: props.modelValue,
-        }),
-        slots.header?.(),
-        h("div", { "data-slot": "footer" }, slots.footer?.()),
-      ]);
-  },
-});
+const PromptInput = PromptInputSFC as DefineComponent<PromptInputProps>;
 
-describe("AgentSession", () => {
+describe("ChatSession", () => {
   it("keeps session header and footer slots out of message rendering", () => {
     const session = {
       id: "session-1",
       messages: [{ id: "message-1", parts: [{ text: "Hello", type: "text" as const }], role: "assistant" as const }],
       title: "Session",
     };
-    const wrapper = mount(AgentSession, {
-      global: {
-        components: {
-          UChatMessage: defineComponent({
-            setup(_props, { slots }) {
-              return () => h("article", [slots.header?.(), slots.body?.() ?? slots.content?.()]);
-            },
-          }),
-        },
-      },
+    const wrapper = mount(ChatSession, {
+      global,
       props: { session },
       slots: {
         header: ({ session: value }: { session: typeof session }) => h("div", { class: "session-header" }, value.title),
@@ -70,6 +29,7 @@ describe("AgentSession", () => {
 
     expect(wrapper.findAll(".session-header")).toHaveLength(1);
     expect(wrapper.text()).toContain("Session");
+    wrapper.unmount();
   });
 });
 
@@ -79,63 +39,46 @@ const ButtonStub = defineComponent({
   },
 });
 
-const ChatPromptSubmitStub = defineComponent({
-  inheritAttrs: false,
-  props: { status: { default: "ready", type: String } },
-  emits: ["reload", "stop"],
-  setup(props, { attrs, emit }) {
-    return () => h("button", {
-      ...attrs,
-      "data-submit": "",
-      onClick: props.status === "error"
-        ? () => emit("reload")
-        : props.status === "ready"
-          ? undefined
-          : () => emit("stop"),
-      type: "button",
-    });
-  },
-});
-
 const global = {
   components: {
     UButton: ButtonStub,
-    UChatPrompt: TrimGuardPrompt,
-    UChatPromptSubmit: ChatPromptSubmitStub,
+    UIcon: defineComponent({ setup: () => () => h("span") }),
     UModal: defineComponent({ setup: (_, { slots }) => () => slots.default?.() }),
   },
 };
+const submitButton = '[data-slot="prompt-input-toolbar"] > button:last-child';
 
-describe("AgentChatPrompt", () => {
-  it("renders the leading footer slot before the prompt actions", () => {
-    const wrapper = mount(AgentChatPrompt, {
+describe("PromptInput", () => {
+  it("renders its children in place of the default parts", () => {
+    const wrapper = mount(PromptInput, {
       global,
       slots: {
-        "footer-leading": () => h("span", { class: "footer-leading" }, "Profile"),
+        default: () => [
+          h(PromptInputTextarea),
+          h(PromptInputToolbar, () => [h("span", { class: "profile" }, "Profile"), h(PromptInputSubmit)]),
+        ],
       },
     });
 
-    expect(wrapper.get(".footer-leading").text()).toBe("Profile");
-    expect(wrapper.html()).toContain('<span class="footer-leading">Profile</span>');
+    expect(wrapper.get('[data-slot="prompt-input-toolbar"] > .profile').text()).toBe("Profile");
+    expect(wrapper.get(submitButton).attributes("aria-label")).toBe("Send prompt");
+    expect(wrapper.find('[data-slot="prompt-input-attach"]').exists()).toBe(false);
   });
 
   it("names the composer and keeps the programmatic picker out of the tab order", () => {
-    const wrapper = mount(AgentChatPrompt, { global });
+    const wrapper = mount(PromptInput, { global });
 
     expect(wrapper.get("textarea").attributes("aria-label")).toBe("Message");
     expect(wrapper.get('input[type="file"]').attributes()).toMatchObject({
       "aria-label": "Add attachment",
       tabindex: "-1",
     });
-    expect(
-      wrapper.get(
-        '[data-slot="footer"] button[aria-label="Add attachment"] + button[aria-label="Send prompt"]',
-      ),
-    ).toBeDefined();
+    expect(wrapper.get('[data-slot="prompt-input-toolbar"] > button:first-of-type').attributes("aria-label")).toBe("Add attachment");
+    expect(wrapper.get(submitButton).attributes("aria-label")).toBe("Send prompt");
   });
 
   it("adds pasted images to the controlled files", async () => {
-    const wrapper = mount(AgentChatPrompt, { global });
+    const wrapper = mount(PromptInput, { global });
     const image = new File(["image"], "clipboard.png", { type: "image/png" });
 
     const event = new Event("paste", { bubbles: true, cancelable: true });
@@ -156,8 +99,29 @@ describe("AgentChatPrompt", () => {
     ]);
   });
 
+  it("renders a text-only prompt without the attach part", async () => {
+    const wrapper = mount(PromptInput, {
+      global,
+      slots: { default: () => [h(PromptInputTextarea), h(PromptInputToolbar, () => h(PromptInputSubmit))] },
+    });
+    const image = new File(["image"], "clipboard.png", { type: "image/png" });
+
+    expect(wrapper.find('input[type="file"]').exists()).toBe(false);
+    expect(wrapper.find('[aria-label="Add attachment"]').exists()).toBe(false);
+
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      value: { files: [image], getData: () => "" },
+    });
+    wrapper.get("textarea").element.dispatchEvent(event);
+    await flushPromises();
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(wrapper.emitted("update:files")).toBeUndefined();
+  });
+
   it("leaves generic clipboard files alone when text is present", async () => {
-    const wrapper = mount(AgentChatPrompt, { global });
+    const wrapper = mount(PromptInput, { global });
     const document = new File(["notes"], "notes.txt", { type: "text/plain" });
 
     const event = new Event("paste", { bubbles: true, cancelable: true });
@@ -173,7 +137,7 @@ describe("AgentChatPrompt", () => {
 
   it("filters picker and pasted files before conversion", async () => {
     const filterFiles = vi.fn((): File[] => []);
-    const wrapper = mount(AgentChatPrompt, { global, props: { filterFiles } });
+    const wrapper = mount(PromptInput, { global, props: { filterFiles } });
     const picked = new File(["picked"], "picked.png", { type: "image/png" });
     const pasted = new File(["pasted"], "pasted.png", { type: "image/png" });
     const input = wrapper.get('input[type="file"]');
@@ -194,7 +158,7 @@ describe("AgentChatPrompt", () => {
 
   it("reports attachment preparation errors", async () => {
     const error = new Error("could not prepare attachment");
-    const wrapper = mount(AgentChatPrompt, {
+    const wrapper = mount(PromptInput, {
       global,
       props: {
         filterFiles: () => {
@@ -211,11 +175,11 @@ describe("AgentChatPrompt", () => {
     await input.trigger("change");
     await flushPromises();
 
-    expect(wrapper.emitted("error")).toEqual([[error]]);
+    expect(wrapper.emitted("error")).toEqual([[{ error }]]);
   });
 
   it("previews image attachments above the editor with a separate remove control", async () => {
-    const wrapper = mount(AgentChatPrompt, {
+    const wrapper = mount(PromptInput, {
       global,
       props: {
         files: [
@@ -229,11 +193,10 @@ describe("AgentChatPrompt", () => {
       },
     });
 
-    expect(wrapper.get(".vh-prompt__attachment--image img").attributes()).toMatchObject({
+    expect(wrapper.get('[data-slot="attachment-media"][data-kind="image"] img').attributes()).toMatchObject({
       alt: "preview.png",
       src: "data:image/png;base64,aW1hZ2U=",
     });
-    expect(wrapper.get('[aria-label="Preview preview.png"]').attributes("type")).toBe("button");
     expect(wrapper.find("button button").exists()).toBe(false);
     await wrapper.get('[aria-label="Remove preview.png"]').trigger("click");
     expect(wrapper.emitted("update:files")).toEqual([[[]]]);
@@ -244,12 +207,12 @@ describe("AgentChatPrompt", () => {
     ["ready", "Send prompt", undefined],
     ["submitted", "Stop response", "stop"],
     ["streaming", "Stop response", "stop"],
-    ["error", "Retry prompt", "reload"],
-  ] satisfies readonly [ChatStatus, string, "reload" | "stop" | undefined][])(
+    ["error", "Retry prompt", "retry"],
+  ] satisfies readonly [ChatStatus, string, "retry" | "stop" | undefined][])(
     "names and handles the %s submit state",
     async (status, label, emitted) => {
-      const wrapper = mount(AgentChatPrompt, { global, props: { status } });
-      const submit = wrapper.get("[data-submit]");
+      const wrapper = mount(PromptInput, { global, props: { status } });
+      const submit = wrapper.get(submitButton);
 
       expect(submit.attributes("aria-label")).toBe(label);
       await submit.trigger("click");
@@ -272,15 +235,23 @@ describe("AgentChatPrompt", () => {
     scope.stop();
   });
 
-  it("replaces the controlled attachment when multiple files are disabled", () => {
+  it("replaces the controlled attachment when the prompt takes a single file", () => {
     const oldFile = { filename: "old.txt", mediaType: "text/plain", type: "file" as const, url: "data:,old" };
     const newFile = { filename: "new.txt", mediaType: "text/plain", type: "file" as const, url: "data:,new" };
 
-    expect(nextPromptFiles([oldFile], [newFile], false)).toEqual([newFile]);
+    expect(nextPromptFiles([oldFile], [newFile], true)).toEqual([newFile]);
+  });
+
+  it("softens the send button until there is something to send", async () => {
+    const wrapper = mount(PromptInput, { global });
+    expect(wrapper.get(submitButton).attributes("data-variant")).toBe("soft");
+
+    await wrapper.setProps({ modelValue: "Ship it" });
+    expect(wrapper.get(submitButton).attributes("data-variant")).toBe("solid");
   });
 
   it("keeps empty prompts without attachments inert", async () => {
-    const wrapper = mount(AgentChatPrompt, { global });
+    const wrapper = mount(PromptInput, { global });
 
     await wrapper.find("form").trigger("submit");
     await wrapper.find("textarea").trigger("keydown", { key: "Enter" });

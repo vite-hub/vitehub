@@ -1,7 +1,10 @@
+import { runtimeBinding } from "./runtime-binding.ts"
+
+import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
 import { cloudflareBrowserTerminated } from "./connections.ts"
 
-import type { BrowserEngine, BrowserProvider } from "../types.ts"
+import type { BrowserEngine, BrowserDriver } from "../types.ts"
 import type { CloudflareBrowserBindingConnection } from "./connections.ts"
 
 interface CloudflareBrowserHandle {
@@ -26,22 +29,10 @@ export interface CloudflareBrowserOptions {
 
 export type LoadCloudflarePlaywright = () => Promise<CloudflarePlaywrightDriver>
 
-async function runtimeBinding(name: string): Promise<unknown> {
-  const globalBinding = (globalThis as { __env__?: Record<string, unknown> }).__env__?.[name]
-  if (globalBinding) return globalBinding
-  try {
-    const workers = await import("cloudflare:workers") as { env?: Record<string, unknown> }
-    return workers.env?.[name]
-  }
-  catch {
-    return
-  }
-}
-
 export function createCloudflareBrowser(
   options: CloudflareBrowserOptions,
   loadCloudflarePlaywright: LoadCloudflarePlaywright,
-): BrowserProvider<CloudflareBrowserBindingConnection> {
+): BrowserDriver<CloudflareBrowserBindingConnection> {
   const bindingOption = options.binding ?? "BROWSER"
   const engine = options.engine ?? "kitesurf"
   return {
@@ -54,8 +45,8 @@ export function createCloudflareBrowser(
       const binding = typeof bindingOption === "string"
         ? await options.resolveBinding?.(bindingOption) ?? await runtimeBinding(bindingOption)
         : bindingOption
-      if (!binding) {
-        throw browserProviderError("cloudflare", `resolve Browser Run binding ${JSON.stringify(bindingOption)}`)
+      if (typeof (binding as { fetch?: unknown } | null | undefined)?.fetch !== "function") {
+        throw browserErrorDiagnostics.BROWSER_BINDING_MISSING({ binding: String(bindingOption) })
       }
       if (engine === "kitesurf") {
         if (openOptions.idleTimeoutMs !== undefined) {
@@ -81,6 +72,9 @@ export function createCloudflareBrowser(
       }
       catch (error) {
         throw browserProviderError("cloudflare", "acquire a Browser Run session", { cause: error })
+      }
+      if (!acquired || !isCloudflareSessionId(acquired.sessionId)) {
+        throw browserProviderError("cloudflare", "acquire a Browser Run session", { cause: "Cloudflare Browser Run returned an invalid session id." })
       }
       let closed = false
       const connection: CloudflareBrowserBindingConnection = {
@@ -111,6 +105,30 @@ export function createCloudflareBrowser(
       }
     },
   }
+}
+
+function isCloudflareSessionId(value: unknown): value is string {
+  return typeof value === "string"
+    && value.length > 0
+    && isWellFormedUnicode(value)
+    && value !== "."
+    && value !== ".."
+    && !/[\\/?#%\s\p{Cc}]/u.test(value)
+}
+
+function isWellFormedUnicode(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const codeUnit = value.charCodeAt(index)
+    if (codeUnit >= 0xD800 && codeUnit <= 0xDBFF) {
+      const next = value.charCodeAt(index + 1)
+      if (!(next >= 0xDC00 && next <= 0xDFFF)) return false
+      index++
+    }
+    else if (codeUnit >= 0xDC00 && codeUnit <= 0xDFFF) {
+      return false
+    }
+  }
+  return true
 }
 
 export type { CloudflareBrowserBindingConnection } from "../internal/connections.ts"

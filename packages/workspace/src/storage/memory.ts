@@ -1,8 +1,8 @@
 import { assertWorkspaceDigest, workspaceConflictError, workspaceError } from "../core/errors.ts"
 import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
-import { isExcludedWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
-import { workspaceStoreTarget } from "./target.ts"
+import { isExcludedWorkspacePath, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { provideWorkspaceStoreTarget } from "./target.ts"
 
 import type {
   DiffOptions,
@@ -26,6 +26,8 @@ type MemoryNode = {
   metadata?: Record<string, unknown>
   mtime: number
   revision?: string
+  digest?: string
+  size?: number
 }
 
 function now() {
@@ -33,8 +35,8 @@ function now() {
 }
 
 class MemoryWorkspaceStore implements WorkspaceStore {
-  [workspaceStoreTarget]() {
-    return { provider: "memory" }
+  constructor() {
+    provideWorkspaceStoreTarget(this, () => ({ provider: "memory" }))
   }
 
   #nodes = new Map<string, MemoryNode>([["", { type: "directory", mtime: now() }]])
@@ -42,13 +44,21 @@ class MemoryWorkspaceStore implements WorkspaceStore {
   #baseline: WorkspaceSnapshot | undefined
   #mutationQueue: Promise<void> = Promise.resolve()
 
+  fork(): MemoryWorkspaceStore {
+    const fork = new MemoryWorkspaceStore()
+    fork.#nodes = structuredClone(this.#nodes)
+    fork.#meta = structuredClone(this.#meta)
+    fork.#baseline = structuredClone(this.#baseline)
+    return fork
+  }
+
   async readFile(path: string): Promise<WorkspaceFile | undefined> {
     const normalized = normalizeWorkspacePath(path)
     const node = this.#nodes.get(normalized)
     if (!node || node.type !== "file") return undefined
     return {
       path: normalized,
-      content: node.content || "",
+      content: isWorkspaceBytes(node.content) ? new Uint8Array(node.content) : node.content || "",
       mediaType: node.mediaType,
       metadata: structuredClone(node.metadata),
     }
@@ -95,7 +105,22 @@ class MemoryWorkspaceStore implements WorkspaceStore {
   async mkdir(path: string, _options: MkdirOptions = {}): Promise<void> {
     await this.#mutate(() => {
       const normalized = normalizeWorkspacePath(path)
-      this.#ensureParents(normalized)
+      const existing = this.#nodes.get(normalized)
+      const recursive = _options.recursive ?? true
+      if (existing) {
+        if (!recursive || existing.type === "file") {
+          throw workspaceError(`[vitehub] Workspace path already exists: ${path}.`)
+        }
+        return
+      }
+      if (recursive) this.#ensureParents(normalized)
+      else {
+        const separator = normalized.lastIndexOf("/")
+        const parent = separator === -1 ? "" : normalized.slice(0, separator)
+        if (parent && this.#nodes.get(parent)?.type !== "directory") {
+          throw workspaceError(`[vitehub] Workspace parent does not exist: ${path}.`)
+        }
+      }
       this.#nodes.set(normalized, { type: "directory", mtime: now() })
     })
   }
@@ -130,6 +155,7 @@ class MemoryWorkspaceStore implements WorkspaceStore {
   async removeEmptyDirectory(path: string): Promise<void> {
     await this.#mutate(() => {
       const normalized = normalizeWorkspacePath(path)
+      if (!normalized) return
       if (this.#nodes.get(normalized)?.type !== "directory") return
       for (const key of this.#nodes.keys()) {
         if (key.startsWith(`${normalized}/`)) throw workspaceError(`[vitehub] Workspace directory is not empty: ${path}.`)
@@ -163,20 +189,31 @@ class MemoryWorkspaceStore implements WorkspaceStore {
   }
 
   async getMeta(key: string): Promise<unknown> {
-    return this.#meta.get(key)
+    return structuredClone(this.#meta.get(key))
   }
 
   async setMeta(key: string, value: unknown): Promise<void> {
-    this.#meta.set(key, value)
+    try {
+      this.#meta.set(key, structuredClone(value))
+    }
+    catch (error) {
+      if (!(error instanceof DOMException && error.name === "DataCloneError")) throw error
+      const json = JSON.stringify(value)
+      if (json === undefined) this.#meta.delete(key)
+      else this.#meta.set(key, JSON.parse(json))
+    }
   }
 
   #writeFile(path: string, file: WorkspaceFile): void {
     file = { ...file, metadata: copyJsonFileMetadata(path, file.metadata) }
     const normalized = normalizeWorkspacePath(path)
+    if (this.#nodes.get(normalized)?.type === "directory") {
+      throw workspaceError(`[vitehub] Cannot write a file over directory: ${normalized}.`)
+    }
     this.#ensureParents(normalized)
     this.#nodes.set(normalized, {
       type: "file",
-      content: file.content,
+      content: isWorkspaceBytes(file.content) ? new Uint8Array(file.content) : file.content,
       revision: crypto.randomUUID(),
       mediaType: file.mediaType,
       metadata: structuredClone(file.metadata),
@@ -194,13 +231,15 @@ class MemoryWorkspaceStore implements WorkspaceStore {
     const parts = normalizeWorkspacePath(path).split("/").filter(Boolean)
     for (let index = 1; index < parts.length; index++) {
       const dir = parts.slice(0, index).join("/")
-      if (!this.#nodes.has(dir)) this.#nodes.set(dir, { type: "directory", mtime: now() })
+      const node = this.#nodes.get(dir)
+      if (node?.type === "file") throw workspaceError(`[vitehub] Workspace parent is not a directory: ${path}.`)
+      if (!node) this.#nodes.set(dir, { type: "directory", mtime: now() })
     }
   }
 
   async #entry(path: string, node: MemoryNode): Promise<WorkspaceEntry> {
     const content = node.content || ""
-    const size = node.type === "file" ? (typeof content === "string" ? new TextEncoder().encode(content).byteLength : content.byteLength) : undefined
+    const size = node.type === "file" ? (node.size ??= typeof content === "string" ? new TextEncoder().encode(content).byteLength : content.byteLength) : undefined
     return {
       path,
       type: node.type,
@@ -208,7 +247,7 @@ class MemoryWorkspaceStore implements WorkspaceStore {
       mtime: node.mtime,
       mediaType: node.mediaType,
       metadata: structuredClone(node.metadata),
-      digest: node.type === "file" ? await sha256(content) : undefined,
+      digest: node.type === "file" ? (node.digest ??= await sha256(content)) : undefined,
     }
   }
 
@@ -235,4 +274,10 @@ class MemoryWorkspaceStore implements WorkspaceStore {
 
 export function createMemoryWorkspaceStore(): WorkspaceStore {
   return new MemoryWorkspaceStore()
+}
+
+/** Internal copy for Store adapters that publish draft mutations only after validation. */
+export function forkMemoryWorkspaceStore(store: WorkspaceStore): WorkspaceStore {
+  if (!(store instanceof MemoryWorkspaceStore)) throw workspaceError("[vitehub] Only memory Workspace Stores can be forked.")
+  return store.fork()
 }

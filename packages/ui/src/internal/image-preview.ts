@@ -1,4 +1,6 @@
-import { computed, defineComponent, h, ref, resolveComponent, watch } from "vue";
+import { computed, defineComponent, h, ref, watch } from "vue";
+import { useViteHubUIIcons } from "../config.ts";
+import { useUIComponent } from "./nuxt-ui.ts";
 
 function isImageUrl(value: string): boolean {
   if (!value) return false;
@@ -23,8 +25,9 @@ export const ImagePreview = defineComponent({
   setup(props) {
     const failed = ref(false);
     const label = computed(() => props.alt || props.title || "Image");
-    const UModal = resolveComponent("UModal");
-    const UButton = resolveComponent("UButton");
+    const UModal = useUIComponent("UModal");
+    const UButton = useUIComponent("UButton");
+    const icons = useViteHubUIIcons();
     watch(() => props.src, () => { failed.value = false; });
 
     return () => {
@@ -57,7 +60,7 @@ export const ImagePreview = defineComponent({
               "aria-label": "Open original image",
               class: "vh-image-dialog__action",
               color: "neutral",
-              icon: "i-ph-arrow-square-out-light",
+              icon: icons.value.external,
               external: true,
               to: props.src,
               target: "_blank",
@@ -68,7 +71,7 @@ export const ImagePreview = defineComponent({
               "aria-label": "Close image preview",
               class: "vh-image-dialog__action",
               color: "neutral",
-              icon: "i-ph-x-light",
+              icon: icons.value.close,
               onClick: close,
               variant: "ghost",
             }),

@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { format } from "node:util";
 import { createEnvBridge } from "../src/bridge.ts";
 import { createDatabaseEnvStore } from "../src/database.ts";
 import { agentEnvAccess } from "./agent-access.ts";
@@ -22,10 +23,10 @@ afterEach(async () => {
 function setup(url = ":memory:") {
   const client = createClient({ url });
   cleanup.push(() => client.close());
-  const db = drizzle(client);
+  const db = drizzle({ client: client });
   const store = createDatabaseEnvStore({
     db,
-    encryptionKey: new Uint8Array(32).fill(7),
+    encryptionKeys: [new Uint8Array(32).fill(7)],
     previews: true,
   });
   const emit = vi.fn();
@@ -55,6 +56,24 @@ describe("Env Bridge", () => {
     expect(await bridge.activity(admin, "github")).toEqual([]);
     expect(await db.all(sql`SELECT * FROM vitehub_env_activity`)).toEqual([]);
     expect(emit).not.toHaveBeenCalled();
+  });
+  it.each([1, new String("owner"), Symbol("owner")])(
+    "rejects non-string actor identifiers before creating a context (%s)",
+    async (id) => {
+      const { store } = setup();
+      await expect(createEnvBridge({
+        ...store,
+        runtimeActor: { id, kind: "service" },
+      } as never).read({ env: {}, keys: ["github"] })).rejects.toMatchObject({
+        code: "ENV_BRIDGE_INVALID",
+      });
+    },
+  );
+  it("rejects non-string direct bridge identifiers", async () => {
+    const { bridge } = setup();
+    await expect(bridge.inspect(admin, 42 as never)).rejects.toMatchObject({
+      code: "ENV_BRIDGE_INVALID",
+    });
   });
   it("persists encrypted replacements, resolves the new revision, and separates previews from inspection", async () => {
     const { bridge, db } = setup();
@@ -108,7 +127,8 @@ describe("Env Bridge", () => {
     const { bridge, emit } = setup();
     await bridge.replace(admin, { key: "github", value: "never-log-this", expectedRevision: null });
     await bridge.grant(admin, { actor: agent.actor, key: "github", permissions: ["use"] });
-    emit.mockRejectedValue(new Error("Exporter offline"));
+    emit.mockRejectedValue(new Error("Exporter offline", { cause: new Error("exporter-credential-7f3a") }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await expect(
       bridge.use(agent, "github", "github.issues.list", (secret) => {
         expect(secret.unseal()).toBe("never-log-this");
@@ -128,6 +148,11 @@ describe("Env Bridge", () => {
       "started",
     ]);
     expect(JSON.stringify(events)).not.toContain("never-log-this");
+    const warnings = warn.mock.calls.map(args => format(...args));
+    expect(warnings).toEqual(events.filter(event => event.action === "use").map(event =>
+      `[vitehub] Env activity export failed for event ${event.id}. The activity store keeps the event.`).reverse());
+    expect(warnings.join("\n")).not.toContain("exporter-credential-7f3a");
+    warn.mockRestore();
   });
   it("enforces grants, revocation and the authenticated token's permission ceiling", async () => {
     const { bridge } = setup();
@@ -226,17 +251,31 @@ it("sanitizes access-store failures in SDK authorization and history", async () 
 
 it("sanitizes malformed grants returned by a custom access store", async () => {
   const { store } = setup();
+  for (const grants of [
+    { some: () => true },
+    [{ key: "key", actor: agent.actor, permissions: ["admin"] }],
+    [{ key: "key", actor: null }],
+  ]) {
+    const bridge = createEnvBridge({
+      ...store,
+      access: { ...store.access, grants: async () => grants as never },
+      runtimeActor: agent.actor,
+    });
+    await expect(bridge.permissions(agent, "key")).rejects.toMatchObject({
+      code: "ENV_BRIDGE_OPERATION_FAILED",
+    });
+  }
   const bridge = createEnvBridge({
     ...store,
-    access: {
-      ...store.access,
-      grants: async () => [{ actor: null } as never],
-    },
+    access: { ...store.access, grants: async () => [{ actor: null } as never] },
     runtimeActor: agent.actor,
   });
-  await expect(bridge.permissions(agent, "key")).rejects.toMatchObject({
-    code: "ENV_BRIDGE_OPERATION_FAILED",
-  });
+  await expect(bridge.permissions(agent, "key")).rejects.toMatchObject({ code: "ENV_BRIDGE_OPERATION_FAILED" });
+});
+
+it("rejects malformed grant permissions through the public bridge error", async () => {
+  const { bridge } = setup();
+  await expect(bridge.grant(admin, { actor: agent.actor, key: "key", permissions: undefined as never })).rejects.toMatchObject({ code: "ENV_BRIDGE_INVALID" });
 });
 
 describe("Env access grants", () => {

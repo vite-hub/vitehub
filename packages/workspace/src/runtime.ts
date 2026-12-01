@@ -18,13 +18,18 @@ export {
   resolveRegisteredWorkspaceDefinition,
   setWorkspaceRuntimeAssetsRegistry,
   setWorkspaceRuntimeRegistry,
+  setWorkspaceRuntimeDefinitions,
   useWorkspace,
+  useWorkspaceFiles,
 } from "./runtime/state.ts"
 export {
   createWorkspaceSourceResolutionFacade,
+  forwardWorkspaceFacade,
   hasWorkspaceSourceResolvers,
   resolveWorkspaceSources,
 } from "./sources/resolution.ts"
+export { createWorkspaceHistoryReader } from "./core/history.ts"
+export { registerWorkspacePlugin } from "./core/plugins.ts"
 export {
   getWorkspaceSourceRequestDescriptor,
   isWorkspaceSourceRequestOnly,
@@ -35,6 +40,7 @@ export {
 } from "./sources/config.ts"
 export type { WorkspaceSourceMetadata } from "./sources/config.ts"
 export { markLiveWorkspaceSource } from "./sources/live.ts"
+export { forwardWorkspaceMetadataView } from "./storage/metadata-target.ts"
 export {
   attachWorkspaceSourceRequestExecution,
   getWorkspaceSourceRequestExecution,
@@ -42,8 +48,10 @@ export {
 } from "./sources/request-execution.ts"
 export type {
   ReadonlyWorkspaceFacade,
+  ReadonlyWorkspaceFiles,
   UseWorkspaceOptions,
   WritableWorkspaceFacade,
+  WritableWorkspaceFiles,
 } from "./core/use.ts"
 export type {
   WorkspaceSourceResolutionFacade,

@@ -1,28 +1,36 @@
 ---
 title: ViteHub documentation
-description: Server Primitives and Agents for Vite applications, one product section each, deployed on the host you select.
+layout: landing
+description: Add server features to your Vite or Nuxt app, build an Agent, and deploy to your host.
 navigation: false
 icon: i-lucide-book-open
 ---
 
-ViteHub adds server features to Vite applications. Each **Server Primitive** is
-one product with one import, one configuration, and one docs section. Trusted
-application code calls it directly. An **Agent** can receive selected
-operations from a primitive through its Agent capability page.
+Start with [Installation](/docs/getting-started/installation), then
+[save your first value](/docs/getting-started/first-server-primitive) or
+[run your first Agent](/docs/getting-started/first-agent).
+Both run locally, with no account or model key.
 
-```bash [Terminal]
-pnpm add vite-hub
-```
+::docs-learning-paths
+- [Get started](/docs/getting-started) Install in Nuxt or Vite, then save a value or run your first Agent.
+- [Server Primitives](/docs/getting-started/server-primitives) Choose storage, background work, access, delivery, or file APIs.
+- [Agents](/docs/agents) Define an Agent, add tools and context, then inspect its work.
+- [UI](/docs/ui) Build UI that people and Agents use: parts, forms, Agent specs, and chat blocks.
+- [Develop and deploy](/docs/getting-started/build-and-deploy) Run locally, choose a host, configure persistence, and verify deployment.
+- [Reference](/docs/reference) Look up shared configuration, imports, file conventions, and errors.
+::
 
-Register `vitehub()` in `vite.config.ts`, select the primitives the application
-uses, then call the documented import from server code. The
-[installation guide](/docs/getting-started/installation) covers Vite, Nuxt, and
-the owner packages.
+To build a full app, follow a [project tutorial](/learn).
+If a coding agent does the work, give it the
+[ViteHub skill or docs MCP server](/docs/getting-started/ai-resources).
 
-Every product section uses the same pages in the same order: Overview, Get
-started, Configure, Server API, Agent capability when the primitive has one,
-Hosts, and Limits and errors. Open a product below, or press the search key to
-jump to any page.
+## Browse by feature
+
+Each feature keeps its quickstart, configuration, API, host support, and errors
+together. Use the catalog below when you know what you need.
+
+Use the [guides](/docs/guides) to connect hosted services or deploy an Agent.
+Read the [comparisons](/docs/compare) to choose a framework or keep your current server stack.
 
 ::docs-catalog
 ::

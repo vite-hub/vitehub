@@ -1,7 +1,6 @@
 import { emailProviderError, isEmailProviderError } from "../provider.ts";
 import {
   addresses,
-  applyPersonalization,
   applyUnsubscribe,
   bytesToBase64,
   formatAddress,
@@ -10,6 +9,7 @@ import {
   validateAddresses,
   validateAttachments,
 } from "./shared.ts";
+import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object";
 
 import type {
   EmailAttachment,
@@ -17,7 +17,6 @@ import type {
   EmailMessage,
   EmailProviderErrorCode,
 } from "../types.ts";
-import { emailErrorDiagnostics } from "../error-diagnostics.ts"
 
 export interface ResendEmailDriverOptions {
   apiKey: string;
@@ -30,15 +29,23 @@ const RESPONSE_READ_TIMEOUT_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 
 function cancelled(signal: AbortSignal | undefined, cause: unknown): boolean {
-  return signal?.aborted === true || (cause instanceof DOMException && cause.name === "AbortError");
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && Object(value) === value && !Array.isArray(value);
+  return signal?.aborted === true || (
+    isRecord(cause)
+    && cause.name === "AbortError"
+  );
 }
 
 function isString(value: unknown): value is string {
   return Object.prototype.toString.call(value) === "[object String]" && !(value instanceof String);
+}
+
+function isDate(value: unknown): value is Date {
+  try {
+    Date.prototype.getTime.call(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function readResponseText(
@@ -64,6 +71,7 @@ async function readResponseText(
   if (signal.aborted) {
     signal.removeEventListener("abort", abortRead);
     void reader.cancel().catch(() => {});
+    reader.releaseLock();
     throw signal.reason ?? new DOMException("aborted", "AbortError");
   }
   const timeout = setTimeout(() => {
@@ -71,9 +79,9 @@ async function readResponseText(
       emailProviderError("resend", "TIMEOUT", "Resend response timed out.", { retryable }),
     );
   }, RESPONSE_READ_TIMEOUT_MS);
-  try {
+  const read = async () => {
     while (true) {
-      const { done, value } = await Promise.race([reader.read(), deadline]);
+      const { done, value } = await reader.read();
       if (done) return text + decoder.decode();
       bytes += value.byteLength;
       if (bytes > MAX_RESPONSE_BYTES) {
@@ -86,12 +94,16 @@ async function readResponseText(
       }
       text += decoder.decode(value, { stream: true });
     }
+  };
+  try {
+    return await Promise.race([read(), deadline]);
   } catch (cause) {
     void reader.cancel().catch(() => {});
     throw cause;
   } finally {
     clearTimeout(timeout);
     signal.removeEventListener("abort", abortRead);
+    reader.releaseLock();
   }
 }
 
@@ -181,7 +193,7 @@ function payload(message: EmailMessage): Record<string, unknown> {
       ? { cc: addresses(message.cc).map(formatAddress) }
       : {}),
     from: formatAddress(from),
-    ...(message.headers
+    ...(message.headers || message.metadata
       ? {
           headers: {
             ...message.headers,
@@ -193,13 +205,7 @@ function payload(message: EmailMessage): Record<string, unknown> {
             ),
           },
         }
-      : message.metadata
-        ? {
-            headers: Object.fromEntries(
-              Object.entries(message.metadata).map(([key, value]) => [`X-Metadata-${key}`, value]),
-            ),
-          }
-        : {}),
+      : {}),
     ...(message.html !== undefined ? { html: message.html } : {}),
     ...(message.replyTo && addresses(message.replyTo).length > 0
       ? { reply_to: addresses(message.replyTo).map(formatAddress) }
@@ -207,7 +213,7 @@ function payload(message: EmailMessage): Record<string, unknown> {
     ...(message.scheduledAt
       ? {
           scheduled_at:
-            message.scheduledAt instanceof Date
+            isDate(message.scheduledAt)
               ? message.scheduledAt.toISOString()
               : message.scheduledAt,
         }
@@ -220,143 +226,73 @@ function payload(message: EmailMessage): Record<string, unknown> {
 }
 
 export default function resendEmailDriver(options: ResendEmailDriverOptions): EmailDriver {
-  requiredOption("resend", options?.apiKey, "apiKey");
-  if (!isString(options.apiKey))
-    throw emailProviderError("resend", "INVALID_OPTIONS", "apiKey must be a string.");
-  if (!options.apiKey.startsWith("re_"))
-    throw emailProviderError("resend", "INVALID_OPTIONS", "apiKey must start with 're_'.");
-  if (/[^\u0021-\u007E]/.test(options.apiKey))
+  const record = options !== null && typeof options === "object" ? options : undefined;
+  const apiKey = record && Object.hasOwn(record, "apiKey") ? record.apiKey : undefined;
+  requiredOption("resend", apiKey, "apiKey");
+  if (!isString(apiKey))
+    throw emailProviderError("resend", "NOT_CONFIGURED", "apiKey must be a string.");
+  if (!apiKey.startsWith("re_"))
+    throw emailProviderError("resend", "NOT_CONFIGURED", "apiKey must start with 're_'.");
+  if (/[^\u0021-\u007E]/.test(apiKey))
     throw emailProviderError(
       "resend",
-      "INVALID_OPTIONS",
+      "NOT_CONFIGURED",
       "apiKey contains an invalid HTTP header character.",
     );
-  const request = options.fetch ?? globalThis.fetch;
-  if (!(request instanceof Function))
-    throw emailProviderError("resend", "INVALID_OPTIONS", "fetch is unavailable.");
-  let endpoint: string;
+  const configuredFetch = record && Object.hasOwn(record, "fetch") ? record.fetch : undefined;
+  const request = configuredFetch ?? globalThis.fetch;
+  if (typeof request !== "function")
+    throw emailProviderError("resend", "NOT_CONFIGURED", "fetch is unavailable.");
+  let url: URL;
   try {
-    const url = new URL(options.endpoint ?? "https://api.resend.com");
-    if (url.protocol !== "http:" && url.protocol !== "https:")
-      throw emailErrorDiagnostics.EMAIL_R0005({ message: "Unsupported protocol" });
-    if (url.username || url.password || url.search || url.hash)
-      throw emailErrorDiagnostics.EMAIL_R0006({ message: "Unsupported URL components" });
-    endpoint = url.href.replace(/\/+$/, "");
+    const configuredEndpoint = record && Object.hasOwn(record, "endpoint") ? record.endpoint : undefined;
+    url = new URL(configuredEndpoint ?? "https://api.resend.com");
   } catch (cause) {
     throw emailProviderError(
       "resend",
-      "INVALID_OPTIONS",
+      "NOT_CONFIGURED",
       "endpoint must be a valid HTTP or HTTPS URL.",
       { cause },
     );
   }
+  if (
+    (url.protocol !== "http:" && url.protocol !== "https:") ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  )
+    throw emailProviderError("resend", "NOT_CONFIGURED", "endpoint must be a valid HTTP or HTTPS URL.");
+  const endpoint = url.href.replace(/\/+$/, "");
   return {
     name: "resend",
     async send(message, context) {
-      if (message.stream !== undefined || context.stream !== undefined) {
-        return {
-          data: null,
-          error: emailProviderError(
-            "resend",
-            "UNSUPPORTED",
-            "Resend does not support stream selection.",
-          ),
-        };
-      }
-      const unsupportedOption = (["tracking", "amp", "dsn", "preheader", "locale"] as const).find(
-        (option) => message[option] !== undefined,
-      );
-      if (unsupportedOption) {
-        return {
-          data: null,
-          error: emailProviderError(
-            "resend",
-            "UNSUPPORTED",
-            `Resend does not support the ${unsupportedOption} option.`,
-          ),
-        };
-      }
-      if (message.sandbox === true) {
-        return {
-          data: null,
-          error: emailProviderError(
-            "resend",
-            "UNSUPPORTED",
-            "Resend does not support sandbox delivery.",
-          ),
-        };
-      }
-      if (message.raw !== undefined) {
-        return {
-          data: null,
-          error: emailProviderError(
-            "resend",
-            "UNSUPPORTED",
-            "Resend does not support raw message payloads.",
-          ),
-        };
-      }
-      if (message.template !== undefined) {
-        return {
-          data: null,
-          error: emailProviderError(
-            "resend",
-            "UNSUPPORTED",
-            "Resend does not support template payloads.",
-          ),
-        };
-      }
-      if (
-        message.react !== undefined ||
-        message.jsx !== undefined ||
-        message.mjml !== undefined ||
-        message.handlebars !== undefined ||
-        message.handlebarsVars !== undefined ||
-        message.liquid !== undefined ||
-        message.liquidVars !== undefined
-      ) {
-        return {
-          data: null,
-          error: emailProviderError(
-            "resend",
-            "UNSUPPORTED",
-            "Resend does not support renderer payloads.",
-          ),
-        };
-      }
       let body: string;
       let idempotencyKey: string | undefined;
       try {
         message = applyUnsubscribe(message, "resend");
-        message = applyPersonalization("resend", message);
         validateAttachments("resend", message);
         idempotencyKey = validateIdempotencyKey(message.idempotencyKey);
         if (
           message.scheduledAt !== undefined &&
-          !(message.scheduledAt instanceof Date) &&
+          !isDate(message.scheduledAt) &&
           message.scheduledAt.trim() === ""
         ) {
           throw emailProviderError("resend", "INVALID_OPTIONS", "scheduledAt cannot be empty.");
         }
         body = JSON.stringify(payload(message));
       } catch (cause) {
-        if (isEmailProviderError(cause)) return { data: null, error: cause };
-        return {
-          data: null,
-          error: emailProviderError("resend", "INVALID_OPTIONS", "Resend payload is invalid.", {
-            cause,
-          }),
-        };
+        if (isEmailProviderError(cause)) return [cause, undefined];
+        return [emailProviderError("resend", "INVALID_OPTIONS", "Resend payload is invalid.", {
+          cause,
+        }), undefined];
       }
       let response: Response;
       if (context.signal?.aborted) {
-        return {
-          data: null,
-          error: emailProviderError("resend", "CANCELLED", "Resend request was cancelled.", {
-            cause: context.signal.reason,
-            retryable: false,
-          }),
-        };
+        return [emailProviderError("resend", "CANCELLED", "Resend request was cancelled.", {
+          cause: context.signal.reason,
+          retryable: false,
+        }), undefined];
       }
       const requestController = new AbortController();
       const abortRequest = () => requestController.abort(context.signal?.reason);
@@ -370,7 +306,7 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
         response = await request(`${endpoint}/emails`, {
           body,
           headers: {
-            authorization: `Bearer ${options.apiKey}`,
+            authorization: `Bearer ${apiKey}`,
             "content-type": "application/json",
             ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
           },
@@ -381,29 +317,20 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
         clearTimeout(requestTimeout);
         context.signal?.removeEventListener("abort", abortRequest);
         if (requestTimedOut)
-          return {
-            data: null,
-            error: emailProviderError("resend", "TIMEOUT", "Resend request timed out.", {
-              cause,
-              retryable: idempotencyKey !== undefined,
-            }),
-          };
-        if (cancelled(context.signal, cause))
-          return {
-            data: null,
-            error: emailProviderError("resend", "CANCELLED", "Resend request was cancelled.", {
-              cause,
-              retryable: false,
-            }),
-          };
-        if (isEmailProviderError(cause)) return { data: null, error: cause };
-        return {
-          data: null,
-          error: emailProviderError("resend", "NETWORK", "Resend request failed.", {
+          return [emailProviderError("resend", "TIMEOUT", "Resend request timed out.", {
             cause,
             retryable: idempotencyKey !== undefined,
-          }),
-        };
+          }), undefined];
+        if (cancelled(context.signal, cause))
+          return [emailProviderError("resend", "CANCELLED", "Resend request was cancelled.", {
+            cause,
+            retryable: false,
+          }), undefined];
+        if (isEmailProviderError(cause)) return [cause, undefined];
+        return [emailProviderError("resend", "NETWORK", "Resend request failed.", {
+          cause,
+          retryable: idempotencyKey !== undefined,
+        }), undefined];
       }
       clearTimeout(requestTimeout);
       let text: string;
@@ -415,27 +342,18 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
         );
       } catch (cause) {
         if (cancelled(context.signal, cause))
-          return {
-            data: null,
-            error: emailProviderError("resend", "CANCELLED", "Resend response was cancelled.", {
-              cause,
-              retryable: false,
-            }),
-          };
-        if (!response.ok) {
-          return {
-            data: null,
-            error: responseError(response, idempotencyKey, cause),
-          };
-        }
-        if (isEmailProviderError(cause)) return { data: null, error: cause };
-        return {
-          data: null,
-          error: emailProviderError("resend", "NETWORK", "Resend response failed.", {
+          return [emailProviderError("resend", "CANCELLED", "Resend response was cancelled.", {
             cause,
-            retryable: idempotencyKey !== undefined,
-          }),
-        };
+            retryable: false,
+          }), undefined];
+        if (!response.ok) {
+          return [responseError(response, idempotencyKey, cause), undefined];
+        }
+        if (isEmailProviderError(cause)) return [cause, undefined];
+        return [emailProviderError("resend", "NETWORK", "Resend response failed.", {
+          cause,
+          retryable: idempotencyKey !== undefined,
+        }), undefined];
       } finally {
         context.signal?.removeEventListener("abort", abortRequest);
       }
@@ -445,20 +363,11 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
         responseBody = isRecord(parsed) ? parsed : {};
       } catch {}
       if (!response.ok) {
-        return {
-          data: null,
-          error: responseError(response, idempotencyKey, responseBody, responseBody.message),
-        };
+        return [responseError(response, idempotencyKey, responseBody, responseBody.message), undefined];
       }
       return isString(responseBody.id) && responseBody.id.trim() !== ""
-        ? {
-            data: { at: new Date(), driver: "resend", id: responseBody.id, provider: responseBody },
-            error: null,
-          }
-        : {
-            data: null,
-            error: emailProviderError("resend", "PROVIDER", "Resend returned no message id."),
-          };
+        ? [undefined, { at: new Date(), driver: "resend", id: responseBody.id, provider: responseBody }]
+        : [emailProviderError("resend", "PROVIDER", "Resend returned no message id."), undefined];
     },
   };
 }

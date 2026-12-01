@@ -1,0 +1,40 @@
+{
+  "name": "playground-content",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "db:generate": "vitehub database generate",
+    "db:migrate": "vitehub database migrate"
+  },
+  "dependencies": {
+    "@comark/html": "catalog:markdown",
+    "@libsql/client": "catalog:database",
+    "@vite-hub/agent": "workspace:*",
+    "@vite-hub/auth": "workspace:*",
+    "@vite-hub/blob": "workspace:*",
+    "@vite-hub/cms": "workspace:*",
+    "@vite-hub/comments": "workspace:*",
+    "@vite-hub/content": "workspace:*",
+    "@vite-hub/database": "workspace:*",
+    "@vite-hub/kv": "workspace:*",
+    "@vite-hub/queue": "workspace:*",
+    "@vite-hub/realtime": "workspace:*",
+    "@vite-hub/schedule": "workspace:*",
+    "@vite-hub/workspace": "workspace:*",
+    "better-auth": "catalog:auth",
+    "drizzle-orm": "catalog:database",
+    "h3": "catalog:unjs",
+    "nitro": "catalog:unjs",
+    "vite-hub": "workspace:*",
+    "zod": "catalog:runtime"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:tooling",
+    "drizzle-kit": "catalog:database",
+    "vite": "catalog:vite"
+  },
+  "engines": {
+    "node": ">=24.15.0"
+  }
+}

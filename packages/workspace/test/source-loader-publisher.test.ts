@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer"
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -13,17 +13,15 @@ import { initializeWorkspaceAssetRegistry, syncWorkspaceBuildAssets } from "../s
 import { resetWorkspaceAssetsRegistry } from "../src/asset-registry.ts"
 import { custom, defineWorkspace, file, github, glob, markdown, useWorkspace } from "../src/index.ts"
 import * as loader from "../src/loader.ts"
-import * as publish from "../src/publish.ts"
 import { registerWorkspace } from "../src/test.ts"
 import { syncWorkspaceDefinition } from "../src/lifecycle.ts"
 import { materializeWorkspaceSources } from "../src/sources/materialization.ts"
 import { setWorkspaceRuntimeAssetsRegistry } from "../src/runtime/state.ts"
 import { createWorkspaceAssets } from "../src/runtime/assets.ts"
-import { hasRuntimeType } from "../src/internal/runtime-type.ts"
 import { useRegisteredWorkspace } from "../src/core/registry.ts"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
-import type { RmOptions, WorkspaceAssets, WorkspaceDefinition, WorkspaceStore } from "../src/core/types.ts"
+import type { RmOptions, WorkspaceAssets, WorkspaceDefinition, WorkspaceSource, WorkspaceStore } from "../src/core/types.ts"
 
 const ghAuthToken = vi.hoisted(() => vi.fn<(...args: unknown[]) => string>(() => {
   throw new Error("missing gh")
@@ -35,7 +33,7 @@ vi.mock("node:child_process", () => ({
 
 const tempDirs: string[] = []
 const workspaceSourceImport = pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href
-const githubTokenEnvNames = ["WORKSPACE_GITHUB_TOKEN", "VITEHUB_WORKSPACE_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"] as const
+const githubTokenEnvNames = ["VITEHUB_GITHUB_TOKEN", "FORGES_GITHUB_TOKEN"] as const
 
 async function createRoot() {
   const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-root-"))
@@ -93,17 +91,28 @@ function createTarGz(files: Record<string, string>) {
   return gzipSync(Buffer.concat(blocks))
 }
 
+function subsetOf(source: WorkspaceSource, include: string[]) {
+  if (!source.subset) throw new Error("Expected the Source to support subset().")
+  return source.subset(include)
+}
+
 function stubGitHubSource(files: Record<string, string>, options: StubGitHubSourceOptions | number = 200) {
-  const apiStatus = hasRuntimeType(options, "number") ? options : options.apiStatus ?? 200
-  const archiveStatus = hasRuntimeType(options, "number") ? options : options.archiveStatus ?? 200
-  const defaultBranch = hasRuntimeType(options, "number") ? "main" : options.defaultBranch ?? "main"
+  const apiStatus = typeof options === "number" ? options : options.apiStatus ?? 200
+  const archiveStatus = typeof options === "number" ? options : options.archiveStatus ?? 200
+  const defaultBranch = typeof options === "number" ? "main" : options.defaultBranch ?? "main"
 
   vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
     const requestUrl = String(url)
 
-  if (requestUrl.startsWith("https://codeload.github.com/")) {
+    if (requestUrl.startsWith("https://codeload.github.com/")) {
       if (archiveStatus !== 200) return new Response("not found", { status: archiveStatus })
       return new Response(createTarGz(files))
+    }
+
+    // The API tarball redirects to a signed codeload URL. Its rate limit is the API limit.
+    const tarball = requestUrl.match(/^https:\/\/api\.github\.com\/repos\/(?<repo>[^/]+\/[^/]+)\/tarball\/(?<ref>.+)$/)?.groups
+    if (tarball && apiStatus === 200) {
+      return new Response(null, { headers: { location: `https://codeload.github.com/${tarball.repo}/legacy.tar.gz/${tarball.ref}?token=signed` }, status: 302 })
     }
 
     if (apiStatus !== 200) {
@@ -111,10 +120,10 @@ function stubGitHubSource(files: Record<string, string>, options: StubGitHubSour
     }
 
     if (/^https:\/\/api\.github\.com\/repos\/acme\/[^/]+$/.test(requestUrl)) {
-      return jsonResponse({ default_branch: defaultBranch })
+      return jsonResponse({ default_branch: defaultBranch, full_name: requestUrl.replace("https://api.github.com/repos/", "") })
     }
 
-    if (requestUrl.endsWith(`/commits/${defaultBranch}`)) {
+    if (requestUrl.includes("/commits/")) {
       return jsonResponse({ sha: "latest-commit-sha" })
     }
 
@@ -140,14 +149,25 @@ function stubGitHubSource(files: Record<string, string>, options: StubGitHubSour
     return jsonResponse({
       content: Buffer.from(files[path] || "").toString("base64"),
       encoding: "base64",
+      path,
+      sha: `sha-${path}`,
     })
   }))
 }
 
+function requestAuthorization(init: RequestInit | undefined) {
+  return new Headers(init?.headers).get("authorization") ?? undefined
+}
+
+/** The first archive request: the authenticated API tarball or the anonymous codeload download. Not the signed redirect. */
+function isArchiveRequest(url: unknown) {
+  return /\/tarball\/|^https:\/\/codeload\.github\.com\/[^/]+\/[^/]+\/tar\.gz\//.test(String(url))
+}
+
 function archiveRequestAuthorizations() {
   return vi.mocked(fetch).mock.calls
-    .filter(([url]) => String(url).startsWith("https://codeload.github.com/"))
-    .map(([, init]) => (init?.headers as Record<string, string> | undefined)?.authorization)
+    .filter(([url]) => isArchiveRequest(url))
+    .map(([, init]) => requestAuthorization(init))
 }
 
 function archiveRequestAuthorization() {
@@ -155,7 +175,7 @@ function archiveRequestAuthorization() {
   return authorization
 }
 
-describe("sources, loaders, and publishers", () => {
+describe("sources and loaders", () => {
   it("pins one revision while syncing a mounted build source", async () => {
     const root = await createRoot()
     let resolution = 0
@@ -253,6 +273,25 @@ describe("sources, loaders, and publishers", () => {
     ])
   })
 
+  it("narrows a GitHub Source to a subset of the items it holds", async () => {
+    stubGitHubSource({
+      ".agents/skills/deploy/SKILL.md": "# Deploy\n",
+      ".agents/skills/deploy/references/steps.md": "Steps\n",
+      "README.md": "# App\n",
+      "services/api.ts": "export {}\n",
+    })
+
+    const skills = subsetOf(github({ repo: "acme/app" }), [".agents/skills/**"])
+    expect(skills.fingerprint).toMatchObject({ include: [".agents/skills/**"], repo: "acme/app" })
+    await expect(skills.getKeys({ rootDir: "", workspace: "github-subset" })).resolves.toEqual([
+      ".agents/skills/deploy/SKILL.md",
+      ".agents/skills/deploy/references/steps.md",
+    ])
+
+    const services = subsetOf(github({ include: "services/**", repo: "acme/app" }), [".agents/skills/**"])
+    await expect(services.getKeys({ rootDir: "", workspace: "github-subset-include" })).resolves.toEqual([])
+  })
+
   it("applies safe GitHub ignores by default and supports opting out", async () => {
     stubGitHubSource({
       ".env": "SECRET=value\n",
@@ -340,12 +379,12 @@ describe("sources, loaders, and publishers", () => {
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
     })
-    process.env.GITHUB_TOKEN = "first-token"
+    process.env.VITEHUB_GITHUB_TOKEN = "first-token"
 
     const githubSource = github({ repo: "acme/private" })
 
     await expect(githubSource.getKeys({ rootDir: "", workspace: "github-auth" })).resolves.toEqual(["docs/README.md"])
-    process.env.GITHUB_TOKEN = "second-token"
+    process.env.VITEHUB_GITHUB_TOKEN = "second-token"
     await expect(githubSource.getKeys({ rootDir: "", workspace: "github-auth" })).resolves.toEqual(["docs/README.md"])
 
     expect(archiveRequestAuthorizations()).toEqual([
@@ -356,7 +395,7 @@ describe("sources, loaders, and publishers", () => {
 
   it("resolves GitHub auth from local env files without mutating process env", async () => {
     const root = await createRoot()
-    await writeFile(join(root, ".env"), "GITHUB_TOKEN=env-file-token\n")
+    await writeFile(join(root, ".env"), "VITEHUB_GITHUB_TOKEN=env-file-token\n")
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
     })
@@ -366,10 +405,10 @@ describe("sources, loaders, and publishers", () => {
     await expect(githubSource.getKeys({ rootDir: root, workspace: "github-env-file-auth" })).resolves.toEqual(["docs/README.md"])
 
     expect(archiveRequestAuthorization()).toBe("Bearer env-file-token")
-    expect(process.env.GITHUB_TOKEN).toBeUndefined()
+    expect(process.env.VITEHUB_GITHUB_TOKEN).toBeUndefined()
   })
 
-  it.each(["WORKSPACE_GITHUB_TOKEN", "VITEHUB_WORKSPACE_GITHUB_TOKEN", "GH_TOKEN"] as const)("resolves GitHub auth from %s before the GitHub CLI", async (name) => {
+  it.each(["VITEHUB_GITHUB_TOKEN", "FORGES_GITHUB_TOKEN"] as const)("resolves GitHub auth from %s before the GitHub CLI", async (name) => {
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
     })
@@ -385,7 +424,7 @@ describe("sources, loaders, and publishers", () => {
 
   it("re-reads GitHub auth from local env files", async () => {
     const root = await createRoot()
-    await writeFile(join(root, ".env"), "GITHUB_TOKEN=first-env-file-token\n")
+    await writeFile(join(root, ".env"), "VITEHUB_GITHUB_TOKEN=first-env-file-token\n")
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
     })
@@ -393,7 +432,7 @@ describe("sources, loaders, and publishers", () => {
     const githubSource = github({ repo: "acme/private" })
 
     await expect(githubSource.getKeys({ rootDir: root, workspace: "github-env-file-auth" })).resolves.toEqual(["docs/README.md"])
-    await writeFile(join(root, ".env"), "GITHUB_TOKEN=second-env-file-token\n")
+    await writeFile(join(root, ".env"), "VITEHUB_GITHUB_TOKEN=second-env-file-token\n")
     await expect(githubSource.getKeys({ rootDir: root, workspace: "github-env-file-auth" })).resolves.toEqual(["docs/README.md"])
 
     expect(archiveRequestAuthorizations()).toEqual([
@@ -404,11 +443,11 @@ describe("sources, loaders, and publishers", () => {
 
   it("prefers runtime GitHub auth over local env files", async () => {
     const root = await createRoot()
-    await writeFile(join(root, ".env"), "GITHUB_TOKEN=env-file-token\n")
+    await writeFile(join(root, ".env"), "VITEHUB_GITHUB_TOKEN=env-file-token\n")
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
     })
-    process.env.GITHUB_TOKEN = "runtime-token"
+    process.env.VITEHUB_GITHUB_TOKEN = "runtime-token"
 
     const githubSource = github({ repo: "acme/private" })
 
@@ -419,11 +458,11 @@ describe("sources, loaders, and publishers", () => {
 
   it("prefers Cloudflare GitHub auth over local env files", async () => {
     const root = await createRoot()
-    await writeFile(join(root, ".env"), "GITHUB_TOKEN=env-file-token\n")
+    await writeFile(join(root, ".env"), "VITEHUB_GITHUB_TOKEN=env-file-token\n")
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
     })
-    ;(globalThis as { __env__?: Record<string, unknown> }).__env__ = { GITHUB_TOKEN: "cloudflare-token" }
+    ;(globalThis as { __env__?: Record<string, unknown> }).__env__ = { VITEHUB_GITHUB_TOKEN: "cloudflare-token" }
 
     const githubSource = github({ repo: "acme/private" })
 
@@ -436,7 +475,7 @@ describe("sources, loaders, and publishers", () => {
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
     })
-    ;(globalThis as { __env__?: Record<string, unknown> }).__env__ = { GITHUB_TOKEN: "cloudflare-token" }
+    ;(globalThis as { __env__?: Record<string, unknown> }).__env__ = { VITEHUB_GITHUB_TOKEN: "cloudflare-token" }
 
     const githubSource = github({ auth: "explicit-token", repo: "acme/private" })
 
@@ -447,7 +486,7 @@ describe("sources, loaders, and publishers", () => {
 
   it("prefers explicit GitHub auth over local env files", async () => {
     const root = await createRoot()
-    await writeFile(join(root, ".env"), "GITHUB_TOKEN=env-file-token\n")
+    await writeFile(join(root, ".env"), "VITEHUB_GITHUB_TOKEN=env-file-token\n")
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
     })
@@ -461,9 +500,9 @@ describe("sources, loaders, and publishers", () => {
 
   it("skips all GitHub auth fallbacks when auth is false", async () => {
     const root = await createRoot()
-    await writeFile(join(root, ".env"), "GITHUB_TOKEN=env-file-token\n")
-    process.env.GITHUB_TOKEN = "runtime-token"
-    ;(globalThis as { __env__?: Record<string, unknown> }).__env__ = { GITHUB_TOKEN: "cloudflare-token" }
+    await writeFile(join(root, ".env"), "VITEHUB_GITHUB_TOKEN=env-file-token\n")
+    process.env.VITEHUB_GITHUB_TOKEN = "runtime-token"
+    ;(globalThis as { __env__?: Record<string, unknown> }).__env__ = { VITEHUB_GITHUB_TOKEN: "cloudflare-token" }
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
     })
@@ -526,7 +565,7 @@ describe("sources, loaders, and publishers", () => {
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
     }, { apiStatus: 403 })
-    process.env.GITHUB_TOKEN = "stale-token"
+    process.env.VITEHUB_GITHUB_TOKEN = "stale-token"
 
     const githubSource = github({
       repo: "acme/app",
@@ -543,13 +582,13 @@ describe("sources, loaders, and publishers", () => {
     vi.mocked(fetch).mockImplementation(async (url: string | URL | Request, init?: RequestInit) => {
       const requestUrl = String(url)
       if (requestUrl === "https://api.github.com/repos/acme/app") {
-        return jsonResponse({ default_branch: "main" })
+        return jsonResponse({ default_branch: "main", full_name: "acme/app" })
       }
       if (requestUrl.endsWith("/commits/main")) {
         return jsonResponse({ sha: "latest-commit-sha" })
       }
-      if (requestUrl.startsWith("https://codeload.github.com/")) {
-        expect((init?.headers as Record<string, string> | undefined)?.authorization).toBe("Bearer token")
+      if (isArchiveRequest(requestUrl)) {
+        expect(requestAuthorization(init)).toBe("Bearer token")
         return new Response(createTarGz({ "metadata.xml": "<metadata />\n" }))
       }
       throw new Error(`Unexpected GitHub request: ${requestUrl}`)
@@ -572,7 +611,7 @@ describe("sources, loaders, and publishers", () => {
     })
 
     registerWorkspace("github-lazy-tree-cache", defineWorkspace({
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         docs: github({
           cache: { maxAge: 3600 },
@@ -593,7 +632,7 @@ describe("sources, loaders, and publishers", () => {
     await expect(workspace.stat("docs/README.md")).resolves.toMatchObject({ path: "docs/README.md", type: "file" })
     await expect(workspace.exists("docs/guide/setup.md")).resolves.toBe(true)
 
-    const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("https://codeload.github.com/"))
+    const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => isArchiveRequest(url))
     expect(archiveCalls).toHaveLength(1)
     await expect(workspace.diff()).resolves.toMatchObject({
       entries: expect.arrayContaining([
@@ -609,7 +648,7 @@ describe("sources, loaders, and publishers", () => {
     })
 
     registerWorkspace("github-lazy-content-cache", defineWorkspace({
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         docs: github({
           cache: { maxAge: 3600 },
@@ -628,7 +667,7 @@ describe("sources, loaders, and publishers", () => {
       workspace.readFile("docs/README.md"),
     ])).resolves.toEqual(["# Docs\n", "# Docs\n"])
 
-    const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("https://codeload.github.com/"))
+    const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => isArchiveRequest(url))
     expect(archiveCalls).toHaveLength(1)
     await expect(workspace.diff()).resolves.toMatchObject({
       entries: expect.arrayContaining([expect.objectContaining({ path: "docs/README.md", type: "added" })]),
@@ -643,7 +682,7 @@ describe("sources, loaders, and publishers", () => {
 
     registerWorkspace("github-loader", defineWorkspace({
       rootDir: root,
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         docs: github({
           mount: "docs",
@@ -699,13 +738,12 @@ describe("sources, loaders, and publishers", () => {
       source: "test",
     }], root, {
       root: join(root, ".vitehub", "workspaces"),
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       assets: true,
     }, registryFile)
 
-    const contents = await readFile(registryFile, "utf8")
-    expect(contents.match(/\["docs"\]: createWorkspaceAssets/g)).toHaveLength(1)
-    expect(contents.match(/"instructions\/AGENTS.md"/g)).toHaveLength(1)
+    const registry = (await import(`${pathToFileURL(registryFile).href}?t=${Date.now()}`)).default
+    await expect(registry.docs.readFile("instructions/AGENTS.md")).resolves.toBe("# Instructions\n")
   })
 
   it("loads raw text imports while syncing discovered Workspace Definitions", async () => {
@@ -734,7 +772,7 @@ describe("sources, loaders, and publishers", () => {
       sourceRootDir: directory,
     }], root, {
       root: join(root, ".vitehub", "workspaces"),
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       assets: true,
     })
 
@@ -830,6 +868,71 @@ describe("sources, loaders, and publishers", () => {
     })
   })
 
+  it("runs a shared helper once per loader and again for the next loader", async () => {
+    const root = await createRoot()
+    const definitions = await Promise.all(["docs", "review"].map(async (name) => {
+      const directory = join(root, "server", "workspaces", name)
+      await mkdir(directory, { recursive: true })
+      await writeFile(join(directory, "config.ts"), `import { label } from "../../shared"\nexport default { rootDir: label }\n`)
+      return { handler: join(directory, "config.ts"), name, path: join(directory, "config.ts"), source: "test" }
+    }))
+    const shared = join(root, "server", "shared.ts")
+    const writeShared = (label: string) => writeFile(shared, `globalThis.__sharedRuns = (globalThis.__sharedRuns ?? 0) + 1\nexport const label: string = ${JSON.stringify(label)}\n`)
+    const runs = () => (globalThis as { __sharedRuns?: number }).__sharedRuns
+    await writeShared("first")
+
+    try {
+      const firstPass = createWorkspaceDefinitionLoader(root)
+      for (const definition of definitions) {
+        await expect(loadDiscoveredWorkspaceDefinition(firstPass, definition)).resolves.toMatchObject({ rootDir: "first" })
+      }
+      expect(runs()).toBe(1)
+
+      await writeShared("second")
+      const secondPass = createWorkspaceDefinitionLoader(root)
+      for (const definition of definitions) {
+        await expect(loadDiscoveredWorkspaceDefinition(secondPass, definition)).resolves.toMatchObject({ rootDir: "second" })
+      }
+      expect(runs()).toBe(2)
+    }
+    finally {
+      delete (globalThis as { __sharedRuns?: number }).__sharedRuns
+    }
+  })
+
+  it("runs a shared helper again after it failed in the same loader", async () => {
+    const root = await createRoot()
+    const definitions = await Promise.all(["docs", "review"].map(async (name) => {
+      const directory = join(root, "server", "workspaces", name)
+      await mkdir(directory, { recursive: true })
+      await writeFile(join(directory, "config.ts"), `import { label } from "../../shared"\nexport default { rootDir: label }\n`)
+      return { handler: join(directory, "config.ts"), name, path: join(directory, "config.ts"), source: "test" }
+    }))
+    await writeFile(join(root, "server", "shared.ts"), `if (!globalThis.__sharedFailed) { globalThis.__sharedFailed = true; throw new Error("first run fails") }\nexport const label: string = "shared"\n`)
+
+    try {
+      const pass = createWorkspaceDefinitionLoader(root)
+      await expect(loadDiscoveredWorkspaceDefinition(pass, definitions[0]!)).rejects.toThrow("first run fails")
+      await expect(loadDiscoveredWorkspaceDefinition(pass, definitions[1]!)).resolves.toMatchObject({ rootDir: "shared" })
+    }
+    finally {
+      delete (globalThis as { __sharedFailed?: boolean }).__sharedFailed
+    }
+  })
+
+  it("does not share partial exports after a Definition catches an import failure", async () => {
+    const root = await createRoot()
+    const optional = join(root, "optional.workspace.ts")
+    const required = join(root, "required.workspace.ts")
+    await writeFile(join(root, "helper.ts"), 'export const rootDir = "partial"\nthrow new Error("helper failed")\n')
+    await writeFile(optional, 'export default await import("./helper").catch(() => ({ rootDir: "fallback" }))\n')
+    await writeFile(required, 'import { rootDir } from "./helper"\nexport default { rootDir }\n')
+
+    const pass = createWorkspaceDefinitionLoader(root)
+    await expect(loadDiscoveredWorkspaceDefinition(pass, { handler: optional, name: "optional", path: optional, source: "test" })).resolves.toMatchObject({ rootDir: "fallback" })
+    await expect(loadDiscoveredWorkspaceDefinition(pass, { handler: required, name: "required", path: required, source: "test" })).rejects.toThrow("helper failed")
+  })
+
   it("ignores stale default Jiti transforms when loading raw imports", async () => {
     const root = await createRoot()
     const directory = join(root, "server", "agents", "review")
@@ -889,7 +992,7 @@ describe("sources, loaders, and publishers", () => {
       sourceRootDir: directory,
     }], root, {
       root: join(root, ".vitehub", "workspaces"),
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       assets: true,
     })
 
@@ -924,7 +1027,7 @@ describe("sources, loaders, and publishers", () => {
       sourceRootDir: sourceRoot,
     }], root, {
       root: join(root, ".vitehub", "workspaces"),
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       assets: true,
     })
 
@@ -958,7 +1061,7 @@ describe("sources, loaders, and publishers", () => {
       sourceRootDir: sourceRoot,
     }], root, {
       root: join(root, ".vitehub", "workspaces"),
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       assets: true,
     })
     await rm(sourceRoot, { recursive: true, force: true })
@@ -1007,7 +1110,7 @@ describe("sources, loaders, and publishers", () => {
       sourceRootDir: sourceRoot,
     }], root, {
       root: join(root, ".vitehub", "workspaces"),
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       assets: true,
     })
     await rm(sourceRoot, { recursive: true, force: true })
@@ -1149,7 +1252,7 @@ describe("sources, loaders, and publishers", () => {
       get(target, property, receiver) {
         if (property !== "rm") {
           const value = Reflect.get(target, property, receiver)
-          return hasRuntimeType(value, "function") ? value.bind(target) : value
+          return typeof value === "function" ? value.bind(target) : value
         }
         return async (path: string, options?: RmOptions) => {
           removalStarted()
@@ -1163,7 +1266,10 @@ describe("sources, loaders, and publishers", () => {
 
     await removing
     controller.abort(new Error("preparation stopped"))
-    await expect(Promise.race([syncing.then(() => "settled", () => "settled"), Promise.resolve("pending")])).resolves.toBe("pending")
+    let settled = false
+    void syncing.then(() => { settled = true }, () => { settled = true })
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(settled).toBe(false)
     releaseRemoval()
     await expect(syncing).rejects.toThrow("preparation stopped")
   })
@@ -1570,18 +1676,12 @@ describe("sources, loaders, and publishers", () => {
     await syncWorkspaceDefinition(definition, store)
     const list = vi.spyOn(store, "list")
     const readFile = vi.spyOn(store, "readFile")
-    const remove = vi.spyOn(store, "rm")
     const currentSources = currentMount === undefined ? {} : createSources(currentMount)
 
     await syncWorkspaceDefinition({ ...definition, sources: currentSources }, store)
 
     expect(list.mock.calls.filter(([prefix]) => prefix === "")).toEqual(sourceKeys.map(() => ["", { recursive: true }]))
     expect(readFile).not.toHaveBeenCalled()
-    if (!previousMount) {
-      expect(remove.mock.calls.filter(([, options]) => !options?.recursive).map(([path]) => path)).toEqual(
-        sourceKeys.flatMap(key => [`${key}-extra.md`, `${key}.md`]),
-      )
-    }
     await expect(store.getMeta?.(`workspace:${definition.name}:build-sources`)).resolves.toHaveLength(Object.keys(currentSources).length)
     await expect(store.getMeta?.(`workspace:${definition.name}:build-sources`)).resolves.toEqual(expect.arrayContaining(
       Object.entries(currentSources).map(([key, source]) => ({ key, mountPath: source.mount })),
@@ -1660,7 +1760,7 @@ describe("sources, loaders, and publishers", () => {
       source: "test",
     }], root, {
       root: join(root, ".vitehub", "workspaces"),
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       assets: ["selected"],
     }, registryFile)
 
@@ -1698,13 +1798,62 @@ describe("sources, loaders, and publishers", () => {
       source: "test",
     }], root, {
       root: join(root, ".vitehub", "workspaces"),
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       assets: true,
     }, registryFile)
 
     expect(fetch).not.toHaveBeenCalled()
     const registry = (await import(`${pathToFileURL(registryFile).href}?t=${Date.now()}`)).default
     await expect(registry.docs.readFile("AGENTS.md")).rejects.toThrow("Workspace file does not exist")
+  })
+
+  async function syncCachedGitHubWorkspace(source: string) {
+    const root = await createRoot()
+    const directory = join(root, "server", "workspaces", "forecasting")
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, "config.mjs"), [
+      `import { github } from '${workspaceSourceImport}'`,
+      `export default { sources: { engine: ${source} } }`,
+      "",
+    ].join("\n"))
+    return await syncWorkspaceBuildAssets([{
+      handler: join(directory, "config.mjs"),
+      name: "forecasting",
+      path: join(directory, "config.mjs"),
+      source: "test",
+    }], root, {
+      root: join(root, ".vitehub", "workspaces"),
+      store: { driver: "memory" },
+      assets: true,
+    }, join(root, ".vitehub", "workspace", "assets", "registry.mjs"))
+  }
+
+  it.each([
+    [401, "github({ auth: 'revoked-token', cache: { maxAge: 3600 }, repo: 'acme/forecasting-engine' })"],
+    [404, "github({ auth: 'revoked-token', cache: { maxAge: 3600 }, repo: 'acme/forecasting-engine' })"],
+    [404, "{ auth: 'revoked-token', cache: { maxAge: 3600 }, repo: 'acme/forecasting-engine' }"],
+  ])("fails the build when a cached GitHub Source cannot read its private repository (%i, %s)", async (status, source) => {
+    stubGitHubSource({}, status)
+
+    const error = await syncCachedGitHubWorkspace(source).then(() => undefined, (error: unknown) => error)
+
+    expect(error).toMatchObject({ code: "WORKSPACE_SOURCE_ACCESS_FAILED" })
+    expect(String((error as Error).message)).toContain("Source \"engine\" of Workspace \"forecasting\"")
+    expect(String(((error as Error).cause as Error).message)).toContain("acme/forecasting-engine")
+  })
+
+  it("leaves a cached GitHub Source to the deployed app when the build has no token", async () => {
+    stubGitHubSource({}, 404)
+    // The config module loads outside the `node:child_process` mock, so hide the real `gh` from it.
+    vi.stubEnv("PATH", "")
+    try {
+      await syncCachedGitHubWorkspace("github({ cache: { maxAge: 3600 }, repo: 'acme/forecasting-engine' })")
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it("reports inaccessible GitHub repositories with a source-specific error", async () => {
@@ -1720,7 +1869,7 @@ describe("sources, loaders, and publishers", () => {
       .rejects.toThrow("could not access the repository or ref \"main\"")
   })
 
-  it("loads glob/file/custom sources and writes publish artifacts", async () => {
+  it("loads glob/file/custom sources", async () => {
     const root = await createRoot()
     await writeFile(join(root, "one.md"), "# One\n")
     await writeFile(join(root, "skip.txt"), "skip\n")
@@ -1728,7 +1877,7 @@ describe("sources, loaders, and publishers", () => {
     let customWrites = 0
     registerWorkspace("sources", defineWorkspace({
       rootDir: root,
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         docs: glob({ cwd: ".", include: ["**/*.md"] }),
         files: file({ workspacePath: "two.md", content: "# Two\n" }),
@@ -1750,10 +1899,6 @@ describe("sources, loaders, and publishers", () => {
           },
         }),
       ],
-      publish: [
-        publish.manifest({ path: "manifest.json" }),
-        publish.types({ path: "workspace.d.ts" }),
-      ],
     }))
 
     const workspace = useWorkspace("sources", { mode: "write" })
@@ -1762,8 +1907,6 @@ describe("sources, loaders, and publishers", () => {
 
     expect(customWrites).toBe(3)
     expect(await workspace.fs.glob("**/*")).toHaveLength(3)
-    expect(await readFile(join(root, "manifest.json"), "utf8")).toContain('"docs/one.md"')
-    expect(await readFile(join(root, "workspace.d.ts"), "utf8")).toContain('#vitehub/workspaces/sources')
   })
 
   it("ignores hidden files, .git, and node_modules when discovering glob sources by default", async () => {
@@ -1795,7 +1938,7 @@ describe("sources, loaders, and publishers", () => {
     const registryFile = join(root, ".vitehub/assets/registry.mjs")
     const definition = defineWorkspace({
       rootDir: root,
-      store: { provider: "memory" },
+      store: { driver: "memory" },
       sources: {
         docs: file({ content: "hello\n", workspacePath: "README.md" }),
         data: file({ content: new Uint8Array([1, 2, 3]), workspacePath: "data.bin" }),
@@ -1816,6 +1959,32 @@ describe("sources, loaders, and publishers", () => {
     await expect(registry["asset-bundle"].readFile("README.md")).resolves.toBe("hello\n")
     await expect(registry["asset-bundle"].readFile("data.bin", { encoding: "binary" })).resolves.toEqual(new Uint8Array([1, 2, 3]))
     await expect(registry["asset-bundle"].exists("../escape.txt")).resolves.toBe(false)
+  })
+
+  it("rewrites only the asset modules that changed", async () => {
+    const root = await createRoot()
+    const registryFile = join(root, ".vitehub/assets/registry.mjs")
+    const modulesDir = join(root, ".vitehub/assets/modules/docs")
+    const store = createMemoryWorkspaceStore()
+    await store.writeFile("kept.md", { content: "kept\n", path: "kept.md" })
+    await store.writeFile("removed.md", { content: "removed\n", path: "removed.md" })
+    await writeWorkspaceAssetsRegistry(registryFile, [await collectWorkspaceStoreAssetBundle("docs", store)])
+    const modified = async () => Object.fromEntries(await Promise.all(
+      [registryFile, ...(await readdir(modulesDir)).map(file => join(modulesDir, file))].map(async file => [file, (await stat(file)).mtimeMs]),
+    ))
+    const first = await modified()
+
+    // A running dev server rebuilds when one of these files is written, even with the same bytes.
+    await new Promise(resolve => setTimeout(resolve, 20))
+    await writeWorkspaceAssetsRegistry(registryFile, [await collectWorkspaceStoreAssetBundle("docs", store)])
+    expect(await modified()).toEqual(first)
+
+    await store.rm("removed.md")
+    await writeWorkspaceAssetsRegistry(registryFile, [await collectWorkspaceStoreAssetBundle("docs", store)])
+    expect(await readdir(modulesDir)).toHaveLength(1)
+    const { default: registry }: { default: Record<string, WorkspaceAssets> } = await import(`${pathToFileURL(registryFile).href}?t=${Date.now()}`)
+    await expect(registry.docs!.readFile("kept.md")).resolves.toBe("kept\n")
+    await expect(registry.docs!.exists("removed.md")).resolves.toBe(false)
   })
 
   it.each(["docs", "__proto__"])("preserves the __proto__ asset path and metadata in the %s bundle", async (name) => {
@@ -1844,6 +2013,6 @@ describe("sources, loaders, and publishers", () => {
     const workspace = createMemoryWorkspaceStore()
     workspace.glob = async () => [{ path: "../escape.txt", type: "file" }]
 
-    await expect(collectWorkspaceStoreAssetBundle("unsafe", workspace)).rejects.toThrow("escapes the workspace root")
+    await expect(collectWorkspaceStoreAssetBundle("unsafe", workspace)).rejects.toThrow("is not a relative path inside the Workspace root")
   })
 })

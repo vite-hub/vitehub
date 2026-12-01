@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import type { Mock } from "vitest"
 import type { JSONRPCMessage, MCPClient, MCPTransport } from "@ai-sdk/mcp"
+import type { McpToolInputSchema } from "../src/mcp/types.ts"
 
 const runtime = () => ({
   agentIdentity: createAgentEnvIdentity({ name: "agent" }),
@@ -58,16 +59,15 @@ describe("mcp capability", () => {
 
     it.each([
       undefined, null, false, 0, "",
-      Object.assign(new Error("Unauthorized"), { statusCode: 401 }),
-      Object.assign(new Error("Forbidden"), { status: 403 }),
-      Object.assign(new Error("Bad request"), { statusCode: 400 }),
       Object.assign(new Error("Request aborted"), { name: "AbortError" }),
       Object.assign(new Error("Unsupported protocol version"), { name: "MCPClientError" }),
       Object.assign(new Error("Invalid maxRetries"), { name: "MCPClientError" }),
       new Error("Invalid network configuration"),
-      ...[400, 401, 403, 404, 405].map(status => Object.assign(new Error(`MCP SSE Transport Error: ${status} Request failed`), { name: "MCPClientError" })),
       Object.assign(new Error("MCP client initialization was aborted", { cause: new TypeError("fetch failed") }), { name: "MCPClientError" }),
       Object.assign(new Error("Request timed out after 5ms"), { name: "MCPClientError", code: -32602 }),
+      // Configuration errors are the app's to fix, so they still stop the run.
+      Object.assign(new Error("Access denied"), { code: "CONNECTIONS_DENIED" }),
+      Object.assign(new Error("Unknown connection"), { code: "AGENT_R0082" }),
     ])("preserves hard rejection %#", async (error) => {
       await expect(resolveFailure(error)).rejects.toBe(error)
     })
@@ -83,7 +83,14 @@ describe("mcp capability", () => {
       Object.assign(new Error("MCP client initialization timed out after 5ms"), { name: "MCPClientError" }),
       Object.assign(new Error("Request timed out after 5ms"), { name: "MCPClientError" }),
       new Error("MCP transport failed", { cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }) }),
-    ])("degrades transient rejection %#", async (error) => {
+      Object.assign(new Error("Unauthorized"), { statusCode: 401 }),
+      Object.assign(new Error("Forbidden"), { status: 403 }),
+      Object.assign(new Error("Bad request"), { statusCode: 400 }),
+      Object.assign(new Error("MCP HTTP Transport Error: POSTing to endpoint (HTTP 401): Directus session expired"), { name: "MCPClientError", statusCode: 401 }),
+      ...[400, 401, 403, 404, 405].map(status => Object.assign(new Error(`MCP SSE Transport Error: ${status} Request failed`), { name: "MCPClientError" })),
+      ...["CONNECTIONS_NEEDS_RECONNECT", "CONNECTIONS_NOT_CONNECTED", "CONNECTIONS_PROVIDER_FAILED", "CONNECTIONS_UNAVAILABLE"].map(code => Object.assign(new Error("Connection failed"), { code })),
+      new Error("MCP transport failed", { cause: Object.assign(new Error("Token mutation in progress"), { code: "CONNECTIONS_UNAVAILABLE" }) }),
+    ])("degrades a server failure %#", async (error) => {
       const resolved = await resolveFailure(error)
       expect(resolved.tools).toEqual({})
       await resolved.close()
@@ -170,6 +177,109 @@ describe("mcp capability", () => {
 
     await resolved.close()
     expect(client.close).not.toHaveBeenCalled()
+  })
+
+  it("applies application-owned tool contract overrides after MCP discovery", async () => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { mcp } = await import("../src/capabilities.ts")
+    const execute = vi.fn(async () => "ok")
+    const client = createClient({
+      threads_get: {
+        description: "Read a thread.",
+        execute,
+        inputSchema: {
+          additionalProperties: false,
+          properties: {},
+          type: "object",
+        },
+      },
+    })
+    const inputSchema: McpToolInputSchema = {
+      additionalProperties: false,
+      properties: { id: { type: "string" } },
+      required: ["id"],
+      type: "object",
+    }
+
+    const resolved = await resolveAgentCapabilities({
+      capabilities: [mcp({
+        servers: { productlane: client },
+        toolOverrides: {
+          productlane: {
+            threads_get: {
+              description: "Read one Productlane thread by id.",
+              inputSchema,
+            },
+          },
+        },
+      })],
+    }, runtime(), {})
+
+    expect(resolved.tools?.mcp_productlane_threads_get).toMatchObject({
+      description: "Read one Productlane thread by id.",
+      inputSchema,
+      metadata: { mcpServer: "productlane", originalName: "threads_get" },
+    })
+    expect(resolved.tools?.mcp_productlane_threads_get?.execute).toBe(execute)
+    await expect(resolved.tools?.mcp_productlane_threads_get?.execute?.({ id: "thread-1" })).resolves.toBe("ok")
+    expect(execute).toHaveBeenCalledWith({ id: "thread-1" })
+    await resolved.close()
+  })
+
+  it.each(["string", "array"])("rejects %s input override roots", async (type) => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { mcp } = await import("../src/capabilities.ts")
+    await expect(resolveAgentCapabilities({ capabilities: [mcp({
+      servers: { docs: createClient({ read: { execute: vi.fn() } }) },
+      toolOverrides: { docs: { read: { inputSchema: { type } as McpToolInputSchema } } },
+    })] }, runtime(), {})).rejects.toMatchObject({
+      code: "AGENT_R0983",
+      message: expect.stringContaining("object JSON Schema"),
+    })
+  })
+
+  it("rejects transform-capable override schemas at runtime", async () => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { mcp } = await import("../src/capabilities.ts")
+    const { z } = await import("zod")
+    await expect(resolveAgentCapabilities({ capabilities: [mcp({
+      servers: { docs: createClient({ read: { execute: vi.fn() } }) },
+      toolOverrides: { docs: { read: {
+        // @ts-expect-error MCP overrides accept only non-transforming JSON Schema.
+        inputSchema: z.object({ id: z.string().default("changed") }),
+      } } },
+    })] }, runtime(), {})).rejects.toMatchObject({
+      code: "AGENT_R0983",
+      message: expect.stringContaining("plain JSON Schema"),
+    })
+  })
+
+  it.each(["server", "tool"])("rejects unmatched %s override keys", async (kind) => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { mcp } = await import("../src/capabilities.ts")
+    const client = createClient({ read: { execute: vi.fn() } })
+    const resolved = resolveAgentCapabilities({ capabilities: [mcp({
+      servers: { docs: client },
+      toolOverrides: { [kind === "server" ? "typo" : "docs"]: { typo: { description: "Pinned" } } },
+    })] }, runtime(), {})
+    const { isAgentTypeDiagnostic } = await import("../src/agent-diagnostics.ts")
+    await expect(resolved.catch(isAgentTypeDiagnostic)).resolves.toBe(true)
+    await expect(resolved).rejects.toMatchObject({
+      code: kind === "server" ? "AGENT_R0981" : "AGENT_R0982",
+    })
+  })
+
+  it("allows overrides for skipped and unavailable servers", async () => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { mcp } = await import("../src/capabilities.ts")
+    const resolved = await resolveAgentCapabilities({ capabilities: [mcp({
+      servers: { skipped: false, offline: () => { throw new TypeError("fetch failed") } },
+      toolOverrides: {
+        skipped: { read: { description: "Pinned" } },
+        offline: { read: { description: "Pinned" } },
+      },
+    })] }, runtime(), {})
+    await resolved.close()
   })
 
   it("keeps a static direct client usable across invocations", async () => {
@@ -471,6 +581,47 @@ describe("mcp capability", () => {
       expect(createMCPClient).toHaveBeenCalledTimes(1)
       await resolved.close()
       expect(configuredClient.close).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      vi.doUnmock("@ai-sdk/mcp")
+    }
+  })
+
+  it("connects a server with channels only for Invocations that those Channels start", async () => {
+    const createMCPClient = vi.fn(async (_config: Record<string, unknown> & { transport: { url: string } }) => createClient({ search: { execute: vi.fn() } }))
+    vi.doMock("@ai-sdk/mcp", () => ({ createMCPClient }))
+
+    try {
+      const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+      const { getMcpWarnings, mcp } = await import("../src/capabilities.ts")
+      const capability = () => mcp({
+        servers: {
+          everywhere: { transport: { type: "http", url: "https://example.com/everywhere" } },
+          productlane: { channels: ["productlane"], transport: { type: "http", url: "https://example.com/productlane" } },
+          portal: () => ({ channels: ["productlane", "teams"], transport: { type: "http", url: "https://example.com/portal" } }),
+        },
+        unavailableNotice: true,
+      })
+      const toolsFor = async (run: { channelId?: string } | undefined, context?: Record<string, unknown>) => {
+        const resolved = await resolveAgentCapabilities({ capabilities: [capability()] }, { ...runtime(), ...(run ? { run: { runId: "run", ...run } } : {}) }, context ? { context } : {})
+        expect(getMcpWarnings(resolved.input)).toEqual([])
+        expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toBeUndefined()
+        await resolved.close()
+        return Object.keys(resolved.tools || {})
+      }
+
+      expect(await toolsFor({ channelId: "productlane" })).toEqual(["mcp_everywhere_search", "mcp_productlane_search", "mcp_portal_search"])
+      expect(await toolsFor(undefined, { "agent.trigger": { channelId: "teams" } })).toEqual(["mcp_everywhere_search", "mcp_portal_search"])
+      expect(await toolsFor({ channelId: "github" })).toEqual(["mcp_everywhere_search"])
+      expect(await toolsFor(undefined)).toEqual(["mcp_everywhere_search"])
+      expect(createMCPClient.mock.calls.map(([config]) => config.transport.url).filter(url => !url.endsWith("everywhere")))
+        .toEqual(["https://example.com/productlane", "https://example.com/portal", "https://example.com/portal"])
+      expect(createMCPClient.mock.calls.every(([config]) => !("channels" in config))).toBe(true)
+
+      await expect(resolveAgentCapabilities({
+        // @ts-expect-error channels must be an array of Channel names.
+        capabilities: [mcp({ servers: { invalid: { channels: "productlane", transport: { type: "http", url: "https://example.com/mcp" } } } })],
+      }, runtime(), {})).rejects.toThrow("requires channels to be an array of Channel names")
     }
     finally {
       vi.doUnmock("@ai-sdk/mcp")
@@ -938,17 +1089,37 @@ describe("mcp capability", () => {
     }
   })
 
-  it("keeps stdio transport out of the generic MCP helper path", async () => {
-    vi.doMock("@ai-sdk/mcp/mcp-stdio", () => {
-      throw new Error("stdio import")
+  it("extends the parent's mcp() Capability by server name in a child Agent", async () => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { mcp } = await import("../src/capabilities.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const run = () => ({ text: "ok" })
+    const docs = createClient({ read: { execute: vi.fn() } })
+    const removed = createClient({ drop: { execute: vi.fn() } })
+    const portal = createClient({ lookup: { execute: vi.fn() } })
+    const base = defineAgent({
+      driver: { run },
+      capabilities: [mcp({
+        servers: { docs, removed },
+        integrity: { removed: {} },
+        toolOverrides: { docs: { read: { description: "Pinned docs" } }, removed: { drop: { description: "Pinned drop" } } },
+        unavailableNotice: true,
+      })],
     })
+    const child = defineAgent({ extends: base, capabilities: [mcp({ servers: { portal, removed: false } })] })
+    const grandchild = defineAgent({ extends: child, capabilities: [mcp({ servers: { docs: false } })] })
+    const replaced = defineAgent({ extends: base, capabilities: [mcp({ servers: { portal }, inherit: false })] })
+    const servers = (agent: typeof base) =>
+      Object.keys(agent.capabilities?.find(capability => capability.id === "mcp")?.metadata?.servers ?? {})
 
-    try {
-      await expect(import("../src/mcp.ts")).resolves.toBeTruthy()
-      await expect(import("../src/mcp/stdio.ts")).rejects.toThrow(/stdio import|error when mocking/i)
-    }
-    finally {
-      vi.doUnmock("@ai-sdk/mcp/mcp-stdio")
-    }
+    expect(servers(child)).toEqual(["docs", "portal"])
+    expect(servers(grandchild)).toEqual(["portal"])
+    expect(servers(replaced)).toEqual(["portal"])
+    expect(servers(base)).toEqual(["docs", "removed"])
+
+    const resolved = await resolveAgentCapabilities({ capabilities: child.capabilities?.filter(capability => capability.id === "mcp") }, runtime(), {})
+    expect(Object.keys(resolved.tools ?? {}).sort()).toEqual(["mcp_docs_read", "mcp_portal_lookup"])
+    expect(resolved.tools?.mcp_docs_read?.description).toBe("Pinned docs")
+    await resolved.close()
   })
 })

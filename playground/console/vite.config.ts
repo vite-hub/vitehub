@@ -3,9 +3,12 @@ import vue from "@vitejs/plugin-vue"
 import { resolve } from "node:path"
 import { defineConfig } from "vite"
 
+import { channelSimulatorPages } from "./channels-fixture.ts"
 import { consoleMockAPI } from "./mock-api.ts"
 import { consoleMockRPC } from "./rpc.ts"
+import { consoleMockSite } from "./site-fixture.ts"
 import { consoleAppConfig } from "../../packages/vite-hub/src/console/app.config.ts"
+import { registrySourceStyles } from "../../packages/ui/registry/source-styles.ts"
 
 const workspaceRoot = resolve(import.meta.dirname, "../..")
 
@@ -13,12 +16,16 @@ export default defineConfig({
   appType: "spa",
   base: "/_vitehub/",
   plugins: [
+    registrySourceStyles(),
     consoleMockAPI(),
     consoleMockRPC(),
+    consoleMockSite(),
+    channelSimulatorPages(),
     vue(),
     ...ui({
       comark: false,
       nuxtUI: {
+        colorMode: false,
         dts: false,
         ui: consoleAppConfig,
       },
@@ -27,8 +34,16 @@ export default defineConfig({
   resolve: {
     alias: [
       {
+        find: "@vite-hub/kit/styles/tailwind.css",
+        replacement: resolve(workspaceRoot, "packages/kit/src/styles/tailwind.css"),
+      },
+      {
         find: "@vite-hub/ui/styles.css",
         replacement: resolve(workspaceRoot, "packages/ui/styles.css"),
+      },
+      {
+        find: /^@vite-hub\/ui\/primitive-rail$/,
+        replacement: resolve(workspaceRoot, "packages/ui/src/primitive-rail.ts"),
       },
       {
         find: /^@vite-hub\/ui$/,
@@ -37,6 +52,22 @@ export default defineConfig({
       {
         find: "vite-hub/agent/vue",
         replacement: resolve(workspaceRoot, "packages/agent/src/vue.ts"),
+      },
+      {
+        find: "@vite-hub/auth/vue",
+        replacement: resolve(workspaceRoot, "packages/auth/src/vue.ts"),
+      },
+      {
+        find: "@vite-hub/content/editor",
+        replacement: resolve(workspaceRoot, "packages/content/src/editor.ts"),
+      },
+      {
+        find: "@vite-hub/realtime/vue",
+        replacement: resolve(workspaceRoot, "packages/realtime/src/vue.ts"),
+      },
+      {
+        find: /^@vite-hub\/comments\/client$/,
+        replacement: resolve(workspaceRoot, "packages/comments/src/client.ts"),
       },
       {
         find: "vite-hub/source/client",

@@ -1,75 +1,145 @@
 ---
 title: Content
+layout: landing
 navigation.title: Overview
-description: Parse, query, search, and serve Source content with Comark Content.
+description: Turn Markdown files into pages your app can read, list, and search, and let people edit drafts and publish them.
 navigation.order: 1
 icon: i-lucide-file-text
 ---
 
-::product-hero{tagline="Parsed Markdown, JSON, YAML, and media from Sources, with navigation and search, served from one generated route on every preset." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
-  :::code-group
-  ```ts [Definition]
-  import sqlite from 'comark-content/database/sqlite-node'
-  import sqliteFullTextSearch from 'comark-content/plugins/sqlite-full-text-search'
-  import { defineContent } from 'vite-hub/content'
-  import { glob } from 'vite-hub/source/glob'
+::product-hero{tagline="Turn Markdown files into pages you can read, list, and search, and let people edit and publish them." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
+  :hero-figure{name="content"}
+::
 
-  export const content = defineContent({
-    plugins: [sqliteFullTextSearch({ database: sqlite() })],
-    sources: {
-      docs: glob({ cwd: 'docs', include: '**/*.md' }),
-    },
-  })
-  ```
+::code-tree
+```ts [server/content.ts]
+import sqlite from 'comark-content/database/sqlite-node'
+import sqliteFullTextSearch
+  from 'comark-content/plugins/sqlite-full-text-search'
+import { defineContent } from 'vite-hub/content'
+import { glob } from 'vite-hub/source'
 
-  ```ts [Route]
-  import { content } from '../content'
+export default defineContent({
+  // Keep a search index in SQLite
+  plugins: [
+    sqliteFullTextSearch({ database: sqlite() }),
+  ],
+  // Every Markdown file in your docs folder
+  sources: {
+    docs: glob({ cwd: 'docs', include: '**/*.md' }),
+  },
+})
+```
 
-  export default defineEventHandler(async () => {
-    return {
-      page: await content.get('/guide'),
-      navigation: await content.navigation(['docs']),
-      results: await content.search(['docs'], 'runtime'),
-    }
-  })
-  ```
+```md [docs/intro.md]
+# Hello from Content
 
-  ```ts [Client]
-  import searchClient from 'comark-content/plugins/sqlite-full-text-search/client'
-  import { createContentClient } from 'vite-hub/content/client'
+This file is in your project.
+Content reads it as the page /intro.
+```
 
-  export const content = createContentClient({
-    plugins: [searchClient()],
-  })
+```ts [server/api/intro.get.ts]
+import { defineEventHandler } from 'h3'
+import content from '../content'
 
-  await content.search('runtime', { instances: ['docs'] })
-  ```
+// One page, and a menu of every page
+export default defineEventHandler(async () => {
+  return {
+    page: await content.get('/intro'),
+    menu: await content.navigation(['docs']),
+  }
+})
+```
+
+```bash [CLI]
+pnpm vitehub content status
+pnpm vitehub content diff posts hello
+pnpm vitehub content publish --collection posts --id hello
+```
+
+```ts [server/api/search.get.ts]
+import { defineEventHandler, getQuery } from 'h3'
+import content from '../content'
+
+// Search every page: /api/search?q=hello
+export default defineEventHandler(async (event) => {
+  const { q } = getQuery(event)
+  return content.search(['docs'], String(q ?? ''))
+})
+```
+
+```ts [app/utils/content.ts]
+import {
+  createContentClient,
+} from 'vite-hub/content/client'
+
+// Read pages from the browser.
+// It calls the /api/content route for you.
+export const content = createContentClient()
+
+// await content.get('/intro')
+// await content.navigation()
+```
+::
+
+Search uses optional `comark-content` plugins. [Search configuration](/docs/content/configure#providers) shows how to install them and where they store data. You need no Comark setup to read and render Markdown.
+
+::product-features
+  :::product-feature-item{title="Write pages in Markdown" icon="i-lucide-file-text" to="/docs/content/get-started#define-and-read-content"}
+  Point Content at a folder of Markdown files. It reads the headings and body of each page.
+  :::
+
+  :::product-feature-item{title="Read pages from a route" icon="i-lucide-code-2" to="/docs/content/server-api#runtime-api"}
+  `content.get()` returns one page. `content.navigation()` builds a menu from all pages.
+  :::
+
+  :::product-feature-item{title="Search every page" icon="i-lucide-search" to="/docs/content/configure#providers"}
+  Add the full-text search plugin. It keeps its index in SQLite.
+  :::
+
+  :::product-feature-item{title="URLs, head tags, and a sitemap" icon="i-lucide-search-check" to="/docs/content/seo"}
+  `seo()` fields, `contentHead()` for any framework, and generated `/sitemap.xml` and `/robots.txt`.
+  :::
+
+  :::product-feature-item{title="Publish reviewed drafts on a schedule" icon="i-lucide-calendar-clock" to="/docs/content/scheduling"}
+  `content.schedule()` publishes the reviewed version later. A Schedule Definition runs it on every host.
+  :::
+
+  :::product-feature-item{title="One editor at a time, and everyone sees who" icon="i-lucide-users" to="/docs/content/editing-together"}
+  See who is editing. While one person holds the edit lease, writes from others fail with `CONTENT_LEASE_HELD`.
+  :::
+
+  :::product-feature-item{title="Edit, publish, and schedule from the terminal" icon="i-lucide-terminal-square" to="/docs/content/cli"}
+  `vitehub content` lists, edits, and diffs drafts in your running dev server, then publishes or schedules what you reviewed.
+  :::
+
+  :::product-feature-item{title="Read pages from the browser" icon="i-lucide-globe" to="/docs/content/server-api#client"}
+  `createContentClient()` reads the `/api/content` route that ViteHub adds for you.
+  :::
+
+  :::product-feature-item{title="Edit, then publish" icon="i-lucide-file-pen" to="/docs/content/configure#document-collections"}
+  People edit collection pages in your app. Each save is a draft. Visitors see only what you publish.
+  :::
+
+  :::product-feature-item{title="One preset stores the collections" icon="i-lucide-newspaper" to="/docs/cms"}
+  `extends: cms` adds the Workspace, its history tables, and a Database when the app has none.
+  :::
+
+  :::product-feature-item{title="Let an Agent draft, publish, and schedule documents" icon="i-lucide-bot" to="/docs/content/agent-capability"}
+  `content()` gives an Agent typed tools for each collection and singleton. Your `authorize` policy decides what it may read and change. Publishing asks for approval.
+  :::
+
+  :::product-feature-item{title="Check every field" icon="i-lucide-list-checks" to="/docs/content/configure#fields"}
+  Give each front matter field a rule, such as "title is not empty". A save with a bad field fails.
   :::
 ::
 
+::agent-only{skill="content"}
+Use Content to parse, query, search, and serve Markdown or other Source content through Comark. It is for application content, not arbitrary code execution.
 
-::product-features
-  :::product-feature-item{title="One Source definition feeds Content and direct reads" icon="i-lucide-folder-input" to="/docs/content/configure"}
-  Each named Source in `defineContent()` becomes one Comark instance.
-  :::
+Use the [Content CLI](https://vitehub.dev/raw/docs/content/cli.md) (`vitehub content list|show|status|diff|edit|publish|schedule --json`) to read, edit, publish, and schedule documents in a running dev server. `edit` honours edit leases unless `--override-lease`.
 
-  :::product-feature-item{title="Documents, navigation, and search from server code" icon="i-lucide-code-2" to="/docs/content/server-api"}
-  `content.get()`, `content.navigation()`, and `content.search()` run in server code.
-  :::
+Keep content definitions and Source access explicit. Validate front matter and route parameters before using a result in a response.
 
-  :::product-feature-item{title="The search index lives in SQLite" icon="i-lucide-search" to="/docs/content/configure#providers"}
-  The `sqlite-full-text-search` plugin uses Node SQLite or SQLite WASM.
-  :::
-
-  :::product-feature-item{title="The client reads the generated route directly" icon="i-lucide-radio" to="/docs/content/server-api#client"}
-  `createContentClient()` calls `/api/content/**`, served by the Vite plugin or Nuxt module.
-  :::
-
-  :::product-feature-item{title="Give an Agent the files through Workspace" icon="i-lucide-bot" to="/docs/workspace/agent-capability"}
-  Bind the same Source to a Workspace and attach `workspaceShell()`.
-  :::
-
-  :::product-feature-item{title="Templates stay typed" icon="i-lucide-file-code-2" to="/docs/content/server-api"}
-  Render Markdown and data with one server-side content import.
-  :::
+Prove one local content query, one filtered or paginated query, and one served response. Include missing and malformed content cases.
 ::

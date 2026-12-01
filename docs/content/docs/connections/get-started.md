@@ -1,76 +1,185 @@
 ---
-title: Connections get started
-description: Enable Connections, define a Connection, connect the account, and call the provider.
+
+title: Connect your first provider account
+description: Define a Connection, connect a Google account with OAuth, and call the Gmail API to read the account's labels.
+layout: tutorial
 navigation.title: Get started
 navigation.order: 2
 icon: i-lucide-rocket
 ---
 
-## Quick start
+A Connection lets your server call another service, such as Gmail, as a user who signed in to that service once. ViteHub keeps the user's access in your database and adds it to each call. Your code never reads a token.
 
-::steps{level="3"}
+In this tutorial, you connect a Google account and list its Gmail labels from an API route. The example only reads labels. It does not send or change mail.
 
-### Configure
+> [!NOTE] Before you start
+> Use the app from [Installation](/docs/getting-started/installation) and run commands from the app root. You also need a Google OAuth client with access to the Gmail API, and a test account that its consent screen allows. Connections turns on [Database](/docs/database/get-started) to store the access, but you do not need to define a database.
 
-Connections need [Database](/docs/database) and a 32-byte encryption key.
+::tutorial-step{title="Install and configure"}
+## Install and configure
 
+Install Connections and the Database packages that store its data:
+
+```bash pm [commands/install]
+pnpm add @vite-hub/connections @vite-hub/database drizzle-orm@1.0.0-rc.6
+pnpm add -D drizzle-kit@1.0.0-rc.6
+```
+
+Add ViteHub to `nuxt.config.ts` or `vite.config.ts`, keeping your other options:
+
+:::tabs{sync="framework"}
+::::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+})
+```
+::::
+
+::::tabs-item{label="Nitro"}
+```ts [vite.config.ts]
+import { nitro } from 'nitro/vite'
+import { vitehub } from 'vite-hub'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [vitehub(), nitro()],
+})
+```
+::::
+
+::::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { vitehub } from 'vite-hub'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [vitehub({ preset: 'node', console: true, database: true, connections: true })],
+  plugins: [vitehub()],
 })
 ```
+::::
+:::
 
-```bash [Terminal]
+- You do not add a `connections` option. The Connection file that you create later, in `server/connections/`, turns on Connections.
+- `google()` reads your Google client ID and secret from `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. ViteHub declares both keys in Server Env, so `vitehub env` lists them and marks the secret.
+
+Connections encrypts what it stores with a key. Make a random key:
+
+```bash [commands/secret]
 # 32 random bytes, base64url
 node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
 ```
 
-Set the result as the secret `VITEHUB_CONNECTIONS_KEY` on the host. If the key changes, every Connection must be connected again.
+Save the key in a safe place, such as a password manager, and use the same key each time. With a new key, the app cannot read the accounts that you connected before, so you must connect them again.
 
-### Define a Connection
+In the terminal where you will start the dev server, set the key and your Google values:
 
-The file name is the Connection name. `google()` adds the `openid` and `email` scopes to show the connected account. Register an OAuth client at the provider with the redirect URI `<origin>/_vitehub/connections/callback`.
+```bash [commands/credentials]
+export VITEHUB_CONNECTIONS_KEY='paste-the-generated-key'
+export GOOGLE_CLIENT_ID='your-google-client-id'
+export GOOGLE_CLIENT_SECRET='your-google-client-secret'
+```
+
+In Google Cloud, add `http://localhost:3000/_vitehub/connections/callback` and `http://127.0.0.1:4799/callback` as authorized redirect URIs. Google sends the user back to these URLs after you connect.
+
+To connect from a deployed app, also add its exact callback URL as an authorized redirect URI: `https://<app-host>/_vitehub/connections/callback`. Include the app's base path if set, for example `https://<app-host>/portal/_vitehub/connections/callback` for `/portal/`.
+
+::
+
+::tutorial-step{title="Define a Connection"}
+## Define a Connection
+
+Create `server/connections/google.ts`. The file name is the name of the Connection: `google`. This Connection can only read Gmail:
 
 ```ts [server/connections/google.ts]
-import { useServerEnv } from '#vitehub/env/server'
 import { defineConnection } from 'vite-hub/connections'
 import { google } from 'vite-hub/connections/google'
 
 export default defineConnection({
-  provider: google({
-    clientId: () => useServerEnv().google.clientId,
-    clientSecret: () => useServerEnv().google.clientSecret.unseal(),
-  }),
-  scopes: ['https://www.googleapis.com/auth/gmail.modify'],
+  provider: google(),
+  scopes: ['https://www.googleapis.com/auth/gmail.readonly'],
+  api: { gmail: ['users.labels.list'] },
   access: {
-    server: { write: ['gmail.*'] },
-    agents: {
-      labeller: { write: ['gmail.messages.*', 'gmail.labels.list', 'gmail.drafts.create'], approve: true },
-    },
+    server: { read: true },
   },
 })
 ```
 
-### Connect the account
+- `scopes` lists what the user lets your app do. `gmail.readonly` allows reads only. The Google provider also asks for `openid` and `email`, to know which account signed in.
+- `api` lists the Gmail methods that your code can call. Here, only `users.labels.list`.
+- `access.server` lets server code read. It has no `write` rule, so server code cannot write.
 
-Open the Console, select **Connections**, and select **Connect**. You can also print a single-use connect URL from the CLI while the development server runs:
+::
 
-```bash [Terminal]
-vitehub connections connect google
+::tutorial-step{title="Connect the account"}
+## Connect the account
+
+Start the dev server in the terminal where you set the variables:
+
+```bash [commands/start]
+pnpm dev
 ```
 
-### Call the provider
+To connect the account, use the CLI. Open a second terminal and run the first command below. It prints a connect URL that works one time and waits on `http://127.0.0.1:4799/callback`. Open that URL in your browser, sign in with your test account, and accept the consent screen. When the command ends, run the second command:
+
+```bash [commands/connect]
+pnpm vitehub connections connect google --port 4799
+pnpm vitehub connections inspect google --json
+```
+
+Before connecting, `inspect` shows `"status": "disconnected"` and lists the Gmail scope in `scopes.missing`. After connecting, it shows `"status": "connected"` and the account.
+
+In production, use the deployed callback URL you registered in Google Cloud. Set an [actor module](/docs/connections/server-api#management-routes) and link to `/_vitehub/connections/connect/google` under your app's base path.
+
+::
+
+::tutorial-step{title="Call the provider"}
+## Call the provider
+
+Create `server/api/labels.get.ts`. This route calls Gmail as the connected account:
 
 ```ts [server/api/labels.get.ts]
-import { useConnection } from 'vite-hub/connections/server'
+import { defineEventHandler } from 'h3'
+import { useConnection } from 'vite-hub/connections'
 
-export default defineEventHandler(async (event) => {
+export default defineEventHandler(async () => {
   const connection = useConnection('google')
-  return await connection.gmail.users.labels.list()
+  const [error, data] = await connection.gmail.users.labels.list({ userId: 'me' })
+  if (error) throw error
+  return data
 })
 ```
 
+- `useConnection('google')` gives you the `google` Connection. The call runs as the `server` actor, so the `access.server` rule applies.
+- `userId: 'me'` tells Gmail to use the connected account.
+- The call returns an `[error, data]` tuple. Throw the error, or return the data.
+
+Call the route:
+
+```bash [commands/request]
+curl http://localhost:3000/api/labels
+```
+
+```json [output/response.json]
+{ "labels": [] }
+```
+
+The response has a `labels` array. Gmail can add its own labels, so the array is often not empty.
+
+::
+
+## Next steps
+
+::card-group
+:::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/connections/configure"}
+Add API key Connections, access rules, and every option.
+:::
+
+:::card{title="Server API" icon="i-lucide-code" to="/docs/connections/server-api"}
+Make calls, read the activity log, and use the CLI.
+:::
+
+:::card{title="Limits and errors" icon="i-lucide-triangle-alert" to="/docs/connections/limits-and-errors"}
+See how Connections stores data and what each error code means.
+:::
 ::

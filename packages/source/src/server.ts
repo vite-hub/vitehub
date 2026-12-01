@@ -1,30 +1,35 @@
-import { createError, defineEventHandler, getQuery } from "h3"
+import { assertCollectionAccess, CollectionCursorError } from "./core/collection.ts"
 
-import { CollectionCursorError } from "./core/collection.ts"
-
-import type { H3Event } from "h3"
-import type { AccessAuthorizeOption } from "@vite-hub/runtime"
+import type { AccessAuthorizeOption, ViteHubContext } from "@vite-hub/runtime"
 import type { Collection, CollectionRequestQuery } from "./core/collection.ts"
 import { sourceErrorDiagnostics } from "./error-diagnostics.ts"
 
-export interface CollectionHandler {
-  (event: unknown): Promise<unknown>
-  fetch(input: Request | URL | string): Promise<Response>
-}
+export { cachedSource } from "./cached-source.ts"
+export type { SourceReaderCacheOptions } from "./cached-source.ts"
 
-export interface CollectionHandlerEvent {
-  req: { signal: AbortSignal }
+/** A Collection route as a Fetchable. Mount it as a Nitro route, or call `fetch()` with a Web Request. */
+export interface CollectionHandler {
+  fetch(request: Request): Promise<Response>
 }
 
 /** Wraps a Collection handler so it runs only after the request is authorized. Return a `Response` to reject the request. */
-export type CollectionAuthorizationGuard = <TEvent extends { req: Request }, TResult>(
-  authorize: AccessAuthorizeOption,
-  handler: (event: TEvent) => Promise<TResult>,
-) => (event: TEvent) => Promise<TResult | Response>
+export type CollectionAuthorizationGuard = <TResult>(
+  authorize: AccessAuthorizeOption<Request & ViteHubContext>,
+  handler: (request: Request) => Promise<TResult>,
+) => (request: Request) => Promise<TResult | Response>
 
 export interface CollectionHandlerOptions {
-  /** Required when the Collection declares `authorize`. Generated routes pass Auth's `withAuthorization`. */
+  /** Required unless the Collection sets `access: "public"`. Generated routes pass Auth's `withAuthorization`. */
   withAuthorization?: CollectionAuthorizationGuard
+}
+
+function requestQuery(request: Request): Record<string, string | string[]> {
+  const query = new Map<string, string | string[]>()
+  for (const [key, value] of new URL(request.url).searchParams) {
+    const current = query.get(key)
+    query.set(key, current === undefined ? value : [...(Array.isArray(current) ? current : [current]), value])
+  }
+  return Object.fromEntries(query)
 }
 
 function queryValue(query: Record<string, string | string[] | undefined>, key: string): string | undefined {
@@ -50,12 +55,12 @@ function collectionQuery(query: Record<string, string | string[] | undefined>): 
   return Object.fromEntries(Object.entries(query).filter(([key]) => key !== "cursor" && key !== "limit"))
 }
 
-function invalidRequest(cause: unknown): never {
-  throw createError({
-    cause,
-    statusCode: 400,
-    statusMessage: cause instanceof Error ? cause.message : "Invalid collection request.",
-  })
+function errorResponse(status: number, message: string): Response {
+  return Response.json({ status, message }, { status })
+}
+
+function invalidRequest(cause: unknown): Response {
+  return errorResponse(400, cause instanceof Error ? cause.message : "Invalid collection request.")
 }
 
 function isJSONContainer(value: unknown): value is object {
@@ -78,12 +83,7 @@ function serializeCollectionPage(value: unknown): unknown {
 }
 
 function isCallable(value: unknown): value is (...args: never[]) => unknown {
-  try {
-    Reflect.apply(Function.prototype.toString, value, [])
-    return true
-  } catch {
-    return false
-  }
+  return typeof value === "function"
 }
 
 function hasDeclaredMethod(value: unknown, key: PropertyKey): boolean {
@@ -116,32 +116,33 @@ export function defineCollectionHandler<TItem, TQuery extends object, TQueryInpu
   options: CollectionHandlerOptions = {},
 ): CollectionHandler {
   assertCollection(collection)
-  const { authorize } = collection
+  if (collection.route === false) return { fetch: async () => errorResponse(404, "Not Found") }
+  const { authorize } = assertCollectionAccess(collection)
   const { withAuthorization } = options
   if (authorize && !withAuthorization) {
-    // Fail closed: without Auth, the route cannot read a session.
     throw sourceErrorDiagnostics.SOURCE_R0025({ message: "[vitehub] Collection authorize requires Auth. Enable Auth and add `server/auth.ts`." })
   }
-  const handlePage = async (event: H3Event) => {
-    const requestQuery = getQuery(event)
+  const handlePage = async (request: Request): Promise<Response> => {
+    const parameters = requestQuery(request)
     let cursor: string | undefined
     let limit: number | undefined
     let query: TQuery
     try {
-      cursor = queryValue(requestQuery, "cursor")
-      limit = queryLimit(requestQuery)
-      query = await collection.parseQuery(collectionQuery(requestQuery))
+      cursor = queryValue(parameters, "cursor")
+      limit = queryLimit(parameters)
+      query = await collection.parseQuery(collectionQuery(parameters))
     } catch (cause) {
-      invalidRequest(cause)
+      return invalidRequest(cause)
     }
 
     try {
-      return serializeCollectionPage(await collection.page({ cursor, limit, query, signal: event.req.signal }))
+      return Response.json(serializeCollectionPage(await collection.page({ cursor, limit, query, signal: request.signal })))
     } catch (cause) {
-      if (cause instanceof CollectionCursorError) invalidRequest(cause)
+      if (cause instanceof CollectionCursorError) {
+        return cause.reason === "stale" ? errorResponse(409, cause.message) : invalidRequest(cause)
+      }
       throw cause
     }
   }
-  // SAFETY: CollectionHandler preserves the callable and fetch contracts exposed by H3's handler.
-  return defineEventHandler(authorize && withAuthorization ? withAuthorization(authorize, handlePage) : handlePage) as CollectionHandler
+  return { fetch: authorize && withAuthorization ? withAuthorization(authorize, handlePage) : handlePage }
 }

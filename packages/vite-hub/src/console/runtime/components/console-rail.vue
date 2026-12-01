@@ -1,16 +1,34 @@
 <script setup lang="ts">
-import { createAuthClient } from "@vite-hub/auth/vue";
 import { defineShortcuts } from "@nuxt/ui/composables";
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import type { ConsoleNavigation } from "../client/sections";
 import type { ConsoleSectionId } from "../sections";
-import { loadConsoleNavigation, resolveConsoleSectionDetails, subscribeConsoleNavigation } from "../client/sections";
+import { setConsoleNavigationName, useConsoleApp } from "../client/app-identity";
+import { operationItems } from "../client/operation-view";
+import { showConsoleAccountPage, useConsoleProjects } from "../client/project-session";
+import { isConsoleSignInRequired, requestConsoleOperation } from "../client/request";
+import { consoleNavigationError, loadConsoleNavigation, resolveConsoleSectionDetails, subscribeConsoleNavigation } from "../client/sections";
+import { openConsoleAddPrimitive } from "../client/add-primitive";
+import { closeConsoleSidebarDrawer, consoleAddPrimitiveOpen, openConsoleSearch } from "../client/sidebar";
 import { decodeAgentRouteParam, resolveConsoleRouteName } from "../console-route";
-import { consoleGoToKey, consoleOverviewShortcut, consoleSectionShortcut, groupConsoleSections } from "../sections";
-import ConsoleMark from "./console-mark.vue";
+import { consoleGoToKey, consoleOverviewShortcut, consoleSectionGroupLabels, consoleSectionShortcut, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
+import ConsoleProjectSwitcher from "./console-project-switcher.vue";
+import ConsoleSectionIcon from "./console-section-icon.vue";
+import ConsoleSidebar from "./console-sidebar.vue";
+import ConsoleSidebarItem from "./console-sidebar-item.vue";
+import ConsoleUserMenu from "./console-user-menu.vue";
 
+// Only an `account` Console shows it, so it loads with the Better Auth client.
+const ConsoleAccountMenu = defineAsyncComponent(() => import("./console-account-menu.vue"));
+// The dialog loads the first time it opens, and then stays mounted so it can animate out.
+const ConsoleAddPrimitive = defineAsyncComponent(() => import("./console-add-primitive.vue"));
+
+/**
+ * The sidebar of an open app: the app tile, Overview, the app's sections in groups, and Add a primitive. It owns the
+ * "Go to" chords, because it is on every page of an app.
+ */
 const props = defineProps<{
   /** Section that the current page shows. Leave it unset on the Overview. */
   active?: ConsoleSectionId;
@@ -19,44 +37,94 @@ const props = defineProps<{
 
 const route = useRoute();
 const router = useRouter();
+// Successful navigation includes browser history and links outside the rail.
+watch(() => route.fullPath, closeConsoleSidebarDrawer);
 const navigation = shallowRef<ConsoleNavigation>();
+const addPrimitiveLoaded = ref(false);
+watch(consoleAddPrimitiveOpen, (open) => { if (open) addPrimitiveLoaded.value = true; });
 const navigationFailed = ref(false);
-const signedIn = ref(false);
-const signingOut = ref(false);
-const signOutFailed = ref(false);
-const accessIdentity = ref<{ label?: string; signOutURL: string }>();
-const authBase = props.sectionsBase.replace(/\/sections$/, "/auth");
-const authClientURL = props.sectionsBase.replace(/\/sections$/, "/client.js");
-const signInURL = props.sectionsBase.replace(/\/api\/_vitehub\/console\/sections$/, "/_vitehub/sign-in");
-let authClientRequest: Promise<ReturnType<typeof createAuthClient>> | undefined;
+// Loading again cannot help when the project refuses the signature, so the sidebar offers no retry then.
+const signedOut = ref(false);
 let unsubscribe: (() => void) | undefined;
 
-const projectName = computed(() => navigation.value?.projectName || "ViteHub");
+const projects = useConsoleProjects();
+const app = useConsoleApp();
+const team = computed(() => projects.account.value?.teams.find(item => item.id === projects.account.value?.teamId)?.name);
 const sections = computed(() =>
   (navigation.value?.sections ?? []).flatMap((section) => {
     const details = resolveConsoleSectionDetails(navigation.value, section);
     return details ? [{ id: section, ...details, shortcut: consoleSectionShortcut(section) }] : [];
   }),
 );
-const groups = computed(() => groupConsoleSections(sections.value));
-const signOutLabel = computed(() => (accessIdentity.value?.label ? `Sign out ${accessIdentity.value.label}` : "Sign out"));
+// Setup changes the app, not its data, so it sits under the Overview with the app's own pages.
+const setup = computed(() => sections.value.find(section => section.id === "setup"));
+const groups = computed(() =>
+  groupConsoleSections(sections.value.filter(section => section.id !== "setup")).map(items => ({
+    label: consoleSectionGroupLabels[resolveConsoleSectionGroup(items[0]!.id)],
+    items,
+  })),
+);
+
+// Settings is a page of the app, not a section, so the route name marks it.
+const settingsOpen = computed(() => route.name === resolveConsoleRouteName(route.name, "vitehub-console-app-settings"));
+
+// The brand row leads to the apps of the team. An embedded Console has one app, so its home is the Overview.
 
 async function open(routeName: string): Promise<void> {
   const name = resolveConsoleRouteName(route.name, routeName);
   const agent = decodeAgentRouteParam(route.params.agent);
+  closeConsoleSidebarDrawer();
   await router.push({
     name,
     ...(name === resolveConsoleRouteName(route.name, "vitehub-console-usage") && agent ? { query: { returnAgent: agent } } : {}),
   });
 }
 
-// The rail is on every page, so it owns the "Go to" chords. Only enabled sections get one.
+function goHome(event: MouseEvent): void {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  event.preventDefault();
+  if (projects.mode === "account") showConsoleAccountPage("home");
+  else void open("vitehub-console");
+}
+
+function search(): void {
+  closeConsoleSidebarDrawer();
+  openConsoleSearch();
+}
+
+function addPrimitive(): void {
+  closeConsoleSidebarDrawer();
+  openConsoleAddPrimitive();
+}
+
+// The number of open threads of a section whose list has an `open` filter, such as Comments. The count reloads when
+// the person leaves the section, where they resolve threads.
+const openCounts = shallowRef<Readonly<Record<string, string>>>({});
+const countLimit = 100;
+
+async function loadOpenCounts(): Promise<void> {
+  const counts: Record<string, string> = {};
+  await Promise.all(Object.values(navigation.value?.contributions ?? {}).map(async (section) => {
+    if (section.view.kind !== "operation-view" || !navigation.value?.sections.includes(section.id)) return;
+    const filter = section.view.filters?.find(item => item.id === "open");
+    if (!filter) return;
+    const items = operationItems(await requestConsoleOperation(section.view.operation, { ...filter.input, limit: countLimit }).catch(() => undefined));
+    if (items.length) counts[section.id] = items.length >= countLimit ? `${countLimit - 1}+` : String(items.length);
+  }));
+  openCounts.value = counts;
+}
+
+watch(() => props.active, (active, previous) => {
+  if (previous && openCounts.value[previous] !== undefined && active !== previous) void loadOpenCounts();
+});
+
+// The sidebar is on every page, so it owns the "Go to" chords. Only enabled sections get one.
 // Chords do not run while an input, a textarea, or editable content has focus.
 let goToStartedOutsideEditor = false;
 
 function editing(): boolean {
   const active = document.activeElement;
-  return active instanceof HTMLElement && (active.matches("input, textarea") || active.isContentEditable);
+  return active instanceof HTMLElement && (active.matches("input, textarea, select") || active.isContentEditable);
 }
 
 function trackGoToStart(event: KeyboardEvent): void {
@@ -89,79 +157,28 @@ defineShortcuts(
 async function loadNavigation(): Promise<void> {
   navigationFailed.value = false;
   const result = await loadConsoleNavigation(props.sectionsBase);
-  if (!result) {
-    navigationFailed.value = true;
+  if (result) {
+    showNavigation(result);
     return;
   }
+  navigationFailed.value = true;
+  signedOut.value = isConsoleSignInRequired(consoleNavigationError(props.sectionsBase));
+}
+
+/** Shows the sections of a navigation that this sidebar or another part of the page loaded, such as the Overview. */
+function showNavigation(result: ConsoleNavigation): void {
   navigation.value = result;
-  if (result.auth === "cloudflare-access") void loadAccessIdentity();
-  else if (result.auth) void loadAuthSession();
-}
-
-async function loadAccessIdentity(): Promise<void> {
-  try {
-    const response = await fetch(`${authBase}/identity`, { credentials: "same-origin", headers: { accept: "application/json" } });
-    if (!response.ok) throw new Error("Identity request failed");
-    // SAFETY: Reading optional properties is safe for any JSON value; each value is validated below.
-    const identity = (await response.json()) as { commonName?: unknown; email?: unknown; signOutURL?: unknown } | null;
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The identity response is untrusted JSON, so validate the same-origin sign-out path.
-    if (typeof identity?.signOutURL !== "string" || !identity.signOutURL.startsWith("/") || identity.signOutURL.startsWith("//")) throw new Error("Invalid identity");
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The identity response is untrusted JSON, so validate each label before rendering it.
-    const label = typeof identity.email === "string" ? identity.email : typeof identity.commonName === "string" ? identity.commonName : undefined;
-    accessIdentity.value = { label, signOutURL: identity.signOutURL };
-    signedIn.value = true;
-  } catch {
-    accessIdentity.value = undefined;
-    signedIn.value = false;
-  }
-}
-
-async function consoleAuthClient(): Promise<ReturnType<typeof createAuthClient>> {
-  authClientRequest ??= import(/* @vite-ignore */ authClientURL)
-    .then(() => {
-      // SAFETY: The generated Console Auth client script is the only writer for this symbol and stores a createAuthClient result.
-      return Reflect.get(globalThis, Symbol.for("vitehub.console.auth.client")) as ReturnType<typeof createAuthClient> | undefined;
-    })
-    .catch(() => undefined)
-    .then((configured) => configured ?? createAuthClient({ basePath: authBase }));
-  return await authClientRequest;
-}
-
-async function loadAuthSession(): Promise<void> {
-  try {
-    const authClient = await consoleAuthClient();
-    const { data } = await authClient.getSession();
-    signedIn.value = Boolean(data?.session);
-  } catch {
-    signedIn.value = false;
-  }
-}
-
-async function signOut(): Promise<void> {
-  signingOut.value = true;
-  signOutFailed.value = false;
-  if (accessIdentity.value) {
-    window.location.assign(accessIdentity.value.signOutURL);
-    return;
-  }
-  try {
-    const authClient = await consoleAuthClient();
-    const { error } = await authClient.signOut();
-    if (error) throw error;
-    window.location.assign(signInURL);
-  } catch {
-    signOutFailed.value = true;
-    signingOut.value = false;
-  }
+  setConsoleNavigationName(result.projectName);
+  navigationFailed.value = false;
+  signedOut.value = false;
+  void loadOpenCounts();
 }
 
 onMounted(() => {
   window.addEventListener("keydown", trackGoToStart, true);
   window.addEventListener("focusin", invalidateGoToStart);
   window.addEventListener("blur", invalidateGoToStart);
-  unsubscribe = subscribeConsoleNavigation(props.sectionsBase, (value) => {
-    navigation.value = value;
-  });
+  unsubscribe = subscribeConsoleNavigation(props.sectionsBase, showNavigation);
   void loadNavigation();
 });
 onBeforeUnmount(() => {
@@ -173,192 +190,48 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <nav class="vitehub-console__rail" aria-label="Console">
-    <UTooltip :text="`${projectName} overview`" :kbds="[...consoleOverviewShortcut]" :content="{ side: 'right' }">
-      <button
-        type="button"
-        class="vitehub-console__rail-item vitehub-console__rail-home"
-        :aria-current="active ? undefined : 'page'"
-        :aria-label="`${projectName} overview`"
-        @click="open('vitehub-console')"
+  <ConsoleSidebar :home-href="projects.home" :home-label="projects.mode === 'account' ? 'ViteHub, all apps' : `${app.name} overview`" :team="team" @home="goHome" @search="search">
+    <template #app>
+      <ConsoleProjectSwitcher :app="app" />
+    </template>
+
+    <ConsoleSidebarItem label="Overview" icon="i-lucide-gauge" :current="!active && !settingsOpen" :shortcut="consoleOverviewShortcut" @click="open('vitehub-console')" />
+    <ConsoleSidebarItem label="Settings" icon="i-lucide-settings" :current="settingsOpen" @click="open('vitehub-console-app-settings')" />
+    <ConsoleSidebarItem v-if="setup" :label="setup.label" :current="active === 'setup'" :shortcut="setup.shortcut" @click="open(setup.routeName)">
+      <template #icon><ConsoleSectionIcon :icon="setup.icon" /></template>
+    </ConsoleSidebarItem>
+
+    <template v-if="!navigation && !navigationFailed">
+      <USkeleton v-for="index in 5" :key="index" class="mx-[0.5625rem] my-2 size-[1.125rem] shrink-0 rounded-sm" />
+    </template>
+    <ConsoleSidebarItem v-if="navigationFailed && !navigation && !signedOut" label="Retry loading primitives" icon="i-lucide-refresh-cw" @click="loadNavigation" />
+
+    <div v-for="group in groups" :key="group.label" class="vitehub-sidebar__group" role="group" :aria-label="group.label">
+      <div class="vitehub-sidebar__group-label" aria-hidden="true">{{ group.label }}</div>
+      <ConsoleSidebarItem
+        v-for="section in group.items"
+        :key="section.id"
+        :label="section.label"
+        :current="section.id === active"
+        :shortcut="section.shortcut"
+        :badge="openCounts[section.id]"
+        badge-label="open"
+        @click="open(section.routeName)"
       >
-        <ConsoleMark class="size-[1.125rem]" />
-      </button>
-    </UTooltip>
-
-    <div class="vitehub-console__rail-sections">
-      <template v-if="!navigation && !navigationFailed">
-        <USkeleton v-for="index in 5" :key="index" class="size-8 rounded-md" />
-      </template>
-      <UTooltip v-if="navigationFailed && !navigation" text="Retry loading primitives" :content="{ side: 'right' }">
-        <button
-          type="button"
-          class="vitehub-console__rail-item"
-          aria-label="Retry loading primitives"
-          @click="loadNavigation"
-        >
-          <UIcon name="i-ph-arrows-clockwise-light" class="size-[1.125rem]" />
-        </button>
-      </UTooltip>
-      <div v-for="(group, index) in groups" :key="index" class="vitehub-console__rail-group">
-        <UTooltip
-          v-for="section in group"
-          :key="section.id"
-          :text="section.label"
-          :kbds="section.shortcut ? [...section.shortcut] : undefined"
-          :content="{ side: 'right' }"
-        >
-          <button
-            type="button"
-            class="vitehub-console__rail-item"
-            :aria-current="section.id === active ? 'page' : undefined"
-            :aria-label="section.label"
-            @click="open(section.routeName)"
-          >
-            <UIcon :name="section.icon" class="size-[1.125rem]" />
-          </button>
-        </UTooltip>
-      </div>
+        <template #icon><ConsoleSectionIcon :icon="section.icon" /></template>
+      </ConsoleSidebarItem>
     </div>
 
-    <div class="vitehub-console__rail-footer">
-      <UDashboardSearchButton
-        class="vitehub-console__rail-item vitehub-console__rail-search"
-        collapsed
-        :tooltip="{ content: { side: 'right' } }"
-        label="Search"
-      />
-      <UTooltip v-if="signedIn" :text="signOutFailed ? 'Could not sign out. Try again.' : signOutLabel" :content="{ side: 'right' }">
-        <button
-          type="button"
-          class="vitehub-console__rail-item"
-          :aria-label="signOutFailed ? 'Retry sign out' : signOutLabel"
-          :disabled="signingOut"
-          @click="signOut"
-        >
-          <UIcon :name="signingOut ? 'i-lucide-loader-circle' : 'i-lucide-log-out'" class="size-4" :class="signingOut ? 'animate-spin' : ''" />
-        </button>
-      </UTooltip>
+    <div v-if="navigation" class="vitehub-sidebar__group">
+      <ConsoleSidebarItem class="vitehub-sidebar__quiet" label="Add a primitive" icon="i-lucide-plus" @click="addPrimitive" />
     </div>
-  </nav>
+
+    <ConsoleAddPrimitive v-if="addPrimitiveLoaded" :app-name="app.name" :navigation="navigation" />
+
+    <template #footer>
+      <!-- An `account` Console signs people in to itself, not to the app. -->
+      <ConsoleAccountMenu v-if="projects.mode === 'account'" />
+      <ConsoleUserMenu v-else />
+    </template>
+  </ConsoleSidebar>
 </template>
-
-<style>
-.vitehub-console__rail {
-  align-items: center;
-  background: var(--ui-bg-muted);
-  border-inline-end: 1px solid var(--ui-border);
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 0.25rem;
-  height: 100%;
-  padding-block: 0.5rem;
-  width: 3rem;
-}
-
-.dark .vitehub-console__rail {
-  background: #000;
-  border-inline-end-color: rgb(255 255 255 / 8%);
-}
-
-.vitehub-console__rail-sections {
-  align-items: center;
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: none;
-  width: 100%;
-}
-
-/* Groups separate with a short hairline, like the product rail in Supabase. */
-.vitehub-console__rail-group {
-  align-items: center;
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-  padding-block: 0.375rem;
-  position: relative;
-  width: 100%;
-}
-
-.vitehub-console__rail-group + .vitehub-console__rail-group::before {
-  background: var(--ui-border);
-  content: "";
-  height: 1px;
-  inset-block-start: 0;
-  inset-inline-start: 50%;
-  position: absolute;
-  transform: translateX(-50%);
-  width: 1.25rem;
-}
-
-.vitehub-console__rail-footer {
-  align-items: center;
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-}
-
-.vitehub-console .vitehub-console__rail-item {
-  align-items: center;
-  border-radius: 0.375rem;
-  color: var(--ui-text-muted);
-  display: inline-flex;
-  height: 2rem;
-  justify-content: center;
-  position: relative;
-  transition:
-    background-color 150ms ease,
-    color 150ms ease;
-  width: 2rem;
-}
-
-.vitehub-console .vitehub-console__rail-item:hover {
-  background: var(--ui-bg-elevated);
-  color: var(--ui-text-highlighted);
-}
-
-.vitehub-console .vitehub-console__rail-item:focus-visible {
-  outline: 2px solid var(--ui-border-inverted);
-  outline-offset: 1px;
-}
-
-.vitehub-console .vitehub-console__rail-item[aria-current="page"] {
-  background: var(--ui-bg-accented);
-  color: var(--ui-text-highlighted);
-}
-
-/* The active section also shows a short bar on the rail edge. */
-.vitehub-console .vitehub-console__rail-item[aria-current="page"]::before {
-  background: var(--ui-text-highlighted);
-  border-radius: 0 2px 2px 0;
-  content: "";
-  height: 1rem;
-  inset-block-start: 50%;
-  inset-inline-start: -0.5rem;
-  position: absolute;
-  transform: translateY(-50%);
-  width: 2px;
-}
-
-.vitehub-console .vitehub-console__rail-home {
-  color: var(--ui-text-highlighted);
-  margin-block-end: 0.25rem;
-}
-
-.vitehub-console .vitehub-console__rail-home[aria-current="page"]::before {
-  display: none;
-}
-
-.vitehub-console .vitehub-console__rail-search {
-  box-shadow: none !important;
-  padding: 0 !important;
-}
-
-.vitehub-console .vitehub-console__rail-search:not(:hover) {
-  background: transparent !important;
-}
-</style>

@@ -11,44 +11,103 @@ const execFileAsync = promisify(execFile)
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
 const tsc = resolve(packageRoot, "../../node_modules/typescript/bin/tsc")
 
-it("publishes Env's Vite config augmentation from the framework root", async () => {
-  await execFileAsync(process.execPath, [tsc, "--noEmit", "-p", resolve(packageRoot, "fixtures/published-types")])
-}, 10_000)
-
-it("keeps the installed Database runtime facade declaration self-contained", async () => {
-  const consumerRoot = await mkdtemp(resolve(tmpdir(), "vite-hub-database-types-"))
+it("keeps the installed test facade independent of optional Primitives", async () => {
+  const consumerRoot = await mkdtemp(resolve(tmpdir(), "vite-hub-test-types-"))
   const installedRoot = resolve(consumerRoot, "node_modules/vite-hub")
-  const installedState = resolve(installedRoot, "dist/_internal/database/runtime/state")
-
   try {
-    await mkdir(dirname(installedState), { recursive: true })
+    await mkdir(installedRoot, { recursive: true })
     await copyFile(resolve(packageRoot, "package.json"), resolve(installedRoot, "package.json"))
-    await copyFile(resolve(packageRoot, "dist/_internal/database/runtime/state.js"), `${installedState}.js`)
-    await copyFile(resolve(packageRoot, "dist/_internal/database/runtime/state.d.ts"), `${installedState}.d.ts`)
+    await cp(resolve(packageRoot, "dist"), resolve(installedRoot, "dist"), { recursive: true })
+    // SAFETY: The checked-in manifest defines the required dependencies; no optional Primitive is installed.
+    const manifest = JSON.parse(await readFile(resolve(packageRoot, "package.json"), "utf8")) as {
+      dependencies: Record<string, string>
+    }
+    for (const name of Object.keys(manifest.dependencies)) {
+      const target = resolve(consumerRoot, "node_modules", name)
+      await mkdir(dirname(target), { recursive: true })
+      await symlink(resolve(packageRoot, "node_modules", name), target, "dir")
+    }
     await writeFile(resolve(consumerRoot, "consumer.ts"), `
-      import { setActiveCloudflareEnv } from "vite-hub/_internal/database/runtime/state"
-      setActiveCloudflareEnv({ DB: {} })
+      import { setupViteHubTest, type DeliverChannelOptions } from "vite-hub/test"
+      const hub = setupViteHubTest()
+      hub.setEnv({ TEST_VALUE: "local" })
+      const options: DeliverChannelOptions = { headers: { "x-secret": "secret" } }
+      const subject: string | undefined = hub.emails[0]?.subject
+      void [options, subject, hub.jobs, hub.workflows]
+      await hub.reset()
     `)
     await writeFile(resolve(consumerRoot, "package.json"), JSON.stringify({ private: true, type: "module" }))
     await writeFile(resolve(consumerRoot, "tsconfig.json"), JSON.stringify({
-      compilerOptions: {
-        module: "NodeNext",
-        moduleResolution: "NodeNext",
-        noEmit: true,
-        strict: true,
-        types: [],
-      },
+      compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", noEmit: true, strict: true, skipLibCheck: false, types: [] },
       files: ["consumer.ts"],
     }))
-
-    await execFileAsync(process.execPath, [tsc, "--noEmit", "-p", consumerRoot])
+    const result = await execFileAsync(process.execPath, [tsc, "--noEmit", "-p", consumerRoot]).catch((error: unknown) => {
+      if (error instanceof Error && "stdout" in error) return { stdout: String(error.stdout) }
+      throw error
+    })
+    expect(result.stdout).toBe("")
+    await execFileAsync(process.execPath, ["--input-type=module", "-e", `
+      import { setupViteHubTest } from "vite-hub/test"
+      const hub = setupViteHubTest()
+      hub.setEnv({ TEST_VALUE: "local" })
+      await hub.reset()
+    `], { cwd: consumerRoot })
   }
   finally {
     await rm(consumerRoot, { recursive: true, force: true })
   }
+}, 60_000)
+
+it("keeps installed Console sections independent of optional Auth packages", async () => {
+  const consumerRoot = await mkdtemp(resolve(tmpdir(), "vite-hub-console-types-"))
+  const installedRoot = resolve(consumerRoot, "node_modules/vite-hub")
+  try {
+    await mkdir(installedRoot, { recursive: true })
+    await copyFile(resolve(packageRoot, "package.json"), resolve(installedRoot, "package.json"))
+    await cp(resolve(packageRoot, "dist"), resolve(installedRoot, "dist"), { recursive: true })
+    // SAFETY: The checked-in package manifest defines these dependency maps.
+    const manifest = JSON.parse(await readFile(resolve(packageRoot, "package.json"), "utf8")) as {
+      dependencies: Record<string, string>
+      peerDependencies: Record<string, string>
+    }
+    for (const name of Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies })) {
+      if (name === "@vite-hub/auth" || name === "better-auth") continue
+      const target = resolve(consumerRoot, "node_modules", name)
+      await mkdir(dirname(target), { recursive: true })
+      await symlink(resolve(packageRoot, "node_modules", name), target, "dir")
+    }
+    await writeFile(resolve(consumerRoot, "consumer.ts"), `
+      import { consoleRealtimeAccess, installConsoleSections } from "./node_modules/vite-hub/dist/console/runtime/server/sections.js"
+      import { defineConsoleAuthorize } from "./node_modules/vite-hub/dist/console/auth.js"
+      installConsoleSections("/consumer", [])
+      consoleRealtimeAccess("content")
+      defineConsoleAuthorize(({ user }) => Boolean(user))
+    `)
+    await writeFile(resolve(consumerRoot, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    await writeFile(resolve(consumerRoot, "tsconfig.json"), JSON.stringify({
+      compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", noEmit: true, strict: true, skipLibCheck: false, types: [] },
+      files: ["consumer.ts"],
+    }))
+    const result = await execFileAsync(process.execPath, [tsc, "--noEmit", "-p", consumerRoot]).catch((error: unknown) => {
+      if (error instanceof Error && "stdout" in error) return { stdout: String(error.stdout) }
+      throw error
+    })
+    // Check the consumer and framework declarations, excluding unrelated third-party diagnostics.
+    const ownDiagnostics = result.stdout.split("\n").filter(line => line.includes("error TS") && (
+      line.includes("consumer.ts(") || line.includes(`${consumerRoot.split("/").at(-1)}/node_modules/vite-hub/`)
+    ))
+    expect(ownDiagnostics).toEqual([])
+  }
+  finally {
+    await rm(consumerRoot, { recursive: true, force: true })
+  }
+}, 60_000)
+
+it("publishes Env's Vite config augmentation from the framework root", async () => {
+  await execFileAsync(process.execPath, [tsc, "--noEmit", "-p", resolve(packageRoot, "fixtures/published-types")])
 }, 10_000)
 
-it("keeps installed framework declarations independent of optional evlog", async () => {
+it.each(["evlog", "ai"])("keeps installed framework declarations independent of optional %s", async (optionalPeer) => {
   const consumerRoot = await mkdtemp(resolve(tmpdir(), "vite-hub-root-types-"))
   const installedRoot = resolve(consumerRoot, "node_modules/vite-hub")
   try {
@@ -61,14 +120,22 @@ it("keeps installed framework declarations independent of optional evlog", async
       peerDependencies: Record<string, string>
     }
     for (const name of Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies })) {
-      if (name === "evlog") continue
+      if (name === optionalPeer) continue
       const target = resolve(consumerRoot, "node_modules", name)
       await mkdir(dirname(target), { recursive: true })
       await symlink(resolve(packageRoot, "node_modules", name), target, "dir")
     }
     await writeFile(resolve(consumerRoot, "consumer.ts"), `
       import { vitehub, type ObservabilityEvlogOptions } from "vite-hub"
-      vitehub({ preset: "cloudflare", observability: { service: "consumer", evlog: { pretty: true, sampling: { rates: { info: 25 } } } } })
+      import { getLogSource, installLogSource } from "vite-hub/logs/host"
+      import { parseLogQuery, type LogSource } from "vite-hub/logs/source"
+      const source: LogSource | undefined = getLogSource()
+      if (source) installLogSource("/consumer", source)
+      parseLogQuery({ level: "error" })
+      vitehub({ host: "cloudflare", observability: { service: "consumer", evlog: { pretty: true, sampling: { rates: { info: 25 } } } } })
+      vitehub({ host: "node", agent: { providers: { state: { driver: "memory" } }, invocations: { retention: { maxRecords: 10 } } } })
+      // @ts-expect-error Agent backends use driver.
+      vitehub({ agent: { providers: { state: { provider: "memory" } } } })
       const valid: ObservabilityEvlogOptions = { dev: { prettyError: { detail: "full" } }, redact: { builtins: ["email"], patterns: [/secret/], replacement: (matched: unknown, context: { path: string, key: string, groups?: Array<string | undefined> }) => context.path }, sampling: { keep: [{ status: 400 }] } }
       void valid
       // @ts-expect-error Unsupported terminal preset.
@@ -83,6 +150,16 @@ it("keeps installed framework declarations independent of optional evlog", async
 
     `)
     await writeFile(resolve(consumerRoot, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    await execFileAsync(process.execPath, ["--input-type=module", "-e", `
+      import { createLogBuffer } from "vite-hub/logs/memory"
+      import { getLogSource, installLogSource } from "vite-hub/logs/host"
+      import { parseLogQuery } from "vite-hub/logs/source"
+      import { strict as assert } from "node:assert"
+      const buffer = createLogBuffer()
+      installLogSource("/consumer", buffer.source)
+      assert.equal(getLogSource(), buffer.source)
+      assert.deepEqual((await buffer.source.query(parseLogQuery({}))).entries, [])
+    `], { cwd: consumerRoot })
     await writeFile(resolve(consumerRoot, "tsconfig.json"), JSON.stringify({
       compilerOptions: {
         module: "NodeNext",

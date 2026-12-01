@@ -1,24 +1,15 @@
 import { defineConfig } from "vite-plus";
 
+import { packDefaults } from "@vite-hub/internal/package-exports";
+
 export default defineConfig({
   pack: {
-    tsconfig: "tsconfig.build.json",
+    ...packDefaults,
     deps: {
       neverBundle: ["vite"],
       alwaysBundle: [/^@vite-hub\/internal/],
       onlyBundle: false,
     },
-    entry: ["src/index.ts"],
-    exports: {
-      bin: {
-        vitehub: "src/index.ts",
-      },
-      inlinedDependencies: false,
-    },
-    outExtensions: () => ({
-      dts: ".d.ts",
-      js: ".js",
-    }),
-    publint: true,
+    entry: ["src/index.ts", "src/setup/index.ts"],
   },
 });

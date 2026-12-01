@@ -1,14 +1,15 @@
 import type { Dirent } from "node:fs"
-import { existsSync, readdirSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 
-import { relative, resolve } from "pathe"
+import { basename, dirname, relative, resolve } from "pathe"
 
 import { generatedDirSegments } from "./build/paths.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 
 const sourceFilePattern = /\.(?:c|m)?[jt]sx?$/i
 const declarationFilePattern = /\.d\.(?:c|m)?[jt]sx?$/i
+const testFilePattern = /\.(?:test|spec)\.(?:c|m)?[jt]sx?$/i
 const ignoredDirs = new Set(["node_modules", "dist", ".output", ".nuxt", ".vercel", ".git", ".vitehub"])
 
 export interface DiscoveredDefinition {
@@ -125,8 +126,44 @@ export function listMatchingFiles(root: string, predicate: (name: string) => boo
   return files.sort()
 }
 
+/** A module that a Definitions folder can hold: JavaScript or TypeScript, and not a declaration, test, or spec file. */
+export function isDefinitionSourceFile(name: string): boolean {
+  return sourceFilePattern.test(name) && !declarationFilePattern.test(name) && !testFilePattern.test(name)
+}
+
 export function listSourceFiles(root: string, options: { includeHidden?: boolean } = {}): string[] {
-  return listMatchingFiles(root, name => sourceFilePattern.test(name) && !declarationFilePattern.test(name), options)
+  return listMatchingFiles(root, isDefinitionSourceFile, options)
+}
+
+/**
+ * Whether `path` is a file, or a folder that holds a Definition source file. A Definition file in a server directory,
+ * such as `server/auth.ts` or a file in `server/queues/`, turns its feature on without a key. An empty folder, which
+ * Git does not keep, turns nothing on.
+ */
+export function hasDefinitionFiles(path: string): boolean {
+  if (!existsSync(path)) return false
+  return statSync(path).isFile() || listSourceFiles(path).length > 0
+}
+
+const databaseExtension = /\.(?:c|m)?[jt]s$/i
+const databaseIndexFiles = ["index.ts", "index.mts", "index.cts", "index.js", "index.mjs", "index.cjs"]
+
+export function serverDatabaseDefinitionName(directory: string, file: string): string | undefined {
+  const path = relative(directory, file).replace(/\\/g, "/")
+  if (!databaseExtension.test(path) || declarationFilePattern.test(path)) return
+  const parts = path.split("/")
+  const fileName = parts.at(-1)!
+  for (let depth = 1; depth < parts.length; depth++) {
+    const folder = resolve(directory, ...parts.slice(0, depth))
+    if (!databaseIndexFiles.some(name => existsSync(resolve(folder, name)))) continue
+    return depth === parts.length - 1 && /^index\.(?:c|m)?[jt]s$/i.test(fileName) ? parts.slice(0, depth).join("/") : undefined
+  }
+  if (parts.includes("migrations") || (parts.length > 1 && /^seed\.m?[jt]s$/i.test(fileName))) return
+  return path.replace(databaseExtension, "")
+}
+
+export function hasServerDatabaseDefinitions(directory: string): boolean {
+  return listSourceFiles(directory).some(file => serverDatabaseDefinitionName(directory, file) !== undefined)
 }
 
 export function normalizePathDefinitionName(rootDir: string, file: string): string {
@@ -237,7 +274,10 @@ function scanSuffixDefinitions<TDefinition extends DiscoveredDefinition>(
   const definitions = new Map<string, TDefinition>()
 
   for (const root of source.roots) {
-    for (const file of listMatchingFiles(root, name => source.pattern.test(name), { includeHidden: source.includeHidden })) {
+    for (const file of listMatchingFiles(root, name => {
+      source.pattern.lastIndex = 0
+      return source.pattern.test(name)
+    }, { includeHidden: source.includeHidden })) {
       const name = source.normalizeName(root, file)
       if (!name) {
         continue
@@ -281,6 +321,34 @@ export function discoverDefinitions<TDefinition extends DiscoveredDefinition>(
     feature,
     ...sources.map(source => source.kind === "suffix" ? scanSuffixDefinitions(feature, source) : scanDirectoryDefinitions(feature, source)),
   )
+}
+
+const channelIndexPattern = /^index\.(?:c|m)?[jt]sx?$/i
+
+/**
+ * Lists the Channel modules below each `<server dir>/channels`. A file is one Channel named after its path, without
+ * the extension or a `.channel` suffix. A folder with an `index` module is one Channel named after the folder; its
+ * other files are helpers. Outbound and inbound Channel discovery both read this list, so one folder can be both.
+ */
+export function discoverServerChannelModules(scanDirs: string[]): DiscoveredDefinition[] {
+  const definitions = discoverDefinitions("channel", [
+    createDirectoryDefinitionSource("server-channels", scanDirs, "channels", {
+      normalizeName: (directory, file) => normalizePathDefinitionName(directory, file).replace(/\.channel$/i, ""),
+    }),
+  ])
+  const roots = new Set(scanDirs.map(directory => resolve(directory, "channels")))
+  const folders = definitions
+    .map(definition => resolve(definition.handler))
+    .filter(handler => channelIndexPattern.test(basename(handler)) && !roots.has(dirname(handler)))
+    .map(handler => dirname(handler))
+  return definitions.filter((definition) => {
+    const handler = resolve(definition.handler)
+    return !folders.some((folder) => {
+      if (handler === resolve(folder, basename(handler)) && channelIndexPattern.test(basename(handler))) return false
+      const path = relative(folder, handler)
+      return !!path && !path.startsWith("..")
+    })
+  })
 }
 
 function createImportExpression(registryFile: string, file: string): string {
@@ -349,6 +417,17 @@ export async function writeRuntimeRegistryFiles<TDefinition extends Pick<Discove
   }
 }
 
+/**
+ * Writes generated output only when its bytes change. A running dev server watches these files, so an identical
+ * rewrite, for example from a CLI command that loads the project, would rebuild it for nothing.
+ */
+export function writeFileIfChangedSync(file: string, contents: string): void {
+  if (existsSync(file) && readFileSync(file, "utf8") === contents) return
+  mkdirSync(resolve(file, ".."), { recursive: true })
+  writeFileSync(file, contents, "utf8")
+}
+
+/** `writeFileIfChangedSync` for async callers. */
 export async function writeFileIfChanged(file: string, contents: string): Promise<void> {
   const existing = await readFile(file, "utf8").catch(() => undefined)
   if (existing === contents) {

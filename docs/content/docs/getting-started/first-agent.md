@@ -1,78 +1,86 @@
 ---
 title: First Agent
 navigation.title: First Agent
-description: Define a server-side Agent, call it from H3, and see the response.
+description: Add an offline greeting Agent to your app, call it from a server route, and check its response.
+layout: tutorial
+codePanel: true
 navigation.order: 4
+navigation.group: Get started
 icon: i-lucide-bot
 ---
 
-Use this quickstart to run your first Agent Invocation. An Agent is a server
-file that tells ViteHub what to run. Every Agent needs a Driver: a function, a
-model, or a coding provider such as Codex or Claude Code. You can add
-Capabilities, Channels, Workspace access, and other options later.
+Add an Agent that greets a name and returns JSON. An Agent Definition declares the work and its Driver runs it. Here the Driver is a plain function, so it runs offline with no model account or credentials.
 
-This quickstart uses a function Driver that returns a fixed greeting. It runs
-offline and needs no credentials.
+## Before you start
 
-::note
-You need Node.js 24.15 or newer and `pnpm`. This project runs completely offline.
+Complete [Installation](/docs/getting-started/installation), check `/api/health`, and continue in that app with Node.js 24.15 or newer and pnpm.
+
+::run-tutorial{to="/learn/first-agent"}
 ::
 
-## Create the project
+::tutorial-step{title="Enable Agents"}
+## Enable Agents
 
-Create an empty ESM project, then install ViteHub with Vite and H3.
+:::copy-prompt
+Install `@vite-hub/agent` in this app, add a first Agent in `server/agents/`, and call it from a route. Follow https://vitehub.dev/docs/getting-started/first-agent#enable-agents
+:::
 
-```bash [Terminal]
-mkdir vitehub-agent-start
-cd vitehub-agent-start
-pnpm init
-pnpm pkg set type=module
-pnpm add vite-hub h3 vite
+Install the Agent package:
+
+```bash [commands/install-agent]
+pnpm add @vite-hub/agent
 ```
 
-## Configure the server build
+The file you create next in `server/agents/` turns Agents on. You do not need to set `agent` or `workflow` for this inline Agent. Keep your other ViteHub options.
 
-Add `vitehub()` with the `node` preset and `agent: true`. Vite builds
-`src/server.ts` into `dist/server.js`, and ViteHub discovers Agent Definitions
-under `server/agents`.
+:::tabs{sync="framework"}
+::::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+})
+```
+::::
 
+::::tabs-item{label="Nitro"}
 ```ts [vite.config.ts]
-import { resolve } from "node:path"
+import { defineConfig } from "vite"
+import { nitro } from 'nitro/vite'
+import { vitehub } from "vite-hub"
 
+export default defineConfig({
+  plugins: [
+    vitehub(),
+    nitro(),
+  ],
+})
+```
+::::
+
+::::tabs-item{label="Vite"}
+```ts [vite.config.ts]
 import { defineConfig } from "vite"
 import { vitehub } from "vite-hub"
 
 export default defineConfig({
-  root: import.meta.dirname,
-  appType: "custom",
-  build: {
-    outDir: "dist",
-    rolldownOptions: {
-      input: resolve(import.meta.dirname, "src/server.ts"),
-      output: { entryFileNames: "server.js" },
-    },
-    ssr: true,
-  },
-  plugins: [vitehub({
-    preset: "node",
-    agent: true,
-    env: false,
-  })],
-  ssr: {
-    external: ["vite-hub/agent"],
-  },
+  plugins: [vitehub()],
 })
 ```
+::::
+:::
 
+::
+
+::tutorial-step{title="Define the greeting Agent"}
 ## Define the greeting Agent
 
-Create `server/agents/greeting.ts`. Its required `driver.run` function reads the
-prompt and returns the greeting without calling a provider.
+Create `server/agents/greeting.ts`. ViteHub names the Agent `greeting` from its file path. `runtime: false` runs it inline. The function Driver gets the name as `prompt` and returns text. In a chat or `vitehub agent dev`, the Driver gets the user message text as `prompt`.
 
 ```ts [server/agents/greeting.ts]
 import { defineAgent } from "vite-hub/agent"
 
 export default defineAgent({
+  runtime: false,
   driver: {
     run({ prompt }) {
       const name = typeof prompt === "string" ? prompt : "friend"
@@ -85,79 +93,79 @@ export default defineAgent({
 })
 ```
 
-## Call the Agent from H3
+::
 
-`runAgent()` takes the Definition, runtime values for the current request, and
-the invocation input. The route creates a new memo cache for each request,
-identifies Vite as the runtime, and reports errors from background tasks.
+::tutorial-step{title="Call the Agent from a route"}
+## Call the Agent from a route
 
-```ts [src/server.ts]
-import { createServer } from "node:http"
+Create `server/api/greet.post.ts`. Nitro and Nuxt serve it at `POST /api/greet`. The explicit H3 imports work without auto-imports.
 
-import { H3, readBody } from "h3"
-import { toNodeHandler } from "h3/node"
+```ts [server/api/greet.post.ts]
+import { defineEventHandler, readBody } from "h3"
 import { runAgent } from "vite-hub/agent"
-import greeting from "../server/agents/greeting"
+import greeting from "../agents/greeting"
 
-function createMemo() {
-  const values = new Map<string, unknown>()
-
-  return <T>(key: string, create: () => T): T => {
-    if (!values.has(key)) values.set(key, create())
-    return values.get(key) as T
-  }
-}
-
-const app = new H3().post("/greet", async (event) => {
-  const body = await readBody<{ name?: string }>(event) || {}
-
-  return await runAgent(greeting, {
-    memo: createMemo(),
-    runtime: "vite",
-    waitUntil: task => { void task.catch(error => console.error(error)) },
-  }, {
-    prompt: body.name?.trim() || "friend",
+export default defineEventHandler(async (event) => {
+  const body = await readBody<{ name?: string }>(event)
+  const [error, result] = await runAgent(greeting, {
+    prompt: body?.name?.trim() || "friend",
   })
-})
 
-const port = Number(process.env.PORT || 5173)
-
-createServer(toNodeHandler(app)).listen(port, () => {
-  console.log(`ViteHub Agents tutorial listening on http://localhost:${port}`)
+  if (error) throw error
+  return { text: result.text }
 })
 ```
 
-The route imports the Definition directly, so the greeting returns in the same
-request.
+`runAgent()` creates a memo cache, waits for background work to finish, and returns `[undefined, result]` on success or `[error, undefined]` on failure. Check `error` before reading `result.text`.
 
-## Run the Agent and see the response
+When a run needs request metadata or host bindings, pass the public [`getRuntimeContext(event)` adapter](/docs/runtime/context) as `runAgent(agent, input, { runtimeContext: getRuntimeContext(event) })`. This greeting needs only `prompt`.
 
-Build the project and start the generated Node.js server. The server listens on
-port `5173` unless you set `PORT`.
+::
 
-```bash [Terminal]
-pnpm vite build
-node dist/server.js
+::tutorial-step{title="Run the Agent"}
+## Run the Agent
+
+Restart the app to load the new configuration:
+
+```bash [commands/dev]
+pnpm dev
 ```
 
-From another terminal, send a name to the H3 route.
+In another terminal, send a name:
 
-```bash [Terminal]
-curl -X POST http://localhost:5173/greet \
+```bash [commands/request]
+curl -X POST http://localhost:3000/api/greet \
   -H 'content-type: application/json' \
   -d '{"name":"Ada"}'
 ```
 
-The Agent returns the greeting:
+The route returns this JSON. It proves that the route called the function Driver without a model request:
 
-```json [Response]
+```json [output/response.json]
 {"text":"Hello, Ada. This result came from an Agent Invocation."}
 ```
 
-## Next steps
+Sending `{}` greets `friend`.
 
-Add only what your Agent needs:
+To check the production server of the Vite app, stop `pnpm dev`, build and start the server, and repeat the request:
 
-- Read [Agent Definitions](/docs/agents/agent-definitions) to choose another Driver or add Channels, Workspace context, trusted caller settings, or hooks.
-- Read [Capabilities](/docs/agents/capabilities) before you give a model tools, triggers, policy, metadata, or context values.
-- Read [Invocations](/docs/agents/invocations) when the route needs streaming or failure handling.
+```bash [commands/build]
+pnpm build
+pnpm start
+```
+
+In Nuxt, run `pnpm build` and `node .output/server/index.mjs` instead.
+
+::
+
+## Continue with a model
+
+A model Driver needs network access and a billed provider account. To use a model string through Vercel AI Gateway, install `ai` and set `AI_GATEWAY_API_KEY` in your server environment. Keep the key out of client code and version control. Each request can cost money.
+
+For model output, replace `driver.run` with `driver.model` and `driver.instructions`. [Agent Drivers](/docs/agents/agent-drivers#use-a-model-backed-driver) shows the supported forms. Model replies vary, so the exact greeting above works only as the offline check.
+
+[Build a chat app](/docs/agents/build-a-chat-app) adds a streaming chat UI with an offline Driver and an optional model Driver. Read [Capabilities](/docs/agents/capabilities) when your Agent needs tools or stored data.
+
+## Related guides
+
+[Deploy an Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-cloudflare-vercel) checks the same inline Agent on two hosts. [Choose a TypeScript Agent framework](/docs/guides/typescript-agent-frameworks) compares execution and state models.

@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto"
+import { readFileSync, readlinkSync } from "node:fs"
 import { constants, createReadStream, createWriteStream } from "node:fs"
 import { chmod, chown, copyFile, link, lstat, mkdir, open, readFile, readdir, rename, rm, rmdir, stat, utimes, writeFile } from "node:fs/promises"
 import { Readable, Transform } from "node:stream"
-import { join, relative, resolve, sep } from "node:path"
+import { hostname } from "node:os"
+import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { pipeline } from "node:stream/promises"
 import { setTimeout as delay } from "node:timers/promises"
 
@@ -12,7 +14,7 @@ import { assertWorkspaceDigest, workspaceConflictError, workspaceError } from ".
 import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { contentStreamChunks, contentToBytes, isExcludedWorkspacePath, normalizeWorkspacePath, resolveInside, sha256 } from "../core/path.ts"
-import { workspaceStoreTarget } from "./target.ts"
+import { provideWorkspaceStoreTarget } from "./target.ts"
 
 import type {
   DiffOptions,
@@ -141,6 +143,7 @@ async function validateLockDirectory(path: string) {
   if (info && (!info.isDirectory() || info.isSymbolicLink())) {
     throw workspaceError(`[vitehub] Untrusted Workspace lock path: ${path}.`)
   }
+  return info !== undefined
 }
 
 async function ensureLockDirectory(path: string) {
@@ -148,6 +151,77 @@ async function ensureLockDirectory(path: string) {
     if (error.code !== "EEXIST") throw error
   })
   await validateLockDirectory(path)
+}
+
+let currentLeaseHost: { host: string, boot: string } | undefined
+
+function leaseHost() {
+  const read = (read: () => string) => {
+    try { return read().trim() }
+    catch { return "" }
+  }
+  const digest = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 16)
+  if (currentLeaseHost) return currentLeaseHost
+  const namespace = process.platform === "linux" ? read(() => readlinkSync("/proc/self/ns/pid")) : ""
+  const boot = namespace ? read(() => readFileSync("/proc/sys/kernel/random/boot_id", "utf8")) : ""
+  return currentLeaseHost = { host: namespace ? digest(`${hostname()}\0${namespace}`) : "", boot: boot ? digest(boot) : "" }
+}
+
+function leaseOwner(): string {
+  const { boot, host } = leaseHost()
+  return `${randomUUID()}~${process.pid}~${host}~${boot}`
+}
+
+function isAbandonedLease(owner: string): boolean {
+  const [, pidText, host, boot] = owner.trim().split("~")
+  const pid = Number(pidText)
+  const current = leaseHost()
+  if (!current.boot || !Number.isSafeInteger(pid) || pid <= 0 || host !== current.host || boot !== current.boot) return false
+  if (pid === process.pid) return false
+  try {
+    process.kill(pid, 0)
+    return false
+  }
+  catch (error) {
+    return Reflect.get(Object(error), "code") === "ESRCH"
+  }
+}
+
+const interruptedRemovals = new WeakMap<object, string>()
+
+function privateGatePath(gate: string) {
+  return join(dirname(gate), `.recovery-${basename(gate)}-${randomUUID()}`)
+}
+
+async function reclaimAbandonedGate(gate: string): Promise<void> {
+  const reclaimer = `${gate}.reclaim`
+  const claimed = await mkdir(reclaimer, { mode: 0o700 }).then(() => true, (error: NodeJS.ErrnoException) => {
+    if (error.code === "EEXIST") return false
+    throw error
+  })
+  if (!claimed) return
+  try {
+    const owner = await readFile(`${gate}/owner`, "utf8").catch(() => "")
+    if (!isAbandonedLease(owner)) return
+    const quarantine = privateGatePath(gate)
+    if (await rename(gate, quarantine).then(() => true, () => false)) await rm(quarantine, { force: true, recursive: true })
+  }
+  finally {
+    await rmdir(reclaimer)
+  }
+}
+
+async function removeAbandonedMarkers(directory: string): Promise<void> {
+  const names = await readdir(directory).catch(() => [])
+  for (const name of names) {
+    if (isAbandonedLease(name)) await rm(join(directory, name), { force: true, recursive: true })
+  }
+}
+
+function lockTimeoutError(description: string, lock: string) {
+  const base = lock.replace(/\.gate$/, "")
+  const root = dirname(dirname(dirname(base)))
+  return workspaceError(`[vitehub] Timed out waiting to ${description}. Another operation holds a lock marker at ${base}.gate, ${base}.readers, or ${base}.writers, or a process left it when it stopped. If no process uses this Workspace, stop every process that can use it and call recoverLocalWorkspaceLocks({ root: ${JSON.stringify(root)}, offline: true }) from vite-hub/workspace/runtime.`)
 }
 
 async function withLeaseHeartbeat<T>(file: import("node:fs/promises").FileHandle, operation: () => Promise<T>, onFailure?: (error: unknown) => void): Promise<T> {
@@ -183,10 +257,10 @@ async function withLeaseHeartbeat<T>(file: import("node:fs/promises").FileHandle
   }
 }
 
-async function removeOwnedGate(lock: string) {
+async function removePrivateGate(path: string) {
   for (let attempt = 0; ; attempt++) {
     try {
-      await rm(lock, { force: true, recursive: true })
+      await rm(path, { force: true, recursive: true })
       return
     }
     catch (error) {
@@ -196,52 +270,58 @@ async function removeOwnedGate(lock: string) {
   }
 }
 
-async function withFilesystemLock<T>(lock: string, permissions: Pick<import("node:fs").Stats, "mode" | "gid">, description: string, operation: () => Promise<T>, deadline?: () => number): Promise<T> {
-  const expiresAt = Date.now() + 10_000
-  const owner = randomUUID()
-  const ownerPath = `${lock}/owner`
+async function publishGate(lock: string, permissions: Pick<import("node:fs").Stats, "mode" | "gid">) {
+  const staged = privateGatePath(lock)
+  await mkdir(staged, { mode: 0o700 })
   let lease: import("node:fs/promises").FileHandle | undefined
-  while (true) {
-    let created = false
+  let published = false
+  try {
+    if (process.platform !== "win32") await applyMetadataPermissions(staged, permissions.mode & 0o770, permissions.gid)
+    lease = await open(`${staged}/owner`, "wx")
+    await lease.writeFile(leaseOwner())
     try {
-      await mkdir(lock, { mode: 0o700 })
-      created = true
-      if (process.platform !== "win32") await applyMetadataPermissions(lock, permissions.mode & 0o770, permissions.gid)
-      const ownerFile = await open(ownerPath, "wx")
-      try { await ownerFile.writeFile(owner) }
-      catch (error) {
-        await ownerFile.close()
-        throw error
-      }
-      lease = ownerFile
-      break
+      await rename(staged, lock)
     }
     catch (error) {
-      if (created) {
-        try { await removeOwnedGate(lock) }
-        catch (cleanupError) { throw new AggregateError([error, cleanupError], "Workspace gate acquisition and cleanup failed", { cause: error }) }
-        throw error
-      }
-      if (Reflect.get(Object(error), "code") !== "EEXIST") throw error
-      await validateLockDirectory(lock)
-      // Marker age cannot distinguish a crashed owner from active I/O whose
-      // heartbeat failed or was delayed. Only the owner may release its gate.
-      if (Date.now() >= (deadline?.() ?? expiresAt)) throw workspaceError(`[vitehub] Timed out waiting to ${description}.`)
-      else await delay(25)
+      const code = Reflect.get(Object(error), "code")
+      if (["EEXIST", "ENOTEMPTY"].includes(code) || (process.platform === "win32" && ["EPERM", "EACCES"].includes(code) && await validateLockDirectory(lock))) return
+      throw error
     }
-  }
-  try {
-    return await withLeaseHeartbeat(lease!, operation)
+    published = true
+    return lease
   }
   finally {
-    // Existing gates are never reclaimed, so this invocation retains ownership
-    // until release. A failed marker reread must not leave its gate behind.
-    await removeOwnedGate(lock)
+    if (!published) {
+      try { await lease?.close() }
+      finally { await removePrivateGate(staged) }
+    }
+  }
+}
+
+async function withFilesystemLock<T>(lock: string, permissions: Pick<import("node:fs").Stats, "mode" | "gid">, description: string, operation: () => Promise<T>, deadline?: () => number): Promise<T> {
+  const expiresAt = Date.now() + 10_000
+  while (true) {
+    if (!await validateLockDirectory(lock)) {
+      const lease = await publishGate(lock, permissions)
+      if (lease) {
+        try {
+          return await withLeaseHeartbeat(lease, operation)
+        }
+        finally {
+          const retired = privateGatePath(lock)
+          await rename(lock, retired)
+          await removePrivateGate(retired)
+        }
+      }
+    }
+    else await reclaimAbandonedGate(lock)
+    if (Date.now() >= (deadline?.() ?? expiresAt)) throw lockTimeoutError(description, lock)
+    await delay(25)
   }
 }
 
 async function withFilesystemReadLock<T>(lock: string, permissions: Pick<import("node:fs").Stats, "mode" | "gid">, description: string, operation: () => Promise<T>, onFailure?: (error: unknown) => void): Promise<T> {
-  const reader = `${lock}.readers/${randomUUID()}`
+  const reader = `${lock}.readers/${leaseOwner()}`
   // The admission batch already owns the gate during reader registration.
   await ensureLockDirectory(`${lock}.readers`)
   if (process.platform !== "win32") await applyMetadataPermissions(`${lock}.readers`, permissions.mode & 0o770, permissions.gid)
@@ -271,13 +351,17 @@ async function withFilesystemWriteLock<T>(lock: string, permissions: Pick<import
         if (error.code === "ENOENT") return []
         throw error
       })
+      if (active.some(isAbandonedLease)) {
+        await removeAbandonedMarkers(readers)
+        continue
+      }
       if (active.length === 0) {
         await rmdir(readers).catch(() => {})
         return await operation()
       }
       // Reader markers also remain authoritative until their owners release
       // them; a failed heartbeat must never permit a concurrent writer.
-      if (Date.now() >= deadline) throw workspaceError(`[vitehub] Timed out waiting to ${description}.`)
+      if (Date.now() >= deadline) throw lockTimeoutError(description, lock)
       await delay(25)
     }
   })
@@ -287,7 +371,7 @@ async function withFilesystemWriterIntent<T>(lock: string, permissions: Pick<imp
   // Publish intent before competing for the gate. Readers that observe this
   // marker wait, so a writer cannot lose every gate race to new admissions.
   const intents = `${lock}.writers`
-  const intent = `${intents}/${randomUUID()}`
+  const intent = `${intents}/${leaseOwner()}`
   // The last writer can remove the empty parent during permission setup or
   // child creation. Retry the full sequence to revalidate the new parent.
   for (;;) {
@@ -311,6 +395,7 @@ async function withFilesystemWriterIntent<T>(lock: string, permissions: Pick<imp
   }
   finally {
     await rm(intent, { recursive: true, force: true })
+    await removeAbandonedMarkers(intents)
     await rmdir(intents).catch((error: NodeJS.ErrnoException) => {
       if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code ?? "")) throw error
     })
@@ -375,7 +460,7 @@ async function admitSharedReader(lock: string, permissions: Pick<import("node:fs
     const liveTickets = () => [...batch.tickets].filter(reader => Date.now() < reader.deadline)
     batch.admitted = withFilesystemLock(`${lock}.gate`, permissions, description, async () => {
       readAdmissions.delete(lock)
-      if (!liveTickets().length) throw workspaceError(`[vitehub] Timed out waiting to ${description}.`)
+      if (!liveTickets().length) throw lockTimeoutError(description, lock)
       if (pendingWriters.has(lock) || await lstat(`${lock}.writers`).then(() => true).catch((error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return false
         throw error
@@ -389,7 +474,7 @@ async function admitSharedReader(lock: string, permissions: Pick<import("node:fs
       chargedCount = tickets.length
       if (!chargedCount) {
         await releaseSharedReaders(lock, lease, 0)
-        throw workspaceError(`[vitehub] Timed out waiting to ${description}.`)
+        throw lockTimeoutError(description, lock)
       }
       lease.readers += chargedCount
       chargedLease = lease
@@ -416,12 +501,12 @@ async function admitSharedReader(lock: string, permissions: Pick<import("node:fs
       if (Date.now() < deadline) return
       timedOut = true
       batch.tickets.delete(ticket)
-      reject(workspaceError(`[vitehub] Timed out waiting to ${description}.`))
+      reject(lockTimeoutError(description, lock))
     }, 25)
   })
   try {
     const lease = await Promise.race([batch.admitted, expired])
-    if (lease && !ticket.charged) throw workspaceError(`[vitehub] Timed out waiting to ${description}.`)
+    if (lease && !ticket.charged) throw lockTimeoutError(description, lock)
     return lease
   }
   catch (error) {
@@ -456,9 +541,9 @@ async function withSharedFilesystemReadLock<T>(lock: string, permissions: Pick<i
   while (!lease) {
     for (let writers = pendingWriters.get(lock); writers; writers = pendingWriters.get(lock)) {
       const remaining = deadline - Date.now()
-      if (remaining <= 0) throw workspaceError(`[vitehub] Timed out waiting to ${description}.`)
+      if (remaining <= 0) throw lockTimeoutError(description, lock)
       await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => reject(workspaceError(`[vitehub] Timed out waiting to ${description}.`)), remaining)
+        const timeout = setTimeout(() => reject(lockTimeoutError(description, lock)), remaining)
         void writers.idle.then(() => {
           clearTimeout(timeout)
           resolve()
@@ -479,14 +564,21 @@ async function withSharedFilesystemReadLock<T>(lock: string, permissions: Pick<i
       lease = await admitSharedReader(lock, permissions, description, deadline)
       if (lease) break
     }
-    if (writerIntent) await validateLockDirectory(`${lock}.writers`)
-    if (gate) await validateLockDirectory(`${lock}.gate`)
-    if (Date.now() >= deadline) throw workspaceError(`[vitehub] Timed out waiting to ${description}.`)
+    if (writerIntent) {
+      await validateLockDirectory(`${lock}.writers`)
+      await removeAbandonedMarkers(`${lock}.writers`)
+      await rmdir(`${lock}.writers`).catch(() => {})
+    }
+    if (gate) {
+      await validateLockDirectory(`${lock}.gate`)
+      await reclaimAbandonedGate(`${lock}.gate`)
+    }
+    if (Date.now() >= deadline) throw lockTimeoutError(description, lock)
     await delay(25)
   }
   try {
     await lease.acquired
-    if (Date.now() >= deadline) throw workspaceError(`[vitehub] Timed out waiting to ${description}.`)
+    if (Date.now() >= deadline) throw lockTimeoutError(description, lock)
     if (lease.failure) throw lease.failure.error
     return await operation()
   }
@@ -576,7 +668,8 @@ async function gitIgnoredWorkspacePaths(root: string): Promise<string[]> {
   const output = await new Promise<string>((resolveOutput, reject) => execFile(
     "git",
     ["-C", root, "-c", "core.hooksPath=/dev/null", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
-    { encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, maxBuffer: 64 * 1024 * 1024 },
+    // The C locale keeps Git's messages in English, so the stderr check below works on every system.
+    { encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" }, maxBuffer: 64 * 1024 * 1024 },
     (error, stdout, stderr) => {
       // `ignore: "git"` is also valid for ordinary directories. Treat a
       // non-repository root as having no Git exclusions, while preserving
@@ -772,8 +865,27 @@ async function fileDigest(path: string): Promise<string> {
 }
 
 class LocalWorkspaceStore implements WorkspaceStore {
-  [workspaceStoreTarget]() {
-    return { provider: "local" }
+  #storeTarget() {
+    return {
+      provider: "local",
+      containsPath: async (ancestor: string, path: string) => {
+        const readIdentity = async (value: string) => await stat(value, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined
+          throw error
+        })
+        const destination = await readIdentity(resolveInside(this.root, ancestor))
+        if (!destination) return false
+        // Compare filesystem identities, since path spelling need not be unique.
+        const root = resolve(this.root)
+        let current = resolveInside(root, path)
+        while (current !== root) {
+          const source = await readIdentity(current)
+          if (source && source.dev === destination.dev && source.ino === destination.ino) return true
+          current = dirname(current)
+        }
+        return false
+      },
+    }
   }
 
   #baseline: WorkspaceSnapshot | undefined
@@ -789,27 +901,71 @@ class LocalWorkspaceStore implements WorkspaceStore {
     this.#processLocks = options.locks === "process"
     this.#fileMetadataRoot = `${root}/.vitehub/file-metadata`
     this.#metaPath = `${root}.meta.json`
+    provideWorkspaceStoreTarget(this, () => this.#storeTarget())
   }
 
   async #pathLock<T>(root: string, path: string, operation: () => Promise<T>, readOnly = false): Promise<T> {
+    await this.#completeInterruptedRemovalsAbove(path)
+    return await this.#lockPath(root, path, operation, readOnly)
+  }
+
+  async #lockPath<T>(root: string, path: string, operation: () => Promise<T>, readOnly = false): Promise<T> {
     return this.#processLocks
       ? await withProcessPathLock(root, path, operation, readOnly)
       : await withWorkspacePathLock(root, path, operation, readOnly)
+  }
+
+  async #completeInterruptedRemovalsAbove(path: string) {
+    if (!await this.#hasRemovalDirectory()) return
+    const markers = await readdir(`${this.root}/.vitehub/file-removals`)
+    if (!markers.length) return
+    const parts = normalizeWorkspacePath(path).split("/").filter(Boolean)
+    for (let index = 1; index <= parts.length; index++) {
+      const ancestor = parts.slice(0, index).join("/")
+      if (markers.includes(basename(this.#removalMarker(ancestor)))) await this.#completeInterruptedRemoval(ancestor)
+    }
+  }
+
+  async #completeInterruptedRemoval(path: string) {
+    if (!path) return
+    await this.#lockPath(this.root, path, async () => {
+      const marker = this.#removalMarker(path)
+      const pending = await lstat(marker).then(() => true, (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return false
+        throw error
+      })
+      if (!pending) return
+      const metadata = await this.#prepareMetadataDirectories(path, false)
+      for (const key of this.#files.keys()) {
+        if (key === path || key.startsWith(`${path}/`)) this.#files.delete(key)
+      }
+      if (metadata.root) await rm(resolveInside(this.#fileMetadataRoot, path), { force: true, recursive: true })
+      await rm(marker, { force: true })
+    })
   }
 
   #removalMarker(path: string) {
     return `${this.root}/.vitehub/file-removals/${createHash("sha256").update(path).digest("hex")}`
   }
 
-  async #assertNoPendingRemoval(path: string) {
-    const directory = `${this.root}/.vitehub/file-removals`
-    const info = await lstat(directory).catch((error: NodeJS.ErrnoException) => {
+  async #hasRemovalDirectory() {
+    const lookup = (path: string) => lstat(path).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return undefined
       throw error
     })
-    if (!info) return
+    const metadata = await lookup(`${this.root}/.vitehub`)
+    if (!metadata) return false
+    if (metadata.isSymbolicLink() || !metadata.isDirectory()) throw workspaceError(`[vitehub] Untrusted Workspace metadata path: ${this.root}/.vitehub.`)
+    const directory = `${this.root}/.vitehub/file-removals`
+    const info = await lookup(directory)
+    if (!info) return false
     assertTrustedMetadata(directory, info, await stat(this.root))
     if (!info.isDirectory()) throw workspaceError(`[vitehub] Invalid Workspace removal directory.`)
+    return true
+  }
+
+  async #assertNoPendingRemoval(path: string) {
+    if (!await this.#hasRemovalDirectory()) return
     const parts = normalizeWorkspacePath(path).split("/").filter(Boolean)
     for (let index = 0; index <= parts.length; index++) {
       const ancestor = parts.slice(0, index).join("/")
@@ -817,7 +973,11 @@ class LocalWorkspaceStore implements WorkspaceStore {
         if (error.code === "ENOENT") return undefined
         throw error
       })
-      if (pending) throw workspaceError(`[vitehub] Interrupted Workspace removal at ${ancestor || "/"}; retry removal before accessing ${path}.`)
+      if (pending) {
+        const error = workspaceError(`[vitehub] Interrupted Workspace removal at ${ancestor || "/"}; retry removal before accessing ${path}. The marker is ${this.#removalMarker(ancestor)}. The Store rolls it back on the next operation; if that fails, fix the error it reports and retry.`)
+        interruptedRemovals.set(error, ancestor)
+        throw error
+      }
     }
   }
 
@@ -970,7 +1130,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     })
   }
 
-  async #writeFile(path: string, file: WorkspaceFile): Promise<void> {
+  async #writeFile(path: string, file: WorkspaceFile, createOnly = false): Promise<void> {
     file = { ...file, metadata: assertFileMetadata(path, file.metadata) }
     const { dirname } = await import("node:path")
     const absolute = resolveInside(this.root, path)
@@ -983,6 +1143,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     const bytes = contentToBytes(file.content)
     const digest = await sha256(bytes)
     const existing = await this.#stat(normalized)
+    if (createOnly && existing) throw workspaceError(`[vitehub] Cannot create a Workspace file over an existing path: ${normalized}.`)
     if (existing?.type === "directory") throw workspaceError(`[vitehub] Cannot write a file over directory: ${normalized}.`)
     if (existing?.type === "file" && existing.digest === digest) {
       await this.#writeFileMetadata(normalized, {
@@ -997,30 +1158,38 @@ class LocalWorkspaceStore implements WorkspaceStore {
     ])
     try {
       await writeFile(temp, bytes)
-      // Prefer a hard link so the live file remains readable during publication.
       const hadExisting = existing?.type === "file"
-      const foreignUid = hadExisting ? await backupFile(absolute, backup) : undefined
-      await rename(temp, absolute).catch(async (error) => {
-        await rm(backup, { force: true })
-        throw error
-      })
-      try {
-        await this.#writeFileMetadata(normalized, { mediaType: file.mediaType, metadata: file.metadata })
-      } catch (error) {
-        if (hadExisting) {
-          await restoreBackup(backup, absolute, foreignUid, error)
-        }
-        else await rm(absolute, { force: true })
-        throw error
-      }
-      // Publication has committed; backup cleanup must not turn success into failure.
-      await reclaimBackup(backup)
+      await this.#publishFile({ absolute, normalized, temp, backup, hadExisting, file })
       return
     }
     catch (error) {
       await rm(temp, { force: true }).catch(() => undefined)
       throw error
     }
+  }
+
+  async #publishFile({ absolute, normalized, temp, backup, hadExisting, file }: {
+    absolute: string
+    normalized: string
+    temp: string
+    backup: string
+    hadExisting: boolean
+    file: Pick<WorkspaceFile, "mediaType" | "metadata">
+  }): Promise<void> {
+    const foreignUid = hadExisting ? await backupFile(absolute, backup) : undefined
+    await rename(temp, absolute).catch(async (error) => {
+      await rm(backup, { force: true })
+      throw error
+    })
+    try {
+      await this.#writeFileMetadata(normalized, { mediaType: file.mediaType, metadata: file.metadata })
+    } catch (error) {
+      if (hadExisting) await restoreBackup(backup, absolute, foreignUid, error)
+      else await rm(absolute, { force: true })
+      throw error
+    }
+    // Publication has committed; backup cleanup must not turn success into failure.
+    await reclaimBackup(backup)
   }
 
   async #assertPathComponents(path: string, includeTarget = true): Promise<void> {
@@ -1094,20 +1263,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
       }
 
       const hadExisting = existing?.type === "file"
-      const foreignUid = hadExisting ? await backupFile(absolute, backup) : undefined
-      await rename(temp, absolute).catch(async (error) => {
-        await rm(backup, { force: true })
-        throw error
-      })
-      try {
-        await this.#writeFileMetadata(normalized, { mediaType: file.mediaType, metadata: file.metadata })
-      } catch (error) {
-        if (hadExisting) await restoreBackup(backup, absolute, foreignUid, error)
-        else await rm(absolute, { force: true })
-        throw error
-      }
-      // Publication has committed; backup cleanup must not turn success into failure.
-      await reclaimBackup(backup)
+      await this.#publishFile({ absolute, normalized, temp, backup, hadExisting, file })
       return {
         path: normalized,
         type: "file",
@@ -1128,6 +1284,20 @@ class LocalWorkspaceStore implements WorkspaceStore {
   }
 
   async #list(prefix: string, options: ListOptions, includeDigest: boolean): Promise<WorkspaceEntry[]> {
+    for (const completed = new Set<string>(); ;) {
+      try {
+        return await this.#listOnce(prefix, options, includeDigest)
+      }
+      catch (error) {
+        const path = typeof error === "object" && error !== null ? interruptedRemovals.get(error) : undefined
+        if (!path || completed.has(path)) throw error
+        completed.add(path)
+        await this.#completeInterruptedRemoval(path)
+      }
+    }
+  }
+
+  async #listOnce(prefix: string, options: ListOptions, includeDigest: boolean): Promise<WorkspaceEntry[]> {
     await this.#assertPathComponents(prefix)
     const normalizedPrefix = normalizeWorkspacePath(prefix)
     const current = normalizedPrefix ? resolveInside(this.root, normalizedPrefix) : this.root
@@ -1225,6 +1395,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
 
   async removeEmptyDirectory(path: string): Promise<void> {
     await this.#pathLock(this.root, path, async () => {
+      if (!normalizeWorkspacePath(path)) return
       await this.#assertPathComponents(path, false)
       const absolute = resolveInside(this.root, path)
       const info = await lstat(absolute).catch((error: NodeJS.ErrnoException) => {
@@ -1330,11 +1501,23 @@ class LocalWorkspaceStore implements WorkspaceStore {
   }
 
   async setMeta(key: string, value: unknown): Promise<void> {
+    await this.#setMetaEntries({ [key]: value })
+  }
+
+  async #setMetaEntries(entries: Readonly<Record<string, unknown>>): Promise<void> {
     await this.#pathLock(this.root, ".vitehub/metadata", async () => {
       const metadata = new Map(await this.#readMeta())
-      metadata.set(key, value)
+      for (const [key, value] of Object.entries(entries)) metadata.set(key, value)
       await this.#writeMeta(metadata)
     })
+  }
+
+  async writeFiles(files: readonly WorkspaceFile[], meta?: Readonly<Record<string, unknown>>, onWrite?: (path: string) => void): Promise<void> {
+    for (const file of files) {
+      await this.#pathLock(this.root, file.path, () => this.#writeFile(file.path, file, true))
+      onWrite?.(file.path)
+    }
+    if (meta && Object.keys(meta).length) await this.#setMetaEntries(meta)
   }
 
   async #createSnapshot(name?: string): Promise<WorkspaceSnapshot> {

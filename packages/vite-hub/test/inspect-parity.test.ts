@@ -26,7 +26,7 @@ const sectionByKind = {
   database: "databases",
   queue: "queues",
   "rate-limit": "rate-limits",
-  sandbox: "sandboxes",
+  "sandbox-task": "sandbox-tasks",
   schedule: "schedules",
   workflow: "workflows",
   workspace: "workspaces",
@@ -37,17 +37,17 @@ describe("Definition inspection parity", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-inspect-parity-"))
     directories.push(root)
     await writeProjectFile(root, "package.json", "{}\n")
-    await writeProjectFile(root, "server/databases/config.ts", "export default defineDatabase({ schema: { notes } })\n")
+    await writeProjectFile(root, "server/databases/default.ts", "export default defineDatabase({ schema: { notes } })\n")
     await writeProjectFile(root, "server/queues/email.ts", "export default defineQueue({ handler() {} })\n")
     await writeProjectFile(root, "server/api/login.post.ts", 'export default defineHandler(async (event) => { await requireRateLimit(event, "login", { limit: 5, window: "1m" }) })\n')
-    await writeProjectFile(root, "src/runner.sandbox.ts", "export default defineSandbox({ run: async () => ({}) })\n")
-    await writeProjectFile(root, "server/schedules/adhoc.ts", "export default defineScheduleTarget({ handler() {} })\n")
-    await writeProjectFile(root, "server/workflows/welcome.ts", "export default defineWorkflow(async () => {})\n")
-    await writeProjectFile(root, "server/workspaces/docs/config.ts", "export default defineWorkspace({ store: { provider: 'memory' } })\n")
+    await writeProjectFile(root, "src/runner.sandbox-task.ts", "export default defineSandboxTask({ handler: async () => ({}) })\n")
+    await writeProjectFile(root, "server/schedules/adhoc.ts", "export default defineSchedule({ cron: '0 9 * * *', handler() {} })\n")
+    await writeProjectFile(root, "server/workflows/welcome.ts", "export default defineWorkflow({ handler: async () => {} })\n")
+    await writeProjectFile(root, "server/workspaces/docs/config.ts", "export default { store: { driver: 'memory' } }\n")
 
     const config = await resolveConfig({
       logLevel: "silent",
-      plugins: [vitehub({ blob: false, console: false, database: true, env: false, preset: "cloudflare", queue: true, rateLimit: true, sandbox: true, schedule: true, workflow: true, workspace: true })],
+      plugins: [vitehub({ blob: false, console: false, database: true, env: false, host: "cloudflare", queue: true, rateLimit: true, sandboxTask: true, schedule: true, workflow: true, workspace: true })],
       root,
     }, "build")
     const inspectors = await collectViteHubDefinitionInspectors(config.plugins)
@@ -78,5 +78,102 @@ describe("Definition inspection parity", () => {
       expect(content?.kind, kind).toBe("definition-catalog")
       expect({ definitions: listed, kind: "definition-catalog" }, kind).toEqual(content)
     }
+  }, 60_000)
+
+  it("marks contributed Database tables in `vitehub inspect` and the Console", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-inspect-contributed-tables-"))
+    directories.push(root)
+    await writeProjectFile(root, "package.json", "{}\n")
+    await writeProjectFile(root, "server/databases/default.ts", "export default defineDatabase({ schema: { notes } })\n")
+    const tables = join(root, "vendor/history.mjs")
+    await writeProjectFile(root, "vendor/history.mjs", "export const historySchema = {}\n")
+    const historyOwner = {
+      name: "history-owner/vite",
+      vitehub: { databases: () => [{ definition: { export: "historySchema", module: tables }, name: "history" }] },
+    }
+
+    const config = await resolveConfig({
+      logLevel: "silent",
+      plugins: [vitehub({ blob: false, console: false, database: true, env: false, host: "node" }), historyOwner],
+      root,
+    }, "build")
+    const inspector = (await collectViteHubDefinitionInspectors(config.plugins)).find(candidate => candidate.kind === "database")
+    const listed = await inspector!.list()
+    const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, plugins: config.plugins, projectRoot: root, sections: ["databases"] })
+
+    // The Database package owns this field. The contributed schema holds no Drizzle table.
+    expect(listed[0]?.fields).toContainEqual({ label: "Contributed tables", value: `No tables from "history" (${tables}#historySchema from plugin "history-owner/vite")` })
+    expect(catalog.content.databases).toEqual({ definitions: listed, kind: "definition-catalog" })
+  }, 60_000)
+
+  it("lists contributed Workspaces in `vitehub inspect` and the Console", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-inspect-contributed-"))
+    directories.push(root)
+    await writeProjectFile(root, "package.json", "{}\n")
+    await writeProjectFile(root, "server/workspaces/docs.ts", "export default { store: { driver: 'memory' } }\n")
+    await writeProjectFile(root, "node_modules/content-owner/package.json", JSON.stringify({
+      exports: { "./workspace": "./workspace.mjs" },
+      name: "content-owner",
+      type: "module",
+    }))
+    await writeProjectFile(root, "node_modules/content-owner/workspace.mjs", "export const contentWorkspace = { store: { driver: 'memory' } }\n")
+    const contentOwner = {
+      name: "content-owner/vite",
+      vitehub: { workspaces: () => [{ definition: { export: "contentWorkspace", module: "content-owner/workspace" }, name: "content" }] },
+    }
+
+    const config = await resolveConfig({
+      logLevel: "silent",
+      plugins: [vitehub({ blob: false, console: false, env: false, host: "node", workspace: true }), contentOwner],
+      root,
+    }, "build")
+    const inspector = (await collectViteHubDefinitionInspectors(config.plugins)).find(candidate => candidate.kind === "workspace")
+    const listed = await inspector!.list()
+    const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, plugins: config.plugins, projectRoot: root, sections: ["workspaces"] })
+
+    expect(listed.map(definition => [definition.name, definition.source])).toEqual([
+      ["content", "vite-plugin-contribution"],
+      ["docs", "server-workspaces"],
+    ])
+    expect(catalog.content.workspaces).toEqual({ definitions: listed, kind: "definition-catalog" })
+  }, 60_000)
+
+  it("lists contributed Schedules in `vitehub inspect` and the Console", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-inspect-contributed-schedule-"))
+    directories.push(root)
+    await writeProjectFile(root, "package.json", "{}\n")
+    await writeProjectFile(root, "server/schedules/report.ts", "export default defineSchedule({ cron: '0 9 * * *', handler() {} })\n")
+    await writeProjectFile(root, ".vitehub/content/publish-schedule.ts", "export default defineSchedule({ cron: '*/5 * * * *', manual: true, handler() {} })\n")
+    const contentOwner = {
+      name: "content-owner/vite",
+      vitehub: { schedules: () => [{ definition: { module: join(root, ".vitehub/content/publish-schedule.ts") }, name: "content/publish", reason: "The cms preset publishes due documents." }] },
+    }
+
+    const config = await resolveConfig({
+      logLevel: "silent",
+      plugins: [vitehub({ blob: false, console: false, env: false, host: "node", schedule: { runtime: { driver: "process" } } }), contentOwner],
+      root,
+    }, "build")
+    const inspector = (await collectViteHubDefinitionInspectors(config.plugins)).find(candidate => candidate.kind === "schedule")
+    const listed = await inspector!.list()
+    const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, plugins: config.plugins, projectRoot: root, sections: ["schedules"] })
+
+    expect(listed.map(definition => [definition.name, definition.source])).toEqual([
+      ["content/publish", "vite-plugin-contribution"],
+      ["report", "server-schedules"],
+    ])
+    expect(listed[0]!.fields).toEqual(expect.arrayContaining([
+      { label: "Contributed by", value: "content-owner/vite" },
+      { label: "Reason", value: "The cms preset publishes due documents." },
+    ]))
+    const content = catalog.content.schedules
+    expect(content?.kind).toBe("record-table")
+    if (content?.kind !== "record-table") return
+    expect(content.records.map(record => record.id)).toEqual(["definition:content/publish", "definition:report"])
+    expect(content.records[0]?.fields).toEqual(expect.arrayContaining([...listed[0]!.fields]))
+    expect(catalog.manualSchedules).toEqual([
+      { handler: join(root, ".vitehub/content/publish-schedule.ts"), name: "content/publish" },
+      { handler: join(root, "server/schedules/report.ts"), name: "report" },
+    ])
   }, 60_000)
 })

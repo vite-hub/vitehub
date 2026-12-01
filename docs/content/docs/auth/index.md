@@ -1,95 +1,133 @@
 ---
 title: Auth
+layout: landing
 navigation.title: Overview
-description: Configure Better Auth server behavior, route exposure, runtime options, and session checks.
+description: Add sign-up, sign-in, and protected routes to your app with Better Auth, from one server file.
 navigation.order: 1
 icon: i-lucide-shield-check
 ---
 
-::product-hero{tagline="Better Auth sessions and route guards from one Auth Definition that ViteHub discovers and mounts for your host." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
-  :::code-group
-  ```ts [Definition]
-  import { defineAuth } from '@vite-hub/auth'
+::product-hero{tagline="Add sign-in and user sessions to your app with Better Auth, set up from one server file." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
+  :hero-figure{name="auth"}
+::
 
-  export default defineAuth(({ env, requestOrigin }) => ({
-    appName: 'Acme',
-    baseURL: requestOrigin,
-    secret: env.auth.secret.unseal(),
-    socialProviders: {
-      github: {
-        clientId: env.auth.github.clientId,
-        clientSecret: env.auth.github.clientSecret.unseal(),
-      },
-    },
-  }))
-  ```
+::code-tree
+```ts [server/auth.ts]
+import { defineAuth } from 'vite-hub/auth'
 
-  ```ts [Route]
-  import { auth } from '@vite-hub/auth/server'
+// Sign-up, sign-in, and session routes
+// appear under /api/auth.
+export default defineAuth({
+  appName: 'Acme',
+  emailAndPassword: { enabled: true },
+  access: {
+    // Requests to these APIs need a session
+    routes: ['/api/admin/**'],
+  },
+})
+```
 
-  export default defineEventHandler(async (event) => {
-    const headers = new Headers(getRequestHeaders(event))
+```ts [server/api/profile.get.ts]
+import { defineEventHandler } from 'h3'
+import { withAuth } from 'vite-hub/auth/server'
 
-    return auth.api.getSession({ headers })
-  })
-  ```
+// Runs only when the user is signed in
+export default defineEventHandler(
+  withAuth((_event, { user }) => ({
+    id: user.id,
+    email: user.email,
+  })),
+)
+```
 
-  ```ts [Access]
-  import { defineAuth } from '@vite-hub/auth'
+```vue [src/components/SignOutButton.vue]
+<script setup lang="ts">
+import { useUserSession } from 'vite-hub/auth/vue'
 
-  export default defineAuth({
-    access: {
-      routes: [
-        {
-          route: '/_vitehub/**',
-          authorize: ({ user }) => user.isAdmin === true,
-        },
-        {
-          route: '/api/_vitehub/console/**',
-          authorize: ({ user }) => user.isAdmin === true,
-        },
-      ],
-    },
-  })
-  ```
+// Session state in the browser
+const { loggedIn, user, signOut } = useUserSession()
+</script>
 
-  ```ts [Agent]
-  import { defineAgent } from '@vite-hub/agent'
-  import { authenticated } from '@vite-hub/auth/agent'
+<template>
+  <button v-if="loggedIn" @click="signOut()">
+    Sign out {{ user?.name }}
+  </button>
+</template>
+```
 
-  export default defineAgent({
-    invoker: authenticated(),
-    driver: {
-      run: ({ invoker }) => ({ invoker }),
-    },
-  })
-  ```
+:::framework{name="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: { auth: true },
+})
+```
+:::
+:::framework{name="Nitro"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { nitro } from 'nitro/vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({ auth: true }),
+    nitro(),
+  ],
+})
+```
+:::
+:::framework{name="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({ auth: true }),
+  ],
+})
+```
+:::
+::
+
+::product-features
+  :::product-feature-item{title="One file sets up sign-in" icon="i-lucide-file-code-2" to="/docs/auth/configure#auth-definition"}
+  Add `server/auth.ts` to get sign-up, sign-in, and session routes under `/api/auth`.
+  :::
+
+  :::product-feature-item{title="Protect a route" icon="i-lucide-lock" to="/docs/auth/server-api#use-it-at-runtime"}
+  Wrap a handler in `withAuth()` so only signed-in users can call it.
+  :::
+
+  :::product-feature-item{title="Protect a Nuxt page" icon="i-lucide-file-lock" to="/docs/auth/protect-pages"}
+  Set `definePageMeta({ auth: 'user' })` to send signed-out visitors to the login page.
+  :::
+
+  :::product-feature-item{title="Decide who gets in" icon="i-lucide-shield-check" to="/docs/auth/server-api#authorize-access-routes"}
+  Check roles in `authorize` and return `false` to reject with `403`.
+  :::
+
+  :::product-feature-item{title="Session state in Vue" icon="i-lucide-user-check" to="/docs/auth/server-api#use-it-at-runtime"}
+  `useUserSession()` gives you the user, `loggedIn`, and sign-in and sign-out helpers.
+  :::
+
+  :::product-feature-item{title="Keep secrets out of your code" icon="i-lucide-key-round" to="/docs/auth/configure#runtime-options"}
+  Read your auth secret and OAuth keys from server environment variables at request time.
+  :::
+
+  :::product-feature-item{title="Add a database for production" icon="i-lucide-database" to="/docs/auth/configure#keep-users-in-the-app-database"}
+  `authDatabase()` adds the Better Auth tables to your app Database.
   :::
 ::
 
+::agent-only{skill="auth"}
+Use Auth when the application needs sign-in, sessions, route protection, or Better Auth server plugins. Auth owns identity and session state. It does not automatically protect Agent, Console, or primitive routes.
 
-::product-features
-  :::product-feature-item{title="Read the session in any server route" icon="i-lucide-user-check" to="/docs/auth/server-api"}
-  Better Auth at `/api/auth/**`; guard routes with `withAuth()`.
-  :::
+Keep route access explicit. Configure the Auth Definition and its `access` policy, then mount the route through the Vite or Nuxt integration. Keep application authorization in the route or Capability that uses the session.
 
-  :::product-feature-item{title="Guard listed routes, decide roles in code" icon="i-lucide-shield-check" to="/docs/auth/server-api#authorize-access-routes"}
-  `authorize` returns `true`, `false` for `403`, or a `Response`.
-  :::
+Treat local session storage as development state unless the selected provider
+gives it durable storage. A signed-in user is not automatically an Agent Invoker.
 
-  :::product-feature-item{title="Secrets come from Server Env at request time" icon="i-lucide-key-round" to="/docs/auth/configure#runtime-options"}
-  Read `secret` and `baseURL` from Server Env, never Public Env.
-  :::
-
-  :::product-feature-item{title="Placement metadata is not a database adapter" icon="i-lucide-database" to="/docs/auth/configure#storage-placement-metadata"}
-  Return a concrete Better Auth adapter to persist sessions.
-  :::
-
-  :::product-feature-item{title="Map the signed-in user to an Agent Invoker" icon="i-lucide-bot" to="/docs/getting-started/concepts/auth-users-and-agent-invokers"}
-  `authenticated()` maps the session to an `authUser` Invoker.
-  :::
-
-  :::product-feature-item{title="Sessions carry identity" icon="i-lucide-user-round-check" to="/docs/auth/server-api"}
-  Route guards can read the authenticated user without provider details.
-  :::
+Prove the flow with a real sign-in or session lookup, then request a protected route and inspect the generated route or provider output for the selected host.
 ::

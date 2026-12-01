@@ -1,4 +1,3 @@
-import { hasRuntimeType } from "./internal/runtime-type.ts"
 import type {
   AgentHookObserver,
   AgentHookObserverEvent,
@@ -10,14 +9,14 @@ import { normalizeRuntimeDiagnosticError } from "@vite-hub/runtime"
 function observerList(hooks?: AgentHookObserverHooks): AgentHookObserver[] {
   const observers = hooks?.["hook:observe"]
   if (!observers) return []
-  return hasRuntimeType(observers, "function") ? [observers] : [...observers]
+  return typeof observers === "function" ? [observers] : [...observers]
 }
 
 function errorMetadata(error: unknown): AgentHookObserverEvent["error"] {
   return normalizeRuntimeDiagnosticError(error, { maxDepth: 4, maxErrors: 8, maxStringLength: 512 })
 }
 
-export async function notifyAgentHookObservers(
+async function notifyAgentHookObservers(
   hooks: AgentHookObserverHooks | undefined,
   event: AgentHookObserverEvent,
 ): Promise<void> {

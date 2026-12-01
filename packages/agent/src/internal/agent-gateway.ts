@@ -1,166 +1,131 @@
-import { resolveRuntimeValue } from "@vite-hub/runtime"
+import { aiGatewayHarnessRoute, aiGatewayHarnessRoutes } from "@vite-hub/gateways"
+import { aiGatewaySupports, isChatGPTGateway, normalizeAiGateway, resolveAiGatewayRoute } from "@vite-hub/gateways/internal"
+import { mkdir, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
+import { resolveChatGPTGateway } from "./chatgpt-gateway.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { codexConfigArg } from "./codex-launch-args.ts"
-import { hasRuntimeType, isRuntimeRecord } from "./runtime-type.ts"
-import type { AgentDriverGateway, AgentDriverGatewaySecret, AgentProviderCredentialContext, BuiltInAgentDriverName } from "../types.ts"
+import { gatewayEnvValue } from "./gateway-env.ts"
+import { providerHarnessProfile } from "./provider-profiles.ts"
+import type { AiGatewayDefinition, AiGatewayRoute, ChatGPTGateway } from "@vite-hub/gateways"
+import type { AiGatewayResolvedRoute } from "@vite-hub/gateways/internal"
+import type { ChatGPTCredential } from "@vite-hub/connections/agent"
+import type { AgentProviderCredentialContext, BuiltInAgentDriverName } from "../types.ts"
 
-const gatewayKeys = new Set(["apiKey", "apiKeyEnv", "auth", "baseURL", "headers", "name"])
-const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
-const environmentName = /^[A-Za-z_][A-Za-z0-9_]*$/
 const codexProviderId = "vitehub"
 const codexApiKeyEnvironment = "VITEHUB_GATEWAY_API_KEY"
+const gatewayProviderId = "vitehub"
+// A gateway can answer 200 and then relay an upstream error, such as `server_is_overloaded`.
+// Codex then sees a stream that closes before `response.completed`, and only Codex can retry it.
+// Its default of 5 retries backs off for about 6 seconds in total; 10 backs off for about 3.5 minutes.
+const codexGatewayStreamRetries = 10
 
 export interface ResolvedAgentDriverGateway {
+  /** Runtime-only grant. Never forward this object to the provider process. */
+  chatgpt?: ChatGPTCredential
   /** Values for the provider process. Every value is a secret. */
   environment: Record<string, string>
   /** Codex `-c` overrides that select the gateway. */
   launchArgs?: string
+  /** Files for a folder that ViteHub creates and names in `env`. They reference secrets through the environment and hold none. */
+  home?: { env: string, files: Readonly<Record<string, string>> }
+  /** The model id the session selects when the gateway configuration renames `driver.model`. */
+  model?: string
 }
 
-function invalid(message: string): never {
-  throw agentDiagnostics.AGENT_R0975({ message: `[vitehub] ${message}` })
+/** The model the provider session selects. */
+export function agentDriverSessionModel(gateway: ResolvedAgentDriverGateway | undefined, model: string | undefined): string | undefined {
+  return gateway?.model ?? model
 }
 
-function validBaseURL(name: string, driver: string, url: unknown, fail: (message: string) => never): string {
-  if (!hasRuntimeType(url, "string") || !URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) {
-    fail(`Gateway "${name}" baseURL.${driver} must be an http or https URL.`)
+/**
+ * Provider settings that let an ACP harness select the gateway's model. The harness lists only the models of its own service,
+ * and the provider runtime rejects a model outside that list unless the settings name it as a custom model.
+ */
+export function withAgentDriverGatewayModel(driver: BuiltInAgentDriverName, gateway: ResolvedAgentDriverGateway | undefined, model: string | undefined, settings: Record<string, unknown>): Record<string, unknown> {
+  const sessionModel = agentDriverSessionModel(gateway, model)
+  if (!gateway || !sessionModel || providerHarnessProfile(driver).runtimeKind !== "acp") return settings
+  const customModels = Array.isArray(settings.customModels) ? settings.customModels : []
+  return { ...settings, customModels: [...customModels, sessionModel] }
+}
+
+/** True when `driver.gateway` moves the harness Home into the Invocation's temporary root, so the native sessions there end with the Invocation. */
+export function agentDriverGatewayReplacesHome(driver: BuiltInAgentDriverName): boolean {
+  const { gateway, home } = providerHarnessProfile(driver)
+  return Boolean(home && gateway?.ownedEnv.includes(home.env))
+}
+
+/** Validate a gateway for `driver.gateway` and keep its Driver routes. */
+export function normalizeAgentDriverGateway(value: unknown): AiGatewayDefinition | ChatGPTGateway {
+  return isChatGPTGateway(value) ? Object.freeze({ ...value }) : normalizeAiGateway(value)
+}
+
+/** Fail at definition time when a gateway cannot serve the selected Driver. Returns the route that serves it. */
+export function assertAgentDriverGatewaySupports(gateway: AiGatewayDefinition | ChatGPTGateway, driver: BuiltInAgentDriverName, settings?: Record<string, unknown>): AiGatewayRoute | undefined {
+  const profile = providerHarnessProfile(driver)
+  if (driver === "opencode" && settings?.serverUrl !== undefined) {
+    throw agentDiagnostics.AGENT_OPENCODE_SERVER_GATEWAY_UNSUPPORTED()
   }
-  return url.replace(/\/+$/, "")
-}
-
-function isSecretInput(value: unknown): boolean {
-  return hasRuntimeType(value, "string")
-    || hasRuntimeType(value, "function")
-    || (isRuntimeRecord(value) && (hasRuntimeType(value.unseal, "function") || hasRuntimeType(value.resolve, "function")))
-}
-
-// An explicit undefined secret, such as an unset optional Server Env value, must fail the
-// invocation rather than fall back to another credential.
-const missingSecret = () => undefined
-
-/** Validate a gateway definition and return a frozen copy. */
-export function normalizeAgentDriverGateway(value: unknown): AgentDriverGateway {
-  if (!isRuntimeRecord(value) || Array.isArray(value)) invalid("A driver gateway must be an object.")
-  const unknown = Object.keys(value).filter(key => !gatewayKeys.has(key))
-  if (unknown.length) invalid(`A driver gateway does not support: ${unknown.join(", ")}.`)
-  if (!hasRuntimeType(value.name, "string") || !value.name.trim()) invalid("A driver gateway name must be a non-empty string.")
-  const name = value.name.trim()
-  if (!isRuntimeRecord(value.baseURL) || Array.isArray(value.baseURL)) invalid(`Gateway "${name}" baseURL must be an object keyed by Driver.`)
-  const baseURL: AgentDriverGateway["baseURL"] = {}
-  for (const [driver, url] of Object.entries(value.baseURL)) {
-    if (driver !== "codex" && driver !== "claude-code") invalid(`Gateway "${name}" baseURL has an unknown Driver "${driver}". Use "codex" or "claude-code".`)
-    if (url === undefined) continue
-    if (hasRuntimeType(url, "function") || (isRuntimeRecord(url) && hasRuntimeType(url.resolve, "function"))) {
-      // SAFETY: The resolver shape is checked above; its URL is validated when an invocation resolves it.
-      baseURL[driver] = url as NonNullable<AgentDriverGateway["baseURL"][typeof driver]>
-      continue
+  if (driver === "kimi" && !isChatGPTGateway(gateway) && gateway.auth === "x-api-key") {
+    throw agentDiagnostics.AGENT_R0976({ message: "[vitehub] Kimi Code sends OpenAI gateway keys as Bearer tokens. Use a gateway with bearer auth." })
+  }
+  if (profile.signInOnly) {
+    const credentials = profile.authEnv.length ? ` or set ${profile.authEnv.join(" or ")} in driver.env` : ""
+    throw agentDiagnostics.AGENT_R0976({ message: `[vitehub] ${profile.displayName} signs in to its own service, so no gateway serves the ${driver} Driver. Remove driver.gateway and sign in to ${profile.displayName}${credentials}.` })
+  }
+  if (isChatGPTGateway(gateway)) {
+    if (!profile.gateway.chatgpt) throw agentDiagnostics.AGENT_R0976({ message: `[vitehub] The ChatGPT plan gateway does not serve the ${driver} Driver. Use codexDriver({ gateway: chatgpt() }) or a model-backed Driver: { model, gateway: chatgpt() }.` })
+    return
+  }
+  const route = aiGatewayHarnessRoute(gateway, driver)
+  if (!route) {
+    const routeKeys = aiGatewayHarnessRoutes[driver]
+    if (routeKeys.some(key => aiGatewaySupports(gateway, key))) {
+      throw agentDiagnostics.AGENT_R0976({ message: `[vitehub] Gateway "${gateway.name}" serves AI SDK models only, so it does not serve the ${driver} Driver. Choose a gateway that serves the Driver.` })
     }
-    baseURL[driver] = validBaseURL(name, driver, url, invalid)
+    const keys = routeKeys.map(key => `baseURL["${key}"]`).join(" or ")
+    throw agentDiagnostics.AGENT_R0976({ message: `[vitehub] Gateway "${gateway.name}" does not serve the ${driver} Driver. Set ${keys} or choose another gateway.` })
   }
-  if (!Object.keys(baseURL).length) invalid(`Gateway "${name}" must set a baseURL for "codex" or "claude-code".`)
-  if (value.auth !== undefined && value.auth !== "bearer" && value.auth !== "x-api-key") invalid(`Gateway "${name}" auth must be "bearer" or "x-api-key".`)
-  if (value.apiKey !== undefined && !isSecretInput(value.apiKey)) invalid(`Gateway "${name}" apiKey must be a string, sealed Server Env value, or resolver.`)
-  if (value.apiKeyEnv !== undefined && (!Array.isArray(value.apiKeyEnv) || !value.apiKeyEnv.every(item => hasRuntimeType(item, "string") && environmentName.test(item)))) {
-    invalid(`Gateway "${name}" apiKeyEnv must be a list of environment variable names.`)
-  }
-  const apiKey = Object.hasOwn(value, "apiKey") && value.apiKey === undefined ? missingSecret : value.apiKey
-  const apiKeyEnv = Array.isArray(value.apiKeyEnv) ? value.apiKeyEnv.filter((item): item is string => hasRuntimeType(item, "string")) : undefined
-  if (apiKey === undefined && !apiKeyEnv?.length) invalid(`Gateway "${name}" needs apiKey or apiKeyEnv.`)
-  let headers: AgentDriverGateway["headers"]
-  if (value.headers !== undefined) {
-    if (!isRuntimeRecord(value.headers) || Array.isArray(value.headers)) invalid(`Gateway "${name}" headers must be an object.`)
-    headers = {}
-    for (const [header, item] of Object.entries(value.headers)) {
-      if (!headerName.test(header)) invalid(`Gateway "${name}" header name "${header}" is not a valid HTTP header name.`)
-      if (/^(?:authorization|x-api-key)$/i.test(header)) invalid(`Gateway "${name}" sets the API key with apiKey, not with the "${header}" header.`)
-      if (item === undefined) {
-        headers[header] = missingSecret
-        continue
-      }
-      if (!isSecretInput(item)) invalid(`Gateway "${name}" header "${header}" must be a string, sealed Server Env value, or resolver.`)
-      // SAFETY: isSecretInput validated the credential input shape above.
-      headers[header] = item as NonNullable<AgentDriverGateway["headers"]>[string]
-    }
-  }
-  return Object.freeze({
-    name,
-    baseURL: Object.freeze(baseURL),
-    // SAFETY: isSecretInput validated the credential input shape above.
-    ...(apiKey === undefined ? {} : { apiKey: apiKey as AgentDriverGateway["apiKey"] }),
-    ...(apiKeyEnv === undefined ? {} : { apiKeyEnv: Object.freeze(apiKeyEnv) }),
-    ...(value.auth === undefined ? {} : { auth: value.auth }),
-    ...(headers === undefined ? {} : { headers: Object.freeze(headers) }),
-  })
+  return route
 }
 
-/** Fail at definition time when a gateway cannot serve the selected Driver. */
-export function assertAgentDriverGatewaySupports(gateway: AgentDriverGateway, driver: BuiltInAgentDriverName): void {
-  if (!gateway.baseURL[driver]) {
-    throw agentDiagnostics.AGENT_R0976({ message: `[vitehub] Gateway "${gateway.name}" does not serve the ${driver} Driver. Set baseURL["${driver}"] or choose another gateway.` })
-  }
-}
-
-async function resolveSecret(value: AgentDriverGatewaySecret, context: AgentProviderCredentialContext): Promise<string | undefined> {
-  const resolved: unknown = await resolveRuntimeValue(value, context)
-  const unseal = isRuntimeRecord(resolved) ? resolved.unseal : undefined
-  const secret = hasRuntimeType(unseal, "function") ? Reflect.apply(unseal, resolved, []) : resolved
-  return hasRuntimeType(secret, "string") && secret.trim() ? secret.trim() : undefined
-}
-
-async function resolveApiKey(gateway: AgentDriverGateway, context: AgentProviderCredentialContext): Promise<string> {
-  if (gateway.apiKey !== undefined) {
-    const apiKey = await resolveSecret(gateway.apiKey, context)
-    if (apiKey) return apiKey
-    throw agentDiagnostics.AGENT_R0977({ message: `[vitehub] Gateway "${gateway.name}" apiKey resolved to an empty value.` })
-  }
-  for (const name of gateway.apiKeyEnv || []) {
-    const value = process.env[name]?.trim()
-    if (value) return value
-  }
-  throw agentDiagnostics.AGENT_R0977({ message: `[vitehub] Gateway "${gateway.name}" needs an API key. Set ${(gateway.apiKeyEnv || []).join(" or ")}, or pass apiKey.` })
-}
-
-async function resolveHeaders(gateway: AgentDriverGateway, context: AgentProviderCredentialContext): Promise<[string, string][]> {
-  const headers: [string, string][] = []
-  for (const [name, input] of Object.entries(gateway.headers || {})) {
-    const value = await resolveSecret(input, context)
-    // Codex drops a header whose variable is unset, so a missing value would surface later as a 401 or 403 from the gateway.
-    if (!value) throw agentDiagnostics.AGENT_R0978({ message: `[vitehub] Gateway "${gateway.name}" header "${name}" resolved to an empty value.` })
-    if (/[\r\n]/.test(value)) throw agentDiagnostics.AGENT_R0978({ message: `[vitehub] Gateway "${gateway.name}" header "${name}" must not contain line breaks.` })
-    headers.push([name, value])
-  }
-  return headers
-}
-
-function codexGateway(gateway: AgentDriverGateway, baseURL: string, apiKey: string, headers: [string, string][]): ResolvedAgentDriverGateway {
-  const environment: Record<string, string> = { [codexApiKeyEnvironment]: apiKey }
-  const headerEnvironment: Record<string, string> = {}
-  if (gateway.auth === "x-api-key") headerEnvironment["x-api-key"] = codexApiKeyEnvironment
-  headers.forEach(([name, value], index) => {
+function headerVariables(headers: AiGatewayResolvedRoute["headers"]): { environment: Record<string, string>, names: [string, string][] } {
+  const environment: Record<string, string> = {}
+  const names = headers.map(([name, value], index): [string, string] => {
     const variable = `VITEHUB_GATEWAY_HEADER_${index}`
     environment[variable] = value
-    headerEnvironment[name] = variable
+    return [name, variable]
   })
+  return { environment, names }
+}
+
+/** The provider environment and launch arguments that send Codex to a gateway route. */
+export function codexGateway(gateway: AiGatewayDefinition, { apiKey, auth, baseURL, headers }: AiGatewayResolvedRoute): ResolvedAgentDriverGateway {
+  const extra = headerVariables(headers)
+  const headerEnvironment: Record<string, string> = {}
+  if (auth === "x-api-key") headerEnvironment["x-api-key"] = codexApiKeyEnvironment
+  for (const [name, variable] of extra.names) headerEnvironment[name] = variable
   const provider = `model_providers.${codexProviderId}`
   const args = [
     codexConfigArg("model_provider", JSON.stringify(codexProviderId)),
     codexConfigArg(`${provider}.name`, JSON.stringify(gateway.name)),
     codexConfigArg(`${provider}.base_url`, JSON.stringify(baseURL)),
     codexConfigArg(`${provider}.wire_api`, JSON.stringify("responses")),
-    ...(gateway.auth === "x-api-key" ? [] : [codexConfigArg(`${provider}.env_key`, JSON.stringify(codexApiKeyEnvironment))]),
+    codexConfigArg(`${provider}.stream_max_retries`, String(codexGatewayStreamRetries)),
+    ...(auth === "x-api-key" ? [] : [codexConfigArg(`${provider}.env_key`, JSON.stringify(codexApiKeyEnvironment))]),
     ...(Object.keys(headerEnvironment).length
       ? [codexConfigArg(`${provider}.env_http_headers`, `{${Object.entries(headerEnvironment).map(([name, variable]) => `${JSON.stringify(name)}=${JSON.stringify(variable)}`).join(",")}}`)]
       : []),
   ]
-  return { environment, launchArgs: args.join(" ") }
+  return { environment: { [codexApiKeyEnvironment]: apiKey, ...extra.environment }, launchArgs: args.join(" ") }
 }
 
-function claudeGateway(gateway: AgentDriverGateway, baseURL: string, apiKey: string, headers: [string, string][]): ResolvedAgentDriverGateway {
+function claudeGateway({ apiKey, auth, baseURL, headers }: AiGatewayResolvedRoute): ResolvedAgentDriverGateway {
   return {
     environment: {
       ANTHROPIC_BASE_URL: baseURL,
       // Claude Code prefers ANTHROPIC_API_KEY when it is non-empty, so set only the variable for the selected header.
-      ...(gateway.auth === "x-api-key"
+      ...(auth === "x-api-key"
         ? { ANTHROPIC_API_KEY: apiKey, ANTHROPIC_AUTH_TOKEN: "" }
         : { ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: apiKey }),
       // Own this variable even without extra headers, just like the authentication variables.
@@ -169,20 +134,145 @@ function claudeGateway(gateway: AgentDriverGateway, baseURL: string, apiKey: str
   }
 }
 
-/** Resolve the gateway into the provider process environment and Codex launch arguments. */
+function opencodeGateway(gateway: AiGatewayDefinition, { apiKey, auth, baseURL, headers }: AiGatewayResolvedRoute, model: string | undefined): ResolvedAgentDriverGateway {
+  const extra = headerVariables(headers)
+  const optionHeaders = Object.fromEntries([
+    ...(auth === "x-api-key" ? [["x-api-key", `{env:${codexApiKeyEnvironment}}`]] : []),
+    ...extra.names.map(([name, variable]) => [name, `{env:${variable}}`]),
+  ])
+  const config = {
+    $schema: "https://opencode.ai/config.json",
+    provider: {
+      [gatewayProviderId]: {
+        npm: "@ai-sdk/openai-compatible",
+        name: gateway.name,
+        options: {
+          baseURL,
+          ...(auth === "x-api-key" ? {} : { apiKey: `{env:${codexApiKeyEnvironment}}` }),
+          ...(Object.keys(optionHeaders).length ? { headers: optionHeaders } : {}),
+        },
+        models: model ? { [model]: {} } : {},
+      },
+    },
+    ...(model ? { model: `${gatewayProviderId}/${model}` } : {}),
+  }
+  return {
+    environment: { [codexApiKeyEnvironment]: apiKey, ...extra.environment, OPENCODE_CONFIG_CONTENT: JSON.stringify(config) },
+    ...(model ? { model: `${gatewayProviderId}/${model}` } : {}),
+  }
+}
+
+function piGateway(gateway: AiGatewayDefinition, { apiKey, auth, baseURL, headers }: AiGatewayResolvedRoute, model: string | undefined): ResolvedAgentDriverGateway {
+  const extra = headerVariables(headers)
+  const providerHeaders = Object.fromEntries([
+    ...(auth === "x-api-key" ? [["x-api-key", `$${codexApiKeyEnvironment}`]] : []),
+    ...extra.names.map(([name, variable]) => [name, `$${variable}`]),
+  ])
+  const models = {
+    providers: {
+      [gatewayProviderId]: {
+        name: gateway.name,
+        baseUrl: baseURL,
+        api: "openai-completions",
+        apiKey: `$${codexApiKeyEnvironment}`,
+        ...(Object.keys(providerHeaders).length ? { headers: providerHeaders } : {}),
+        models: model ? [{ id: model }] : [],
+      },
+    },
+  }
+  return {
+    environment: { [codexApiKeyEnvironment]: apiKey, ...extra.environment },
+    home: { env: "PI_CODING_AGENT_DIR", files: { "models.json": `${JSON.stringify(models, null, 2)}\n` } },
+    ...(model ? { model: `${gatewayProviderId}/${model}` } : {}),
+  }
+}
+
+function geminiGateway({ apiKey, baseURL, headers }: AiGatewayResolvedRoute, model: string | undefined): ResolvedAgentDriverGateway {
+  for (const [name, value] of headers) {
+    if (name.toLowerCase() === "x-goog-api-key" || /,[^,]*:/.test(value)) {
+      throw agentDiagnostics.AGENT_R0976({ message: `[vitehub] Gemini CLI cannot use the gateway header "${name}" without changing the request headers. Remove it or choose another Driver.` })
+    }
+  }
+  const settings = {
+    security: { auth: { selectedType: "gemini-api-key" } },
+    privacy: { usageStatisticsEnabled: false },
+    general: { disableAutoUpdate: true },
+    ...(model ? { model: { name: model } } : {}),
+  }
+  return {
+    environment: {
+      GEMINI_API_KEY: apiKey,
+      GEMINI_API_KEY_AUTH_MECHANISM: "x-goog-api-key",
+      GOOGLE_GEMINI_BASE_URL: baseURL,
+      GEMINI_CLI_CUSTOM_HEADERS: headers.map(([name, value]) => `${name}: ${value}`).join(","),
+    },
+    home: { env: "GEMINI_CLI_HOME", files: { ".gemini/settings.json": `${JSON.stringify(settings, null, 2)}\n` } },
+  }
+}
+
+function kimiGateway(gateway: AiGatewayDefinition, { apiKey, baseURL, headers }: AiGatewayResolvedRoute, model: string | undefined): ResolvedAgentDriverGateway {
+  if (!model) throw agentDiagnostics.AGENT_R0976({ message: "[vitehub] Kimi Code needs driver.model with driver.gateway. Set it to a model the gateway serves." })
+  const alias = `${gatewayProviderId}/${model}`
+  const config = [
+    `default_model = ${JSON.stringify(alias)}`,
+    "",
+    `[providers.${gatewayProviderId}]`,
+    `type = "openai"`,
+    `base_url = ${JSON.stringify(baseURL)}`,
+    `api_key_env = ${JSON.stringify(codexApiKeyEnvironment)}`,
+    "",
+    `[models.${JSON.stringify(alias)}]`,
+    `provider = ${JSON.stringify(gatewayProviderId)}`,
+    `model = ${JSON.stringify(model)}`,
+    `display_name = ${JSON.stringify(`${model} (${gateway.name})`)}`,
+    "max_context_size = 131072",
+    `capabilities = ["tool_use"]`,
+    "",
+  ].join("\n")
+  return {
+    environment: {
+      [codexApiKeyEnvironment]: apiKey,
+      KIMI_CODE_CUSTOM_HEADERS: headers.map(([name, value]) => `${name}: ${value}`).join("\n"),
+    },
+    home: { env: "KIMI_CODE_HOME", files: { "config.toml": config } },
+    model: alias,
+  }
+}
+
+/** Resolve the gateway into the provider process environment and Codex launch arguments. Preset values come from Server Env. */
 export async function resolveAgentDriverGateway(
-  gateway: AgentDriverGateway,
+  gateway: AiGatewayDefinition | ChatGPTGateway,
   driver: BuiltInAgentDriverName,
   context: AgentProviderCredentialContext,
+  options: { model?: string, providerSettings?: Record<string, unknown> } = {},
 ): Promise<ResolvedAgentDriverGateway> {
-  assertAgentDriverGatewaySupports(gateway, driver)
-  const baseURL = validBaseURL(gateway.name, driver, await resolveRuntimeValue(gateway.baseURL[driver], context), (message) => {
-    throw agentDiagnostics.AGENT_R0980({ message: `[vitehub] ${message}` })
+  const routeKey = assertAgentDriverGatewaySupports(gateway, driver, options.providerSettings)
+  if (isChatGPTGateway(gateway)) return await resolveChatGPTGateway(gateway, context)
+  const profile = providerHarnessProfile(driver)
+  if (profile.signInOnly || !routeKey) throw agentDiagnostics.AGENT_R0976({ message: `[vitehub] Gateway "${gateway.name}" does not serve the ${driver} Driver.` })
+  const route = await resolveAiGatewayRoute(gateway, routeKey, {
+    ...context,
+    env: async (preset, field) => await gatewayEnvValue(preset, field, context),
   })
-  const [apiKey, headers] = await Promise.all([resolveApiKey(gateway, context), resolveHeaders(gateway, context)])
-  return driver === "codex"
-    ? codexGateway(gateway, baseURL, apiKey, headers)
-    : claudeGateway(gateway, baseURL, apiKey, headers)
+  switch (profile.gateway.delivery) {
+    case "codex-config": return codexGateway(gateway, route)
+    case "anthropic-env": return claudeGateway(route)
+    case "opencode-config": return opencodeGateway(gateway, route, options.model)
+    case "pi-models": return piGateway(gateway, route, options.model)
+    case "gemini-settings": return geminiGateway(route, options.model)
+    case "kimi-config": return kimiGateway(gateway, route, options.model)
+  }
+}
+
+/** Write the gateway configuration folder to `directory` and name it in the gateway environment. */
+export async function materializeAgentDriverGatewayHome(gateway: ResolvedAgentDriverGateway, directory: string): Promise<ResolvedAgentDriverGateway> {
+  if (!gateway.home) return gateway
+  await mkdir(directory, { mode: 0o700, recursive: true })
+  for (const [path, content] of Object.entries(gateway.home.files)) {
+    await mkdir(dirname(join(directory, path)), { mode: 0o700, recursive: true })
+    await writeFile(join(directory, path), content, { mode: 0o600 })
+  }
+  return { ...gateway, environment: { ...gateway.environment, [gateway.home.env]: directory } }
 }
 
 /** Merge gateway values into the resolved `driver.env`. A gateway owns its variables. */
@@ -192,7 +282,11 @@ export function withAgentDriverGatewayEnvironment<T extends Record<string, strin
   options: { auxiliary?: boolean } = {},
 ): T | Record<string, string | undefined> | undefined {
   if (!gateway) return environment
-  const owned = [...Object.keys(gateway.environment), ...(gateway.launchArgs && !options.auxiliary ? ["T3CODE_CODEX_LAUNCH_ARGS"] : [])]
+  const owned = [
+    ...Object.keys(gateway.environment),
+    ...(gateway.home && !Object.hasOwn(gateway.environment, gateway.home.env) ? [gateway.home.env] : []),
+    ...(gateway.launchArgs && !options.auxiliary ? ["T3CODE_CODEX_LAUNCH_ARGS"] : []),
+  ]
   const conflicts = owned.filter(name => environment?.[name] !== undefined)
   if (conflicts.length) {
     throw agentDiagnostics.AGENT_R0979({ message: `[vitehub] driver.gateway sets ${conflicts.join(", ")}. Remove ${conflicts.length === 1 ? "it" : "them"} from driver.env.` })

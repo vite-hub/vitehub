@@ -1,39 +1,55 @@
 import { createServer } from "node:http"
+import { spawn } from "node:child_process"
+import { constants } from "node:fs"
+import { open, rm } from "node:fs/promises"
+import { createRequire } from "node:module"
+import { join } from "node:path"
+import { chatgptTransferSchema } from "./internal/chatgpt-transfer.ts"
 
 import * as v from "valibot"
 
+import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
+import { askOnTerminal, requireViteHubDevServerUrl } from "@vite-hub/internal/cli"
 import { isViteHubSecretEqual } from "@vite-hub/internal/secret"
+import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 
 import { isLoopbackHost } from "./api-key.ts"
+import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { CONNECTIONS_ROUTE } from "./route.ts"
 
 import type { ViteHubCliContext, ViteHubCliContributor, ViteHubCliFeature } from "@vite-hub/internal/cli"
 import type { ConnectionApproval, ConnectionInspection } from "./types.ts"
 
-type CliContext = Pick<ViteHubCliContext, "env" | "stderr" | "stdout">
+type CliContext = Pick<ViteHubCliContext, "env" | "stderr" | "stdout"> & Partial<Pick<ViteHubCliContext, "rootDir">>
 
 export interface ConnectionsCliOptions {
+  /** Asks a yes or no question. Defaults to the terminal, and to no answer without one. */
+  confirm?: (question: string) => Promise<boolean>
   fetch?: typeof fetch
+  /** Browser opener. Pass false for non-interactive callers. */
+  openBrowser?: false | ((url: string) => Promise<void>)
   /** Input for `set-key`. Defaults to `process.stdin`. */
   stdin?: AsyncIterable<string | Uint8Array> & { isTTY?: boolean }
-  /** Seconds to wait for the loopback callback. Defaults to 300. */
+  /** Seconds to wait for the loopback callback. Defaults to the time that the authorization link works, 10 minutes. */
   timeout?: number
+  /** Seconds to wait for each answer of the app. Defaults to 30, or 120 for OAuth completion. */
+  requestTimeout?: number
 }
 
 interface ParsedArgs {
-  confirm?: string
-  cookie?: string
+  credentials: Headers
   flags: Map<string, string | true>
   json: boolean
   positionals: string[]
   url: string
 }
 
-class CliError extends Error {}
+const errorBody = v.object({ code: v.optional(v.string()), fix: v.optional(v.string()), message: v.optional(v.string()) })
 
-const valueFlags = new Set(["--before", "--confirm", "--cookie", "--name", "--port", "--status", "--url"])
+const valueFlags = new Set(["--before", "--cookie", "--file", "--name", "--port", "--status", "--url"])
 
-function parse(args: string[], env: NodeJS.ProcessEnv): ParsedArgs {
+function parse(args: string[], context: CliContext): ParsedArgs {
+  const env = context.env
   const flags = new Map<string, string | true>()
   const positionals: string[] = []
   for (let index = 0; index < args.length; index += 1) {
@@ -45,25 +61,36 @@ function parse(args: string[], env: NodeJS.ProcessEnv): ParsedArgs {
     const separator = argument.indexOf("=")
     const flag = separator < 0 ? argument : argument.slice(0, separator)
     const inline = separator < 0 ? undefined : argument.slice(separator + 1)
-    if (flag === "-h" || flag === "--help" || flag === "--json") {
-      flags.set(flag === "-h" ? "--help" : flag, true)
+    if ((flag === "--yes" || flag === "-y") && inline !== undefined) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: `${flag} does not take a value.` })
+    if (flag === "-h" || flag === "--help" || flag === "--json" || flag === "--yes" || flag === "-y") {
+      flags.set(flag === "-h" ? "--help" : flag === "-y" ? "--yes" : flag, true)
       continue
     }
-    if (!valueFlags.has(flag)) throw new CliError(`Unknown option: ${flag}.`)
+    if (flag === "--confirm") throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: "--confirm <name> is now --yes. Run the command again with --yes, or without it in a terminal to answer the question." })
+    if (!valueFlags.has(flag)) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: `Unknown option: ${flag}.` })
     const value = inline ?? args[index + 1]
-    if (!value || (inline === undefined && value.startsWith("-"))) throw new CliError(`Missing value for ${flag}.`)
+    if (!value || (inline === undefined && value.startsWith("-"))) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: `Missing value for ${flag}.` })
     if (inline === undefined) index += 1
     flags.set(flag, value)
   }
-  const url = flags.get("--url")
+  const url = stringFlag(flags.get("--url")) ?? (env.VITEHUB_CONNECTIONS_URL || undefined)
+  const credentials = new Headers()
+  const cookie = stringFlag(flags.get("--cookie")) ?? env.VITEHUB_CONNECTIONS_COOKIE
+  if (cookie) credentials.set("cookie", cookie)
   return {
-    confirm: stringFlag(flags.get("--confirm")),
-    cookie: stringFlag(flags.get("--cookie")) ?? env.VITEHUB_CONNECTIONS_COOKIE,
+    credentials,
     flags,
     json: flags.has("--json"),
     positionals,
-    url: stringFlag(url) ?? (env.VITEHUB_CONNECTIONS_URL || "http://localhost:5173"),
+    get url() {
+      return url ?? devServerUrl(context)
+    },
   }
+}
+
+function devServerUrl(context: CliContext): string {
+  const roots = context.rootDir ? [...new Set([context.rootDir, resolveViteHubProjectRoot(context.rootDir)])] : []
+  return requireViteHubDevServerUrl(roots, context.env, "connections")
 }
 
 function stringFlag(value: string | true | undefined): string | undefined {
@@ -81,9 +108,9 @@ function appUrl(parsed: ParsedArgs): URL {
     url = new URL(parsed.url)
   }
   catch {
-    throw new CliError(`Invalid --url: ${parsed.url}.`)
+    throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: `Invalid --url: ${parsed.url}.` })
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new CliError("--url must use http or https.")
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: "--url must use http or https." })
   return url
 }
 
@@ -100,10 +127,18 @@ function isLoopback(url: URL): boolean {
   return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]"
 }
 
-const inspectionSchema = v.looseObject({
+const inspectionSchema = v.object({
+  connectedAt: v.optional(v.string()),
+  refreshedAt: v.optional(v.string()),
+  mcp: v.optional(v.string()),
+  docs: v.optional(v.string()),
+  expiresAt: v.optional(v.string()),
+  chatgpt: v.optional(v.object({ clientId: v.optional(v.string()), hostId: v.string(), plan: v.picklist(["enabled", "disabled"]) })),
   account: v.optional(v.looseObject({ email: v.optional(v.string()), id: v.string() })),
   actions: v.array(v.looseObject({ highRisk: v.boolean(), id: v.string(), method: v.string(), write: v.boolean() })),
-  credential: v.picklist(["api-key", "oauth2"]),
+  credential: v.picklist(["api-key", "oauth2", "chatgpt"]),
+  keySource: v.optional(v.picklist(["fallback", "stored"])),
+  keyError: v.optional(v.string()),
   name: v.string(),
   provider: v.string(),
   scopes: v.looseObject({ declared: v.array(v.string()), granted: v.array(v.string()), missing: v.array(v.string()) }),
@@ -115,47 +150,65 @@ const approvalSchema = v.looseObject({
 })
 const connectionResponse = v.looseObject({ connection: inspectionSchema })
 const approvalResponse = v.looseObject({ approval: approvalSchema, result: v.optional(v.unknown()) })
-const authorizationResponse = v.looseObject({ state: v.string(), url: v.pipe(v.string(), v.url()) })
+const authorizationResponse = v.looseObject({ expiresAt: v.pipe(v.string(), v.isoTimestamp()), state: v.string(), url: v.pipe(v.string(), v.url()) })
 const activityResponse = v.looseObject({ activity: v.array(v.looseObject({
   action: v.string(), actor: v.looseObject({ id: v.string(), kind: v.string() }), id: v.string(),
   operation: v.optional(v.string()), outcome: v.string(), timestamp: v.string(),
 })) })
 
-async function request<T>(parsed: ParsedArgs, options: ConnectionsCliOptions, body: Record<string, unknown>, schema: v.BaseSchema<unknown, T, v.BaseIssue<unknown>>, redirect?: RequestInit["redirect"]): Promise<T> {
+const managementRouteFix = "If the management route is not mounted, configure `connections: { management: { actor } }` in the production build. See https://vitehub.dev/docs/connections/server-api#management-routes."
+
+function statusFix(status: number, code: string | undefined): string | undefined {
+  if (status === 401 || status === 403) return "Pass --cookie (or set VITEHUB_CONNECTIONS_COOKIE) with a session that the app's Connections actor accepts."
+  if (status === 404 && !code) return managementRouteFix
+  return undefined
+}
+
+async function request<T>(parsed: ParsedArgs, options: ConnectionsCliOptions, body: Record<string, unknown>, schema: v.BaseSchema<unknown, T, v.BaseIssue<unknown>>, redirect: RequestInit["redirect"] = "manual"): Promise<T> {
   const base = appUrl(parsed)
   const endpoint = managementUrl(base)
+  const seconds = options.requestTimeout ?? (body.action === "complete" ? 120 : 30)
   let response: Response
+  let text: string
   try {
     const init: RequestInit = {
       body: JSON.stringify(body),
       headers: {
+        ...Object.fromEntries(parsed.credentials),
         "content-type": "application/json",
         origin: base.origin,
-        ...(parsed.cookie ? { cookie: parsed.cookie } : {}),
       },
       method: "POST",
+      redirect,
+      signal: AbortSignal.timeout(seconds * 1_000),
     }
-    if (redirect) init.redirect = redirect
     response = await (options.fetch ?? fetch)(endpoint, init)
+    text = await response.text()
   }
-  catch {
-    throw new CliError(`Could not reach ${endpoint.origin}. Start the development server, or pass --url.`)
+  catch (error) {
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw connectionsErrorDiagnostics.CONNECTIONS_CLI_SERVER_UNREACHABLE({ problem: `${endpoint.origin} did not answer in ${seconds} seconds. If the server is restarting, wait until it is ready, then run the command again.` })
+    }
+    throw connectionsErrorDiagnostics.CONNECTIONS_CLI_SERVER_UNREACHABLE({ problem: `Could not reach ${endpoint.origin}. Start the development server, or pass --url.` })
   }
-  const text = await response.text()
   let value: unknown
   try {
     value = JSON.parse(text)
   }
   catch {
-    throw new CliError(`${endpoint.href} returned ${response.status} without a Connections response. Check that the app uses Connections and that the management API is mounted.`)
+    if (response.status !== 404) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_SERVER_UNREACHABLE({ problem: `${endpoint.href} returned ${response.status} without a Connections response. Check that the app uses Connections and that the management API is mounted.` })
   }
   if (!response.ok) {
-    const parsedError = v.safeParse(v.object({ error: v.object({ code: v.optional(v.string()), message: v.optional(v.string()) }) }), value)
-    const error = parsedError.success ? parsedError.output.error : undefined
-    throw new CliError(`${error?.message ?? `Request failed with ${response.status}.`}${error?.code ? ` (${error.code})` : ""}`)
+    const parsedError = v.safeParse(v.object({ error: errorBody }), value)
+    const topLevel = v.safeParse(errorBody, value)
+    const error = parsedError.success ? parsedError.output.error : topLevel.success ? topLevel.output : undefined
+    const fix = response.status === 404 && error?.code === "CONSOLE_NOT_FOUND"
+      ? managementRouteFix
+      : error?.fix ?? statusFix(response.status, error?.code)
+    throw connectionsErrorDiagnostics.CONNECTIONS_CLI_REQUEST_FAILED({ problem: `${error?.message ?? `Request failed with ${response.status}.`}${error?.code ? ` (${error.code})` : ""}${fix ? `\n${fix}` : ""}` })
   }
   const result = v.safeParse(schema, value)
-  if (!result.success) throw new CliError(`${endpoint.href} returned an invalid Connections response.`)
+  if (!result.success) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_SERVER_UNREACHABLE({ problem: `${endpoint.href} returned an invalid Connections response.` })
   return result.output
 }
 
@@ -167,6 +220,8 @@ function describeConnection(connection: ConnectionInspection): string {
   const lines = [
     `${connection.name}  ${connection.provider}  ${connection.status}${connection.account?.email ? `  ${connection.account.email}` : ""}`,
   ]
+  if (connection.chatgpt) lines.push(`  plan: ${connection.chatgpt.plan}`, `  expires: ${connection.expiresAt ?? "none"}`, `  host: ${connection.chatgpt.hostId}`, `  client: ${connection.chatgpt.clientId ?? "not registered"}`)
+  if (connection.keySource === "fallback") lines.push(connection.keyError ? `  key: provider fallback failed (${connection.keyError})` : "  key: provider fallback")
   if (connection.scopes.missing.length) lines.push(`  missing scopes: ${connection.scopes.missing.join(" ")}`)
   return lines.join("\n")
 }
@@ -175,22 +230,31 @@ function describeApproval(approval: ConnectionApproval): string {
   return `${approval.id}  ${approval.status}  ${approval.name}  ${approval.action}  ${approval.actor}  ${approval.createdAt}`
 }
 
-/** Read a piped key. A key in an argument would stay in the shell history. */
+function warnMissingCodex(connection: ConnectionInspection, parsed: ParsedArgs, context: CliContext): void {
+  if (connection.credential !== "chatgpt" || !isLoopback(appUrl(parsed))) return
+  try {
+    createRequire(join(context.rootDir ?? process.cwd(), "package.json")).resolve("@openai/codex/bin/codex.js")
+  }
+  catch {
+    context.stderr.write("Codex is not installed in this app, so an Agent with the ChatGPT gateway cannot answer. Run `pnpm add @openai/codex`, then restart the server. The gateway does not use a codex command from PATH.\n")
+  }
+}
+
 async function readKey(options: ConnectionsCliOptions): Promise<string> {
   const stdin = options.stdin ?? process.stdin
-  if (stdin.isTTY) throw new CliError("Pipe the key on stdin, for example: printf %s \"$KEY\" | vitehub connections set-key <name>")
+  if (stdin.isTTY) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: "Pipe the key on stdin, for example: printf %s \"$KEY\" | vitehub connections set-key <name>" })
   const decoder = new TextDecoder()
   let text = ""
   for await (const chunk of stdin) text += v.is(v.string(), chunk) ? chunk : decoder.decode(chunk, { stream: true })
   text += decoder.decode()
   const key = text.trim()
-  if (!key) throw new CliError("The key on stdin is empty.")
+  if (!key) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: "The key on stdin is empty." })
   return key
 }
 
 function requireName(parsed: ParsedArgs, command: string): string {
   const name = parsed.positionals[0]
-  if (!name) throw new CliError(`${command} requires a Connection name.`)
+  if (!name) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: `${command} requires a Connection name.` })
   return name
 }
 
@@ -198,14 +262,25 @@ function port(parsed: ParsedArgs): number {
   const value = flag(parsed, "--port")
   if (value === undefined) return 0
   const result = Number(value)
-  if (!Number.isSafeInteger(result) || result < 1 || result > 65_535) throw new CliError("--port requires a TCP port.")
+  if (!Number.isSafeInteger(result) || result < 1 || result > 65_535) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: "--port requires a TCP port." })
   return result
 }
 
+async function openBrowser(url: string): Promise<void> {
+  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open"
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(command, [url], { stdio: "ignore" })
+    child.once("error", reject)
+    child.once("exit", code => code === 0 ? resolve() : reject(new Error("Browser unavailable")))
+  })
+}
+
+type Callback = { code?: string, error?: string, clientId?: string, state: string }
+
 async function connectLoopback(name: string, parsed: ParsedArgs, context: CliContext, options: ConnectionsCliOptions): Promise<ConnectionInspection> {
-  let resolveCallback!: (value: { code: string, state: string }) => void
+  let resolveCallback!: (value: Callback) => void
   let rejectCallback!: (error: Error) => void
-  const callback = new Promise<{ code: string, state: string }>((resolve, reject) => {
+  const callback = new Promise<Callback>((resolve, reject) => {
     resolveCallback = resolve
     rejectCallback = reject
   })
@@ -219,37 +294,53 @@ async function connectLoopback(name: string, parsed: ParsedArgs, context: CliCon
     const state = url.searchParams.get("state")
     const code = url.searchParams.get("code")
     const done = (status: number, message: string) => outgoing.writeHead(status, { "content-type": "text/plain; charset=utf-8" }).end(`${message}\n`)
-    if (url.searchParams.get("error")) {
-      done(400, "The provider did not grant access. You can close this tab.")
-      rejectCallback(new CliError("The provider did not grant access."))
-      return
-    }
-    if (!state || !code || !isViteHubSecretEqual(state, expectedState)) {
+    const error = url.searchParams.get("error")
+    if (!state || (!code && !error) || !isViteHubSecretEqual(state, expectedState)) {
       done(400, "The authorization response does not match this request.")
       return
     }
     done(200, "Authorization received. You can close this tab and return to the terminal.")
-    resolveCallback({ code, state })
+    resolveCallback({ code: code ?? undefined, error: error ?? undefined, clientId: url.searchParams.get("client_id") ?? undefined, state })
   })
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject)
     server.listen(port(parsed), "127.0.0.1", () => resolve())
   })
-  const timeout = setTimeout(() => rejectCallback(new CliError("Timed out while waiting for the authorization callback.")), (options.timeout ?? 300) * 1_000)
+  let timeout: ReturnType<typeof setTimeout> | undefined
   try {
     const address = server.address()
-    if (!address || v.is(v.string(), address)) throw new CliError("Could not start the loopback callback server.")
+    if (!address || v.is(v.string(), address)) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_CALLBACK_FAILED({ problem: "Could not start the loopback callback server." })
     const redirectUri = `http://127.0.0.1:${address.port}/callback`
     const authorization = await request(parsed, options, { action: "authorize", name, redirectUri }, authorizationResponse)
     expectedState = authorization.state
-    context.stderr.write(`Open this URL to connect "${name}":\n\n  ${authorization.url}\n\nWaiting for ${redirectUri} ...\n`)
+    const expiresAt = new Date(authorization.expiresAt)
+    const until = expiresAt.toTimeString().slice(0, 5)
+    timeout = setTimeout(
+      () => rejectCallback(connectionsErrorDiagnostics.CONNECTIONS_CLI_CALLBACK_FAILED({ problem: `The browser did not return to ${redirectUri} before ${until}, when the link expired. Run \`vitehub connections connect ${name}\` again.` })),
+      options.timeout === undefined ? Math.max(0, expiresAt.getTime() - Date.now()) : options.timeout * 1_000,
+    )
+    const minutes = Math.round((expiresAt.getTime() - Date.now()) / 60_000)
+    context.stderr.write(`Open this URL to connect "${name}":\n\n  ${authorization.url}\n\nThe link works one time, until ${until} (${minutes} minutes).\nWaiting for ${redirectUri} ...\n`)
+    const forward = () => context.stderr.write(`If the browser runs on another computer, forward port ${address.port} first. On that computer, run:\n\n  ssh -N -L ${address.port}:127.0.0.1:${address.port} <user>@<this computer>\n\n`)
+    if (context.env.SSH_CONNECTION) forward()
+    else if (options.openBrowser !== false) void (options.openBrowser ?? openBrowser)(authorization.url).catch(forward)
     const result = await callback
     return (await request(parsed, options, { action: "complete", ...result }, connectionResponse)).connection
   }
   finally {
     clearTimeout(timeout)
-    server.close()
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
   }
+}
+
+function transferFile(parsed: ParsedArgs): string {
+  const path = flag(parsed, "--file")
+  if (!path) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: "Credential transfer requires --file <path>. Tokens are never printed." })
+  const url = appUrl(parsed)
+  if (url.protocol !== "https:" && !isLoopback(url)) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_TRANSPORT_INSECURE({ problem: "Credential transfer requires HTTPS or a loopback host." })
+  if (process.platform === "win32") throw connectionsErrorDiagnostics.CONNECTIONS_CLI_TRANSPORT_INSECURE({ problem: "Credential transfer requires owner-only POSIX file permissions." })
+  return path
 }
 
 type Command = (parsed: ParsedArgs, context: CliContext, options: ConnectionsCliOptions) => Promise<number | void>
@@ -264,14 +355,16 @@ const commands: Record<string, { description: string, run: Command, usage: strin
     },
   },
   inspect: {
-    description: "Show one Connection: account, scopes, and actions.",
+    description: "Show one Connection: account, scopes, actions, and its docs.",
     usage: "vitehub connections inspect <name> [--url <app>] [--json]",
     async run(parsed, context, options) {
       const { connection } = await request(parsed, options, { action: "inspect", name: requireName(parsed, "inspect") }, connectionResponse)
+      warnMissingCodex(connection, parsed, context)
       write(context, parsed, connection, () => [
         describeConnection(connection),
         `  granted scopes: ${connection.scopes.granted.join(" ") || "none"}`,
         ...connection.actions.map(action => `  ${action.write ? "write" : "read "}  ${action.id}${action.highRisk ? "  high risk" : ""}`),
+        ...(connection.docs ? ["", connection.docs.trim()] : []),
       ].join("\n"))
     },
   },
@@ -283,11 +376,61 @@ const commands: Record<string, { description: string, run: Command, usage: strin
       const base = appUrl(parsed)
       if (!isLoopback(base)) {
         const url = managementUrl(base, `/connect/${encodeURIComponent(name)}`)
-        write(context, parsed, { url: url.href }, () => `Open this URL while signed in to the Console:\n\n  ${url.href}`)
+        write(context, parsed, { url: url.href }, () => `Open this URL while signed in to the app:\n\n  ${url.href}`)
         return
       }
       const connection = await connectLoopback(name, parsed, context, options)
+      warnMissingCodex(connection, parsed, context)
       write(context, parsed, connection, () => `Connected. ${describeConnection(connection)}`)
+    },
+  },
+  export: {
+    description: "Move a ChatGPT grant into a protected file for transfer to another host.",
+    usage: "vitehub connections export <name> --file <path> [--url <app>]",
+    async run(parsed, context, options) {
+      const name = requireName(parsed, "export")
+      const path = transferFile(parsed)
+      const file = await open(path, "wx", 0o600)
+      let complete = false
+      try {
+        const result = await request(parsed, options, { action: "chatgpt-export", name }, v.object({ credential: chatgptTransferSchema }), "error")
+        await file.writeFile(JSON.stringify(result.credential))
+        await file.sync()
+        complete = true
+      }
+      finally {
+        await file.close()
+        if (!complete) await rm(path, { force: true })
+      }
+      context.stdout.write(`Grant moved to ${path}. Transfer it over SSH, import it on the destination, then delete the file. This host can no longer use the grant.\n`)
+    },
+  },
+  import: {
+    description: "Import a ChatGPT credential file and take ownership of refreshes.",
+    usage: "vitehub connections import <name> --file <path> [--url <app>]",
+    async run(parsed, context, options) {
+      const name = requireName(parsed, "import")
+      const path = transferFile(parsed)
+      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+      let credential: unknown
+      try {
+        const info = await file.stat()
+        if (!info.isFile() || info.size > 60 * 1024 || (info.mode & 0o077) !== 0 || info.uid !== process.getuid?.()) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_CREDENTIAL_FILE_INVALID({ problem: "Use an owner-only credential file, at most 60 KiB. Run chmod 600 on the file." })
+        try { credential = JSON.parse(await file.readFile("utf8")) }
+        catch { throw connectionsErrorDiagnostics.CONNECTIONS_CLI_CREDENTIAL_FILE_INVALID({ problem: "Invalid ChatGPT credential file." }) }
+        if (!v.is(chatgptTransferSchema, credential)) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_CREDENTIAL_FILE_INVALID({ problem: "Invalid ChatGPT credential file." })
+      }
+      finally { await file.close() }
+      const { connection } = await request(parsed, options, { action: "chatgpt-import", name, credential }, connectionResponse, "error")
+      write(context, parsed, connection, () => `Imported. ${describeConnection(connection)}\nDelete the transferred credential file.`)
+    },
+  },
+  models: {
+    description: "List models available to a ChatGPT plan Connection.",
+    usage: "vitehub connections models <name> [--url <app>] [--json]",
+    async run(parsed, context, options) {
+      const { models } = await request(parsed, options, { action: "chatgpt-models", name: requireName(parsed, "models") }, v.object({ models: v.array(v.object({ id: v.string(), name: v.string() })) }))
+      write(context, parsed, models, () => models.map(model => `${model.id}  ${model.name}`).join("\n"))
     },
   },
   "set-key": {
@@ -297,10 +440,9 @@ const commands: Record<string, { description: string, run: Command, usage: strin
       const name = requireName(parsed, "set-key")
       const base = appUrl(parsed)
       if (base.protocol !== "https:" && !isLoopbackHost(base.hostname)) {
-        throw new CliError(`set-key sends the key only over HTTPS or to a loopback host. Refusing ${base.origin}.`)
+        throw connectionsErrorDiagnostics.CONNECTIONS_CLI_TRANSPORT_INSECURE({ problem: `set-key sends the key only over HTTPS or to a loopback host. Refusing ${base.origin}.` })
       }
       const key = await readKey(options)
-      // A redirect would send the key to another URL.
       const { connection } = await request(parsed, options, { action: "set-key", key, name }, connectionResponse, "error")
       write(context, parsed, connection, () => `Key stored. ${describeConnection(connection)}`)
     },
@@ -326,7 +468,7 @@ const commands: Record<string, { description: string, run: Command, usage: strin
     async run(parsed, context, options) {
       const [subcommand, id] = parsed.positionals
       if (subcommand === "approve" || subcommand === "deny") {
-        if (!id) throw new CliError(`approvals ${subcommand} requires an approval id.`)
+        if (!id) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: `approvals ${subcommand} requires an approval id.` })
         if (subcommand === "approve") {
           const result = await request(parsed, options, { action: "approve", id }, approvalResponse)
           write(context, parsed, result, () => describeApproval(result.approval))
@@ -336,7 +478,7 @@ const commands: Record<string, { description: string, run: Command, usage: strin
         write(context, parsed, result, () => describeApproval(result.approval))
         return
       }
-      if (subcommand) throw new CliError(`Unknown approvals command: ${subcommand}.`)
+      if (subcommand) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: `Unknown approvals command: ${subcommand}.` })
       const name = flag(parsed, "--name")
       const page = await request(parsed, options, {
         action: "approvals",
@@ -350,12 +492,24 @@ const commands: Record<string, { description: string, run: Command, usage: strin
       ].join("\n"))
     },
   },
+  "rotate-key": {
+    description: "Re-encrypt stored tokens with the current key of VITEHUB_CONNECTIONS_KEYS.",
+    usage: "vitehub connections rotate-key [--url <app>] [--json]",
+    async run(parsed, context, options) {
+      const { rotation } = await request(parsed, options, { action: "rotate-key" }, v.object({ rotation: v.object({ rotated: v.number(), skipped: v.number() }) }))
+      write(context, parsed, rotation, () => `Re-encrypted ${rotation.rotated} stored ${rotation.rotated === 1 ? "value" : "values"} with the current key. ${rotation.skipped} already used it. When the deployed app runs without errors, remove the previous key from VITEHUB_CONNECTIONS_KEYS.`)
+    },
+  },
   revoke: {
     description: "Revoke the provider grant and delete the stored token.",
-    usage: "vitehub connections revoke <name> --confirm <name> [--url <app>] [--json]",
+    usage: "vitehub connections revoke <name> [--yes] [--url <app>] [--json]",
     async run(parsed, context, options) {
       const name = requireName(parsed, "revoke")
-      if (parsed.confirm !== name) throw new CliError(`Pass --confirm ${name} to revoke this Connection.`)
+      if (!parsed.flags.has("--yes")) {
+        const question = `Revoke the Connection "${name}" at ${parsed.url}? The provider grant and the stored token are deleted. [y/N] `
+        const confirmed = options.confirm ? await options.confirm(question) : (process.stdin.isTTY && process.stderr.isTTY) ? await askOnTerminal(question) : false
+        if (!confirmed) throw connectionsErrorDiagnostics.CONNECTIONS_CLI_ARGUMENTS_INVALID({ problem: `connections revoke deletes the token of "${name}" and was not confirmed. Answer y in a terminal, or run it again with --yes.` })
+      }
       const { connection } = await request(parsed, options, { action: "revoke", name }, connectionResponse)
       write(context, parsed, connection, () => `Revoked. ${describeConnection(connection)}`)
     },
@@ -371,8 +525,8 @@ function usage(): string {
     ...Object.values(commands).map(command => `  ${command.usage}`),
     "",
     "Options:",
-    "  --url <url>   App URL, including its Vite base path. Defaults to VITEHUB_CONNECTIONS_URL or http://localhost:5173.",
-    "  --cookie <value>  Console session cookie (or VITEHUB_CONNECTIONS_COOKIE) for protected apps.",
+    "  --url <url>   App URL, including its base path. Defaults to VITEHUB_CONNECTIONS_URL, then the running dev server of this project.",
+    "  --cookie <value>  App session cookie (or VITEHUB_CONNECTIONS_COOKIE) that the app's Connections actor accepts.",
     "  --port <port> Loopback callback port for connect. The OAuth client must allow http://127.0.0.1:<port>/callback.",
     "  --json        Print JSON.",
     "",
@@ -382,7 +536,7 @@ function usage(): string {
 /** Run one Connections CLI command. */
 export async function runConnectionsCli(command: string, args: string[], context: CliContext, options: ConnectionsCliOptions = {}): Promise<number> {
   try {
-    const parsed = parse(args, context.env)
+    const parsed = parse(args, context)
     const entry = commands[command]
     if (!entry || parsed.flags.has("--help")) {
       context.stdout.write(usage())
@@ -391,7 +545,13 @@ export async function runConnectionsCli(command: string, args: string[], context
     return (await entry.run(parsed, context, options)) ?? 0
   }
   catch (error) {
-    context.stderr.write(`${error instanceof CliError ? error.message : error instanceof Error ? error.message : String(error)}\n`)
+    if (error instanceof Error && "code" in error && error.code === "INTERNAL_DEV_SERVER_NOT_FOUND") {
+      context.stderr.write(`${formatRuntimeDiagnosticError(error)}\n`)
+    }
+    else {
+      const fix = connectionsErrorDiagnostics.is(error) && error.code.startsWith("CONNECTIONS_CLI_") ? error.fix : undefined
+      context.stderr.write(`${error instanceof Error ? error.message : String(error)}\n${fix ? `Fix: ${fix}\n` : ""}`)
+    }
     return 1
   }
 }

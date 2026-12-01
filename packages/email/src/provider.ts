@@ -1,11 +1,11 @@
 import type { EmailProviderError, EmailProviderErrorCode } from "./types.ts"
-import { emailErrorDiagnostics } from "./error-diagnostics.ts"
 
-const emailProviderErrorCodes = new Set<EmailProviderErrorCode>([
+const emailProviderErrorCodes: ReadonlySet<unknown> = new Set<EmailProviderErrorCode>([
   "AUTH",
   "CANCELLED",
   "INVALID_OPTIONS",
   "NETWORK",
+  "NOT_CONFIGURED",
   "PROVIDER",
   "RATE_LIMIT",
   "TIMEOUT",
@@ -18,7 +18,7 @@ export function emailProviderError(
   message: string,
   options: { cause?: unknown, retryable?: boolean, status?: number } = {},
 ): EmailProviderError {
-  return Object.assign(emailErrorDiagnostics.EMAIL_R0007({ message, cause: options.cause }), {
+  return Object.assign(new Error(message, { cause: options.cause }), {
     code,
     driver,
     name: "EmailProviderError",
@@ -28,9 +28,10 @@ export function emailProviderError(
 }
 
 export function isEmailProviderError(value: unknown): value is EmailProviderError {
-  if (!(value instanceof Error)) return false
+  if (typeof value !== "object" || value === null) return false
   const error = value as Partial<EmailProviderError>
-  return typeof error.driver === "string"
+  return typeof error.message === "string"
+    && typeof error.driver === "string"
     && error.driver.trim().length > 0
-    && emailProviderErrorCodes.has(error.code as EmailProviderErrorCode)
+    && emailProviderErrorCodes.has(error.code)
 }

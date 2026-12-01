@@ -1,11 +1,16 @@
+import { runInNewContext } from "node:vm"
+import { Response as ForeignResponse } from "@whatwg-node/node-fetch"
 import { describe, expect, it } from "vitest"
 
 import { applyStreamEvent } from "../src/messages.ts"
 import { finalChannelOutputSelectedSymbol } from "../src/internal/final-channel-output.ts"
 import { synthesizedAgentOutputSymbol } from "../src/internal/synthesized-agent-output.ts"
 import {
+  agentResultKind,
   agentToolStreamDefaults,
+  agentStreamErrorSymbol,
   finalTextFromAgentOutput,
+  resolveAgentUsageRecord,
   streamAgentOutputToEvents,
   toAgentRunResult,
   toAgentStreamEvent,
@@ -13,6 +18,11 @@ import {
 } from "../src/agent-output.ts"
 
 describe("agent output helpers", () => {
+  it("classifies a hostile proxy result without reading its properties", () => {
+    const hostile = new Proxy({}, { get() { throw new Error("blocked property") } })
+    expect(agentResultKind(hostile)).toBe("object")
+  })
+
   it("normalizes primitive values into Agent run results", () => {
     expect(toAgentRunResult("ok")).toEqual({ raw: "ok", text: "ok" })
     expect(toAgentRunResult(42)).toEqual({ raw: 42, text: undefined })
@@ -25,6 +35,56 @@ describe("agent output helpers", () => {
       text: "ok",
       usage: undefined,
       usageRecord: undefined,
+    })
+  })
+
+  it.each(["usage", "cost"] as const)("ignores inherited provider %s when computing usage cost", field => {
+    const provider = field === "usage"
+      ? Object.create({ usage: { cost: 9 } })
+      : { usage: Object.create({ cost: 9 }) }
+    const result = toAgentRunResult({ usage: { inputTokens: 1 }, providerMetadata: { gateway: provider } })
+    expect(result.usageRecord?.cost).toBeUndefined()
+  })
+
+  it("ignores inherited metadata on an otherwise valid usage record", () => {
+    const usageRecord = Object.assign(Object.create({
+      cost: { usd: "9", estimated: false, source: "provider" },
+      latency: { durationMs: 999 },
+      provider: "polluted",
+    }), { usage: { inputTokens: 1 } })
+    expect(toAgentRunResult({ usageRecord }).usageRecord).toEqual({ usage: { inputTokens: 1 } })
+  })
+
+  it.each(["finish", "usage"] as const)("ignores inherited usage carriers on %s stream events", type => {
+    const carrier = type === "finish" ? { usage: { inputTokens: 99 } } : { usageRecord: { usage: { inputTokens: 99 } } }
+    const chunk = Object.assign(Object.create(carrier), { type })
+    expect(usageRecordFromStreamChunk(chunk)).toBeUndefined()
+  })
+
+  it("ignores inherited raw provider results", async () => {
+    const result = Object.create({ raw: { usage: { inputTokens: 99 } } })
+    await expect(resolveAgentUsageRecord(result)).resolves.toBeUndefined()
+  })
+
+  it("ignores inherited usage fields", () => {
+    const usage = Object.create({ inputTokens: 99, outputTokens: 1 }) as object
+
+    expect(toAgentRunResult({ usage }).usageRecord).toBeUndefined()
+  })
+
+  it("accepts usage fields exposed through class getters", () => {
+    class Usage {
+      get inputTokens() {
+        return 2
+      }
+
+      get outputTokens() {
+        return 1
+      }
+    }
+
+    expect(toAgentRunResult({ usage: new Usage() }).usageRecord).toMatchObject({
+      usage: { inputTokens: 2, outputTokens: 1, totalTokens: 3 },
     })
   })
 
@@ -554,6 +614,147 @@ describe("agent output helpers", () => {
     })
   })
 
+  it.each([undefined, null])("preserves genuine errors when Error.isError is %s", (isError) => {
+    const errorConstructor = Error as ErrorConstructor & { isError?: unknown }
+    const nativeIsError = errorConstructor.isError
+    try {
+      errorConstructor.isError = isError
+      for (const error of [new Error("boom"), Object.assign(new Error("tagged"), { [Symbol.toStringTag]: "ProviderError" }), new Error(), runInNewContext("new Error('boom')")]) {
+        const event = toAgentStreamEvent({ error, type: "error" })
+        expect(event).toMatchObject({ error: error.message, type: "error" })
+        expect(Reflect.get(event!, agentStreamErrorSymbol)).toBe(error)
+      }
+      const forged = Object.create(Error.prototype)
+      Object.defineProperties(forged, {
+        message: { value: "forged" },
+        stack: { value: "Error: forged\n    at provider (provider.js:1:1)", configurable: true, writable: true },
+      })
+      const event = toAgentStreamEvent({ error: forged, type: "error" })
+      expect(event).toMatchObject({ error: "Error: forged", type: "error" })
+      expect(Object.getOwnPropertySymbols(event!)).not.toContain(agentStreamErrorSymbol)
+    }
+    finally {
+      errorConstructor.isError = nativeIsError
+    }
+  })
+
+  it("preserves messages from cross-realm stream errors", () => {
+    const error = runInNewContext("new Error('cross-realm boom')")
+    expect(error).not.toBeInstanceOf(Error)
+    expect(toAgentStreamEvent({ error, recoverable: true, type: "error" })).toEqual({
+      error: "cross-realm boom",
+      recoverable: true,
+      type: "error",
+    })
+  })
+
+  it("preserves empty messages from cross-realm stream errors", () => {
+    const error = runInNewContext("new Error()")
+    expect(toAgentStreamEvent({ error, type: "error" })).toEqual({
+      error: "",
+      type: "error",
+    })
+  })
+
+  it("preserves tagged cross-realm errors without native brand checks", () => {
+    const errorConstructor = Error as ErrorConstructor & { isError?: unknown }
+    const nativeIsError = errorConstructor.isError
+    const processValue = (globalThis as typeof globalThis & { process?: { getBuiltinModule?: unknown } }).process
+    const mutableProcess = processValue as { getBuiltinModule?: unknown } | undefined
+    const nativeGetBuiltinModule = mutableProcess?.getBuiltinModule
+    try {
+      errorConstructor.isError = undefined
+      if (mutableProcess) mutableProcess.getBuiltinModule = undefined
+      const error = runInNewContext("new Error('tagged cross-realm boom')")
+      Object.defineProperty(error, Symbol.toStringTag, { value: "ProviderError" })
+      const event = toAgentStreamEvent({ error, type: "error" })
+      expect(event).toMatchObject({ error: "tagged cross-realm boom", type: "error" })
+      expect(Reflect.get(event!, agentStreamErrorSymbol)).toBe(error)
+
+      const spoofed = { message: "spoofed", [Symbol.toStringTag]: "Error" }
+      const spoofedEvent = toAgentStreamEvent({ error: spoofed, type: "error" })
+      expect(Object.getOwnPropertySymbols(spoofedEvent!)).not.toContain(agentStreamErrorSymbol)
+
+      const proxySpoof = new Proxy(Object.create(Error.prototype), {
+        get(target, property, receiver) {
+          return property === Symbol.toStringTag ? "Error" : Reflect.get(target, property, receiver)
+        },
+        has(target, property) {
+          return property === Symbol.toStringTag ? false : Reflect.has(target, property)
+        },
+      })
+      const proxyEvent = toAgentStreamEvent({ error: proxySpoof, type: "error" })
+      expect(Object.getOwnPropertySymbols(proxyEvent!)).not.toContain(agentStreamErrorSymbol)
+
+      // Source text containing the native marker must not forge a constructor brand.
+      const forgedConstructor = function Error() { return "[native code]" }
+      const forgedPrototype = Object.create(Error.prototype)
+      Object.defineProperty(forgedConstructor, "prototype", { value: forgedPrototype })
+      Object.defineProperty(forgedPrototype, "constructor", { value: forgedConstructor })
+      const forgedCustom = Object.create(forgedPrototype)
+      Object.defineProperty(forgedCustom, Symbol.toStringTag, { value: "ProviderError" })
+      Object.defineProperty(forgedCustom, "stack", { get: () => "Error: forged", configurable: true })
+      const forgedCustomEvent = toAgentStreamEvent({ error: forgedCustom, type: "error" })
+      expect(Object.getOwnPropertySymbols(forgedCustomEvent!)).not.toContain(agentStreamErrorSymbol)
+
+      const nativeStructuredClone = (globalThis as typeof globalThis & { structuredClone?: unknown }).structuredClone
+      Object.defineProperty(globalThis, "structuredClone", { value: () => { throw new Error("clone disabled") }, configurable: true })
+      try {
+        const sameRealm = new Error("clone fallback boom")
+        const sameRealmEvent = toAgentStreamEvent({ error: sameRealm, type: "error" })
+        expect(sameRealmEvent).toMatchObject({ error: "clone fallback boom", type: "error" })
+        expect(Object.getOwnPropertySymbols(sameRealmEvent!)).not.toContain(agentStreamErrorSymbol)
+
+        const forgedCloneFailure = Object.create(Error.prototype)
+        Object.defineProperties(forgedCloneFailure, {
+          stack: { value: "Error: forged clone failure", configurable: true, writable: true },
+          uncloneable: { value: () => undefined },
+        })
+        const forgedCloneFailureEvent = toAgentStreamEvent({ error: forgedCloneFailure, type: "error" })
+        expect(Object.getOwnPropertySymbols(forgedCloneFailureEvent!)).not.toContain(agentStreamErrorSymbol)
+
+        const nativeStackGetter = Object.getOwnPropertyDescriptor(new Error(), "stack")?.get
+        const copiedGetter = Object.create(Error.prototype)
+        Object.defineProperties(copiedGetter, {
+          message: { value: "forged copied getter" },
+          stack: { get: nativeStackGetter, configurable: true },
+          uncloneable: { value: () => undefined },
+        })
+        const copiedGetterEvent = toAgentStreamEvent({ error: copiedGetter, type: "error" })
+        expect(Object.getOwnPropertySymbols(copiedGetterEvent!)).not.toContain(agentStreamErrorSymbol)
+      }
+      finally {
+        Object.defineProperty(globalThis, "structuredClone", { value: nativeStructuredClone, configurable: true })
+      }
+
+    }
+    finally {
+      errorConstructor.isError = nativeIsError
+      if (mutableProcess) mutableProcess.getBuiltinModule = nativeGetBuiltinModule
+    }
+  })
+
+  it("does not treat spoofed or hostile values as stream errors", () => {
+    const spoofed = { message: "spoofed", [Symbol.toStringTag]: "Error" }
+    const spoofedEvent = toAgentStreamEvent({ error: spoofed, type: "error" })
+    expect(spoofedEvent).toMatchObject({ error: "[object Error]", type: "error" })
+    expect(Object.getOwnPropertySymbols(spoofedEvent!)).not.toContain(agentStreamErrorSymbol)
+
+    const forged = Object.create(Error.prototype)
+    Object.defineProperties(forged, {
+      message: { value: "forged" },
+      stack: { value: "Error: forged\n    at provider (provider.js:1:1)", configurable: true, writable: true },
+    })
+    const forgedEvent = toAgentStreamEvent({ error: forged, type: "error" })
+    expect(forgedEvent).toMatchObject({ error: "Error: forged", type: "error" })
+    expect(Object.getOwnPropertySymbols(forgedEvent!)).not.toContain(agentStreamErrorSymbol)
+
+    const hostile = Object.defineProperty({}, Symbol.toStringTag, { get() { throw new Error("hostile tag") } })
+    Object.defineProperty(hostile, "message", { get() { throw new Error("hostile message") } })
+    expect(() => toAgentStreamEvent({ error: hostile, type: "error" })).not.toThrow()
+    expect(toAgentStreamEvent({ error: hostile, type: "error" })).toMatchObject({ error: "Unknown error", type: "error" })
+  })
+
   it("keeps approval events when converting normalized streams", async () => {
     const output = (async function* () {
       yield { id: "approval-1", input: { command: "write" }, messageId: "message-1", name: "workspace_write", reason: "Needs approval.", type: "approval-request" }
@@ -608,6 +809,137 @@ describe("agent output helpers", () => {
     expect(events).toEqual([
       { id: undefined, text: "ok", type: "text-delta" },
       { type: "finish" },
+    ])
+  })
+
+  it.each(["iterable", "stream", "fullStream"] as const)("preserves measured usage when %s output throws", async shape => {
+    const failure = new Error("provider interrupted")
+    const usageRecord = { usage: { inputTokens: 7, outputTokens: 3, totalTokens: 10 } }
+    const chunks = (async function* () {
+      yield { type: "usage", usageRecord }
+      throw failure
+    })()
+    const output = shape === "iterable" ? chunks : { [shape]: chunks }
+    const events: unknown[] = []
+    const read = async () => {
+      for await (const event of streamAgentOutputToEvents(output)) events.push(event)
+    }
+
+    await expect(read()).rejects.toBe(failure)
+    expect(events).toEqual([{ type: "usage", usageRecord }])
+  })
+
+  it.each(["iterable", "stream", "fullStream"] as const)("delivers usage before a fatal %s consumer stops", async shape => {
+    const usageRecord = { usage: { inputTokens: 7, outputTokens: 3, totalTokens: 10 } }
+    const chunks = (async function* () {
+      yield { type: "usage", usageRecord }
+      yield { type: "error", error: "terminal failure" }
+      throw new Error("source stopped")
+    })()
+    const events: unknown[] = []
+    const read = async () => {
+      for await (const event of streamAgentOutputToEvents(shape === "iterable" ? chunks : { [shape]: chunks })) {
+        if (event.type === "error") throw new Error(event.error)
+        events.push(event)
+      }
+    }
+    await expect(read()).rejects.toThrow("terminal failure")
+    expect(events).toEqual([{ type: "usage", usageRecord }])
+  })
+
+  it("stops at a fatal stream error before reading result promises or fallback text", async () => {
+    let usageReads = 0
+    let textReads = 0
+    let continued = false
+    const output = {
+      fullStream: (async function* () {
+        yield { type: "error", error: "terminal failure" }
+        continued = true
+        yield { type: "finish" }
+      })(),
+      get usage() {
+        usageReads++
+        throw new Error("Rejected final usage")
+      },
+      get textStream() {
+        textReads++
+        return (async function* () { yield "must not be replayed" })()
+      },
+    }
+    const events: unknown[] = []
+    for await (const event of streamAgentOutputToEvents(output)) events.push(event)
+
+    expect(events).toEqual([{ type: "error", error: "terminal failure" }])
+    expect(continued).toBe(false)
+    expect(usageReads).toBe(0)
+    expect(textReads).toBe(0)
+  })
+
+  it("does not evaluate deferred response metadata while measuring streamed usage", () => {
+    const reads: string[] = []
+    const output = {
+      fullStream: (async function* () {})(),
+      modelId: "model",
+      provider: "test",
+      get response() {
+        reads.push("response")
+        throw new Error("Deferred response")
+      },
+      get providerMetadata() {
+        reads.push("providerMetadata")
+        throw new Error("Deferred provider metadata")
+      },
+    }
+
+    expect(usageRecordFromStreamChunk({ type: "finish", usage: { inputTokens: 1 } }, output)).toEqual({
+      model: "test/model", provider: "test", usage: { inputTokens: 1 },
+    })
+    expect(reads).toEqual([])
+  })
+
+  it.each(["cycle", "fresh", "throws"] as const)("bounds %s proxy traversal while measuring streamed usage", mode => {
+    let prototypeReads = 0
+    const stream = (async function* () {})()
+    let carrier: object
+    const handler: ProxyHandler<object> = {
+      getOwnPropertyDescriptor(target, key) {
+        if (mode === "throws" && key === "response") throw new Error("Descriptor unavailable")
+        return Reflect.getOwnPropertyDescriptor(target, key)
+      },
+      getPrototypeOf() {
+        prototypeReads++
+        return mode === "fresh" ? new Proxy({}, handler) : carrier
+      },
+    }
+    carrier = new Proxy({ fullStream: stream, modelId: "model", provider: "test" }, handler)
+
+    expect(usageRecordFromStreamChunk({ type: "finish", usage: { inputTokens: 1 } }, carrier)).toEqual({
+      model: "test/model", provider: "test", usage: { inputTokens: 1 },
+    })
+    expect(prototypeReads).toBeLessThanOrEqual(400)
+  })
+
+  it("preserves measured usage when fallback text throws", async () => {
+    const failure = new Error("text interrupted")
+    const usageRecord = { usage: { inputTokens: 7 } }
+    const output = {
+      fullStream: (async function* () {
+        yield { type: "usage", usageRecord }
+      })(),
+      textStream: (async function* () {
+        yield "partial"
+        throw failure
+      })(),
+    }
+    const events: unknown[] = []
+    const read = async () => {
+      for await (const event of streamAgentOutputToEvents(output)) events.push(event)
+    }
+
+    await expect(read()).rejects.toBe(failure)
+    expect(events).toEqual([
+      { type: "text-delta", text: "partial" },
+      { type: "usage", usageRecord },
     ])
   })
 
@@ -713,6 +1045,16 @@ describe("agent output helpers", () => {
       },
       { type: "finish" },
     ])
+  })
+
+  it("preserves response timestamps from another realm", () => {
+    const timestamp = runInNewContext('new Date("2026-06-22T20:00:00.000Z")') as Date
+
+    expect(timestamp instanceof Date).toBe(false)
+    expect(toAgentRunResult({
+      response: { id: "resp_1", timestamp },
+      usage: { inputTokens: 1 },
+    }).usageRecord?.response).toEqual({ id: "resp_1", timestamp })
   })
 
   it("includes model metadata in derived raw-result usage records", async () => {
@@ -1066,6 +1408,39 @@ describe("agent output helpers", () => {
       { text: "second", type: "text-delta" },
       { type: "finish" },
     ])
+  })
+
+  it("emits body chunks from a genuine foreign Response implementation", async () => {
+    const response = new ForeignResponse("foreign")
+    expect(response).toBeInstanceOf(ForeignResponse)
+    expect(response).not.toBeInstanceOf(Response)
+    const events = []
+    for await (const event of streamAgentOutputToEvents(response)) events.push(event)
+    expect(events).toEqual([{ text: "foreign", type: "text-delta" }, { type: "finish" }])
+  })
+
+  it("surfaces an error for a Response body locked by its caller", async () => {
+    const response = new Response("locked")
+    const reader = response.body?.getReader()
+    await expect(async () => {
+      for await (const _event of streamAgentOutputToEvents(response)) {
+        // Consume the generator until the locked-body failure is raised.
+      }
+    }).rejects.toThrow()
+    reader?.releaseLock()
+  })
+
+  it("does not loop on a cyclic response prototype", async () => {
+    const target = {}
+    let value: object
+    value = new Proxy(target, {
+      getPrototypeOf(): object {
+        return value
+      },
+    })
+    const events = []
+    for await (const event of streamAgentOutputToEvents(value)) events.push(event)
+    expect(events).toEqual([])
   })
 
   it("emits usage from promise-backed textStream results", async () => {

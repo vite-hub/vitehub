@@ -1,10 +1,12 @@
 import { runInNewContext } from "node:vm"
+import { toResultError } from "@vite-hub/runtime"
 import { describe, expect, it, vi } from "vitest"
 
 import { createRateLimiter } from "../src/index.ts"
 import { memoryRateLimitDriver } from "../src/drivers/memory.ts"
+import { rateLimitErrorDiagnostics } from "../src/error-diagnostics.ts"
 
-import type { RateLimitDriverCapabilities } from "../src/index.ts"
+import type { CreateRateLimiterOptions, RateLimitDriver, RateLimitDriverCapabilities } from "../src/index.ts"
 
 const strictCapabilities = {
   enforcement: "strict",
@@ -13,13 +15,147 @@ const strictCapabilities = {
 } satisfies RateLimitDriverCapabilities
 
 describe("Rate Limit core", () => {
+  it("preserves Rate Limit diagnostics thrown during option inspection", () => {
+    const diagnostic = rateLimitErrorDiagnostics.RATE_LIMIT_R0031({ message: "provider failure" })
+    const driver = memoryRateLimitDriver()
+    Object.defineProperty(driver, "capabilities", { get: () => { throw diagnostic } })
+
+    expect(() => createRateLimiter({ driver, limit: 1, window: "1m" })).toThrow(diagnostic)
+  })
+
+  it("preserves Rate Limit diagnostics thrown while reading options", () => {
+    const diagnostic = rateLimitErrorDiagnostics.RATE_LIMIT_R0031({ message: "options failure" })
+    const driver = memoryRateLimitDriver()
+    const options: CreateRateLimiterOptions = { driver, limit: 1, window: "1m" }
+    Object.defineProperty(options, "driver", { get: () => { throw diagnostic } })
+
+    expect(() => createRateLimiter(options)).toThrow(diagnostic)
+  })
+
+  it("accepts callable driver objects", async () => {
+    const memory = memoryRateLimitDriver()
+    const driver = Object.assign(() => undefined, { capabilities: memory.capabilities, consume: memory.consume })
+    const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
+
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true })
+  })
+
+  it("accepts consume functions from another JavaScript realm", async () => {
+    const driver = memoryRateLimitDriver()
+    const consume = runInNewContext("(input) => [undefined, { allowed: true }]") as typeof driver.consume
+    Object.assign(driver, { consume })
+
+    const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
+
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true })
+  })
+
+  it.each([undefined, "not callable"]) ("rejects a driver without callable consume: %j", consume => {
+    const driver = Object.assign(memoryRateLimitDriver(), { consume })
+
+    expect(() => createRateLimiter({ driver, limit: 1, window: "1m" } as never)).toThrow(expect.objectContaining({ code: "RATE_LIMIT_R0029" }))
+  })
+
+  it("classifies diagnostics from another JavaScript realm as uninspectable", () => {
+    const foreign: unknown = runInNewContext(`(() => {
+      class Diagnostic extends Error {
+        constructor() {
+          super("foreign")
+          this.name = this.code = "RATE_LIMIT_R0031"
+          this.cause = this.data = this.docs = this.fix = this.sources = undefined
+        }
+        get why() { return this.message }
+        toJSON() { return { name: this.name, why: this.why } }
+      }
+      return new Diagnostic()
+    })()`)
+    const driver = memoryRateLimitDriver()
+    Object.defineProperty(driver, "capabilities", { get: () => { throw foreign } })
+
+    expect(() => createRateLimiter({ driver, limit: 1, window: "1m" })).toThrow(expect.objectContaining({ code: "RATE_LIMIT_R0029" }))
+  })
+
+  it("preserves the receiver of a driver consume getter", async () => {
+    const driver = memoryRateLimitDriver()
+    const consume = driver.consume
+    const getter = vi.fn(() => consume)
+    Object.defineProperty(driver, "consume", { get: getter })
+
+    const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
+
+    expect(getter.mock.contexts).toEqual([driver])
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true })
+    expect(getter.mock.contexts).toEqual([driver])
+  })
+
+  it("captures a stateful driver getter once", async () => {
+    const first = memoryRateLimitDriver()
+    const second = memoryRateLimitDriver()
+    let reads = 0
+    const options = {
+      get driver() {
+        return reads++ === 0 ? first : second
+      },
+      limit: 1,
+      window: "1m" as const,
+    }
+
+    const limiter = createRateLimiter(options)
+
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true })
+    expect(reads).toBe(1)
+  })
+
+  it("keeps a shared budget when a name getter changes", async () => {
+    const driver = memoryRateLimitDriver({ now: () => 1 })
+    const options: CreateRateLimiterOptions = { driver, limit: 1, window: "1m" }
+    let nameReads = 0
+    Object.defineProperty(options, "name", {
+      get: () => nameReads++ === 0 ? "inspected" : "changed",
+    })
+    const limiter = createRateLimiter(options)
+    const sameBudget = createRateLimiter({ driver, limit: 1, name: "inspected", window: "1m" })
+
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, used: 1 })
+    await expect(sameBudget.consume({ key: "user" })).resolves.toMatchObject({ allowed: false, reason: "limited", used: 1 })
+  })
+
+  it("keeps windows of different lengths apart in one memory driver", async () => {
+    const driver = memoryRateLimitDriver({ now: () => 1 })
+    const minute = createRateLimiter({ driver, limit: 1, window: "1m" })
+    const hour = createRateLimiter({ driver, limit: 1, window: "1h" })
+
+    await expect(minute.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, resetAt: 60_000 })
+    await expect(hour.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, resetAt: 3_600_000, used: 1 })
+    await hour.reset({ key: "user" })
+    await expect(minute.peek({ key: "user" })).resolves.toMatchObject({ used: 1 })
+  })
+
+  it("keeps counter state usable after the driver methods change", async () => {
+    const driver = memoryRateLimitDriver({ now: () => 1 })
+    const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
+
+    Object.assign(driver, {
+      consume: () => { throw new Error("changed consume") },
+      peek: () => { throw new Error("changed peek") },
+      reset: () => { throw new Error("changed reset") },
+    })
+
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, used: 1 })
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: false, reason: "limited" })
+    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ status: "known", remaining: 0, used: 1 })
+    await expect(limiter.reset({ key: "user" })).resolves.toMatchObject({ status: "reset" })
+    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ status: "known", remaining: 1, used: 0 })
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, used: 1 })
+  })
+
   it.each(["allow", "deny"] as const)("rejects malformed consume tuples before applying failure %s", async (failure) => {
     const invalid = [
       ["malformed-error", undefined],
       [],
-      [undefined, { allowed: true }],
+      [null, { allowed: true }],
       [false, { allowed: true }],
-      [null, { allowed: true }, "extra"],
+      [undefined, { allowed: true }, "extra"],
       [new Error("offline"), { allowed: true }],
       [new Error("offline")],
       [{ name: "Error", message: "spoofed", [Symbol.toStringTag]: "Error" }, undefined],
@@ -28,7 +164,7 @@ describe("Rate Limit core", () => {
       const driver = memoryRateLimitDriver()
       Object.assign(driver, { consume: () => outcome })
       const limiter = createRateLimiter({ driver, failure, limit: 1, window: "1m" })
-      await expect(limiter.consume({ key: "user" })).rejects.toThrow("must return [null, value] or [Error, undefined]")
+      await expect(limiter.consume({ key: "user" })).rejects.toThrow("must return [undefined, value] or [error, undefined]")
     }
   })
 
@@ -40,27 +176,27 @@ describe("Rate Limit core", () => {
     await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, cause, reason: "unavailable" })
   })
 
-  it.each([[], [new Error("offline")], [undefined, { used: 1 }], [null, { used: 1 }, "extra"], [new Error("offline"), { used: 1 }]].map(outcome => ({ outcome })))("rejects malformed custom peek outcomes: %j", async ({ outcome }) => {
+  it.each([[], [new Error("offline")], [null, { used: 1 }], [undefined, { used: 1 }, "extra"], [new Error("offline"), { used: 1 }]].map(outcome => ({ outcome })))("rejects malformed custom peek outcomes: %j", async ({ outcome }) => {
     const driver = memoryRateLimitDriver()
     Object.assign(driver, { peek: () => outcome })
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
-    await expect(limiter.peek({ key: "user" })).rejects.toThrow("must return [null, value] or [Error, undefined]")
+    await expect(limiter.peek({ key: "user" })).rejects.toThrow("must return [undefined, value] or [error, undefined]")
   })
 
-  it.each([[], [undefined], [null, "extra"], ["error"]].map(outcome => ({ outcome })))("rejects malformed custom reset outcomes: %j", async ({ outcome }) => {
+  it.each([[], [null], [undefined], [undefined, undefined, "extra"], ["error", undefined]].map(outcome => ({ outcome })))("rejects malformed custom reset outcomes: %j", async ({ outcome }) => {
     const driver = memoryRateLimitDriver()
     Object.assign(driver, { reset: () => outcome })
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
-    await expect(limiter.reset({ key: "user" })).rejects.toThrow("must return [null] or [Error]")
+    await expect(limiter.reset({ key: "user" })).rejects.toThrow("must return [undefined, undefined] or [error, undefined]")
   })
 
   it("rejects spoofed Error brands for peek and reset", async () => {
     const cause = { name: "Error", message: "spoofed", [Symbol.toStringTag]: "Error" }
     const driver = memoryRateLimitDriver()
-    Object.assign(driver, { peek: () => [cause, undefined], reset: () => [cause] })
+    Object.assign(driver, { peek: () => [cause, undefined], reset: () => [cause, undefined] })
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
-    await expect(limiter.peek({ key: "user" })).rejects.toThrow("must return [null, value] or [Error, undefined]")
-    await expect(limiter.reset({ key: "user" })).rejects.toThrow("must return [null] or [Error]")
+    await expect(limiter.peek({ key: "user" })).rejects.toThrow("must return [undefined, value] or [error, undefined]")
+    await expect(limiter.reset({ key: "user" })).rejects.toThrow("must return [undefined, undefined] or [error, undefined]")
   })
 
   it("validates tagged and foreign Errors without native Error.isError", async () => {
@@ -71,15 +207,16 @@ describe("Rate Limit core", () => {
     Object.defineProperty(Error, "isError", { configurable: true, value: undefined })
     try {
       const driver = memoryRateLimitDriver()
-      const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
       for (const cause of [tagged, foreign]) {
-        Object.assign(driver, { peek: () => [cause, undefined], reset: () => [cause] })
+        Object.assign(driver, { peek: () => [cause, undefined], reset: () => [cause, undefined] })
+        const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
         await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ cause, status: "unavailable" })
         await expect(limiter.reset({ key: "user" })).resolves.toEqual({ cause, status: "unavailable" })
       }
-      Object.assign(driver, { peek: () => [spoof, undefined], reset: () => [spoof] })
-      await expect(limiter.peek({ key: "user" })).rejects.toThrow("must return [null, value] or [Error, undefined]")
-      await expect(limiter.reset({ key: "user" })).rejects.toThrow("must return [null] or [Error]")
+      Object.assign(driver, { peek: () => [spoof, undefined], reset: () => [spoof, undefined] })
+      const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
+      await expect(limiter.peek({ key: "user" })).rejects.toThrow("must return [undefined, value] or [error, undefined]")
+      await expect(limiter.reset({ key: "user" })).rejects.toThrow("must return [undefined, undefined] or [error, undefined]")
     }
     finally {
       if (descriptor) Object.defineProperty(Error, "isError", descriptor)
@@ -90,7 +227,7 @@ describe("Rate Limit core", () => {
   it("accepts genuine Errors with a custom display tag", async () => {
     const cause = Object.assign(new Error("offline"), { [Symbol.toStringTag]: "ProviderError" })
     const driver = memoryRateLimitDriver()
-    Object.assign(driver, { peek: () => [cause, undefined], reset: () => [cause] })
+    Object.assign(driver, { peek: () => [cause, undefined], reset: () => [cause, undefined] })
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
     await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ cause, status: "unavailable" })
     await expect(limiter.reset({ key: "user" })).resolves.toEqual({ cause, status: "unavailable" })
@@ -107,7 +244,7 @@ describe("Rate Limit core", () => {
   it("accepts driver reset errors from another JavaScript realm", async () => {
     const cause: unknown = runInNewContext("new Error('cross-realm offline')")
     const driver = memoryRateLimitDriver()
-    Object.assign(driver, { reset: () => [cause] })
+    Object.assign(driver, { reset: () => [cause, undefined] })
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
     await expect(limiter.reset({ key: "user" })).resolves.toEqual({ cause, status: "unavailable" })
   })
@@ -117,8 +254,9 @@ describe("Rate Limit core", () => {
     const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
     await expect(limiter.reset({ key: "user" })).resolves.toEqual({ status: "reset" })
     const cause = new Error("offline")
-    Object.assign(driver, { reset: () => [cause] })
-    await expect(limiter.reset({ key: "user" })).resolves.toEqual({ cause, status: "unavailable" })
+    Object.assign(driver, { reset: () => [cause, undefined] })
+    const errorLimiter = createRateLimiter({ driver, limit: 1, window: "1m" })
+    await expect(errorLimiter.reset({ key: "user" })).resolves.toEqual({ cause, status: "unavailable" })
   })
 
   it("validates and normalizes policies", () => {
@@ -131,7 +269,176 @@ describe("Rate Limit core", () => {
       windowMs: 60_000,
     })
     expect(() => createRateLimiter({ driver: memoryRateLimitDriver(), limit: 0, window: "1m" })).toThrow("positive integer")
-    expect(() => createRateLimiter({ driver: memoryRateLimitDriver(), limit: 1, window: "soon" as never })).toThrow("must use a duration")
+    expect(() => createRateLimiter({ driver: memoryRateLimitDriver(), limit: 1, window: "soon" as never })).toThrow("is not a duration")
+  })
+
+  it("classifies revoked limiter options", () => {
+    const revoked = Proxy.revocable({ driver: memoryRateLimitDriver(), limit: 1, window: "1m" }, {})
+    revoked.revoke()
+
+    expect(() => createRateLimiter(revoked.proxy as never)).toThrow(expect.objectContaining({ code: "RATE_LIMIT_R0029" }))
+  })
+
+  it("classifies options whose driver fails during capability inspection", () => {
+    const driver = new Proxy(memoryRateLimitDriver(), {
+      get(target, property, receiver) {
+        if (property === "capabilities") throw new Error("capabilities unavailable")
+        return Reflect.get(target, property, receiver)
+      },
+    })
+
+    expect(() => createRateLimiter({ driver, limit: 1, window: "1m" })).toThrow(expect.objectContaining({ code: "RATE_LIMIT_R0029" }))
+  })
+
+  it("rejects a window that is not a string without converting it", () => {
+    const toPrimitive = vi.fn(() => {
+      throw new Error("window unavailable")
+    })
+    const window = { [Symbol.toPrimitive]: toPrimitive }
+
+    expect(() => createRateLimiter({ driver: memoryRateLimitDriver(), limit: 1, window: window as never })).toThrow(expect.objectContaining({ code: "RATE_LIMIT_R0031" }))
+    expect(toPrimitive).not.toHaveBeenCalled()
+  })
+
+  it("classifies spoofed diagnostics thrown during option inspection", () => {
+    const driver = new Proxy(memoryRateLimitDriver(), {
+      get(target, property, receiver) {
+        if (property === "capabilities") {
+          throw { code: "RATE_LIMIT_FAKE" }
+        }
+        return Reflect.get(target, property, receiver)
+      },
+    })
+
+    expect(() => createRateLimiter({ driver, limit: 1, window: "1m" })).toThrow(expect.objectContaining({ code: "RATE_LIMIT_R0029" }))
+  })
+
+  it("does not read rate limit policy fields from prototypes", () => {
+    const requiredFields = Object.assign(Object.create({ limit: 1, window: "1m" }), {
+      driver: memoryRateLimitDriver(),
+    })
+    expect(() => createRateLimiter(requiredFields as never)).toThrow("positive integer")
+
+    const policy = Object.assign(Object.create({ enforcement: "strict", failure: "allow" }), {
+      driver: memoryRateLimitDriver(),
+      limit: 1,
+      window: "1m",
+    })
+    expect(createRateLimiter(policy).policy).toMatchObject({
+      enforcement: "best-effort",
+      failure: "deny",
+    })
+
+    const bestEffortDriver = {
+      ...memoryRateLimitDriver(),
+      capabilities: {
+        enforcement: "best-effort",
+        rejectedAttempts: "not-counted",
+        scope: "process",
+      },
+    } satisfies RateLimitDriver
+    const inheritedEnforcement = Object.assign(Object.create({ enforcement: "strict" }), {
+      driver: bestEffortDriver,
+      limit: 1,
+      window: "1m",
+    })
+    expect(createRateLimiter(inheritedEnforcement as never).policy.enforcement).toBe("best-effort")
+  })
+
+  it.each(["s", "m", "d"])("rejects %s windows that overflow during conversion", (unit) => {
+    const options = { driver: memoryRateLimitDriver(), limit: 1, window: "1m" as const }
+    Object.assign(options, { window: `${"1" + "0".repeat(307)}${unit}` })
+
+    expect(() => createRateLimiter(options)).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
+  })
+
+  it.each(["8640000000000000.1ms", "8640000000000001ms", "8640000000001s", "144000000001m", "2400000001h", "100000000.000000001d", "100000001d"] as const)("rejects %s windows outside the timestamp range", (window) => {
+    expect(() => createRateLimiter({ driver: memoryRateLimitDriver(), limit: 1, window })).toThrow("8640000000000000")
+  })
+
+  it.each(["8640000000000000ms", "100000000d", "8640000000000000.000ms", "100000000.000000000d"] as const)("keeps %s counter reset timestamps inspectable", async (window) => {
+    const limiter = createRateLimiter({ driver: memoryRateLimitDriver({ now: () => 60_001 }), limit: 1, window })
+    const consumed = await limiter.consume({ key: "user" })
+    expect(consumed.resetAt).toBe(8.64e15)
+    const counter = await limiter.peek({ key: "user" })
+    expect(counter).toMatchObject({ resetAt: 8.64e15, status: "known", used: 1 })
+    expect(new Date(consumed.resetAt!).toISOString()).toBe("+275760-09-13T00:00:00.000Z")
+  })
+
+  it.each([
+    { timestamp: 6e15, window: "5000000000000000ms" },
+    { timestamp: 8.64e15, window: "1ms" },
+  ] as const)("rejects an unrepresentable fixed-window end at $timestamp without storing a counter", async ({ timestamp, window }) => {
+    const driver = memoryRateLimitDriver({ now: () => timestamp })
+    const limiter = createRateLimiter({ driver, failure: "allow", limit: 1, window })
+
+    await expect(limiter.consume({ key: "user" })).rejects.toMatchObject({ code: "RATE_LIMIT_R0045" })
+    expect(driver.size()).toBe(0)
+    const counter = await limiter.peek({ key: "user" })
+    expect(counter).toMatchObject({ status: "known", used: 0 })
+    expect(counter).not.toHaveProperty("resetAt")
+  })
+
+  it.each(["consume", "peek"] as const)("rejects custom %s timestamps outside the supported range", async (operation) => {
+    for (const resetAt of [8.64e15 + 1, 1e16]) {
+      const driver: RateLimitDriver = {
+        capabilities: strictCapabilities,
+        consume: () => [undefined, { allowed: true, resetAt }],
+        name: "custom",
+        peek: () => [undefined, { resetAt, used: 1 }],
+      }
+      const limiter = createRateLimiter({ driver, failure: "allow", limit: 2, window: "1m" })
+      await expect(limiter[operation]({ key: "user" })).rejects.toThrow("8640000000000000")
+    }
+  })
+
+  it("accepts the exact custom reset timestamp boundary for consume and peek", async () => {
+    const driver: RateLimitDriver = {
+      capabilities: strictCapabilities,
+      consume: () => [undefined, { allowed: true, resetAt: 8.64e15 }],
+      name: "custom",
+      peek: () => [undefined, { resetAt: 8.64e15, used: 1 }],
+    }
+    const limiter = createRateLimiter({ driver, limit: 2, window: "1m" })
+
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ resetAt: 8.64e15 })
+    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ resetAt: 8.64e15, status: "known" })
+  })
+
+  it("gives back one request of the current window in memory", async () => {
+    let now = 60_001
+    const limiter = createRateLimiter({ driver: memoryRateLimitDriver({ now: () => now }), limit: 2, window: "1m" })
+
+    await expect(limiter.refund({ key: "user" })).resolves.toEqual({ status: "refunded" })
+    await limiter.consume({ key: "user" })
+    await limiter.consume({ key: "user" })
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: false })
+    await expect(limiter.refund({ key: "user" })).resolves.toEqual({ status: "refunded" })
+    await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, remaining: 0, used: 2 })
+    now = 120_001
+    await limiter.refund({ key: "user" })
+    await expect(limiter.peek({ key: "user" })).resolves.toMatchObject({ used: 0 })
+  })
+
+  it("reports refund as unsupported for a driver without refund()", async () => {
+    const driver = memoryRateLimitDriver()
+    Object.assign(driver, { name: "custom", refund: undefined })
+    const limiter = createRateLimiter({ driver, limit: 1, window: "1m" })
+    await expect(limiter.refund({ key: "user" })).resolves.toEqual({ reason: "The \"custom\" Rate Limit driver cannot give back a request.", status: "unsupported" })
+    await expect(limiter.refund({ key: "" })).rejects.toMatchObject({ code: "RATE_LIMIT_R0038" })
+  })
+
+  it("rejects malformed custom refund outcomes and returns driver errors", async () => {
+    const driver = memoryRateLimitDriver()
+    Object.assign(driver, { refund: () => [undefined, 1] })
+    await expect(createRateLimiter({ driver, limit: 1, window: "1m" }).refund({ key: "user" })).rejects.toMatchObject({ code: "RATE_LIMIT_REFUND_RESULT_INVALID" })
+    const cause = new Error("offline")
+    Object.assign(driver, { refund: () => [cause, undefined] })
+    await expect(createRateLimiter({ driver, limit: 1, window: "1m" }).refund({ key: "user" })).resolves.toEqual({ cause, status: "unavailable" })
+  })
+
+  it.each([undefined, null, [], Symbol("options")])("classifies malformed limiter options (%s)", (options) => {
+    expect(() => createRateLimiter(options as never)).toThrow(expect.objectContaining({ code: "RATE_LIMIT_R0029" }))
   })
 
   it("consumes a fixed window atomically in memory", async () => {
@@ -231,23 +538,36 @@ describe("Rate Limit core", () => {
 
   it("validates driver guarantees before consumption", () => {
     expect(() => createRateLimiter({
-      driver: { capabilities: { ...strictCapabilities, enforcement: "best-effort" }, consume: () => [null, { allowed: true }], name: "edge" },
+      driver: { capabilities: { ...strictCapabilities, enforcement: "best-effort" }, consume: () => [undefined, { allowed: true }], name: "edge" },
       enforcement: "strict",
       limit: 1,
       window: "1m",
     })).toThrow("requires strict enforcement")
 
     expect(() => createRateLimiter({
-      driver: { capabilities: { ...strictCapabilities, windows: [10_000] }, consume: () => [null, { allowed: true }], name: "narrow" },
+      driver: { capabilities: { ...strictCapabilities, windows: [10_000] }, consume: () => [undefined, { allowed: true }], name: "narrow" },
       limit: 1,
       window: "1m",
     })).toThrow("does not support")
 
     expect(() => createRateLimiter({
-      driver: { capabilities: {} as never, consume: () => [null, { allowed: true }], name: "opaque" },
+      driver: { capabilities: {} as never, consume: () => [undefined, { allowed: true }], name: "opaque" },
       limit: 1,
       window: "1m",
     })).toThrow("valid enforcement")
+  })
+
+  it.each([null, "60s", {}, [0], [1.5], [Number.NaN], new Array(1), Object.assign(new Array(3), { 0: 1, 2: 60_000 }), [8.64e15 + 1], [Number.MAX_VALUE]])("rejects malformed supported windows: %j", windows => {
+
+    expect(() => createRateLimiter({
+      driver: {
+        capabilities: { ...strictCapabilities, windows } as never,
+        consume: () => [undefined, { allowed: true }],
+        name: "malformed-windows",
+      },
+      limit: 1,
+      window: "1m",
+    })).toThrow("windows must contain positive integer milliseconds")
   })
 
   it("exposes resolved driver capabilities", () => {
@@ -260,7 +580,7 @@ describe("Rate Limit core", () => {
   })
 
   it("applies explicit failure policy", async () => {
-    const cause = new Error("offline")
+    const cause = toResultError(rateLimitErrorDiagnostics.RATE_LIMIT_R0005({ message: "offline" }))
     const consume = vi.fn((): import("../src/index.ts").RateLimitDriverOutcome => [cause, undefined])
     const driver = { capabilities: strictCapabilities, consume, name: "offline" }
     const allow = createRateLimiter({ driver, failure: "allow", limit: 1, window: "1m" })

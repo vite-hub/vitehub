@@ -1,11 +1,12 @@
+import { runInNewContext } from "node:vm"
 import { describe, expect, it, vi } from "vitest"
 
-import { ViteHubError } from "@vite-hub/runtime"
 import { createEmail } from "../src/index.ts"
 import { emailProviderError } from "../src/provider.ts"
-import { email } from "../src/server.ts"
+import { email } from "../src/index.ts"
 
-import type { EmailDriver, EmailMessage } from "../src/index.ts"
+import type { EmailClient, EmailDriver, EmailMessage } from "../src/index.ts"
+import type { EmailDriverResult, EmailProviderError } from "../src/types.ts"
 
 const message: EmailMessage = {
   attachments: [
@@ -29,11 +30,14 @@ const message: EmailMessage = {
   to: ["maxi@example.com"],
 }
 
+async function sendError(client: EmailClient, input: EmailMessage = message) {
+  const [error, data] = await client.send(input)
+  expect(data).toBeUndefined()
+  return error
+}
+
 function fixtureDriver(
-  send: EmailDriver["send"] = vi.fn(async () => ({
-    data: { at: new Date(), driver: "fixture", id: "provider-1" },
-    error: null,
-  })),
+  send: EmailDriver["send"] = vi.fn(async (): Promise<EmailDriverResult> => [undefined, { at: new Date(), driver: "fixture", id: "provider-1" }]),
 ): EmailDriver {
   return { name: "fixture", send }
 }
@@ -45,20 +49,19 @@ describe("createEmail", () => {
 
   it("rejects an inherited driver marker", () => {
     const definition = Object.create({ driver: fixtureDriver() })
-    expect(() => createEmail(definition as never)).toThrow("expects an object with a driver")
+    expect(() => createEmail(definition as never)).toThrow(expect.objectContaining({ code: "EMAIL_INVALID_DRIVER" }))
   })
 
   it("preserves the portable message contract and normalizes the result", async () => {
     const driver = fixtureDriver()
     const client = createEmail({ driver })
 
-    await expect(client.send(message)).resolves.toEqual({ driver: "fixture", id: "provider-1" })
+    await expect(client.send(message)).resolves.toEqual([undefined, { driver: "fixture", id: "provider-1" }])
     expect(driver.send).toHaveBeenCalledWith(message, {
       attempt: 1,
       driver: "fixture",
       meta: {},
       signal: undefined,
-      stream: undefined,
     })
   })
 
@@ -90,23 +93,16 @@ describe("createEmail", () => {
       .mockResolvedValue(undefined)
     const client = createEmail({ driver: { ...fixtureDriver(), initialize } })
 
-    await expect(client.send(message)).rejects.toMatchObject({ code: "EMAIL_PROVIDER_FAILED" })
-    await expect(client.send(message)).resolves.toEqual({ driver: "fixture", id: "provider-1" })
+    expect(await sendError(client)).toMatchObject({ code: "EMAIL_PROVIDER_FAILED" })
+    await expect(client.send(message)).resolves.toEqual([undefined, { driver: "fixture", id: "provider-1" }])
     expect(initialize).toHaveBeenCalledTimes(2)
   })
 
-  it("applies portable headers and preserves personalizations for the driver", async () => {
+  it("applies portable headers for the driver", async () => {
     const driver = fixtureDriver()
     const client = createEmail({ driver })
 
-    await client.send({
-      ...message,
-      personalizations: [
-        { customArgs: { campaign: "welcome" }, subject: "Personal welcome", to: "jane@example.com", variables: { name: "Jane" } },
-        { sendAt: "2026-08-10T15:00:00.000Z", to: "john@example.com", variables: { name: "John" } },
-      ],
-      unsubscribe: { mailto: "leave@example.com", url: "https://example.com/unsubscribe" },
-    })
+    await client.send({ ...message, unsubscribe: { mailto: "leave@example.com", url: "https://example.com/unsubscribe" } })
 
     const preparedMessage = vi.mocked(driver.send).mock.calls[0]![0]
     expect(preparedMessage).toEqual(expect.objectContaining({
@@ -117,10 +113,66 @@ describe("createEmail", () => {
       subject: message.subject,
       to: message.to,
     }))
-    expect(preparedMessage.personalizations).toEqual([
-      { customArgs: { campaign: "welcome" }, subject: "Personal welcome", to: "jane@example.com", variables: { name: "Jane" } },
-      { sendAt: "2026-08-10T15:00:00.000Z", to: "john@example.com", variables: { name: "John" } },
-    ])
+  })
+
+  it.each([
+    ["template", { template: { id: "welcome" } }, "html"],
+    ["react", { react: {} }, "html"],
+    ["jsx", { jsx: {} }, "html"],
+    ["mjml", { mjml: "<mjml />" }, "html"],
+    ["handlebars", { handlebars: "Hello {{name}}" }, "html"],
+    ["handlebarsVars", { handlebarsVars: { name: "Maxi" } }, "html"],
+    ["liquid", { liquid: "Hello {{ name }}" }, "html"],
+    ["liquidVars", { liquidVars: { name: "Maxi" } }, "html"],
+    ["personalizations", { personalizations: [{ to: "one@example.com" }] }, "one message per recipient"],
+    ["preheader", { preheader: "Preview" }, "html"],
+    ["tracking", { tracking: { opens: false } }, "provider dashboard"],
+    ["sandbox", { sandbox: true }, "test recipient"],
+    ["raw", { raw: "From: hello@example.com\r\n\r\nHello" }, "attachments"],
+    ["amp", { amp: "<html amp4email>" }, "html"],
+    ["dsn", { dsn: { notify: ["FAILURE"] } }, "Remove it"],
+    ["locale", { locale: "en" }, "locale"],
+    ["stream", { stream: "transactional" }, "Remove it"],
+  ])("rejects the removed %s field before the driver runs", async (field, extra, fix) => {
+    const initialize = vi.fn()
+    const driver = { ...fixtureDriver(), initialize }
+    // SAFETY: JavaScript callers can still pass fields that EmailMessage does not have.
+    const input = { ...message, ...extra } as EmailMessage
+    const error = await sendError(createEmail({ driver }), input)
+
+    expect(error).toMatchObject({ code: "EMAIL_INVALID_MESSAGE", cause: { code: "INVALID_OPTIONS", driver: "fixture" } })
+    expect(error?.cause).toHaveProperty("message", expect.stringContaining(`\`${field}\``))
+    expect(error?.cause).toHaveProperty("message", expect.stringContaining(fix))
+    expect(initialize).not.toHaveBeenCalled()
+    expect(driver.send).not.toHaveBeenCalled()
+  })
+
+  it("ignores a removed field that is undefined", async () => {
+    const driver = fixtureDriver()
+    const input = { ...message, template: undefined }
+
+    await expect(createEmail({ driver }).send(input)).resolves.toEqual([undefined, { driver: "fixture", id: "provider-1" }])
+  })
+
+  it("rejects a message without a body before the driver runs", async () => {
+    const driver = fixtureDriver()
+    const { html: _html, text: _text, ...withoutBody } = message
+    // SAFETY: JavaScript callers can omit both body fields.
+    const error = await sendError(createEmail({ driver }), withoutBody as EmailMessage)
+
+    expect(error).toMatchObject({ code: "EMAIL_INVALID_MESSAGE" })
+    expect(error?.cause).toHaveProperty("message", "The message has no body. Set `text`, `html`, or both.")
+    expect(driver.send).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { text: "Hello" },
+    { html: "<p>Hello</p>" },
+  ])("sends a message with one body %o", async (body) => {
+    const driver = fixtureDriver()
+    const { html: _html, text: _text, ...rest } = message
+
+    await expect(createEmail({ driver }).send({ ...rest, ...body })).resolves.toEqual([undefined, { driver: "fixture", id: "provider-1" }])
   })
 
   it("serializes concurrent initialization for an eager driver", async () => {
@@ -142,7 +194,7 @@ describe("createEmail", () => {
   })
 
   it.each([
-    ["INVALID_OPTIONS", "EMAIL_NOT_CONFIGURED"],
+    ["INVALID_OPTIONS", "EMAIL_INVALID_MESSAGE"],
     ["AUTH", "EMAIL_AUTHENTICATION"],
     ["NETWORK", "EMAIL_NETWORK"],
     ["RATE_LIMIT", "EMAIL_RATE_LIMITED"],
@@ -153,14 +205,15 @@ describe("createEmail", () => {
   ] as const)("maps provider %s failures to %s", async (providerCode, code) => {
     const cause = emailProviderError("fixture", providerCode, "provider unavailable")
     const client = createEmail({
-      driver: fixtureDriver(vi.fn(async () => ({ data: null, error: cause }))),
+      driver: fixtureDriver(vi.fn(async (): Promise<EmailDriverResult> => [cause, undefined])),
     })
 
-    await expect(client.send(message)).rejects.toMatchObject({
+    expect(await sendError(client)).toMatchObject({
       cause,
       code,
-      details: { driver: "fixture" },
-      message: "[vitehub] Email delivery failed through fixture.",
+      docs: `https://vitehub.dev/docs/email/diagnostics/${code.toLowerCase()}`,
+      fix: expect.any(String),
+      why: expect.stringContaining("fixture"),
     })
   })
 
@@ -168,65 +221,95 @@ describe("createEmail", () => {
     const send = vi.fn()
     const client = createEmail({ driver: fixtureDriver(send) })
 
-    await expect(
-      client.send({ ...message, unsubscribe: { oneClick: true, url: "http://example.com" } }),
-    ).rejects.toMatchObject({
-      code: "EMAIL_NOT_CONFIGURED",
-      details: { driver: "fixture" },
+    expect(await sendError(client, { ...message, unsubscribe: { oneClick: true, url: "http://example.com" } })).toMatchObject({
+      code: "EMAIL_INVALID_MESSAGE",
+      why: "The fixture Email driver rejected the message.",
     })
     expect(send).not.toHaveBeenCalled()
   })
 
   it("rejects a successful result without a provider message ID", async () => {
     const client = createEmail({
-      driver: fixtureDriver(vi.fn(async () => ({
-        data: { at: new Date(), driver: "fixture", id: "" },
-        error: null,
-      }))),
+      driver: fixtureDriver(vi.fn(async (): Promise<EmailDriverResult> => [undefined, { at: new Date(), driver: "fixture", id: "" }])),
     })
 
-    await expect(client.send(message)).rejects.toMatchObject({
+    expect(await sendError(client)).toMatchObject({
+      cause: expect.objectContaining({ message: "The fixture Email driver returned an invalid message id." }),
       code: "EMAIL_PROVIDER_FAILED",
-      details: { driver: "fixture" },
-      message: "[vitehub] Email driver fixture returned an invalid message id.",
+      why: "Email delivery through fixture failed.",
     })
   })
 
   it("uses the validated driver name in a successful result", async () => {
     const client = createEmail({
-      driver: fixtureDriver(vi.fn(async () => ({
-        data: { at: new Date(), driver: "", id: "provider-1" },
-        error: null,
-      }))),
+      driver: fixtureDriver(vi.fn(async (): Promise<EmailDriverResult> => [undefined, { at: new Date(), driver: "", id: "provider-1" }])),
     })
 
-    await expect(client.send(message)).resolves.toEqual({ driver: "fixture", id: "provider-1" })
+    await expect(client.send(message)).resolves.toEqual([undefined, { driver: "fixture", id: "provider-1" }])
   })
 
-  it("preserves ViteHub errors thrown while resolving the driver", async () => {
-    const error = new ViteHubError("EMAIL_RATE_LIMITED", "Try again later.", {
-      details: { driver: "fixture" },
-    })
+  it("returns provider errors thrown while resolving the driver", async () => {
+    const cause = emailProviderError("fixture", "RATE_LIMIT", "Try again later.")
     const client = createEmail({
       driver: () => {
-        throw error
+        throw cause
       },
     })
 
-    await expect(client.send(message)).rejects.toBe(error)
+    expect(await sendError(client)).toMatchObject({ cause, code: "EMAIL_RATE_LIMITED" })
+  })
+
+  it("throws config errors while resolving the driver", async () => {
+    const cause = emailProviderError("fixture", "NOT_CONFIGURED", "apiKey is required.")
+    const invalidOptions = createEmail({
+      driver: () => {
+        throw cause
+      },
+    })
+    await expect(invalidOptions.send(message)).rejects.toMatchObject({
+      cause,
+      code: "EMAIL_NOT_CONFIGURED",
+      why: "The options of the fixture Email driver are not valid.",
+    })
+
+    const invalidDriver = createEmail({ driver: () => ({}) as EmailDriver })
+    await expect(invalidDriver.send(message)).rejects.toMatchObject({ code: "EMAIL_INVALID_DRIVER" })
+  })
+
+  it("maps structurally valid provider errors from another realm", async () => {
+    const cause = runInNewContext(
+      `Object.assign(new Error("slow down"), { code: "RATE_LIMIT", driver: "custom", retryable: true })`,
+    ) as EmailProviderError
+    const client = createEmail({ driver: fixtureDriver(async () => [cause, undefined]) })
+
+    expect(await sendError(client)).toMatchObject({
+      code: "EMAIL_RATE_LIMITED",
+      why: expect.stringContaining("custom"),
+    })
+  })
+
+  it("maps provider-shaped plain objects by their fields", async () => {
+    const cause = { code: "RATE_LIMIT", driver: "custom", message: "slow down" } as EmailProviderError
+    const client = createEmail({ driver: fixtureDriver(async () => [cause, undefined]) })
+
+    expect(await sendError(client)).toMatchObject({
+      code: "EMAIL_RATE_LIMITED",
+      why: expect.stringContaining("custom"),
+    })
   })
 
   it("preserves structurally valid custom provider errors", async () => {
     const cause = Object.assign(new Error("slow down"), { code: "RATE_LIMIT" as const, driver: "custom", retryable: true })
-    const client = createEmail({ driver: fixtureDriver(async () => ({ data: null, error: cause })) })
+    const client = createEmail({ driver: fixtureDriver(async () => [cause, undefined]) })
 
-    await expect(client.send(message)).rejects.toMatchObject({ code: "EMAIL_RATE_LIMITED", details: { driver: "custom" } })
+    expect(await sendError(client)).toMatchObject({ code: "EMAIL_RATE_LIMITED", why: expect.stringContaining("custom") })
   })
 })
 
 it("reports a missing configured Email provider", async () => {
   await expect(email.send(message)).rejects.toMatchObject({
     code: "EMAIL_NOT_CONFIGURED",
-    message: "[vitehub] No Email provider is configured. Set `vitehub({ email: { driver, options } })`.",
+    fix: expect.stringContaining("vitehub({ email: { driver, options } })"),
+    why: "No Email provider is configured.",
   })
 })

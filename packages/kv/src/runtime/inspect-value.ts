@@ -1,27 +1,39 @@
-import * as v from "valibot"
+import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 
-class UnsupportedValueError extends Error {}
+const unsupported = () => kvErrorDiagnostics.KV_VALUE_UNSUPPORTED()
+
+export function isUint8Array(value: unknown): value is Uint8Array {
+  try {
+    if (!ArrayBuffer.isView(value)) return false
+    const tagGetter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get
+    return Boolean(tagGetter && Reflect.apply(tagGetter, value, []) === "Uint8Array")
+  }
+  catch {
+    return false
+  }
+}
 
 export function kvValueType(value: unknown): string {
   if (value === null) return "null"
   if (Array.isArray(value)) return "array"
-  if (value instanceof Uint8Array) return "bytes"
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- This reports the stored value representation; it does not validate an input contract.
+  if (isUint8Array(value)) return "bytes"
   return typeof value
 }
 
 function encodeBase64(bytes: Uint8Array): string {
-  let binary = ""
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
+  const encoded: string[] = []
+  for (let offset = 0; offset < bytes.byteLength; offset += 12_288) {
+    encoded.push(btoa(String.fromCharCode(...bytes.subarray(offset, offset + 12_288))))
+  }
+  return encoded.join("")
 }
 
-/** JSON inspection accepts JSON values and represents bigint values as decimal strings. */
 function inspectValue(value: unknown, seen = new WeakSet<object>()): unknown {
-  if (v.is(v.bigint(), value)) return value.toString()
-  if (v.is(v.union([v.null(), v.string(), v.boolean(), v.pipe(v.number(), v.finite())]), value) && !Object.is(value, -0)) return value
-  if (!v.is(v.custom<object>(value => value !== null && Object(value) === value), value) || seen.has(value)) {
-    throw new UnsupportedValueError()
+  if (typeof value === "bigint") return value.toString()
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value
+  if (typeof value === "number" && Number.isFinite(value) && !Object.is(value, -0)) return value
+  if ((typeof value !== "object" && typeof value !== "function") || seen.has(value)) {
+    throw unsupported()
   }
   seen.add(value)
   try {
@@ -29,17 +41,17 @@ function inspectValue(value: unknown, seen = new WeakSet<object>()): unknown {
     const dataKeys = Array.isArray(value) ? ownKeys.filter(key => key !== "length") : ownKeys
     const descriptors = dataKeys.map(key => Object.getOwnPropertyDescriptor(value, key))
     if (descriptors.some(descriptor => !descriptor?.enumerable || !("value" in descriptor))) {
-      throw new UnsupportedValueError()
+      throw unsupported()
     }
     if (Array.isArray(value)) {
-      if (dataKeys.length !== value.length || dataKeys.some(key => !v.is(v.string(), key) || String(Number(key)) !== key || !Number.isInteger(Number(key)) || Number(key) < 0 || Number(key) >= value.length)) {
-        throw new UnsupportedValueError()
+      if (dataKeys.length !== value.length || dataKeys.some(key => typeof key !== "string" || String(Number(key)) !== key || !Number.isInteger(Number(key)) || Number(key) < 0 || Number(key) >= value.length)) {
+        throw unsupported()
       }
       return Array.from({ length: value.length }, (_, index) => inspectValue(Object.getOwnPropertyDescriptor(value, String(index))?.value, seen))
     }
     const prototype: unknown = Object.getPrototypeOf(value)
     if (prototype !== Object.prototype && prototype !== null || Object.getOwnPropertySymbols(value).length) {
-      throw new UnsupportedValueError()
+      throw unsupported()
     }
     return Object.fromEntries(dataKeys.map(key => [key, inspectValue(Object.getOwnPropertyDescriptor(value, key)?.value, seen)]))
   }
@@ -48,12 +60,12 @@ function inspectValue(value: unknown, seen = new WeakSet<object>()): unknown {
 
 /** Encodes one inspection result without running getters or exposing non-JSON object behavior. */
 export function inspectKVValue(value: unknown): { encoding?: "base64", type: string, value: unknown } | undefined {
-  if (value instanceof Uint8Array) return { encoding: "base64", type: "bytes", value: encodeBase64(value) }
   try {
+    if (isUint8Array(value)) return { encoding: "base64", type: "bytes", value: encodeBase64(value) }
     return { type: kvValueType(value), value: inspectValue(value) }
   }
   catch (error) {
-    if (error instanceof UnsupportedValueError) return
+    if (Reflect.get(Object(error), "code") === "KV_VALUE_UNSUPPORTED") return
     throw error
   }
 }

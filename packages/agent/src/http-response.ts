@@ -1,3 +1,6 @@
+import { isResponse } from "./internal/response.ts"
+import { encodeUIMessageStream } from "./stream-output.ts"
+
 interface AgentStreamResult {
   toTextStreamResponse?: () => Response
   toUIMessageStreamResponse?: () => Response
@@ -17,7 +20,7 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
 const workflowProviders = new Set(["cloudflare", "openworkflow", "vercel"])
 const workflowRunStatuses = new Set(["completed", "failed", "queued", "running", "unknown"])
 
-export function isWorkflowRun(value: unknown): value is { id: string, metadata?: unknown, provider: string, result?: unknown, status: string } {
+export function isWorkflowRun(value: unknown): value is { error?: { message?: unknown }, id: string, metadata?: unknown, provider: string, result?: unknown, status: string } {
   if (typeof value !== "object" || value === null) return false
   const run = value as { id?: unknown, provider?: unknown, status?: unknown }
   const provider = run.provider
@@ -61,14 +64,7 @@ export function toAgentUiMessageStreamResponse({
   stream,
   ...init
 }: AgentUiMessageStreamResponseInit): Response {
-  let sseStream = stream.pipeThrough(new TransformStream<unknown, string>({
-    flush(controller) {
-      controller.enqueue("data: [DONE]\n\n")
-    },
-    transform(chunk, controller) {
-      controller.enqueue(`data: ${JSON.stringify(chunk)}\n\n`)
-    },
-  }))
+  let sseStream = encodeUIMessageStream(stream)
   if (consumeSseStream) {
     const [responseStream, consumedStream] = sseStream.tee()
     sseStream = responseStream
@@ -115,11 +111,11 @@ export function toJsonSafeAgentResult(value: unknown) {
 }
 
 export function toAgentHttpResult(value: unknown, stream: boolean): Response | unknown {
-  if (value instanceof Response) {
+  if (isResponse(value)) {
     return value
   }
   if (stream && isAgentStreamResult(value)) {
-    if (value.toUIMessageStreamResponse) {
+    if (typeof value.toUIMessageStreamResponse === "function") {
       return value.toUIMessageStreamResponse()
     }
     const response = value.toTextStreamResponse?.()
@@ -133,5 +129,5 @@ export function toAgentHttpResult(value: unknown, stream: boolean): Response | u
 
 export function toAgentFetchResponse(value: unknown, stream: boolean): Response {
   const result = toAgentHttpResult(value, stream)
-  return result instanceof Response ? result : Response.json(result)
+  return isResponse(result) ? result : Response.json(result)
 }

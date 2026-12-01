@@ -1,45 +1,28 @@
 import { waitUntil as vercelWaitUntil } from "@vercel/functions"
-import { getRequestHeaders, getRequestURL, readRawBody } from "h3"
+import { runInRunScopes } from "@vite-hub/runtime/internal/run-scope"
 
-import { createQueueError } from "../errors.ts"
+import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
-import { toResponse } from "@vite-hub/runtime"
+import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
 
-import { dynamicQueue } from "./client.ts"
+import { loadQueueClient } from "./client.ts"
 
 import type { QueueDefinition, VercelQueueCallbackOptions } from "../types.ts"
 
 export const hostedVercelWaitUntil: (promise: Promise<unknown>) => void | undefined = vercelWaitUntil
 
-async function toRequest(event: {
-  method?: string
-  request?: Request
-}) {
-  if (event.request instanceof Request) {
-    return event.request
-  }
-
-  // SAFETY: Non-Request callback inputs use the H3 event shape accepted by these helpers.
-  const h3Event = event as never
-  const body = await readRawBody(h3Event)
-  return new Request(getRequestURL(h3Event), {
-    body: body || undefined,
-    headers: getRequestHeaders(h3Event),
-    method: event.method || "POST",
-  })
-}
-
 function createVercelJobHandler(definition: QueueDefinition) {
   return async (payload: unknown, metadata?: unknown) => {
     // SAFETY: Vercel supplies this optional delivery metadata shape to queue callbacks.
     const meta = metadata as { deliveryCount?: number, messageId?: string } | undefined
-    return toResponse(await definition.handler({
-      // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Vercel metadata is untyped at this boundary and must be validated before use.
-      attempts: typeof meta?.deliveryCount === "number" ? meta.deliveryCount : 1,
-      id: typeof meta?.messageId === "string" ? meta.messageId : "vercel-message",
-      metadata,
-      payload,
-    }))
+    await runInRunScopes(async () => {
+      checkQueueHandlerResponse(await definition.handler({
+        attempts: typeof meta?.deliveryCount === "number" ? meta.deliveryCount : 1,
+        id: typeof meta?.messageId === "string" ? meta.messageId : "vercel-message",
+        metadata,
+        payload,
+      }))
+    })
   }
 }
 
@@ -51,7 +34,6 @@ function createVercelCallbackOptions(name: string, options: VercelQueueCallbackO
       // SAFETY: Vercel supplies this optional delivery metadata shape to retry callbacks.
       const meta = metadata as { deliveryCount?: number, messageId?: string } | undefined
       reportQueueDeliveryError(error, {
-        // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Vercel metadata is untyped at this boundary and must be validated before use.
         attempts: typeof meta?.deliveryCount === "number" ? meta.deliveryCount : 1,
         id: typeof meta?.messageId === "string" ? meta.messageId : "vercel-message",
         provider: "vercel",
@@ -70,13 +52,14 @@ function createVercelCallbackOptions(name: string, options: VercelQueueCallbackO
   }
 }
 
-export async function handleHostedVercelQueueCallback(event: { method?: string, request?: Request }, name: string, definition: QueueDefinition): Promise<unknown> {
-  const queue = await dynamicQueue.get(name)
+/** Handle one Vercel Queue delivery. The generated consumer route is a Fetchable module that passes its Request here. */
+export async function handleHostedVercelQueueCallback(request: Request, name: string, definition: QueueDefinition): Promise<Response> {
+  const queue = await loadQueueClient(name)
   if (queue.provider !== "vercel") {
-    throw createQueueError("VERCEL_PROVIDER_EXPECTED", {
-      details: { provider: queue.provider },
-    })
+    throw queueErrorDiagnostics.QUEUE_DRIVER_MISMATCH({ driver: queue.provider, expected: "vercel" })
   }
 
-  return await queue.callback(createVercelJobHandler(definition), createVercelCallbackOptions(name, definition.options?.callbackOptions))(await toRequest(event))
+  const result = await queue.callback(createVercelJobHandler(definition), createVercelCallbackOptions(name, definition.callbackOptions))(request)
+  if (result instanceof Response) return result
+  return result === undefined ? new Response(null, { status: 204 }) : Response.json(result)
 }

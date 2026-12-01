@@ -1,10 +1,18 @@
 import { createAgentEnvIdentity } from "../src/internal/env-identity.ts"
 import { expect, it, vi } from "vitest"
 
+import { defineConnection } from "../../connections/src/definition.ts"
 import { createConnectionsRuntime } from "../../connections/src/runtime.ts"
-import { connect, createTestRuntime, mailConnection } from "../../connections/test/helpers.ts"
+import { connect, createTestRuntime, mailConnection, testProvider } from "../../connections/test/helpers.ts"
 import { resolveAgentCapabilities } from "../src/capability-runtime.ts"
 import { mcp } from "../src/capabilities/mcp.ts"
+import { defineAgent } from "../src/index.ts"
+import { runAgentWithContext, streamAgentInline } from "../src/internal/agent-run.ts"
+import { streamAgentOutputToEvents } from "../src/agent-output.ts"
+
+import type { ConnectionsRuntime } from "../../connections/src/runtime.ts"
+import type { ConnectionOAuthDefinition } from "../../connections/src/types.ts"
+import type { McpCapabilityOptions } from "../src/mcp/types.ts"
 
 it.each([undefined, true, false])("discovers MCP tools only with immediate Connection access: %s", async (approve) => {
   const definition = mailConnection({ "agent:agent": { read: true, write: ["fetch"], approve } })
@@ -47,4 +55,156 @@ it.each([undefined, true, false])("discovers MCP tools only with immediate Conne
     expect(methods).toEqual([])
   }
   expect((await connections.approvals({ status: "pending" })).approvals).toEqual([])
+})
+
+function mcpEndpointConnection(): ConnectionOAuthDefinition {
+  // SAFETY: The helper narrows the typed Mail API to the runtime definition shape, like mailConnection().
+  return defineConnection({
+    access: { "agent:agent": { read: true, write: ["fetch"], approve: false } },
+    provider: { ...testProvider(), mcp: "https://mcp.example.com/mcp" },
+    scopes: ["mail.modify"],
+  }) as ConnectionOAuthDefinition
+}
+
+function fakeMcpServer(test: ReturnType<typeof createTestRuntime>) {
+  const urls: string[] = []
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (String(input) === "https://auth.example.com/token") return test.provider.fetch(input, init)
+    urls.push(String(input))
+    if (init?.method !== "POST") return new Response(null, { status: 405 })
+    const message = JSON.parse(String(init.body)) as { id?: number, method: string }
+    if (message.id === undefined) return new Response(null, { status: 202 })
+    const result = message.method === "initialize"
+      ? { capabilities: { tools: {} }, protocolVersion: "2025-06-18", serverInfo: { name: "fake", version: "1" } }
+      : { tools: ["search", "send"].map(name => ({ inputSchema: { type: "object", properties: {} }, name })) }
+    return Response.json({ id: message.id, jsonrpc: "2.0", result })
+  }
+  return { fetch, urls }
+}
+
+function resolveWith(connections: ConnectionsRuntime, servers: McpCapabilityOptions["servers"]) {
+  return resolveAgentCapabilities({ capabilities: [mcp({ servers })] }, {
+    agentIdentity: createAgentEnvIdentity({ name: "agent" }),
+    capabilities: { connections: { runtime: () => connections } },
+    memo: vi.fn(), runtime: "unknown", runtimeConfig: {}, waitUntil: vi.fn(),
+  }, {})
+}
+
+it.each(["run", "stream"] as const)("registers the child Agent identity before %s MCP discovery", async (mode) => {
+  const definition = mcpEndpointConnection()
+  const test = createTestRuntime(definition)
+  const server = fakeMcpServer(test)
+  const connections = createConnectionsRuntime({ definitions: { mail: definition }, fetch: server.fetch, store: test.store })
+  await connect({ ...test, runtime: connections })
+  const client = vi.spyOn(connections, "client")
+  const run = vi.fn(() => "done")
+  const parent = defineAgent({
+    name: "parent",
+    runtime: false,
+    driver: { run },
+    capabilities: [mcp({ servers: { mail: { connection: "mail" } } })],
+  })
+  const agent = defineAgent({ name: "agent", extends: parent })
+  const context = {
+    runtime: "unknown" as const,
+    memo: vi.fn(),
+    waitUntil: vi.fn(),
+    runtimeConfig: {},
+    // Host attribution must not substitute for the Definition's Connection authority.
+    agentIdentity: { name: "host-alias" },
+    capabilities: { connections: { runtime: () => connections } },
+  }
+
+  const result = mode === "stream"
+    ? await streamAgentInline(agent, context, {}, { output: "events" })
+    : await runAgentWithContext(agent, context, {})
+  for await (const _event of streamAgentOutputToEvents(result)) { /* Drain to close the MCP client. */ }
+
+  expect(client).toHaveBeenCalledWith("mail", expect.objectContaining({
+    access: expect.objectContaining({ actor: { kind: "agent", id: "agent" } }),
+    rejectApprovals: true,
+  }))
+  expect(run).toHaveBeenCalledOnce()
+  expect(run).toHaveBeenCalledWith(expect.objectContaining({
+    tools: expect.objectContaining({ mcp_mail_search: expect.any(Object), mcp_mail_send: expect.any(Object) }),
+  }))
+  expect(server.urls).toContain("https://mcp.example.com/mcp")
+})
+
+it("connects to the provider mcp endpoint and exposes only allowed tools", async () => {
+  const definition = mcpEndpointConnection()
+  const test = createTestRuntime(definition)
+  const server = fakeMcpServer(test)
+  const connections = createConnectionsRuntime({ definitions: { mail: definition }, fetch: server.fetch, store: test.store })
+  await connect({ ...test, runtime: connections })
+
+  const resolved = await resolveWith(connections, { mail: { connection: "mail", tools: ["search"] } })
+  try {
+    expect(Object.keys(resolved.tools ?? {})).toEqual(["mcp_mail_search"])
+    expect(new Set(server.urls)).toEqual(new Set(["https://mcp.example.com/mcp"]))
+  }
+  finally { await resolved.close() }
+})
+
+it("skips an optional server until its Connection is connected", async () => {
+  const definition = mcpEndpointConnection()
+  const test = createTestRuntime(definition)
+  const server = fakeMcpServer(test)
+  const connections = createConnectionsRuntime({ definitions: { mail: definition }, fetch: server.fetch, store: test.store })
+
+  const skipped = await resolveWith(connections, { mail: { connection: "mail", optional: true } })
+  try {
+    expect(skipped.tools?.mcp_mail_search).toBeUndefined()
+    expect(server.urls).toEqual([])
+  }
+  finally { await skipped.close() }
+
+  await connect({ ...test, runtime: connections })
+  const resolved = await resolveWith(connections, { mail: { connection: "mail", optional: true } })
+  try { expect(resolved.tools?.mcp_mail_search).toBeDefined() }
+  finally { await resolved.close() }
+})
+
+it("fails clearly when the provider declares no mcp endpoint", async () => {
+  const definition = mailConnection({ "agent:agent": { read: true, write: ["fetch"], approve: false } })
+  const test = createTestRuntime(definition)
+  await connect(test)
+  await expect(resolveWith(test.runtime, { mail: { connection: "mail" } })).rejects.toThrow(/declares no mcp endpoint/)
+})
+
+it("leaves out a connected server whose MCP endpoint rejects the credential", async () => {
+  const { getMcpWarnings } = await import("../src/capabilities/mcp.ts")
+  const definition = mcpEndpointConnection()
+  const test = createTestRuntime(definition)
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (String(input) === "https://auth.example.com/token") return test.provider.fetch(input, init)
+    return Response.json({ error: true, message: "Directus session expired" }, { status: 401 })
+  }
+  const connections = createConnectionsRuntime({ definitions: { mail: definition }, fetch, store: test.store })
+  await connect({ ...test, runtime: connections })
+  const docs = { close: vi.fn(), tools: async () => ({ lookup: { execute: vi.fn() } }) }
+
+  const resolved = await resolveWith(connections, { mail: { connection: "mail", optional: true }, docs })
+  try {
+    expect(Object.keys(resolved.tools ?? {})).toEqual(["mcp_docs_lookup"])
+    expect(getMcpWarnings(resolved.input)).toEqual([{ code: "CONNECTIONS_NEEDS_RECONNECT", phase: "discovery", server: "mail" }])
+  }
+  finally { await resolved.close() }
+})
+
+it("leaves out a server whose Connection is not connected, and names the Connection error", async () => {
+  const { getMcpWarnings } = await import("../src/capabilities/mcp.ts")
+  const definition = mcpEndpointConnection()
+  const test = createTestRuntime(definition)
+  const server = fakeMcpServer(test)
+  const connections = createConnectionsRuntime({ definitions: { mail: definition }, fetch: server.fetch, store: test.store })
+  const docs = { close: vi.fn(), tools: async () => ({ lookup: { execute: vi.fn() } }) }
+
+  const resolved = await resolveWith(connections, { mail: { connection: "mail" }, docs })
+  try {
+    expect(Object.keys(resolved.tools ?? {})).toEqual(["mcp_docs_lookup"])
+    expect(getMcpWarnings(resolved.input)).toEqual([expect.objectContaining({ server: "mail", code: "CONNECTIONS_NOT_CONNECTED" })])
+    expect(server.urls).toEqual([])
+  }
+  finally { await resolved.close() }
 })

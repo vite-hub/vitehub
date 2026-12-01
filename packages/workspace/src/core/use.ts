@@ -1,24 +1,25 @@
-import {
-  createWorkspaceTools,
-  type ShellEnabled,
-  type WorkspaceMaterializeSourcesResult,
-  type WorkspaceReadOperations,
-  type WorkspaceShellResult,
-  type WorkspaceWriteOperations,
-  type WorkspaceWriteToolMap,
+import type {
+  ShellEnabled,
+  WorkspaceMaterializeSourcesResult,
+  WorkspaceReadOperations,
+  WorkspaceShellResult,
+  WorkspaceWriteOperations,
+  WorkspaceWriteToolMap,
 } from "../ai.ts"
 import { useWorkspaceAssets } from "../asset-registry.ts"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
+import type { ExecutionBudget } from "@vite-hub/runtime"
 
 import { workspaceError } from "./errors.ts"
+import { deleteWorkspaceHistoryRef, historyConflict, normalizeHistoryRef, rejectHistoryHead, requireWorkspaceHistory, validateHistoryMessage } from "./history.ts"
 import { appendWorkspaceFile, copyWorkspacePath } from "../fs-ops.ts"
-import { normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern } from "./path.ts"
+import { normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, sha256 } from "./path.ts"
 import { useRegisteredWorkspace } from "./registry.ts"
 import { createWorkspace } from "./workspace.ts"
 import { attachWorkspaceSourceRequestExecution, getWorkspaceSourceRequestExecution } from "../sources/request-execution.ts"
-import { forwardWorkspaceStoreTarget, workspaceStoreTarget, type WorkspaceStoreTargetCarrier } from "../storage/target.ts"
-import { setWorkspaceRawWriteTarget } from "../storage/raw-write-target.ts"
-import { forwardWorkspaceMetadataTarget, workspaceMetadataTarget, type WorkspaceMetadataTargetCarrier } from "../storage/metadata-target.ts"
+import { forwardWorkspaceStoreTarget, provideWorkspaceStoreTarget, resolveWorkspaceStoreTarget } from "../storage/target.ts"
+import { assertPublicWorkspaceMetaKey } from "../storage/metadata-keys.ts"
+import { forwardWorkspaceMetadataTarget, resolveWorkspaceMetadataTarget, workspaceInternalMetadataCapability, attachWorkspaceMetadataTarget } from "../storage/metadata-target.ts"
 import { createHostedWorkspaceSession } from "../session/host.ts"
 
 import type { Tool, ToolSet } from "ai"
@@ -36,8 +37,11 @@ import type {
   WorkspaceAssets,
   WorkspaceContent,
   WorkspaceCapabilities,
+  WorkspaceHistoryReader,
+  WorkspaceRetainedHistory,
   WorkspaceEntry,
   WorkspaceSessionOptions,
+  WorkspaceLookupName,
   WorkspaceName,
   WorkspaceSearchHit,
   WorkspaceSearchQuery,
@@ -45,17 +49,18 @@ import type {
   WorkspaceStat,
   WorkspaceDiff,
   WorkspaceMaterializeSourcesOptions,
-  WorkspacePublishOptions,
   WorkspaceRebaseOptions,
+  WorkspaceHistoryDeleteRefOptions,
   WorkspaceSnapshot,
   WorkspaceSourceSyncResult,
   WorkspaceSyncOptions,
   WriteFileOptions,
   SnapshotOptions,
+  WorkspaceAuthor,
 } from "./types.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 
-type WorkspaceWritablePath<Name extends WorkspaceName> = WorkspaceAssetPath<Name> | (string & {})
+type WorkspaceWritablePath<Name extends WorkspaceLookupName> = WorkspaceAssetPath<Name> | (string & {})
 
 type WorkspaceWithDefinitionSync = Workspace & {
   __workspaceDefinitionSyncKey?: object
@@ -71,8 +76,7 @@ interface WorkspaceDefinitionSyncState {
 const workspaceDefinitionSyncStates = new WeakMap<object, WeakMap<object, WorkspaceDefinitionSyncState>>()
 
 async function workspaceDefinitionSyncState(workspace: Workspace): Promise<WorkspaceDefinitionSyncState> {
-  // SAFETY: Workspace metadata forwarding owns the private target accessor attached to Workspace facades.
-  const target = await (workspace as WorkspaceMetadataTargetCarrier)[workspaceMetadataTarget]?.()
+  const target = await resolveWorkspaceMetadataTarget(workspace)
   const owner = target ?? workspace
   // SAFETY: Workspace creation owns the private synchronization key attached to Workspace facades.
   const key = (workspace as WorkspaceWithDefinitionSync).__workspaceDefinitionSyncKey ?? workspace
@@ -114,6 +118,7 @@ export interface UseWorkspaceOptions {
 export interface WorkspaceFacadeToolOptions extends WorkspaceReadOperations {
   broadSearchPaths?: string[]
   cwd?: string
+  executionBudget?: ExecutionBudget
   maxShellCalls?: number
   maxOutputLength?: number
   sourceRequests?: boolean
@@ -147,7 +152,7 @@ export type WorkspaceWriteToolSet = WorkspaceWriteTools & {
   write: <Options extends WritableWorkspaceFacadeToolOptions | undefined = undefined>(options?: Options) => WorkspaceWriteTools<Options>
 }
 
-export type ReadonlyWorkspaceFs<Name extends WorkspaceName = WorkspaceName> = WorkspaceAssets<WorkspaceAssetPath<Name>>
+export type ReadonlyWorkspaceFs<Name extends WorkspaceLookupName = WorkspaceName> = WorkspaceAssets<WorkspaceAssetPath<Name>>
 
 export interface HistoryCheckpoint {
   createdAt: string
@@ -157,13 +162,15 @@ export interface HistoryCheckpoint {
 
 export interface HistoryCheckpointOptions {
   message?: string
+  /** Who made the change. See `SnapshotOptions.author`. */
+  author?: WorkspaceAuthor
 }
 
 export interface History<TCheckpoint extends HistoryCheckpoint = HistoryCheckpoint> {
   checkpoint(options?: HistoryCheckpointOptions): Promise<TCheckpoint>
 }
 
-export interface WritableWorkspaceFs<Name extends WorkspaceName = WorkspaceName> {
+export interface WritableWorkspaceFs<Name extends WorkspaceLookupName = WorkspaceName> {
   readFile<TOptions extends ReadFileOptions | undefined = undefined>(path: WorkspaceWritablePath<Name>, options?: TOptions): Promise<ReadFileResult<TOptions>>
   writeFile(path: WorkspaceWritablePath<Name>, content: WorkspaceContent, options?: WriteFileOptions): Promise<string>
   appendFile(path: WorkspaceWritablePath<Name>, content: string): Promise<void>
@@ -178,32 +185,40 @@ export interface WritableWorkspaceFs<Name extends WorkspaceName = WorkspaceName>
   copyPath(from: WorkspaceWritablePath<Name>, to: WorkspaceWritablePath<Name>, options?: { overwrite?: boolean }): Promise<void>
 }
 
-export interface ReadonlyWorkspaceFacade<Name extends WorkspaceName = WorkspaceName> {
+export interface ReadonlyWorkspaceFiles<Name extends WorkspaceLookupName = WorkspaceName> {
   fs: ReadonlyWorkspaceFs<Name>
+  history: WorkspaceHistoryReader & Pick<WorkspaceRetainedHistory, "diff">
   getMeta?(key: string): Promise<unknown>
+}
+
+export interface ReadonlyWorkspaceFacade<Name extends WorkspaceLookupName = WorkspaceName> extends ReadonlyWorkspaceFiles<Name> {
   tools: WorkspaceReadToolSet
 }
 
-export interface WorkspaceHistory extends History<WorkspaceSnapshot> {
+export interface WorkspaceHistory extends History<WorkspaceSnapshot>, WorkspaceRetainedHistory {
+  /** Throws `WORKSPACE_R0069` when the Store cannot delete refs. */
+  deleteRef(options: WorkspaceHistoryDeleteRefOptions): Promise<boolean>
   rebase(options?: WorkspaceRebaseOptions): Promise<void>
 }
 
-export interface WritableWorkspaceFacade<Name extends WorkspaceName = WorkspaceName> {
+export interface WritableWorkspaceFiles<Name extends WorkspaceLookupName = WorkspaceName> {
   capabilities(): Promise<WorkspaceCapabilities>
   diff(options?: DiffOptions): Promise<WorkspaceDiff>
   fs: WritableWorkspaceFs<Name>
   history: WorkspaceHistory
   getMeta?(key: string): Promise<unknown>
   materializeSources(options?: WorkspaceMaterializeSourcesOptions): Promise<WorkspaceMaterializeSourcesResult>
-  publish(options?: WorkspacePublishOptions): Promise<void>
-  setMeta?(key: string, value: unknown): Promise<void>
+  setMeta?(key: string, value: unknown, capability?: symbol): Promise<void>
   snapshot(options?: SnapshotOptions): Promise<WorkspaceSnapshot>
   startSession(options?: WorkspaceSessionOptions): Promise<WorkspaceSession>
   sync(options: WorkspaceSyncOptions): Promise<WorkspaceSourceSyncResult>
+}
+
+export interface WritableWorkspaceFacade<Name extends WorkspaceLookupName = WorkspaceName> extends WritableWorkspaceFiles<Name> {
   tools: WorkspaceWriteToolSet
 }
 
-export type WorkspaceFacade<Name extends WorkspaceName = WorkspaceName, Mode extends UseWorkspaceOptions["mode"] = "read"> =
+export type WorkspaceFacade<Name extends WorkspaceLookupName = WorkspaceName, Mode extends UseWorkspaceOptions["mode"] = "read"> =
   Mode extends "write" ? WritableWorkspaceFacade<Name> : ReadonlyWorkspaceFacade<Name>
 
 function normalizePath(path: string, allowEmpty = false) {
@@ -237,11 +252,15 @@ async function materializeWorkspaceSources(workspace: Workspace, options?: Works
   return await workspace.materializeSources(options)
 }
 
-function createLazyWorkspace(name: WorkspaceName, definition?: WorkspaceDefinition, options: { reuseStartupSnapshots?: boolean } = {}): Workspace {
+function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDefinition, options: { reuseStartupSnapshots?: boolean } = {}): Workspace {
   let workspacePromise: Promise<Workspace> | undefined
 
   async function resolveWorkspace() {
-    workspacePromise ||= definition ? Promise.resolve(createWorkspace(definition, options)) : useRegisteredWorkspace(name, options)
+    // A failed resolution lets the next call try again.
+    workspacePromise ||= (definition ? Promise.resolve(createWorkspace(definition, options)) : useRegisteredWorkspace(name, options)).catch((error: unknown) => {
+      workspacePromise = undefined
+      throw error
+    })
     return await workspacePromise
   }
 
@@ -289,26 +308,45 @@ function createLazyWorkspace(name: WorkspaceName, definition?: WorkspaceDefiniti
     }
   }
 
-  async function resolvePublishWorkspace() {
-    const workspace = await resolveWorkspace()
-    const sync = await workspaceDefinitionSyncState(workspace)
-    if (sync.explicitPromise) await waitForWorkspaceSync(sync.explicitPromise)
-    return sync.promise ? await resolveSyncedWorkspace() : workspace
-  }
-
   const workspace = {
-    async [workspaceMetadataTarget]() {
-      const resolved = await resolveWorkspace()
-      return (resolved as WorkspaceMetadataTargetCarrier)[workspaceMetadataTarget]?.()
-    },
     name,
+    history: {
+      digest: async bytes => {
+        const history = (await resolveWorkspace()).history
+        return history?.digest ? await history.digest(bytes) : await sha256(bytes)
+      },
+      forksFrom: async ref => await (await resolveWorkspace()).history?.forksFrom?.(ref),
+      pullRequests: async options => await (await resolveWorkspace()).history?.pullRequests?.(options) ?? [],
+      merge: async options => {
+        const history = (await resolveWorkspace()).history
+        if (!history?.merge) throw workspaceError("[vitehub] This Workspace Store cannot merge refs.")
+        return await history.merge(options)
+      },
+      openPullRequest: async options => {
+        const history = (await resolveWorkspace()).history
+        if (!history?.openPullRequest) throw workspaceError("[vitehub] This Workspace Store cannot open pull requests.")
+        return await history.openPullRequest(options)
+      },
+      deleteRef: async options => await deleteWorkspaceHistoryRef((await resolveWorkspace()).history, options),
+      head: async options => await requireWorkspaceHistory(await resolveWorkspace()).head(options),
+      list: async options => await requireWorkspaceHistory(await resolveWorkspace()).list(options),
+      refs: async () => await requireWorkspaceHistory(await resolveWorkspace()).refs(),
+      open: async id => await requireWorkspaceHistory(await resolveWorkspace()).open(id),
+      usage: async () => await requireWorkspaceHistory(await resolveWorkspace()).usage(),
+      diff: async options => await requireWorkspaceHistory(await resolveWorkspace()).diff(options),
+      commit: async options => {
+        const history = requireWorkspaceHistory(await resolveWorkspace())
+        validateHistoryMessage(options.message)
+        const ref = normalizeHistoryRef(options.ref)
+        // Reject a stale head before build Sources synchronize.
+        const head = await history.head({ ref })
+        if ((head?.id ?? null) !== options.ifHead) rejectHistoryHead(options, historyConflict(ref, options.ifHead, head?.id ?? null))
+        return await requireWorkspaceHistory(await resolveSyncedWorkspace()).commit(options)
+      },
+    },
     async capabilities() {
       const resolved = await resolveWorkspace()
       return await resolved.capabilities?.() ?? { conditionalWrites: false }
-    },
-    async [workspaceStoreTarget]() {
-      const resolved = await resolveWorkspace() as Workspace & { [workspaceStoreTarget]?: () => unknown }
-      return await resolved[workspaceStoreTarget]?.()
     },
     async sync(options) {
       const resolved = await resolveWorkspace()
@@ -356,9 +394,6 @@ function createLazyWorkspace(name: WorkspaceName, definition?: WorkspaceDefiniti
     async materializeSources(options) {
       return await materializeWorkspaceSources(await resolveSyncedWorkspace(options?.abortSignal), options)
     },
-    async publish(options) {
-      await (await resolvePublishWorkspace()).publish(options)
-    },
     async snapshot(options) {
       return await (await resolveSyncedWorkspace()).snapshot(options)
     },
@@ -374,13 +409,15 @@ function createLazyWorkspace(name: WorkspaceName, definition?: WorkspaceDefiniti
     async getMeta(key) {
       return await (await resolveWorkspace()).getMeta?.(key)
     },
-    async setMeta(key, value) {
-      await (await resolveWorkspace()).setMeta?.(key, value)
+    async setMeta(key, value, capability?: typeof workspaceInternalMetadataCapability) {
+      await (await resolveWorkspace()).setMeta?.(capability === workspaceInternalMetadataCapability ? key : assertPublicWorkspaceMetaKey(key), value, capability)
     },
     async startSession(options) {
       return await (await resolveSyncedWorkspace()).startSession(options)
     },
   } as Workspace
+  provideWorkspaceStoreTarget(workspace, async () => await resolveWorkspaceStoreTarget(await resolveWorkspace()))
+  attachWorkspaceMetadataTarget(workspace, async () => await resolveWorkspaceMetadataTarget(await resolveWorkspace()))
 
   return attachWorkspaceSourceRequestExecution(workspace, {
     async executeSourceRequest(input) {
@@ -392,7 +429,7 @@ function createLazyWorkspace(name: WorkspaceName, definition?: WorkspaceDefiniti
   })
 }
 
-function createWritableFs<Name extends WorkspaceName>(name: Name, workspace: Workspace): WritableWorkspaceFs<Name> {
+function createWritableFs<Name extends WorkspaceLookupName>(name: Name, workspace: Workspace): WritableWorkspaceFs<Name> {
   return attachWorkspaceSourceRequestExecution({
     readFile: async (path, options) => await workspace.readFile(normalizePath(path), options as never),
     writeFile: async (path, content, options) => await workspace.writeFile(normalizePath(path), content, options),
@@ -417,7 +454,7 @@ function createWritableFs<Name extends WorkspaceName>(name: Name, workspace: Wor
   }, getWorkspaceSourceRequestExecution(workspace))
 }
 
-function useOptionalWorkspaceAssets<Name extends WorkspaceName>(name: Name): WorkspaceAssets<WorkspaceAssetPath<Name>> | undefined {
+function useOptionalWorkspaceAssets<Name extends WorkspaceLookupName>(name: Name): WorkspaceAssets<WorkspaceAssetPath<Name>> | undefined {
   try {
     return useWorkspaceAssets(name)
   }
@@ -460,7 +497,7 @@ function mergeSearchHits(primary: WorkspaceSearchHit[] = [], fallback: Workspace
   })
 }
 
-function createReadonlyFs<Name extends WorkspaceName>(
+export function createReadonlyFs<Name extends WorkspaceLookupName>(
   name: Name,
   workspace: Workspace,
 ): ReadonlyWorkspaceFs<Name> {
@@ -545,140 +582,76 @@ function createReadonlyFs<Name extends WorkspaceName>(
       return await createHostedWorkspaceSession(overlay, { ...options, host: options.host })
     },
   }, getWorkspaceSourceRequestExecution(workspace))
-  // SAFETY: Workspace metadata forwarding probes only the private symbol member owned by the Workspace package.
-  const resolveMetadata = (workspace as WorkspaceMetadataTargetCarrier)[workspaceMetadataTarget]
-  if (resolveMetadata) {
-    // SAFETY: This attaches the private metadata resolver to the newly created read-only facade.
-    ;(readonlyFs as ReadonlyWorkspaceFs<Name> & WorkspaceMetadataTargetCarrier)[workspaceMetadataTarget] = async () => {
-      const metadata = await ignoreMissingWorkspace(async () => await resolveMetadata.call(workspace))
-      if (!metadata && !assets) return
-      const target = {
-        workspaceName: metadata?.workspaceName,
-        getMeta: metadata?.getMeta?.bind(metadata),
-        list: async (path: string, options?: ListOptions) => {
-          // SAFETY: The read-only facade's path belongs to this named Workspace's asset path contract.
-          const assetPath = path as WorkspaceAssetPath<Name>
-          return mergeEntries(
-            assets ? await assets.list(assetPath, options) : [],
-            await metadata?.list?.(path, options) ?? [],
-          )
-        },
-      }
-      if (metadata) forwardWorkspaceStoreTarget(metadata, target)
-      return target
+  // The read-only view has no Store writes.
+  attachWorkspaceMetadataTarget(readonlyFs, async () => {
+    const metadata = await ignoreMissingWorkspace(async () => await resolveWorkspaceMetadataTarget(workspace))
+    if (!metadata && !assets) return
+    const target = {
+      workspaceName: metadata?.workspaceName,
+      getMeta: metadata?.getMeta?.bind(metadata),
+      list: async (path: string, options?: ListOptions) => {
+        // SAFETY: The read-only facade's path belongs to this named Workspace's asset path contract.
+        const assetPath = path as WorkspaceAssetPath<Name>
+        return mergeEntries(
+          assets ? await assets.list(assetPath, options) : [],
+          await metadata?.list?.(path, options) ?? [],
+        )
+      },
     }
-  }
+    if (metadata) forwardWorkspaceStoreTarget(metadata, target)
+    return target
+  })
   return readonlyFs
 }
 
-function toReadOperations(options: WorkspaceFacadeToolOptions | undefined): WorkspaceReadOperations {
-  return { list: options?.list, materialize: options?.materialize ?? true, read: options?.read, search: options?.search }
-}
-
-function toWriteOperations(options: WritableWorkspaceFacadeToolOptions | undefined) {
-  return {
-    ...toReadOperations(options),
-    write: {
-      appendFile: options?.appendFile !== false,
-      copyPath: options?.copyPath !== false,
-      deletePath: options?.deletePath !== false,
-      makeDir: options?.makeDir !== false,
-      movePath: options?.movePath !== false,
-      writeFile: options?.writeFile !== false,
-    },
-  }
-}
-
-function createDefaultToolSet<TOptions, TDefaultTools extends ToolSet>(
-  createTools: (options?: TOptions) => ToolSet,
-) {
-  return createTools() as TDefaultTools
-}
-
-function emptyTools(): ToolSet {
-  return {}
-}
-
-export function useWorkspace<Name extends WorkspaceName>(name: Name): ReadonlyWorkspaceFacade<Name>
-export function useWorkspace<Name extends WorkspaceName>(name: Name, options: UseWorkspaceOptions & { mode?: "read" }): ReadonlyWorkspaceFacade<Name>
-export function useWorkspace<Name extends WorkspaceName>(name: Name, options: { mode: "write" }): WritableWorkspaceFacade<Name>
-export function useWorkspace<Name extends WorkspaceName>(name: Name, options?: UseWorkspaceOptions): ReadonlyWorkspaceFacade<Name> | WritableWorkspaceFacade<Name> {
+export function createWorkspaceFileRuntime<Name extends WorkspaceLookupName>(name: Name, options?: UseWorkspaceOptions) {
   if (options?.mode === "write") {
     const workspace = createLazyWorkspace(name, options.definition)
-    const createTools = (opts?: WritableWorkspaceFacadeToolOptions) => createWorkspaceTools(workspace, {
-      broadSearchPaths: opts?.broadSearchPaths,
-      cwd: opts?.cwd,
-      maxShellCalls: opts?.maxShellCalls,
-      maxOutputLength: opts?.maxOutputLength,
-      operations: toWriteOperations(opts),
-      sourceRequests: opts?.sourceRequests,
-      timeout: opts?.timeout,
-    })
-    const createReadTools = (opts?: WorkspaceFacadeToolOptions) => createWorkspaceTools(createReadonlyFs(name, workspace), {
-      broadSearchPaths: opts?.broadSearchPaths,
-      cwd: opts?.cwd,
-      maxShellCalls: opts?.maxShellCalls,
-      maxOutputLength: opts?.maxOutputLength,
-      operations: toReadOperations(opts),
-      sourceRequests: opts?.sourceRequests,
-      timeout: opts?.timeout,
-    })
-    const tools = createDefaultToolSet<
-      WritableWorkspaceFacadeToolOptions,
-      WorkspaceWriteTools
-    >(createTools) as WritableWorkspaceFacade<Name>["tools"]
-    tools.inspect = createReadTools as WritableWorkspaceFacade<Name>["tools"]["inspect"]
-    tools.write = createTools as WritableWorkspaceFacade<Name>["tools"]["write"]
-    tools.none = emptyTools
-    // SAFETY: The writable facade delegates all operations to the lazy Workspace and carries its Store accessor.
-    const facade = {
-      [workspaceMetadataTarget]: async () => await (workspace as WorkspaceMetadataTargetCarrier)[workspaceMetadataTarget]?.(),
-      [workspaceStoreTarget]: async () => {
-        return await (workspace as Workspace & WorkspaceStoreTargetCarrier)[workspaceStoreTarget]?.()
-      },
+    const facade: WritableWorkspaceFiles<Name> = {
       capabilities: async () => await workspace.capabilities!(),
       diff: async options => await workspace.diff(options),
       fs: createWritableFs(name, workspace),
       history: {
-        checkpoint: async options => await workspace.snapshot({ name: options?.message }),
+        ...workspace.history,
+        deleteRef: async options => await deleteWorkspaceHistoryRef(workspace.history, options),
+        checkpoint: async options => await workspace.snapshot({ name: options?.message, ...(options?.author ? { author: options.author } : {}) }),
         rebase: async options => await workspace.rebase(options),
       },
       getMeta: async key => await workspace.getMeta?.(key),
       materializeSources: async options => await materializeWorkspaceSources(workspace, options),
-      publish: async options => await workspace.publish(options),
-      setMeta: async (key, value) => await workspace.setMeta?.(key, value),
+      setMeta: async (key, value, capability?: typeof workspaceInternalMetadataCapability) => await workspace.setMeta?.(key, value, capability),
       snapshot: async options => await workspace.snapshot(options),
       startSession: async options => await workspace.startSession(options),
       sync: async options => await workspace.sync(options),
-      tools,
-    } as WritableWorkspaceFacade<Name> & WorkspaceStoreTargetCarrier
-    setWorkspaceRawWriteTarget(facade, facade.fs)
-    return facade
+    }
+    forwardWorkspaceMetadataTarget(workspace, facade)
+    forwardWorkspaceStoreTarget(workspace, facade)
+    return { mode: "write" as const, workspace, facade }
   }
 
   const workspace = createLazyWorkspace(name, options?.definition, { reuseStartupSnapshots: options?.refresh === false })
   const fs = createReadonlyFs(name, workspace)
-  const createTools = (opts?: WorkspaceFacadeToolOptions) => createWorkspaceTools(fs, {
-    broadSearchPaths: opts?.broadSearchPaths,
-    cwd: opts?.cwd,
-    maxShellCalls: opts?.maxShellCalls,
-    maxOutputLength: opts?.maxOutputLength,
-    operations: toReadOperations(opts),
-    sourceRequests: opts?.sourceRequests,
-    timeout: opts?.timeout,
-  })
-  const tools = createDefaultToolSet<
-    WorkspaceFacadeToolOptions,
-    WorkspaceReadTools
-  >(createTools) as ReadonlyWorkspaceFacade<Name>["tools"]
-  tools.inspect = createTools as ReadonlyWorkspaceFacade<Name>["tools"]["inspect"]
-  tools.none = emptyTools
   const facade = {
     fs,
+    history: {
+      head: (options?: import("./types.ts").WorkspaceHistoryRefOptions) => requireWorkspaceHistory(workspace).head(options),
+      list: (options?: import("./types.ts").WorkspaceHistoryListOptions) => requireWorkspaceHistory(workspace).list(options),
+      refs: () => requireWorkspaceHistory(workspace).refs(),
+      open: (id: string) => requireWorkspaceHistory(workspace).open(id),
+      usage: () => requireWorkspaceHistory(workspace).usage(),
+      diff: (options: import("./types.ts").WorkspaceHistoryDiffOptions) => requireWorkspaceHistory(workspace).diff(options),
+    },
     getMeta: async (key: string) => await workspace.getMeta?.(key),
-    tools,
   }
   forwardWorkspaceMetadataTarget(fs, facade)
   forwardWorkspaceStoreTarget(workspace, facade)
-  return facade
+  return { mode: "read" as const, workspace, facade }
+}
+
+/** File and history access without constructing Agent tools or bundling a shell. */
+export function useWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name): ReadonlyWorkspaceFiles<Name>
+export function useWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode?: "read" }): ReadonlyWorkspaceFiles<Name>
+export function useWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name, options: UseWorkspaceOptions & { mode: "write" }): WritableWorkspaceFiles<Name>
+export function useWorkspaceFiles<Name extends WorkspaceLookupName>(name: Name, options?: UseWorkspaceOptions): ReadonlyWorkspaceFiles<Name> | WritableWorkspaceFiles<Name> {
+  return createWorkspaceFileRuntime(name, options).facade
 }

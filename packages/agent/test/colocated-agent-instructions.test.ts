@@ -6,10 +6,12 @@ import { resolvePublicUrl } from "@vite-hub/runtime"
 import { MockLanguageModelV3 } from "ai/test"
 import { describe, expect, it, vi } from "vitest"
 
-import { agentWithColocatedInstructions, defineAgent, runAgent } from "../src/index.ts"
+import { agentWithColocatedInstructions, codexDriver, defineAgent } from "../src/index.ts"
+import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { markDiscoveredAgentName, readDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
 import { createViteWorkspaceAgentLoader, loadViteAgent } from "../src/vite/runtime-adapter.ts"
+import { installAgentInvocations, resolveDefaultAgentInvocations } from "../src/invocations/app.ts"
 
 import type { ViteDevServer } from "vite"
 import type { DiscoveredAgentDefinition } from "../src/index.ts"
@@ -67,7 +69,7 @@ describe("colocated Agent instructions", () => {
     const decorated = agentWithColocatedInstructions(agent, "Label the email.")
     markDiscoveredAgentName(target === "original" ? agent : decorated, "labeller")
 
-    await runAgent(decorated, { memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() }, { prompt: "Hello" })
+    await runAgentWithContext(decorated, { memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() }, { prompt: "Hello" })
     const { invocations: records } = await invocations.list({ limit: 10 })
     expect(records).toEqual([expect.objectContaining({ agentName: "labeller", status: "completed" })])
     expect(readDiscoveredAgentName(agent)).toBe("labeller")
@@ -75,7 +77,7 @@ describe("colocated Agent instructions", () => {
   })
 
   it("adds instructions to provider Agents without a Workspace", () => {
-    const agent = defineAgent({ driver: { execution: { attachments: { maxBytes: 1024 } }, kind: "codex" }, runtime: false })
+    const agent = defineAgent({ driver: codexDriver({ execution: { attachments: { maxBytes: 1024 } } }), runtime: false })
     const resolved = agentWithColocatedInstructions(agent, "Review the local invocation.")
 
     expect(resolved).not.toBe(agent)
@@ -148,6 +150,45 @@ describe("colocated Agent instructions", () => {
     expect(agentWithColocatedInstructions(runAgent, "Run instructions.")).toBe(runAgent)
   })
 
+  it("adds instructions to provider Agents with a Workspace", () => {
+    const agent = defineAgent({ driver: codexDriver(), runtime: false, workspace: {} })
+    const resolved = agentWithColocatedInstructions(agent, "Workspace instructions.")
+
+    expect(resolved).not.toBe(agent)
+    expect(settings(resolved)?.driver?.instructions).toBe("Workspace instructions.")
+    const explicit = defineAgent({
+      driver: codexDriver({ instructions: "Use explicit instructions." }),
+      runtime: false,
+      workspace: {},
+    })
+    expect(agentWithColocatedInstructions(explicit, "Workspace instructions.")).toBe(explicit)
+  })
+
+  it.each([true, false])("binds the app-wide journal without reconfiguring a preset (explicit: %s)", async (explicit) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-console-preset-"))
+    try {
+      const handler = join(root, "agent.ts")
+      await writeFile(handler, "export default {}", "utf8")
+      installAgentInvocations({ default: "memory" })
+      const configure = vi.fn(() => defineAgent({ driver: { run: () => "done" }, runtime: false,
+        ...(explicit ? { invocations: defineAgentInvocations({ store: createMemoryAgentInvocationStore() }) } : {}),
+      }))
+      const authored = defineAgent({ options: {}, configure })
+      const original = authored.invocations
+      const ssrLoadModule = vi.fn(async () => ({ default: authored }))
+      const server = { config: { plugins: [{ name: "vite-hub/console" }] }, ssrLoadModule } as unknown as ViteDevServer
+      const loaded = await loadViteAgent(server, { name: "support", handler })
+      expect(configure).toHaveBeenCalledOnce()
+      expect(loaded?.agent.invocations).toBe(explicit ? original : resolveDefaultAgentInvocations())
+      // The Agent package applies the journal itself, so the loader does not load the vite-hub facade.
+      expect(ssrLoadModule).not.toHaveBeenCalledWith("vite-hub/agent")
+    }
+    finally {
+      installAgentInvocations({})
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it("loads instructions in the Vite Agent Dev Loop", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-colocated-instructions-"))
     const handler = join(root, "reviewer", "agent.ts")
@@ -157,6 +198,7 @@ describe("colocated Agent instructions", () => {
       await writeFile(join(root, "reviewer", "instructions.md"), "Review the local invocation.\n", "utf8")
       const agent = defineAgent({ driver: { model }, runtime: false })
       const server = {
+        config: { plugins: [] },
         ssrLoadModule: async () => ({ default: agent }),
       } as unknown as ViteDevServer
 
@@ -181,9 +223,9 @@ describe("colocated Agent instructions", () => {
       await writeFile(join(root, "support", "instructions.md"), "Support the local invocation.\n", "utf8")
       await writeFile(join(root, "support", "skills", "review", "SKILL.md"), "# Review\n", "utf8")
       const explicitInstructions = {
+        content: "Explicit provider instructions.\n",
         materialize: "build" as const,
         mount: "",
-        path: "instructions.md",
         workspacePath: "AGENTS.md",
       }
       const agent = defineAgent({
@@ -193,13 +235,14 @@ describe("colocated Agent instructions", () => {
         },
         driver: { model },
       })
-      if (sourceConfiguration !== "discovered") {
+      if (sourceConfiguration === "explicit") {
         expect(agent.sources?.__vitehubAgentInstructions).toMatchObject({
           materialize: "build",
           path: "instructions.md",
         })
       }
-      const server = { ssrLoadModule: async () => ({ default: agent }) } as unknown as ViteDevServer
+      if (sourceConfiguration === "override") expect(agent.sources?.__vitehubAgentInstructions).toEqual(explicitInstructions)
+      const server = { config: { plugins: [] }, ssrLoadModule: async () => ({ default: agent }) } as unknown as ViteDevServer
 
       const loaded = await createViteWorkspaceAgentLoader(server, { handler, name: "support", workspace: "support" } as DiscoveredAgentDefinition)()
       const sources = loaded.default.sources as Record<string, { content: string | Uint8Array, materialize: string, workspacePath: string }>
@@ -215,5 +258,66 @@ describe("colocated Agent instructions", () => {
     finally {
       await rm(root, { force: true, recursive: true })
     }
+  })
+
+  it.each(["discovered", "explicit", "override"] as const)("delivers colocated instructions and skills to a provider Driver outside the Workspace store with %s sources", async (sourceConfiguration) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-colocated-provider-workspace-"))
+    const handler = join(root, "support", "agent.ts")
+    try {
+      await mkdir(join(root, "support", "skills", "review"), { recursive: true })
+      await writeFile(handler, "export default {}", "utf8")
+      await writeFile(join(root, "support", "instructions.md"), "Support the local invocation.\n", "utf8")
+      await writeFile(join(root, "support", "skills", "review", "SKILL.md"), "# Review\n", "utf8")
+      const explicitInstructions = {
+        materialize: "build" as const,
+        mount: "",
+        path: "instructions.md",
+        workspacePath: "AGENTS.md",
+      }
+      const agent = defineAgent({
+        workspace: {
+          ...(sourceConfiguration !== "discovered" ? { sourceRootDir: join(root, "support") } : {}),
+          ...(sourceConfiguration === "override" ? { sources: { __vitehubAgentInstructions: explicitInstructions } } : {}),
+        },
+        driver: codexDriver(),
+      })
+      const server = { config: { plugins: [] }, ssrLoadModule: async () => ({ default: agent }) } as unknown as ViteDevServer
+
+      const loaded = await createViteWorkspaceAgentLoader(server, { handler, name: "support", workspace: "support" } as DiscoveredAgentDefinition)()
+      const sources = (loaded.default.sources ?? {}) as Record<string, unknown>
+      const skills = Reflect.get(loaded.default, Symbol.for("vitehub.agent.colocatedSkills")) as Record<string, { content: Uint8Array }> | undefined
+
+      expect(Object.keys(sources).filter(key => key.startsWith("__vitehubAgentSkill:"))).toEqual([])
+      if (sourceConfiguration === "override") expect(sources.__vitehubAgentInstructions).toEqual(explicitInstructions)
+      else expect(sources).not.toHaveProperty("__vitehubAgentInstructions")
+      expect(Reflect.get(loaded.default, Symbol.for("vitehub.baseAgentDriver"))).toMatchObject({ kind: "provider" })
+      if (sourceConfiguration === "override") {
+        // The normalized Provider Driver always has an `instructions` key; it stays unset here.
+        expect((Reflect.get(loaded.default, Symbol.for("vitehub.baseAgentDriver")) as { instructions?: unknown } | undefined)?.instructions).toBeUndefined()
+      }
+      else {
+        expect(Reflect.get(loaded.default, Symbol.for("vitehub.baseAgentDriver"))).toMatchObject({ instructions: "Support the local invocation.\n" })
+      }
+      expect(new TextDecoder().decode(skills?.["__vitehubAgentSkill:.agents/skills/review/SKILL.md"]?.content)).toBe("# Review\n")
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+})
+
+describe("Agents without instructions", () => {
+  it("send no system message to the model", async () => {
+    const model = new MockLanguageModelV3({ doGenerate: {
+      content: [{ type: "text", text: "Sunny." }],
+      finishReason: { raw: "stop", unified: "stop" },
+      usage: { inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 }, outputTokens: { reasoning: 0, text: 1, total: 1 } },
+      warnings: [],
+    } })
+    const agent = defineAgent({ driver: { model }, runtime: false })
+
+    await runAgentWithContext(agent, { memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() }, { prompt: "Weather in Paris?" })
+
+    expect(model.doGenerateCalls[0]?.prompt.map(message => message.role)).toEqual(["user"])
   })
 })

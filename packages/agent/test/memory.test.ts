@@ -1,3 +1,4 @@
+import { ViteHubError } from "@vite-hub/runtime"
 import { describe, expect, it, vi } from "vitest"
 
 import type { MemoryRecord, MemoryStoreAdapter } from "../src/capabilities/memory.ts"
@@ -46,7 +47,8 @@ describe("agent memory capability", () => {
       read: vi.fn(async request => ({ item: records.find(record => record.id === request.id) || null })),
       search: vi.fn(async () => ({ items: [{ createdAt: records[0]!.createdAt, id: "mem_1", kind: "procedural", snippet: records[0]!.content, title: records[0]!.title, updatedAt: records[0]!.updatedAt }] })),
     }
-    const { defineAgent, runAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { execute: (input: unknown) => Promise<unknown> | unknown, policy?: unknown }> = {}
     const agent = defineAgent({
@@ -68,7 +70,7 @@ describe("agent memory capability", () => {
       ],
     })
 
-    await expect(runAgent(agent, runtime(), {})).resolves.toMatchObject({
+    await expect(runAgentWithContext(agent, runtime(), {})).resolves.toMatchObject({
       text: "memory_delete,memory_read,memory_remember,memory_search",
     })
     await expect(capturedTools.memory_search!.execute({ query: "github" })).resolves.toMatchObject({ items: [{ id: "mem_1" }] })
@@ -93,7 +95,8 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(),
     }
-    const { defineAgent, runAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { execute: (input: unknown) => Promise<unknown> | unknown, policy?: (context: { input?: unknown }) => unknown }> = {}
     const agent = defineAgent({
@@ -123,7 +126,7 @@ describe("agent memory capability", () => {
       ],
     })
 
-    await runAgent(agent, runtime(), {})
+    await runAgentWithContext(agent, runtime(), {})
     expect(await capturedTools.memory_remember!.policy!({ input: { store: "agent" } })).toBe("allow")
     expect(await capturedTools.memory_remember!.policy!({ input: { store: "guarded" } })).toBe("deny")
     await expect(Promise.resolve().then(() => capturedTools.memory_remember!.execute({ content: "Keep this.", kind: "semantic", store: "readonly" }))).rejects.toThrow("does not allow writes")
@@ -147,7 +150,8 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(),
     }
-    const { defineAgent, runAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { execute: (input: unknown) => Promise<unknown> | unknown }> = {}
     const agent = defineAgent({
@@ -172,7 +176,7 @@ describe("agent memory capability", () => {
       ],
     })
 
-    await expect(runAgent(agent, runtime(), {})).resolves.toMatchObject({
+    await expect(runAgentWithContext(agent, runtime(), {})).resolves.toMatchObject({
       text: "memory_read,memory_search",
     })
     await expect(Promise.resolve().then(() => capturedTools.memory_search!.execute({ query: "anything", store: "hidden" }))).rejects.toThrow("does not allow search")
@@ -189,7 +193,8 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(async () => ({ items: [] })),
     }
-    const { defineAgent, runAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { execute: (input: unknown) => Promise<unknown> | unknown }> = {}
     const agent = defineAgent({
@@ -210,7 +215,7 @@ describe("agent memory capability", () => {
       ],
     })
 
-    await runAgent(agent, runtime(), {})
+    await runAgentWithContext(agent, runtime(), {})
     await capturedTools.memory_search!.execute({ query: "anything" })
     await capturedTools.memory_remember!.execute({ content: "Remember this.", kind: "semantic" })
     expect(adapter.search).toHaveBeenCalledWith(expect.objectContaining({ store: "project" }))
@@ -225,7 +230,8 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(),
     }
-    const { defineAgent, runAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { execute: (input: unknown) => Promise<unknown> | unknown }> = {}
     const agent = defineAgent({
@@ -243,7 +249,7 @@ describe("agent memory capability", () => {
       ],
     })
 
-    await runAgent(agent, runtime(), {})
+    await runAgentWithContext(agent, runtime(), {})
     await expect(Promise.resolve().then(() => capturedTools.memory_search!.execute({ query: "anything" }))).rejects.toThrow("pass `store` explicitly")
   })
 
@@ -255,7 +261,8 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(),
     }
-    const { defineAgent, runAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { inputSchema?: unknown }> = {}
     const agent = defineAgent({
@@ -276,7 +283,7 @@ describe("agent memory capability", () => {
       ],
     })
 
-    await runAgent(agent, runtime(), {})
+    await runAgentWithContext(agent, runtime(), {})
     expect(capturedTools.memory_search?.inputSchema).toMatchObject({ required: ["query"], type: "object" })
     expect(capturedTools.memory_read?.inputSchema).toMatchObject({ required: ["id"], type: "object" })
     expect(capturedTools.memory_remember?.inputSchema).toMatchObject({ required: ["content", "kind"], type: "object" })
@@ -291,7 +298,8 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(),
     }
-    const { defineAgent, runAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const { memory } = await import("../src/capabilities.ts")
     const agent = defineAgent({
       driver: { async run(context) {
@@ -309,7 +317,7 @@ describe("agent memory capability", () => {
       ],
     })
 
-    await expect(runAgent(agent, runtime(), {})).resolves.toMatchObject({
+    await expect(runAgentWithContext(agent, runtime(), {})).resolves.toMatchObject({
       text: "memory_read,memory_search",
     })
   })
@@ -341,6 +349,52 @@ describe("agent memory capability", () => {
     await adapter.delete({ id: created.item.id, scope: { agent: "support" }, store: "agent" })
     await expect(adapter.read({ id: created.item.id, scope: { agent: "support" }, store: "agent" })).resolves.toEqual({ item: null })
     expect(files.get(".vitehub/memory/test.jsonl")?.trim().split("\n")).toHaveLength(2)
+  })
+
+  it("reads a missing JSONL file as empty memory and fails on other read errors", async () => {
+    const { workspaceJsonlMemoryStore } = await import("../src/capabilities.ts")
+    const store = (error: Error) => workspaceJsonlMemoryStore().create({
+      workspace: {
+        fs: {
+          appendFile: vi.fn(),
+          mkdir: vi.fn(),
+          readFile: async () => { throw error },
+          writeFile: vi.fn(),
+        },
+      },
+    } as never)
+    const request = { query: "anything", scope: { agent: "support" }, store: "agent" }
+
+    const missing = await store(Object.assign(new Error("ENOENT: memory/memory.jsonl"), { code: "ENOENT" }))
+    await expect(missing.search(request)).resolves.toEqual({ items: [] })
+    const notFound = await store(new ViteHubError("WORKSPACE_NOT_FOUND", "[vitehub] Workspace file does not exist: memory/memory.jsonl."))
+    await expect(notFound.search(request)).resolves.toEqual({ items: [] })
+    const denied = await store(Object.assign(new Error("EACCES: memory/memory.jsonl"), { code: "EACCES" }))
+    await expect(denied.search(request)).rejects.toThrow("EACCES")
+  })
+
+  it("throws AGENT_MEMORY_EVENT_INVALID for a JSONL line that is not a memory event, and skips a torn last line", async () => {
+    const { workspaceJsonlMemoryStore } = await import("../src/capabilities.ts")
+    const valid = { op: "delete", deletedAt: "2026-11-01T00:00:00.000Z", digest: "d", id: "mem_1", scope: { agent: "support" }, store: "agent", tombstoneId: "mem_del_1", version: 1 }
+    const store = (contents: string) => workspaceJsonlMemoryStore({ path: "memory/memory.jsonl" }).create({
+      workspace: { fs: { appendFile: vi.fn(), mkdir: vi.fn(), readFile: async () => contents, writeFile: vi.fn() } },
+    } as never)
+    const request = { query: "", scope: { agent: "support" }, store: "agent" }
+
+    const torn = await store(`${JSON.stringify(valid)}\n{"op":"upse`)
+    await expect(torn.search(request)).resolves.toEqual({ items: [] })
+    for (const line of [{ op: "upsert", store: "agent" }, { ...valid, scope: "support" }, { ...valid, op: "rename" }]) {
+      const broken = await store(`${JSON.stringify(valid)}\n${JSON.stringify(line)}\n`)
+      await expect(broken.search(request)).rejects.toMatchObject({ code: "AGENT_MEMORY_EVENT_INVALID", why: expect.stringContaining("memory/memory.jsonl:2") })
+    }
+  })
+
+  it("rejects store retention, which memory() does not apply", async () => {
+    const { memory } = await import("../src/capabilities.ts")
+    const adapter = { create: vi.fn(), kind: "test" }
+    // Untyped JS config can still pass the removed option.
+    const stores = { agent: { adapter, retention: { hardDelete: true }, scope: { agent: "support" } } } as never
+    expect(() => memory({ stores })).toThrow(/Memory store "agent" sets retention/)
   })
 
   it("uses a workspace-level JSONL path by default", async () => {
@@ -401,7 +455,8 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(),
     }
-    const { defineAgent, runAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { execute: (input: unknown) => Promise<unknown> | unknown }> = {}
     const agent = defineAgent({
@@ -422,7 +477,7 @@ describe("agent memory capability", () => {
       ],
     })
 
-    await runAgent(agent, { ...runtime(), run: { runId: "run_1", threadId: "thread_1" } }, {})
+    await runAgentWithContext(agent, { ...runtime(), run: { runId: "run_1", threadId: "thread_1" } }, {})
     await capturedTools.memory_remember!.execute({ content: "Remember this.", kind: "semantic" })
     expect(adapter.append).toHaveBeenCalledWith(expect.objectContaining({
       provenance: expect.objectContaining({ threadId: "thread_1" }),
@@ -438,7 +493,8 @@ describe("agent memory capability", () => {
       read: vi.fn(),
       search: vi.fn(),
     }
-    const { defineAgent, runAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
     const { memory } = await import("../src/capabilities.ts")
     let capturedTools: Record<string, { execute: (input: unknown) => Promise<unknown> | unknown }> = {}
     const agent = defineAgent({
@@ -459,7 +515,7 @@ describe("agent memory capability", () => {
       ],
     })
 
-    await runAgent(agent, { ...runtime(), run: { runId: "run_1", threadId: "thread_1" } }, {})
+    await runAgentWithContext(agent, { ...runtime(), run: { runId: "run_1", threadId: "thread_1" } }, {})
     await capturedTools.memory_remember!.execute({ content: "Remember this.", kind: "semantic" })
     expect(adapter.append).toHaveBeenCalledWith(expect.objectContaining({
       scope: { agent: "support", thread: "thread_1" },

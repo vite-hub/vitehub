@@ -23,14 +23,14 @@ export function assertString(value: unknown, label: string): string {
 
 export function method<T extends (...args: never[]) => unknown>(handle: unknown, primitive: string, name: string): T {
   const fn = typeof handle === "object" && handle !== null ? (handle as Record<string, unknown>)[name] : undefined
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Provider handles expose optional methods that must be callable before binding.
   if (typeof fn !== "function") throw agentDiagnostics.AGENT_R0230({ message: `[vitehub] ${primitive} primitive does not expose ${name}().` })
   return fn.bind(handle) as T
 }
 
-export async function storageValue<T>(result: MaybePromise<T | [Error, undefined] | [null, T]>): Promise<T> {
+/** Reads the value of a KV or Blob `Result`, `[error, undefined]` or `[undefined, value]`, and throws its error. */
+export async function storageValue<T>(result: MaybePromise<T | [Error, undefined] | [undefined, T]>): Promise<T> {
   const resolved = await result
-  if (!Array.isArray(resolved) || resolved.length !== 2 || (resolved[0] !== null && !(resolved[0] instanceof Error))) {
+  if (!Array.isArray(resolved) || resolved.length !== 2 || (resolved[0] !== undefined && !(resolved[0] instanceof Error))) {
     return resolved as T
   }
   if (resolved[0]) throw resolved[0]
@@ -40,7 +40,6 @@ export async function storageValue<T>(result: MaybePromise<T | [Error, undefined
 export function selectStore(handle: unknown, primitive: "Blob" | "KV", store?: string): unknown {
   if (!store) return handle
   const storeFn = typeof handle === "object" && handle !== null ? (handle as { store?: unknown }).store : undefined
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Provider handles expose optional methods that must be callable before binding.
   if (typeof storeFn !== "function") throw agentDiagnostics.AGENT_R0231({ message: `[vitehub] ${primitive} Capability store selection requires the ${primitive.toLowerCase()} primitive to expose store().` })
   return storeFn.call(handle, store)
 }

@@ -1,0 +1,52 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "allowArbitraryExtensions": true,
+    "forceConsistentCasingInFileNames": true,
+    "rootDir": "..",
+    "paths": {
+      "vite": [
+        "./node_modules/vite/dist/vite/node/index.d.ts"
+      ],
+      "@vite-hub/internal/*": [
+        "../internal/src/*.ts"
+      ],
+      "@vite-hub/ui/comments": [
+        "../ui/src/comments.ts"
+      ],
+      "@vite-hub/ui/headless": [
+        "../ui/src/headless.ts"
+      ],
+      "@vite-hub/ui/motion": [
+        "../ui/src/motion.ts"
+      ],
+      "@vite-hub/ui/motion/core": [
+        "../ui/src/motion-core.ts"
+      ],
+      "@vite-hub/ui/standalone/*": [
+        "../ui/src/standalone/*.ts"
+      ]
+    },
+    "lib": [
+      "ES2023",
+      "ES2025.Intl",
+      "DOM",
+      "DOM.Iterable"
+    ]
+  },
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.d.ts",
+    "../ui/src/standalone/virtual.d.ts",
+    "../ui/src/vue-shim.d.ts",
+    "src/overlay/css.d.ts",
+    "test/**/*.ts",
+    "test/**/*.test-d.ts"
+  ],
+  "exclude": [
+    "dist",
+    "docs",
+    "examples",
+    "node_modules"
+  ]
+}

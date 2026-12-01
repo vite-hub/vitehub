@@ -1,6 +1,7 @@
 import { useServerEnv } from "#vitehub/env/server"
-import { setAuthRuntimeEnvResolver } from "@vite-hub/auth/server"
+import definition from "#vitehub/auth/definition"
+import { setAuthRuntimeEnvResolver } from "@vite-hub/auth/runtime/server"
 
 export default function viteHubAuthNuxtRuntime(): void {
-  setAuthRuntimeEnvResolver(useServerEnv)
+  setAuthRuntimeEnvResolver(useServerEnv, definition)
 }

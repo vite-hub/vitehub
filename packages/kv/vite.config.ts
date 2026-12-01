@@ -1,10 +1,13 @@
 import { defineConfig } from "vite-plus";
 
+import { normalizePackageExports, packDefaults } from "@vite-hub/internal/package-exports"
+
 export default defineConfig({
   pack: {
-    tsconfig: "tsconfig.build.json",
+    ...packDefaults,
+    treeshake: { moduleSideEffects: id => id.startsWith("unstorage/drivers/") ? false : undefined },
     deps: {
-      neverBundle: ["vite", "#vitehub/kv/config", "@vite-hub/kv", "@cloudflare/workers-types", "@vite-hub/kv/runtime/cloudflare-kv", "@vite-hub/kv/runtime/upstash-driver", /^unstorage\//],
+      neverBundle: ["vite", "#vitehub/kv/config", "@vite-hub/kv", "@cloudflare/workers-types", "@vite-hub/kv/runtime/redis-driver", "@vite-hub/kv/runtime/upstash-driver", /^unstorage\//],
       alwaysBundle: [/^@vite-hub\/internal/, "unstorage"],
       onlyBundle: false,
     },
@@ -18,14 +21,11 @@ export default defineConfig({
         }
       },
     }],
-    entry: ["src/cli.ts", "src/errors.ts", "src/index.ts", "src/runtime/cloudflare-kv.ts", "src/runtime/dev.ts", "src/runtime/upstash-driver.ts", "src/vite.ts", "src/virtual.ts"],
+    entry: ["src/cli.ts", "src/durability.ts", "src/errors.ts", "src/index.ts", "src/operations.ts", "src/runtime/cloudflare-kv.ts", "src/runtime/cloudflare-request-env.ts", "src/runtime/unstorage-driver.ts", "src/runtime/nitro-plugin.ts", "src/runtime/redis-driver.ts", "src/runtime/upstash-driver.ts", "src/vite.ts", "src/virtual.ts"],
     exports: {
+      exclude: ["errors", "operations", "runtime/cloudflare-kv", "runtime/cloudflare-request-env", "runtime/unstorage-driver", "runtime/nitro-plugin"],
+      customExports: normalizePackageExports,
       inlinedDependencies: false,
     },
-    outExtensions: () => ({
-      dts: ".d.ts",
-      js: ".js",
-    }),
-    publint: true,
   },
 });

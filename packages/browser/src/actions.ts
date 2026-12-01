@@ -1,15 +1,23 @@
+import { browserRunErrors } from "./run-errors.ts"
+import { runtimeBinding } from "./internal/runtime-binding.ts"
 import { withBrowserTimeout } from "./internal/timeout.ts"
+import availability from "#vitehub/browser/availability"
 import runtimeConfig from "#vitehub/browser/runtime"
 
+import { browserActionsUnavailableError, browserUnavailableError } from "./availability.ts"
+import { isCloudflareBrowserHost } from "./internal/host-provider.ts"
+export { isBrowserAvailable } from "./availability.ts"
+import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 import {
   browserProviderError,
-  browserRuntimeNotConfiguredError,
   toBrowserError,
 } from "./errors.ts"
 
+import type { Result } from "@vite-hub/runtime"
 import type {
   BrowserAction,
   BrowserActionInput,
+  BrowserContentOptions,
   BrowserRunResult,
 } from "./types.ts"
 
@@ -28,15 +36,23 @@ function normalizeInput(input: BrowserActionInput): Record<string, unknown> {
 
 function actionTimeoutMs(input: Record<string, unknown>): number {
   let requestedTimeoutMs = 0
+  const ancestors = new WeakSet<object>()
   const visit = (value: unknown) => {
     if (!value || typeof value !== "object") return
-    for (const [key, nestedValue] of Object.entries(value)) {
-      if ((key === "timeout" || key.endsWith("Timeout")) && typeof nestedValue === "number" && nestedValue > 0) {
-        requestedTimeoutMs += Math.min(nestedValue, MAX_PROVIDER_TIMEOUT_MS)
+    if (ancestors.has(value)) return
+    ancestors.add(value)
+    try {
+      for (const [key, nestedValue] of Object.entries(value)) {
+        if ((key === "timeout" || key.endsWith("Timeout")) && typeof nestedValue === "number" && nestedValue > 0) {
+          requestedTimeoutMs += Math.min(nestedValue, MAX_PROVIDER_TIMEOUT_MS)
+        }
+        else {
+          visit(nestedValue)
+        }
       }
-      else {
-        visit(nestedValue)
-      }
+    }
+    finally {
+      ancestors.delete(value)
     }
   }
   visit(input)
@@ -44,25 +60,13 @@ function actionTimeoutMs(input: Record<string, unknown>): number {
   return Math.min(requestedTimeoutMs, MAX_PROVIDER_LIFECYCLE_TIMEOUT_MS) + PROVIDER_TIMEOUT_GRACE_MS
 }
 
-async function runtimeBinding(name: string): Promise<unknown> {
-  const globalBinding = (globalThis as { __env__?: Record<string, unknown> }).__env__?.[name]
-  if (globalBinding) return globalBinding
-  try {
-    const workers = await import("cloudflare:workers") as { env?: Record<string, unknown> }
-    return workers.env?.[name]
-  }
-  catch {
-    return
-  }
-}
-
 async function resolveBinding(): Promise<BrowserRunBinding> {
-  if (runtimeConfig.provider !== "cloudflare") throw browserRuntimeNotConfiguredError()
   const bindingOption = runtimeConfig.binding
-  if (!bindingOption) throw browserRuntimeNotConfiguredError()
+  if (!availability.available || runtimeConfig.driver !== "cloudflare" || !bindingOption) throw browserUnavailableError()
   const binding = await runtimeBinding(bindingOption)
   if (!binding || typeof (binding as BrowserRunBinding).quickAction !== "function") {
-    throw browserProviderError("cloudflare", `resolve Browser Run binding ${JSON.stringify(bindingOption)}`)
+    if (!isCloudflareBrowserHost()) throw browserActionsUnavailableError()
+    throw browserErrorDiagnostics.BROWSER_BINDING_MISSING({ binding: bindingOption })
   }
   return binding as BrowserRunBinding
 }
@@ -72,9 +76,6 @@ async function readQuickActionText(
   action: BrowserAction,
   input: Record<string, unknown>,
 ): Promise<string> {
-  if (!response.ok) {
-    throw browserProviderError("cloudflare", `run ${action} quick action (${response.status})`)
-  }
   if (!response.body) return ""
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
@@ -116,10 +117,18 @@ async function runQuickAction(
   action: BrowserAction,
   input: Record<string, unknown>,
 ): Promise<Response> {
+  let timedOut = false
+  const response = binding.quickAction(action, input).then((result) => {
+    if (timedOut) void result.body?.cancel().catch(() => {})
+    return result
+  })
   return await withBrowserTimeout(
-    binding.quickAction(action, input),
+    response,
     () => browserProviderError("cloudflare", `run ${action} quick action`),
-    { timeoutMs: actionTimeoutMs(input) },
+    {
+      timeoutMs: actionTimeoutMs(input),
+      onTimeout() { timedOut = true },
+    },
   )
 }
 
@@ -128,9 +137,7 @@ export async function runBrowserAction(
   input: BrowserActionInput,
 ): Promise<BrowserRunResult> {
   try {
-    const binding = await resolveBinding()
-    const normalized = normalizeInput(input)
-    return await runQuickAction(binding, action, normalized)
+    return await runQuickAction(await resolveBinding(), action, normalizeInput(input))
   }
   catch (error) {
     const normalized = toBrowserError(error)
@@ -138,15 +145,52 @@ export async function runBrowserAction(
   }
 }
 
+function isJsonResponse(response: Response): boolean {
+  return response.headers.get("content-type")?.toLowerCase().includes("json") === true
+}
+
+function parseQuickActionJson(text: string): { result?: unknown, success?: unknown } | undefined {
+  try {
+    const value: unknown = JSON.parse(text)
+    return value && typeof value === "object" && !Array.isArray(value) ? value : undefined
+  }
+  catch {
+    return
+  }
+}
+
+/**
+ * Read a page as HTML, or as Markdown with `{ format: "markdown" }`, with the Browser Run `content` or `markdown`
+ * action. A failed request returns `BROWSER_CONTENT_FAILED`: inspect `error.cause` on the server for the provider
+ * diagnostics or underlying error.
+ */
 export async function runBrowserContent(
   input: BrowserActionInput,
-): Promise<string> {
-  const response = await runBrowserAction("content", input)
-  if (!response.ok) throw new Error(`Browser content request failed with status ${response.status}`)
+  options: BrowserContentOptions = {},
+): Promise<Result<string, "BROWSER_CONTENT_FAILED">> {
+  const normalized = normalizeInput(input)
+  const action = options.format === "markdown" ? "markdown" : "content"
+  let response: Response
   try {
-    return await readQuickActionText(response, "content", normalizeInput(input))
+    response = await runQuickAction(await resolveBinding(), action, normalized)
   }
   catch (error) {
-    throw toBrowserError(error)
+    return [browserRunErrors.BROWSER_CONTENT_FAILED({ cause: toBrowserError(error) }), undefined]
   }
+  if (!response.ok && !isJsonResponse(response)) {
+    void response.body?.cancel().catch(() => {})
+    return [browserRunErrors.BROWSER_CONTENT_FAILED({ status: response.status }), undefined]
+  }
+  let text: string
+  try {
+    text = await readQuickActionText(response, action, normalized)
+  }
+  catch (error) {
+    return [browserRunErrors.BROWSER_CONTENT_FAILED({ cause: toBrowserError(error), status: response.ok ? undefined : response.status }), undefined]
+  }
+  if (!isJsonResponse(response)) return [undefined, text]
+  const body = parseQuickActionJson(text)
+  if (response.ok && body?.success === true && typeof body.result === "string") return [undefined, body.result]
+  if (response.ok && body?.success !== false) return [undefined, text]
+  return [browserRunErrors.BROWSER_CONTENT_FAILED({ status: response.status, cause: body }), undefined]
 }

@@ -1,23 +1,67 @@
-import { redactInspectionText, redactInspectionValue } from "./inspect.ts"
-import type { ProvisionStep } from "./provision.ts"
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { readdir } from "node:fs/promises"
+import { dirname, join, relative, resolve } from "node:path"
+import { createInterface } from "node:readline/promises"
 
+import { redactInspectionText, redactInspectionValue } from "./inspect.ts"
+import type { HostCliRun } from "./host-credentials.ts"
+import type { ProvisionProvider, ProvisionStep } from "./provision.ts"
+
+import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { isPlainObject } from "./object.ts"
 
+const missingCliVite = Symbol.for("vitehub.cli.missing-vite")
+
+export function rethrowCliViteImportError(error: unknown, importer: string): never {
+  if (error instanceof Error && Reflect.get(error, "code") === "ERR_MODULE_NOT_FOUND" && error.message === `Cannot find package 'vite' imported from ${importer}`) {
+    Object.assign(error, { [missingCliVite]: true })
+  }
+  throw error
+}
+
+export function isCliViteMissing(error: unknown): boolean {
+  return error instanceof Error && Reflect.get(error, missingCliVite) === true
+}
+
+/** Validate an explicit `--url` before sending a Console request. The caller adds the RPC path. */
+export function appUrlError(url: string): string | undefined {
+  let base: URL
+  try {
+    base = new URL(url)
+  }
+  catch {
+    return "--url must be a URL."
+  }
+  const local = base.hostname === "localhost" || base.hostname === "127.0.0.1" || base.hostname === "[::1]"
+  if (base.protocol !== "https:" && !(local && base.protocol === "http:")) return "--url must use HTTPS, except for localhost."
+  if (base.username || base.password || base.search || base.hash) return "--url must not contain credentials, a query, or a fragment."
+  const consolePath = /(?:^|\/)_vitehub(?:\/|$)/.exec(base.pathname)
+  if (consolePath) {
+    const app = `${base.origin}${base.pathname.slice(0, consolePath.index).replace(/\/$/, "")}`
+    return `--url is the app URL, not the Console URL. Pass --url ${app}.`
+  }
+}
+
 export interface ViteHubCliStreams {
-  stderr: { write: (chunk: string | Uint8Array) => unknown }
+  stderr: { write: (chunk: string | Uint8Array, encoding?: BufferEncoding | StdoutWriteCallback, callback?: StdoutWriteCallback) => unknown }
   stdout: { write: (chunk: string | Uint8Array) => unknown }
 }
 
 export interface ViteHubCliSpawnResult {
   exitCode: number | null
   signal?: NodeJS.Signals | null
+  /** The output of the child when `stdout` is `pipe`. */
+  stdout?: string
 }
 
 export interface ViteHubCliSpawnOptions {
   cwd?: string
   env?: NodeJS.ProcessEnv
   stderr?: "inherit" | "pipe"
-  stdout?: "inherit" | "pipe"
+  /** `ignore` gives the child no terminal input, so a tool that asks questions on a terminal does not ask. */
+  stdin?: "ignore" | "inherit"
+  /** `stderr` sends the child's stdout to the parent's stderr, so the parent's stdout keeps only its own output. */
+  stdout?: "inherit" | "pipe" | "stderr"
 }
 
 export type ViteHubCliSpawn = (
@@ -26,11 +70,39 @@ export type ViteHubCliSpawn = (
   options?: ViteHubCliSpawnOptions,
 ) => Promise<ViteHubCliSpawnResult>
 
+/** Where a call to an app goes through the Console: the operation endpoint of the app's Console project, and the token of `vitehub login`. */
+export interface ViteHubCliConsoleRoute {
+  authorization: string
+  target: string
+}
+
 export interface ViteHubCliContext extends ViteHubCliStreams {
+  /**
+   * Finds the app at `url` in the Console of `vitehub login` and returns the route that lets the Console sign the call.
+   * Returns nothing when the command must call the app directly, such as when a `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` is set.
+   */
+  consoleRoute?: (url: string, signal: AbortSignal) => Promise<ViteHubCliConsoleRoute | undefined>
   cwd: string
   env: NodeJS.ProcessEnv
+  /** Replaces `fetch` for commands that call a running app, so tests need no server. */
+  fetch?: typeof fetch
+  /**
+   * Loads the project config for a build on `host` and returns the Provision Steps of its plugins, with the config root
+   * that holds `.vitehub/provision.json`. Setup commands, such as `vitehub deploy`, call it only when they need the
+   * steps, so they still run on a config that throws.
+   */
+  loadProvision?: (host: ProvisionProvider) => Promise<ViteHubCliProvision>
+  /** The deployed app's public origin from `vitehub({ publicUrl })`, when it is one string. */
+  publicUrl?: string
   rootDir: string
+  /** Replaces the host CLI runner, such as for `wrangler auth token`, so tests need no real host CLI. */
+  runHostCli?: HostCliRun
   spawn: ViteHubCliSpawn
+}
+
+export interface ViteHubCliProvision {
+  rootDir: string
+  steps: readonly ProvisionStep[]
 }
 
 export interface ViteHubCliFeature {
@@ -40,15 +112,56 @@ export interface ViteHubCliFeature {
   usage?: string
 }
 
+/**
+ * A top-level command, such as `vitehub status`. It runs before the CLI loads the project config, with `rootDir` set to
+ * the working directory, so it works in an empty directory and on a project whose config throws.
+ */
+export interface ViteHubCliCommand {
+  name: string
+  description: string
+  usage: string
+  run: (args: string[], context: ViteHubCliContext) => Promise<number>
+}
+
 export interface ViteHubCliCommandNamespace {
+  /** The feature that `vitehub <name>` runs when the next argument names no other feature. It gets every argument after `<name>`. */
+  defaultFeature?: string
   description?: string
   features: ViteHubCliFeature[]
   name: string
 }
 
+/** The flags of `vitehub seed` that every seed gets. */
+export interface ViteHubCliSeedOptions {
+  /** `--database <name>`: seed only this Database. Only the Database seed runs. */
+  database?: string
+  /** The process environment with the env files of `--stage`. */
+  env: NodeJS.ProcessEnv
+  /** `--remote`: write the deployed stores. Without it, a seed writes only local data. */
+  remote: boolean
+  /** `--timeout <ms>` of each call to the app. */
+  timeout?: number
+  /** The deployed app with `--remote`: `--url`, or `vitehub({ publicUrl })`. */
+  url?: string
+}
+
+/** The seed files of one primitive, which `vitehub seed` writes. */
+export interface ViteHubCliSeed {
+  /** Where the seed files are, such as `server/seed/kv/`. `vitehub seed` names it when it finds no seed files. */
+  files: string
+  /** The primitive, such as `database` or `kv`. `vitehub seed <name>` runs only this seed. */
+  name: string
+  /** Writes the seed files and returns the exit code, or `undefined` when the project has no seed files for this primitive. */
+  run: (options: ViteHubCliSeedOptions, context: ViteHubCliContext) => Promise<number | undefined>
+}
+
 export interface ViteHubCliContributor {
   namespaces: ViteHubCliCommandNamespace[]
   provision?: ProvisionStep[]
+  /** The seed files that `vitehub seed` writes. */
+  seeds?: ViteHubCliSeed[]
+  /** The deployed app's public origin. Commands receive it as `context.publicUrl`. */
+  publicUrl?: string
 }
 
 export type ViteHubCliContributorFactory = () => ViteHubCliContributor | undefined | Promise<ViteHubCliContributor | undefined>
@@ -61,20 +174,172 @@ export interface ViteHubCliContributingPlugin {
   vitehub?: ViteHubCliPluginMetadata
 }
 
+type StdoutWriteCallback = (error?: Error | null) => void
+
+const stdoutRedirectQueueKey = Symbol.for("vite-hub.internal.stdout-redirect-queue")
+type StdoutRedirectGlobal = typeof globalThis & {
+  [stdoutRedirectQueueKey]?: Promise<void>
+  [stdoutRedirectWriterKey]?: typeof process.stdout.write
+  [stdoutRedirectSourceKey]?: typeof process.stdout.write
+  [stdoutRedirectActiveKey]?: boolean
+}
+
+const stdoutRedirectWriterKey = Symbol.for("vite-hub.internal.stdout-redirect-writer")
+const stdoutRedirectSourceKey = Symbol.for("vite-hub.internal.stdout-redirect-source")
+const stdoutRedirectActiveKey = Symbol.for("vite-hub.internal.stdout-redirect-active")
+
+const stdoutRedirectGlobal = globalThis as StdoutRedirectGlobal
+
+/**
+ * Sends `process.stdout` writes to stderr while `run` loads project config.
+ * Vite, Nitro, Nuxt, and their plugins log info lines to stdout. Those lines must not mix with JSON or raw command output.
+ */
+// SAFETY: The default Node stream is adapted to the narrower ViteHub stream contract.
+export async function withStdoutOnStderr<T>(run: () => Promise<T>, stderr: ViteHubCliStreams["stderr"] = process.stderr as ViteHubCliStreams["stderr"]): Promise<T> {
+  // Capture a newly installed process writer before the redirect is active.
+  // This keeps first-use payload writes on the invocation's real stdout.
+  getStableStdoutWrite()
+  const previous = stdoutRedirectGlobal[stdoutRedirectQueueKey] ?? Promise.resolve()
+  let release!: () => void
+  stdoutRedirectGlobal[stdoutRedirectQueueKey] = new Promise<void>(resolve => { release = resolve })
+  await previous
+
+  const write = process.stdout.write
+  if (stdoutRedirectGlobal[stdoutRedirectWriterKey] === undefined) {
+    stdoutRedirectGlobal[stdoutRedirectSourceKey] = write
+    stdoutRedirectGlobal[stdoutRedirectWriterKey] = write.bind(process.stdout) as typeof process.stdout.write
+  }
+  stdoutRedirectGlobal[stdoutRedirectActiveKey] = true
+  process.stdout.write = ((chunk: string | Uint8Array, encoding?: BufferEncoding | StdoutWriteCallback, callback?: StdoutWriteCallback) => {
+    const done = typeof encoding === "function" ? encoding : callback
+    let called = false
+    const onComplete = (error?: Error | null) => {
+      if (called) return
+      called = true
+      done?.(error)
+    }
+    const result = typeof encoding === "function"
+      ? stderr.write(chunk, onComplete)
+      : stderr.write(chunk, encoding, onComplete)
+    // Lightweight test and adapter streams may not implement Node's callback contract.
+    // Promise-like writers need to complete the callback when their write settles. Do
+    // not complete it synchronously: a writer may also invoke the callback itself.
+    if (done && !called) {
+      if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+        void Promise.resolve(result).then(
+          () => onComplete(),
+          error => onComplete(error instanceof Error ? error : new Error(String(error))),
+        )
+      }
+      else if (stderr.write.length < 2) {
+        onComplete()
+      }
+    }
+    return result as boolean
+  }) as typeof process.stdout.write
+  try {
+    return await run()
+  }
+  finally {
+    process.stdout.write = write
+    stdoutRedirectGlobal[stdoutRedirectActiveKey] = false
+    release()
+  }
+}
+
+interface ClosableNitro {
+  close: () => Promise<void>
+}
+
+/**
+ * A Vite plugin for CLI discovery that collects the Nitro instances that Vite's config hooks create, and `close()` to stop them.
+ * Nitro's Vite plugin starts its dev env runner (a worker thread, or Miniflare for Cloudflare) while Vite resolves a `serve`
+ * config. Discovery never uses that runner. If it stays open, the process does not exit by itself, and when the CLI
+ * then calls `process.exit()`, a StackBlitz WebContainer stops running later processes such as `vite`.
+ */
+export function createCliDiscoveryNitroCloser(): { close: () => Promise<void>, plugin: { name: string, nitro: { setup: (nitro: ClosableNitro) => void } } } {
+  const instances: ClosableNitro[] = []
+  return {
+    close: async () => {
+      await Promise.all(instances.splice(0).map(nitro => nitro.close()))
+    },
+    plugin: {
+      name: "vite-hub/cli-discovery-nitro",
+      nitro: { setup: nitro => { instances.push(nitro) } },
+    },
+  }
+}
+
+/** The inline config of {@link viteCliProjectConfig}. Its plugin is typed structurally, because this package does not depend on Vite. */
+export interface ViteCliProjectConfig {
+  configFile?: string
+  plugins: { config: { handler: (config: { root?: string }) => { root: string }, order: "pre" }, enforce: "pre", name: string }[]
+  root?: string
+}
+
+/** Let Vite load its config normally, without overriding the root declared by the project. */
+export function viteCliProjectConfig(rootDir: string): ViteCliProjectConfig {
+  const configFile = ["js", "mjs", "ts", "cjs", "mts", "cts"]
+    .map(extension => resolve(rootDir, `vite.config.${extension}`))
+    .find(file => existsSync(file))
+  if (!configFile) return { root: rootDir, plugins: [] }
+  return {
+    configFile,
+    plugins: [{
+      name: "vite-hub/cli-discovery-root",
+      enforce: "pre" as const,
+      config: {
+        order: "pre" as const,
+        handler: ({ root }: { root?: string }) => ({ root: resolve(rootDir, root || ".") }),
+      },
+    }],
+  }
+}
+
+/** Returns the unredirected process stdout writer for payload output. */
+export function getStableStdoutWrite(): typeof process.stdout.write {
+  const current = process.stdout.write
+  if (!stdoutRedirectGlobal[stdoutRedirectActiveKey] && stdoutRedirectGlobal[stdoutRedirectSourceKey] !== current) {
+    stdoutRedirectGlobal[stdoutRedirectSourceKey] = current
+    stdoutRedirectGlobal[stdoutRedirectWriterKey] = current.bind(process.stdout) as typeof process.stdout.write
+  }
+  return stdoutRedirectGlobal[stdoutRedirectWriterKey] ?? current.bind(process.stdout)
+}
+
 async function resolveContributor(value: ViteHubCliPluginMetadata["cli"]): Promise<ViteHubCliContributor | undefined> {
   return typeof value === "function" ? await value() : value
 }
 
+/**
+ * The seed files in `dir` and its subfolders, as sorted paths relative to `dir` with `/`. Files and folders whose name
+ * starts with `.`, such as `.gitkeep`, are not seed files. Returns `undefined` when `dir` does not exist.
+ */
+export async function listSeedFiles(dir: string): Promise<string[] | undefined> {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined
+    throw error
+  })
+  if (!entries) return
+  return entries
+    .filter(entry => entry.isFile())
+    .map(entry => relative(dir, join(entry.parentPath, entry.name)).replaceAll("\\", "/"))
+    .filter(file => !file.split("/").some(segment => segment.startsWith(".")))
+    .sort()
+}
+
 /** Resolves command namespaces and Provision Steps from one contribution per plugin. */
-export async function collectViteHubCliContribution(plugins: readonly unknown[]): Promise<Required<ViteHubCliContributor>> {
+export async function collectViteHubCliContribution(plugins: readonly unknown[]): Promise<Required<Omit<ViteHubCliContributor, "publicUrl">> & Pick<ViteHubCliContributor, "publicUrl">> {
   const namespaces = new Map<string, ViteHubCliCommandNamespace>()
   const steps = new Map<string, ProvisionStep>()
+  const seeds = new Map<string, ViteHubCliSeed>()
+  let publicUrl: string | undefined
 
   for (const plugin of plugins) {
-    if (!plugin || typeof plugin !== "object") continue
+    if (!plugin || typeof plugin !== "object" || !Object.hasOwn(plugin, "vitehub")) continue
     const metadata = (plugin as ViteHubCliContributingPlugin).vitehub
     const contributor = await resolveContributor(metadata?.cli)
     if (!contributor) continue
+    publicUrl ??= contributor.publicUrl
 
     for (const namespace of contributor.namespaces) {
       const existing = namespaces.get(namespace.name)
@@ -92,9 +357,12 @@ export async function collectViteHubCliContribution(plugins: readonly unknown[])
     for (const step of contributor.provision ?? []) {
       steps.set(step.id, step)
     }
+    for (const seed of contributor.seeds ?? []) {
+      seeds.set(seed.name, seed)
+    }
   }
 
-  return { namespaces: [...namespaces.values()], provision: [...steps.values()] }
+  return { namespaces: [...namespaces.values()], provision: [...steps.values()], seeds: [...seeds.values()], ...(publicUrl ? { publicUrl } : {}) }
 }
 
 /**
@@ -102,10 +370,6 @@ export async function collectViteHubCliContribution(plugins: readonly unknown[])
  */
 export const viteHubDevServerUrlEnv = "VITEHUB_DEV_SERVER_URL"
 
-/**
- * Default Compatible Vite Development Server URL when neither `--url` nor `VITEHUB_DEV_SERVER_URL` is set.
- */
-export const defaultViteHubDevServerUrl = "http://localhost:5173"
 
 /**
  * Dev server target options that runtime commands share.
@@ -116,7 +380,7 @@ export const defaultViteHubDevServerUrl = "http://localhost:5173"
  */
 export interface ViteHubDevTargetArgs {
   timeout?: number
-  url: string
+  url?: string
 }
 
 /**
@@ -127,6 +391,8 @@ export interface ViteHubDevTargetOptionErrors {
   invalidInlineTimeout: (message: string) => Error
   invalidTimeout: (message: string) => Error
   missingValue: (message: string) => Error
+  /** A removed option, such as `--server`. The message names the option that replaces it. */
+  unknownOption: (message: string) => Error
 }
 
 /**
@@ -159,9 +425,6 @@ export interface ViteHubDevServerTarget<TDiscovery> {
   url: string
 }
 
-export function resolveViteHubDevServerUrl(env: NodeJS.ProcessEnv): string {
-  return env[viteHubDevServerUrlEnv] || defaultViteHubDevServerUrl
-}
 
 function parseViteHubDevTimeout(value: string, error: (message: string) => Error): number {
   if (!/^\d+$/.test(value)) throw error("--timeout must be an integer from 1 to 2147483647 milliseconds.")
@@ -174,8 +437,8 @@ function parseViteHubDevTimeout(value: string, error: (message: string) => Error
 }
 
 /**
- * Reads one dev target option at `args[index]`: `--url <url>`, `--server <url>`,
- * `--url=<url>`, `--timeout <ms>` or `--timeout=<ms>`.
+ * Reads one dev target option at `args[index]`: `--url <url>`, `--url=<url>`,
+ * `--timeout <ms>` or `--timeout=<ms>`. `--url` is always the app, and `--server` fails with the fix.
  *
  * Returns the number of extra arguments that the option used (`0` or `1`), or
  * `undefined` when `args[index]` is not a dev target option.
@@ -193,12 +456,15 @@ export function readViteHubDevTargetOption(
     if (!value || value.startsWith("-")) throw errors.missingValue(`Missing value for ${arg}.`)
     return value
   }
-  if (arg === "--url" || arg === "--server") {
+  if (arg === "--server" || arg.startsWith("--server=")) throw errors.unknownOption("--server is now --url. Pass --url with the app URL, such as --url http://localhost:3000.")
+  if (arg === "--url") {
     target.url = readValue()
     return 1
   }
   if (arg.startsWith("--url=")) {
-    target.url = arg.slice("--url=".length)
+    const value = arg.slice("--url=".length)
+    if (!value) throw errors.missingValue(`Missing value for ${arg}.`)
+    target.url = value
     return 0
   }
   if (arg === "--timeout") {
@@ -208,6 +474,58 @@ export function readViteHubDevTargetOption(
   if (arg.startsWith("--timeout=")) {
     target.timeout = parseViteHubDevTimeout(arg.slice("--timeout=".length), errors.invalidInlineTimeout)
     return 0
+  }
+}
+
+/**
+ * Reads `--<name> <value>` or `--<name>=<value>` at `args[index]`. Returns the value and the number of extra arguments
+ * that the option used (`0` or `1`), or `undefined` when `args[index]` is another argument. Throws `error` when the value
+ * is missing.
+ */
+export function readCliOptionValue(
+  args: readonly string[],
+  index: number,
+  name: string,
+  error: (message: string) => Error,
+): { consumed: number, value: string } | undefined {
+  const arg = args[index]!
+  if (arg === `--${name}`) {
+    const value = args[index + 1]
+    if (value === undefined || value.startsWith("--")) throw error(`--${name} needs a value.`)
+    return { consumed: 1, value }
+  }
+  if (arg.startsWith(`--${name}=`)) return { consumed: 0, value: arg.slice(name.length + 3) }
+}
+
+/** Reads the value of `--<name>` as an integer from 1. Throws `error` for any other value. */
+export function parseCliPositiveInteger(name: string, value: string | undefined, error: (message: string) => Error): number {
+  const number = Number(value)
+  if (!value || !Number.isInteger(number) || number < 1) throw error(`--${name} must be a positive integer.`)
+  return number
+}
+
+/** A command failure. `code` and `fix` show only when the caller has them. */
+export interface ViteHubCliFailure {
+  code?: string
+  fix?: string
+  message: string
+}
+
+/** Writes a command failure: as `{ error }` JSON on stdout with `--json`, else the message and fix on stderr. Returns exit code 1. */
+export function writeCliFailure(json: boolean, streams: ViteHubCliStreams, failure: ViteHubCliFailure): number {
+  if (json) streams.stdout.write(`${JSON.stringify({ error: failure }, null, 2)}\n`)
+  else streams.stderr.write(`${failure.message}${failure.fix ? `\n${failure.fix}` : ""}\n`)
+  return 1
+}
+
+/** Asks a question on the terminal through stderr. Only `y` or `yes`, in any case, is a yes. */
+export async function askOnTerminal(question: string): Promise<boolean> {
+  const terminal = createInterface({ input: process.stdin, output: process.stderr })
+  try {
+    return /^y(es)?$/i.test((await terminal.question(question)).trim())
+  }
+  finally {
+    terminal.close()
   }
 }
 
@@ -225,15 +543,16 @@ export async function fetchViteHubDevEndpoint(
   fetchImpl: typeof fetch,
   url: string,
   endpoint: Pick<ViteHubDevEndpoint, "header" | "headerValue">,
-  init: Omit<RequestInit, "headers"> & { headers?: Record<string, string> } = {},
+  init: RequestInit = {},
 ): Promise<Response> {
+  const headers = {
+    ...Object.fromEntries(new Headers(init.headers)),
+    [endpoint.header]: endpoint.headerValue,
+  }
   return await fetchImpl(url, {
     ...init,
     redirect: "manual",
-    headers: {
-      ...init.headers,
-      [endpoint.header]: endpoint.headerValue,
-    },
+    headers,
   })
 }
 
@@ -320,7 +639,11 @@ export async function discoverViteHubDevServer<TDiscovery extends { root?: unkno
     return
   }
   if (!response.ok) {
-    options.stderr.write(`No Compatible Vite Development Server found at ${devServerDisplayUrl(options.serverUrl)}.\n`)
+    // A server error carries its cause, such as an Agent module that does not load.
+    const message = response.status >= 500 ? redactInspectionText((await response.text().catch(() => "")).trim()) : ""
+    options.stderr.write(message
+      ? `The Vite Development Server at ${devServerDisplayUrl(options.serverUrl)} failed with HTTP ${response.status}: ${message}\n`
+      : `No Compatible Vite Development Server found at ${devServerDisplayUrl(options.serverUrl)}.\n`)
     return
   }
   const payload: unknown = await response.json().catch(() => ({}))
@@ -331,7 +654,6 @@ export async function discoverViteHubDevServer<TDiscovery extends { root?: unkno
     return
   }
   const isCompatibleRoot = options.isCompatibleRoot ?? ((rootDir: string, serverRoot: string) => serverRoot === rootDir)
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Validate the untrusted discovery root before comparing it with the local project.
   if (discovery.root !== undefined && typeof discovery.root !== "string") {
     options.stderr.write("Invalid Vite Development Server discovery root.\n")
     return
@@ -341,4 +663,72 @@ export async function discoverViteHubDevServer<TDiscovery extends { root?: unkno
     return
   }
   return { discovery, url }
+}
+
+/** File in the project root where the running dev server tells commands where it listens. */
+export const viteHubDevServerFile = ".vitehub/dev-server.json"
+
+export interface ViteHubDevServerInfo {
+  /** The root of the project that the server runs. */
+  root: string
+  /** Where the server listens, such as `http://localhost:5173/`. */
+  url: string
+}
+
+export function writeViteHubDevServerFile(root: string, info: ViteHubDevServerInfo): void {
+  const file = join(root, viteHubDevServerFile)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `${JSON.stringify(info)}\n`)
+}
+
+export function removeViteHubDevServerFile(root: string): void {
+  rmSync(join(root, viteHubDevServerFile), { force: true })
+}
+
+/** The dev server that runs in `root`, or undefined when there is no file or it is not valid. */
+export function readViteHubDevServerFile(root: string): ViteHubDevServerInfo | undefined {
+  try {
+    const value: unknown = JSON.parse(readFileSync(join(root, viteHubDevServerFile), "utf8"))
+    const url = isPlainObject(value) ? value.url : undefined
+    const served = isPlainObject(value) ? value.root : undefined
+    return typeof url === "string" && url && typeof served === "string" && served ? { root: served, url } : undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
+/**
+ * Where a command finds the dev server of its project: the file that the server wrote in a project root, else
+ * `VITEHUB_DEV_SERVER_URL`. It never guesses a port, since another project may use it.
+ */
+export function findViteHubDevServerUrl(roots: readonly string[], env: NodeJS.ProcessEnv): string | undefined {
+  for (const root of roots) {
+    const file = readViteHubDevServerFile(root)
+    if (file && roots.some(candidate => candidate.replace(/\/+$/, "") === file.root.replace(/\/+$/, ""))) return file.url
+  }
+  return env[viteHubDevServerUrlEnv] || undefined
+}
+
+/**
+ * The dev server of the project, as {@link findViteHubDevServerUrl} finds it. Without one, it throws
+ * `INTERNAL_DEV_SERVER_NOT_FOUND` for `command`, such as `agent dev`, instead of guessing a port.
+ */
+export function requireViteHubDevServerUrl(roots: readonly string[], env: NodeJS.ProcessEnv, command: string): string {
+  const url = findViteHubDevServerUrl(roots, env)
+  if (!url) throw internalErrorDiagnostics.INTERNAL_DEV_SERVER_NOT_FOUND({ command })
+  return url
+}
+
+/** Whether an explicit app URL identifies this project's discovered dev listener. */
+export function isViteHubDevServerUrl(app: URL, roots: readonly string[], env: NodeJS.ProcessEnv): boolean {
+  const configured = findViteHubDevServerUrl(roots, env)
+  if (!configured) return false
+  try {
+    const dev = new URL(configured)
+    return app.origin === dev.origin && app.pathname.replace(/\/+$/, "") === dev.pathname.replace(/\/+$/, "")
+  }
+  catch {
+    return false
+  }
 }

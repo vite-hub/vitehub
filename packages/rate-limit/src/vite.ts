@@ -1,38 +1,38 @@
-import * as v from "valibot"
-import { randomUUID } from "node:crypto"
+import { reportViteHubHint, startViteHubHints } from "@vite-hub/internal/hints"
+import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
+import { durabilityModuleFile } from "@vite-hub/internal/durability"
+import { ownModule } from "@vite-hub/internal/build/paths"
 import { resolve } from "node:path"
 
-import { getViteMode } from "@vite-hub/internal/build/mode"
 import {
   composeNitroCloudflareProviderOutput,
   contributeCloudflareProviderOutput,
-  contributeProviderDeploymentOutput,
-  contributeProviderRuntime,
-  createProviderDeploymentOutputGenerationState,
-  finalizeProviderDeploymentOutputs,
   shouldSkipViteProviderBuild,
   useProviderOutputCatalog,
 } from "@vite-hub/internal/build/deployment-output"
-import { createNoExternalAddition, hasNitroConfigContext, isServerEnvironment, resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
-import { renderViteHubNitroDevHandler } from "@vite-hub/internal/dev-endpoint"
+import { createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
-import { getHostingProvider } from "@vite-hub/internal/hosting"
-import { normalizePath } from "vite"
+import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
+import { cloneRecord as cloneNitroConfig } from "@vite-hub/internal/object"
 
-import { rateLimitDevRuntimeRoute } from "./dev.ts"
-import { discoverRateLimitCatalog } from "./discovery.ts"
+import { createRateLimitCatalogDiscovery } from "./discovery.ts"
 import { inspectRateLimitDefinitions } from "./inspect.ts"
 import { writeRateLimitManifest } from "./internal/manifest.ts"
-import { createCloudflareRateLimitBindings, resolveRateLimitNamespace, writeRateLimitProviderOutput } from "./internal/provider-output.ts"
-import { registerRateLimitDevEndpoint } from "./vite-dev.ts"
+import { resolveKVRateLimitDriver } from "./internal/kv-provider.ts"
+import { assertCloudflareRateLimitPolicies, createCloudflareRateLimitBindings, usesCloudflareBinding } from "./internal/cloudflare-bindings.ts"
 
-import type { ProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
+import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { ViteHubCliPluginMetadata } from "@vite-hub/internal/cli"
 import type { ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
+import type { OperationContributionEntry } from "@vite-hub/internal/operations"
 import type { Plugin, ResolvedConfig, UserConfig } from "vite"
-import type { RateLimitDeclaration, RateLimitModuleOptions, RateLimitRuntimeConfig } from "./types.ts"
+import type { RateLimitDeclaration, RateLimitOptions, RateLimitRuntimeConfig } from "./types.ts"
 import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
+import { normalizeRateLimitPolicy } from "./policy.ts"
+
+const operationsModule = ownModule(import.meta.url, "operations")
+const runtimeModule = ownModule(import.meta.url, "runtime")
 
 export { discoverRateLimitDeclarations } from "./discovery.ts"
 export { inspectRateLimitDefinitions, type RateLimitInspectionOptions, rateLimitConsoleSection } from "./inspect.ts"
@@ -40,20 +40,37 @@ export { inspectRateLimitDefinitions, type RateLimitInspectionOptions, rateLimit
 const packageName = "@vite-hub/rate-limit"
 const pluginName = "@vite-hub/rate-limit/vite"
 const generatedNitroPlugin = ".vitehub/nitro/rate-limit/plugin.ts"
-const generatedRuntimeModule = ".vitehub/rate-limit/cloudflare-runtime.mjs"
-const generatedNitroDevHandler = ".vitehub/nitro/rate-limit/dev-handler.ts"
 const mergeNoExternal = createNoExternalAddition(packageName)
 
-interface InternalRateLimitModuleOptions extends RateLimitModuleOptions {
-  importBase?: string
+interface InternalRateLimitOptions extends RateLimitOptions {
+  kvImport?: string
+  memoryFallback?: boolean
 }
 
-export type RateLimitVitePluginOptions = RateLimitModuleOptions
-export type RateLimitVitePlugin = Plugin & { vitehub: ViteHubCliPluginMetadata & ViteHubInspectionPluginMetadata }
+type ResolvedRateLimitDriver = RateLimitRuntimeConfig["driver"]
+
+export type RateLimitVitePluginOptions = RateLimitOptions
+export type RateLimitVitePlugin = Plugin & {
+  nitro: { name: string, setup: (nitro: { options: { dev?: boolean, preset?: string } }) => void }
+  vitehub: ViteHubCliPluginMetadata & ViteHubInspectionPluginMetadata & DurabilityPluginMetadata & { operations: readonly OperationContributionEntry[] }
+}
 type RateLimitConfig = UserConfig | ResolvedConfig
 
-function cloneNitroConfig(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {}
+type KVConfigReader = () => { kv: false | { store: { driver: string } } }
+interface KVVitePlugin {
+  api?: { getBuildConfig?: KVConfigReader, getConfig?: KVConfigReader }
+}
+
+function kvStoreDriver(config: ResolvedConfig, build = false): string | undefined {
+  // SAFETY: The plugin name identifies KV, which owns driver selection and this configuration API.
+  const kvPlugin = config.plugins?.find(plugin => plugin.name === "@vite-hub/kv/vite") as KVVitePlugin | undefined
+  const api = kvPlugin?.api
+  const kv = (build ? api?.getBuildConfig?.() : undefined)?.kv ?? api?.getConfig?.().kv
+  return kv ? kv.store.driver : undefined
+}
+
+function effectiveDriver(driver: ResolvedRateLimitDriver, config: ResolvedConfig): ResolvedRateLimitDriver {
+  return driver === "kv" ? resolveKVRateLimitDriver(kvStoreDriver(config)) : driver
 }
 
 function mergeNitroConfig(
@@ -61,18 +78,16 @@ function mergeNitroConfig(
   value: unknown,
   declarations: RateLimitDeclaration[],
   namespace: string | undefined,
-  provider: "cloudflare" | "memory" | undefined,
+  driver: ResolvedRateLimitDriver | undefined,
   nitroCloudflare: boolean,
-  devHandler: string | undefined,
+  projectRoot: string,
 ): Record<string, unknown> {
   const providerOutput = useProviderOutputCatalog(config)
   const nitro = cloneNitroConfig(value)
   const kit = createNitroServerKit(nitro)
-  kit.addPlugin(generatedNitroPlugin, "start")
-  // The dev handler runs `vitehub rate-limit` operations in the Nitro runtime. Build output never contains it.
-  if (devHandler) kit.addHandler({ handler: devHandler, route: rateLimitDevRuntimeRoute })
+  kit.addPlugin(resolve(projectRoot, generatedNitroPlugin), "start")
   const baseNitro = kit.config
-  if (!nitroCloudflare || provider !== "cloudflare" || declarations.length === 0) {
+  if (!nitroCloudflare || driver !== "cloudflare" || declarations.length === 0) {
     contributeCloudflareProviderOutput(providerOutput, { owner: "rate-limit" })
     return composeNitroCloudflareProviderOutput(providerOutput, baseNitro, value)
   }
@@ -86,61 +101,88 @@ function mergeNitroConfig(
   return composeNitroCloudflareProviderOutput(providerOutput, baseNitro, value)
 }
 
-function renderRuntimeInstaller(
-  runtimeConfig: RateLimitRuntimeConfig,
-  importBase: string,
-  nitro: boolean,
-): string {
+function renderRuntimeInstaller(runtimeConfig: RateLimitRuntimeConfig, kvImport: string, kvWindows: boolean): string {
+  if (runtimeConfig.driver === "cloudflare" && kvWindows) {
+    return [
+      "import { definePlugin } from 'nitro'",
+      `import { setRateLimitRuntimeConfig } from ${JSON.stringify(runtimeModule)}`,
+      `import { getKVStoreDriver, kv } from ${JSON.stringify(kvImport)}`,
+      "",
+      `const config = ${JSON.stringify(runtimeConfig)}`,
+      "export default definePlugin(() => {",
+      "  setRateLimitRuntimeConfig(config, { driver: () => getKVStoreDriver(), storage: kv, store: 'default' })",
+      "})",
+      "",
+    ].join("\n")
+  }
+  if (runtimeConfig.driver !== "kv") {
+    return [
+      "import { definePlugin } from 'nitro'",
+      `import { setRateLimitRuntimeConfig } from ${JSON.stringify(runtimeModule)}`,
+      "",
+      `const config = ${JSON.stringify(runtimeConfig)}`,
+      "export default definePlugin(() => {",
+      "  setRateLimitRuntimeConfig(config)",
+      "})",
+      "",
+    ].join("\n")
+  }
   return [
-    ...(nitro ? ["import { definePlugin } from 'nitro'"] : []),
-    `import { setRateLimitRuntimeConfig } from ${JSON.stringify(`${importBase}/runtime`)}`,
+    "import { definePlugin } from 'nitro'",
+    `import { resolveRateLimitDriver, setRateLimitRuntimeConfig } from ${JSON.stringify(runtimeModule)}`,
+    `import { getKVStoreDriver, kv } from ${JSON.stringify(kvImport)}`,
     "",
     `const config = ${JSON.stringify(runtimeConfig)}`,
-    ...(nitro
-      ? [
-          "export default definePlugin(() => {",
-          "  setRateLimitRuntimeConfig(config)",
-          "})",
-        ]
-      : [
-          "setRateLimitRuntimeConfig(config)",
-          "export default config",
-        ]),
+    "export default definePlugin(() => {",
+    "  if (import.meta.prerender) return setRateLimitRuntimeConfig({ driver: 'memory' }, undefined, true)",
+    "  setRateLimitRuntimeConfig(config, { driver: () => getKVStoreDriver(), storage: kv, store: 'default' })",
+    "  void resolveRateLimitDriver().catch(error => console.error('[vitehub] Rate Limit could not read the KV store. Each request tries again.', error))",
+    "})",
     "",
   ].join("\n")
 }
 
-function resolveProvider(options: RateLimitModuleOptions, command: "build" | "serve", nitro: unknown, deferUnknown = false): "cloudflare" | "memory" | undefined {
-  if (options.provider && options.provider !== "auto") return options.provider
+function resolveRateLimitNamespace(configured?: string): string | undefined {
+  return configured?.trim() || undefined
+}
+
+function resolveDriver(options: RateLimitOptions, command: "build" | "serve", nitro: unknown, deferUnknown = false): ResolvedRateLimitDriver | undefined {
+  if (options.driver === undefined && Object.hasOwn(options, "provider")) {
+    // SAFETY: An app config without types still passes the former `provider` key.
+    const provider = (options as { provider?: unknown }).provider
+    throw rateLimitErrorDiagnostics.RATE_LIMIT_RENAMED_PROVIDER_KEY({ value: JSON.stringify(provider) ?? String(provider) })
+  }
+  if (options.driver && options.driver !== "auto") return options.driver
   if (command === "serve") return "memory"
-  const hosting = resolveNitroHosting(nitro)
+  const hosting = getHostingProvider(resolveHost({ nitro }))
   if (hosting === "cloudflare") return "cloudflare"
+  if (hosting === "vercel") return "kv"
+  if (deferUnknown) return
   if (hosting) {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_B0002({ message: `[vitehub] Rate Limit has no native ${hosting} driver. Configure a custom Rate Limiter instead of falling back to per-instance memory.` })
   }
-  if (deferUnknown) return
-  throw rateLimitErrorDiagnostics.RATE_LIMIT_B0003({ message: "[vitehub] Rate Limit provider cannot be inferred for a production build. Set rateLimit.provider to \"cloudflare\" or explicitly choose \"memory\" for a known single-process deployment." })
+  throw rateLimitErrorDiagnostics.RATE_LIMIT_B0003({ message: "[vitehub] Rate Limit driver cannot be inferred for a production build. Set rateLimit.driver to \"cloudflare\" or explicitly choose \"memory\" for a known single-process deployment." })
 }
 
-function resolveNitroHosting(nitro: unknown): string | undefined {
-  const preset = cloneNitroConfig(nitro).preset
-  return getHostingProvider(typeof preset === "string" ? preset : process.env.NITRO_PRESET || process.env.SERVER_PRESET || process.env.VITEHUB_HOSTING)
+function buildTargetsCloudflare(config: ResolvedConfig, configured: RateLimitOptions, nitro: unknown): boolean {
+  if (getDeploymentHost(config) === "cloudflare") return true
+  if (configured.driver === "cloudflare") return true
+  return (configured.driver ?? "auto") === "auto" && getHostingProvider(resolveHost({ nitro })) === "cloudflare"
 }
 
 export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimitVitePlugin {
-  const importBase = (options as InternalRateLimitModuleOptions).importBase ?? packageName
-  const runtimeToken = randomUUID()
-  let rateLimit: RateLimitModuleOptions = options
-  let composedOutput: ProviderOutputCatalog | undefined
-  const providerOutputGenerations = createProviderDeploymentOutputGenerationState()
+  const kvImport = (options as InternalRateLimitOptions).kvImport ?? "@vite-hub/kv"
+  let rateLimit: RateLimitOptions = options
   let declarations: RateLimitDeclaration[] = []
-  let declarationFiles = new Set<string>()
-  let cloudflareOwnedByNitro = false
-  let previousDeclarations: RateLimitDeclaration[] = []
-  let provider: "cloudflare" | "memory" = "memory"
+  let cloudflareBindings = false
+  let checkCloudflarePolicies = false
+  let driver: ResolvedRateLimitDriver = "memory"
   let projectRoot: string | undefined
   let resolved: ResolvedConfig | undefined
-  let devHandler: string | undefined
+  let resolvedNitroOptions: { preset?: string } | undefined
+  let warnedAboutMemory = false
+
+  const discoverRateLimitCatalog = createRateLimitCatalogDiscovery()
 
   const collectDeclarations = (): void => {
     if (!projectRoot) return
@@ -149,23 +191,81 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
       scanDirs: rateLimit.scanDirs,
     })
     declarations = catalog.declarations
-    declarationFiles = catalog.declarationFiles
   }
 
   const refreshDeclarations = async (): Promise<void> => {
     if (!projectRoot || !resolved) return
     collectDeclarations()
-    await writeRateLimitManifest(resolved.root, declarations, provider)
+    if (checkCloudflarePolicies) assertCloudflareRateLimitPolicies(declarations, kvStoreDriver(resolved, true))
+    await writeRateLimitManifest(projectRoot, declarations, effectiveDriver(driver, resolved))
+  }
+
+  const assertBuildDriver = (): void => {
+    if (!resolved || resolved.command !== "build") return
+    const effective = effectiveDriver(driver, resolved)
+    if (effective === "cloudflare") {
+      assertCloudflareRateLimitPolicies(declarations, kvStoreDriver(resolved))
+      return
+    }
+    if (effective !== "memory") return
+    if (driver === "kv" && !(rateLimit as InternalRateLimitOptions).memoryFallback) {
+      const kv = kvStoreDriver(resolved)
+      const store = kv ? `the default KV store uses ${kv}, which has no shared atomic increment` : "the app has no KV store"
+      const subject = rateLimit.driver === "kv" ? "rateLimit.driver is \"kv\"" : "Rate Limit on this host counts in KV"
+      throw rateLimitErrorDiagnostics.RATE_LIMIT_KV_STORE_UNSUPPORTED({ message: `[vitehub] ${subject}, but ${store}. Each server process would count in its own memory.` })
+    }
+    const strict = declarations.find(declaration => normalizeRateLimitPolicy(declaration.policy).enforcement === "strict")
+    if (strict) {
+      throw rateLimitErrorDiagnostics.RATE_LIMIT_MEMORY_STRICT_UNSUPPORTED({ message: `[vitehub] Rate Limit "${strict.name}" requires strict enforcement, but this build counts in the memory of each server process, so several instances each allow the full limit.` })
+    }
+  }
+
+  const warnAboutMemory = (): void => {
+    if (!resolved || warnedAboutMemory || resolved.command !== "build" || declarations.length === 0 || effectiveDriver(driver, resolved) !== "memory") return
+    reportViteHubHint(resolved, rateLimitErrorDiagnostics.RATE_LIMIT_MEMORY_PER_PROCESS({ store: driver === "kv" ? kvStoreDriver(resolved) : undefined }))
+    warnedAboutMemory = true
   }
 
   const inspectionRoot = (): string => projectRoot ?? resolveViteHubProjectRoot(process.cwd(), { projectRoot: rateLimit.projectRoot })
 
+  async function writeRuntimeOutput(config: ResolvedConfig, root: string): Promise<void> {
+    const runtimeConfig: RateLimitRuntimeConfig = { driver }
+    if (driver === "kv" && ((rateLimit as InternalRateLimitOptions).memoryFallback === true || config.command === "serve")) {
+      runtimeConfig.memoryFallback = true
+    }
+    const kvWindows = driver === "cloudflare" && !declarations.every(usesCloudflareBinding)
+    const namespace = resolveRateLimitNamespace(rateLimit.namespace)
+    if (kvWindows && namespace) runtimeConfig.namespace = namespace
+    await writeRateLimitManifest(root, declarations, effectiveDriver(driver, config))
+    await writeFileIfChanged(resolve(root, generatedNitroPlugin), renderRuntimeInstaller(runtimeConfig, kvImport, kvWindows))
+  }
+
   return {
+    api: {
+      async validateNitroBuild(config: ResolvedConfig) {
+        resolved = config
+        rateLimit = getResolvedFeatureOptions<RateLimitOptions>(config, "rateLimit") ?? rateLimit
+        projectRoot = resolveViteHubProjectRoot(config.root, { projectRoot: rateLimit.projectRoot })
+        driver = resolveDriver(rateLimit, config.command, (config as { nitro?: unknown }).nitro)!
+        collectDeclarations()
+        assertBuildDriver()
+        await writeRuntimeOutput(config, projectRoot)
+      },
+    },
     name: pluginName,
+    enforce: "pre",
+    nitro: {
+      name: "@vite-hub/rate-limit/host",
+      setup({ options }) {
+        if (!options.dev && options.preset && options.preset !== "nitro-prerender") resolvedNitroOptions = options
+      },
+    },
     vitehub: {
+      durability: () => [{ export: "rateLimitDurability", input: { driver }, module: durabilityModuleFile(import.meta.url), primitive: "rate-limit" }],
+      operations: [{ export: "rateLimitOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).rateLimitOperations, module: operationsModule }],
       cli: async () => {
         const { createRateLimitCliContributor } = await import(/* @vite-ignore */ "./cli.js")
-        return createRateLimitCliContributor()
+        return createRateLimitCliContributor({}, inspectionRoot())
       },
       inspect: () => ({
         definitions: [{
@@ -176,74 +276,69 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
         providerOutput: [{
           description: "Rate Limit manifest with provider and capabilities",
           owner: "rate-limit",
-          path: resolve(resolved?.root ?? inspectionRoot(), ".vitehub/rate-limit/manifest.json"),
+          path: resolve(inspectionRoot(), ".vitehub/rate-limit/manifest.json"),
         }],
       }),
     },
-    config(config, env) {
-      const cliDiscovery = "vitehubCliDiscovery" in config && config.vitehubCliDiscovery === true
-      rateLimit = config.rateLimit ?? rateLimit
-      const configuredNitro = (config as { nitro?: unknown }).nitro
-      projectRoot = resolveViteHubProjectRoot(config.root || process.cwd(), { projectRoot: rateLimit.projectRoot })
-      const configuredProvider = resolveProvider(rateLimit, env?.command ?? "serve", configuredNitro, true)
-      if (configuredProvider) provider = configuredProvider
-      collectDeclarations()
-      // `configResolved` writes this file before the Development Server starts Nitro.
-      if (env?.command === "serve" && !cliDiscovery) devHandler = resolve(config.root || process.cwd(), generatedNitroDevHandler)
-      const nitro = mergeNitroConfig(
-        config,
-        configuredNitro,
-        declarations,
-        resolveRateLimitNamespace(rateLimit.namespace),
-        configuredProvider,
-        resolveNitroHosting(configuredNitro) === "cloudflare",
-        cliDiscovery ? undefined : devHandler,
-      )
-      ;(config as { nitro?: unknown }).nitro = nitro
+    config: {
+      order: "pre",
+      handler(config, env) {
+        resolvedNitroOptions = undefined
+        rateLimit = getResolvedFeatureOptions<RateLimitOptions>(config, "rateLimit") ?? rateLimit
+        const configuredNitro = (config as { nitro?: unknown }).nitro
+        projectRoot = resolveViteHubProjectRoot(config.root || process.cwd(), { projectRoot: rateLimit.projectRoot })
+        const configuredDriver = resolveDriver(rateLimit, env?.command ?? "serve", configuredNitro, true)
+        if (configuredDriver) driver = configuredDriver
+        collectDeclarations()
+        const nitro = mergeNitroConfig(
+          config,
+          configuredNitro,
+          declarations,
+          resolveRateLimitNamespace(rateLimit.namespace),
+          configuredDriver,
+          resolveHost({ nitro: configuredNitro }) === "cloudflare",
+          projectRoot,
+        )
+        ;(config as { nitro?: unknown }).nitro = nitro
+        return installStandaloneOperationRpc(config, env?.command ?? "build", operationsModule)
+      },
     },
     async configResolved(config) {
-      const cliDiscovery = "vitehubCliDiscovery" in config && config.vitehubCliDiscovery === true
+      startViteHubHints(config)
       resolved = config
-      rateLimit = config.rateLimit ?? rateLimit
-      composedOutput = useProviderOutputCatalog(config)
+      warnedAboutMemory = false
+      rateLimit = getResolvedFeatureOptions<RateLimitOptions>(config, "rateLimit") ?? rateLimit
       projectRoot = resolveViteHubProjectRoot(config.root, { projectRoot: rateLimit.projectRoot })
       const configuredNitro = (config as { nitro?: unknown }).nitro
-      const nitroCloudflare = resolveNitroHosting(configuredNitro) === "cloudflare"
-      cloudflareOwnedByNitro = hasNitroConfigContext(config) && nitroCloudflare
-      provider = resolveProvider(rateLimit, config.command, configuredNitro)!
+      const nitroCloudflare = resolveHost({ nitro: configuredNitro }) === "cloudflare"
+      driver = resolveDriver(rateLimit, config.command, resolvedNitroOptions ?? configuredNitro)!
+      cloudflareBindings = nitroCloudflare && driver === "cloudflare"
+      checkCloudflarePolicies = config.command === "serve" && buildTargetsCloudflare(config, rateLimit, configuredNitro)
       collectDeclarations()
-      if (config.command === "serve" && !cliDiscovery) devHandler ??= resolve(config.root, generatedNitroDevHandler)
+      if (checkCloudflarePolicies) assertCloudflareRateLimitPolicies(declarations, kvStoreDriver(config, true))
       ;(config as { nitro?: unknown }).nitro = mergeNitroConfig(
         config,
         configuredNitro,
         declarations,
         resolveRateLimitNamespace(rateLimit.namespace),
-        provider,
+        driver,
         nitroCloudflare,
-        config.command === "serve" && !cliDiscovery ? devHandler : undefined,
+        projectRoot,
       )
-      await writeRateLimitManifest(config.root, declarations, provider)
-      const pluginFile = resolve(config.root, generatedNitroPlugin)
-      const runtimeFile = resolve(config.root, generatedRuntimeModule)
-      const runtimeConfig = { provider } satisfies RateLimitRuntimeConfig
-      await Promise.all([
-        writeFileIfChanged(pluginFile, renderRuntimeInstaller(runtimeConfig, importBase, true)),
-        writeFileIfChanged(runtimeFile, renderRuntimeInstaller(runtimeConfig, importBase, false)),
-        ...(config.command === "serve" && !cliDiscovery && devHandler
-          ? [writeFileIfChanged(devHandler, renderViteHubNitroDevHandler({ arguments: [runtimeToken], export: "handleRateLimitDevRequest", module: `${importBase}/runtime/console` }))]
-          : []),
-      ])
-      contributeProviderRuntime(composedOutput, { owner: "rate-limit", runtimeModules: { cloudflare: runtimeFile } })
+      await writeRuntimeOutput(config, projectRoot)
+      if (driver !== "kv") {
+        assertBuildDriver()
+        warnAboutMemory()
+      }
+    },
+    async buildStart() {
+      if (driver !== "kv") return
+      await refreshDeclarations()
+      assertBuildDriver()
+      warnAboutMemory()
     },
     configureServer(server) {
-      registerRateLimitDevEndpoint(server, {
-        runtimeToken,
-        nitroBaseURL: () => {
-          // SAFETY: Vite keeps unknown user config keys on the resolved config. Nitro reads the same `nitro` key.
-          const baseURL = (resolved as (ResolvedConfig & { nitro?: { baseURL?: unknown } }) | undefined)?.nitro?.baseURL
-          return v.is(v.string(), baseURL) ? baseURL : process.env.NITRO_APP_BASE_URL
-        },
-      })
+      publishStandaloneOperationServer(server)
     },
     configEnvironment(name, config) {
       if (!isServerEnvironment(name, config)) return
@@ -252,76 +347,20 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
     async handleHotUpdate(context) {
       if (!/\.(?:c|m)?[jt]sx?$/i.test(context.file)) return
       resolved = context.server.config
-      await refreshDeclarations()
-    },
-    transform(code, id) {
-      if (provider !== "cloudflare" || !resolved?.build.ssr || !declarationFiles.has(id.split("?", 1)[0]!)) return
-      return `import ${JSON.stringify(normalizePath(resolve(resolved.root, generatedRuntimeModule)))}\n${code}`
-    },
-    buildStart() {
-      providerOutputGenerations.capture(this, composedOutput)
-    },
-    async buildEnd(error) {
-      if (error) {
-        await providerOutputGenerations.reset(this, composedOutput, error)
-        return
-      }
-      if (!resolved || shouldSkipViteProviderBuild(resolved.command, getViteMode())) return
       try {
-        if (cloudflareOwnedByNitro && provider === "cloudflare") {
-          const configuredDeclarations = declarations
-          collectDeclarations()
-          if (JSON.stringify(declarations) !== JSON.stringify(configuredDeclarations)) {
-            throw rateLimitErrorDiagnostics.RATE_LIMIT_B0004({ message: "[vitehub] Nitro Cloudflare Rate Limit declarations changed after config resolution. Generate Rate Limit source files before Vite config resolves." })
-          }
-        }
-        else {
-          collectDeclarations()
-        }
-        const namespace = resolveRateLimitNamespace(rateLimit.namespace)
-        const config = resolved
-        const contributionDeclarations = declarations
-        const contributionPreviousDeclarations = previousDeclarations
-        contributeProviderDeploymentOutput(composedOutput, {
-          owner: "rate-limit",
-          rootDir: config.root,
-          write: async ({ signal, write }) => {
-            await writeRateLimitProviderOutput({
-              clientOutDir: config.build.outDir,
-              cloudflareOwnedByNitro,
-              declarations: contributionDeclarations,
-              namespace,
-              previousDeclarations: contributionPreviousDeclarations,
-              provider,
-              rootDir: config.root,
-              signal,
-            }, write)
-            signal.throwIfAborted()
-            previousDeclarations = contributionDeclarations
-          },
-        }, providerOutputGenerations.get(this))
+        await refreshDeclarations()
       }
       catch (error) {
-        await providerOutputGenerations.reset(this, composedOutput, error)
-        throw error
+        context.server.config.logger.error(String(error), { error: error instanceof Error ? error : undefined })
       }
     },
-    async renderError(error) {
-      await providerOutputGenerations.reset(this, composedOutput, error)
+    buildEnd(error) {
+      if (error || !cloudflareBindings || !resolved || shouldSkipViteProviderBuild(resolved.command)) return
+      const configuredDeclarations = declarations
+      collectDeclarations()
+      if (JSON.stringify(declarations) !== JSON.stringify(configuredDeclarations)) {
+        throw rateLimitErrorDiagnostics.RATE_LIMIT_B0004({ message: "[vitehub] Nitro Cloudflare Rate Limit declarations changed after config resolution. Generate Rate Limit source files before Vite config resolves." })
+      }
     },
-    closeBundle: {
-      order: "post",
-      sequential: true,
-      async handler() {
-        if (!resolved || shouldSkipViteProviderBuild(resolved.command, getViteMode())) return
-        await finalizeProviderDeploymentOutputs(composedOutput)
-      },
-    },
-  }
-}
-
-declare module "vite" {
-  interface UserConfig {
-    rateLimit?: RateLimitModuleOptions
   }
 }

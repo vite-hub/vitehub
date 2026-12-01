@@ -1,0 +1,722 @@
+import { createRule } from "vite-doctor/extension"
+import type { DoctorRule, RuleContext } from "vite-doctor/extension"
+
+import { callArguments, defaultExport, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule } from "../ast.ts"
+import type { AstNode, Resolver } from "../ast.ts"
+import { diagnostics } from "../diagnostics.ts"
+import { viteHubInventory } from "../inventory.ts"
+import { closestViteHubOptionKey, isViteHubOptionKey, removedViteHubOptions } from "../../removed-options.ts"
+
+// Local helpers.
+
+const dependencyFields = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]
+
+/** True when the project `package.json` lists `name` in any dependency field. */
+export function dependsOn(ctx: RuleContext, name: string): boolean {
+  const manifest = ctx.fs.readJson("package.json")
+  if (!manifest || typeof manifest !== "object") return false
+  return dependencyFields.some((field) => {
+    const dependencies: unknown = Reflect.get(manifest, field)
+    return Boolean(dependencies && typeof dependencies === "object" && Reflect.has(dependencies, name))
+  })
+}
+
+function programBody(ctx: RuleContext): unknown[] {
+  const program = ctx.file.scriptAst
+  return isNode(program) && Array.isArray(program.body) ? program.body : []
+}
+
+/** Import declarations at the top of the file, with the imported name for each local binding. */
+function importsOf(ctx: RuleContext): { source: string, node: AstNode, specifiers: { imported: string, local: string, typeOnly: boolean, node: AstNode }[], typeOnly: boolean }[] {
+  return programBody(ctx).flatMap((statement) => {
+    if (!isNodeType(statement, "ImportDeclaration") || !isNode(statement.source) || typeof statement.source.value !== "string") return []
+    const specifiers = (Array.isArray(statement.specifiers) ? statement.specifiers : []).flatMap((specifier) => {
+      if (!isNode(specifier) || !isIdentifier(specifier.local)) return []
+      const imported = specifier.type === "ImportDefaultSpecifier" ? "default"
+        : specifier.type === "ImportNamespaceSpecifier" ? "*"
+          : isIdentifier(specifier.imported) ? specifier.imported.name : stringValue(specifier.imported) ?? specifier.local.name
+      return [{ imported, local: specifier.local.name, typeOnly: specifier.importKind === "type", node: specifier }]
+    })
+    return [{ source: statement.source.value, node: statement, specifiers, typeOnly: statement.importKind === "type" }]
+  })
+}
+
+/** The ViteHub export that a call or `new` expression calls, when it is `name` from one of `modules`. */
+function calls(r: Resolver, node: unknown, modules: readonly string[], name: string): boolean {
+  const reference = r.callee(node)
+  return Boolean(reference && reference.path.length === 0 && modules.includes(reference.module) && reference.name === name)
+}
+
+/** True when `node` calls `vitehub()` imported from the `vite-hub` root. */
+function isViteHubPluginCall(r: Resolver, node: unknown): boolean {
+  const target = unwrap(node)
+  if (!isNodeType(target, "CallExpression")) return false
+  const origin = r.binding(target.callee)?.origin
+  return origin?.source === "vite-hub" && origin.name === "vitehub"
+}
+
+const nuxtConfigFile = /(?:^|\/)nuxt\.config\.[cm]?[jt]s$/
+const viteConfigFile = /(?:^|\/)vite\.config\.[cm]?[jt]s$/
+
+/** The object literal that a config file exports, through `defineNuxtConfig()` or `defineConfig()`. */
+function configObject(ctx: RuleContext): AstNode | undefined {
+  const exported = unwrap(defaultExport(ctx)?.value)
+  const value = isNodeType(exported, "CallExpression") ? unwrap(callArguments(exported)[0]) : exported
+  return isNodeType(value, "ObjectExpression") ? value : undefined
+}
+
+/** The entries of `modules` in a Nuxt config, with the name and inline options of each. */
+function nuxtModules(config: AstNode, importedViteHub = new Set<string>()): { name: string, options?: unknown, node: unknown }[] {
+  const modules = unwrap(objectValue(config, "modules"))
+  if (!isNodeType(modules, "ArrayExpression") || !Array.isArray(modules.elements)) return []
+  const moduleName = (value: unknown) => {
+    const target = unwrap(value)
+    return isIdentifier(target) && importedViteHub.has(target.name) ? "vite-hub/nuxt" : stringValue(target)
+  }
+  return modules.elements.flatMap((element) => {
+    const name = moduleName(element)
+    if (name) return [{ name, node: element }]
+    const entry = unwrap(element)
+    if (!isNodeType(entry, "ArrayExpression") || !Array.isArray(entry.elements)) return []
+    const tupleName = moduleName(entry.elements[0])
+    return tupleName ? [{ name: tupleName, options: entry.elements[1], node: element }] : []
+  })
+}
+
+function arrayElements(node: unknown): unknown[] {
+  const target = unwrap(node)
+  return isNodeType(target, "ArrayExpression") && Array.isArray(target.elements) ? target.elements : []
+}
+
+/** A property value that is present and is not the literal `undefined`. */
+function hasValue(object: unknown, name: string): boolean {
+  const property = objectProperty(object, name)
+  return Boolean(property && !isIdentifier(unwrap(property.value), "undefined"))
+}
+
+
+const caretExtension = "@tiptap/extension-collaboration-caret"
+
+export const realtimeCarets: DoctorRule = createRule({
+  meta: {
+    id: "vitehub/realtime-carets",
+    title: "Use the Realtime carets option instead of CollaborationCaret",
+    category: "correctness",
+    severity: "warn",
+    requires: { script: true },
+  },
+  create(ctx) {
+    // Only an editor that ViteHub Realtime syncs is affected, so the rule checks files that import Realtime.
+    const usesRealtime = importsOf(ctx).some(declaration => vitehubModule(declaration.source)?.startsWith("realtime")
+      && !declaration.typeOnly && declaration.specifiers.some(specifier => !specifier.typeOnly))
+    if (!usesRealtime) return
+    return moduleSourceVisitors((node, source) => {
+      if (source.typeOnly || source.specifier !== caretExtension) return
+      ctx.report(diagnostics.VHUB0024({
+        why: `\`${caretExtension}\` has its own copy of y-tiptap. It cannot find the sync plugin that ViteHub Realtime installs, so it draws no carets.`,
+        fix: "Remove the CollaborationCaret extension. `realtime.extensions` already draws carets. To change their markup, pass `carets: { render, selectionRender }` to `useRealtimeTiptap()`.",
+      }), { range: ctx.range(node) })
+    })
+  },
+})
+
+
+const persistenceDefaults = { debounce: 2_000, maxWait: 10_000 }
+
+export const realtimePersistence: DoctorRule = createRule({
+  meta: {
+    id: "vitehub/realtime-persistence",
+    title: "Give Realtime persistence valid timings",
+    category: "correctness",
+    severity: "error",
+    requires: { script: true },
+  },
+  create(ctx) {
+    const r = resolver(ctx)
+    return {
+      CallExpression(node) {
+        if (!calls(r, node, ["realtime"], "defineRealtime")) return
+        const persistence = unwrap(objectValue(callArguments(node)[0], "persistence"))
+        if (!isNodeType(persistence, "ObjectExpression") || objectProperties(persistence).some(property => property.type === "SpreadElement")) return
+        const timings: Partial<Record<"debounce" | "maxWait", number>> = {}
+        for (const name of ["debounce", "maxWait"] as const) {
+          const property = objectProperty(persistence, name)
+          if (!property) {
+            timings[name] = persistenceDefaults[name]
+            continue
+          }
+          const value = numberValue(property.value)
+          const literal = unwrap(property.value)
+          if (value !== undefined && Number.isFinite(value) && value >= 0) {
+            timings[name] = value
+          }
+          else if (value !== undefined || isNodeType(literal, "Literal") || isNodeType(literal, "TemplateLiteral")) {
+            ctx.report(diagnostics.VHUB0025({
+              why: `\`persistence.${name}\` must be a number of milliseconds that is 0 or more. ViteHub Realtime throws \`REALTIME_INVALID_PERSISTENCE\` when the first room opens.`,
+              fix: `Set \`${name}\` to milliseconds, for example \`${name}: ${persistenceDefaults[name]}\`.`,
+            }), { range: ctx.range(property) })
+          }
+        }
+        if (timings.debounce !== undefined && timings.maxWait !== undefined && timings.maxWait < timings.debounce) {
+          ctx.report(diagnostics.VHUB0025({
+            why: `\`persistence.maxWait\` (${timings.maxWait} ms) is less than \`persistence.debounce\` (${timings.debounce} ms). ViteHub Realtime throws \`REALTIME_INVALID_PERSISTENCE\` when the first room opens. Unset values use the defaults: debounce ${persistenceDefaults.debounce} ms, maxWait ${persistenceDefaults.maxWait} ms.`,
+            fix: "Make `maxWait` equal to or greater than `debounce`.",
+          }), { range: ctx.range(persistence) })
+        }
+      },
+    }
+  },
+})
+
+
+const forgeClasses = new Set(["BranchMovedError", "ForgeApiError", "ForgeTimeoutError", "MergeBlockedError", "NotFoundError", "RateLimitedError"])
+
+export const forgeErrorImports: DoctorRule = createRule({
+  meta: {
+    id: "vitehub/forge-error-imports",
+    title: "Import Forge error classes from @vite-hub/forge",
+    category: "correctness",
+    severity: "warn",
+    requires: { script: true },
+  },
+  create(ctx) {
+    if (!dependsOn(ctx, "@vite-hub/forge")) return
+    return {
+      ImportDeclaration(node) {
+        if (node.importKind === "type") return
+        if (!isNode(node.source) || node.source.value !== "forges") return
+        const names = (Array.isArray(node.specifiers) ? node.specifiers : []).flatMap(specifier =>
+          isNode(specifier) && specifier.importKind !== "type" && isIdentifier(specifier.imported) && forgeClasses.has(specifier.imported.name) ? [specifier.imported.name] : [])
+        if (!names.length) return
+        ctx.report(diagnostics.VHUB0026({
+          why: `\`${names.join("`, `")}\` from \`forges\` is a different class from the one that \`@vite-hub/forge\` bundles. \`forgeProvider()\` throws the bundled classes, so \`instanceof\` checks against this import are always false.`,
+          fix: `Import \`${names.join("`, `")}\` from \`@vite-hub/forge\`.`,
+        }), { range: ctx.range(node) })
+      },
+    }
+  },
+})
+
+
+const runtimeNames = new Set(["crabbox", "trusted-host", "vercel"])
+const runtimeKinds = new Set(["cloudflare", "container", "crabbox", "trusted-host", "vercel"])
+
+function checkSandboxDefinition(ctx: RuleContext, definition: unknown) {
+  const target = unwrap(definition)
+  if (!isNodeType(target, "ObjectExpression") || objectProperties(target).some(property => property.type === "SpreadElement")) return
+  const runtimeProperty = objectProperty(target, "runtime")
+  const runtime = unwrap(runtimeProperty?.value)
+  const runtimeName = stringValue(runtime)
+  const kind = isNodeType(runtime, "ObjectExpression") ? stringValue(objectValue(runtime, "kind")) : undefined
+  if (runtimeProperty && runtimeName !== undefined && !runtimeNames.has(runtimeName)) {
+    ctx.report(diagnostics.VHUB0027({
+      why: runtimeName === "cloudflare"
+        ? "`runtime: \"cloudflare\"` is not a valid Sandbox runtime. Cloudflare needs its Durable Objects namespace, so it has only a tagged form. `resolveSandbox()` throws `SANDBOX_R0031` on each call."
+        : `\`runtime: "${runtimeName}"\` is not a Sandbox runtime. \`resolveSandbox()\` throws \`SANDBOX_R0031\` on each call.`,
+      fix: runtimeName === "cloudflare"
+        ? "Use `runtime: { kind: \"cloudflare\", namespace: env.SANDBOX }`."
+        : "Use `\"crabbox\"`, `\"trusted-host\"`, `\"vercel\"`, a tagged configuration such as `{ kind: \"cloudflare\", namespace }` or `{ kind: \"container\", image }`, or a custom runtime object.",
+    }), { range: ctx.range(runtimeProperty) })
+  }
+  if (kind !== undefined && !runtimeKinds.has(kind)) {
+    ctx.report(diagnostics.VHUB0027({
+      why: `\`kind: "${kind}"\` is not a Sandbox runtime kind. \`resolveSandbox()\` throws \`SANDBOX_R0033\` on each call.`,
+      fix: "Use `kind: \"crabbox\"`, `\"trusted-host\"`, `\"cloudflare\"`, `\"container\"`, or `\"vercel\"`.",
+    }), { range: ctx.range(runtime) })
+  }
+  const cwd = hasValue(target, "cwd")
+  const checkout = hasValue(target, "checkout")
+  if (cwd && checkout) {
+    ctx.report(diagnostics.VHUB0027({
+      why: "A Sandbox cannot have both `cwd` and `checkout`. `resolveSandbox()` throws `SANDBOX_R0035` on each call.",
+      fix: "Use `cwd` for a directory that the caller owns, or `checkout` for a disposable Git checkout. Remove the other.",
+    }), { range: ctx.range(target) })
+  }
+  if ((runtimeName === "crabbox" || kind === "crabbox") && !cwd && !checkout) {
+    ctx.report(diagnostics.VHUB0027({
+      why: "The `crabbox` runtime needs a working directory. It throws `SANDBOX_R0091` when the Sandbox opens.",
+      fix: "Add `cwd` or `checkout` to the Sandbox definition.",
+    }), { range: ctx.range(target) })
+  }
+}
+
+export const sandboxRuntimeOptions: DoctorRule = createRule({
+  meta: {
+    id: "vitehub/sandbox-runtime-options",
+    title: "Give Sandbox definitions a valid runtime",
+    category: "correctness",
+    severity: "error",
+    requires: { script: true },
+  },
+  create(ctx) {
+    const r = resolver(ctx)
+    return {
+      CallExpression(node) {
+        if (calls(r, node, ["sandbox"], "resolveSandbox")) checkSandboxDefinition(ctx, callArguments(node)[0])
+        else if (calls(r, node, ["agent"], "defineAgent")) checkSandboxDefinition(ctx, objectValue(callArguments(node)[0], "sandbox"))
+      },
+    }
+  },
+})
+
+
+export const rateLimitCapabilityLimiter: DoctorRule = createRule({
+  meta: {
+    id: "vitehub/rate-limit-capability-limiter",
+    title: "Give the rateLimit Capability a limiter",
+    category: "correctness",
+    severity: "error",
+    requires: { script: true },
+  },
+  create(ctx) {
+    const r = resolver(ctx)
+    return {
+      CallExpression(node) {
+        if (!calls(r, node, ["agent/capabilities"], "rateLimit")) return
+        const options = unwrap(callArguments(node)[0])
+        if (!isNodeType(options, "ObjectExpression") || objectProperties(options).some(property => property.type === "SpreadElement")) return
+        if (objectProperty(options, "limiter")) return
+        const inline = ["limit", "window", "store"].filter(name => objectProperty(options, name))
+        ctx.report(diagnostics.VHUB0029({
+          why: inline.length
+            ? `\`rateLimit()\` no longer accepts the inline \`${inline.join("`, `")}\` options. Without \`limiter\`, the Capability throws \`AGENT_R0162\` on the first Invocation.`
+            : "`rateLimit()` needs a `limiter`. Without it, the Capability throws `AGENT_R0162` on the first Invocation.",
+          fix: "Pass a Rate Limiter: `rateLimit({ limiter: createRateLimiter({ driver: memoryRateLimitDriver(), limit: 20, window: \"1m\" }) })`, with `createRateLimiter` from `vite-hub/rate-limit` and `memoryRateLimitDriver` from `vite-hub/rate-limit/drivers/memory`.",
+        }), { range: ctx.range(node) })
+      },
+    }
+  },
+})
+
+
+export const noViteHubPluginInNuxt: DoctorRule = createRule({
+  meta: {
+    id: "vitehub/no-vitehub-plugin-in-nuxt",
+    title: "Configure ViteHub in Nuxt through the module only",
+    category: "correctness",
+    severity: "warn",
+    requires: { script: true },
+  },
+  create(ctx) {
+    if (!nuxtConfigFile.test(ctx.file.relativePath)) return
+    const config = configObject(ctx)
+    if (!config || !nuxtModules(config).some(entry => entry.name === "vite-hub/nuxt")) return
+    const r = resolver(ctx)
+    for (const plugin of arrayElements(objectValue(objectValue(config, "vite"), "plugins"))) {
+      if (!isViteHubPluginCall(r, plugin)) continue
+      ctx.report(diagnostics.VHUB0030({
+        why: "`vite-hub/nuxt` installs the `vitehub()` plugins itself. It keeps a plugin from `vite.plugins` that has the same name in place of its own, so the options of this `vitehub()` call silently replace the module options.",
+        fix: "Remove `vitehub()` from `vite.plugins`. Put its options in the `vitehub` key of `nuxt.config.ts`.",
+      }), { range: ctx.range(plugin) })
+    }
+  },
+})
+
+
+/** Feature keys that owner plugins no longer read from the top level of a Vite config. */
+const topLevelFeatureKeys = ["agent", "auth", "blob", "browser", "database", "kv", "queue", "rateLimit", "sandboxTask", "workflow", "workspace"]
+
+/** Option objects, such as `cloudflare`, that hold a removed nested key. */
+const nestedRemovedParents = new Set(Object.keys(removedViteHubOptions).flatMap(key => key.includes(".") ? [key.slice(0, key.indexOf("."))] : []))
+
+function literalOptionProperties(options: unknown, properties = new Map<string, AstNode>()): Map<string, AstNode> {
+  for (const property of objectProperties(options)) {
+    if (property.type === "SpreadElement") {
+      literalOptionProperties(property.argument, properties)
+      continue
+    }
+    const name = propertyName(property)
+    if (name !== undefined) properties.set(name, property)
+  }
+  return properties
+}
+
+function checkViteHubOptions(ctx: RuleContext, options: unknown, where: string, parent?: string) {
+  for (const [name, property] of literalOptionProperties(options)) {
+    const value = unwrap(property.value)
+    if ((isIdentifier(value, "undefined") && !resolver(ctx).binding(value)) || (isNodeType(value, "UnaryExpression") && value.operator === "void")) continue
+    if (parent === undefined && nestedRemovedParents.has(name)) {
+      checkViteHubOptions(ctx, property.value, `${where}.${name}`, name)
+      continue
+    }
+    let report: { why: string, fix: string } | undefined
+    const key = parent === undefined ? name : `${parent}.${name}`
+    const removed = Object.hasOwn(removedViteHubOptions, key) ? removedViteHubOptions[key] : undefined
+    if (removed) {
+      report = { why: `${removed.why} The build fails if its final value is not \`undefined\`.`, fix: removed.fix }
+    }
+    else if (parent === undefined && !isViteHubOptionKey(name)) {
+      const suggestion = closestViteHubOptionKey(name)
+      report = {
+        why: `\`${name}\` is not a ViteHub option. The build fails if its final value is not \`undefined\`.`,
+        fix: suggestion ? `Rename \`${name}\` to \`${suggestion}\`.` : `Remove \`${name}\`, or use an option from https://vitehub.dev/docs/reference/config-options.`,
+      }
+    }
+    if (report) ctx.report(diagnostics.VHUB0031({ why: `In ${where}: ${report.why}`, fix: report.fix }), { range: ctx.range(property) })
+  }
+}
+
+export const validViteHubOptions: DoctorRule = createRule({
+  meta: {
+    id: "vitehub/valid-vitehub-options",
+    title: "Use ViteHub options that take effect",
+    category: "correctness",
+    severity: "warn",
+    requires: { script: true },
+  },
+  create(ctx) {
+    if (nuxtConfigFile.test(ctx.file.relativePath)) {
+      const config = configObject(ctx)
+      if (!config) return
+      const scopes = [{ name: "", config }, ...objectProperties(config).flatMap((item) => {
+        const name = propertyName(item)
+        const scope = unwrap(item.value)
+        if (!name?.startsWith("$") || !isNodeType(scope, "ObjectExpression")) return []
+        if (name !== "$env") return [{ name, config: scope }]
+        return objectProperties(scope).flatMap((entry) => {
+          const environment = propertyName(entry)
+          const override = unwrap(entry.value)
+          return environment && isNodeType(override, "ObjectExpression") ? [{ name: `${name}.${environment}`, config: override }] : []
+        })
+      })]
+      const importedViteHub = new Set(importsOf(ctx)
+        .filter(entry => entry.source === "vite-hub/nuxt" && !entry.typeOnly)
+        .flatMap(entry => entry.specifiers.filter(specifier => specifier.imported === "default" && !specifier.typeOnly).map(specifier => specifier.local)))
+      const hasBaseModule = nuxtModules(config, importedViteHub).some(entry => entry.name === "vite-hub/nuxt")
+      for (const scope of scopes) {
+        const module = nuxtModules(scope.config, importedViteHub).find(entry => entry.name === "vite-hub/nuxt")
+        if (!hasBaseModule && !module) continue
+        checkViteHubOptions(ctx, objectValue(scope.config, "vitehub"), scope.name ? `the \`${scope.name}.vitehub\` key` : "the `vitehub` key")
+        checkViteHubOptions(ctx, module?.options, "the inline `vite-hub/nuxt` options")
+      }
+      return
+    }
+    if (!viteConfigFile.test(ctx.file.relativePath)) return
+    const config = configObject(ctx)
+    for (const name of ["env", ...topLevelFeatureKeys]) {
+      const property = config ? objectProperty(config, name) : undefined
+      if (!property) continue
+      ctx.report(diagnostics.VHUB0031({
+        why: `Vite does not read a top-level \`${name}\` key. Only \`vitehub()\` reads feature options, so this value does nothing.`,
+        fix: `Move it into \`vitehub({ ${name} })\`, or pass it to the feature's own plugin, such as \`${name === "env" ? "hubEnv" : "hubKV"}(options)\`. \`npx @vite-hub/codemods vitehub-options\` moves it.`,
+      }), { range: ctx.range(property) })
+    }
+    const r = resolver(ctx)
+    return {
+      CallExpression(node) {
+        if (isViteHubPluginCall(r, node)) checkViteHubOptions(ctx, callArguments(node)[0], "`vitehub()`")
+      },
+    }
+  },
+})
+
+
+const nuxtHubImport = /^(?:hub:(?:db(?::schema)?|kv|blob)|@nuxthub\/.+)$/
+/** Server helpers that NuxtHub auto-imports. ViteHub registers none of them. */
+const nuxtHubHelpers = new Map([
+  ["hubAI", "ViteHub has no AI binding helper. Call the AI SDK from a route or an Agent."],
+  ["hubBlob", "Use `blob` from `vite-hub/blob`. Its methods return `[error, value]` tuples."],
+  ["hubDatabase", "Use the Drizzle `db` from `vite-hub/database`."],
+  ["hubKV", "Use `kv` from `vite-hub/kv`. Its methods return `[error, value]` tuples."],
+])
+
+export const noNuxtHubLeftovers: DoctorRule = createRule({
+  meta: {
+    id: "vitehub/no-nuxthub-leftovers",
+    title: "Finish the move from NuxtHub",
+    category: "correctness",
+    severity: "warn",
+    requires: { script: true },
+  },
+  create(ctx) {
+    const config = nuxtConfigFile.test(ctx.file.relativePath) ? configObject(ctx) : undefined
+    const modules = config ? nuxtModules(config) : []
+    const usesViteHub = dependsOn(ctx, "vite-hub") || modules.some(entry => entry.name === "vite-hub/nuxt")
+    if (!usesViteHub) return
+    if (config) {
+      for (const entry of modules) {
+        if (entry.name !== "@nuxthub/core") continue
+        ctx.report(diagnostics.VHUB0032({
+          why: "The Nuxt config still installs `@nuxthub/core`. NuxtHub and ViteHub both register `kv`, `blob`, and database helpers, so the app can call the wrong one.",
+          fix: "Remove `@nuxthub/core` from `modules` and from `package.json`. Use `vite-hub/nuxt`.",
+        }), { range: ctx.range(entry.node) })
+      }
+      const hub = objectProperty(config, "hub")
+      if (hub) {
+        ctx.report(diagnostics.VHUB0032({
+          why: "`vite-hub/nuxt` does not read the NuxtHub `hub` key, so these features stay off.",
+          fix: "Rename `hub` to `vitehub` and add a `host`. For example, `hub: { db: \"sqlite\" }` becomes `vitehub: { host: \"node\", database: true }`.",
+        }), { range: ctx.range(hub) })
+      }
+      for (const dependent of viteHubInventory(ctx).nuxtHubDependents ?? []) {
+        const entry = modules.find(module => module.name === dependent.name)
+        ctx.report(diagnostics.VHUB0032({
+          why: `\`${dependent.name}\` lists \`@nuxthub/core\` in its ${dependent.field}, so the package manager installs NuxtHub for it, and the module can start NuxtHub next to ViteHub. ViteHub does not emulate NuxtHub's module APIs.`,
+          fix: `Remove \`${dependent.name}\` from \`package.json\` and \`modules\`, or replace it. See https://vitehub.dev/docs/compare/nuxthub#modules-that-expect-nuxthub.`,
+        }), { range: ctx.range(entry?.node ?? objectProperty(config, "modules") ?? config) })
+      }
+    }
+    const r = resolver(ctx)
+    return {
+      ...moduleSourceVisitors((node, source) => {
+        if (!nuxtHubImport.test(source.specifier)) return
+        ctx.report(diagnostics.VHUB0032({
+          why: `\`${source.specifier}\` is a NuxtHub import. ViteHub does not provide it.`,
+          fix: "Import `kv` from `vite-hub/kv`, `blob` from `vite-hub/blob`, and `db` from `vite-hub/database`. Each KV and Blob method returns an `[error, value]` tuple.",
+        }), { range: ctx.range(node) })
+      }),
+      CallExpression(node) {
+        const callee = unwrap(node.callee)
+        const name = isIdentifier(callee) && !r.binding(callee) ? callee.name : undefined
+        const helper = name ? nuxtHubHelpers.get(name) : undefined
+        if (!helper) return
+        ctx.report(diagnostics.VHUB0032({
+          why: `\`${name}()\` is a NuxtHub auto-import. ViteHub does not register it, so the call fails at runtime.`,
+          fix: helper,
+        }), { range: ctx.range(node) })
+      },
+    }
+  },
+})
+
+
+/** Import paths that ViteHub removed, with the path that replaces each one. */
+const removedPaths = new Map([
+  ["vite-hub/box", { replacement: "vite-hub/sandbox", note: "Box was renamed to Sandbox." }],
+  ["vite-hub/sandbox-task", { replacement: "vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
+  ["@vite-hub/sandbox-task", { replacement: "@vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
+  ["vite-hub/content/presets/cms", { replacement: "vite-hub/cms", note: "The CMS has its own package." }],
+  ["@vite-hub/content/presets/cms", { replacement: "@vite-hub/cms", note: "The CMS has its own package." }],
+  ["vite-hub/schedule/runtime/driver", { replacement: "`startSchedule()` from `vite-hub/schedule`, with a Definition without `cron` in `server/schedules/`", note: "Runtime Schedules are started with `startSchedule()`." }],
+  ["vite-hub/database/drizzle", { replacement: "vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root. `vitehub migrate` rewrites the import." }],
+  ["@vite-hub/database/drizzle", { replacement: "@vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root. `vitehub migrate` rewrites the import." }],
+  ["vite-hub/email/server", { replacement: "vite-hub/email", note: "`email` moved to the Email root. `vitehub migrate` rewrites the import." }],
+  ["@vite-hub/email/server", { replacement: "@vite-hub/email", note: "`email` moved to the Email root. `vitehub migrate` rewrites the import." }],
+  ["#vitehub/env/server", { replacement: "vite-hub/env", note: "`useServerEnv()` and the other Server Env helpers moved to the Env root. `vitehub migrate` rewrites the import." }],
+  ...oneEntryPerConcept(),
+])
+
+/** Subpaths that moved into the root of their primitive, or into `env/bridge`. `npx @vite-hub/codemods one-entry-imports` moves them. */
+function oneEntryPerConcept(): [string, { replacement: string, note: string }][] {
+  const moves: [string, string][] = [
+    ...["file", "files", "github", "glob", "markdown"].map((name): [string, string] => [`source/${name}`, "source"]),
+    ...["presets", "provider", "schema", "secret"].map((name): [string, string] => [`env/${name}`, "env"]),
+    ["env/auth", "env/bridge"],
+    ["env/http", "env/bridge"],
+    ["blob/content-type", "blob"],
+    ["blob/ensure", "blob"],
+    ["blob/reference", "blob"],
+    ["browser/actions", "browser"],
+    ["connections/http", "connections"],
+  ]
+  const note = "Each concept has one entry. Run `npx @vite-hub/codemods one-entry-imports` to move the imports."
+  return [
+    ...moves.flatMap(([from, to]): [string, { replacement: string, note: string }][] => [
+      [`vite-hub/${from}`, { replacement: `vite-hub/${to}`, note }],
+      [`@vite-hub/${from}`, { replacement: `@vite-hub/${to}`, note }],
+    ]),
+    ["vite-hub/task", { replacement: "nitro/task", note: "`vite-hub/task` only re-exported Nitro's task API. Import `defineTask` and `runTask` from `nitro/task`, and the types from `nitro/types`." }],
+  ]
+}
+
+/** Exports that ViteHub renamed, by module name from `vitehubModule()`. */
+const renamedExports: { modules: (module: string) => boolean, renames: Map<string, string> }[] = [
+  {
+    modules: module => module === "ui" || module.startsWith("ui/"),
+    renames: new Map([
+      ["AgentChat", "Chat"],
+      ["AgentChatMessage", "ChatMessage"],
+      ["AgentChatPrompt", "PromptInput"],
+      ["AgentSession", "ChatSession"],
+      ["AgentMarkdown", "Markdown"],
+      ["AgentCodeView", "CodeView"],
+      ["AgentFile", "FileView"],
+      ["AgentFileDiff", "FileDiff"],
+      ["AgentMultiFileDiff", "MultiFileDiff"],
+      ["AgentPatchDiff", "PatchDiff"],
+      ["AgentUnresolvedFile", "UnresolvedFile"],
+      ["AgentFileTree", "FileTree"],
+      ["AgentToolList", "ToolList"],
+      ["AgentTrace", "TraceRun"],
+      ["useAgentFileTree", "useFileTree"],
+      ["useAgentFileTreeSelection", "useFileTreeSelection"],
+    ]),
+  },
+  {
+    modules: module => module === "agent/capabilities",
+    renames: new Map([["cost", "usage"]]),
+  },
+  {
+    // Runtime Schedules: `schedules.create()` became `startSchedule()`, and a target is a Definition without `cron`.
+    modules: module => module === "schedule" || module === "schedule/runtime",
+    renames: new Map([["defineScheduleTarget", "defineSchedule"], ["schedules", "startSchedule"]]),
+  },
+]
+
+export const noRemovedApis: DoctorRule = createRule({
+  meta: {
+    id: "vitehub/no-removed-apis",
+    title: "Replace removed ViteHub APIs",
+    category: "correctness",
+    severity: "error",
+    requires: { script: true },
+  },
+  create(ctx) {
+    const r = resolver(ctx)
+    return {
+      ...moduleSourceVisitors((node, source) => {
+        const removed = removedPaths.get(source.specifier)
+        if (removed) {
+          ctx.report(diagnostics.VHUB0033({
+            why: `\`${source.specifier}\` no longer exists. ${removed.note}`,
+            fix: `Use ${removed.replacement.includes("`") ? removed.replacement : `\`${removed.replacement}\``}.`,
+          }), { range: ctx.range(node) })
+          return
+        }
+        const module = vitehubModule(source.specifier)
+        const table = module ? renamedExports.find(entry => entry.modules(module)) : undefined
+        if (table && isNodeType(node, "ImportDeclaration") && Array.isArray(node.specifiers)) {
+          for (const specifier of node.specifiers) {
+            const imported = isNode(specifier) && isIdentifier(specifier.imported) ? specifier.imported.name : undefined
+            const replacement = imported && table.renames.get(imported)
+            if (!replacement || !isNode(specifier)) continue
+            ctx.report(diagnostics.VHUB0033({
+              why: `\`${source.specifier}\` no longer exports \`${imported}\`. It was renamed to \`${replacement}\`.`,
+              fix: `Import \`${replacement}\` from \`${source.specifier}\`.`,
+            }), { range: ctx.range(specifier) })
+          }
+        }
+      }),
+      CallExpression(node) {
+        const options = callArguments(node)[0]
+        if (calls(r, node, ["agent/capabilities"], "gmail")) {
+          const mode = objectProperty(options, "mode")
+          if (mode) {
+            ctx.report(diagnostics.VHUB0033({
+              why: "`gmail()` no longer reads `mode`. ViteHub ignores it, so the Agent gets only the default `search` and `read` tools.",
+              fix: "Use `operations`, for example `gmail({ operations: [\"search\", \"read\", \"draft\"] })`, and allow `gmail.users.drafts.create` in the Connection rules.",
+            }), { range: ctx.range(mode) })
+          }
+        }
+        else if (calls(r, node, ["content", "content/collections"], "documents")) {
+          const route = objectProperty(options, "route")
+          if (route) {
+            ctx.report(diagnostics.VHUB0033({
+              why: "`documents()` no longer reads `route`. ViteHub ignores it, so document URLs, the sitemap, and `resolve()` fall back to the document id.",
+              fix: "Rename `route` to `url`.",
+            }), { range: ctx.range(route) })
+          }
+        }
+      },
+    }
+  },
+})
+
+
+export const markdownFilePath: DoctorRule = createRule({
+  meta: {
+    id: "vitehub/markdown-file-path",
+    title: "Pass renderMarkdownFile a path that does not depend on the working directory",
+    category: "correctness",
+    severity: "warn",
+    requires: { script: true },
+  },
+  create(ctx) {
+    const r = resolver(ctx)
+    return {
+      CallExpression(node) {
+        if (!calls(r, node, ["markdown-template/file"], "renderMarkdownFile")) return
+        const path = callArguments(node)[0]
+        const value = stringValue(path)
+        if (value === undefined || !/^\.\.?\//.test(value)) return
+        ctx.report(diagnostics.VHUB0034({
+          why: `\`renderMarkdownFile("${value}")\` resolves the path from the working directory of the process, not from this file. It reads a different file, or none, when the server starts in another directory. Deployed bundles do not include the Markdown file.`,
+          fix: `Import the template, \`import render from "${value.replace(/\.md$/, ".template.md")}"\`, so the build bundles it. To read the file at runtime, pass \`new URL("${value}", import.meta.url)\`.`,
+        }), { range: ctx.range(path) })
+      },
+    }
+  },
+})
+
+
+const commentsEntryFile = /(?:^|\/)server\/comments\.m?[jt]s$/
+
+/** The exported names of the entry, and the export statement of each name. */
+function namedExports(ctx: RuleContext): Map<string, AstNode> {
+  const names = new Map<string, AstNode>()
+  for (const statement of programBody(ctx)) {
+    if (!isNodeType(statement, "ExportNamedDeclaration") || statement.exportKind === "type") continue
+    const declaration = statement.declaration
+    if (isNodeType(declaration, "VariableDeclaration") && Array.isArray(declaration.declarations)) {
+      for (const declarator of declaration.declarations) {
+        if (isNode(declarator) && isIdentifier(declarator.id)) names.set(declarator.id.name, declarator)
+      }
+    }
+    for (const specifier of Array.isArray(statement.specifiers) ? statement.specifiers : []) {
+      if (!isNode(specifier) || specifier.exportKind === "type") continue
+      const name = isIdentifier(specifier.exported) ? specifier.exported.name : stringValue(specifier.exported)
+      if (name) names.set(name, specifier)
+    }
+  }
+  return names
+}
+
+export const commentsEntry: DoctorRule = createRule({
+  meta: {
+    id: "vitehub/comments-entry",
+    title: "Export the live Comments API as `comments`",
+    category: "correctness",
+    severity: "error",
+    requires: { script: true },
+  },
+  create(ctx) {
+    if (!commentsEntryFile.test(ctx.file.relativePath)) return
+    const r = resolver(ctx)
+    const exported = defaultExport(ctx)
+    const hasDefault = Boolean(exported && !isNodeType(unwrap(exported.value), "TSInterfaceDeclaration"))
+    const named = namedExports(ctx)
+    const comments = named.get("comments")
+    if (hasDefault && comments) {
+      ctx.report(diagnostics.VHUB0035({
+        why: "`server/comments.ts` has a default export and a `comments` export. A default export selects Comment operations, so ViteHub never installs the live `comments` API.",
+        fix: "Keep one form. For the live-site API, remove the default export and keep `export const comments = defineComments({ ... })`.",
+      }), { range: ctx.range(comments) })
+    }
+    return {
+      CallExpression(node) {
+        if (!calls(r, node, ["comments"], "defineComments")) return
+        const { parent } = semanticParent(node)
+        const declarator = isNodeType(parent, "VariableDeclarator") ? parent : undefined
+        const exportedName = declarator && isIdentifier(declarator.id) && named.get(declarator.id.name) === declarator ? declarator.id.name : undefined
+        if (!hasDefault && !comments && exportedName) {
+          ctx.report(diagnostics.VHUB0035({
+            why: `\`server/comments.ts\` exports \`defineComments()\` as \`${exportedName}\`. ViteHub installs the live API only for an export named \`comments\`. Without it, the entry selects Comment operations.`,
+            fix: `Rename the export to \`comments\`: \`export const comments = defineComments({ ... })\`.`,
+          }), { range: ctx.range(node) })
+        }
+        // Comment operations, selected by a default export, have no `database` option.
+        const database = hasDefault ? undefined : objectProperty(callArguments(node)[0], "database")
+        if (database && stringValue(database.value) === undefined) {
+          ctx.report(diagnostics.VHUB0035({
+            why: "ViteHub reads `database` from `defineComments()` without running the file, so it must be a string literal. With any other value, ViteHub stores Comments in the default Database.",
+            fix: "Write the Database name as a string, for example `database: \"analytics\"`.",
+          }), { range: ctx.range(database) })
+        }
+      },
+    }
+  },
+})
+
+export const rules: DoctorRule[] = [
+  realtimeCarets,
+  realtimePersistence,
+  forgeErrorImports,
+  sandboxRuntimeOptions,
+  rateLimitCapabilityLimiter,
+  noViteHubPluginInNuxt,
+  validViteHubOptions,
+  noNuxtHubLeftovers,
+  noRemovedApis,
+  markdownFilePath,
+  commentsEntry,
+]

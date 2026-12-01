@@ -1,0 +1,75 @@
+import type { Duration } from "@vite-hub/runtime"
+
+import type { ChannelWebhookSecret, WebhookAdapterOptions, WebhookChannelAdapter } from "./types.ts"
+import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
+
+/**
+ * Receives webhooks from any HTTP sender. ViteHub checks the signature, stores the delivery, deduplicates it by
+ * delivery ID, and retries the `on` target until it succeeds. Set `signature` and `secret`, the name of the server
+ * variable that holds the secret, or a function that returns it. Only `secret: false` accepts requests without
+ * verification.
+ *
+ * @example
+ * export default defineChannel({
+ *   adapter: webhook({ signature: 'github', secret: 'PREFECT_WEBHOOK_SECRET' }),
+ *   on: { webhook: event => sendQueue('triage', event.data) },
+ * })
+ */
+export function webhook<TData = unknown>(options: WebhookAdapterOptions<TData>): WebhookChannelAdapter<TData> {
+  const { kind = "webhook", ...webhookOptions } = options
+  return { kind, webhook: webhookOptions }
+}
+
+/** A Stripe event, as Stripe sends it to a webhook endpoint. */
+export interface StripeEvent<TObject = Record<string, unknown>> {
+  id: string
+  object: "event"
+  api_version?: string | null
+  created: number
+  data: {
+    object: TObject
+    previous_attributes?: Record<string, unknown>
+  }
+  livemode: boolean
+  pending_webhooks: number
+  request?: { id: string | null, idempotency_key: string | null } | null
+  type: string
+}
+
+export interface StripeAdapterOptions {
+  /**
+   * The name of the server variable that holds the endpoint's signing secret (`whsec_...`), or a function that returns
+   * the secret. Defaults to `"STRIPE_WEBHOOK_SECRET"`.
+   */
+  secret?: ChannelWebhookSecret
+  /** Another route next to `/_vitehub/channels/<name>`. A string literal. */
+  path?: string
+  /** The old webhook State and queue scope to keep when this Channel moves. */
+  stateScope?: WebhookAdapterOptions<StripeEvent>["stateScope"]
+  /** Maximum age of the signed timestamp, such as `"10m"`. Defaults to `"5m"`. */
+  tolerance?: Duration
+}
+
+/**
+ * Receives Stripe webhooks. The `on` keys are Stripe event types, and the event ID deduplicates retries.
+ *
+ * @example
+ * export default defineChannel({
+ *   adapter: stripe(),
+ *   on: { 'checkout.session.completed': event => sendQueue('fulfil', event.data) },
+ * })
+ */
+export function stripe(options: StripeAdapterOptions = {}): WebhookChannelAdapter<StripeEvent> {
+  if ("toleranceSeconds" in options) {
+    throw channelsErrorDiagnostics.CHANNELS_C0011({ message: "The Stripe webhook adapter sets `toleranceSeconds`, which is now `tolerance`. Set `tolerance` to a duration, such as `tolerance: '30s'`." })
+  }
+  return webhook<StripeEvent>({
+    kind: "stripe",
+    ...(options.path === undefined ? {} : { path: options.path }),
+    ...(options.stateScope === undefined ? {} : { stateScope: options.stateScope }),
+    signature: options.tolerance === undefined ? "stripe" : { type: "stripe", tolerance: options.tolerance },
+    secret: options.secret ?? "STRIPE_WEBHOOK_SECRET",
+    event: payload => typeof payload?.type === "string" ? payload.type : undefined,
+    id: payload => typeof payload?.id === "string" ? payload.id : undefined,
+  })
+}

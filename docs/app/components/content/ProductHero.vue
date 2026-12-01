@@ -1,32 +1,30 @@
 <script setup lang="ts">
 // `::product-hero` opens a product landing page. The copy comes from the page frontmatter and the
-// section manifest. The default slot renders in the right column: a `::code-group` whose tabs become
-// a file list beside the code, or an interactive component.
-import { docsManifest, getDocsPageByPath } from "~~/modules/vitehub-docs/runtime/utils/docs";
-import { getDocsSectionForPath, getDocsSectionSubpages, getDocsSidebarGroups } from "~~/modules/vitehub-docs/runtime/utils/docs-navigation";
+// section manifest. The default slot renders in the right column: a `::code-tree` file tree, a
+// `::product-screenshot` of the Console, or the animated `:hero-figure` of the primitive.
+// The only action is Get started. The sidebar lists the other product pages.
 
 const props = defineProps<{
   /** One sentence of 20 words or fewer, shown instead of the frontmatter description. */
   tagline?: string;
   /** Comma-separated hosts the primitive deploys on, as the product's hosts page lists them. */
   hosts?: string;
+  /** Built-in inbound Agent Channels, or examples of application-owned outbound connectors. */
+  channels?: string;
+  channelMode?: "builtin" | "custom";
 }>();
 
-const route = useRoute();
-const page = computed(() => getDocsPageByPath(route.path));
-const section = computed(() => getDocsSectionForPath(docsManifest.sections, route.path));
-const subpages = computed(() => section.value ? getDocsSectionSubpages(section.value) : []);
-const getStarted = computed(() => subpages.value.find(candidate => candidate.id === "get-started") ?? subpages.value[0]);
-const serverApi = computed(() => subpages.value.find(candidate => candidate.id === "server-api"));
-const secondaryPage = computed(() => serverApi.value ?? subpages.value.find(candidate => candidate.id === "invocations"));
-const heroPages = computed(() => {
-  if (!section.value) return [];
-  if (section.value.id !== "agents") return subpages.value;
-  return getDocsSidebarGroups(section.value)
-    .map(group => group.pages[0])
-    .filter((page): page is NonNullable<typeof page> => Boolean(page));
-});
-const hostsPage = computed(() => section.value?.pages.find(candidate => candidate.id === "hosts"));
+const found = useDocsPage();
+const page = computed(() => found.value?.page ?? null);
+const section = useDocsSection();
+// Pages of the section other than its Overview, in sidebar order.
+const subpages = computed(() => section.value?.pages.filter(candidate => candidate.navigation && candidate.id !== "index") ?? []);
+const getStarted = computed(
+  () => subpages.value.find((candidate) => candidate.id === "get-started") ?? subpages.value[0],
+);
+const hostsPage = computed(() =>
+  section.value?.pages.find((candidate) => candidate.id === "hosts"),
+);
 
 /** Host marks. The row shows where the primitive deploys, not which driver it uses. */
 const hostIcons = new Map([
@@ -44,14 +42,40 @@ const hostOrder = ["node", "docker", "cloudflare", "vercel", "netlify", "deno", 
 const hosts = computed(() =>
   (props.hosts ?? "")
     .split(",")
-    .map(name => name.trim())
+    .map((name) => name.trim())
     .filter(Boolean)
-    .map(name => ({ name, icon: hostIcons.get(name.toLowerCase()) ?? "i-lucide-server" }))
+    .map((name) => ({ name, icon: hostIcons.get(name.toLowerCase()) ?? "i-lucide-server" }))
     .sort((left, right) => {
       const leftOrder = hostOrder.indexOf(left.name.toLowerCase());
       const rightOrder = hostOrder.indexOf(right.name.toLowerCase());
-      return (leftOrder < 0 ? hostOrder.length : leftOrder) - (rightOrder < 0 ? hostOrder.length : rightOrder);
+      return (
+        (leftOrder < 0 ? hostOrder.length : leftOrder) -
+        (rightOrder < 0 ? hostOrder.length : rightOrder)
+      );
     }),
+);
+const channelIcons = new Map([
+  ["web chat", "i-lucide-messages-square"],
+  ["http", "i-lucide-globe"],
+  ["slack", "i-simple-icons-slack"],
+  ["discord", "i-simple-icons-discord"],
+  ["telegram", "i-simple-icons-telegram"],
+  ["teams", "i-lucide-users"],
+  ["github", "i-simple-icons-github"],
+  ["gitlab", "i-simple-icons-gitlab"],
+  ["forgejo", "i-simple-icons-forgejo"],
+  ["gmail", "i-simple-icons-gmail"],
+  ["stripe", "i-simple-icons-stripe"],
+]);
+const channelItems = computed(() =>
+  (props.channels ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter(Boolean)
+    .map((name) => ({ name, icon: channelIcons.get(name.toLowerCase()) ?? "i-lucide-plug" })),
+);
+const channelPath = computed(() =>
+  props.channelMode === "custom" ? "/docs/channels/get-started" : "/docs/agents/channels",
 );
 </script>
 
@@ -62,20 +86,27 @@ const hosts = computed(() =>
       <p class="vh-hero-tagline">{{ tagline || page?.description }}</p>
 
       <div class="vh-hero-actions">
-        <NuxtLink v-if="getStarted" :to="getStarted.path" class="vh-hero-cta group">
-          {{ getStarted.title }}
-          <UIcon name="i-lucide-arrow-right" class="landing-cta-arrow size-4 shrink-0 transition-transform duration-200 motion-reduce:transition-none" aria-hidden="true" />
-        </NuxtLink>
-        <NuxtLink v-if="secondaryPage" :to="secondaryPage.path" class="vh-hero-secondary">
-          {{ secondaryPage.title }}
-        </NuxtLink>
+        <UButton v-if="getStarted" :to="getStarted.path" :label="getStarted.title" trailing-icon="i-lucide-arrow-right" />
       </div>
 
-      <nav v-if="heroPages.length" class="vh-hero-pages" aria-label="Product pages">
-        <NuxtLink v-for="heroPage in heroPages" :key="heroPage.path" :to="heroPage.path">
-          {{ heroPage.title }}
-        </NuxtLink>
-      </nav>
+      <div v-if="channelItems.length" class="vh-hero-hosts">
+        <span class="vh-hero-hosts-label">{{
+          channelMode === "custom" ? "Adapters" : "Built-in channels"
+        }}</span>
+        <ul class="vh-hero-hosts-list" aria-label="Channels">
+          <li v-for="channel in channelItems" :key="channel.name" class="vh-hero-host">
+            <NuxtLink :to="channelPath" class="vh-hero-host-link">
+              <UIcon :name="channel.icon" class="size-4 shrink-0" aria-hidden="true" />
+              <span>{{ channel.name }}</span>
+            </NuxtLink>
+          </li>
+        </ul>
+        <p v-if="channelMode === 'custom'" class="vh-hero-channel-note">
+          One adapter for each Channel. An
+          <NuxtLink to="/docs/agents/channels">Agent</NuxtLink> answers the messages of the
+          Channels that it lists.
+        </p>
+      </div>
 
       <div v-if="hosts.length" class="vh-hero-hosts">
         <span class="vh-hero-hosts-label">Deploys on</span>
@@ -103,6 +134,7 @@ const hosts = computed(() =>
 <style scoped>
 .vh-hero {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2.5rem;
   align-items: start;
   padding: 2.5rem 0 1rem;
@@ -110,16 +142,38 @@ const hosts = computed(() =>
 
 @media (min-width: 64rem) {
   .vh-hero {
-    grid-template-columns: minmax(20rem, 0.7fr) minmax(0, 1.3fr);
-    gap: 4rem;
     padding: 4rem 0 2rem;
   }
+}
+
+/*
+ * The example goes beside the copy, at the top right, once it fits next to the docs sidebar. A screenshot or an
+ * animation fits from 80rem. Code needs about 70 characters beside its file tabs, so a hero with files waits for 90rem.
+ */
+@media (min-width: 80rem) {
+  .vh-hero:not(:has(.vh-files)) {
+    grid-template-columns: minmax(17rem, 0.7fr) minmax(0, 1.3fr);
+    gap: 3rem;
+  }
+}
+
+@media (min-width: 90rem) {
+  .vh-hero {
+    grid-template-columns: minmax(17rem, 0.7fr) minmax(0, 1.3fr);
+    gap: 3rem;
+  }
+}
+
+/* The title scales with its column, not the viewport, so a long product name never reaches the code panel. */
+.vh-hero-copy {
+  min-width: 0;
+  container-type: inline-size;
 }
 
 .vh-hero-title {
   margin: 0;
   color: var(--ui-text-highlighted);
-  font-size: clamp(3rem, 5vw, 4.5rem);
+  font-size: clamp(2.5rem, 17cqi, 4.5rem);
   font-weight: 600;
   letter-spacing: -0.035em;
   line-height: 1;
@@ -143,53 +197,9 @@ const hosts = computed(() =>
   margin-top: 2rem;
 }
 
-.vh-hero-cta {
-  display: inline-flex;
-  min-height: 2.5rem;
-  align-items: center;
-  gap: 0.375rem;
-  background: var(--ui-text-highlighted);
-  padding: 0 1rem;
-  color: var(--ui-bg);
-  font-size: 0.875rem;
-  font-weight: 500;
-  transition: transform 120ms ease;
-}
-
-.vh-hero-cta:active {
-  transform: scale(0.96);
-}
-
-.vh-hero-cta:hover .landing-cta-arrow {
-  transform: translateX(0.25rem);
-}
-
-.vh-hero-secondary {
-  display: inline-flex;
-  min-height: 2.5rem;
-  align-items: center;
-  color: var(--ui-text-muted);
-  font-size: 0.875rem;
-  font-weight: 500;
-  transition: color 150ms ease;
-}
-
-.vh-hero-secondary:hover {
-  color: var(--ui-text-highlighted);
-}
-
-.vh-hero-pages {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1rem;
-  margin-top: 1rem;
-  color: var(--ui-text-muted);
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-}
-
-.vh-hero-pages a:hover {
-  color: var(--ui-text-highlighted);
+/* A host picker in the example lists the same hosts, so the copy drops its own list. Copy page keeps it. */
+.vh-hero:has(.vh-files-hosts) .vh-hero-hosts {
+  display: none;
 }
 
 .vh-hero-hosts {
@@ -199,11 +209,21 @@ const hosts = computed(() =>
 .vh-hero-hosts-label {
   display: block;
   margin-bottom: 0.5rem;
-  color: var(--ui-text-dimmed);
-  font-size: 0.6875rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  color: var(--ui-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.vh-hero-channel-note {
+  margin: 0.75rem 0 0;
+  color: var(--ui-text-muted);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+
+.vh-hero-channel-note a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .vh-hero-hosts-list {
@@ -232,10 +252,7 @@ const hosts = computed(() =>
   color: var(--ui-text-highlighted);
 }
 
-/*
- * The slot is a prose code group. Its tab list becomes a file list on the left and the active
- * code fills a fixed-height panel on the right, so switching files does not move the page.
- */
+/* The slot components style themselves. */
 .vh-hero-panel {
   min-width: 0;
 }
@@ -244,121 +261,4 @@ const hosts = computed(() =>
   margin: 0;
 }
 
-.vh-hero-panel :deep(> div:has(> [role="tablist"])) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  overflow: hidden;
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius);
-  background: var(--ui-bg);
-}
-
-@media (min-width: 40rem) {
-  .vh-hero-panel :deep(> div:has(> [role="tablist"])) {
-    grid-template-columns: 14rem minmax(0, 1fr);
-  }
-}
-
-/* The tab list is a file list: one file per row, long paths cut from the start. */
-.vh-hero-panel :deep([role="tablist"]) {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
-  min-width: 0;
-  border-right: 1px solid var(--ui-border);
-  border-bottom: 0;
-  background: var(--ui-bg-muted);
-  padding: 0.5rem 0;
-}
-
-.vh-hero-panel :deep(> div:has(> [role="tablist"]) > [role="tablist"]) {
-  grid-area: 1 / 1;
-}
-
-.vh-hero-panel :deep(> div:has(> [role="tablist"]) > [role="tabpanel"]) {
-  grid-area: 1 / 2;
-}
-
-.vh-hero-panel :deep(> div:has(> [role="tablist"]) > [role="tabpanel"][data-state="inactive"]),
-.vh-hero-panel :deep(> div:has(> [role="tablist"]) > [role="tabpanel"][hidden]) {
-  display: block;
-  visibility: hidden;
-}
-
-.vh-hero-panel :deep([role="tab"]) {
-  display: flex;
-  width: 100%;
-  min-width: 0;
-  justify-content: flex-start;
-  overflow: hidden;
-  border: 0;
-  border-left: 2px solid transparent;
-  border-radius: 0;
-  padding: 0.375rem 0.875rem;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  text-align: left;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.vh-hero-panel :deep([role="tab"] > .iconify) {
-  filter: grayscale(1);
-  opacity: 0.7;
-}
-
-.vh-hero-panel :deep([role="tab"][data-state="active"]),
-.vh-hero-panel :deep([role="tab"][aria-selected="true"]) {
-  border-left-color: var(--ui-text-highlighted);
-  background: color-mix(in srgb, var(--ui-text-highlighted) 6%, transparent);
-  color: var(--ui-text-highlighted);
-}
-
-.vh-hero-panel :deep([role="tabpanel"]) {
-  min-width: 0;
-}
-
-.vh-hero-panel :deep([role="tabpanel"] > div),
-.vh-hero-panel :deep([role="tabpanel"] pre) {
-  border: 0;
-  border-radius: 0;
-  margin: 0;
-}
-
-.vh-hero-panel :deep(pre) {
-  min-height: 100%;
-  white-space: pre;
-  font-size: 0.8125rem;
-  line-height: 1.75;
-}
-
-@media (max-width: 39.99rem) {
-  .vh-hero-panel :deep(> div:has(> [role="tablist"]) > [role="tabpanel"]) {
-    grid-area: 2 / 1;
-  }
-
-  .vh-hero-panel :deep([role="tablist"]) {
-    flex-direction: row;
-    overflow-x: auto;
-    border-right: 0;
-    border-bottom: 1px solid var(--ui-border);
-  }
-
-  .vh-hero-panel :deep([role="tab"]) {
-    width: auto;
-    flex: 0 0 auto;
-  }
-}
-
-.vh-agent-demo :deep(.playground-stage) {
-  border-radius: var(--ui-radius);
-  box-shadow: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .vh-hero-cta {
-    transition: none;
-  }
-}
 </style>

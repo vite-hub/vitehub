@@ -1,21 +1,14 @@
 import { defineConfig } from "vite-plus";
 
+import { packDefaults } from "@vite-hub/internal/package-exports"
+
 export default defineConfig({
   pack: {
-    tsconfig: "tsconfig.build.json",
+    ...packDefaults,
     entry: [
       "src/index.ts",
-      "src/providers/cloudflare.ts",
       "src/providers/just-bash.ts",
       { workspace: "src/workspace/index.ts" },
     ],
-    exports: {
-      inlinedDependencies: false,
-    },
-    outExtensions: () => ({
-      dts: ".d.ts",
-      js: ".js",
-    }),
-    publint: true,
   },
 });

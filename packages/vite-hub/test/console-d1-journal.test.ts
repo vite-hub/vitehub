@@ -1,22 +1,32 @@
-import { runAgent } from "@vite-hub/agent"
+import { runAgentWithContext } from "@vite-hub/agent/server/internal"
 import { eq } from "drizzle-orm"
 import { Miniflare } from "miniflare"
 import { afterAll, beforeAll, describe, expect, expectTypeOf, it, vi } from "vitest"
 
 import { defineAgent } from "../src/agent.ts"
+import { createDefaultAgentInvocations } from "@vite-hub/agent/internal/default-invocations"
+
+import { installAgentInvocations } from "@vite-hub/agent/invocations/app"
+import { getAgentInvocationsDatabase } from "@vite-hub/agent/invocations/drizzle"
 import { installConsoleAgentDefinitions } from "../src/console/runtime/server/agents.ts"
-import { console as consoleRuntime } from "../src/console/server.ts"
-import { createConsoleD1Invocations, getConsoleInvocations, getConsoleUsageIndex, installConsoleInvocations } from "../src/console/runtime/server/invocations.ts"
+import { getConsoleInvocations, installConsoleInvocations, readConsoleJournalUsage } from "../src/console/runtime/server/invocations.ts"
+import { usageQueryWindow } from "../src/agent/console/usage.ts"
 
-import usageHandlerRoute from "../src/console/runtime/server/usage.get.ts"
+import type { AgentInvocationD1Database, AgentInvocationD1Statement } from "@vite-hub/agent/invocations"
+import type { DefaultAgentInvocationsD1 } from "@vite-hub/agent/internal/default-invocations"
+import type { AgentRetentionPolicy } from "@vite-hub/agent/server"
 
-import type { AgentInvocationD1Database, AgentInvocationD1Statement } from "@vite-hub/agent/invocations/d1"
-import type { AgentInvocationRetentionOptions } from "@vite-hub/agent/server"
-import { allowed } from "./support/console-access.ts"
+/** Installs the default Agent journal in D1, as a Cloudflare production build does, and lets the Console read it. */
+function installD1Journal(projectRoot: string, d1: DefaultAgentInvocationsD1, retention?: AgentRetentionPolicy) {
+  installAgentInvocations({ ...(retention ? { default: { retention } } : {}), journal: { d1, projectRoot } })
+  return installConsoleInvocations(projectRoot)
+}
 
-const usageHandler = allowed(usageHandlerRoute)
+function createD1Journal(d1: DefaultAgentInvocationsD1, retention?: AgentRetentionPolicy) {
+  return createDefaultAgentInvocations({ d1, projectRoot: "/console-d1-journal", retention })
+}
 
-describe("Console D1 journal", () => {
+describe("Default Agent D1 journal read by the Console", () => {
   let miniflare: Miniflare
   let database: AgentInvocationD1Database
 
@@ -34,15 +44,14 @@ describe("Console D1 journal", () => {
   it("journals Agents without their own journal into the Worker D1 binding and creates the table", { timeout: 30_000 }, async () => {
     const env = vi.fn(async () => ({ DB: database }))
     const agent = defineAgent({ driver: { run: () => "done" }, name: "labeller", runtime: false })
-    installConsoleAgentDefinitions([{ definition: agent, fallbackName: "labeller" }], {
-      d1: { binding: "DB", env },
-      projectRoot: "/console-d1-journal-test",
-    })
+    // The default journal does not depend on the Console. The Console reads it.
+    installAgentInvocations({ journal: { d1: { binding: "DB", env }, projectRoot: "/console-d1-journal-test" } })
+    installConsoleAgentDefinitions([{ definition: agent, fallbackName: "labeller" }], { projectRoot: "/console-d1-journal-test" })
     const invocations = agent.invocations
-    if (!invocations) throw new Error("Expected the Console journal fallback.")
-    const context = { memo: vi.fn(), run: { runId: "d1-default" }, runtime: "unknown", waitUntil: vi.fn() }
-    const journalDatabase = consoleRuntime.resolve(context).invocations
-    if (journalDatabase.driver !== "d1") throw new Error("Expected the D1 Console database.")
+    if (!invocations) throw new Error("Expected the default journal.")
+    expect(getConsoleInvocations()).toBe(invocations)
+    const journalDatabase = await getAgentInvocationsDatabase()
+    if (journalDatabase?.driver !== "d1") throw new Error("Expected the D1 journal database.")
     const { db, schema } = journalDatabase
     expectTypeOf<typeof schema.invocations.$inferInsert["search"]>().toEqualTypeOf<string>()
     expectTypeOf<typeof schema.invocations.$inferInsert["summary"]>().toEqualTypeOf<NonNullable<typeof schema.invocations.$inferInsert["summary"]>>()
@@ -52,7 +61,7 @@ describe("Console D1 journal", () => {
     await expect(db.select().from(schema.invocations)).resolves.toEqual([])
     await expect(db.select().from(schema.invocations).get()).resolves.toBeUndefined()
 
-    await expect(runAgent(agent, { memo: vi.fn(), run: { runId: "d1-default" }, runtime: "unknown", waitUntil: vi.fn() }, {})).resolves.toBe("done")
+    await expect(runAgentWithContext(agent, { memo: vi.fn(), run: { runId: "d1-default" }, runtime: "unknown", waitUntil: vi.fn() }, {})).resolves.toBe("done")
 
     // Each journal write is bounded to one second and retried in the background, so wait for the terminal state.
     await vi.waitFor(async () => {
@@ -65,27 +74,33 @@ describe("Console D1 journal", () => {
     const query = db.select().from(schema.invocations).where(eq(schema.invocations.id, summary.id))
     await expect(query.all()).resolves.toMatchObject([{ id: summary.id, agentName: "labeller", status: "completed", record: { id: summary.id } }])
     await expect(query.get()).resolves.toMatchObject({ id: summary.id, status: "completed" })
-    await expect(db.query.invocations.findFirst({ where: eq(schema.invocations.id, summary.id) })).resolves.toMatchObject({ id: summary.id, status: "completed" })
+    await expect(db.query.invocations.findFirst({ where: { id: summary.id } })).resolves.toMatchObject({ id: summary.id, status: "completed" })
     expect(env).toHaveBeenCalled()
   })
 
-  it.each(["maxAgeMs", "maxRecords"] as const)("rejects null %s before accessing the D1 binding", (limit) => {
-    const retention: AgentInvocationRetentionOptions = {}
+  it.each(["maxAge", "maxRecords"] as const)("rejects null %s before accessing the D1 binding", (limit) => {
+    const retention: AgentRetentionPolicy = {}
     Reflect.set(retention, limit, null)
     const env = vi.fn(() => ({ DB: database }))
-    expect(() => createConsoleD1Invocations({ binding: "DB", env }, undefined, retention)).toThrow("retention limits must be positive safe integers or false")
+    expect(() => createD1Journal({ binding: "DB", env }, retention)).toThrow(`D1 Agent Invocation ${limit} must be a positive`)
+    expect(env).not.toHaveBeenCalled()
+  })
+
+  it.each(["500MB", "30%"] as const)("rejects maxSize %s before accessing the D1 binding", (maxSize) => {
+    const env = vi.fn(() => ({ DB: database }))
+    expect(() => createD1Journal({ binding: "DB", env }, { maxSize })).toThrow("not supported by the D1 journal")
     expect(env).not.toHaveBeenCalled()
   })
 
   it("applies configured retention and terminal deletion to the D1 fallback journal", async () => {
     const retentionDatabase = await miniflare.getD1Database("RETENTION")
     const journal = { binding: "RETENTION", env: () => ({ RETENTION: retentionDatabase }) }
-    const retention = { maxAgeMs: 30 * 24 * 60 * 60 * 1000, maxRecords: false as const }
+    const retention = { maxAge: 30 * 24 * 60 * 60 * 1000, maxRecords: false as const }
     const root = "/console-d1-retention"
-    const invocations = installConsoleInvocations(root, undefined, undefined, undefined, journal, retention)
-    expect(installConsoleInvocations(root, undefined, undefined, undefined, journal, retention)).toBe(invocations)
-    const journalDatabase = consoleRuntime.resolve({ memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() }).invocations
-    if (journalDatabase.driver !== "d1") throw new Error("Expected the D1 Console database.")
+    const invocations = installD1Journal(root, journal, retention)
+    expect(installD1Journal(root, journal, retention)).toBe(invocations)
+    const journalDatabase = await getAgentInvocationsDatabase()
+    if (journalDatabase?.driver !== "d1") throw new Error("Expected the D1 journal database.")
     const { db, schema } = journalDatabase
     const recent = new Date().toISOString()
     const old = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString()
@@ -102,18 +117,18 @@ describe("Console D1 journal", () => {
     await expect(invocations.delete("running")).resolves.toBe("not-terminal")
     await expect(invocations.delete("recent")).resolves.toBe("deleted")
     expect((await invocations.list()).invocations.map(record => record.id)).toEqual(["running"])
-    const disabled = { maxAgeMs: false as const, maxRecords: false as const }
-    expect(installConsoleInvocations(root, undefined, undefined, undefined, journal, disabled)).not.toBe(invocations)
+    const disabled = { maxAge: false as const, maxRecords: false as const }
+    expect(installD1Journal(root, journal, disabled)).not.toBe(invocations)
   })
 
   it("resolves the D1 binding per Drizzle operation and initializes each database", async () => {
     let active = await miniflare.getD1Database("OTHER")
-    installConsoleInvocations("/console-d1-request-bindings", undefined, undefined, undefined, {
+    installD1Journal("/console-d1-request-bindings", {
       binding: "JOURNAL",
       env: async () => ({ JOURNAL: active }),
     })
-    const journalDatabase = consoleRuntime.resolve({ memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() }).invocations
-    if (journalDatabase.driver !== "d1") throw new Error("Expected the D1 Console database.")
+    const journalDatabase = await getAgentInvocationsDatabase()
+    if (journalDatabase?.driver !== "d1") throw new Error("Expected the D1 journal database.")
     const { db, schema } = journalDatabase
     const record = {
       agentName: "binding-test",
@@ -140,18 +155,21 @@ describe("Console D1 journal", () => {
   })
 
   it(
-    "projects D1 usage in bounded pages without fetching transcripts and tracks writes and binding changes",
+    "adds up D1 usage without fetching transcripts and tracks writes and binding changes",
     { timeout: 30_000 },
     async () => {
       const usageDatabase = await miniflare.getD1Database("USAGE")
       let active = usageDatabase
-      const invocations = createConsoleD1Invocations({
+      const invocations = createD1Journal({
         binding: "DB",
         env: () => ({ DB: active }),
       })
       await invocations.list()
-      const index = getConsoleUsageIndex(invocations)
-      if (!index) throw new Error("Expected a D1 usage index.")
+      const usage = async (query: { now: string }) => {
+        const summary = await readConsoleJournalUsage(invocations, query, usageQueryWindow(query))
+        if (!summary) throw new Error("Expected the D1 journal to add up its usage.")
+        return summary
+      }
       const get = vi
         .spyOn(invocations, "get")
         .mockRejectedValue(new Error("Usage must not load transcripts."))
@@ -195,15 +213,9 @@ describe("Console D1 journal", () => {
             )
         }),
       )
-      expect(await index.query({ now })).toMatchObject({
-        projection: { complete: false, pending: 1 },
-        partial: true,
-        totals: { invocations: 250, costUsd: "25" },
-        sessions: expect.any(Array),
-      })
-      const complete = await index.query({ now })
+      const complete = await usage({ now })
       expect(complete).toMatchObject({
-        projection: { complete: true, pending: 0 },
+        partial: false,
         totals: { invocations: 251, costUsd: "25.1", totalTokens: 1255 },
       })
       expect(complete.sessions).toHaveLength(50)
@@ -212,109 +224,30 @@ describe("Console D1 journal", () => {
         .prepare("UPDATE vitehub_agent_invocations SET record = ?, updated_at = ? WHERE id = ?")
         .bind(JSON.stringify(record("usage-0", "0.2")), now, "usage-0")
         .all()
-      expect(await index.query({ now })).toMatchObject({
+      expect(await usage({ now })).toMatchObject({
         totals: { invocations: 251, costUsd: "25.2" },
       })
       await active
         .prepare("DELETE FROM vitehub_agent_invocations WHERE id = ?")
         .bind("usage-0")
         .all()
-      expect(await index.query({ now })).toMatchObject({
+      expect(await usage({ now })).toMatchObject({
         totals: { invocations: 250, costUsd: "25" },
       })
       active = await miniflare.getD1Database("USAGE_OTHER")
-      expect(await index.query({ now })).toMatchObject({
-        projection: { complete: true, pending: 0 },
+      expect(await usage({ now })).toMatchObject({
         totals: { invocations: 0 },
       })
       active = usageDatabase
-      expect(await index.query({ now })).toMatchObject({
+      expect(await usage({ now })).toMatchObject({
         totals: { invocations: 250, costUsd: "25" },
       })
       expect(get).not.toHaveBeenCalled()
     },
   )
 
-  it("does not share pending D1 usage reads across requests", async () => {
-    let release: (() => void) | undefined
-    const ready = new Promise<void>(resolve => { release = resolve })
-    const env = vi.fn(async () => {
-      await ready
-      return { DB: database }
-    })
-    installConsoleInvocations("/console-d1-usage-cache", undefined, undefined, undefined, { binding: "DB", env })
-    const request = () => usageHandler({ method: "GET", req: { url: "http://localhost/api/_vitehub/console/usage" } })
-    const requests = [request(), request()]
-    try {
-      await vi.waitFor(() => expect(env).toHaveBeenCalledTimes(2))
-    } finally {
-      release?.()
-      await Promise.all(requests)
-    }
-    const calls = env.mock.calls.length
-    await request()
-    expect(env).toHaveBeenCalledTimes(calls)
-  })
-
-  it.each(["update", "delete"])("keeps newer cached D1 usage when an older response finishes after an %s", { timeout: 30_000 }, async (change) => {
-    installConsoleInvocations(`/console-d1-usage-order-${change}`, undefined, undefined, undefined, {
-      binding: "DB", env: () => ({ DB: database }),
-    })
-    const invocations = getConsoleInvocations()
-    const index = getConsoleUsageIndex(invocations)
-    if (!index) throw new Error("Expected a D1 usage index.")
-    const journalDatabase = consoleRuntime.resolve({ memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() }).invocations
-    if (journalDatabase.driver !== "d1") throw new Error("Expected the D1 Console database.")
-    const { db, schema } = journalDatabase
-    const now = new Date().toISOString()
-    const observation = (totalTokens: number) => ({
-      name: "agent.invocation.finish", type: "lifecycle" as const, sequence: 1, timestamp: now,
-      attributes: { "usage.record": { usage: { totalTokens } } },
-    })
-    const record = {
-      id: `usage-order-${change}`, agentName: `usage-order-${change}`, traceId: `usage-order-${change}`,
-      status: "completed" as const, createdAt: now, updatedAt: now, completedAt: now,
-      observations: [observation(5)],
-    }
-    await db.insert(schema.invocations).values({ id: record.id, status: record.status, agentName: record.agentName, search: "", summary: record, updatedAt: now, record }).run()
-    const request = () => usageHandler({ method: "GET", req: { url: `http://localhost/api/_vitehub/console/usage?agent=${record.agentName}` } })
-    let release: (() => void) | undefined
-    const ready = new Promise<void>(resolve => { release = resolve })
-    const query = index.query.bind(index)
-    const spy = vi.spyOn(index, "query")
-    let capture: (() => void) | undefined
-    const captured = new Promise<void>(resolve => { capture = resolve })
-    spy.mockImplementationOnce(async options => {
-      const result = await query(options)
-      capture?.()
-      await ready
-      return result
-    })
-    const older = request()
-    try {
-      await captured
-      if (change === "delete") {
-        await db.delete(schema.invocations).where(eq(schema.invocations.id, record.id)).run()
-      } else {
-        const updated = { ...record, observations: [observation(9)] }
-        await db.update(schema.invocations).set({ record: updated, updatedAt: new Date().toISOString() }).where(eq(schema.invocations.id, record.id)).run()
-      }
-      const newer = await request()
-      expect(newer).toMatchObject({ totals: { invocations: change === "delete" ? 0 : 1, totalTokens: change === "delete" ? 0 : 9 } })
-      release?.()
-      expect(await older).toMatchObject({ totals: { invocations: 1, totalTokens: 5 } })
-      expect(await request()).toEqual(newer)
-      expect(spy).toHaveBeenCalledTimes(2)
-    } finally {
-      release?.()
-      await older
-      spy.mockRestore()
-      await db.delete(schema.invocations).where(eq(schema.invocations.id, record.id)).run()
-    }
-  })
-
   it("reports a missing D1 binding", async () => {
-    const invocations = createConsoleD1Invocations({ binding: "JOURNAL", env: () => ({}) })
+    const invocations = createD1Journal({ binding: "JOURNAL", env: () => ({}) })
     await expect(invocations.list()).rejects.toThrow("requires the D1 binding \"JOURNAL\"")
   })
 
@@ -330,12 +263,12 @@ describe("Console D1 journal", () => {
         return results
       },
     }
-    installConsoleInvocations("/console-d1-null-results", undefined, undefined, undefined, {
+    installD1Journal("/console-d1-null-results", {
       binding: "JOURNAL",
       env: () => ({ JOURNAL: binding }),
     })
-    const journalDatabase = consoleRuntime.resolve({ memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() }).invocations
-    if (journalDatabase.driver !== "d1") throw new Error("Expected the D1 Console database.")
+    const journalDatabase = await getAgentInvocationsDatabase()
+    if (journalDatabase?.driver !== "d1") throw new Error("Expected the D1 journal database.")
     const { db, schema } = journalDatabase
     const record = { id: "null-batch-results", traceId: "null-batch-trace", status: "completed" as const, createdAt: "2026-09-30T00:00:00.000Z", updatedAt: "2026-09-30T00:00:00.000Z", observations: [] }
     const values = { id: record.id, status: record.status, search: "", summary: record, record }
@@ -352,9 +285,9 @@ describe("Console D1 journal", () => {
 
   it("rejects callback transactions before resolving D1 or running the callback", async () => {
     const env = vi.fn(() => ({ JOURNAL: database }))
-    installConsoleInvocations("/console-d1-transaction", undefined, undefined, undefined, { binding: "JOURNAL", env })
-    const journalDatabase = consoleRuntime.resolve({ memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() }).invocations
-    if (journalDatabase.driver !== "d1") throw new Error("Expected the D1 Console database.")
+    installD1Journal("/console-d1-transaction", { binding: "JOURNAL", env })
+    const journalDatabase = await getAgentInvocationsDatabase()
+    if (journalDatabase?.driver !== "d1") throw new Error("Expected the D1 journal database.")
     const { db, schema } = journalDatabase
     const callback = vi.fn(async (transaction: Parameters<Parameters<typeof db.transaction>[0]>[0]) => {
       await transaction.update(schema.invocations).set({ agentName: "uncommitted" })

@@ -26,13 +26,11 @@ const resolveRegisteredWorkspaceDefinition = vi.fn()
 const resolveWorkspaceAutoCommit = vi.fn()
 const workspaceSourceRequestDescriptorPath = vi.fn((source: string) => `.vitehub/sources/${source}.json`)
 const tempRoots: string[] = []
-// doctor-disable-next-line typescript/evidence/no-object-parameters -- Tests deliberately provide partial Workspace facades with only the methods under exercise.
 function writableWorkspaceFixture(value: object): WritableWorkspaceFacade {
   // SAFETY: Test fixtures deliberately implement only the contract exercised by each test.
   return value as WritableWorkspaceFacade
 }
 
-// doctor-disable-next-line typescript/evidence/no-object-parameters -- Tests deliberately provide partial Workspace facades with only the methods under exercise.
 function readonlyWorkspaceTestFixture(value: object): ReadonlyWorkspaceFacade {
   // SAFETY: Test fixtures deliberately implement only the contract exercised by each test.
   return value as ReadonlyWorkspaceFacade
@@ -59,11 +57,13 @@ const agentStream = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<{ ful
   })(),
 })))
 
-vi.mock("ai", () => ({
+vi.mock("ai", async importOriginal => ({ createGateway: (await importOriginal<typeof import("ai")>()).createGateway,
   generateText,
   jsonSchema,
   isStepCount: vi.fn(count => ({ count })),
   Output: { object: vi.fn(({ schema }) => ({ schema })) },
+  // This SDK double executes fixture responses without invoking a language model.
+  wrapLanguageModel: ({ model }: { model: unknown }) => model,
   ToolLoopAgent: class {
     constructor(public settings: Record<string, unknown>) {
       agentSettings.push(settings)
@@ -85,10 +85,14 @@ vi.mock("@vite-hub/workspace", async (importOriginal) => {
     ...actual,
     createWorkspaceTools,
     resolveRegisteredWorkspaceDefinition,
-    resolveWorkspaceAutoCommit,
     useWorkspace,
   }
 })
+
+vi.mock("@vite-hub/workspace/internal/workspace", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@vite-hub/workspace/internal/workspace")>(),
+  resolveWorkspaceAutoCommit,
+}))
 
 vi.mock("@vite-hub/workspace/runtime", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@vite-hub/workspace/runtime")>()
@@ -103,6 +107,7 @@ vi.mock("@vite-hub/workspace/runtime", async (importOriginal) => {
   }
 })
 
+const { createWorkspace, defineWorkspace } = await vi.importActual<typeof import("@vite-hub/workspace")>("@vite-hub/workspace")
 const { defineAgent: defineNamedWorkspaceTestAgent } = await import("../src/index.ts")
 
 function withExplicitWorkspaceName<
@@ -128,6 +133,10 @@ function context(runtimeConfig: Record<string, unknown> = {}) {
 function readonlyWorkspaceFacade(): ReadonlyWorkspaceFacade {
   return readonlyWorkspaceTestFixture({
     fs: { exists, list, readFile, stat },
+    history: createWorkspace({
+      ...defineWorkspace({ store: { driver: "memory" } }),
+      name: `agent-inspection-${crypto.randomUUID()}`,
+    }).history,
     tools: Object.assign(vi.fn(() => ({})), {
       inspect: inspectTools,
       none: vi.fn(() => ({})),
@@ -137,6 +146,71 @@ function readonlyWorkspaceFacade(): ReadonlyWorkspaceFacade {
 }
 
 describe("defineAgent workspace option", () => {
+  it("records the initial retained Workspace revision in native Invocation telemetry", async () => {
+    const { defineAgent, defineCapability } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
+    const telemetry = vi.fn()
+    const tasks: Promise<unknown>[] = []
+    const facade = readonlyWorkspaceFacade()
+    const head = vi.spyOn(facade.history, "head").mockResolvedValue({
+      id: "run-revision", ref: "run-1", parentId: null, createdAt: "2026-11-07T09:00:00.000Z", files: 1, bytes: 4,
+    })
+    useWorkspace.mockReturnValueOnce(facade)
+    const agent = defineAgent({
+      name: "revision-test",
+      workspace: { name: "docs" },
+      capabilities: [defineCapability({ id: "test-telemetry", telemetry: { exporter: telemetry } })],
+      driver: { run: () => {
+        head.mockResolvedValue(null)
+        return "ok"
+      } },
+    })
+    await runAgentWithContext(agent, { memo: vi.fn(), runtime: "unknown", waitUntil(task) { tasks.push(Promise.resolve(task)) } }, { prompt: "test" })
+    await Promise.all(tasks)
+    const configuration = JSON.stringify(telemetry.mock.calls)
+    expect(configuration).toContain('"revision":"run-revision"')
+    expect(configuration).toContain('"ref":"run-1"')
+    expect(head).toHaveBeenCalledOnce()
+  })
+
+  it("keeps native Invocation telemetry compatible with Stores without retained history", async () => {
+    const { defineAgent, defineCapability } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
+    const telemetry = vi.fn()
+    const tasks: Promise<unknown>[] = []
+    useWorkspace.mockReturnValueOnce(readonlyWorkspaceFacade())
+    const driver = vi.fn(() => "ok")
+    const agent = defineAgent({
+      name: "no-history-test",
+      workspace: { name: "docs" },
+      capabilities: [defineCapability({ id: "test-telemetry", telemetry: { exporter: telemetry } })],
+      driver: { run: driver },
+    })
+    await runAgentWithContext(agent, { memo: vi.fn(), runtime: "unknown", waitUntil(task) { tasks.push(Promise.resolve(task)) } }, { prompt: "test" })
+    await Promise.all(tasks)
+    expect(driver).toHaveBeenCalledOnce()
+    expect(JSON.stringify(telemetry.mock.calls)).toContain('"workspace":{"mode":"read","name":"docs"}')
+  })
+
+  it("still runs the Driver when optional retained revision observation fails", async () => {
+    const { defineAgent, defineCapability } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
+    const facade = readonlyWorkspaceFacade()
+    vi.spyOn(facade.history, "head").mockRejectedValue(new Error("history provider unavailable"))
+    useWorkspace.mockReturnValueOnce(facade)
+    const driver = vi.fn(() => "ok")
+    const agent = defineAgent({
+      name: "history-outage-test",
+      workspace: { name: "docs" },
+      capabilities: [defineCapability({ id: "test-telemetry", telemetry: { exporter: vi.fn() } })],
+      driver: { run: driver },
+    })
+    const tasks: Promise<unknown>[] = []
+    await runAgentWithContext(agent, { memo: vi.fn(), runtime: "unknown", waitUntil(task) { tasks.push(Promise.resolve(task)) } }, { prompt: "test" })
+    await Promise.all(tasks)
+    expect(driver).toHaveBeenCalledOnce()
+  })
+
   afterEach(async () => {
     await Promise.all(tempRoots.splice(0).map(root => rm(root, { force: true, recursive: true })))
   })
@@ -241,6 +315,19 @@ describe("defineAgent workspace option", () => {
     expect(baseAgent).not.toHaveProperty("__vitehubWorkspaceAgent")
   })
 
+  it("keeps owned workspace options when name is inherited", async () => {
+    const { defineAgent } = await import("../src/index.ts")
+    const workspace = Object.assign(Object.create({ name: "spoofed-reference" }), {
+      mode: "write",
+      sourceRootDir: "/tmp/owned-workspace",
+    })
+
+    const agent = defineAgent({ workspace, driver: { run: () => "ok" } })
+
+    expect(agent.__vitehubWorkspaceAgent).toBe(true)
+    expect(agent.workspace).toMatchObject({ mode: "write", sourceRootDir: "/tmp/owned-workspace" })
+  })
+
   it("fails when a capability-required workspace path is missing", async () => {
     const { defineAgent } = await import("../src/index.ts")
     const { skills } = await import("../src/capabilities.ts")
@@ -302,7 +389,7 @@ describe("defineAgent workspace option", () => {
     const first = agent.run!(context())
     await vi.waitFor(() => expect(starts).toBe(1))
     const second = agent.run!(context())
-    await Promise.resolve()
+    await new Promise(resolve => setTimeout(resolve, 10))
     expect(starts).toBe(1)
 
     releases.shift()!()
@@ -337,7 +424,7 @@ describe("defineAgent workspace option", () => {
     await agent.run!(context())
 
     expect(readFile).not.toHaveBeenCalledWith("skills/agent-browser/SKILL.md")
-    expect(agentSettings.at(-1)?.instructions).toBe("")
+    expect(agentSettings.at(-1)?.instructions).toBeUndefined()
   })
 
   it("records opt-in skill shell execution mode", async () => {
@@ -476,13 +563,13 @@ describe("defineAgent workspace option", () => {
     const registeredDefinition: {
       name: string
       sources: Record<string, WorkspaceSourceInput>
-      store: { provider: "memory" }
+      store: { driver: "memory" }
     } = {
       name: workspaceName,
       sources: {
         instructions: { path: "AGENTS.md" } as never,
       },
-      store: { provider: "memory" as const },
+      store: { driver: "memory" as const },
     }
     registerWorkspace(workspaceName, {
       sources: registeredDefinition.sources,
@@ -523,7 +610,7 @@ describe("defineAgent workspace option", () => {
             },
           },
         },
-        store: { provider: "memory" },
+        store: { driver: "memory" },
       }),
       mode: "write",
     })
@@ -533,7 +620,7 @@ describe("defineAgent workspace option", () => {
     const { defineAgent } = await import("../src/index.ts")
     const { skills } = await import("../src/capabilities.ts")
     const workspaceName = `review-${Math.random().toString(36).slice(2)}`
-    const registeredDefinition = { name: workspaceName, sources: {}, store: { provider: "memory" as const } }
+    const registeredDefinition = { name: workspaceName, sources: {}, store: { driver: "memory" as const } }
     resolveRegisteredWorkspaceDefinition.mockResolvedValueOnce(registeredDefinition)
     exists.mockResolvedValue(true)
 
@@ -607,7 +694,7 @@ describe("defineAgent workspace option", () => {
       sources: {
         instructions: { path: "AGENTS.md" } as never,
       },
-      store: { provider: "memory" as const },
+      store: { driver: "memory" as const },
     })
     const agent = defineAgent({
       capabilities: [
@@ -780,6 +867,16 @@ describe("defineAgent workspace option", () => {
     })).toThrow("[vitehub] defineWorkspace does not support option: stroe.")
   })
 
+  it("rejects read rules in a colocated Workspace Definition and its plugins", async () => {
+    const { defineAgent } = await import("../src/index.ts")
+    const rules = { "secrets/**": { read: false } } as never
+
+    expect(() => defineAgent({ driver: { model: {} as never }, workspace: { rules } }))
+      .toThrow(expect.objectContaining({ code: "WORKSPACE_R0075" }))
+    expect(() => defineAgent({ driver: { model: {} as never }, workspace: { plugins: [{ id: "guard", rules }] } }))
+      .toThrow(expect.objectContaining({ code: "WORKSPACE_R0075" }))
+  })
+
   it("accepts colocated Workspace auto-commit", async () => {
     const { defineAgent } = await import("../src/index.ts")
 
@@ -787,13 +884,13 @@ describe("defineAgent workspace option", () => {
       driver: { model: {} as never },
       workspace: {
         commit: "chore: update workspace",
-        store: { provider: "memory" },
+        store: { driver: "memory" },
       },
     })
 
     expect(agent.workspace).toEqual({
       mode: "read",
-      store: { provider: "memory" },
+      store: { driver: "memory" },
     })
   })
 
@@ -806,7 +903,8 @@ describe("defineAgent workspace option", () => {
       message: "chore: archive audio",
       paths: ["inbox/audio.md"],
     })
-    const { defineAgent, runAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
 
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {
@@ -821,7 +919,7 @@ describe("defineAgent workspace option", () => {
         } },
     }), { workspace: "docs" })
 
-    await expect(runAgent(agent, context(), { messages: [] })).resolves.toBe("ok")
+    await expect(runAgentWithContext(agent, context(), { messages: [] })).resolves.toBe("ok")
 
     expect(useWorkspace).toHaveBeenCalledWith("docs", {
       definition: {
@@ -853,14 +951,15 @@ describe("defineAgent workspace option", () => {
     snapshot
       .mockRejectedValueOnce(new ViteHubError("WORKSPACE_CONFLICT", "Remote Workspace changed."))
       .mockRejectedValueOnce(new ViteHubError("WORKSPACE_CONFLICT", "Remote Workspace changed again."))
-    const { defineAgent, runAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
 
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: { commit: "chore: archive audio", mode: "write" },
       driver: { run: () => "ok" },
     }), { workspace: "docs" })
 
-    await expect(runAgent(agent, context(), { messages: [] })).resolves.toBe("ok")
+    await expect(runAgentWithContext(agent, context(), { messages: [] })).resolves.toBe("ok")
 
     expect(rebase).toHaveBeenCalledTimes(2)
     expect(snapshot).toHaveBeenCalledTimes(3)
@@ -877,14 +976,15 @@ describe("defineAgent workspace option", () => {
       paths: ["inbox/audio.md"],
     })
     snapshot.mockRejectedValue(new ViteHubError("WORKSPACE_CONFLICT", "Remote Workspace changed."))
-    const { defineAgent, runAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
 
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: { commit: "chore: archive audio", mode: "write" },
       driver: { run: () => "ok" },
     }), { workspace: "docs" })
 
-    await expect(runAgent(agent, context(), { messages: [] }))
+    await expect(runAgentWithContext(agent, context(), { messages: [] }))
       .rejects.toMatchObject({ code: "WORKSPACE_CONFLICT" })
 
     expect(rebase).toHaveBeenCalledTimes(2)
@@ -900,7 +1000,8 @@ describe("defineAgent workspace option", () => {
       message: "chore: archive notes",
       paths: ["notes/day.md"],
     })
-    const { defineAgent, runAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
 
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {
@@ -913,11 +1014,46 @@ describe("defineAgent workspace option", () => {
         } },
     }), { workspace: "docs" })
 
-    await expect(runAgent(agent, context(), { messages: [] })).resolves.toBe("ok")
+    await expect(runAgentWithContext(agent, context(), { messages: [] })).resolves.toBe("ok")
 
     expect(resolveWorkspaceAutoCommit).toHaveBeenCalledWith(
       expect.objectContaining({
         name: "docs",
+        rules: { "**": { commit: "chore: archive notes", write: true } },
+      }),
+      expect.objectContaining({ entries: [expect.objectContaining({ path: "notes/day.md" })] }),
+    )
+    expect(snapshot).toHaveBeenCalledWith({ name: "chore: archive notes" })
+  })
+
+  it("applies auto-commit from an owned workspace with an inherited name", async () => {
+    diff.mockResolvedValueOnce({
+      entries: [{ after: { type: "file" }, path: "notes/day.md", type: "added" }],
+      to: "next",
+    })
+    resolveWorkspaceAutoCommit.mockReturnValueOnce({
+      message: "chore: archive notes",
+      paths: ["notes/day.md"],
+    })
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
+    const workspace = Object.assign(Object.create({ name: "spoofed-reference" }), {
+      commit: "chore: archive notes",
+      mode: "write",
+    })
+
+    const agent = defineAgent({
+      workspace,
+      driver: { run: async ({ workspace: activeWorkspace }) => {
+          await (activeWorkspace as WritableWorkspaceFacade).fs.writeFile("notes/day.md", "entry")
+          return "ok"
+        } },
+    })
+
+    await expect(runAgentWithContext(agent, context(), { messages: [] })).resolves.toBe("ok")
+
+    expect(resolveWorkspaceAutoCommit).toHaveBeenCalledWith(
+      expect.objectContaining({
         rules: { "**": { commit: "chore: archive notes", write: true } },
       }),
       expect.objectContaining({ entries: [expect.objectContaining({ path: "notes/day.md" })] }),
@@ -934,7 +1070,8 @@ describe("defineAgent workspace option", () => {
       message: "chore: archive notes",
       paths: ["notes/day.md"],
     })
-    const { defineAgent, runAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
 
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {
@@ -950,7 +1087,7 @@ describe("defineAgent workspace option", () => {
         } },
     }), { workspace: "docs" })
 
-    await expect(runAgent(agent, context(), { messages: [] })).resolves.toBe("ok")
+    await expect(runAgentWithContext(agent, context(), { messages: [] })).resolves.toBe("ok")
 
     expect(resolveWorkspaceAutoCommit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -974,7 +1111,8 @@ describe("defineAgent workspace option", () => {
       message: "chore: archive review",
       paths: ["review/summary.md"],
     })
-    const { defineAgent, defineCapability, runAgent } = await import("../src/index.ts")
+    const { defineAgent, defineCapability } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
 
     const agent = withExplicitWorkspaceName(defineAgent({
       capabilities: [
@@ -997,7 +1135,7 @@ describe("defineAgent workspace option", () => {
         } },
     }), { workspace: "docs" })
 
-    await expect(runAgent(agent, context(), { messages: [] })).resolves.toBe("ok")
+    await expect(runAgentWithContext(agent, context(), { messages: [] })).resolves.toBe("ok")
 
     expect(resolveWorkspaceAutoCommit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1021,7 +1159,8 @@ describe("defineAgent workspace option", () => {
       message: "chore: archive stream",
       paths: ["inbox/stream.md"],
     })
-    const { defineAgent, streamAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
 
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {
@@ -1038,7 +1177,7 @@ describe("defineAgent workspace option", () => {
         } },
     }), { workspace: "docs" })
 
-    const stream = await streamAgent(agent, context(), { messages: [] }) as AsyncIterable<unknown>
+    const stream = await streamAgentInline(agent, context(), { messages: [] }) as AsyncIterable<unknown>
     expect(snapshot).not.toHaveBeenCalled()
     for await (const _event of stream) {}
 
@@ -1054,7 +1193,8 @@ describe("defineAgent workspace option", () => {
       message: "chore: archive response",
       paths: ["inbox/response.md"],
     })
-    const { defineAgent, runAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
 
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {
@@ -1069,7 +1209,7 @@ describe("defineAgent workspace option", () => {
         } },
     }), { workspace: "docs" })
 
-    const response = await runAgent(agent, context(), { messages: [] }) as Response
+    const response = await runAgentWithContext(agent, context(), { messages: [] }) as Response
     expect(snapshot).not.toHaveBeenCalled()
     await expect(response.text()).resolves.toBe("ok")
 
@@ -1438,7 +1578,7 @@ describe("defineAgent workspace option", () => {
     await agent.run!(context())
 
     expect(readFile).not.toHaveBeenCalledWith("AGENTS.md")
-    expect(agentSettings.at(-1)?.instructions).toBe("")
+    expect(agentSettings.at(-1)?.instructions).toBeUndefined()
   })
 
   it("resolves explicit workspace instruction bindings through workspace files", async () => {
@@ -1571,7 +1711,7 @@ describe("defineAgent workspace option", () => {
       sources: {
         summaryInstructions: { name: "summary" } as never,
       },
-      store: { provider: "memory" as const },
+      store: { driver: "memory" as const },
     }
     registerWorkspace(workspaceName, workspaceDefinition)
     resolveRegisteredWorkspaceDefinition.mockResolvedValueOnce(workspaceDefinition)
@@ -1672,7 +1812,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("synthesizes streamed answers when tool loops stop without text after AI SDK tool outputs", async () => {
-    const { defineAgent, streamAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     agentStream.mockResolvedValueOnce({
       fullStream: (async function* () {
         yield {
@@ -1688,7 +1829,7 @@ describe("defineAgent workspace option", () => {
       driver: { model: {} as never },
     }), { workspace: "docs" })
 
-    const stream = await streamAgent(agent, context(), { messages: [] })
+    const stream = await streamAgentInline(agent, context(), { messages: [] })
     const events: unknown[] = []
     for await (const event of stream as AsyncIterable<unknown>) {
       events.push(event)
@@ -1701,7 +1842,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("synthesizes streamed answers when tool loops finish with tool calls after pre-tool text", async () => {
-    const { defineAgent, streamAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     agentStream.mockResolvedValueOnce({
       fullStream: (async function* () {
         yield { id: "msg-1", text: "I will inspect the workspace first.", type: "text-delta" }
@@ -1719,7 +1861,7 @@ describe("defineAgent workspace option", () => {
       driver: { model: {} as never },
     }), { workspace: "docs" })
 
-    const stream = await streamAgent(agent, context(), { messages: [] })
+    const stream = await streamAgentInline(agent, context(), { messages: [] })
     const events: unknown[] = []
     for await (const event of stream as AsyncIterable<unknown>) {
       events.push(event)
@@ -1732,7 +1874,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("synthesizes streamed answers when tool output follows pre-tool text without final text", async () => {
-    const { defineAgent, streamAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     agentStream.mockResolvedValueOnce({
       fullStream: (async function* () {
         yield { id: "msg-1", text: "I will inspect the workspace first.", type: "text-delta" }
@@ -1750,7 +1893,7 @@ describe("defineAgent workspace option", () => {
       driver: { model: {} as never },
     }), { workspace: "docs" })
 
-    const stream = await streamAgent(agent, context(), { messages: [] })
+    const stream = await streamAgentInline(agent, context(), { messages: [] })
     const events: unknown[] = []
     for await (const event of stream as AsyncIterable<unknown>) {
       events.push(event)
@@ -1763,7 +1906,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("synthesizes streamed answers from finish-step tool results", async () => {
-    const { defineAgent, streamAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     agentStream.mockResolvedValueOnce({
       fullStream: (async function* () {
         yield { id: "msg-1", text: "I will inspect the workspace first.", type: "text-delta" }
@@ -1786,7 +1930,7 @@ describe("defineAgent workspace option", () => {
       driver: { model: {} as never },
     }), { workspace: "docs" })
 
-    const stream = await streamAgent(agent, context(), { messages: [] })
+    const stream = await streamAgentInline(agent, context(), { messages: [] })
     const events: unknown[] = []
     for await (const event of stream as AsyncIterable<unknown>) {
       events.push(event)
@@ -1799,7 +1943,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("synthesizes streamed answers from step finish callback tool results", async () => {
-    const { defineAgent, streamAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     agentStream.mockImplementationOnce(async (input: unknown) => {
       const callInput = input as { onStepEnd?: (event: unknown) => Promise<void> }
       await callInput.onStepEnd?.({
@@ -1825,7 +1970,7 @@ describe("defineAgent workspace option", () => {
       driver: { model: {} as never },
     }), { workspace: "docs" })
 
-    const stream = await streamAgent(agent, context(), { messages: [] })
+    const stream = await streamAgentInline(agent, context(), { messages: [] })
     const events: unknown[] = []
     for await (const event of stream as AsyncIterable<unknown>) {
       events.push(event)
@@ -1838,7 +1983,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("keeps final stream text when callback evidence is only supporting evidence", async () => {
-    const { defineAgent, streamAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     agentStream.mockImplementationOnce(async (input: unknown) => {
       const callInput = input as { onStepEnd?: (event: unknown) => Promise<void> }
       await callInput.onStepEnd?.({
@@ -1864,7 +2010,7 @@ describe("defineAgent workspace option", () => {
       driver: { model: {} as never },
     }), { workspace: "docs" })
 
-    const stream = await streamAgent(agent, context(), { messages: [] })
+    const stream = await streamAgentInline(agent, context(), { messages: [] })
     const events: unknown[] = []
     for await (const event of stream as AsyncIterable<unknown>) {
       events.push(event)
@@ -1876,7 +2022,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("synthesizes streamed answers from captured tool execution results", async () => {
-    const { defineAgent, streamAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const runBrowser = vi.fn(async () => ({ text: "Browser evidence from execute: screenshots/login-version-badge-desktop.png" }))
     agentStream.mockImplementationOnce(async function (this: { settings: { tools: Record<string, { execute: (input: unknown) => Promise<unknown> }> } }) {
       await this.settings.tools.run_browser.execute({ message: "capture one desktop screenshot" })
@@ -1900,7 +2047,7 @@ describe("defineAgent workspace option", () => {
       }],
     }), { workspace: "docs" })
 
-    const stream = await streamAgent(agent, context(), { messages: [] })
+    const stream = await streamAgentInline(agent, context(), { messages: [] })
     const events: unknown[] = []
     for await (const event of stream as AsyncIterable<unknown>) {
       events.push(event)
@@ -1913,8 +2060,10 @@ describe("defineAgent workspace option", () => {
     }))
   })
 
-  it("emits streamed workspace fallback text before finish events", async () => {
-    const { defineAgent, streamAgent } = await import("../src/index.ts")
+  it("uses the latest user text for streamed workspace fallback before finish events", async () => {
+    const { defineAgent } = await import("../src/index.ts")
+    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
+    const { createMessage } = await import("../src/messages.ts")
     agentStream.mockResolvedValueOnce({
       fullStream: (async function* () {
         yield {
@@ -1931,7 +2080,13 @@ describe("defineAgent workspace option", () => {
       driver: { model: {} as never },
     }), { workspace: "docs" })
 
-    const stream = await streamAgent(agent, context(), { messages: [] })
+    const runtime = Object.assign(context(), { run: { messageId: "first", runId: "run-1" } })
+    const stream = await streamAgentInline(agent, runtime, {
+      messages: [
+        createMessage({ id: "first", role: "user", text: "Old question" }),
+        createMessage({ role: "user", text: "Where is Posthog initialized?" }),
+      ],
+    })
     const events: unknown[] = []
     for await (const event of stream as AsyncIterable<unknown>) {
       events.push(event)
@@ -1942,10 +2097,14 @@ describe("defineAgent workspace option", () => {
       { id: "workspace-fallback", text: "fallback answer", type: "text-delta" },
       { reason: "workspace-fallback", type: "finish" },
     ])
+    expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: expect.stringContaining("User message:\nWhere is Posthog initialized?\n\n"),
+    }))
   })
 
   it("emits streamed workspace fallback text before abort events", async () => {
-    const { defineAgent, streamAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     agentStream.mockResolvedValueOnce({
       fullStream: (async function* () {
         yield {
@@ -1962,7 +2121,7 @@ describe("defineAgent workspace option", () => {
       driver: { model: {} as never },
     }), { workspace: "docs" })
 
-    const stream = await streamAgent(agent, context(), { messages: [] })
+    const stream = await streamAgentInline(agent, context(), { messages: [] })
     const events: unknown[] = []
     for await (const event of stream as AsyncIterable<unknown>) {
       events.push(event)
@@ -1976,7 +2135,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("synthesizes streamed answers from stream-only AI SDK results", async () => {
-    const { defineAgent, streamAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     agentStream.mockResolvedValueOnce({
       stream: (async function* () {
         yield {
@@ -1993,7 +2153,7 @@ describe("defineAgent workspace option", () => {
       driver: { model: {} as never },
     }), { workspace: "docs" })
 
-    const stream = await streamAgent(agent, context(), { messages: [] })
+    const stream = await streamAgentInline(agent, context(), { messages: [] })
     const events: unknown[] = []
     for await (const event of stream as AsyncIterable<unknown>) {
       events.push(event)
@@ -2007,7 +2167,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("synthesizes streamed answers from async iterable AI SDK results", async () => {
-    const { defineAgent, streamAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     agentStream.mockResolvedValueOnce((async function* () {
       yield {
         output: { stdout: "screenshots/login-version-badge-desktop.png" },
@@ -2022,7 +2183,7 @@ describe("defineAgent workspace option", () => {
       driver: { model: {} as never },
     }), { workspace: "docs" })
 
-    const stream = await streamAgent(agent, context(), { messages: [] })
+    const stream = await streamAgentInline(agent, context(), { messages: [] })
     const events: unknown[] = []
     for await (const event of stream as AsyncIterable<unknown>) {
       events.push(event)
@@ -2036,7 +2197,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("preserves stream result methods when wrapping workspace fallback streams", async () => {
-    const { defineAgent, streamAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     class StreamResult {
       fullStream = (async function* () {
         yield {
@@ -2068,7 +2230,7 @@ describe("defineAgent workspace option", () => {
       driver: { model: {} as never },
     }), { workspace: "docs" })
 
-    const stream = await streamAgent(agent, context(), { messages: [] }, { output: "ui-message-stream" }) as ReadableStream<unknown>
+    const stream = await streamAgentInline(agent, context(), { messages: [] }, { output: "ui-message-stream" }) as ReadableStream<unknown>
     const messages: unknown[] = []
     const reader = stream.getReader()
     while (true) {
@@ -2142,7 +2304,7 @@ describe("defineAgent workspace option", () => {
     expect(agentSettings.at(-1)?.model).toMatchObject({ modelId: "model-acme" })
   })
 
-  it("passes provider-defined capability tools to AI SDK agents", async () => {
+  it("passes provider capability tools to AI SDK agents", async () => {
     const { webSearch } = await import("../src/capabilities.ts")
     const { defineAgent } = await import("../src/index.ts")
 
@@ -2159,13 +2321,14 @@ describe("defineAgent workspace option", () => {
         args: {},
         id: "openai.web_search",
         name: "web_search",
-        type: "provider-defined",
+        type: "provider",
       },
     })
   })
 
   it("uses custom run for workspace agents on the streaming path", async () => {
-    const { defineAgent, streamAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { streamAgentInline } = await import("../src/internal/agent-run.ts")
     const stream = (async function* () {
       yield { text: "ok", type: "text-delta" }
     })()
@@ -2177,7 +2340,7 @@ describe("defineAgent workspace option", () => {
       workspace: {},
     }), { workspace: "docs" })
 
-    const result = await streamAgent(agent as never, context(), { messages: [] }) as AsyncIterable<unknown>
+    const result = await streamAgentInline(agent as never, context(), { messages: [] }) as AsyncIterable<unknown>
     const events = []
     for await (const event of result) events.push(event)
 
@@ -2473,7 +2636,7 @@ describe("defineAgent workspace option", () => {
     await agent.run!(context())
 
     expect(readFile).not.toHaveBeenCalled()
-    expect(agentSettings.at(-1)?.instructions).toBe("")
+    expect(agentSettings.at(-1)?.instructions).toBeUndefined()
   })
 
   it("throws when explicit callback instructions fail", async () => {
@@ -2683,7 +2846,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("derives Agent inspection metadata from workspace agents", async () => {
-    const { createAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { createAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const model = { modelId: "openai/gpt-test", provider: "openai" }
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {
@@ -2700,6 +2864,7 @@ describe("defineAgent workspace option", () => {
     }), { workspace: "support" })
 
     expect(createAgentInspectionMetadata(agent)).toEqual({
+      capabilities: [{ id: "workspace-shell" }],
       config: {
         driver: {
           executionAuthority: noExecutionAuthority,
@@ -2733,7 +2898,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("inspects static and resolved UI message stream projection", async () => {
-    const { createAgentInspectionMetadata, defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { createAgentInspectionMetadata, resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const staticAgent = defineAgent({
       driver: { run: () => "ok" },
       uiMessageStream: { reasoning: "hidden", tools: "full" },
@@ -2759,7 +2925,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it.each([false, 0, ""])("preserves falsey runtimeConfig %j while resolving Agent inspection metadata", async runtimeConfig => {
-    const { defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const agent = defineAgent({
       driver: { run: () => "ok" },
       uiMessageStream: context => Reflect.get(context, "runtimeConfig") === runtimeConfig
@@ -2776,7 +2943,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("composes static Agent inspection instruction metadata", async () => {
-    const { createAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { createAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {},
       driver: {
@@ -2806,7 +2974,8 @@ describe("defineAgent workspace option", () => {
     "Before\n{{{ instructions }}}\nAfter",
     ["Before", "{{{ instructions }}}", "After"],
   ])("composes object-form instructions in static inspection metadata: %j", async (template) => {
-    const { createAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { createAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const agent = defineAgent({
       workspace: {},
       driver: {
@@ -2824,7 +2993,8 @@ describe("defineAgent workspace option", () => {
 
   it("keeps Channel guidance in materialized Agent inspection metadata", async () => {
     const { telegram } = await import("../src/channels.ts")
-    const { defineAgent, materializeAgentInspectionSourceMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { materializeAgentInspectionSourceMetadata } = await import("../src/workspace-agent.ts")
     const agent = withExplicitWorkspaceName(defineAgent({
       channels: { support: telegram() },
       workspace: {},
@@ -2837,7 +3007,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("keeps Capability metadata in static non-Workspace and materialized Workspace inspection", async () => {
-    const { defineAgent, defineCapability, createAgentInspectionMetadata, materializeAgentInspectionSourceMetadata } = await import("../src/index.ts")
+    const { defineAgent, defineCapability } = await import("../src/index.ts")
+    const { createAgentInspectionMetadata, materializeAgentInspectionSourceMetadata } = await import("../src/workspace-agent.ts")
     const capability = defineCapability({ id: "inspectable", metadata: { status: "ready" } })
     const plainAgent = defineAgent({ capabilities: [capability], driver: { run: () => "ok" } })
     const workspaceAgent = withExplicitWorkspaceName(defineAgent({
@@ -2854,8 +3025,23 @@ describe("defineAgent workspace option", () => {
     ])
   })
 
+  it("lists every Capability id in inspection, with metadata only where a Capability sets it", async () => {
+    const { defineAgent, defineCapability } = await import("../src/index.ts")
+    const { createAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
+    const agent = defineAgent({
+      capabilities: [defineCapability({ id: "plain" }), defineCapability({ id: "inspectable", metadata: { status: "ready" } })],
+      driver: { run: () => "ok" },
+    })
+
+    expect(createAgentInspectionMetadata(agent).capabilities).toEqual([
+      { id: "inspectable", metadata: { status: "ready" } },
+      { id: "plain" },
+    ])
+  })
+
   it("keeps public Capability metadata from opaque Agent definitions", async () => {
-    const { createAgentInspectionMetadata, defineCapability, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineCapability } = await import("../src/index.ts")
+    const { createAgentInspectionMetadata, resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const agent = {
       capabilities: [defineCapability({ id: "inspectable", metadata: { status: "ready" } })],
       resolve: vi.fn(async () => ({ name: "opaque" })),
@@ -2870,7 +3056,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("always resolves Sources for materialized Agent inspection metadata", async () => {
-    const { defineAgent, materializeAgentInspectionSourceMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { materializeAgentInspectionSourceMetadata } = await import("../src/workspace-agent.ts")
     const agent = withExplicitWorkspaceName(defineAgent({
       driver: { model: {} as never },
       workspace: { sources: { docs: { resolve: vi.fn() } as never } },
@@ -2882,7 +3069,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("includes skill sources in Agent inspection file metadata", async () => {
-    const { createAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { createAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { skills } = await import("../src/capabilities.ts")
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {},
@@ -2915,7 +3103,8 @@ describe("defineAgent workspace option", () => {
     list.mockImplementation(async path => path === ".vitehub/sources"
       ? [{ path: ".vitehub/sources/inventoryHealthSummary.json", type: "file" }]
       : [])
-    const { defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { workspaceShell } = await import("../src/capabilities.ts")
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {},
@@ -2934,10 +3123,11 @@ describe("defineAgent workspace option", () => {
   })
 
   it("resolves invocation-selected Capabilities for Agent inspection metadata", async () => {
-    const { defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { workspaceShell } = await import("../src/capabilities.ts")
-    const resolveCapabilities = vi.fn(({ actor, context, driver }) => {
-      expect(actor.kind).toBe("inspection")
+    const resolveCapabilities = vi.fn(({ invoker, context, driver }) => {
+      expect(invoker.kind).toBe("inspection")
       expect(driver.kind).toBe("model")
       return context.get("workspaceShellEnabled") ? [workspaceShell()] : []
     })
@@ -2963,13 +3153,14 @@ describe("defineAgent workspace option", () => {
   })
 
   it("resolves invocation-selected Capabilities for non-Workspace Agent inspection metadata", async () => {
-    const { defineAgent, defineCapability, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent, defineCapability } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const selected = defineCapability({
       id: "selected",
       tools: { selected: { name: "selected" } },
     })
-    const resolveCapabilities = vi.fn(({ actor, context, driver }) => {
-      expect(actor.kind).toBe("inspection")
+    const resolveCapabilities = vi.fn(({ invoker, context, driver }) => {
+      expect(invoker.kind).toBe("inspection")
       expect(driver.kind).toBe("run")
       return context.get("selectedEnabled") ? [selected] : []
     })
@@ -2994,7 +3185,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("returns stable redacted metadata from inspection-selected Capabilities and cleans them up", async () => {
-    const { defineAgent, defineCapability, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent, defineCapability } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const close = vi.fn()
     const prepare = vi.fn()
     const circular: Record<string, unknown> = {}
@@ -3025,8 +3217,8 @@ describe("defineAgent workspace option", () => {
       prepare,
     })
     const agent = defineAgent({
-      capabilities: ({ actor }) => {
-        expect(actor.kind).toBe("inspection")
+      capabilities: ({ invoker }) => {
+        expect(invoker.kind).toBe("inspection")
         return [defineCapability({ id: "zeta", metadata: { status: "ready" } }), inspectable]
       },
       driver: { run: () => "ok" },
@@ -3079,7 +3271,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("rejects impossible invocation-selected Capabilities in non-Workspace Agent inspection metadata", async () => {
-    const { defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { workspaceShell } = await import("../src/capabilities.ts")
     const agent = defineAgent({
       capabilities: () => [workspaceShell()],
@@ -3092,7 +3285,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("does not resolve a dynamic model to inspect non-Workspace execution authority", async () => {
-    const { defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const resolveModel = vi.fn(() => ({ modelId: "test/model", provider: "test" }))
     const agent = defineAgent({ driver: { model: resolveModel as never } })
 
@@ -3107,8 +3301,9 @@ describe("defineAgent workspace option", () => {
   })
 
   it("reports no provider execution authority on processless runtimes", async () => {
-    const { defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
-    const agent = defineAgent({ driver: "codex" })
+    const { codexDriver, defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
+    const agent = defineAgent({ driver: codexDriver() })
 
     const metadata = await resolveAgentInspectionMetadata(agent, { runtime: { runtime: "deno" } })
 
@@ -3119,15 +3314,16 @@ describe("defineAgent workspace option", () => {
   })
 
   it("preserves configured provider models in Agent inspection metadata", async () => {
-    const { createAgentInspectionMetadata, defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
-    const agent = defineAgent({ driver: { kind: "codex", model: "gpt-5.6-sol" } })
+    const { codexDriver, defineAgent } = await import("../src/index.ts")
+    const { createAgentInspectionMetadata, resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
+    const agent = defineAgent({ driver: codexDriver({ model: "gpt-5.6-sol" }) })
 
     expect(createAgentInspectionMetadata(agent).config?.driver.provider?.model).toBe("gpt-5.6-sol")
     expect((await resolveAgentInspectionMetadata(agent)).config?.driver.provider?.model).toBe("gpt-5.6-sol")
   })
 
   it("reports unknown authority for an opaque custom Agent definition", async () => {
-    const { createAgentInspectionMetadata, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { createAgentInspectionMetadata, resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const agent = {
       async resolve() {
         return { name: "opaque" }
@@ -3143,7 +3339,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("reports unknown authority for custom run drivers", async () => {
-    const { createAgentInspectionMetadata, defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { createAgentInspectionMetadata, resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const agent = defineAgent({ driver: { run: () => "ok" } })
 
     expect(createAgentInspectionMetadata(agent).config?.driver).toEqual({
@@ -3157,7 +3354,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("closes prepared Capabilities after Agent inspection metadata success and failure", async () => {
-    const { defineAgent, defineCapability, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent, defineCapability } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const close = vi.fn()
     const prepare = vi.fn()
     const capability = defineCapability({ close, id: "metadata-resource", prepare })
@@ -3178,7 +3376,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("applies invocation-selected Workspace Access without resolving Sources when Source resolution is disabled", async () => {
-    const { defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { access } = await import("../src/capabilities.ts")
     useWorkspace.mockReturnValueOnce(readonlyWorkspaceFacade())
     const resolveSource = vi.fn(() => false)
@@ -3213,7 +3412,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("does not invoke dynamic Source resolvers when Source resolution is disabled", async () => {
-    const { defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const resolveSource = vi.fn(() => false)
     const agent = withExplicitWorkspaceName(defineAgent({
       driver: { model: {} as never },
@@ -3234,7 +3434,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("does not invoke Capability-contributed Source resolvers when Source resolution is disabled", async () => {
-    const { defineAgent, defineCapability, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent, defineCapability } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const resolveSource = vi.fn(() => false)
     const agent = withExplicitWorkspaceName(defineAgent({
       capabilities: [defineCapability({
@@ -3259,7 +3460,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("keeps static instruction coverage warnings when Source resolution is disabled", async () => {
-    const { defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { workspaceShell } = await import("../src/capabilities.ts")
     const agent = withExplicitWorkspaceName(defineAgent({
       capabilities: [workspaceShell()],
@@ -3273,7 +3475,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("does not infer coverage warnings from unresolved dynamic instructions", async () => {
-    const { defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { workspaceShell } = await import("../src/capabilities.ts")
     const agent = withExplicitWorkspaceName(defineAgent({
       capabilities: [workspaceShell()],
@@ -3286,7 +3489,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("does not resolve Workspace-backed instructions when Source resolution is disabled", async () => {
-    const { defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const readInstructions = vi.fn(async ({ fs }) => await fs.readFile("docs/AGENTS.md"))
     const agent = withExplicitWorkspaceName(defineAgent({
       driver: { instructions: readInstructions, model: {} as never },
@@ -3307,7 +3511,8 @@ describe("defineAgent workspace option", () => {
     await mkdir(join(workspaceRoot, "docs"), { recursive: true })
     await writeLocalFile(join(workspaceRoot, "AGENTS.md"), "Private Workspace instructions.\n")
     const cwd = vi.spyOn(process, "cwd").mockReturnValue(root)
-    const { defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const agent = withExplicitWorkspaceName(defineAgent({
       driver: { instructions: async () => "Dynamic instructions.", model: {} as never },
       workspace: { sources: { docs: { name: "docs" } as never } },
@@ -3324,7 +3529,8 @@ describe("defineAgent workspace option", () => {
 
   it("uses embedded colocated instructions without host filesystem access", async () => {
     const getBuiltinModule = vi.spyOn(process, "getBuiltinModule").mockReturnValue(undefined)
-    const { defineAgent, resolveAgentInspectionMetadata } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { workspaceAgentWithSourceRoot } = await import("../src/workspace-agent.ts")
     const agent = workspaceAgentWithSourceRoot(withExplicitWorkspaceName(defineAgent({
       driver: { model: {} as never },
@@ -3342,7 +3548,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("resolves dynamic model metadata for Agent inspection", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const abortSignal = new AbortController().signal
     const resolveModel = vi.fn((context: { abortSignal?: AbortSignal, channel?: { meta?: { customer?: string } }, invoker: { kind?: string } }) => ({
       modelId: `test/${context.invoker.kind || "unknown"}/${context.channel?.meta?.customer || "unknown"}`,
@@ -3383,7 +3590,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("marks dynamic Agent inspection instruction metadata without resolving it", async () => {
-    const { createAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { createAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const readInstructions = vi.fn(async () => "Workspace instructions")
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {},
@@ -3399,7 +3607,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("resolves dynamic Agent inspection instruction metadata", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const readInstructions = vi.fn(async ({ fs }) => await fs.readFile("AGENTS.md"))
     readFile.mockResolvedValue("# Workspace instructions\n")
     exists.mockResolvedValue(true)
@@ -3425,7 +3634,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("warns model drivers when configured primitives lack explicit instruction coverage", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { skills, workspaceShell } = await import("../src/capabilities.ts")
     exists.mockResolvedValue(true)
     list.mockResolvedValue([{ path: "AGENTS.md", type: "file" }])
@@ -3452,7 +3662,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("does not warn when a Capability opts out of model-facing instruction coverage", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const agent = withExplicitWorkspaceName(defineAgent({
       workspace: {},
       driver: {
@@ -3466,7 +3677,8 @@ describe("defineAgent workspace option", () => {
   })
 
   it("requires and recognizes instruction coverage for papercut reporting", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { papercuts } = await import("../src/capabilities.ts")
     const createAgent = (instructions: string) => withExplicitWorkspaceName(defineAgent({
       workspace: {},
@@ -3483,7 +3695,8 @@ Report unexpected failures and wasted work, then continue the task.
   })
 
   it("warns run drivers when configured skills lack explicit instruction coverage", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { skills } = await import("../src/capabilities.ts")
     exists.mockResolvedValue(true)
     const agent = withExplicitWorkspaceName(defineAgent({
@@ -3498,7 +3711,8 @@ Report unexpected failures and wasted work, then continue the task.
   })
 
   it("clears instruction coverage warnings with explicit coverage blocks", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { skills, workspaceShell } = await import("../src/capabilities.ts")
     const readInstructions = vi.fn(async ({ fs }) => await fs.readFile("AGENTS.md"))
     readFile.mockResolvedValue([
@@ -3543,7 +3757,8 @@ Report unexpected failures and wasted work, then continue the task.
   })
 
   it("resolves prepare-scoped capability metadata while resolving Agent inspection metadata", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const phase = vi.fn()
     const toolResolver = vi.fn(() => ({}))
     const invokerResolve = vi.fn(() => ({ id: "resolved" }))
@@ -3607,7 +3822,8 @@ Report unexpected failures and wasted work, then continue the task.
   })
 
   it("resolves recursive Agent inspection file metadata for lazy source entries", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     list.mockResolvedValue([
       { path: "docs/guides", type: "directory" },
       { path: "docs/guides/start.md", type: "file" },
@@ -3651,7 +3867,8 @@ Report unexpected failures and wasted work, then continue the task.
   })
 
   it("applies Access-scoped workspace visibility during Agent inspection metadata resolution", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { access } = await import("../src/capabilities.ts")
     const resolveScope = vi.fn(({ invoker }) => {
       return invoker.meta?.scope === "support"
@@ -3710,7 +3927,8 @@ Report unexpected failures and wasted work, then continue the task.
   })
 
   it("applies Access-scoped Source visibility without resolving Sources", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { access } = await import("../src/capabilities.ts")
     useWorkspace.mockReturnValueOnce(readonlyWorkspaceFacade())
     const agent = withExplicitWorkspaceName(defineAgent({
@@ -3735,7 +3953,8 @@ Report unexpected failures and wasted work, then continue the task.
   })
 
   it("applies Access-scoped Source probe visibility without resolving Sources", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { access } = await import("../src/capabilities.ts")
     useWorkspace.mockReturnValueOnce(readonlyWorkspaceFacade())
     const agent = withExplicitWorkspaceName(defineAgent({
@@ -3760,7 +3979,8 @@ Report unexpected failures and wasted work, then continue the task.
   })
 
   it("clears Source coverage warnings after Access source resolution for Agent inspection metadata", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { access } = await import("../src/capabilities.ts")
     useWorkspace.mockReturnValueOnce(readonlyWorkspaceFacade())
     exists.mockImplementation(async path => path === "ingestion/acme")
@@ -3810,7 +4030,8 @@ Report unexpected failures and wasted work, then continue the task.
   })
 
   it("clears Capability Workspace Contribution source coverage in resolved Agent inspection metadata", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent, defineCapability } = await import("../src/index.ts")
+    const { defineAgent, defineCapability } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     const { access } = await import("../src/capabilities.ts")
     exists.mockResolvedValue(false)
     list.mockResolvedValue([])
@@ -3884,7 +4105,8 @@ Report unexpected failures and wasted work, then continue the task.
   })
 
   it("flattens virtual workspace AGENTS.md while keeping sibling instruction files", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     list.mockResolvedValue([
       { path: "forecasting-engine", type: "directory" },
       { path: "ingestion", type: "directory" },
@@ -3924,7 +4146,8 @@ Report unexpected failures and wasted work, then continue the task.
   })
 
   it("marks listed lazy source files as materialized when stored metadata is present", async () => {
-    const { resolveAgentInspectionMetadata, defineAgent } = await import("../src/index.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { resolveAgentInspectionMetadata } = await import("../src/workspace-agent.ts")
     list.mockResolvedValue([
       { mtime: 1710000000000, path: "docs/guides/start.md", size: 128, type: "file" },
     ])

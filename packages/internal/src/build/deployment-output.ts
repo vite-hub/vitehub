@@ -5,16 +5,20 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path"
 
 import { copyClientOutput, hasStaticIndex } from "./client-output.ts"
 import { createDefaultCloudflareOutputRoot, writeCloudflareWranglerConfig } from "./cloudflare.ts"
-import { bundleEsmEntry } from "./esbuild.ts"
+import { bundleEsmEntry } from "./rolldown.ts"
 import { cleanProviderOutputConfig, stringifyProviderOutputConfig, writeProviderOutputConfig } from "./provider-output-config.ts"
 import { removeProviderOutputArtifactDir } from "./provider-output-sources.ts"
-import { createNodeFunctionConfig, createVercelConfigJson } from "./vercel-config.ts"
+import { createDefaultVercelOutputRoot, createNodeFunctionConfig, createVercelConfigJson } from "./vercel-config.ts"
+import { createVercelFunctionRuntimePackagesPass } from "./vercel-runtime-packages.ts"
 
 import type { ProviderOutputConfigOwnership } from "./provider-output-config.ts"
+import type { VercelFunctionRuntimePackagesRequest } from "./vercel-runtime-packages.ts"
 import type { ProviderDeploymentOutputGeneration, ProviderOutputCatalog as ProviderOutputCatalogType } from "./provider-output-catalog.ts"
 import { internalErrorDiagnostics } from "../error-diagnostics.ts"
+import { invariant, invariantError } from "../invariant.ts"
 
 export { createDefaultCloudflareOutputRoot } from "./cloudflare.ts"
+export { createDefaultVercelOutputRoot } from "./vercel-config.ts"
 export { composeNitroCloudflareProviderOutput } from "./cloudflare-provider-output.ts"
 export {
   contributeCloudflareProviderOutput,
@@ -128,7 +132,6 @@ export type ProviderDeploymentOutputOwner =
   | "database"
   | "blob"
   | "queue"
-  | "rate-limit"
   | "schedule"
   | "workflow"
   | "vite-hub"
@@ -156,11 +159,13 @@ export interface CloudflareProviderDeploymentOutputStateReader {
 }
 
 export interface ProviderDeploymentOutputContribution {
-  discard?: () => Promise<void>
+  discard?: (failure?: unknown) => Promise<void>
   owner: ProviderDeploymentOutputOwner
   ready?: () => boolean
   rootDir: string
   write: (context: {
+    /** Adds packages to a Vercel function. They are traced and copied once, after every contribution of the root writes. */
+    addVercelRuntimePackages: (request: VercelFunctionRuntimePackagesRequest) => void
     readCloudflareState: CloudflareProviderDeploymentOutputStateReader
     signal: AbortSignal
     write: ProviderDeploymentOutputWriter
@@ -211,7 +216,6 @@ const providerDeploymentOutputOwnerOrder: ProviderDeploymentOutputOwner[] = [
   "database",
   "blob",
   "queue",
-  "rate-limit",
   "schedule",
   "workflow",
   "vite-hub",
@@ -250,7 +254,7 @@ function createDefaultCloudflareStaticOutputDir(rootDir: string): string {
 
 function resolveProviderOutputOwnershipFile(outputRoot: string, fileName: string): string {
   if (!fileName || fileName.includes("/") || fileName.includes("\\") || fileName === "." || fileName === "..") {
-    throw internalErrorDiagnostics.INTERNAL_B0034({ message: `Invalid Provider Output ownership file name: ${JSON.stringify(fileName)}` })
+    throw invariantError(`ViteHub packages pass a plain Provider Output ownership file name (${JSON.stringify(fileName)})`)
   }
   return resolve(outputRoot, fileName)
 }
@@ -258,7 +262,6 @@ function resolveProviderOutputOwnershipFile(outputRoot: string, fileName: string
 async function readProviderOutputOwnershipFile(outputRoot: string, fileName: string): Promise<string[]> {
   try {
     const parsed: unknown = JSON.parse(await readFile(resolveProviderOutputOwnershipFile(outputRoot, fileName), "utf8"))
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Persisted ownership files currently store KV binding names, so every entry must be a string.
     if (!Array.isArray(parsed) || !parsed.every(value => typeof value === "string")) {
       throw internalErrorDiagnostics.INTERNAL_B0035({ message: `Invalid Provider Output ownership file schema: ${JSON.stringify(fileName)}` })
     }
@@ -301,7 +304,7 @@ async function resolvePersistedProviderOutputOwnership(
   const arrays = { ...ownership?.arrays }
   await Promise.all(Object.entries(files).map(async ([field, fileName]) => {
     const current = arrays[field]
-    if (!current) throw internalErrorDiagnostics.INTERNAL_B0036({ message: `Provider Output ownership file for ${JSON.stringify(field)} requires array ownership.` })
+    invariant(current, `ViteHub packages pass a Provider Output ownership file only for a field that they own as an array (${JSON.stringify(field)})`)
     arrays[field] = {
       ...current,
       values: [
@@ -330,10 +333,6 @@ async function writeProviderOutputOwnershipFiles(
   }))
 }
 
-export function createDefaultVercelOutputRoot(rootDir: string): string {
-  return resolve(rootDir, ".vercel", "output")
-}
-
 export function createDefaultNetlifyOutputRoot(rootDir: string): string {
   return resolve(rootDir, ".netlify", "v1")
 }
@@ -347,7 +346,7 @@ export function recoverNetlifyDeploymentOutput(rootDir: string): void {
 
 function assertNetlifyFunctionName(functionName: string): void {
   if (!functionName || functionName.includes("\\") || functionName.split("/").some(part => !part || part === "." || part === "..")) {
-    throw internalErrorDiagnostics.INTERNAL_B0037({ message: `Invalid Netlify function name: ${functionName}` })
+    throw invariantError(`ViteHub writes Netlify function names from safe Definition names (${functionName})`)
   }
 }
 
@@ -356,11 +355,29 @@ function resolveNetlifyFunctionFile(functionsRoot: string, functionName: string)
   return resolve(functionsRoot, `${functionName}.mjs`)
 }
 
-// doctor-disable-next-line typescript/evidence/no-object-parameters -- Provider config is an opaque serializable object passed to the shared config writer.
+async function declaresTopLevelBinding(code: string, name: string): Promise<boolean> {
+  const { parseSync } = await import("vite")
+  return parseSync("bundle.mjs", code).program.body.some((statement) => {
+    const node = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
+    if (node?.type === "FunctionDeclaration" || node?.type === "ClassDeclaration") return node.id?.name === name
+    return node?.type === "VariableDeclaration" && node.declarations.some(declaration => declaration.id.type === "Identifier" && declaration.id.name === name)
+  })
+}
+
 async function appendNetlifyFunctionConfig(outfile: string, config: object | undefined): Promise<void> {
   if (!config) return
   const bundled = await readFile(outfile, "utf8")
-  await writeFile(outfile, `${bundled.trimEnd()}\n\nexport const config = ${stringifyProviderOutputConfig(config)}\n`, "utf8")
+  const literal = stringifyProviderOutputConfig(config)
+  // Minification keeps the names of functions and classes, so the bundle can declare its own `config`. Netlify also
+  // reads a config that an export list names.
+  let exported = `export const config = ${literal}`
+  if (await declaresTopLevelBinding(bundled, "config")) {
+    const baseName = "vitehubNetlifyFunctionConfig"
+    let name = baseName
+    for (let suffix = 2; bundled.includes(name); suffix++) name = `${baseName}${suffix}`
+    exported = `const ${name} = ${literal}\nexport { ${name} as config }`
+  }
+  await writeFile(outfile, `${bundled.trimEnd()}\n\n${exported}\n`, "utf8")
 }
 
 async function writeCloudflareDeploymentOutput(options: CloudflareDeploymentOutputOptions, signal?: AbortSignal): Promise<void> {
@@ -374,7 +391,7 @@ async function writeCloudflareDeploymentOutput(options: CloudflareDeploymentOutp
     ? resolve(outputRoot, options.bundleOutfileName ?? "index.js")
     : undefined
   if (workerOutfile && files.some(([fileName]) => resolve(outputRoot, fileName) === workerOutfile)) {
-    throw internalErrorDiagnostics.INTERNAL_B0038({ message: `Cloudflare output file conflicts with bundle outfile: ${workerOutfile}` })
+    throw invariantError(`no Cloudflare output file that ViteHub writes has the name of the bundle file (${workerOutfile})`)
   }
   const backupRoot = copiesStaticOutput
     ? await mkdtemp(resolve(options.rootDir, ".vitehub-cloudflare-output-"))
@@ -427,7 +444,7 @@ async function writeCloudflareDeploymentOutput(options: CloudflareDeploymentOutp
         wranglerConfigOwnership,
       }),
       options.bundleEntry && staticIndex
-        ? copyClientOutput(clientDir, staticOutputDir)
+        ? copyClientOutput(clientDir, staticOutputDir, [outputRoot])
         : Promise.resolve(),
       ...files.map(([fileName, contents]) =>
         writeFile(resolve(outputRoot, fileName), contents, "utf8")),
@@ -438,7 +455,16 @@ async function writeCloudflareDeploymentOutput(options: CloudflareDeploymentOutp
       writes.push((async () => {
         try {
           await rm(stagedWorkerOutfile, { force: true, recursive: true })
-          await bundleEsmEntry(options.bundleEntry!, stagedWorkerOutfile, { ...options.bundleOptions, define: { ...options.bundleDefines, ...options.bundleOptions?.define }, rootDir: options.sourceRootDir ?? options.rootDir, signal })
+          await bundleEsmEntry(options.bundleEntry!, stagedWorkerOutfile, {
+            ...options.bundleOptions,
+            resolveEntryPackageAliases: options.bundleOptions?.resolveEntryPackageAliases ?? false,
+            define: { ...options.bundleDefines, ...options.bundleOptions?.define },
+            minifyIdentifiers: options.bundleOptions?.minifyIdentifiers ?? true,
+            minifySyntax: options.bundleOptions?.minifySyntax ?? true,
+            minifyWhitespace: options.bundleOptions?.minifyWhitespace ?? true,
+            rootDir: options.sourceRootDir ?? options.rootDir,
+            signal,
+          })
           signal?.throwIfAborted()
           await rename(stagedWorkerOutfile, workerOutfile)
         }
@@ -547,7 +573,16 @@ async function writeVercelDeploymentOutput(options: VercelDeploymentOutputOption
     catch (error) {
       if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error
     }
-    await bundleEsmEntry(options.bundleEntry, serverEntry, { ...options.bundleOptions, define: { ...options.bundleDefines, ...options.bundleOptions?.define }, rootDir: options.sourceRootDir ?? options.rootDir, signal })
+    await bundleEsmEntry(options.bundleEntry, serverEntry, {
+      ...options.bundleOptions,
+      resolveEntryPackageAliases: options.bundleOptions?.resolveEntryPackageAliases ?? false,
+      define: { ...options.bundleDefines, ...options.bundleOptions?.define },
+      minifyIdentifiers: options.bundleOptions?.minifyIdentifiers ?? true,
+      minifySyntax: options.bundleOptions?.minifySyntax ?? true,
+      minifyWhitespace: options.bundleOptions?.minifyWhitespace ?? true,
+      rootDir: options.sourceRootDir ?? options.rootDir,
+      signal,
+    })
     await writeFile(
       resolve(serverDir, ".vc-config.json"),
       `${stringifyProviderOutputConfig(options.functionConfig ?? createNodeFunctionConfig())}\n`,
@@ -645,8 +680,12 @@ async function writeNetlifyDeploymentOutput(options: NetlifyDeploymentOutputOpti
     await mkdir(dirname(outfile), { recursive: true })
     await bundleEsmEntry(func.bundleEntry, outfile, {
       ...func.bundleOptions,
+      resolveEntryPackageAliases: func.bundleOptions.resolveEntryPackageAliases ?? false,
+      conditions: func.bundleOptions.conditions ?? ["netlify", "node"],
       define: { ...options.bundleDefines, ...func.bundleOptions.define },
-      minifyIdentifiers: func.config ? true : func.bundleOptions.minifyIdentifiers,
+      minifyIdentifiers: func.config ? true : func.bundleOptions.minifyIdentifiers ?? true,
+      minifySyntax: func.bundleOptions.minifySyntax ?? true,
+      minifyWhitespace: func.bundleOptions.minifyWhitespace ?? true,
       rootDir: options.sourceRootDir ?? options.rootDir,
       signal,
     })
@@ -910,8 +949,6 @@ async function withProviderDeploymentOutputRootTransaction<T>(
     resolve(rootDir, ".vitehub/queue/cloudflare-output.json"),
     resolve(rootDir, ".vitehub/queue/registry.mjs"),
     resolve(rootDir, ".vitehub/queue/vercel-output.json"),
-    resolve(rootDir, ".vitehub/rate-limit/cloudflare-output.json"),
-    resolve(rootDir, ".vitehub/rate-limit/manifest.json"),
     resolve(rootDir, ".vitehub/schedule"),
     resolve(rootDir, ".vitehub/workflow"),
   ]
@@ -1091,23 +1128,23 @@ export async function resetProviderDeploymentOutputs(
   if (!catalog) return
   const completedReset = providerDeploymentOutputCompletedResets.get(catalog)
   if (completedReset && failure !== undefined && completedReset.failures.has(failure)) {
-    if (generation) catalog.resetDeploymentContributions(generation)
+    if (generation) catalog.resetDeploymentContributions(generation, failure)
     await completedReset.promise
     return
   }
   if (completedReset) providerDeploymentOutputCompletedResets.delete(catalog)
-  if (generation) catalog.resetDeploymentContributions(generation)
+  if (generation) catalog.resetDeploymentContributions(generation, failure)
   const active = providerDeploymentOutputFinalizations.get(catalog)
   if (active?.reset) {
     if (failure !== undefined && !active.reset.failures.has(failure)) {
       active.reset.failures.add(failure)
-      if (!generation) catalog.resetDeploymentContributions()
+      if (!generation) catalog.resetDeploymentContributions(undefined, failure)
     }
     providerDeploymentOutputCompletedResets.set(catalog, active.reset)
     await active.reset.promise
     return
   }
-  if (!generation) catalog.resetDeploymentContributions()
+  if (!generation) catalog.resetDeploymentContributions(undefined, failure)
   const resetsActiveFinalization = active && (!generation || active.state.generations.has(generation))
   if (resetsActiveFinalization) {
     active.state.rollback = true
@@ -1212,9 +1249,11 @@ export async function finalizeProviderDeploymentOutputs(
             const write = withProviderDeploymentOutputRootLock(rootDir, async () => {
               await withProviderDeploymentOutputRootTransaction(rootDir, async (transaction) => {
                 try {
+                  const vercelRuntimePackages = createVercelFunctionRuntimePackagesPass(nodeModules => transaction.snapshot([nodeModules]))
                   for (const contribution of rootContributions) {
                     throwIfProviderOutputAborted(controller.signal)
                     await contribution.write({
+                      addVercelRuntimePackages: request => vercelRuntimePackages.add(request),
                       readCloudflareState: async options => await readCloudflareProviderDeploymentOutputState(rootDir, options),
                       signal: controller.signal,
                       write: async (writeOptions) => {
@@ -1224,6 +1263,8 @@ export async function finalizeProviderDeploymentOutputs(
                     })
                     throwIfProviderOutputAborted(controller.signal)
                   }
+                  await vercelRuntimePackages.copy(controller.signal)
+                  throwIfProviderOutputAborted(controller.signal)
                   ready()
                   const rollback = await rootDecision
                   if (rollback !== undefined) throw rollback
@@ -1262,7 +1303,7 @@ export async function finalizeProviderDeploymentOutputs(
         }
         catch (error) {
           if (state.rollback) catalog.rollbackDeploymentContributions(contributions)
-          else await catalog.completeDeploymentContributions(contributions)
+          else await catalog.completeDeploymentContributions(contributions, error)
           throw error
         }
         finally {

@@ -29,6 +29,7 @@ import {
 import type { WorkspaceName } from "@vite-hub/workspace"
 import type { TraceRunView } from "@vite-hub/runtime"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { isProviderHarness } from "./internal/provider-profiles.ts"
 
 export interface AgentScore {
   metadata?: unknown
@@ -167,18 +168,11 @@ function applyVariantToExplicitDriver(
   driver: unknown,
   variant: AgentEvalVariant,
 ): Record<string, unknown> {
-  if (driver === "codex" || driver === "claude-code") {
-    return {
-      kind: driver,
-      ...(variant.instructions !== undefined ? { instructions: variant.instructions } : {}),
-      ...(variant.model !== undefined ? { model: providerVariantModel(variant.model) } : {}),
-    }
-  }
   if (!isRecord(driver)) {
     throw agentDiagnostics.AGENT_R0403({ message: "[vitehub] Agent Evaluation variants with model or instructions require a model-backed Agent Driver." })
   }
-  if ("model" in driver || driver.kind === "codex" || driver.kind === "claude-code") {
-    const provider = driver.kind === "codex" || driver.kind === "claude-code"
+  if ("model" in driver || isProviderHarness(driver.kind)) {
+    const provider = isProviderHarness(driver.kind)
     return {
       ...driver,
       ...(variant.instructions !== undefined ? { instructions: variant.instructions } : {}),
@@ -195,7 +189,7 @@ function resolveEvalNameFromFile(caller: string): string {
 }
 
 function getCallerFile(): string | undefined {
-  const stack = agentDiagnostics.AGENT_R0405().stack
+  const stack = new Error().stack
   if (!stack) return
   const current = fileURLToPath(import.meta.url)
   const sourceMappedCurrent = sourceMappedEvalFile(current)
@@ -257,7 +251,8 @@ function withSiblingWorkspaceSourceRoot<TRuntimeConfig extends AgentRuntimeConfi
 
   const options = agent.__vitehubWorkspaceAgentOptions as WorkspaceAgentOptions<TRuntimeConfig>
   if (typeof options.workspace !== "object" || !options.workspace) return agent
-  if ("name" in options.workspace) return agent
+  if (Object.hasOwn(options.workspace, "name")
+    && typeof (options.workspace as Record<string, unknown>).name === "string") return agent
   if (options.workspace.sourceRootDir) return agent
 
   // SAFETY: These validated Workspace Agent options retain their runtime, Channel, and Workspace contracts when only sourceRootDir changes.
@@ -275,7 +270,6 @@ async function resolveEvalAgent<TRuntimeConfig extends AgentRuntimeConfig>(
   caller: string | undefined,
 ): Promise<AgentEvalAgent<TRuntimeConfig>> {
   if (!agent) return await resolveSiblingAgent(caller)
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- The public input is a typed union of an Agent Definition and its factory; call only the factory.
   const resolved = typeof agent === "function" ? await agent() : agent
   return caller ? withSiblingWorkspaceSourceRoot(resolved, caller) : resolved
 }

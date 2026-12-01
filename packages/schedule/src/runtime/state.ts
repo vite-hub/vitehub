@@ -1,14 +1,40 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
-import { createMemoryRuntimeScheduleStore, createMemoryScheduleRunStore } from "./store.ts"
+import { createMemoryScheduleRunStore } from "./store.ts"
+import { isRecordOrFunction as isObjectRecord } from "@vite-hub/internal/object"
 
-import type { RuntimeScheduleStore, ScheduleDefinitionRegistry, ScheduleRegistryDefinition, ScheduleRunStore } from "../types.ts"
+import type { OccurrenceClaims } from "./claims.ts"
+import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRegistryDefinition, ScheduleRunStore, StartedScheduleStore } from "../types.ts"
+
+type ProcessScheduleTimingRecord = Pick<ScheduleDefinition, "cron" | "timeZone">
+
+interface HostScheduleInventory {
+  timings: Readonly<Record<string, { cron: string, timeZone?: string }>>
+  registry?: ScheduleDefinitionRegistry
+}
+
+/** What `startSchedule()` and the started-Schedule tick use. The generated Nitro plugin installs it. */
+export interface StartedScheduleRuntime {
+  /** How far back the first tick after a start runs cron minutes that no tick checked. */
+  catchUpMs: number
+  /** Last minute, in epoch milliseconds, that a tick of this process checked. */
+  checkedThrough?: number
+  /** Occurrences that another process held at a tick, by run id. The next tick tries them again. */
+  held?: Map<string, { scheduledAt: Date, scheduleId: string }>
+  /** The cause that each failing started Schedule last logged, by id. A held occurrence fails again each tick. */
+  failing?: Map<string, string>
+  /** Schedule Definitions without `cron`, by name. */
+  registry: ScheduleDefinitionRegistry
+  store: StartedScheduleStore
+}
 
 let runtimeRegistry: ScheduleDefinitionRegistry | undefined
-let runtimeStore: RuntimeScheduleStore | undefined
+let hostInventory: HostScheduleInventory | undefined
+const processDefinitions = new Set<ReadonlyMap<string, ProcessScheduleTimingRecord>>()
 let runtimeRegistryVersion = 0
 let runStore: ScheduleRunStore | undefined
-let activeWakeDrivers = 0
+let startedRuntime: StartedScheduleRuntime | undefined
+let occurrenceClaims: OccurrenceClaims | undefined
 const loadedRegistryEntries = new Map<string, ScheduleRegistryDefinition | undefined>()
 const loadingRegistryEntries = new Map<string, {
   promise: Promise<ScheduleRegistryDefinition | undefined>
@@ -16,14 +42,9 @@ const loadingRegistryEntries = new Map<string, {
 }>()
 const loadingRegistryStorage = new AsyncLocalStorage<Set<string>>()
 
-function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return Object(value) === value && !Array.isArray(value)
-}
-
 function isScheduleDefinition(value: unknown): value is ScheduleRegistryDefinition {
   return isObjectRecord(value)
     && Object.hasOwn(value, "handler")
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Registry handlers cross module and JavaScript realm boundaries; validate callability without realm-sensitive instanceof.
     && typeof Reflect.get(value, "handler") === "function"
 }
 
@@ -38,12 +59,22 @@ export function getScheduleRuntimeRegistry(): ScheduleDefinitionRegistry | undef
   return runtimeRegistry
 }
 
-export function setRuntimeScheduleStore(store: RuntimeScheduleStore | undefined): void {
-  runtimeStore = store
+/** Publish only ready runtimes, retaining earlier snapshots until their controllers close. */
+export function registerProcessScheduleDefinitions(definitions: ReadonlyMap<string, ProcessScheduleTimingRecord>): () => void {
+  processDefinitions.add(definitions)
+  return () => { processDefinitions.delete(definitions) }
 }
 
-export function getRuntimeScheduleStore(): RuntimeScheduleStore {
-  return runtimeStore ??= createMemoryRuntimeScheduleStore()
+export function getProcessScheduleDefinitions(): ReadonlyMap<string, ProcessScheduleTimingRecord> | undefined {
+  return [...processDefinitions].at(-1)
+}
+
+export function setHostScheduleInventory(inventory: HostScheduleInventory): void {
+  hostInventory = inventory
+}
+
+export function getHostScheduleInventory(): HostScheduleInventory | undefined {
+  return hostInventory
 }
 
 export function setScheduleRunStore(store: ScheduleRunStore | undefined): void {
@@ -54,17 +85,21 @@ export function getScheduleRunStore(): ScheduleRunStore {
   return runStore ??= createMemoryScheduleRunStore()
 }
 
-/**
- * Records that `installScheduleRuntime` installed a wake driver, or that the driver closed.
- * Inspection uses this state to report whether Runtime Schedules run automatically.
- */
-export function setScheduleWakeDriverActive(active: boolean): void {
-  activeWakeDrivers = Math.max(0, activeWakeDrivers + (active ? 1 : -1))
+/** Installs the claims that make each occurrence run in one process only. The Process Runtime installs them. */
+export function setScheduleOccurrenceClaims(claims: OccurrenceClaims | undefined): void {
+  occurrenceClaims = claims
 }
 
-/** Returns `true` when a wake driver runs due Runtime Schedules in this runtime. */
-export function isScheduleWakeDriverActive(): boolean {
-  return activeWakeDrivers > 0
+export function getScheduleOccurrenceClaims(): OccurrenceClaims | undefined {
+  return occurrenceClaims
+}
+
+export function setStartedScheduleRuntime(runtime: StartedScheduleRuntime | undefined): void {
+  startedRuntime = runtime
+}
+
+export function getStartedScheduleRuntime(): StartedScheduleRuntime | undefined {
+  return startedRuntime
 }
 
 export async function loadScheduleDefinition(name: string): Promise<ScheduleRegistryDefinition | undefined> {
@@ -117,10 +152,12 @@ export async function loadScheduleDefinition(name: string): Promise<ScheduleRegi
 
 export function resetScheduleRuntime(): void {
   runtimeRegistry = undefined
+  hostInventory = undefined
+  processDefinitions.clear()
   runtimeRegistryVersion++
-  runtimeStore = undefined
   runStore = undefined
-  activeWakeDrivers = 0
+  startedRuntime = undefined
+  occurrenceClaims = undefined
   loadedRegistryEntries.clear()
   loadingRegistryEntries.clear()
 }

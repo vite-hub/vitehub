@@ -1,3 +1,5 @@
+import vm from "node:vm"
+
 import { describe, expect, it, vi } from "vitest"
 
 import { inspectKVValue } from "../src/runtime/inspect-value.ts"
@@ -11,6 +13,52 @@ describe("KV inspection values", () => {
     expect(inspected?.value).not.toBe(value)
     expect(inspectKVValue(null)).toEqual({ type: "null", value: null })
     expect(inspectKVValue(new Uint8Array([0, 127, 255]))).toEqual({ encoding: "base64", type: "bytes", value: "AH//" })
+  })
+
+  it("preserves nested JSON primitives and null-prototype records", () => {
+    const value = {
+      values: [null, true, false, "", "text", 0, -1, 1.5, Number.MAX_VALUE],
+    }
+    Object.setPrototypeOf(value, null)
+    expect(inspectKVValue(value)).toEqual({ type: "object", value: { values: value.values } })
+  })
+
+  it.each([NaN, -Infinity, Symbol("value"), () => {}, Object(1), Object("text"), Object(false)])("rejects unsupported nested primitives and boxed values: %s", (value) => {
+    expect(inspectKVValue({ value })).toBeUndefined()
+  })
+
+  it.each([0, 1, 2, 3, 65_535, 65_536, 65_537])("encodes a %i-byte subarray with standard Base64 padding", (length) => {
+    const source = Uint8Array.from({ length: length + 17 }, (_, index) => index % 256)
+    const value = source.subarray(7, 7 + length)
+    expect(inspectKVValue(value)).toEqual({
+      encoding: "base64",
+      type: "bytes",
+      value: Buffer.from(value).toString("base64"),
+    })
+  })
+
+  it("recognizes byte arrays from another JavaScript realm", () => {
+    const value = vm.runInNewContext("new Uint8Array([0, 127, 255])")
+    expect(value).not.toBeInstanceOf(Uint8Array)
+    expect(inspectKVValue(value)).toEqual({ encoding: "base64", type: "bytes", value: "AH//" })
+  })
+
+  it("encodes bytes without running a custom iterator", () => {
+    const value = new Uint8Array([0, 127, 255])
+    const iterator = vi.fn(() => { throw new Error("hostile iterator") })
+    Object.defineProperty(value, Symbol.iterator, { get: iterator })
+
+    expect(inspectKVValue(value)).toEqual({ encoding: "base64", type: "bytes", value: "AH//" })
+    expect(iterator).not.toHaveBeenCalled()
+  })
+
+  it("rejects spoofed non-byte views and does not invoke Symbol.toStringTag", () => {
+    const typed = new Uint16Array([0x1234])
+    Object.defineProperty(typed, Symbol.toStringTag, { get: () => { throw new Error("should not run") } })
+    const dataView = new DataView(new ArrayBuffer(2))
+    Object.defineProperty(dataView, Symbol.toStringTag, { value: "Uint8Array" })
+    expect(inspectKVValue(typed)).toBeUndefined()
+    expect(inspectKVValue(dataView)).toBeUndefined()
   })
 
   it("rejects object behavior without running getters or toJSON", () => {

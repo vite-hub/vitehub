@@ -1,18 +1,14 @@
-import { createError, defineEventHandler, getQuery, getRouterParam } from "h3"
 import { lookup } from "mrmime"
-import { Diagnostic } from "nostics"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
 import { isViteHubSecretEqual } from "@vite-hub/internal/secret"
 
-import { getWorkspaceCollectionItem, queryWorkspaceCollection, workspaceCollectionEmpty } from "./collections.ts"
 import { matchesAny, normalizeSafeWorkspacePath } from "./core/path.ts"
+import { workspaceDefinitionPlugins } from "./core/plugins.ts"
 import { resolveWorkspaceAutoCommit } from "./core/rules.ts"
-import { useWorkspace } from "./core/use.ts"
+import { useWorkspaceFiles } from "./core/use.ts"
 import { withWorkspaceProgress } from "./session/progress.ts"
 
-import type { H3Event } from "h3"
-import type { WorkspaceCollectionOptions, WorkspaceCollectionQuery, WorkspaceCollectionSort } from "./collections.ts"
-import type { ReadonlyWorkspaceFacade, WritableWorkspaceFacade } from "./core/use.ts"
+import type { ReadonlyWorkspaceFiles, WritableWorkspaceFiles } from "./core/use.ts"
 import type { ExecResult, WorkspaceDefinition, WorkspaceMaterializeSourcesOptions, WorkspaceName, WorkspacePrepareSessionProgressEvent, WorkspaceSession, WorkspaceSessionHost, WorkspaceSessionOptions } from "./core/types.ts"
 import { workspaceErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -23,9 +19,9 @@ export const workspaceDevTokenHeader = "x-vitehub-dev-token"
 
 type WorkspaceInput<Name extends WorkspaceName> =
   | Name
-  | ReadonlyWorkspaceFacade<Name>
-  | WritableWorkspaceFacade<Name>
-  | (() => ReadonlyWorkspaceFacade<Name> | WritableWorkspaceFacade<Name> | Promise<ReadonlyWorkspaceFacade<Name> | WritableWorkspaceFacade<Name>>)
+  | ReadonlyWorkspaceFiles<Name>
+  | WritableWorkspaceFiles<Name>
+  | (() => ReadonlyWorkspaceFiles<Name> | WritableWorkspaceFiles<Name> | Promise<ReadonlyWorkspaceFiles<Name> | WritableWorkspaceFiles<Name>>)
 type WorkspaceSessionStarter = {
   startSession(options?: WorkspaceSessionOptions): Promise<WorkspaceSession>
 }
@@ -37,7 +33,7 @@ type ResponseHeaders = ConstructorParameters<typeof Headers>[0]
 function hasWorkspaceCommitRules(definition: WorkspaceDefinition): boolean {
   return [
     ...Object.values(definition.rules || {}),
-    ...(definition.plugins || []).flatMap(plugin => Object.values(plugin.rules || {})),
+    ...workspaceDefinitionPlugins(definition).flatMap(plugin => Object.values(plugin.rules || {})),
   ].some(rule => rule.commit !== undefined)
 }
 
@@ -52,19 +48,10 @@ export interface WorkspaceFileResponseOptions<Name extends WorkspaceName = Works
 }
 
 export interface WorkspaceFileHandlerOptions<Name extends WorkspaceName = WorkspaceName> extends Omit<WorkspaceFileResponseOptions<Name>, "path"> {
-  param?: string
-}
-
-export interface WorkspaceCollectionHandlerOptions<Name extends WorkspaceName = WorkspaceName> extends WorkspaceCollectionOptions<Name> {
-  facets?: string[]
-  filters?: string[]
-  item?: {
-    key: string
-    select?: string[]
-  }
-  searchFields?: string[]
-  select?: string[]
-  sort?: WorkspaceCollectionSort
+  /** The route path, such as `"/api/data/"`, relative to `baseURL`. The rest of the URL path is the file path. */
+  base: string
+  /** The retained application prefix, such as Nitro's `baseURL`. Set this when the app is mounted below `/`. */
+  baseURL?: string
 }
 
 export interface WorkspaceDevCommandInput<Name extends WorkspaceName = WorkspaceName> {
@@ -76,7 +63,7 @@ export interface WorkspaceDevCommandInput<Name extends WorkspaceName = Workspace
   onProgress?: (event: WorkspacePrepareSessionProgressEvent) => void | Promise<void>
   paths?: readonly string[]
   timeout?: number
-  workspace: Name | WritableWorkspaceFacade<Name> | (ReadonlyWorkspaceFacade<Name> & { fs: ReadonlyWorkspaceFacade<Name>["fs"] & Partial<WorkspaceSessionStarter> })
+  workspace: Name | WritableWorkspaceFiles<Name> | (ReadonlyWorkspaceFiles<Name> & { fs: ReadonlyWorkspaceFiles<Name>["fs"] & Partial<WorkspaceSessionStarter> })
 }
 
 export interface WorkspaceDevTokenOptions {
@@ -112,10 +99,71 @@ async function workspaceDevTokenRoot(rootDir: string, options: WorkspaceDevToken
   }
 }
 
-function headerValue(headers: Headers | Record<string, string | string[] | undefined>, name: string): string | undefined {
-  if (headers instanceof Headers) return headers.get(name) || undefined
-  const value = headers[name]
-  return Array.isArray(value) ? value[0] : value
+type WorkspaceDevHeaders = Headers | Record<string, string | string[] | undefined> | { get(name: string): string | null }
+
+function headerValue(headers: WorkspaceDevHeaders, name: string, expectedToken?: string): string | undefined {
+  try {
+  const prototype = Object.getPrototypeOf(headers)
+  const constructor = prototype
+    ? Object.getOwnPropertyDescriptor(prototype, "constructor")?.value
+    : undefined
+  // `Symbol.toStringTag` is user-controllable, so it cannot establish the
+  // Headers brand on its own. A genuine cross-realm Headers instance exposes
+  // its own constructor on the prototype; use that signal before invoking any
+  // inherited getter.
+  const constructorSource = typeof constructor === "function"
+    ? Function.prototype.toString.call(constructor)
+    : ""
+  const prototypeGet = prototype
+    ? Object.getOwnPropertyDescriptor(prototype, "get")?.value
+    : undefined
+  const realmHeaders: unknown = typeof Headers === "function" ? Headers : undefined
+  const isCrossRealmHeaders = typeof constructor === "function"
+    && Reflect.get(constructor, "name") === "Headers"
+    && (constructor === realmHeaders
+      || (/^class\s+Headers\b/.test(constructorSource) && constructorSource.includes("#"))
+      || /^function\s+Headers\(\)\s*\{\s*\[native code\]\s*\}$/.test(constructorSource)
+      || constructorSource.includes("webidl.brandCheck")
+      || constructorSource.includes("#"))
+    && Reflect.get(constructor, "prototype") === prototype
+    && (() => {
+      try {
+        return headers instanceof constructor
+      }
+      catch {
+        return false
+      }
+    })()
+    && typeof prototypeGet === "function"
+  if (isCrossRealmHeaders) {
+    const get = typeof Headers === "function" ? Reflect.get(Headers.prototype, "get") : undefined
+    for (const getter of [get, prototypeGet]) {
+      if (typeof getter !== "function") continue
+      try {
+        const value = Reflect.apply(getter, headers, [name])
+        return typeof value === "string" && value ? value : undefined
+      }
+      catch {}
+    }
+  }
+  try {
+    const ownGet = Object.hasOwn(headers, "get") ? Reflect.get(headers, "get") : undefined
+    if (typeof ownGet === "function") {
+      const value = Reflect.apply(ownGet, headers, [name])
+      return typeof value === "string" && value ? value : undefined
+    }
+    if (!Object.hasOwn(headers, name)) return undefined
+    const value: unknown = Reflect.get(headers, name)
+    if (Array.isArray(value)) return typeof value[0] === "string" ? value[0] : undefined
+    return typeof value === "string" ? value : undefined
+  }
+  catch {
+    return undefined
+  }
+  }
+  catch {
+    return undefined
+  }
 }
 
 function randomToken(): string {
@@ -155,15 +203,16 @@ export async function readWorkspaceDevToken(rootDir: string, options: WorkspaceD
   }
 }
 
-export async function validateWorkspaceDevToken(rootDir: string, headers: Headers | Record<string, string | string[] | undefined>, options: WorkspaceDevTokenOptions = {}): Promise<boolean> {
-  const token = headerValue(headers, workspaceDevTokenHeader)
-  return isViteHubSecretEqual(token, await ensureWorkspaceDevToken(rootDir, options))
+export async function validateWorkspaceDevToken(rootDir: string, headers: WorkspaceDevHeaders, options: WorkspaceDevTokenOptions = {}): Promise<boolean> {
+  const expectedToken = await ensureWorkspaceDevToken(rootDir, options)
+  const token = headerValue(headers, workspaceDevTokenHeader, expectedToken)
+  return isViteHubSecretEqual(token, expectedToken)
 }
 
 async function resolveWorkspace<Name extends WorkspaceName>(
   workspace: WorkspaceInput<Name>,
-): Promise<ReadonlyWorkspaceFacade<Name> | WritableWorkspaceFacade<Name>> {
-  if (typeof workspace === "string") return useWorkspace(workspace)
+): Promise<ReadonlyWorkspaceFiles<Name> | WritableWorkspaceFiles<Name>> {
+  if (typeof workspace === "string") return useWorkspaceFiles(workspace)
   if (typeof workspace === "function") return await workspace()
   return workspace
 }
@@ -176,88 +225,30 @@ function resolveWorkspaceFilePath(path: string, root: string | undefined): strin
 
 function resolveContentType(path: string, mediaType: string | undefined, contentTypes: Record<string, string> | undefined): string {
   if (mediaType) return mediaType
-  if (contentTypes?.[path]) return contentTypes[path]
+  if (contentTypes && Object.hasOwn(contentTypes, path) && contentTypes[path]) return contentTypes[path]
   const extension = path.includes(".") ? `.${path.split(".").at(-1)}` : ""
-  if (extension && contentTypes?.[extension]) return contentTypes[extension]
+  if (extension && contentTypes && Object.hasOwn(contentTypes, extension) && contentTypes[extension]) return contentTypes[extension]
   return lookup(path) || "application/octet-stream"
+}
+
+function errorMessage(error: unknown): string | undefined {
+  if (Object(error) !== error) return
+  try {
+    const message = Object.getOwnPropertyDescriptor(error, "message")?.value
+    return message === String(message) ? String(message) : undefined
+  }
+  catch {
+    return
+  }
 }
 
 function isNotFoundError(error: unknown): boolean {
   const code = getViteHubErrorShape(error)?.code
+  const message = errorMessage(error)
   return code === "WORKSPACE_NOT_FOUND"
     || code === "WORKSPACE_PATH_INVALID"
-    || (error instanceof Error && error.message.includes("Workspace file does not exist:"))
-    || (error instanceof Error && error.message.includes("Workspace path does not exist:"))
-}
-
-class WorkspaceCollectionRequestError extends Diagnostic {
-  constructor(message: string) {
-    super({ code: "WORKSPACE_R0067", docs: "https://vitehub.dev/docs/reference/diagnostics", why: message }, WorkspaceCollectionRequestError)
-    this.name = "WorkspaceCollectionRequestError"
-  }
-}
-
-function collectionQueryValue(query: Record<string, string | string[]>, key: string): string | undefined {
-  const value = query[key]
-  if (value === undefined) return
-  if (Array.isArray(value)) throw new WorkspaceCollectionRequestError(`Workspace collection query parameter "${key}" must have one value.`)
-  return value
-}
-
-function collectionLimit(query: Record<string, string | string[]>): number | undefined {
-  const value = collectionQueryValue(query, "limit")
-  if (value === undefined) return
-  if (!/^\d+$/.test(value)) throw new WorkspaceCollectionRequestError("Workspace collection limit must be a positive integer.")
-  const limit = Number(value)
-  if (!Number.isSafeInteger(limit) || limit < 1) throw new WorkspaceCollectionRequestError("Workspace collection limit must be a positive integer.")
-  return limit
-}
-
-function collectionFilters(query: Record<string, string | string[]>, allowed: string[] | undefined): WorkspaceCollectionQuery["filters"] {
-  const filters: NonNullable<WorkspaceCollectionQuery["filters"]> = {}
-  const allowedFields = new Set(allowed || [])
-  for (const [key, value] of Object.entries(query)) {
-    if (!key.startsWith("filter.") && !key.startsWith("empty.")) continue
-    const empty = key.startsWith("empty.")
-    const field = key.slice(empty ? "empty.".length : "filter.".length)
-    if (!allowedFields.has(field)) throw new WorkspaceCollectionRequestError(`Workspace collection filter "${field}" is not allowed.`)
-    if (empty) {
-      if (value !== "true") throw new WorkspaceCollectionRequestError(`Workspace collection empty filter "${field}" must be true.`)
-      filters[field] = workspaceCollectionEmpty
-      continue
-    }
-    const values = (Array.isArray(value) ? value : [value]).map(item => item.trim())
-    filters[field] = values
-  }
-  return filters
-}
-
-function parseWorkspaceCollectionQuery(
-  query: Record<string, string | string[]>,
-  options: WorkspaceCollectionHandlerOptions,
-): { itemValue?: string, page: WorkspaceCollectionQuery } {
-  for (const key of Object.keys(query)) {
-    if (!["cursor", "limit", "search", "value"].includes(key) && !key.startsWith("filter.") && !key.startsWith("empty.")) {
-      throw new WorkspaceCollectionRequestError(`Workspace collection query parameter "${key}" is not allowed.`)
-    }
-  }
-  const itemValue = collectionQueryValue(query, "value")
-  if (itemValue !== undefined && !options.item) throw new WorkspaceCollectionRequestError("Workspace collection item lookup is not enabled.")
-  const search = collectionQueryValue(query, "search")
-  if (search && !options.searchFields?.length) throw new WorkspaceCollectionRequestError("Workspace collection search is not enabled.")
-  return {
-    itemValue,
-    page: {
-      cursor: collectionQueryValue(query, "cursor"),
-      facets: options.facets,
-      filters: collectionFilters(query, options.filters),
-      limit: collectionLimit(query),
-      search,
-      searchFields: options.searchFields,
-      select: options.select,
-      sort: options.sort,
-    },
-  }
+    || message?.includes("Workspace file does not exist:") === true
+    || message?.includes("Workspace path does not exist:") === true
 }
 
 function workspaceSessionStarter(input: unknown): WorkspaceSessionStarter | undefined {
@@ -304,22 +295,23 @@ async function materializeWorkspaceDevSources(
   })
 }
 
+function workspaceFileNotFound(): Response {
+  return Response.json({ status: 404, message: "Workspace file not found." }, { status: 404 })
+}
+
+/** Read a Workspace file as a Response. A missing, disallowed, or unsafe path gets a 404 Response. */
 export async function readWorkspaceFileResponse<Name extends WorkspaceName>(
   options: WorkspaceFileResponseOptions<Name>,
 ): Promise<Response> {
   let filePath: string
   try {
     filePath = resolveWorkspaceFilePath(options.path, options.root)
-    if (!matchesAny(filePath, options.allow)) {
-      throw createError({ statusCode: 404, statusMessage: "Workspace file not found." })
-    }
   }
   catch (error) {
-    if (isNotFoundError(error)) {
-      throw createError({ statusCode: 404, statusMessage: "Workspace file not found." })
-    }
+    if (isNotFoundError(error)) return workspaceFileNotFound()
     throw error
   }
+  if (!matchesAny(filePath, options.allow)) return workspaceFileNotFound()
 
   const workspace = await resolveWorkspace(options.workspace)
   try {
@@ -327,9 +319,7 @@ export async function readWorkspaceFileResponse<Name extends WorkspaceName>(
       workspace.fs.readFile(filePath as never, { encoding: "binary" }),
       workspace.fs.stat(filePath as never),
     ])
-    if (stat.type !== "file") {
-      throw createError({ statusCode: 404, statusMessage: "Workspace file not found." })
-    }
+    if (stat.type !== "file") return workspaceFileNotFound()
 
     const headers = new Headers(options.headers)
     headers.set("content-type", resolveContentType(filePath, stat.mediaType, options.contentTypes))
@@ -340,58 +330,38 @@ export async function readWorkspaceFileResponse<Name extends WorkspaceName>(
     return new Response(content as ResponseBody, { headers })
   }
   catch (error) {
-    if (isNotFoundError(error)) {
-      throw createError({ statusCode: 404, statusMessage: "Workspace file not found." })
-    }
+    if (isNotFoundError(error)) return workspaceFileNotFound()
     throw error
   }
 }
 
+/**
+ * Serve Workspace files from a route. The file path is the part of the URL path after `base`, percent-decoded, so
+ * `/files/my%20file.md` serves `my file.md`. A path that is not valid percent-encoding gets a 400 Response.
+ */
 export function defineWorkspaceFileHandler<Name extends WorkspaceName>(
   options: WorkspaceFileHandlerOptions<Name>,
-): ReturnType<typeof defineEventHandler> {
-  return defineEventHandler((event: H3Event) => {
-    const path = getRouterParam(event, options.param || "path") || ""
-    return readWorkspaceFileResponse({ ...options, path })
-  })
-}
-
-export function defineWorkspaceCollectionHandler<Name extends WorkspaceName>(
-  options: WorkspaceCollectionHandlerOptions<Name>,
-): ReturnType<typeof defineEventHandler> {
-  return defineEventHandler(async (event: H3Event) => {
-    try {
-      const parsed = parseWorkspaceCollectionQuery(getQuery(event), options as WorkspaceCollectionHandlerOptions)
-      if (parsed.itemValue !== undefined && options.item) {
-        return await getWorkspaceCollectionItem({
-          ...options,
-          query: {
-            key: options.item.key,
-            select: options.item.select,
-            value: parsed.itemValue,
-          },
-        })
+): { fetch(request: Request): Promise<Response> } {
+  const { base, baseURL, ...fileOptions } = options
+  const segments = [baseURL ?? "", base].map(part => part.replace(/^\/+|\/+$/g, "")).filter(Boolean).join("/")
+  const prefix = segments ? `/${segments}/` : "/"
+  return {
+    async fetch(request) {
+      const pathname = new URL(request.url).pathname
+      if (baseURL !== undefined && !pathname.startsWith(prefix)) return workspaceFileNotFound()
+      // Preserve the existing route search when no application prefix is supplied.
+      const start = baseURL === undefined ? pathname.indexOf(prefix) : 0
+      if (start < 0) return workspaceFileNotFound()
+      let path: string
+      try {
+        path = decodeURIComponent(pathname.slice(start + prefix.length))
       }
-      return await queryWorkspaceCollection({ ...options, query: parsed.page })
-    }
-    catch (error) {
-      if (error instanceof WorkspaceCollectionRequestError) {
-        throw createError({ cause: error, statusCode: 400, statusMessage: error.message })
+      catch {
+        return Response.json({ status: 400, message: "Workspace file path is not valid percent-encoding." }, { status: 400 })
       }
-      if (getViteHubErrorShape(error)?.code === "WORKSPACE_COLLECTION_CURSOR_INVALID") {
-        const reason = getViteHubErrorShape(error)?.details?.reason
-        throw createError({
-          cause: error,
-          statusCode: reason === "stale" ? 409 : 400,
-          statusMessage: error instanceof Error ? error.message : "Invalid workspace collection cursor.",
-        })
-      }
-      if (isNotFoundError(error)) {
-        throw createError({ cause: error, statusCode: 404, statusMessage: "Workspace collection not found." })
-      }
-      throw createError({ cause: error, statusCode: 500, statusMessage: "Workspace collection query failed." })
-    }
-  })
+      return await readWorkspaceFileResponse({ ...fileOptions, path })
+    },
+  }
 }
 
 export async function runWorkspaceDevCommand<Name extends WorkspaceName>(
@@ -401,7 +371,7 @@ export async function runWorkspaceDevCommand<Name extends WorkspaceName>(
   if (!command) throw workspaceErrorDiagnostics.WORKSPACE_R0040({ message: "Workspace Dev command cannot be empty." })
   const definition = input.definition
   const workspace = typeof input.workspace === "string"
-    ? await useWorkspace(input.workspace, definition ? { definition, mode: "write" } as { mode: "write" } : { mode: "write" })
+    ? await useWorkspaceFiles(input.workspace, definition ? { definition, mode: "write" } as { mode: "write" } : { mode: "write" })
     : input.workspace
   const starter = workspaceSessionStarter(workspace) ?? workspaceSessionStarter(workspace.fs)
   const startSession = starter?.startSession.bind(starter)
@@ -422,7 +392,8 @@ export async function runWorkspaceDevCommand<Name extends WorkspaceName>(
     if (!session) throw workspaceErrorDiagnostics.WORKSPACE_R0042({ message: "Workspace Dev Session did not start." })
     result = input.args
       ? await session.exec(command, input.args, execOptions)
-      : await session.exec("sh", ["-lc", command], execOptions)
+      // Not a login shell: a profile, such as Debian's /etc/profile, would set PATH again and drop the session's PATH.
+      : await session.exec("sh", ["-c", command], execOptions)
     const diff = result.exitCode === 0 ? await session.diff() : undefined
     if (diff?.entries.length) {
       const commit = definition ? resolveWorkspaceAutoCommit(definition, diff) : undefined

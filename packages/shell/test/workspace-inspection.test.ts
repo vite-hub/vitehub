@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
+import { createJustBashDriver } from "../src/providers/just-bash.ts"
 import {
   createReadonlyWorkspaceFs,
   createWritableWorkspaceFs,
@@ -9,6 +10,261 @@ import {
 import { MemoryWorkspace } from "./workspace-test-utils.ts"
 
 describe("@vite-hub/shell workspace inspection", () => {
+  it.each([false, true])("runs controlled curl substitution with an injected driver: %s", async (injectDriver) => {
+    const workspace = new MemoryWorkspace({})
+    const fs = createReadonlyWorkspaceFs(workspace)
+    const driver = createJustBashDriver({ fs })
+    const exec = vi.spyOn(driver, "exec")
+    const executeSourceRequest = vi.fn(async () => ({ content: "{\"status\":\"green\"}\n" }))
+
+    await expect(runWorkspaceInspectionCommand(workspace, "echo \"status=$(curl https://portal.example.com/runtime/health | jq -r .status)\"", {
+      commands: ["curl", "echo", "jq"],
+      fs,
+      networkGrants: { executeSourceRequest },
+      driver: injectDriver ? driver : undefined,
+    })).resolves.toMatchObject({
+      event: "command_finished",
+      exitCode: 0,
+      stdout: "status=green\n",
+    })
+    expect(executeSourceRequest).toHaveBeenCalledExactlyOnceWith({
+      method: "GET",
+      url: "https://portal.example.com/runtime/health",
+    })
+    expect(exec).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    "curl https://portal.example.com/runtime/health",
+    "cd . && curl https://portal.example.com/runtime/health",
+    'echo "`curl https://portal.example.com/runtime/health`"',
+    "cat <(curl https://portal.example.com/runtime/health)",
+    "cat < <(curl https://portal.example.com/runtime/health)",
+    "echo \"$('curl' https://portal.example.com/runtime/health)\"",
+    'echo "$(cu"rl" https://portal.example.com/runtime/health)"',
+  ])("routes controlled curl through Source grants with an injected driver: %s", async (command) => {
+    const workspace = new MemoryWorkspace({})
+    const fs = createReadonlyWorkspaceFs(workspace)
+    const driver = createJustBashDriver({ fs })
+    const exec = vi.spyOn(driver, "exec")
+    const executeSourceRequest = vi.fn(async () => ({ content: "green\n" }))
+
+    await expect(runWorkspaceInspectionCommand(workspace, command, {
+      commands: ["cat", "curl", "echo"],
+      fs,
+      networkGrants: { executeSourceRequest },
+      driver,
+    })).resolves.toMatchObject({
+      event: "command_finished",
+      exitCode: 0,
+      stdout: "green\n",
+    })
+    expect(executeSourceRequest).toHaveBeenCalledExactlyOnceWith({
+      method: "GET",
+      url: "https://portal.example.com/runtime/health",
+    })
+    expect(exec).not.toHaveBeenCalled()
+  })
+
+  it.each(["allowlist", "grant", "header"])("preserves curl %s denials inside substitution", async (denial) => {
+    const workspace = new MemoryWorkspace({})
+    const executeSourceRequest = vi.fn(async () => ({ content: "private" }))
+    const flags = denial === "header" ? "-H 'Authorization: x' " : ""
+
+    await expect(runWorkspaceInspectionCommand(workspace, `echo "$(curl ${flags}https://portal.example.com/runtime/health)"`, {
+      commands: denial === "allowlist" ? ["echo"] : ["curl", "echo"],
+      fs: createReadonlyWorkspaceFs(workspace),
+      networkGrants: denial === "grant" ? undefined : { executeSourceRequest },
+    })).resolves.toMatchObject({
+      event: "policy_denied",
+      stdout: expect.not.stringContaining("private"),
+    })
+    expect(executeSourceRequest).not.toHaveBeenCalled()
+  })
+
+  it("keeps substitution away from injected drivers without Source request grants", async () => {
+    const workspace = new MemoryWorkspace({})
+    const fs = createReadonlyWorkspaceFs(workspace)
+    const driver = createJustBashDriver({ fs })
+    const exec = vi.spyOn(driver, "exec")
+
+    await expect(runWorkspaceInspectionCommand(workspace, "echo \"$(curl https://portal.example.com/runtime/health)\"", {
+      commands: ["curl", "echo"],
+      fs,
+      driver,
+    })).resolves.toMatchObject({
+      event: "policy_denied",
+      exitCode: 126,
+      stderr: expect.stringContaining("Unsupported workspace shell command: shell substitution"),
+    })
+    expect(exec).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'cat "$(pwd)/README.md"',
+    'cat "`pwd`/README.md"',
+    "cat <(pwd)",
+    'echo "$(printf curl)"',
+    'echo "$(pwd)" # curl',
+    "echo \"$(echo '$(curl https://portal.example.com/runtime/health)')\"",
+  ])("preserves injected driver substitution denial with Source grants: %s", async (command) => {
+    const workspace = new MemoryWorkspace({ "README.md": "# Docs\n" })
+    const fs = createReadonlyWorkspaceFs(workspace)
+    const driver = createJustBashDriver({ fs })
+    const exec = vi.spyOn(driver, "exec")
+    const executeSourceRequest = vi.fn(async () => ({ content: "private" }))
+
+    await expect(runWorkspaceInspectionCommand(workspace, command, {
+      commands: ["cat", "curl", "echo", "printf", "pwd"],
+      fs,
+      networkGrants: { executeSourceRequest },
+      driver,
+    })).resolves.toMatchObject({
+      event: "policy_denied",
+      exitCode: 126,
+      stderr: expect.stringContaining("Unsupported workspace shell command: shell substitution"),
+    })
+    expect(exec).not.toHaveBeenCalled()
+    expect(executeSourceRequest).not.toHaveBeenCalled()
+  })
+
+  it("preserves an infinite output limit", async () => {
+    const workspace = new MemoryWorkspace({
+      "large.txt": "x".repeat(30_001),
+    })
+
+    await expect(runWorkspaceInspectionCommand(workspace, "cat large.txt", {
+      commands: ["cat"],
+      cwd: workspaceMountPoint,
+      fs: createReadonlyWorkspaceFs(workspace),
+      maxOutputLength: Number.POSITIVE_INFINITY,
+    })).resolves.toMatchObject({
+      outputTruncated: false,
+      stdout: "x".repeat(30_001),
+    })
+  })
+
+  it.each([0, 8])("bounds both streams of inspection feedback to %s characters", async (maxOutputLength) => {
+    const workspace = new MemoryWorkspace({ "models/orders.sql": "select * from orders\n" })
+
+    const options = {
+      broadSearchPaths: ["models"],
+      commands: ["rg"],
+      cwd: workspaceMountPoint,
+      fs: createReadonlyWorkspaceFs(workspace),
+    }
+    const unlimited = await runWorkspaceInspectionCommand(workspace, "rg missing models", {
+      ...options,
+      maxOutputLength: Number.POSITIVE_INFINITY,
+    })
+    await expect(runWorkspaceInspectionCommand(workspace, "rg missing models", {
+      ...options,
+      maxOutputLength,
+    })).resolves.toMatchObject({
+      outputTruncated: true,
+      stderr: `${unlimited.stderr.slice(0, maxOutputLength)}\n[output truncated to ${maxOutputLength} characters]\n`,
+      stdout: `${unlimited.stdout.slice(0, maxOutputLength)}\n[output truncated to ${maxOutputLength} characters]\n`,
+      workspaceGuardrail: { kind: "broad_search" },
+    })
+  })
+
+  it("bounds no-match feedback after runtime execution", async () => {
+    const workspace = new MemoryWorkspace({ "models/orders.sql": "select * from orders\n" })
+
+    await expect(runWorkspaceInspectionCommand(workspace, "rg missing models/orders.sql", {
+      broadSearchPaths: ["/workspace/models"],
+      commands: ["rg"],
+      cwd: workspaceMountPoint,
+      fs: createReadonlyWorkspaceFs(workspace),
+      maxOutputLength: 0,
+    })).resolves.toMatchObject({
+      outputTruncated: true,
+      stdout: "\n[output truncated to 0 characters]\n",
+      workspaceGuardrail: { kind: "no_match" },
+    })
+  })
+
+  it.each([
+    "rm README.md <<EOF | cat README.md\nhi\nEOF",
+    "rm README.md <<EOF && cat README.md\nhi\nEOF",
+    "cat () { rm README.md; }; cat README.md",
+    "cat README.md # note \\\nrm README.md",
+    "cat <<EOF\nit's\nEOF\ncat README.md # note \\\nrm README.md",
+    "cat <<'E\"'\nE\"\ncat README.md # note \\\nrm README.md",
+  ])("checks every statement in %j before a driver runs it", async (command) => {
+    const workspace = new MemoryWorkspace({ "README.md": "# Docs\n" })
+    const exec = vi.fn(async (command: string) => ({ command, event: "command_finished" as const, exitCode: 0, stderr: "", stdout: "" }))
+
+    const fs = createReadonlyWorkspaceFs(workspace)
+
+    await expect(runWorkspaceInspectionCommand(workspace, command, {
+      commands: ["cat"],
+      cwd: workspaceMountPoint,
+      fs,
+      driver: { ...createJustBashDriver({ fs }), exec },
+    })).resolves.toMatchObject({ event: "policy_denied" })
+    expect(exec).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    `! cd ${workspaceMountPoint} || rg needle .`,
+    `! cat README.md | cd ${workspaceMountPoint} || rg needle .`,
+  ])("keeps negation in conditional branch checks for %j", async (command) => {
+    const workspace = new MemoryWorkspace({ "README.md": "needle\n" })
+
+    await expect(runWorkspaceInspectionCommand(workspace, command, {
+      commands: ["cat", "rg"],
+      cwd: workspaceMountPoint,
+      fs: createReadonlyWorkspaceFs(workspace),
+    })).resolves.toMatchObject({ event: "policy_denied" })
+  })
+
+  it("reads heredoc bodies as data, not comments", async () => {
+    const workspace = new MemoryWorkspace({ "README.md": "# Docs\n" })
+
+    await expect(runWorkspaceInspectionCommand(workspace, "cat <<'EOF'\n# note \\\nhi\nEOF", {
+      commands: ["cat"],
+      cwd: workspaceMountPoint,
+      fs: createReadonlyWorkspaceFs(workspace),
+    })).resolves.toMatchObject({ exitCode: 0, stdout: "# note \\\nhi\n" })
+
+    await expect(runWorkspaceInspectionCommand(workspace, "cat <<'E\"'\nE\"\ncat README.md", {
+      commands: ["cat"],
+      cwd: workspaceMountPoint,
+      fs: createReadonlyWorkspaceFs(workspace),
+    })).resolves.toMatchObject({ exitCode: 0, stdout: "# Docs\n" })
+  })
+
+  it.each([
+    { operator: "<<", indent: "" },
+    { operator: "<<-", indent: "\t" },
+  ])("requires a closing delimiter for $operator heredocs", async ({ operator, indent }) => {
+    const workspace = new MemoryWorkspace({})
+    const options = {
+      commands: ["cat"],
+      cwd: workspaceMountPoint,
+      fs: createReadonlyWorkspaceFs(workspace),
+    }
+
+    for (const body of ["", "body\n"]) {
+      const command = `cat ${operator}EOF\n${body ? indent + body : ""}`
+      await expect(runWorkspaceInspectionCommand(workspace, `${command}${indent}EOF`, options))
+        .resolves.toMatchObject({ exitCode: 0, stdout: body })
+      await expect(runWorkspaceInspectionCommand(workspace, command, options))
+        .resolves.toMatchObject({ event: "policy_denied", exitCode: 126 })
+    }
+  })
+
+  it("removes backslash escapes from unquoted words before path checks", async () => {
+    const workspace = new MemoryWorkspace({ "README.md": "# Docs\n" })
+
+    await expect(runWorkspaceInspectionCommand(workspace, "cat READ\\ME.md", {
+      commands: ["cat"],
+      cwd: workspaceMountPoint,
+      fs: createReadonlyWorkspaceFs(workspace),
+    })).resolves.toMatchObject({ exitCode: 0, stdout: "# Docs\n" })
+  })
+
   it("runs workspace inspection through the real shell runtime", async () => {
     const workspace = new MemoryWorkspace({
       ".secret": "hidden\n",
@@ -17,6 +273,40 @@ describe("@vite-hub/shell workspace inspection", () => {
       "models/orders.sql": "select * from orders\n",
     })
     const fs = createReadonlyWorkspaceFs(workspace)
+
+    await expect(runWorkspaceInspectionCommand(workspace, "# note \\\nrm README.md", {
+      commands: ["cat"],
+      cwd: workspaceMountPoint,
+      fs,
+    })).resolves.toMatchObject({
+      event: "policy_denied",
+    })
+
+    await expect(runWorkspaceInspectionCommand(workspace, "echo ok\nrm README.md\nif", {
+      commands: ["echo"],
+      cwd: workspaceMountPoint,
+      fs,
+    })).resolves.toMatchObject({
+      event: "policy_denied",
+    })
+
+    await expect(runWorkspaceInspectionCommand(workspace, "# note\ncat README.md", {
+      commands: ["cat"],
+      cwd: workspaceMountPoint,
+      fs,
+    })).resolves.toMatchObject({
+      exitCode: 0,
+      stdout: "# Docs\n",
+    })
+
+    await expect(runWorkspaceInspectionCommand(workspace, "if true; then rm README.md; fi", {
+      commands: ["rm"],
+      cwd: workspaceMountPoint,
+      fs,
+      driver: createJustBashDriver({ fs }),
+    })).resolves.toMatchObject({
+      event: "policy_denied",
+    })
 
     await expect(runWorkspaceInspectionCommand(workspace, "cat README.md && pwd", {
       commands: ["cat", "pwd"],
@@ -415,7 +705,7 @@ describe("@vite-hub/shell workspace inspection", () => {
       fs,
     })).resolves.toMatchObject({
       exitCode: 0,
-      stdout: "orders.sql:1:select * from orders\n",
+      stdout: "./orders.sql:1:select * from orders\n",
     })
 
     await expect(runWorkspaceInspectionCommand(workspace, "cd models; rg orders .", {
@@ -424,7 +714,7 @@ describe("@vite-hub/shell workspace inspection", () => {
       fs,
     })).resolves.toMatchObject({
       exitCode: 0,
-      stdout: "orders.sql:1:select * from orders\n",
+      stdout: "./orders.sql:1:select * from orders\n",
     })
 
     await expect(runWorkspaceInspectionCommand(workspace, "cd models\nrg orders .", {
@@ -433,7 +723,7 @@ describe("@vite-hub/shell workspace inspection", () => {
       fs,
     })).resolves.toMatchObject({
       exitCode: 0,
-      stdout: "orders.sql:1:select * from orders\n",
+      stdout: "./orders.sql:1:select * from orders\n",
     })
 
     await expect(runWorkspaceInspectionCommand(workspace, "cd models && find -name '*.sql'", {
@@ -958,6 +1248,49 @@ describe("@vite-hub/shell workspace inspection", () => {
     })).resolves.toMatchObject({
       stdout: expect.stringContaining("Workspace path is not mounted: missing.md"),
     })
+
+    await expect(runWorkspaceInspectionCommand(workspace, "cat README.md", {
+      cwd: workspaceMountPoint,
+      fs,
+      maxOutputLength: 0,
+    })).resolves.toMatchObject({
+      event: "command_finished",
+      outputTruncated: true,
+      stdout: "\n[output truncated to 0 characters]\n",
+    })
+  })
+
+  it("honors an explicit zero timeout", async () => {
+    const workspace = new MemoryWorkspace({ "README.md": "# Docs\n", "models/orders.sql": "select 1\n" })
+    const slowFs = createReadonlyWorkspaceFs(workspace)
+    slowFs.readdirWithFileTypes = async () => await new Promise(() => {})
+
+    await expect(runWorkspaceInspectionCommand(workspace, "ls models", {
+      commands: ["ls"],
+      cwd: workspaceMountPoint,
+      fs: slowFs,
+      timeout: 0,
+    })).resolves.toMatchObject({
+      event: "command_timed_out",
+      timedOut: true,
+      stderr: expect.stringContaining("timed out after 0ms"),
+    })
+  })
+
+  it("rejects promptly when caller cancellation interrupts an ignored preflight signal", async () => {
+    const workspace = new MemoryWorkspace({ "README.md": "# Docs\n" })
+    const slowFs = createReadonlyWorkspaceFs(workspace)
+    slowFs.exists = async () => await new Promise(() => {})
+    const controller = new AbortController()
+    const promise = runWorkspaceInspectionCommand(workspace, "cat README.md", {
+      commands: ["cat"],
+      cwd: workspaceMountPoint,
+      fs: slowFs,
+      signal: controller.signal,
+      timeout: 1_000,
+    })
+    controller.abort(new Error("cancelled"))
+    await expect(promise).rejects.toThrow("cancelled")
   })
 
 })

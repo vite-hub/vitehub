@@ -1,10 +1,10 @@
-import { toJsonSchema } from "@valibot/to-json-schema"
+import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { withValibotJsonSchema } from "@vite-hub/internal/valibot"
 
-import { isCallableMember, isRuntimeRecord } from "./internal/runtime-type.ts"
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { copyToolWithOverrides } from "./tool-runtime.ts"
 
-import type { BaseIssue, BaseSchema } from "valibot"
-import type { StandardJSONSchemaV1 } from "@standard-schema/spec"
+import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
 import type { AgentToolSchema, AgentToolSet } from "./types.ts"
 
 type JsonStandardSchema = AgentToolSchema & StandardJSONSchemaV1
@@ -26,43 +26,42 @@ export function hasAgentToolStandardSchema(schema: AgentToolSchema | Record<stri
   }
 }
 
-/** Add JSON Schema conversion to Valibot's Standard Schema validation contract. */
+/** Add JSON Schema conversion to Valibot's Standard Schema validation contract. Providers get draft-07. */
 export function withAgentToolJsonSchema<TSchema extends AgentToolSchema>(schema: TSchema): TSchema {
   if (!hasAgentToolStandardSchema(schema)) return schema
   const standard = schema["~standard"]
   if (!standard) return schema
   // SAFETY: The own marker is checked above; JSON Schema conversion is optional on Standard Schema.
-  if (Object.hasOwn(standard, "jsonSchema") && (standard as Partial<StandardJSONSchemaV1["~standard"]>).jsonSchema) return schema
-  if (standard.vendor !== "valibot") return schema
+  const converts = Object.hasOwn(standard, "jsonSchema") && Boolean((standard as Partial<StandardJSONSchemaV1["~standard"]>).jsonSchema)
   // SAFETY: Valibot exposes async metadata; ownership is checked before reading this optional field.
-  if (Object.hasOwn(schema, "async") && (schema as { async?: unknown }).async === true) {
-    throw new Error("[vitehub] Async Valibot Agent tool schemas cannot be converted to JSON Schema.")
+  if (!converts && standard.vendor === "valibot" && Object.hasOwn(schema, "async") && (schema as { async?: unknown }).async === true) {
+    throw agentDiagnostics.AGENT_TOOL_SCHEMA_ASYNC_VALIBOT()
   }
-  // SAFETY: Valibot marks its synchronous schemas with the Standard Schema vendor value used above.
-  const valibot = schema as BaseSchema<unknown, unknown, BaseIssue<unknown>>
-  const jsonSchema: StandardJSONSchemaV1["~standard"]["jsonSchema"] = {
-    // SAFETY: Valibot's JsonSchema object is a JSON Schema record; its type omits the index signature.
-    input: () => toJsonSchema(valibot, { target: "draft-07", typeMode: "input", errorMode: "ignore" }) as Record<string, unknown>,
-    // SAFETY: Valibot's JsonSchema object is a JSON Schema record; its type omits the index signature.
-    output: () => toJsonSchema(valibot, { target: "draft-07", typeMode: "output", errorMode: "ignore" }) as Record<string, unknown>,
-  }
-  // SAFETY: The wrapper keeps Valibot validation and adds only Standard JSON Schema conversion.
-  return { ...schema, "~standard": { ...standard, jsonSchema } } as TSchema
+  // SAFETY: The own `~standard` marker above makes this branch of AgentToolSchema a Standard Schema.
+  return withValibotJsonSchema(schema as TSchema & StandardSchemaV1, { target: "draft-07" })
+}
+
+/** The JSON Schema inside an AI SDK `jsonSchema()` wrapper, such as the input schema of an MCP client tool. */
+function aiSdkJsonSchema(schema: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (!Reflect.get(schema, Symbol.for("vercel.ai.schema"))) return
+  const jsonSchema: unknown = Reflect.get(schema, "jsonSchema")
+  return isRuntimeRecord(jsonSchema) ? jsonSchema : undefined
 }
 
 export function agentToolJsonSchema(schema: AgentToolSchema | undefined, direction: "input" | "output"): Record<string, unknown> | undefined {
   if (!schema) return
   const normalized = withAgentToolJsonSchema(schema)
   if (!Object.hasOwn(normalized, "~standard") || !normalized["~standard"]) {
-    // SAFETY: The alternate AgentToolSchema branch is a JSON Schema object.
-    return normalized as Record<string, unknown>
+    // SAFETY: The alternate AgentToolSchema branch is a JSON Schema object or an AI SDK schema wrapper.
+    const schemaObject = normalized as Record<string, unknown>
+    return aiSdkJsonSchema(schemaObject) ?? schemaObject
   }
   // SAFETY: The own Standard Schema marker is checked above; optional conversion metadata is checked below.
   const standard = (normalized as JsonStandardSchema)["~standard"]
   if (!Object.hasOwn(standard, "jsonSchema") || !standard.jsonSchema) return
   // SAFETY: Runtime feature detection checks the Standard JSON Schema method before calling it.
   const jsonSchema = standard.jsonSchema[direction]
-  return isCallableMember(jsonSchema) ? jsonSchema({ target: "draft-07" }) : undefined
+  return typeof jsonSchema === "function" ? jsonSchema({ target: "draft-07" }) : undefined
 }
 
 export function withAgentToolJsonSchemas<TTools extends AgentToolSet>(tools: TTools): TTools {

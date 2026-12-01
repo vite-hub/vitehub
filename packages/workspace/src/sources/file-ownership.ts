@@ -1,6 +1,7 @@
 import { normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { workspaceStoreIdentity } from "../storage/identity.ts"
-import type { WorkspaceStore } from "../core/types.ts"
+import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
+import type { WorkspaceFile, WorkspaceStore } from "../core/types.ts"
 
 // Retain ownership and retirement evidence when metadata persistence is unavailable.
 type OwnerRecord = WorkspaceFileOwner & { removing?: boolean, revision?: string, checkpoint?: string }
@@ -32,7 +33,6 @@ async function beginWorkspaceFileCheckpoint(store: WorkspaceStore, path: string)
   const token = crypto.randomUUID()
   const current = await store.getMeta(checkpointMetaKey(path))
   // SAFETY: The preceding object check establishes the only invariant needed to inspect own metadata keys.
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Checkpoint metadata is an untyped persistence boundary.
   const currentRecord = current && typeof current === "object" ? current as Record<string, unknown> : undefined
   const previous = currentRecord
     ? Object.hasOwn(currentRecord, "committed") && currentRecord.committed === true && Object.hasOwn(currentRecord, "token") ? currentRecord.token
@@ -79,18 +79,13 @@ export async function readWorkspaceFileOwner(store: WorkspaceStore, path: string
   const volatile = volatileOwners.get(workspaceStoreIdentity(store))?.get(fileOwnerMetaKey(path))
   const value = volatile !== undefined ? volatile : await store.getMeta?.(fileOwnerMetaKey(path))
   // SAFETY: The preceding object check establishes the record shape used only for own-key validation below.
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Metadata is an untyped persistence boundary.
   const owner = value && typeof value === "object" ? value as Record<string, unknown> : undefined
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Metadata is an untyped persistence boundary.
   if (!owner || !Object.hasOwn(owner, "workspace") || typeof owner.workspace !== "string"
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Metadata is an untyped persistence boundary.
     || !Object.hasOwn(owner, "source") || typeof owner.source !== "string" || (Object.hasOwn(owner, "digest") && owner.digest !== undefined && typeof owner.digest !== "string")) return undefined
   if (Object.hasOwn(owner, "checkpoint") && owner.checkpoint !== activeCheckpoints.get(workspaceStoreIdentity(store))?.get(normalizeWorkspacePath(path))) {
     const checkpoint = await store.getMeta?.(checkpointMetaKey(path))
     // SAFETY: The object check and own-key guards establish the persistence record shape before values are read.
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Checkpoint metadata is an untyped persistence boundary.
     const checkpointRecord = checkpoint as Record<string, unknown> | undefined
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Checkpoint metadata is an untyped persistence boundary.
     if (!checkpointRecord || typeof checkpointRecord !== "object"
       || !(Object.hasOwn(checkpointRecord, "token") && checkpointRecord.token === owner.checkpoint && Object.hasOwn(checkpointRecord, "committed") && checkpointRecord.committed === true
         || Object.hasOwn(checkpointRecord, "previous") && checkpointRecord.previous === owner.checkpoint)) {
@@ -102,7 +97,7 @@ export async function readWorkspaceFileOwner(store: WorkspaceStore, path: string
   if (Object.hasOwn(owner, "removing") && owner.removing === true) {
     const current = await store.stat(path)
     if (current?.type === "file" && (!Object.hasOwn(owner, "revision") || !owner.revision || !current.revision)) {
-      throw new Error(`[vitehub] Cannot retry interrupted removal without a file revision: ${path}. Inspect the file and remove it explicitly if cleanup is still needed.`)
+      throw workspaceErrorDiagnostics.WORKSPACE_R0074({ message: `[vitehub] Cannot retry interrupted removal without a file revision: ${path}. Inspect the file and remove it explicitly if cleanup is still needed.` })
     }
     const remaining = current?.type === "file" ? await store.readFile(path) : undefined
     if (current?.type !== "file" || !Object.hasOwn(owner, "revision") || current.revision !== owner.revision || !Object.hasOwn(owner, "digest") || !owner.digest || !remaining || await sha256(remaining.content) !== owner.digest) {
@@ -111,7 +106,6 @@ export async function readWorkspaceFileOwner(store: WorkspaceStore, path: string
     }
   }
   // SAFETY: The ownership guard above proves workspace and source are strings before returning the public contract.
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Normalize the optional digest from untyped Store metadata to the owner contract.
   return { workspace: owner.workspace as string, source: owner.source as string, digest: Object.hasOwn(owner, "digest") && typeof owner.digest === "string" ? owner.digest : undefined }
 }
 
@@ -143,6 +137,31 @@ export async function removeWorkspaceOwnedFile(store: WorkspaceStore, path: stri
   await markWorkspaceFileRemoval(store, path)
   await store.rm(path, { force: true })
   await removeWorkspaceFileOwner(store, path)
+}
+
+export async function writeWorkspaceOwnedFiles(store: WorkspaceStore, files: readonly { file: WorkspaceFile, owner: WorkspaceFileOwner }[]): Promise<void> {
+  const keys = files.map(({ file }) => fileOwnerMetaKey(file.path))
+  const written = new Set<string>()
+  try {
+    await store.writeFiles!(files.map(({ file }) => file), Object.fromEntries(files.map(({ owner }, index) => [keys[index], owner])), path => { written.add(path) })
+    const owners = volatileOwners.get(workspaceStoreIdentity(store))
+    for (const key of keys) owners?.delete(key)
+  }
+  catch (error) {
+    const failures: unknown[] = []
+    for (const { file } of files) {
+      if (!written.has(file.path)) continue
+      try {
+        await store.rm(file.path, { force: true })
+        await removeWorkspaceFileOwner(store, file.path)
+      }
+      catch (rollbackError) {
+        failures.push(rollbackError)
+      }
+    }
+    if (failures.length) throw new AggregateError([error, ...failures], "Workspace batch write and rollback failed.")
+    throw error
+  }
 }
 
 // Call inside the Store mutation queue so rollback cannot undo another Source write.

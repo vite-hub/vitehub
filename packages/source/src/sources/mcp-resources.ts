@@ -1,12 +1,12 @@
-import { createEffectBoundary } from "@vite-hub/internal/effect"
-import { Effect } from "effect"
+import { abortable } from "@vite-hub/internal/abort"
 
 import { sourceError } from "../core/errors.ts"
 import { normalizeSafeSourcePath } from "../core/path.ts"
-import { matchesAny } from "./path.ts"
+import { createPathMatcher, matchesAny } from "./path.ts"
 
 import type { FileSource, SourceCacheOptions, SourceContent, SourceContext } from "../core/types.ts"
 import type { SSEClientTransportOptions } from "@modelcontextprotocol/sdk/client/sse.js"
+import type { AnnotationsSchema, BlobResourceContentsSchema, ResourceContentsSchema } from "@modelcontextprotocol/sdk/types.js"
 import type { StreamableHTTPClientTransportOptions } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js"
 import { sourceErrorDiagnostics } from "../error-diagnostics.ts"
@@ -127,10 +127,7 @@ interface ResourceEntry<TKey extends string = string> {
   resource: McpResourceDescriptor
 }
 
-const mcpEffectBoundary = createEffectBoundary({
-  aggregateMessage: "[vitehub] MCP Resource Source operation failed for multiple reasons.",
-  interruptionMessage: "[vitehub] MCP Resource Source operation was interrupted.",
-})
+const mcpInterruptedMessage = "[vitehub] MCP Resource Source operation was interrupted."
 
 function isMcpResourcesClient(value: unknown): value is McpResourcesClient {
   return typeof value === "object"
@@ -155,7 +152,6 @@ function isMcpTransport(value: unknown): value is McpResourcesTransport {
 }
 
 function isMcpTransportConfig(value: unknown): value is Exclude<McpResourcesTransportConfig, McpResourcesTransport> {
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Transport configs cross the MCP configuration boundary and require object validation.
   return typeof value === "object"
     && value !== null
     && Object.hasOwn(value, "url")
@@ -163,14 +159,12 @@ function isMcpTransportConfig(value: unknown): value is Exclude<McpResourcesTran
 }
 
 function hasDeclaredProperty(value: unknown, key: PropertyKey): value is object {
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Capability lookup requires an object before inspecting its own fields and prototypes.
   if (typeof value !== "object" || value === null) return false
   if (Object.hasOwn(value, key)) return true
   let prototype = Object.getPrototypeOf(value)
   while (prototype && prototype !== Object.prototype) {
     if (Object.hasOwn(prototype, key)) {
       const constructor = Object.hasOwn(prototype, "constructor") ? prototype.constructor : undefined
-      // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Only class constructors can declare inherited MCP capabilities; plain functions can forge prototype links.
       return typeof constructor === "function"
         && constructor.prototype === prototype
         && /^class\b/.test(Function.prototype.toString.call(constructor))
@@ -181,7 +175,6 @@ function hasDeclaredProperty(value: unknown, key: PropertyKey): value is object 
 }
 
 function hasDeclaredFunction(value: unknown, key: PropertyKey): boolean {
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- MCP methods must be callable before they cross the client or transport boundary.
   return hasDeclaredProperty(value, key) && typeof Reflect.get(value, key) === "function"
 }
 
@@ -229,28 +222,31 @@ async function withMcpClient<T>(
   request: McpResourcesRequestOptions | undefined,
   callback: (client: McpResourcesClient, request: McpResourcesRequestOptions) => Promise<T>,
 ) {
-  const effect = Effect.flatMap(
-    mcpEffectBoundary.tryPromise(() => resolveMcpServer(server, ctx)),
-    (resolved) => {
-      if (isMcpResourcesClient(resolved)) {
-        return mcpEffectBoundary.tryPromise(
-          signal => callback(resolved, withRequestSignal(request, signal)),
-        )
-      }
-      return Effect.acquireUseRelease(
-        mcpEffectBoundary.tryPromise(() => createMcpClient(resolved)),
-        ({ client, transport }) => mcpEffectBoundary.tryPromise(
-          signal => client.connect(transport, { signal }),
-        ).pipe(
-          Effect.andThen(mcpEffectBoundary.tryPromise(
-            signal => callback(client, withRequestSignal(request, signal)),
-          )),
-        ),
-        ({ client }) => mcpEffectBoundary.tryPromise(() => client.close?.()),
-      )
-    },
-  )
-  return await mcpEffectBoundary.run(effect, { signal: ctx.abortSignal })
+  const signal = ctx.abortSignal && request?.signal
+    ? AbortSignal.any([ctx.abortSignal, request.signal])
+    : ctx.abortSignal ?? request?.signal
+  const requestSignal = signal ?? new AbortController().signal
+  const resolved = await abortable(signal, mcpInterruptedMessage, () => resolveMcpServer(server, { ...ctx, abortSignal: signal }))
+  if (isMcpResourcesClient(resolved)) {
+    return await abortable(signal, mcpInterruptedMessage, () => callback(resolved, withRequestSignal(request, requestSignal)))
+  }
+  const { client, transport } = await createMcpClient(resolved)
+  let result: T
+  try {
+    await abortable(signal, mcpInterruptedMessage, () => client.connect(transport, { signal: requestSignal }))
+    result = await abortable(signal, mcpInterruptedMessage, () => callback(client, withRequestSignal(request, requestSignal)))
+  }
+  catch (error) {
+    try {
+      await client.close?.()
+    }
+    catch (closeError) {
+      throw new AggregateError([error, closeError], "[vitehub] MCP Resource Source operation failed for multiple reasons.")
+    }
+    throw error
+  }
+  await client.close?.()
+  return result
 }
 
 function extensionForMimeType(mimeType: string | undefined) {
@@ -308,15 +304,154 @@ function resourceWithContentMimeType(resource: McpResourceDescriptor, contents: 
   return mimeType ? { ...resource, mimeType } : resource
 }
 
-function resourceKey<TKey extends string>(resource: McpResourceDescriptor, options: McpResourcesSourceOptions<TKey>) {
-  const resolved = options.path?.(resource) ?? defaultResourcePath(resource)
+function resourceKey<TKey extends string>(
+  resource: McpResourceDescriptor,
+  options: McpResourcesSourceOptions<TKey>,
+  resolved = options.path?.(resource) ?? defaultResourcePath(resource),
+) {
   return normalizeSafeSourcePath(resolved) as TKey
 }
 
-function shouldInclude(path: string, options: Pick<McpResourcesSourceOptions, "ignore" | "include">) {
-  if (options.include && !matchesAny(path, options.include)) return false
-  if (options.ignore && matchesAny(path, options.ignore)) return false
+function isIgnoredBeforeContentRead(
+  resource: McpResourceDescriptor,
+  candidate: string,
+  options: Pick<McpResourcesSourceOptions, "ignore" | "path">,
+  matchesIgnore: (path: string) => boolean,
+) {
+  if (!options.ignore) return false
+  if (options.path || resource.mimeType || candidate.split("/").at(-1)?.includes(".")) {
+    return matchesIgnore(candidate)
+  }
+  const patterns = Array.isArray(options.ignore) ? options.ignore : [options.ignore]
+  return patterns.some(pattern => (pattern === "**" || pattern === "**/*") && matchesAny(candidate, pattern))
+}
+
+type McpRecord = Record<PropertyKey, unknown>
+
+function isRecord(value: unknown): value is McpRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function isMcpString(value: unknown): value is string {
+  return typeof value === "string"
+}
+
+function isDenseArray(value: unknown): value is unknown[] {
+  if (!Array.isArray(value)) return false
+  for (let index = 0; index < value.length; index++) {
+    if (!Object.hasOwn(value, index)) return false
+  }
   return true
+}
+
+function isOwnMcpString(value: McpRecord, key: PropertyKey): boolean {
+  return Object.hasOwn(value, key) && isMcpString(Reflect.get(value, key))
+}
+
+function hasOptionalMcpString(value: McpRecord, key: PropertyKey): boolean {
+  return hasOptionalMcpField(value, key, isMcpString)
+}
+
+function hasOptionalMcpField(value: McpRecord, key: PropertyKey, validate: (field: unknown) => boolean): boolean {
+  if (!Reflect.has(value, key)) return true
+  if (!Object.hasOwn(value, key)) return false
+  const field = Reflect.get(value, key)
+  return field === undefined || validate(field)
+}
+
+function isMcpNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value)
+}
+
+interface McpSchemas {
+  AnnotationsSchema: typeof AnnotationsSchema
+  BlobResourceContentsSchema: typeof BlobResourceContentsSchema
+  ResourceContentsSchema: typeof ResourceContentsSchema
+}
+
+let mcpSchemas: Promise<McpSchemas> | undefined
+function loadMcpSchemas(): Promise<McpSchemas> {
+  return mcpSchemas ??= import("@modelcontextprotocol/sdk/types.js")
+}
+
+function isMcpMetadata(value: unknown, schemas: McpSchemas): boolean {
+  return schemas.ResourceContentsSchema.shape._meta.safeParse(value).success
+}
+
+function isMcpArrayOf(value: unknown, validate: (entry: unknown) => boolean): boolean {
+  return isDenseArray(value) && value.every(validate)
+}
+
+function isResourceAnnotations(value: unknown, schemas: McpSchemas): boolean {
+  return isRecord(value)
+    && hasOptionalMcpField(value, "audience", audience => isMcpArrayOf(audience, role => role === "assistant" || role === "user"))
+    && hasOptionalMcpString(value, "lastModified")
+    && hasOptionalMcpField(value, "priority", isMcpNumber)
+    && schemas.AnnotationsSchema.safeParse(value).success
+}
+
+function isResourceIcon(value: unknown): boolean {
+  return isRecord(value)
+    && isOwnMcpString(value, "src")
+    && hasOptionalMcpString(value, "mimeType")
+    && hasOptionalMcpField(value, "sizes", sizes => isMcpArrayOf(sizes, isMcpString))
+    && hasOptionalMcpField(value, "theme", theme => theme === "dark" || theme === "light")
+}
+
+function isResourceDescriptor(value: unknown, schemas: McpSchemas): value is McpResourceDescriptor {
+  return isRecord(value)
+    && isOwnMcpString(value, "name")
+    && isOwnMcpString(value, "uri")
+    && hasOptionalMcpString(value, "mimeType")
+    && hasOptionalMcpString(value, "title")
+    && hasOptionalMcpString(value, "description")
+    && hasOptionalMcpField(value, "size", isMcpNumber)
+    && hasOptionalMcpField(value, "_meta", meta => isMcpMetadata(meta, schemas))
+    && hasOptionalMcpField(value, "annotations", annotations => isResourceAnnotations(annotations, schemas))
+    && hasOptionalMcpField(value, "icons", icons => isMcpArrayOf(icons, isResourceIcon))
+}
+
+function isResourceContent(value: unknown, schemas: McpSchemas): value is McpResourceContent {
+  if (!isRecord(value)
+    || !isOwnMcpString(value, "uri")
+    || !hasOptionalMcpString(value, "mimeType")
+    || !hasOptionalMcpField(value, "_meta", meta => isMcpMetadata(meta, schemas))) return false
+  const hasTextKey = Object.hasOwn(value, "text")
+  const hasBlobKey = Object.hasOwn(value, "blob")
+  const hasText = hasTextKey && isMcpString(Reflect.get(value, "text"))
+  const hasBlob = hasBlobKey && schemas.BlobResourceContentsSchema.safeParse(value).success
+  return hasText !== hasBlob && (!hasTextKey || hasText) && (!hasBlobKey || hasBlob)
+}
+
+function parseResourceListPage(value: unknown, schemas: McpSchemas): { nextCursor?: string, resources: McpResourceDescriptor[] } {
+  if (!isRecord(value)) {
+    throw sourceError("[vitehub] mcpResources server returned an invalid listResources response.")
+  }
+  if (!Object.hasOwn(value, "resources") || (Reflect.has(value, "nextCursor") && !Object.hasOwn(value, "nextCursor"))) {
+    throw sourceError("[vitehub] mcpResources server returned an invalid listResources response.")
+  }
+  const resources = Reflect.get(value, "resources")
+  const nextCursor = Object.hasOwn(value, "nextCursor") ? Reflect.get(value, "nextCursor") : undefined
+  if (!isDenseArray(resources) || resources.some(resource => !isResourceDescriptor(resource, schemas)) || (nextCursor !== undefined && !isMcpString(nextCursor))) {
+    throw sourceError("[vitehub] mcpResources server returned an invalid listResources response.")
+  }
+  // SAFETY: Every resource field declared by McpResourceDescriptor has passed validation.
+  return { nextCursor, resources: resources as McpResourceDescriptor[] }
+}
+
+function parseResourceContents(value: unknown, schemas: McpSchemas): McpResourceContent[] {
+  if (!isRecord(value)) {
+    throw sourceError("[vitehub] mcpResources server returned an invalid readResource response.")
+  }
+  if (!Object.hasOwn(value, "contents")) {
+    throw sourceError("[vitehub] mcpResources server returned an invalid readResource response.")
+  }
+  const contents = Reflect.get(value, "contents")
+  if (!isDenseArray(contents) || contents.some(content => !isResourceContent(content, schemas))) {
+    throw sourceError("[vitehub] mcpResources server returned an invalid readResource response.")
+  }
+  // SAFETY: Every content entry is an object with the string URI required by the MCP response contract.
+  return contents as McpResourceContent[]
 }
 
 async function listAllResources(client: McpResourcesClient, request: McpResourcesRequestOptions | undefined) {
@@ -330,8 +465,9 @@ async function listAllResources(client: McpResourcesClient, request: McpResource
       }
       seenCursors.add(cursor)
     }
-    const page = await client.listResources(cursor === undefined ? undefined : { cursor }, request)
-    resources.push(...page.resources)
+    const response = await client.listResources(cursor === undefined ? undefined : { cursor }, request)
+    const page = parseResourceListPage(response, await loadMcpSchemas())
+    for (const resource of page.resources) resources.push(resource)
     cursor = page.nextCursor
   } while (cursor !== undefined)
   return resources
@@ -342,7 +478,8 @@ async function readResourceContents(
   resource: McpResourceDescriptor,
   request: McpResourcesRequestOptions | undefined,
 ) {
-  return (await client.readResource({ uri: resource.uri }, request)).contents
+  const response = await client.readResource({ uri: resource.uri }, request)
+  return parseResourceContents(response, await loadMcpSchemas())
 }
 
 async function createEntries<TKey extends string>(
@@ -352,17 +489,21 @@ async function createEntries<TKey extends string>(
 ) {
   const entries: ResourceEntry<TKey>[] = []
   const seen = new Map<string, string>()
+  const matchesInclude = createPathMatcher(options.include)
+  const matchesIgnore = options.ignore ? createPathMatcher(options.ignore) : () => false
   for (const resource of resources) {
+    const candidate = resourceKey(resource, options)
+    if (isIgnoredBeforeContentRead(resource, candidate, options, matchesIgnore)) continue
     let contents: McpResourceContent[] | undefined
     let resolvedResource = resource
     if (client && resourcePathNeedsContentMimeType(resource, options)) {
       contents = await readResourceContents(client, resource, options.request)
       resolvedResource = resourceWithContentMimeType(resource, contents)
     }
-    const key = resourceKey(resolvedResource, options)
-    if (!shouldInclude(key, options)) continue
+    const key = resourceKey(resolvedResource, options, options.path ? candidate : undefined)
+    if (!matchesInclude(key) || matchesIgnore(key)) continue
     const existingUri = seen.get(key)
-    if (existingUri) {
+    if (seen.has(key)) {
       throw sourceError(`[vitehub] mcpResources produced duplicate path ${JSON.stringify(key)} for ${JSON.stringify(existingUri)} and ${JSON.stringify(resource.uri)}.`)
     }
     seen.set(key, resource.uri)
@@ -386,9 +527,7 @@ function decodeBase64(value: string) {
 }
 
 function contentToSourceContent(content: McpResourceContent): SourceContent {
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Remote MCP text content must be an own string field before decoding.
   if (Object.hasOwn(content, "text") && "text" in content && typeof content.text === "string") return content.text
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Remote MCP binary content must be an own string field before base64 decoding.
   if (Object.hasOwn(content, "blob") && "blob" in content && typeof content.blob === "string") return decodeBase64(content.blob)
   return ""
 }

@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Builds playground/vite for one provider with offline-safe placeholder env.
-// Real env vars always win - placeholders only fill gaps so PR CI needs no cloud account.
 import { spawnSync } from "node:child_process"
 import { parseArgs } from "node:util"
 import { resolve } from "node:path"
@@ -22,8 +20,8 @@ const PLACEHOLDERS = {
     KV_REST_API_TOKEN: "local-placeholder",
     KV_REST_API_URL: "https://localhost.invalid",
     TURSO_AUTH_TOKEN: "local-placeholder",
-    TURSO_DATABASE_URL: "file:.vitehub/local-e2e.db",
-    VITEHUB_WORKSPACE_BLOB_PREFIX: "vitehub/workspace-local/vite",
+    TURSO_DATABASE_URL: "http://127.0.0.1:8080",
+    VITEHUB_WORKSPACE_BLOB_PREFIX: "local/vite",
   },
 }
 
@@ -31,7 +29,7 @@ export function buildPlayground(provider, { mode = "e2e" } = {}) {
   if (!(provider in PLACEHOLDERS)) {
     throw new Error(`[vitehub] Unknown provider "${provider}". Expected cloudflare | vercel.`)
   }
-  const env = { ...PLACEHOLDERS[provider], ...process.env, VITEHUB_HOSTING: provider, VITEHUB_VITE_MODE: mode }
+  const env = { ...PLACEHOLDERS[provider], ...process.env, VITEHUB_HOST: provider, VITEHUB_VITE_MODE: mode }
   const result = spawnSync("vp", ["build"], { cwd: resolve(repoRoot, "playground/vite"), env, stdio: "inherit" })
   if (result.status !== 0) {
     throw new Error(`[vitehub] playground build failed for provider "${provider}" (exit ${result.status}).`)

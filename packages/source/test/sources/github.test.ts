@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { github } from "../../src/github.ts"
-import { clearSources, registerSources, useSource } from "../../src/index.ts"
+import { github, useSource } from "../../src/index.ts"
+import { clearSources, registerSources } from "../../src/internal/registry.ts"
 import { createGitHubCacheKey, githubAuthenticationScope } from "../../src/sources/github/cache.ts"
-import { createTarGz, jsonResponse, stubGitHubSource } from "./fixtures/github.ts"
+import { createTarGz, isArchiveRequest, jsonResponse, repositoryResponse, requestAuthorization, stubGitHubSource } from "./fixtures/github.ts"
 
 const loadGitArchiveFiles = vi.hoisted(() => vi.fn())
 
@@ -13,16 +13,55 @@ vi.mock("../../src/sources/github/git.ts", async (importOriginal) => ({
 }))
 
 beforeEach(() => {
+  vi.stubEnv("VITEHUB_GITHUB_TOKEN", undefined)
+  vi.stubEnv("FORGES_GITHUB_TOKEN", undefined)
   loadGitArchiveFiles.mockReset()
   loadGitArchiveFiles.mockRejectedValue(new Error("git unavailable"))
 })
 
 afterEach(() => {
   clearSources()
+  vi.unstubAllEnvs()
   vi.unstubAllGlobals()
 })
 
 describe("@vite-hub/source GitHub source", () => {
+  it.each([
+    {
+      action: async (source: ReturnType<typeof github>) => await source.getKeys({ rootDir: process.cwd() }),
+      description: "repository",
+      response: repositoryResponse("https://api.github.com/repos/acme/app", null),
+      ref: undefined,
+      url: "https://api.github.com/repos/acme/app",
+    },
+    {
+      action: async (source: ReturnType<typeof github>) => await source.getKeys({ rootDir: process.cwd() }),
+      description: "commit",
+      response: { sha: null },
+      ref: undefined,
+      url: "https://api.github.com/repos/acme/app/commits/main",
+    },
+    {
+      action: async (source: ReturnType<typeof github>) => await source.getMeta?.("README.md", { rootDir: process.cwd() }),
+      description: "content",
+      response: { type: "file" },
+      ref: "main",
+      url: "https://api.github.com/repos/acme/app/contents/README.md?ref=main",
+    },
+  ])("rejects malformed successful GitHub $description responses", async ({ action, description, ref, response, url }) => {
+    vi.stubGlobal("fetch", vi.fn(async (request: string | URL | Request) => {
+      const requestUrl = String(request)
+      if (requestUrl === url) return jsonResponse(response)
+      if (requestUrl === "https://api.github.com/repos/acme/app") return jsonResponse(repositoryResponse(requestUrl))
+      if (requestUrl.endsWith("/commits/main")) return jsonResponse({ sha: "latest-commit-sha" })
+      throw new Error(`Unexpected GitHub request: ${requestUrl}`)
+    }))
+
+    const source = github({ ...(ref ? { ref } : {}), repo: "acme/app" })
+
+    await expect(action(source)).rejects.toThrow(`[vitehub] github(\"acme/app\") returned a malformed ${description} response.`)
+  })
+
   it.each(["docs/..", "../docs", "/docs", "C:/docs", "docs\0secret"])("rejects unsafe configured root %s before any request", (root) => {
     const fetch = vi.fn()
     vi.stubGlobal("fetch", fetch)
@@ -122,11 +161,44 @@ describe("@vite-hub/source GitHub source", () => {
       },
     ])
     expect(loadGitArchiveFiles).toHaveBeenCalledWith(expect.objectContaining({
+      credentials: { password: "github-token", url: "https://github.com/acme/app.git", username: "x-access-token" },
       ref: "main",
-      repo: "acme/app",
       sparsePatterns: ["docs/**"],
-      token: "github-token",
     }))
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("preserves materialized item order and byte references, including empty content", async () => {
+    vi.stubGlobal("fetch", vi.fn())
+    const bytes = new Uint8Array([0, 255, 128])
+    const empty = new Uint8Array()
+    loadGitArchiveFiles.mockResolvedValue([
+      { content: bytes, key: "docs/z.bin", path: "docs/z.bin", ref: "main", sha: "checkout-sha" },
+      { content: empty, key: "docs/a.bin", path: "docs/a.bin", ref: "main", sha: "checkout-sha" },
+    ])
+    const docs = github({ include: ["docs/**"], ref: "main", repo: "acme/app" })
+    const ctx = { rootDir: process.cwd() }
+
+    const items = await docs.getItems?.(ctx)
+    expect(items?.map(item => item.key)).toEqual(["docs/z.bin", "docs/a.bin"])
+    expect(items?.[0]?.content).toBe(bytes)
+    expect(items?.[1]?.content).toBe(empty)
+    expect((await docs.getItem("docs/z.bin", ctx)).content).toBe(bytes)
+    expect((await docs.getItem("docs/a.bin", ctx)).content).toBe(empty)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each(["getItem", "getItems"] as const)("rejects %s when materialized content is missing", async (method) => {
+    vi.stubGlobal("fetch", vi.fn())
+    loadGitArchiveFiles.mockResolvedValue([
+      { key: "docs/missing.md", path: "docs/missing.md", ref: "main", sha: "checkout-sha" },
+    ])
+    const docs = github({ include: ["docs/**"], ref: "main", repo: "acme/app" })
+    const ctx = { rootDir: process.cwd() }
+
+    const result = method === "getItem" ? docs.getItem("docs/missing.md", ctx) : docs.getItems?.(ctx)
+    expect(result).toBeInstanceOf(Promise)
+    await expect(result).rejects.toThrow('[vitehub] github("acme/app") did not include archive content for "docs/missing.md".')
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -171,7 +243,7 @@ describe("@vite-hub/source GitHub source", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
       const requestUrl = String(url)
       if (requestUrl === "https://api.github.com/repos/acme/app") {
-        return jsonResponse({ default_branch: "main" })
+        return jsonResponse(repositoryResponse(requestUrl))
       }
       if (requestUrl.endsWith("/commits/main")) {
         return jsonResponse({ sha: "first-commit" })
@@ -305,6 +377,21 @@ describe("@vite-hub/source GitHub source", () => {
     await expect(dbt.read("models/marts/orders.sql")).resolves.toBe("select 1\n")
   })
 
+  it("downloads the public archive without the token when the token is rate limited", async () => {
+    stubGitHubSource({
+      "docs/README.md": "# Docs\n",
+    }, { apiStatus: 403 })
+
+    const docs = github({ auth: "limited-token", repo: "acme/app", root: "docs" })
+
+    await expect(docs.getKeys({ rootDir: process.cwd() })).resolves.toEqual(["README.md"])
+    const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => isArchiveRequest(url))
+    expect(archiveCalls.map(([url, init]) => [String(url), requestAuthorization(init)])).toEqual([
+      ["https://api.github.com/repos/acme/app/tarball/main", "Bearer limited-token"],
+      ["https://codeload.github.com/acme/app/tar.gz/main", undefined],
+    ])
+  })
+
   it("uses GitHub archives for source snapshots", async () => {
     stubGitHubSource({
       "dbt/models/marts/orders.sql": "select 1\n",
@@ -358,6 +445,21 @@ describe("@vite-hub/source GitHub source", () => {
     expect(contentsCalls).toHaveLength(1)
   })
 
+  it("treats a GitHub directory as missing metadata and rejects it as an item", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      const requestUrl = String(url)
+      if (requestUrl.includes("/contents/docs/guide?ref=main")) return jsonResponse([{ path: "docs/guide/setup.md", sha: "sha-setup", type: "file" }])
+      if (requestUrl.endsWith("/git/blobs/undefined")) return jsonResponse({ message: "Invalid sha" }, 422)
+      throw new Error(`Unexpected GitHub request: ${requestUrl}`)
+    }))
+
+    const docs = github({ ref: "main", repo: "acme/app", root: "docs" })
+    const ctx = { abortSignal: new AbortController().signal, rootDir: process.cwd() }
+
+    await expect(docs.getMeta?.("guide", ctx)).resolves.toBeUndefined()
+    await expect(docs.getItem("guide", ctx)).rejects.toThrow("expected \"docs/guide\" to be a file")
+  })
+
   it("caches GitHub metadata reads when provider cache is configured", async () => {
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
@@ -393,6 +495,98 @@ describe("@vite-hub/source GitHub source", () => {
 
     const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("https://codeload.github.com/"))
     expect(archiveCalls).toHaveLength(1)
+  })
+
+  describe.each([false, true])("metadata fallback cancellation with cache=%s", (cached) => {
+    it.each(["metadata", "archive"])("keeps shared I/O running when one waiter cancels during %s", async (phase) => {
+      let finishMetadata!: (response: Response) => void
+      const metadataResponse = new Promise<Response>((resolve) => {
+        finishMetadata = resolve
+      })
+      let finishArchive!: (response: Response) => void
+      const archiveResponse = new Promise<Response>((resolve) => {
+        finishArchive = resolve
+      })
+      let startMetadata!: () => void
+      const metadataStarted = new Promise<void>((resolve) => {
+        startMetadata = resolve
+      })
+      let startArchive!: () => void
+      const archiveStarted = new Promise<void>((resolve) => {
+        startArchive = resolve
+      })
+      const repo = `acme/metadata-cancellation-${cached}-${phase}`
+      const requestSignals: (AbortSignal | null | undefined)[] = []
+      const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        requestSignals.push(init?.signal)
+        if (String(url).includes("/contents/")) {
+          startMetadata()
+          return await metadataResponse
+        }
+        if (isArchiveRequest(url)) {
+          startArchive()
+          return await archiveResponse
+        }
+        throw new Error(`Unexpected GitHub request: ${url}`)
+      })
+      vi.stubGlobal("fetch", fetch)
+      const docs = github({ auth: false, cache: cached ? { maxAge: 3600 } : false, ref: "main", repo, root: "docs" })
+      const canceled = new AbortController()
+      const active = new AbortController()
+      const canceledMetadata = docs.getMeta?.("README.md", { abortSignal: canceled.signal, rootDir: process.cwd() })
+      const activeMetadata = docs.getMeta?.("README.md", { abortSignal: active.signal, rootDir: process.cwd() })
+      await metadataStarted
+      if (phase === "archive") {
+        finishMetadata(jsonResponse({ message: "rate limited" }, 429))
+        await archiveStarted
+      }
+
+      canceled.abort()
+      await expect(canceledMetadata).rejects.toBe(canceled.signal.reason)
+      if (phase === "metadata") finishMetadata(jsonResponse({ message: "rate limited" }, 429))
+      await archiveStarted
+      expect(requestSignals.every(signal => !signal?.aborted)).toBe(true)
+      finishArchive(new Response(createTarGz({ "docs/README.md": "# Docs\n" })))
+
+      await expect(activeMetadata).resolves.toEqual({ ref: "main", sha: "main" })
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+        `https://api.github.com/repos/${repo}/contents/docs/README.md?ref=main`,
+        `https://codeload.github.com/${repo}/tar.gz/main`,
+      ])
+      expect(loadGitArchiveFiles).toHaveBeenCalledOnce()
+      expect(loadGitArchiveFiles).toHaveBeenCalledWith(expect.objectContaining({ signal: undefined }))
+    })
+  })
+
+  it.each(["file", "revision"])("cancels an in-flight nonshared %s request", async (operation) => {
+    let startRequest!: () => void
+    const started = new Promise<void>((resolve) => {
+      startRequest = resolve
+    })
+    const aborted = vi.fn()
+    const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const signal = init?.signal
+      if (!signal) throw new Error("Missing caller signal")
+      return await new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => {
+          aborted()
+          reject(signal.reason)
+        }, { once: true })
+        startRequest()
+      })
+    })
+    vi.stubGlobal("fetch", fetch)
+    const docs = github({ auth: false, ref: "main", repo: "acme/app" })
+    const controller = new AbortController()
+    const ctx = { abortSignal: controller.signal, rootDir: process.cwd() }
+    const result = operation === "file" ? docs.getItem("README.md", ctx) : docs.resolveRevision?.(ctx)
+    await started
+
+    controller.abort()
+
+    await expect(result).rejects.toBe(controller.signal.reason)
+    expect(aborted).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledOnce()
   })
 
   it("does not hide invalid GitHub refs as missing metadata", async () => {
@@ -458,33 +652,69 @@ describe("@vite-hub/source GitHub source", () => {
     await expect(useSource("docs").read("café.md" as any)).resolves.toBe("# Café\n")
   })
 
-  it("sends GitHub auth on archive fallback requests", async () => {
+  it("sends GitHub auth to the API tarball but not to the codeload redirect", async () => {
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
-    }, { apiStatus: 403 })
+    })
 
     registerSources({ docs: github({ auth: () => "github-token", repo: "acme/app", root: "docs" }) })
 
     await expect(useSource("docs").keys()).resolves.toEqual(["README.md"])
 
-    const archiveCall = vi.mocked(fetch).mock.calls.find(([url]) => String(url).startsWith("https://codeload.github.com/"))
-    expect((archiveCall?.[1]?.headers as Record<string, string> | undefined)?.authorization).toBe("Bearer github-token")
+    const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => isArchiveRequest(url))
+    expect(archiveCalls.map(([url, init]) => [String(url), requestAuthorization(init)])).toEqual([
+      ["https://api.github.com/repos/acme/app/tarball/latest-commit-sha", "Bearer github-token"],
+      ["https://codeload.github.com/acme/app/legacy.tar.gz/latest-commit-sha?token=signed", undefined],
+    ])
   })
 
   it("awaits async GitHub auth before requests", async () => {
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
-    }, { apiStatus: 403 })
+    })
 
     registerSources({ docs: github({ auth: async () => "github-token", repo: "acme/app", root: "docs" }) })
 
     await expect(useSource("docs").keys()).resolves.toEqual(["README.md"])
 
-    const archiveCall = vi.mocked(fetch).mock.calls.find(([url]) => String(url).startsWith("https://codeload.github.com/"))
-    expect((archiveCall?.[1]?.headers as Record<string, string> | undefined)?.authorization).toBe("Bearer github-token")
+    expect(vi.mocked(fetch).mock.calls.every(([url, init]) => String(url).startsWith("https://codeload.github.com/") || requestAuthorization(init) === "Bearer github-token")).toBe(true)
   })
 
-  it("omits GitHub auth when auth is explicitly false", async () => {
+  it.each([
+    ["VITEHUB_GITHUB_TOKEN", "vitehub-token"],
+    ["FORGES_GITHUB_TOKEN", "forges-token"],
+  ])("reads Server Env %s when auth is omitted", async (name, token) => {
+    vi.stubEnv(name, token)
+    vi.stubEnv("GITHUB_TOKEN", "ignored-token")
+    stubGitHubSource({ "README.md": "# Readme\n" })
+
+    await expect(github({ ref: "main", repo: "acme/app" }).getKeys({ rootDir: process.cwd() })).resolves.toEqual(["README.md"])
+
+    const tarballCall = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith("/tarball/main"))
+    expect(requestAuthorization(tarballCall?.[1])).toBe(`Bearer ${token}`)
+  })
+
+  it("prefers VITEHUB_GITHUB_TOKEN and ignores GITHUB_TOKEN", async () => {
+    vi.stubEnv("VITEHUB_GITHUB_TOKEN", "vitehub-token")
+    vi.stubEnv("FORGES_GITHUB_TOKEN", "forges-token")
+    stubGitHubSource({ "README.md": "# Readme\n" })
+
+    await github({ ref: "main", repo: "acme/app" }).getKeys({ rootDir: process.cwd() })
+    vi.stubEnv("VITEHUB_GITHUB_TOKEN", undefined)
+    vi.stubEnv("FORGES_GITHUB_TOKEN", undefined)
+    vi.stubEnv("GITHUB_TOKEN", "ignored-token")
+    await github({ ref: "main", repo: "acme/app" }).getKeys({ rootDir: process.cwd() })
+
+    const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => isArchiveRequest(url))
+    expect(archiveCalls.map(([url, init]) => [String(url), requestAuthorization(init)])).toEqual([
+      ["https://api.github.com/repos/acme/app/tarball/main", "Bearer vitehub-token"],
+      ["https://codeload.github.com/acme/app/legacy.tar.gz/main?token=signed", undefined],
+      ["https://codeload.github.com/acme/app/tar.gz/main", undefined],
+    ])
+  })
+
+  it("omits GitHub auth and Server Env when auth is explicitly false", async () => {
+    vi.stubEnv("VITEHUB_GITHUB_TOKEN", "vitehub-token")
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
     }, { apiStatus: 403 })
@@ -493,25 +723,24 @@ describe("@vite-hub/source GitHub source", () => {
 
     await expect(useSource("docs").keys()).resolves.toEqual(["README.md"])
 
-    const headers = vi.mocked(fetch).mock.calls.map(([, init]) => init?.headers as Record<string, string> | undefined)
-    expect(headers.every(header => header?.authorization === undefined)).toBe(true)
+    expect(vi.mocked(fetch).mock.calls.every(([, init]) => requestAuthorization(init) === undefined)).toBe(true)
   })
 
   it("keys GitHub archive cache by the resolved auth token", async () => {
     let token = "first-token"
     vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const requestUrl = String(url)
-      const authorization = (init?.headers as Record<string, string> | undefined)?.authorization
+      const authorization = requestAuthorization(init)
 
       if (requestUrl === "https://api.github.com/repos/acme/private") {
-        return jsonResponse({ default_branch: "main" })
+        return jsonResponse(repositoryResponse(requestUrl))
       }
 
       if (requestUrl.endsWith("/commits/main")) {
         return jsonResponse({ sha: authorization === "Bearer first-token" ? "first-commit" : "second-commit" })
       }
 
-      if (requestUrl.startsWith("https://codeload.github.com/")) {
+      if (isArchiveRequest(requestUrl)) {
         const file = authorization === "Bearer first-token" ? "first.md" : "second.md"
         return new Response(createTarGz({ [file]: `${file}\n` }))
       }
@@ -527,8 +756,8 @@ describe("@vite-hub/source GitHub source", () => {
 
     await expect(useSource("docs").keys()).resolves.toEqual(["second.md"])
 
-    const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("https://codeload.github.com/"))
-    expect(archiveCalls.map(([, init]) => (init?.headers as Record<string, string> | undefined)?.authorization)).toEqual([
+    const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => isArchiveRequest(url))
+    expect(archiveCalls.map(([, init]) => requestAuthorization(init))).toEqual([
       "Bearer first-token",
       "Bearer second-token",
     ])
@@ -538,17 +767,17 @@ describe("@vite-hub/source GitHub source", () => {
     const tokens = ["first-token", "second-token"]
     vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const requestUrl = String(url)
-      const authorization = (init?.headers as Record<string, string> | undefined)?.authorization
+      const authorization = requestAuthorization(init)
 
       if (requestUrl === "https://api.github.com/repos/acme/private") {
-        return jsonResponse({ default_branch: "main" })
+        return jsonResponse(repositoryResponse(requestUrl))
       }
 
       if (requestUrl.endsWith("/commits/main")) {
         return jsonResponse({ sha: "first-commit" })
       }
 
-      if (requestUrl.startsWith("https://codeload.github.com/")) {
+      if (isArchiveRequest(requestUrl)) {
         expect(authorization).toBe("Bearer first-token")
         return new Response(createTarGz({ "first.md": "first\n" }))
       }
@@ -560,8 +789,8 @@ describe("@vite-hub/source GitHub source", () => {
 
     await expect(useSource("github").read("first.md")).resolves.toBe("first\n")
 
-    const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("https://codeload.github.com/"))
-    expect(archiveCalls.map(([, init]) => (init?.headers as Record<string, string> | undefined)?.authorization)).toEqual([
+    const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => isArchiveRequest(url))
+    expect(archiveCalls.map(([, init]) => requestAuthorization(init))).toEqual([
       "Bearer first-token",
     ])
     expect(tokens).toEqual(["second-token"])
@@ -572,13 +801,13 @@ describe("@vite-hub/source GitHub source", () => {
     vi.mocked(fetch).mockImplementation(async (url: string | URL | Request, init?: RequestInit) => {
       const requestUrl = String(url)
       if (requestUrl === "https://api.github.com/repos/acme/app") {
-        return jsonResponse({ default_branch: "main" })
+        return jsonResponse(repositoryResponse(requestUrl))
       }
       if (requestUrl.endsWith("/commits/main")) {
         return jsonResponse({ sha: "latest-commit-sha" })
       }
-      if (requestUrl.startsWith("https://codeload.github.com/")) {
-        expect((init?.headers as Record<string, string> | undefined)?.authorization).toBe("Bearer token")
+      if (isArchiveRequest(requestUrl)) {
+        expect(requestAuthorization(init)).toBe("Bearer token")
         return new Response(createTarGz({ "metadata.xml": "<metadata />\n" }))
       }
       throw new Error(`Unexpected GitHub request: ${requestUrl}`)
@@ -668,5 +897,47 @@ describe("@vite-hub/source GitHub source", () => {
 
     const archiveCalls = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("https://codeload.github.com/"))
     expect(archiveCalls).toHaveLength(2)
+  })
+
+  it("lists only the keys of the Source among the paths that a compare changed", async () => {
+    const modified = (filename: string, previous?: string) => ({ filename, status: previous ? "renamed" : "modified", ...previous ? { previous_filename: previous } : {} })
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      const requestUrl = String(url)
+      if (requestUrl.includes("/compare/a...b")) {
+        return jsonResponse({
+          status: "ahead",
+          total_commits: 2,
+          commits: [{ sha: "c1" }, { sha: "c2" }],
+          files: [modified("docs/hello.md"), modified("docs/drafts/ignore.md"), modified("docs/image.png"), modified("docs/.vitehub/config.json"), modified("other/outside.md")],
+        })
+      }
+      if (requestUrl.includes("/commits/c1?")) return jsonResponse({ files: [modified("docs/hello.md"), modified("docs/drafts/moved.md", "docs/kept.md")] })
+      if (requestUrl.includes("/commits/c2?")) return jsonResponse({ files: [modified("docs/published.md", "docs/drafts/draft.md"), modified("docs/logo.svg")] })
+      throw new Error(`Unexpected GitHub request: ${requestUrl}`)
+    }))
+
+    const docs = github({ ref: "main", repo: "acme/app", root: "docs", include: "**/*.md", ignore: "drafts/**" })
+
+    expect((await docs.changes("a", "b"))?.toSorted()).toEqual(["hello.md", "kept.md", "published.md"])
+  })
+
+  it("lists only the keys of the Source among the files of a pull request on every page", async () => {
+    const page = (filenames: string[]) => filenames.map(filename => ({ filename, status: "modified" }))
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      const requestUrl = new URL(String(url))
+      if (!requestUrl.pathname.endsWith("/pulls/7/files")) throw new Error(`Unexpected GitHub request: ${requestUrl}`)
+      if (requestUrl.searchParams.get("page") === "1") return jsonResponse(page([...Array.from({ length: 98 }, (_, index) => `docs/drafts/${index}.md`), "docs/a.md", "docs/a.png"]))
+      return jsonResponse([
+        { filename: "docs/b.md", previous_filename: "docs/drafts/b.md", status: "renamed" },
+        { filename: "docs/drafts/c.md", previous_filename: "docs/c.md", status: "renamed" },
+        { filename: "docs/gone.md", status: "removed" },
+        { filename: "docs/.vitehub/config.json", status: "modified" },
+        { filename: "other/d.md", status: "added" },
+      ])
+    }))
+
+    const docs = github({ ref: "main", repo: "acme/app", root: "docs", include: "**/*.md", ignore: "drafts/**" })
+
+    expect(await docs.pullChanges(7)).toEqual(["a.md", "b.md"])
   })
 })

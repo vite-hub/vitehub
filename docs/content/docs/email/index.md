@@ -1,97 +1,165 @@
 ---
 title: Email
+layout: landing
 navigation.title: Overview
-description: Send outbound transactional email through a provider-neutral driver contract, with dynamic Markdown composition and safe test capture.
+description: Send email from your server through Resend or Cloudflare, and write messages as Markdown or Vue templates.
 navigation.order: 1
 icon: i-lucide-mail
 ---
 
-::product-hero{tagline="One message contract for transactional email: the Vite config selects Resend or Cloudflare Email, and routes stay unchanged." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
-  :::code-group
-  ```ts [server/api/send-welcome.post.ts]
-  import renderWelcome from '#vitehub/emails/welcome'
-  import { renderEmailMarkdown } from 'vite-hub/email/markdown'
-  import { email } from 'vite-hub/email/server'
+::product-hero{tagline="Send email from your server through Resend or Cloudflare, and write messages as Markdown or Vue templates." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
+  :hero-figure{name="email"}
+::
 
-  export async function sendWelcome(name: string, to: string) {
-    const markdown = await renderWelcome({ user: { name } })
-    const body = await renderEmailMarkdown(markdown)
+::code-tree{feature="email"}
+```ts [server/api/welcome.post.ts]
+import { defineEventHandler } from 'h3'
+import { email } from 'vite-hub/email'
 
-    return await email.send({
-      ...body,
-      from: 'verified-sender@example.com',
-      to,
-      subject: 'Your workspace is ready',
-    })
-  }
-  ```
+export default defineEventHandler(async () => {
+  // Render server/emails/welcome.md. TypeScript checks `data` against the template.
+  const [error, sent] = await email.send({
+    template: 'welcome',
+    data: { user: { name: 'Ada' } },
+    from: 'verified-sender@example.com',
+    to: 'ada@example.com',
+  })
+  if (error) throw error
+  return sent
+})
+```
 
-  ```md [server/emails/welcome.md]
-  # Welcome {{ data.user.name }}
+```md [server/emails/welcome.md]
+---
+subject: Welcome, {{ data.user.name }}
+---
 
-  Your workspace is ready.
-  ```
+# Welcome {{ data.user.name }}
 
-  ```ts [vite.config.ts]
-  import { vitehub } from 'vite-hub'
-  import { env } from 'vite-hub/env'
-  import { defineConfig } from 'vite'
+Your workspace is ready.
+```
 
-  export default defineConfig({
-    plugins: [vitehub({
-      preset: 'node',
-      email: {
-        driver: 'resend',
-        options: { apiKey: env({ secret: true, source: env.source('RESEND_API_KEY') }) },
+:::framework{name="Nuxt"}
+```ts [nuxt.config.ts]
+import { env } from 'vite-hub/env'
+
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    host: 'node',
+    // Resend sends the email
+    email: {
+      driver: 'resend',
+      // The server reads the key when it sends
+      options: {
+        apiKey: env({
+          secret: true,
+          source: env.source('RESEND_API_KEY'),
+        }),
       },
-    })],
-  })
-  ```
+    },
+  },
+})
+```
+:::
+:::framework{name="Nitro"}
+```ts [vite.config.ts]
+import { vitehub } from 'vite-hub'
+import { env } from 'vite-hub/env'
+import { defineConfig } from 'vite'
+import { nitro } from 'nitro/vite'
 
-  ```ts [server/agents/mailer.ts]
-  import { defineAgent } from 'vite-hub/agent'
-  import { email } from 'vite-hub/agent/capabilities'
+export default defineConfig({
+  plugins: [vitehub({
+    host: 'node',
+    // Resend sends the email
+    email: {
+      driver: 'resend',
+      // The server reads the key when it sends
+      options: {
+        apiKey: env({
+          secret: true,
+          source: env.source('RESEND_API_KEY'),
+        }),
+      },
+    },
+  }), nitro()],
+})
+```
+:::
+:::framework{name="Vite"}
+```ts [vite.config.ts]
+import { vitehub } from 'vite-hub'
+import { env } from 'vite-hub/env'
+import { defineConfig } from 'vite'
 
-  export default defineAgent({
-    driver: { model: 'openai/gpt-5.1-mini' },
-    capabilities: [
-      email({
-        from: 'support@example.com',
-        recipients: [
-          'customer@example.net',
-          'owner@example.com',
-        ],
-        policy: 'require-approval',
-      }),
-    ],
+export default defineConfig({
+  plugins: [vitehub({
+    host: 'node',
+    // Resend sends the email
+    email: {
+      driver: 'resend',
+      // The server reads the key when it sends
+      options: {
+        apiKey: env({
+          secret: true,
+          source: env.source('RESEND_API_KEY'),
+        }),
+      },
+    },
+  })],
+})
+```
+:::
+
+```ts [test/welcome.test.ts]
+import { expect, it } from 'vitest'
+import { createTestEmail } from 'vite-hub/email/test'
+
+// Check an email without sending it
+it('sends the welcome email', async () => {
+  const mail = createTestEmail()
+  await mail.send({
+    from: 'hello@example.com',
+    to: 'you@example.com',
+    subject: 'Welcome',
+    text: 'Hello',
   })
-  ```
+  expect(mail.messages[0]?.subject).toBe('Welcome')
+})
+```
+::
+
+::product-features
+  :::product-feature-item{title="Pick a provider in one place" icon="i-lucide-sliders-horizontal" to="/docs/email/configure#configure-vite"}
+  Choose Resend or Cloudflare Email in your Vite config. Your routes stay the same.
+  :::
+
+  :::product-feature-item{title="Keys stay out of your code" icon="i-lucide-shield-check" to="/docs/email/get-started#provide-the-resend-secret"}
+  The server reads your API key from an environment variable when it sends.
+  :::
+
+  :::product-feature-item{title="Write emails in Markdown or Vue" icon="i-lucide-files" to="/docs/email/server-api#send-a-template"}
+  Files in `server/emails` become typed templates. `email.send({ template, data })` renders HTML and text.
+  :::
+
+  :::product-feature-item{title="See each email while you develop" icon="i-lucide-inbox" to="/docs/email/hosts#development-outbox"}
+  In `vite dev`, each email stays in an outbox. `remote: true` also sends it through the provider.
+  :::
+
+  :::product-feature-item{title="Test without sending" icon="i-lucide-flask-conical" to="/docs/email/server-api#test-without-delivery"}
+  `createTestEmail()` keeps messages in memory for your tests to check.
+  :::
+
+  :::product-feature-item{title="Clear errors, no double sends" icon="i-lucide-circle-alert" to="/docs/email/limits-and-errors#handle-delivery-errors"}
+  Each failure has an `EMAIL_*` code. Email does not retry, so nothing sends twice by mistake.
   :::
 ::
 
+::agent-only{skill="email"}
+Use Email for outbound transactional messages. Email keeps delivery behind a provider-neutral driver and supports Markdown and Vue templates with a text fallback.
 
-::product-features
-  :::product-feature-item{title="Config picks the driver, runtime keeps the secret" icon="i-lucide-sliders-horizontal" to="/docs/email/configure"}
-  `driver` is `resend` or `cloudflare-email`; the key resolves at runtime.
-  :::
+Keep recipients, sender identity, and delivery authorization in application policy. Use test capture or a local driver before sending to real recipients.
 
-  :::product-feature-item{title="Markdown files in server/emails become typed imports" icon="i-lucide-files" to="/docs/email/server-api#compose-dynamic-markdown"}
-  Each file becomes a typed `#vitehub/emails/<name>` import.
-  :::
-
-  :::product-feature-item{title="Every send in vite dev is recorded" icon="i-lucide-terminal" to="/docs/email/hosts#development-outbox"}
-  The outbox records each `email.send()`; `deliver: false` skips the provider.
-  :::
-
-  :::product-feature-item{title="A test client captures messages without delivery" icon="i-lucide-play-circle" to="/docs/email/server-api#test-without-delivery"}
-  `createTestEmail()` returns a client with an isolated in-memory mailbox.
-  :::
-
-  :::product-feature-item{title="An Agent sends plain text to allowed addresses" icon="i-lucide-bot" to="/docs/email/agent-capability"}
-  The sender is fixed; recipients outside `recipients` deny the call.
-  :::
-
-  :::product-feature-item{title="Delivery errors stay explicit" icon="i-lucide-circle-alert" to="/docs/email/limits-and-errors"}
-  Email maps failures to `EMAIL_*` codes and does not retry.
-  :::
+Prove rendered HTML and text output, a rejected address, and the provider response. Do not claim delivery from a queued request alone.
 ::

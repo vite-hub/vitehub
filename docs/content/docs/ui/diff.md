@@ -3,61 +3,81 @@ title: Diff
 description: "Render unified patches, file comparisons, parsed diffs, and merge conflicts with Pierre."
 navigation.order: 37
 navigation.group: Agent work
-icon: i-ph-file-code-light
+icon: i-lucide-file-code
 ---
 
-The diff components are Vue adapters for Pierre's `@pierre/diffs` views. They use Nuxt UI backgrounds, borders, radius, typography, and semantic colors. Pierre owns parsing, syntax highlighting, selection, and rendering. Use them to review the changes an Agent made.
+The diff components wrap Pierre's `@pierre/diffs` views for Vue. Use them to review the changes an Agent made. Pierre parses, highlights, selects, and renders. The look follows your Nuxt UI theme.
 
-::component-preview{name="PatchDiffExample"}
+::example{name="PatchDiffExample" height=18}
 ::
+
+## Installation
+
+Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the components. In Vue with Vite, import them from `vite-hub/ui`:
+
+```ts
+import { FileDiff, MultiFileDiff, PatchDiff, UnresolvedFile } from "vite-hub/ui";
+```
+
+[Helpers](#helpers) and types come from `vite-hub/ui`.
 
 ## Usage
 
-Render a unified patch:
-
-```vue
-<AgentPatchDiff :patch="patch" />
+```ts
+import { PatchDiff } from "vite-hub/ui";
 ```
 
-| Component             | Input                                   | Use it when                                          |
-| --------------------- | --------------------------------------- | ---------------------------------------------------- |
-| `AgentPatchDiff`      | A unified patch string                  | You have `git diff` output for one file.             |
-| `AgentMultiFileDiff`  | Two `FileContents` values               | You have the old and new file contents.              |
-| `AgentFileDiff`       | Parsed `FileDiffMetadata`               | You already parsed the patch, or hydrate partial diffs. |
-| `AgentUnresolvedFile` | A `FileContents` with conflict markers  | You show a merge conflict with resolution controls.  |
+```vue
+<template>
+  <PatchDiff :patch="patch" />
+</template>
+```
 
-Nuxt registers every component. In Vue with Vite, import them from `@vite-hub/ui` or from a focused entry such as `@vite-hub/ui/agent-patch-diff`. Syntax highlighting loads only when a code view first renders.
+Pick the component that matches your input:
 
-## Examples
+| Component        | Input                                   | Use it when                                          |
+| ---------------- | --------------------------------------- | ---------------------------------------------------- |
+| `PatchDiff`      | A unified patch string                  | `git diff` output for one file. |
+| `MultiFileDiff`  | Two `FileContents` values               | The old and new file contents. |
+| `FileDiff`       | Parsed `FileDiffMetadata`               | A parsed patch, or partial diffs to hydrate. |
+| `UnresolvedFile` | A `FileContents` with conflict markers  | A merge conflict with resolution controls. |
 
-### Compare two files
+## Features
 
-Pass `null` for the missing side of an added or deleted file. Set `options.diffStyle` to `'split'` or `'unified'`.
+- Four views: a unified patch, two file versions, a parsed diff, and a merge conflict.
+- The theme follows Nuxt UI backgrounds, borders, radius, typography, and semantic colors.
+- Syntax highlighting loads only when a code view first renders.
+- Split and unified layouts with `options.diffStyle`.
+- `selectedLines` highlights a range from app state, and `scrollToSelectedLines` scrolls to it.
 
-::component-preview{name="MultiFileDiffExample"}
+## Compare Two Files
+
+For an added or deleted file, pass `null` for the missing side. Set `options.diffStyle` to `'split'` or `'unified'`.
+
+::example{name="MultiFileDiffExample" height=24}
 ::
 
-### Parsed diffs
+## Parsed Diffs
 
-Parse a multi-file patch once with `parsePatchFiles()`, then render each file from its metadata.
+Parse a multi-file patch once with `parsePatchFiles()`, then render each file.
 
-::component-preview{name="FileDiffExample"}
+::example{name="FileDiffExample" height=24}
 ::
 
-### Merge conflict
+## Merge Conflict
 
-`AgentUnresolvedFile` renders conflict markers with controls to resolve each conflict.
+`UnresolvedFile` shows conflict markers with controls to resolve each one.
 
-::component-preview{name="UnresolvedFileExample"}
+::example{name="UnresolvedFileExample" height=8}
 ::
 
 ## Helpers
 
-The package re-exports Pierre's `getSingularPatch`, `parseDiffFromFile`, and `parsePatchFiles`, and the types `FileContents`, `FileDiffMetadata`, `FileDiffOptions`, `DiffLineAnnotation`, `SelectedLineRange`, and `UnresolvedFileOptions`.
+The package re-exports Pierre's `getSingularPatch`, `parseDiffFromFile`, and `parsePatchFiles`, and the types `FileContents`, `FileDiffMetadata`, `FileDiffOptions`, `DiffLineAnnotation`, `SelectedLineRange`, and `UnresolvedFileOptions`. `@vite-hub/ui` exports them, and `@vite-hub/ui/diffs` exports them without the components, for an app that installs the `@vitehub/code-view` registry item.
 
 ## Styling
 
-The default theme maps Pierre's CSS properties to Nuxt UI's `--ui-*` properties. Override a ViteHub property on one view when a product needs a different look:
+The default theme maps Pierre's CSS properties to Nuxt UI's `--ui-*` properties. Override a ViteHub property on one view for a different look:
 
 ```css
 .review-diff {
@@ -66,47 +86,64 @@ The default theme maps Pierre's CSS properties to Nuxt UI's `--ui-*` properties.
 }
 ```
 
-Pass Pierre's `theme` option for different syntax token colors. Backgrounds and diff colors still follow the application theme.
+Pass Pierre's `theme` option for other syntax colors. Backgrounds and diff colors still follow the app theme.
 
-## API reference
+## Accessibility
 
-The diff components accept Pierre's options and annotations. See the Pierre types for the option fields.
+- ViteHub turns off pointer line selection. Set `selectedLines` to highlight a range from app state.
+- Unchanged lines are always expanded, so no context hides in collapsed hunks.
+- Keep Pierre's file header, or add a heading, so readers know which file changed.
 
-### AgentPatchDiff
+## API Reference
 
-#### Props
+The components take Pierre's options and annotations. See the Pierre types for option fields. Other attributes go to the Pierre view. Each root has a `data-slot`: `patch-diff`, `multi-file-diff`, `file-diff`, or `unresolved-file`. Each component exports its props type, such as `PatchDiffProps`.
 
-| Prop              | Type                                 | Default  | Description                                    |
-| ----------------- | ------------------------------------ | -------- | ---------------------------------------------- |
-| `patch`           | `string`                             | Required | A unified patch for one file.                  |
-| `options`         | `FileDiffOptions`                    |          | Layout, themes, headers, interactions, and hydration. |
-| `lineAnnotations` | `DiffLineAnnotation[]`               |          | Application content on diff lines.             |
-| `selectedLines`   | `SelectedLineRange \| null`          |          | The selected line range. Controlled when set.  |
+### PatchDiff
 
-### AgentMultiFileDiff
+Renders one file from a unified patch.
 
 #### Props
 
 | Prop              | Type                                 | Default  | Description                                    |
 | ----------------- | ------------------------------------ | -------- | ---------------------------------------------- |
-| `oldFile`         | `FileContents \| null`               | Required | The old file. `null` for an added file.        |
-| `newFile`         | `FileContents \| null`               | Required | The new file. `null` for a deleted file.       |
-| `options`         | `FileDiffOptions`                    |          | Layout, themes, headers, interactions, and hydration. |
-| `lineAnnotations` | `DiffLineAnnotation[]`               |          | Application content on diff lines.             |
-| `selectedLines`   | `SelectedLineRange \| null`          |          | The selected line range. Controlled when set.  |
+| `patch`           | `string`                             | Required | A one-file unified patch. |
+| `options`         | `FileDiffOptions`                    |          | Layout, themes, headers, interactions, hydration. |
+| `lineAnnotations` | `DiffLineAnnotation[]`               |          | Your line content. |
+| `selectedLines`   | `SelectedLineRange \| null`          |          | Selected line range. Controlled when set. |
+| `scrollToSelectedLines` | `boolean`                      | `false`  | Scrolls to `selectedLines` for each new diff or range. |
 
-### AgentFileDiff
+### MultiFileDiff
+
+Renders the diff between two versions of one file.
+
+#### Props
+
+| Prop              | Type                                 | Default  | Description                                    |
+| ----------------- | ------------------------------------ | -------- | ---------------------------------------------- |
+| `oldFile`         | `FileContents \| null`               | Required | Old file, `null` if added. |
+| `newFile`         | `FileContents \| null`               | Required | New file, `null` if deleted. |
+| `options`         | `FileDiffOptions`                    |          | Layout, themes, headers, interactions, hydration. |
+| `lineAnnotations` | `DiffLineAnnotation[]`               |          | Your line content. |
+| `selectedLines`   | `SelectedLineRange \| null`          |          | Selected line range. Controlled when set. |
+| `scrollToSelectedLines` | `boolean`                      | `false`  | Scrolls to `selectedLines` for each new diff or range. |
+
+### FileDiff
+
+Renders one file from parsed diff metadata.
 
 #### Props
 
 | Prop              | Type                                 | Default  | Description                                    |
 | ----------------- | ------------------------------------ | -------- | ---------------------------------------------- |
 | `fileDiff`        | `FileDiffMetadata`                   | Required | A parsed file diff.                            |
-| `options`         | `FileDiffOptions`                    |          | Layout, themes, headers, interactions, and hydration. |
-| `lineAnnotations` | `DiffLineAnnotation[]`               |          | Application content on diff lines.             |
-| `selectedLines`   | `SelectedLineRange \| null`          |          | The selected line range. Controlled when set.  |
+| `options`         | `FileDiffOptions`                    |          | Layout, themes, headers, interactions, hydration. |
+| `lineAnnotations` | `DiffLineAnnotation[]`               |          | Your line content. |
+| `selectedLines`   | `SelectedLineRange \| null`          |          | Selected line range. Controlled when set. |
+| `scrollToSelectedLines` | `boolean`                      | `false`  | Scrolls to `selectedLines` for each new diff or range. |
 
-### AgentUnresolvedFile
+### UnresolvedFile
+
+Renders merge conflict markers with resolution controls.
 
 #### Props
 
@@ -114,16 +151,9 @@ The diff components accept Pierre's options and annotations. See the Pierre type
 | ----------------- | ------------------------------------ | -------- | ---------------------------------------------- |
 | `file`            | `FileContents`                       | Required | A file with conflict markers.                  |
 | `options`         | `UnresolvedFileOptions`              |          | Pierre options for the conflict view.          |
-| `lineAnnotations` | `DiffLineAnnotation[]`               |          | Application content on lines.                  |
-| `selectedLines`   | `SelectedLineRange \| null`          |          | The selected line range. Controlled when set.  |
-
-Other attributes go to the Pierre view.
-
-## Accessibility
-
-- ViteHub turns off pointer line selection. Set `selectedLines` to highlight a range from application state.
-- Diff views always expand unchanged lines, so no context hides behind collapsed hunks.
-- Keep Pierre's file header, or add your own heading, so readers know which file changed.
+| `lineAnnotations` | `DiffLineAnnotation[]`               |          | Your line content. |
+| `selectedLines`   | `SelectedLineRange \| null`          |          | Selected line range. Controlled when set. |
+| `scrollToSelectedLines` | `boolean`                      | `false`  | Scrolls to `selectedLines` for each new diff or range. |
 
 ## Related
 

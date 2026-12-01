@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer"
 import { posix } from "node:path"
 
 import type {
@@ -49,14 +50,34 @@ function createReadonlyError() {
   return shellErrorDiagnostics.SHELL_R0014({ message: "[vitehub] Workspace filesystem is read-only." })
 }
 
-function toShellContent(content: ShellContent): Uint8Array {
-  return typeof content === "string" ? new TextEncoder().encode(content) : content
+function toShellContent(content: ShellContent, encoding?: BufferEncoding): Uint8Array {
+  if (typeof content !== "string") return content
+  if (encoding === "base64") {
+    const decoded = atob(content)
+    const bytes = new Uint8Array(decoded.length)
+    for (let index = 0; index < decoded.length; index++) bytes[index] = decoded.charCodeAt(index)
+    return bytes
+  }
+  if (encoding === "hex") {
+    const bytes = new Uint8Array(content.length / 2)
+    for (let index = 0; index < content.length; index += 2) {
+      bytes[index / 2] = Number.parseInt(content.slice(index, index + 2), 16)
+    }
+    return bytes
+  }
+  if (encoding === "binary" || encoding === "latin1") {
+    if (content.length <= 65536) return Uint8Array.from(content, char => char.charCodeAt(0))
+    const bytes = new Uint8Array(content.length)
+    for (let index = 0; index < content.length; index++) bytes[index] = content.charCodeAt(index)
+    return bytes
+  }
+  return new TextEncoder().encode(content)
 }
 
 function decodeContent(content: Uint8Array, encoding?: BufferEncoding | null) {
   if (encoding === "base64") return Buffer.from(content).toString("base64")
   if (encoding === "hex") return Buffer.from(content).toString("hex")
-  if (encoding === "ascii" || encoding === "latin1") return Buffer.from(content).toString(encoding)
+  if (encoding === "latin1" || encoding === "binary") return Buffer.from(content).toString(encoding)
   return new TextDecoder().decode(content)
 }
 
@@ -80,9 +101,14 @@ function statFromEntry(entry: ShellStat | ShellEntry): FsStat {
   }
 }
 
-async function copyWorkspacePath(workspace: WritableShellWorkspace, from: string, to: string) {
+function isMissingWorkspacePath(error: unknown) {
+  return error instanceof Error && /Workspace (?:path|file) does not exist:/.test(error.message)
+}
+
+async function copyWorkspacePath(workspace: WritableShellWorkspace, from: string, to: string, missingDirectory?: () => Error) {
   const source = await workspace.stat(from)
   if (source.type === "file") {
+    if (missingDirectory) throw missingDirectory()
     await workspace.writeFile(to, await workspace.readFile(from, { encoding: "binary" }))
     return
   }
@@ -107,6 +133,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   readonly writeFs: boolean
   #paths = [workspaceMountPoint]
   #refreshPromise: Promise<void> | undefined
+  #refreshAgain = false
 
   constructor(
     private readonly workspace: ReadonlyShellWorkspace | WritableShellWorkspace,
@@ -125,18 +152,22 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     return toShellContent(content)
   }
 
-  async writeFile(path: string, content: FileContent, _options?: WriteFileOptions | BufferEncoding): Promise<void> {
+  async writeFile(path: string, content: FileContent, options?: WriteFileOptions | BufferEncoding): Promise<void> {
     const workspace = this.#requireWritable()
-    await workspace.writeFile(this.#toRelativePath(path), content)
+    const encoding = typeof options === "string" ? options : options?.encoding
+    await workspace.writeFile(this.#toRelativePath(path), encoding ? toShellContent(content, encoding) : content)
     await this.#refreshPaths()
   }
 
-  async appendFile(path: string, content: FileContent, _options?: WriteFileOptions | BufferEncoding): Promise<void> {
+  async appendFile(path: string, content: FileContent, options?: WriteFileOptions | BufferEncoding): Promise<void> {
     const workspace = this.#requireWritable()
     const relativePath = this.#toRelativePath(path)
-    const existing = await workspace.readFile(relativePath, { encoding: "binary" } satisfies ShellReadFileOptions).catch(() => new Uint8Array())
+    const existing = await workspace.readFile(relativePath, { encoding: "binary" } satisfies ShellReadFileOptions).catch(async (error: unknown) => {
+      if (await workspace.exists(relativePath)) throw error
+      return new Uint8Array()
+    })
     const current = toShellContent(existing)
-    const next = toShellContent(content)
+    const next = toShellContent(content, typeof options === "string" ? options : options?.encoding)
     const merged = new Uint8Array(current.byteLength + next.byteLength)
     merged.set(current, 0)
     merged.set(next, current.byteLength)
@@ -147,6 +178,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   async exists(path: string): Promise<boolean> {
     try {
       const relativePath = this.#toRelativePath(path)
+      if (!relativePath) return true
       return await this.workspace.exists(relativePath)
     }
     catch {
@@ -155,16 +187,24 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   }
 
   async stat(path: string): Promise<FsStat> {
-    const absolutePath = this.#resolveFromRoot(path)
-    if (absolutePath === workspaceMountPoint) {
+    const relativePath = this.#toRelativePath(path)
+    if (!relativePath) {
       return statFromEntry({ path: "", type: "directory" })
     }
-    return statFromEntry(await this.workspace.stat(this.#toRelativePath(absolutePath)))
+    return statFromEntry(await this.workspace.stat(relativePath).catch((error: unknown) => {
+      if (!isMissingWorkspacePath(error)) throw error
+      throw shellErrorDiagnostics.SHELL_PATH_NOT_FOUND({ cause: error, message: `[vitehub] ENOENT: no such file or directory, stat '${this.#resolveFromRoot(path)}'` })
+    }))
   }
 
   async mkdir(path: string, options?: MkdirOptions): Promise<void> {
     const workspace = this.#requireWritable()
-    await workspace.mkdir(this.#toRelativePath(path), { recursive: options?.recursive })
+    const relativePath = this.#toRelativePath(path)
+    if (!relativePath) {
+      if (options?.recursive) return
+      throw shellErrorDiagnostics.SHELL_R0023({ message: `[vitehub] Workspace directory already exists: "${path}".` })
+    }
+    await workspace.mkdir(relativePath, { recursive: options?.recursive })
     await this.#refreshPaths()
   }
 
@@ -195,15 +235,22 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
 
   async cp(src: string, dest: string, _options?: CpOptions): Promise<void> {
     const workspace = this.#requireWritable()
-    await copyWorkspacePath(workspace, this.#toRelativePath(src), this.#toRelativePath(dest))
+    await copyWorkspacePath(workspace, this.#toRelativePath(src), this.#toRelativePath(dest), this.#missingDirectory(dest))
     await this.#refreshPaths()
   }
 
   async mv(src: string, dest: string): Promise<void> {
     const workspace = this.#requireWritable()
-    const from = this.#toRelativePath(src)
-    const to = this.#toRelativePath(dest)
-    await copyWorkspacePath(workspace, from, to)
+    const from = this.#toRelativePath(src).replace(/\/$/, "")
+    const to = this.#toRelativePath(dest).replace(/\/$/, "")
+    if (from === to) {
+      if (from) await workspace.stat(from)
+      return
+    }
+    if (!from || to.startsWith(`${from}/`)) {
+      throw shellErrorDiagnostics.SHELL_R0022({ message: `[vitehub] Cannot move Workspace path "${src}" into itself, "${dest}".` })
+    }
+    await copyWorkspacePath(workspace, from, to, this.#missingDirectory(dest))
     await workspace.rm(from, { recursive: true, force: true })
     await this.#refreshPaths()
   }
@@ -278,28 +325,37 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     return this.resolvePath(workspaceMountPoint, path)
   }
 
+  #missingDirectory(path: string) {
+    if (!path.endsWith("/")) return undefined
+    return () => shellErrorDiagnostics.SHELL_PATH_NOT_FOUND({ message: `[vitehub] ENOTDIR: not a directory, '${this.#resolveFromRoot(path)}'` })
+  }
+
   #toRelativePath(path: string) {
     const absolutePath = this.#resolveFromRoot(path)
     if (absolutePath === workspaceMountPoint) return ""
-    return absolutePath.slice(`${workspaceMountPoint}/`.length)
+    return absolutePath.slice(`${workspaceMountPoint}/`.length).replace(/\/$/, "")
   }
 
   async #refreshPaths() {
-    this.#refreshPromise ||= (async () => {
-      const entries = await this.workspace.list("", { recursive: true })
-      this.#paths = [
-        workspaceMountPoint,
-        ...entries
-          .map(entry => entry.path ? `${workspaceMountPoint}/${entry.path}` : workspaceMountPoint)
-          .sort((left, right) => left.localeCompare(right)),
-      ]
-    })()
-    try {
-      await this.#refreshPromise
-    }
-    finally {
-      this.#refreshPromise = undefined
-    }
+    this.#refreshAgain = true
+    this.#refreshPromise ||= Promise.resolve().then(async () => {
+      try {
+        do {
+          this.#refreshAgain = false
+          const entries = await this.workspace.list("", { recursive: true })
+          this.#paths = [
+            workspaceMountPoint,
+            ...entries
+              .map(entry => entry.path ? `${workspaceMountPoint}/${entry.path}` : workspaceMountPoint)
+              .sort((left, right) => left.localeCompare(right)),
+          ]
+        } while (this.#refreshAgain)
+      }
+      finally {
+        this.#refreshPromise = undefined
+      }
+    })
+    await this.#refreshPromise
   }
 }
 

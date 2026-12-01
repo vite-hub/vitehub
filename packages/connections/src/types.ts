@@ -1,8 +1,15 @@
+import type { Result } from "@vite-hub/runtime"
+import * as v from "valibot"
+
+import type { ConnectionsErrorCode } from "./errors.ts"
 import type { EnvAccessContext } from "@vite-hub/env/bridge"
 import type { EnvDatabase } from "@vite-hub/env/database"
 
 /** Maximum name length that fits the Env Bridge `connection/<name>` key. */
 export const CONNECTION_NAME_MAX_LENGTH = 501
+
+/** A Connection name: 1 to 501 characters, without leading or trailing whitespace. */
+export const connectionNameSchema: v.GenericSchema<string> = v.pipe(v.string(), v.minLength(1), v.maxLength(CONNECTION_NAME_MAX_LENGTH), v.check(value => value === value.trim(), "Connection names cannot start or end with whitespace."))
 
 /** Type shape of one provider API method. Generated catalogs describe each method with it. */
 export interface ConnectionMethodSignature {
@@ -35,6 +42,7 @@ export type ConnectionValue = string | (() => string | undefined | Promise<strin
 /** OAuth token endpoint response. */
 export interface ConnectionTokenResponse {
   access_token: string
+  earliest_refresh_at?: number
   expires_in?: number
   id_token?: string
   refresh_token?: string
@@ -47,23 +55,66 @@ export interface ConnectionAccount {
   id: string
 }
 
-/** An OAuth 2.0 provider with authorization code, PKCE, and refresh token support. */
-export interface ConnectionProvider<TApis extends object = object> {
+/**
+ * How ViteHub sends requests to a provider. It applies to `fetch` and API method calls of the
+ * Connection, on the server. Omit it to send each request once, without pacing or a timeout.
+ */
+export interface ConnectionRequestPolicy {
+  /**
+   * Connections with the same bucket share one request schedule and one 429 pause, for example
+   * two keys for the same provider account. Default: the Connection name.
+   */
+  bucket?: string
+  /** Space request starts evenly. `{ limit: 5, perMs: 1000 }` starts one request every 200 ms. */
+  rate?: { intervalMs: number } | { limit: number, perMs: number }
+  /** Retry failed requests. Omit to send each request once. */
+  retry?: {
+    /** Attempts in total, including the first. Default: `3`. */
+    attempts?: number
+    /** Methods retried after a network error or a 5xx response. Default: `["GET", "HEAD", "OPTIONS"]`. */
+    methods?: readonly string[]
+    /** First backoff after a network error or a 5xx response. It doubles per attempt. Default: `250`. */
+    delayMs?: number
+    /**
+     * A 429 is retried for every method after `Retry-After`, and pauses every request in the
+     * bucket until then. `minDelayMs` sets the shortest pause, for providers that require one.
+     */
+    on429?: { minDelayMs?: number }
+  }
+  /** Abort each attempt after this many milliseconds, also while the caller reads the body. */
+  timeoutMs?: number
+}
+
+interface ConnectionProviderOptions<TApis extends object> {
   readonly id: string
-  readonly authorizationEndpoint: string
-  readonly tokenEndpoint: string
   readonly revocationEndpoint?: string
-  readonly clientId: ConnectionValue
   readonly clientSecret?: ConnectionValue
-  /** Scopes added to each authorization request so the provider identifies the account. */
   readonly identityScopes?: readonly string[]
   readonly authorizationParams?: Readonly<Record<string, string>>
-  readonly apis: { readonly [TApi in keyof TApis]: ConnectionApiCatalog }
-  /** Read the account identity from the token response of an authorization code exchange. */
-  account: (token: ConnectionTokenResponse) => ConnectionAccount | undefined
-  /** Type-only method map. It has no runtime value. */
+  readonly apis?: { readonly [TApi in keyof TApis]: ConnectionApiCatalog }
+  readonly requests?: ConnectionRequestPolicy
+  account?: (token: ConnectionTokenResponse) => ConnectionAccount | undefined
   readonly "~apis"?: TApis
 }
+
+interface ConnectionProviderClient {
+  readonly authorizationEndpoint: string
+  readonly tokenEndpoint: string
+  readonly clientId: ConnectionValue
+  readonly mcp?: string
+  readonly clientName?: never
+}
+
+interface ConnectionProviderDiscovery {
+  readonly authorizationEndpoint?: string
+  readonly tokenEndpoint?: string
+  readonly clientId?: ConnectionValue
+  readonly mcp: string
+  readonly clientName?: string
+}
+
+/** An OAuth 2.0 provider with authorization code, PKCE, and refresh token support. */
+export type ConnectionProvider<TApis extends object = object> = ConnectionProviderOptions<TApis> & (ConnectionProviderClient | ConnectionProviderDiscovery)
 
 type MethodId<TMethods> = keyof TMethods & string
 type Prefixes<TId extends string> = TId extends `${infer THead}.${infer TRest}`
@@ -90,11 +141,28 @@ export type ConnectionActionPattern<TApis> =
  */
 export interface ConnectionAccessRule<TPattern extends string = string> {
   read?: boolean
-  /** Allowed writes. `true` allows every write that is not high risk. `"approve"` allows the same writes after approval. */
-  write?: readonly TPattern[] | true | "approve"
+  /**
+   * Allowed writes. `true` allows every write that is not high risk. `"approve"` allows the same writes after
+   * approval. `false`, the default, denies every write.
+   */
+  write?: readonly TPattern[] | boolean | "approve"
   /** Require approval for each allowed write. Defaults to `true` for `agent:` actors. */
   approve?: boolean
 }
+
+/**
+ * A named access rule. `"mcp"` lets the actor use the provider's `mcp` endpoint with every method
+ * and without approvals, because MCP sends every protocol message as a POST and cannot wait for an
+ * approval. Every other request, including typed API methods, is denied. The provider must declare `mcp`.
+ */
+export type ConnectionAccessPreset = "mcp"
+
+/** A key, a sealed Server Env secret, or nothing. */
+export type ConnectionApiKeyFallback = () =>
+  | string
+  | { unseal: () => string }
+  | undefined
+  | Promise<string | { unseal: () => string } | undefined>
 
 /** Result of an API key `verify` check. `false` rejects the key. `account` labels the Connection in inspection. */
 export type ConnectionApiKeyVerification = boolean | { account?: ConnectionAccount }
@@ -114,9 +182,15 @@ export interface ConnectionApiKeyProvider<TApis extends object = object> {
   readonly header: string
   /** Text before the key in the header value, for example `Bearer`. Omit to send the bare key. */
   readonly scheme?: string
-  /** Origins that `fetch` may send the key to. API catalog root URLs are also allowed. */
+  /** Origins that `fetch` may send the key to. API catalog root URLs and the `mcp` endpoint are also allowed. */
   readonly origins: readonly string[]
   readonly apis: { readonly [TApi in keyof TApis]: ConnectionApiCatalog }
+  /** The provider's MCP endpoint. The key is also sent there. */
+  readonly mcp?: string
+  /** Pacing, retries, and a timeout for provider requests. */
+  readonly requests?: ConnectionRequestPolicy
+  /** The key to use while no key was ever stored, or while the store cannot open. A revoked key does not fall back. */
+  fallback?: ConnectionApiKeyFallback
   /** Check a new key before ViteHub stores it. */
   verify?: (key: string, context: ConnectionApiKeyVerifyContext) => Promise<ConnectionApiKeyVerification>
   /** Type-only method map. It has no runtime value. */
@@ -124,14 +198,9 @@ export interface ConnectionApiKeyProvider<TApis extends object = object> {
 }
 
 interface ConnectionDefinitionRules<TApis extends object, TSelection extends ConnectionApiSelection<TApis>> {
-  /** API methods to expose. Omit to expose every method of every provider API. */
+  docs?: string
   api?: TSelection
-  /**
-   * Access rules by actor, for example `schedule:gmail` or `agent:labeller`.
-   * When set, actors not listed are denied. When omitted, server actors may read and
-   * call non-high-risk writes, and Agent writes require approval.
-   */
-  access?: Readonly<Record<string, ConnectionAccessRule<ConnectionActionPattern<TApis>>>>
+  access?: Readonly<Record<string, ConnectionAccessRule<ConnectionActionPattern<TApis>> | ConnectionAccessPreset>>
 }
 
 /** A Connection that an account owner grants through OAuth 2.0. */
@@ -153,10 +222,52 @@ export interface ConnectionApiKeyDefinition<
   scopes?: undefined
 }
 
+/** A ChatGPT plan grant. Its credentials are used only by the Agent runtime. */
+export interface ConnectionChatGPTProvider {
+  readonly kind: "chatgpt"
+  readonly id: "chatgpt"
+  readonly appName: string
+  readonly appVersion: string
+  readonly api: string
+  readonly apis?: never
+  readonly mcp?: never
+  readonly requests?: never
+}
+
+export interface ConnectionChatGPTDefinition {
+  provider: ConnectionChatGPTProvider
+  /** Name each Agent that can use the plan with `{ read: true }`. */
+  access: Readonly<Record<string, { read?: boolean }>>
+  api?: never
+  scopes?: never
+  /**
+   * Markdown for the person who connects it: what to set up first, which account to choose, what to
+   * approve. The Console shows it on the Connection, and `inspect()` returns it. Without it, a
+   * `<name>.md` next to the definition file is used.
+   */
+  docs?: string
+}
+
 export type ConnectionDefinition<
   TApis extends object = object,
   TSelection extends ConnectionApiSelection<TApis> = ConnectionApiSelection<TApis>,
-> = ConnectionOAuthDefinition<TApis, TSelection> | ConnectionApiKeyDefinition<TApis, TSelection>
+> = ConnectionOAuthDefinition<TApis, TSelection> | ConnectionApiKeyDefinition<TApis, TSelection> | ConnectionChatGPTDefinition
+
+/**
+ * One definition for several Connections of the same kind, such as one per tenant. Each instance is a
+ * Connection named `<name>:<instance>`, for example `portal:acme` from `server/connections/portal.ts`.
+ */
+export interface ConnectionInstancesDefinition<
+  TInstance extends string = string,
+  TDefinition extends ConnectionDefinition = ConnectionDefinition,
+> {
+  /** Instance keys: 1 to 128 letters, digits, `.`, `_`, and `-`, without duplicates. */
+  readonly instances: readonly TInstance[]
+  /** The Connection Definition of one instance. It runs once per process, when the instance is first used. */
+  definition(instance: TInstance): TDefinition
+  readonly api?: never
+  readonly access?: never
+}
 
 /** Fetch options supported by Connections. Bodies are persisted for approval replay. */
 export type ConnectionFetchInit = Pick<RequestInit, "headers" | "method" | "redirect" | "signal"> & { body?: string }
@@ -165,6 +276,17 @@ export type ConnectionDefinitionRegistry = Record<string, () => Promise<unknown>
 
 /** Loads the ViteHub Database that the default store uses. */
 export type ConnectionsDatabaseLoader = () => Promise<EnvDatabase>
+
+/**
+ * How long the database keeps Connection activity. Connections write one activity event per
+ * provider request. Each limit is a positive integer.
+ */
+export interface ConnectionActivityRetention {
+  /** Delete events older than this many milliseconds. Defaults to 14 days. */
+  maxAgeMs?: number
+  /** Keep at most this many events, the newest first. Defaults to 10,000. */
+  maxRecords?: number
+}
 
 export interface DiscoveredConnectionDefinition {
   handler: string
@@ -197,8 +319,8 @@ type MethodDryRunResult<TSignature, TDryRun extends boolean> = TSignature extend
 
 /** A typed provider method. In dry run, a skipped write resolves to `undefined`. */
 export type ConnectionMethod<TSignature, TDryRun extends boolean = false> = object extends MethodInput<TSignature>
-  ? (input?: MethodInput<TSignature>, options?: ConnectionCallOptions) => Promise<MethodResponse<TSignature> | MethodDryRunResult<TSignature, TDryRun>>
-  : (input: MethodInput<TSignature>, options?: ConnectionCallOptions) => Promise<MethodResponse<TSignature> | MethodDryRunResult<TSignature, TDryRun>>
+  ? (input?: MethodInput<TSignature>, options?: ConnectionCallOptions) => Promise<Result<MethodResponse<TSignature> | MethodDryRunResult<TSignature, TDryRun>, ConnectionsErrorCode>>
+  : (input: MethodInput<TSignature>, options?: ConnectionCallOptions) => Promise<Result<MethodResponse<TSignature> | MethodDryRunResult<TSignature, TDryRun>, ConnectionsErrorCode>>
 
 type Head<TId extends string> = TId extends `${infer THead}.${string}` ? THead : TId
 
@@ -215,8 +337,14 @@ export type ConnectionClient<TApis extends object = object, TSelection = Connect
   /**
    * Call a provider URL with the Connection token. GET is a read. Other methods are
    * writes, and an access rule must name `fetch` to allow them.
+   * Returns `[error, response]`. A provider error status is in `response.status`, not in `error`.
    */
-  fetch: (input: string | URL, init?: ConnectionFetchInit) => Promise<Response>
+  fetch: (input: string | URL, init?: ConnectionFetchInit) => Promise<Result<Response, ConnectionsErrorCode>>
+  /**
+   * The Connection status, for example "connected". An unknown name, or a store without its key or
+   * database, is "disconnected". Other failures, such as a database that cannot open, reject.
+   */
+  status: () => Promise<ConnectionStatus>
 } & {
   readonly [TApi in keyof TApis & keyof TSelection]: ConnectionClientTree<SelectedMethods<TApis[TApi], SelectionPatterns<TSelection, TApi>>, TDryRun>
 }
@@ -259,10 +387,24 @@ export interface ConnectionActionInfo {
 
 export interface ConnectionInspection {
   account?: ConnectionAccount
+  expiresAt?: string
+  chatgpt?: {
+    clientId?: string
+    hostId: string
+    plan: "enabled" | "disabled"
+  }
   actions: ConnectionActionInfo[]
   connectedAt?: string
-  /** `oauth2` Connections connect through the provider. `api-key` Connections store a key that an admin sets. */
-  credential: "api-key" | "oauth2"
+  /** ChatGPT uses loopback OAuth; ordinary OAuth providers also support website callbacks. */
+  credential: "api-key" | "oauth2" | "chatgpt"
+  /** The provider's MCP endpoint, when it declares one. */
+  mcp?: string
+  /** Markdown for the person who connects it, from the definition's `docs` or a `<name>.md` next to it. */
+  docs?: string
+  /** Where the key of a connected API key Connection comes from: a key that an admin set, or the provider `fallback`. */
+  keySource?: "fallback" | "stored"
+  /** Why the provider `fallback` gave no key, such as `CONNECTIONS_INVALID_PROVIDER`, when it threw during inspection. The Connection is then disconnected. */
+  keyError?: string
   name: string
   provider: string
   refreshedAt?: string

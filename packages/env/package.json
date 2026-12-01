@@ -1,15 +1,17 @@
 {
   "name": "@vite-hub/env",
-  "version": "0.0.4",
+  "version": "0.6.1",
   "description": "Safe build and runtime environment variables for ViteHub.",
   "keywords": [
     "env",
     "environment-variables",
     "runtime-config",
+    "secrets",
+    "typescript",
     "vite",
     "vitehub"
   ],
-  "homepage": "https://github.com/vite-hub/vitehub#readme",
+  "homepage": "https://vitehub.dev",
   "bugs": "https://github.com/vite-hub/vitehub/issues",
   "license": "Apache-2.0",
   "author": "onmax <maximogarciamtnez@gmail.com>",
@@ -25,81 +27,90 @@
   "type": "module",
   "sideEffects": false,
   "types": "./dist/index.d.ts",
+  "imports": {
+    "#vitehub/env/public": {
+      "types": "./dist/runtime/public-env.d.ts",
+      "default": "./dist/runtime/public-env.js"
+    },
+    "#vitehub/env/server": {
+      "types": "./dist/runtime/server-env.d.ts",
+      "default": "./dist/runtime/server-env.js"
+    }
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    },
-    "./auth": {
-      "types": "./dist/auth.d.ts",
-      "import": "./dist/auth.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./bridge": {
       "types": "./dist/bridge.d.ts",
-      "import": "./dist/bridge.js"
+      "import": "./dist/bridge.js",
+      "default": "./dist/bridge.js"
+    },
+    "./cli": {
+      "types": "./dist/cli.d.ts",
+      "import": "./dist/cli.js",
+      "default": "./dist/cli.js"
     },
     "./database": {
       "types": "./dist/database.d.ts",
-      "import": "./dist/database.js"
-    },
-    "./http": {
-      "types": "./dist/http.d.ts",
-      "import": "./dist/http.js"
+      "import": "./dist/database.js",
+      "default": "./dist/database.js"
     },
     "./internal/agent": {
       "types": "./dist/internal/agent.d.ts",
-      "import": "./dist/internal/agent.js"
+      "import": "./dist/internal/agent.js",
+      "default": "./dist/internal/agent.js"
     },
     "./internal/connections": {
       "types": "./dist/internal/connections.d.ts",
-      "import": "./dist/internal/connections.js"
+      "import": "./dist/internal/connections.js",
+      "default": "./dist/internal/connections.js"
     },
-    "./presets": {
-      "types": "./dist/presets.d.ts",
-      "import": "./dist/presets.js"
-    },
-    "./provider": {
-      "types": "./dist/provider.d.ts",
-      "import": "./dist/provider.js"
-    },
-    "./schema": {
-      "types": "./dist/schema.d.ts",
-      "import": "./dist/schema.js"
+    "./internal/server": {
+      "types": "./dist/internal/server.d.ts",
+      "import": "./dist/internal/server.js",
+      "default": "./dist/internal/server.js"
     },
     "./seal": {
       "types": "./dist/seal.d.ts",
-      "import": "./dist/seal.js"
-    },
-    "./secret": {
-      "types": "./dist/secret.d.ts",
-      "import": "./dist/secret.js"
+      "import": "./dist/seal.js",
+      "default": "./dist/seal.js"
     },
     "./server": {
       "types": "./dist/server.d.ts",
-      "import": "./dist/server.js"
+      "import": "./dist/server.js",
+      "default": "./dist/server.js"
     },
     "./virtual": {
       "types": "./dist/virtual.d.ts",
-      "import": "./dist/virtual.js"
+      "import": "./dist/virtual.js",
+      "default": "./dist/virtual.js"
     },
     "./vite": {
       "types": "./dist/vite.d.ts",
-      "import": "./dist/vite.js"
+      "import": "./dist/vite.js",
+      "default": "./dist/vite.js"
     },
     "./package.json": "./package.json"
   },
   "scripts": {
     "build": "vp pack",
     "dev": "vp pack --watch",
-    "typecheck": "tsc --noEmit -p ./tsconfig.json",
-    "test": "vp run -t @vite-hub/env#build && vp test"
+    "typecheck": "vp run --cache -t @vite-hub/env#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
+    "test": "vp run --cache -t @vite-hub/env#build && vp test"
   },
   "dependencies": {
+    "@env-spec/parser": "0.6.3",
+    "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/runtime": "workspace:*",
+    "magic-string": "^1.4.5",
     "nostics": "catalog:runtime",
     "valibot": "catalog:runtime"
   },
   "devDependencies": {
+    "@types/node": "catalog:tooling",
     "zod": "catalog:runtime",
     "@vite-hub/internal": "workspace:*",
     "publint": "catalog:tooling",
@@ -108,12 +119,15 @@
     "vite-plus": "catalog:tooling",
     "vitest": "catalog:tooling",
     "drizzle-orm": "catalog:database",
-    "@libsql/client": "catalog:database"
+    "@libsql/client": "catalog:database",
+    "miniflare": "4.20260730.0",
+    "nitro": "catalog:unjs"
   },
   "peerDependencies": {
     "vite": "catalog:vite-compat",
-    "drizzle-orm": "catalog:database",
-    "@vite-hub/agent": "^0.0.4"
+    "drizzle-orm": "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0",
+    "@vite-hub/agent": "*",
+    "nitro": "catalog:nitro-compat"
   },
   "peerDependenciesMeta": {
     "vite": {
@@ -127,6 +141,6 @@
     }
   },
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=24.15.0"
   }
 }

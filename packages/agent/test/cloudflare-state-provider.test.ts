@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { AtomicAgentStateQueueAdapter } from "../src/internal/state-queue.ts"
 import { isDurableAgentState } from "../src/internal/state-lock.ts"
-import { isRuntimeNumber } from "../src/internal/runtime-value.ts"
 import { createCloudflareAgentState } from "../src/state/providers/cloudflare.ts"
+import { createFakeCloudflareStateNamespace } from "./support/cloudflare-state-namespace.ts"
 
 import type { Lock, QueueEntry } from "chat"
 import type { ViteHubAgentStateDurableObjectNamespace, ViteHubAgentStateDurableObjectStub } from "../src/state/providers/cloudflare.ts"
@@ -120,7 +120,7 @@ function createFakeDurableObjectState() {
         const next =
           lists
             .map((row) => row.expires_at)
-            .filter((expiresAt): expiresAt is number => isRuntimeNumber(expiresAt) && expiresAt > now)
+            .filter((expiresAt): expiresAt is number => typeof expiresAt === "number" && expiresAt > now)
             .sort((a, b) => a - b)[0] ?? null
         return sqlCursor([{ next_expiry: next }])
       }
@@ -147,6 +147,20 @@ function createFakeDurableObjectState() {
             .map((row) => ({ ...row })),
         )
       }
+      if (normalized.startsWith("DELETE FROM queue WHERE thread_id = ? AND id NOT IN")) {
+        const [threadId, , maxLength] = bindings
+        const keepIds = new Set(
+          queues
+            .filter((row) => row.thread_id === threadId)
+            .sort((a, b) => b.id - a.id)
+            .slice(0, Number(maxLength))
+            .map((row) => row.id),
+        )
+        for (let index = queues.length - 1; index >= 0; index--) {
+          if (queues[index]!.thread_id === threadId && !keepIds.has(queues[index]!.id)) queues.splice(index, 1)
+        }
+        return sqlCursor()
+      }
       if (normalized.startsWith("DELETE FROM queue WHERE thread_id = ?")) {
         const [threadId] = bindings
         for (let index = queues.length - 1; index >= 0; index--) {
@@ -159,6 +173,12 @@ function createFakeDurableObjectState() {
         const index = queues.findIndex((row) => row.id === id)
         if (index >= 0) queues.splice(index, 1)
         return sqlCursor()
+      }
+      if (normalized.startsWith("SELECT COUNT(*) as cnt FROM queue WHERE thread_id = ?")) {
+        const [threadId, now] = bindings
+        return sqlCursor([{
+          cnt: queues.filter((row) => row.thread_id === threadId && row.expires_at > Number(now)).length,
+        }])
       }
       if (normalized.startsWith("INSERT INTO queue")) {
         const [threadId, value, , expiresAt] = bindings
@@ -183,111 +203,6 @@ function createFakeDurableObjectState() {
       storage,
     },
     lists,
-  }
-}
-
-function createFakeCloudflareStateNamespace(): ViteHubAgentStateDurableObjectNamespace {
-  const values = new Map<string, string>()
-  const lists = new Map<string, string[]>()
-  const subscriptions = new Set<string>()
-  const queues = new Map<string, string[]>()
-  const locks = new Map<string, Lock>()
-  const stub: ViteHubAgentStateDurableObjectStub = {
-    acquireLock(threadId, ttlMs) {
-      const current = locks.get(threadId)
-      if (current && current.expiresAt > Date.now()) return null
-      const lock = { expiresAt: Date.now() + ttlMs, threadId, token: `lock-${threadId}` }
-      locks.set(threadId, lock)
-      return lock
-    },
-    cacheMutateWithLock(threadId, token, mutations) {
-      const held = locks.get(threadId)
-      if (!held || held.token !== token || held.expiresAt <= Date.now()) return false
-      for (const mutation of mutations) {
-        if (mutation.type === "delete") values.delete(mutation.key)
-        else values.set(mutation.key, JSON.stringify(mutation.value))
-      }
-      return true
-    },
-    cacheDelete(key) {
-      values.delete(key)
-      lists.delete(key)
-    },
-    cacheGet(key) {
-      return values.get(key) || null
-    },
-    cacheSet(key, value) {
-      values.set(key, value)
-    },
-    cacheSetIfNotExists(key, value) {
-      if (values.has(key)) return false
-      values.set(key, value)
-      return true
-    },
-    dequeue(threadId) {
-      const queue = queues.get(threadId) || []
-      const entry = queue.shift()
-      if (queue.length) queues.set(threadId, queue)
-      else queues.delete(threadId)
-      return entry || null
-    },
-    enqueue(threadId, value, maxSize) {
-      const queue = queues.get(threadId) || []
-      queue.push(value)
-      queues.set(threadId, queue.slice(-maxSize))
-      return queues.get(threadId)!.length
-    },
-    extendLock(threadId, token, ttlMs) {
-      const current = locks.get(threadId)
-      if (current?.token !== token) return false
-      current.expiresAt = Date.now() + ttlMs
-      return true
-    },
-    forceReleaseLock(threadId) {
-      locks.delete(threadId)
-    },
-    isSubscribed(threadId) {
-      return subscriptions.has(threadId)
-    },
-    listAppend(key, value, maxLength) {
-      const next = [...(lists.get(key) || []), value]
-      lists.set(key, isRuntimeNumber(maxLength) ? next.slice(-maxLength) : next)
-    },
-    listGet(key) {
-      return lists.get(key) || []
-    },
-    queueDepth(threadId) {
-      return queues.get(threadId)?.length || 0
-    },
-    queuePeek(threadId) {
-      return queues.get(threadId)?.[0] || null
-    },
-    queueReplaceHead(threadId, expected, replacement, maxSize) {
-      const queue = queues.get(threadId) || []
-      if ((queue[0] || null) !== expected) return false
-      const next = [...replacement, ...queue.slice(expected === null ? 0 : 1)].slice(-maxSize)
-      if (next.length) queues.set(threadId, next)
-      else queues.delete(threadId)
-      return true
-    },
-    releaseLock(threadId, token) {
-      if (locks.get(threadId)?.token === token) locks.delete(threadId)
-    },
-    subscribe(threadId) {
-      subscriptions.add(threadId)
-    },
-    unsubscribe(threadId) {
-      subscriptions.delete(threadId)
-    },
-  }
-
-  return {
-    get() {
-      return stub
-    },
-    idFromName(name: string) {
-      return name
-    },
   }
 }
 
@@ -370,6 +285,58 @@ describe("Cloudflare Agent State Provider", () => {
     expect(state.listGet("history")).toEqual(["one", "two"])
   })
 
+  it("takes a lock with mutations and reads, and commits, releases and reads in one request each", async () => {
+    const { ViteHubAgentStateDO } = await import("../src/cloudflare/state.ts")
+    const { DatabaseSync } = await import("node:sqlite")
+    const database = new DatabaseSync(":memory:")
+    const sql = {
+      exec(query: string, ...bindings: Array<string | number | null>) {
+        if (!bindings.length && !/^\s*SELECT/i.test(query)) {
+          database.exec(query)
+          return sqlCursor()
+        }
+        const statement = database.prepare(query)
+        const rows = /^\s*SELECT/i.test(query) ? statement.all(...bindings) as Array<Record<string, unknown>> : (statement.run(...bindings), [])
+        return sqlCursor(rows)
+      },
+    }
+    const ctx = {
+      blockConcurrencyWhile: (callback: () => Promise<void>) => void callback(),
+      storage: {
+        setAlarm: async () => {},
+        sql,
+        transactionSync: <T>(callback: () => T): T => {
+          database.exec("BEGIN")
+          try {
+            const result = callback()
+            database.exec("COMMIT")
+            return result
+          }
+          catch (error) {
+            database.exec("ROLLBACK")
+            throw error
+          }
+        },
+      },
+    }
+    // SAFETY: This fixture provides the storage fields that the Durable Object reads.
+    const state = new ViteHubAgentStateDO(ctx as never, {})
+    state.cacheSet("pending", "true")
+    state.cacheSet("record", JSON.stringify({ cursor: 1 }))
+
+    const first = state.acquireLockWith("sync", 60_000, [{ key: "pending", type: "delete" }], ["record", "pending"])
+    expect(first.lock).toMatchObject({ threadId: "sync" })
+    expect(first.values).toEqual([JSON.stringify({ cursor: 1 }), null])
+    state.cacheSet("pending", "true")
+    expect(state.acquireLockWith("sync", 60_000, [{ key: "pending", type: "delete" }], ["record"])).toEqual({ lock: null, values: [] })
+    expect(state.cacheGet("pending")).toBe("true")
+
+    expect(state.releaseLockWith("sync", "stale", [{ key: "record", type: "set", value: { cursor: 3 } }], [])).toEqual({ committed: false, values: [] })
+    expect(state.releaseLockWith("sync", first.lock!.token, [{ key: "record", type: "set", value: { cursor: 2 } }], ["pending", "record"]))
+      .toEqual({ committed: true, values: ["true", JSON.stringify({ cursor: 2 })] })
+    expect(state.acquireLock("sync", 60_000)).toMatchObject({ threadId: "sync" })
+  })
+
   it("atomically replaces a durable queue head", async () => {
     const { ViteHubAgentStateDO } = await import("../src/cloudflare/state.ts")
     const { ctx } = createFakeDurableObjectState()
@@ -386,5 +353,23 @@ describe("Cloudflare Agent State Provider", () => {
     expect(state.queueReplaceHead("thread", original, [restored], 10)).toBe(true)
     expect(state.dequeue("thread")).toBe(restored)
     expect(state.dequeue("thread")).toBe(tail)
+  })
+
+  it("removes expired rows before applying the queue limit", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-08-04T09:00:00.000Z"))
+    const { ViteHubAgentStateDO } = await import("../src/cloudflare/state.ts")
+    const { ctx } = createFakeDurableObjectState()
+    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
+    const state = new ViteHubAgentStateDO(ctx as never, {})
+    const expired = { ...queueEntry("expired"), expiresAt: Date.now() - 1 }
+
+    state.enqueue("thread", JSON.stringify(queueEntry("first")), 2)
+    state.enqueue("thread", JSON.stringify(expired), 2)
+    state.enqueue("thread", JSON.stringify(queueEntry("last")), 2)
+
+    expect(JSON.parse(state.dequeue("thread")!).message.text).toBe("first")
+    expect(JSON.parse(state.dequeue("thread")!).message.text).toBe("last")
+    expect(state.dequeue("thread")).toBeNull()
   })
 })

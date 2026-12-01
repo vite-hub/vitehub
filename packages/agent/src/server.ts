@@ -13,8 +13,10 @@ export {
   createDiscordGatewayRouteHandler,
   createTelegramPollingRouteHandler,
   drainInlineChatInvocations,
-} from "./server/routes.ts"
+} from "./server/route-handlers.ts"
 export type { DrainInlineChatInvocationsOptions, DrainInlineChatInvocationsResult } from "./server/routes.ts"
+export { drainDeferredWebhookAdmissions } from "./server/webhook-inbox.ts"
+export type { DrainDeferredWebhookAdmissionsOptions, DrainDeferredWebhookAdmissionsResult } from "./server/webhook-inbox.ts"
 export { webhookQueueShutdown } from "./internal/webhook-queue.ts"
 
 export {
@@ -24,7 +26,9 @@ export {
 } from "./server/invocation-health.ts"
 
 export { defineAgentRunEvents } from "./run-events.ts"
-export { channelMessageRunId, channelReplayRunId, describeChannelHistory, replayChannel } from "./channel-replay.ts"
+export { channelMessageRunId, describeChannelHistory, replayChannel } from "./channel-replay.ts"
+export { cancelChannelTask, enqueueChannelTask } from "./channel-tasks.ts"
+export type { CancelChannelTaskOptions, ChannelTaskErrorCode, ChannelTaskReceipt, EnqueueChannelTaskOptions } from "./channel-tasks.ts"
 export type {
   ChannelHistoryDescription,
   ReplayChannelItem,
@@ -42,10 +46,10 @@ export {
 
 export type {
   AgentInvocationAnnotationValue,
+  AgentInvocationGetOptions,
   AgentInvocationListOptions,
   AgentInvocationListResult,
   AgentInvocationObservationOptions,
-  AgentInvocationRetentionOptions,
   AgentInvocationRecord,
   AgentInvocationRecordStatus,
   AgentInvocationSummary,
@@ -56,6 +60,7 @@ export type {
   AgentInvocationStoreCreateResult,
   AgentInvocationStoreUpdateInput,
 } from "./invocations.ts"
+export type { AgentRetentionDuration, AgentRetentionDurationUnit, AgentRetentionPolicy, AgentRetentionSize, AgentRetentionSizeUnit } from "./retention.ts"
 
 export type {
   AgentRunEvent,

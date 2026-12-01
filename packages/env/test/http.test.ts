@@ -30,8 +30,8 @@ function setup(context: EnvAccessContext | null = admin) {
   const client = createClient({ url: ":memory:" })
   cleanup.push(() => client.close())
   const store = createDatabaseEnvStore({
-    db: drizzle(client),
-    encryptionKey: new Uint8Array(32).fill(9),
+    db: drizzle({ client: client }),
+    encryptionKeys: [new Uint8Array(32).fill(9)],
     previews: true,
   })
   const bridge = createEnvBridge({ ...store, runtimeActor: { kind: "service", id: "runtime" } })
@@ -119,6 +119,17 @@ describe("Env management HTTP", () => {
     expect((await handler(new Request(`${origin}/_vitehub/env/manage`))).status).toBe(405)
   })
 
+  it("accepts only the origin that the server code allows, and still authenticates the request", async () => {
+    const { handler, authenticate } = setup(null)
+    const hosted = "https://console.vitehub.dev"
+    const input = () => request({ path, action: "inspect" }, { origin: hosted, authorization: "Bearer valid" })
+    expect((await handler(input(), { allowedOrigin: hosted })).status).toBe(401)
+    expect(authenticate).toHaveBeenCalledOnce()
+    expect((await handler(input(), { allowedOrigin: "https://other.example" })).status).toBe(403)
+    expect((await handler(input())).status).toBe(403)
+    expect(authenticate).toHaveBeenCalledOnce()
+  })
+
   it("passes bearer credentials to authentication without granting authority itself", async () => {
     const { handler, authenticate } = setup(null)
     const input = request({ path, action: "inspect" }, { authorization: "Bearer invalid" })
@@ -179,10 +190,14 @@ describe("Env management HTTP", () => {
     }
     for (const action of ["read", "resolve", "use"])
       expect((await handler(request({ path, action }))).status).toBe(400)
-    expect(
-      (await handler(request({ path, action: "replace", value: "stale", expectedRevision: null })))
-        .status,
-    ).toBe(409)
+    const conflict = await handler(request({ path, action: "replace", value: "stale", expectedRevision: null }))
+    expect(conflict.status).toBe(409)
+    expect(await conflict.json()).toEqual({
+      code: "ENV_BRIDGE_CONFLICT",
+      docs: "https://vitehub.dev/docs/env/diagnostics/env_bridge_conflict",
+      fix: "Reload the credential details, then replace it again.",
+      message: "The credential changed. Refresh before replacing it.",
+    })
     expect(await bridge.read({ env: {}, keys: [key], access: admin })).toEqual({ [key]: secret })
   })
 
@@ -257,6 +272,8 @@ describe("Env management HTTP", () => {
     expect(response.status).toBe(503)
     expect(await response.json()).toEqual({
       code: "ENV_BRIDGE_OPERATION_FAILED",
+      docs: "https://vitehub.dev/docs/env/diagnostics/env_bridge_operation_failed",
+      fix: "Try again. If this continues, read the server logs for this request.",
       message: "Env operation failed.",
     })
   })

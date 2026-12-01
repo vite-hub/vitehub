@@ -1,0 +1,124 @@
+{
+  "name": "@vite-hub/gateways",
+  "version": "0.6.1",
+  "description": "One AI gateway object for every consumer: route Codex, Claude Code, the Gemini CLI, and AI SDK models, and ask TypeSafe Jev typed questions, through Vercel AI Gateway, Cloudflare AI Gateway, OpenRouter, LiteLLM, CLIProxyAPI, Ollama, OpenAI, Anthropic, Google, Moonshot AI, Z.ai, DeepSeek, MiniMax, Alibaba Cloud, or TypeSafe.",
+  "keywords": [
+    "ai",
+    "ai-gateway",
+    "ai-sdk",
+    "anthropic",
+    "cloudflare",
+    "deepseek",
+    "gateway",
+    "gemini",
+    "glm",
+    "jev",
+    "kimi",
+    "litellm",
+    "llm",
+    "minimax",
+    "ollama",
+    "openai",
+    "openrouter",
+    "qwen",
+    "typesafe",
+    "typescript",
+    "vercel",
+    "vitehub"
+  ],
+  "homepage": "https://vitehub.dev",
+  "bugs": "https://github.com/vite-hub/vitehub/issues",
+  "license": "Apache-2.0",
+  "author": "onmax <maximogarciamtnez@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vite-hub/vitehub.git",
+    "directory": "packages/gateways"
+  },
+  "files": [
+    "dist",
+    "package.json"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./ai-sdk": {
+      "types": "./dist/ai-sdk.d.ts",
+      "import": "./dist/ai-sdk.js",
+      "default": "./dist/ai-sdk.js"
+    },
+    "./internal": {
+      "types": "./dist/internal.d.ts",
+      "import": "./dist/internal.js",
+      "default": "./dist/internal.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js",
+      "default": "./dist/testing.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "typecheck": "vp run --cache -t @vite-hub/gateways#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
+    "test": "vp run --cache -t @vite-hub/gateways#build && vp test"
+  },
+  "dependencies": {
+    "nostics": "catalog:runtime"
+  },
+  "devDependencies": {
+    "@ai-sdk/anthropic": "catalog:ai",
+    "@ai-sdk/openai": "catalog:ai",
+    "@ai-sdk/openai-compatible": "catalog:ai",
+    "@ai-sdk/provider": "catalog:ai",
+    "@emulators/ai": "0.14.0",
+    "@types/node": "catalog:tooling",
+    "@vite-hub/internal": "workspace:*",
+    "advocaat": "catalog:ai",
+    "ai": "catalog:ai",
+    "emulate": "0.14.0",
+    "publint": "catalog:tooling",
+    "typescript": "catalog:tooling",
+    "vite-plus": "catalog:tooling",
+    "vitest": "catalog:tooling"
+  },
+  "peerDependencies": {
+    "@ai-sdk/anthropic": "^4.0.0",
+    "@ai-sdk/openai": "^4.0.0",
+    "@ai-sdk/openai-compatible": "^3.0.0",
+    "@ai-sdk/provider": "^4.0.0",
+    "advocaat": "catalog:ai",
+    "ai": "catalog:ai-compat"
+  },
+  "peerDependenciesMeta": {
+    "@ai-sdk/anthropic": {
+      "optional": true
+    },
+    "@ai-sdk/openai": {
+      "optional": true
+    },
+    "@ai-sdk/openai-compatible": {
+      "optional": true
+    },
+    "@ai-sdk/provider": {
+      "optional": true
+    },
+    "advocaat": {
+      "optional": true
+    },
+    "ai": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=24.15.0"
+  }
+}

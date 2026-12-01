@@ -19,7 +19,7 @@ import { promisify } from "node:util"
 import { gunzipSync } from "node:zlib"
 
 const execFileAsync = promisify(execFile)
-const packageNamePattern = /^(?:vite-hub|@vite-hub\/[a-z0-9][a-z0-9._-]*)$/
+const packageNamePattern = /^(?:vite-hub|create-vitehub|@vite-hub\/[a-z0-9][a-z0-9._-]*)$/
 const shaPattern = /^[0-9a-f]{40}$/
 const repository = "https://github.com/vite-hub/vitehub"
 const workflowPath = ".github/workflows/release.yml"
@@ -108,11 +108,29 @@ async function assertPathComponents(root, path, finalType) {
   }
 }
 
+const installedDependencySections = ["dependencies", "optionalDependencies", "peerDependencies"]
+const unpublishableSpecifierPattern = /^(?:https?:|git|file:)/i
+const exactVersionPattern = /^(?:=\s*)?v?\d+\.\d+\.\d+(?:-[\da-z.-]+)?(?:\+[\da-z.-]+)?$/i
+
+function assertRegistryDependencies(manifest, name, publicNames) {
+  for (const section of installedDependencySections) {
+    for (const [dependency, specifier] of Object.entries(manifest[section] || {})) {
+      if (isString(specifier) && unpublishableSpecifierPattern.test(specifier.trim())) {
+        fail(`Packed ${section} specifier for ${name} -> ${dependency} is ${specifier}. Publish it to npm or bundle it.`)
+      }
+    }
+  }
+  for (const [dependency, specifier] of Object.entries(manifest.peerDependencies || {})) {
+    if (!publicNames.has(dependency) && isString(specifier) && exactVersionPattern.test(specifier.trim())) {
+      fail(`Packed peerDependencies specifier for ${name} -> ${dependency} is the exact version ${specifier}. Declare a range, such as ^${specifier.trim().replace(/^(?:=\s*)?v?/, "")}.`)
+    }
+  }
+}
+
 function workspaceDependencies(manifest, publicNames) {
   const dependencies = {
     ...manifest.dependencies,
     ...manifest.optionalDependencies,
-    // Optional peers are integrations, not prerequisites for publishing the package.
     ...Object.fromEntries(Object.entries(manifest.peerDependencies || {})
       .filter(([name]) => manifest.peerDependenciesMeta?.[name]?.optional !== true)),
   }
@@ -183,6 +201,7 @@ async function command(runtime, command, args, options = {}) {
 
 function defaultRuntime() {
   return {
+    env: process.env,
     exec: execFileAsync,
     fetch,
     sleep: milliseconds => new Promise(resolvePromise => setTimeout(resolvePromise, milliseconds)),
@@ -400,6 +419,7 @@ export async function verifyReleaseArtifacts(options) {
     if (details.manifest.name !== pkg.name || details.manifest.version !== pkg.version) {
       fail(`Packed manifest identity mismatch for ${pkg.name}`)
     }
+    assertRegistryDependencies(details.manifest, pkg.name, names)
     const packedDependencies = workspaceDependencies(details.manifest, names)
     if (JSON.stringify(packedDependencies) !== JSON.stringify([...pkg.workspaceDependencies].toSorted())) {
       fail(`Packed dependency list mismatch for ${pkg.name}`)
@@ -543,9 +563,11 @@ function assertAttestationSubject(statement, pkg) {
   if (subject?.digest?.sha512 !== sha512) fail(`Registry attestation digest mismatch for ${pkg.name}@${pkg.version}`)
 }
 
-async function registryFetch(runtime, url, options, label) {
+async function registryFetch(runtime, url, options, label, init = {}) {
   try {
-    return await runtime.fetch(url, { signal: AbortSignal.timeout(options.requestTimeoutMs ?? 15_000) })
+    const timeout = Math.min(options.requestTimeoutMs ?? 15_000, options.deadline === undefined ? Infinity : options.deadline - Date.now())
+    if (timeout <= 0) fail("Registry verification deadline passed")
+    return await runtime.fetch(url, { ...init, signal: AbortSignal.timeout(timeout) })
   }
   catch (error) {
     throw new Error(`Registry request failed for ${label}`, { cause: error })
@@ -564,7 +586,7 @@ export async function inspectPublishedPackage(pkg, options) {
     fail(`Registry dist-tag ${options.tag} already points to newer ${pkg.name}@${taggedVersion}; refusing stale release ${pkg.version}`)
   }
 
-  if (packumentResponse.status === 404) return { state: "absent" }
+  if (packumentResponse.status === 404) return { exists: rootPackumentResponse.status !== 404, state: "absent" }
   if (!packumentResponse.ok) fail(`Registry returned ${packumentResponse.status} for ${pkg.name}@${pkg.version}`)
   const packument = await packumentResponse.json()
   if (packument.dist?.integrity !== pkg.integrity) fail(`Registry integrity mismatch for ${pkg.name}@${pkg.version}`)
@@ -609,29 +631,112 @@ export async function inspectPublishedPackage(pkg, options) {
   return { state: "verified" }
 }
 
-async function waitForPublishedPackage(pkg, options) {
-  const attempts = options.attempts || 12
-  let lastError
-  for (let attempt = 1; attempt <= attempts; attempt++) {
-    try {
-      const result = await inspectPublishedPackage(pkg, options)
-      if (result.state === "verified") return
-    }
-    catch (error) {
-      lastError = error
-    }
-    if (attempt < attempts) await options.runtime.sleep(options.retryDelayMs ?? 2_500)
-  }
-  throw new Error(`Registry did not verify ${pkg.name}@${pkg.version} after ${attempts} attempts`, { cause: lastError })
+async function assertTrustedPublisherIdentity(pkg, oidc, options, runtime) {
+  const idTokenUrl = new URL(oidc.requestUrl)
+  idTokenUrl.searchParams.append("audience", `npm:${new URL(registry).hostname}`)
+  const idTokenResponse = await registryFetch(runtime, idTokenUrl.href, options, `the GitHub OIDC token for ${pkg.name}`, {
+    headers: { accept: "application/json", authorization: `Bearer ${oidc.requestToken}` },
+  })
+  if (!idTokenResponse.ok) fail(`GitHub returned ${idTokenResponse.status} for the OIDC token for ${pkg.name}`)
+  const idToken = (await idTokenResponse.json())?.value
+  if (!isString(idToken) || !idToken) fail(`GitHub returned no OIDC token for ${pkg.name}`)
+
+  const exchangeResponse = await registryFetch(runtime, `${registry}/-/npm/v1/oidc/token/exchange/package/${pkg.name.replace("/", "%2f")}`, options, `the ${pkg.name} trusted publisher`, {
+    headers: { accept: "application/json", authorization: `Bearer ${idToken}` },
+    method: "POST",
+  })
+  const body = await exchangeResponse.json().catch(() => undefined)
+  if (exchangeResponse.ok && isString(body?.token) && body.token) return
+  const reason = isString(body?.message) ? `: ${body.message.slice(0, 200)}` : ""
+  fail(`npm rejected this workflow as the trusted publisher of ${pkg.name} (${exchangeResponse.status}${reason}). Trust vite-hub/vitehub, workflow release.yml, environment npm-release.`)
 }
 
-async function auditPublishedSignatures(packages, runtime) {
+async function preflightRegistry(packages, options, runtime) {
+  const problems = []
+  const states = []
+  for (const pkg of packages) {
+    try {
+      states.push(await inspectPublishedPackage(pkg, { ...options, runtime }))
+    }
+    catch (error) {
+      states.push(undefined)
+      problems.push(error.message)
+    }
+  }
+
+  const oidc = { requestToken: runtime.env?.ACTIONS_ID_TOKEN_REQUEST_TOKEN, requestUrl: runtime.env?.ACTIONS_ID_TOKEN_REQUEST_URL }
+  const hasOidc = Boolean(oidc.requestUrl && oidc.requestToken)
+  for (const [index, pkg] of packages.entries()) {
+    if (states[index]?.state !== "absent") continue
+    if (!states[index].exists) {
+      problems.push(`${pkg.name} does not exist on npm. As a maintainer, run \`node .github/scripts/claim-npm-packages.mjs ${pkg.name}\` to reserve the name as 0.0.0-claim and configure the trusted publisher. Do not publish the release version by hand.`)
+      continue
+    }
+    if (!hasOidc) continue
+    try {
+      await assertTrustedPublisherIdentity(pkg, oidc, options, runtime)
+    }
+    catch (error) {
+      problems.push(error.message)
+    }
+  }
+  if (!hasOidc && states.some(state => state?.state === "absent")) {
+    problems.push("Publication needs GitHub Actions OIDC. Run it from release.yml with id-token: write.")
+  }
+
+  if (problems.length > 0) fail(`Release preflight failed. This run published nothing.\n- ${problems.join("\n- ")}`)
+  return states
+}
+
+function stagedConflictMessage(pkg, options, error) {
+  return [
+    `${pkg.name}@${pkg.version} is staged on npm but not published, so npm refuses to publish it. Packages after it in the release order were not published.`,
+    `A package maintainer must review it: run \`npm stage list ${pkg.name}\`, compare the staged dist-tag with ${options.tag} using \`npm stage view <stage-id>\`, and run \`npm stage download <stage-id>\`.`,
+    `Approve it with \`npm stage approve <stage-id>\` only if the dist-tag matches, the downloaded tarball has integrity ${pkg.integrity}, and you can verify release.yml provenance for ${options.sourceRef} at ${options.sourceSha}. Otherwise reject it with \`npm stage reject <stage-id>\`.`,
+    "Then rerun the failed publish job. See Releases in CONTRIBUTING.md.",
+    "",
+    String(error?.message),
+  ].join("\n")
+}
+
+async function waitUntilVerified(packages, options, verification) {
+  const attempts = options.attempts || 20
+  verification.deadline ??= Date.now() + (options.verifyTimeoutMs ?? 900_000)
+  const { deadline } = verification
+  let pending = packages
+  for (let attempt = 1; pending.length > 0; attempt++) {
+    const failures = []
+    for (const pkg of pending) {
+      try {
+        if ((await inspectPublishedPackage(pkg, { ...options, deadline })).state !== "verified") failures.push({ error: new Error(`Registry does not show ${pkg.name}@${pkg.version}`), pkg })
+      }
+      catch (error) {
+        failures.push({ error, pkg })
+      }
+    }
+    if (failures.length > 0 && (attempt >= attempts || Date.now() >= deadline)) throw failures[0].error
+    pending = failures.map(failure => failure.pkg)
+    if (pending.length > 0) await options.runtime.sleep(Math.min(options.retryDelayMs ?? 30_000, deadline - Date.now()))
+  }
+}
+
+async function auditPublishedSignatures(packages, runtime, options) {
   const directory = await mkdtemp(join(tmpdir(), "vitehub-release-audit-"))
   try {
     const dependencies = Object.fromEntries(packages.map(pkg => [pkg.name, pkg.version]))
     await writeFile(join(directory, "package.json"), `${JSON.stringify({ dependencies, private: true }, null, 2)}\n`)
-    await command(runtime, "npm", ["install", "--ignore-scripts", "--legacy-peer-deps", "--no-audit", "--no-fund", `--registry=${npmRegistry}`], { cwd: directory })
-    await command(runtime, "npm", ["audit", "signatures", `--registry=${npmRegistry}`], { cwd: directory })
+    const attempts = options.attempts || 20
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await command(runtime, "npm", ["install", "--ignore-scripts", "--legacy-peer-deps", "--no-audit", "--no-fund", `--registry=${npmRegistry}`], { cwd: directory })
+        await command(runtime, "npm", ["audit", "signatures", `--registry=${npmRegistry}`], { cwd: directory })
+        return
+      }
+      catch (error) {
+        if (attempt >= attempts || !/ETARGET|E404/.test(String(error?.message))) throw error
+        await runtime.sleep(options.retryDelayMs ?? 30_000)
+      }
+    }
   }
   finally {
     await rm(directory, { force: true, recursive: true })
@@ -650,13 +755,10 @@ export async function publishReleaseArtifacts(options) {
     fail(`Release source ref must be refs/tags/v${verified.releaseVersion}`)
   }
 
-  const registryStates = []
-  if (!options.dryRun) {
-    for (const pkg of verified.manifest.packages) {
-      registryStates.push(await inspectPublishedPackage(pkg, { ...options, runtime }))
-    }
-  }
+  const registryStates = options.dryRun ? [] : await preflightRegistry(verified.manifest.packages, options, runtime)
 
+  const published = []
+  const verification = {}
   for (const [index, pkg] of verified.manifest.packages.entries()) {
     const publishArgs = ["publish", `./${pkg.tarball}`, "--access", "public", "--tag", options.tag, "--ignore-scripts", "--no-git-checks", `--registry=${npmRegistry}`]
     if (options.dryRun) {
@@ -675,15 +777,18 @@ export async function publishReleaseArtifacts(options) {
       await command(runtime, "npm", publishArgs, { cwd: verified.artifactRoot })
     }
     catch (error) {
-      const raced = await inspectPublishedPackage(pkg, { ...options, runtime })
-      if (raced.state !== "verified") throw error
-      options.onProgress?.(`${pkg.name}@${pkg.version} was published concurrently with matching provenance; continuing.`)
+      if (/previously staged version/i.test(String(error?.message))) throw new Error(stagedConflictMessage(pkg, options, error), { cause: error })
+      if (!/EPUBLISHCONFLICT|cannot publish over the previously published/i.test(String(error?.message))) throw error
+      options.onProgress?.(`${pkg.name}@${pkg.version} is already published; verifying it before its dependents.`)
+      await waitUntilVerified([pkg], { ...options, runtime }, verification)
       continue
     }
-    await waitForPublishedPackage(pkg, { ...options, runtime })
+    published.push(pkg)
   }
 
-  if (!options.dryRun) await auditPublishedSignatures(verified.manifest.packages, runtime)
+  await waitUntilVerified(published, { ...options, runtime }, verification)
+
+  if (!options.dryRun) await auditPublishedSignatures(verified.manifest.packages, runtime, options)
   return verified.manifest.packages.length
 }
 

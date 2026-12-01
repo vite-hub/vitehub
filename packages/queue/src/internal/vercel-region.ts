@@ -1,53 +1,27 @@
 import { getQueueRuntimeEvent } from "./runtime/state.ts"
 
-function readHeader(headers: Headers | Record<string, unknown> | undefined, name: string) {
-  if (!headers) {
-    return
-  }
+type HeaderSource = Record<string, unknown>
 
-  if (headers instanceof Headers) {
-    return headers.get(name) || undefined
-  }
-
-  const value = headers[name] ?? headers[name.toLowerCase()]
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Host headers are untyped; accept only string values before parsing the region.
-  if (typeof value === "string") {
-    return value
-  }
-  if (Array.isArray(value)) {
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Repeated host headers use the first value only when it is a string.
-    return typeof value[0] === "string" ? value[0] : undefined
-  }
+function readHeader(headers: HeaderSource | undefined, name: string) {
+  const get = headers?.get
+  const value: unknown = typeof get === "function" ? get.call(headers, name) : headers?.[name]
+  if (typeof value === "string") return value || undefined
+  if (Array.isArray(value) && typeof value[0] === "string") return value[0]
 }
 
 function parseRegionFromVercelId(value: string | undefined) {
-  if (!value) {
-    return
-  }
-
-  const match = value.match(/^([a-z0-9]+)::/i)
-  return match?.[1]?.toLowerCase()
+  return value?.match(/^([a-z0-9]+)::/i)?.[1]?.toLowerCase()
 }
 
 export function resolveVercelQueueRegion(explicitRegion: string | undefined) {
-  if (explicitRegion) {
-    return { region: explicitRegion, requestScoped: false }
-  }
+  const region = explicitRegion || process.env.QUEUE_REGION || process.env.VERCEL_REGION
+  if (region) return { region, requestScoped: false }
 
-  if (process.env.QUEUE_REGION) {
-    return { region: process.env.QUEUE_REGION, requestScoped: false }
-  }
-
-  if (process.env.VERCEL_REGION) {
-    return { region: process.env.VERCEL_REGION, requestScoped: false }
-  }
-
-  // SAFETY: Queue host integrations supply Fetch or Nitro events; all host-specific header containers are optional and their values are checked below.
-  const event = getQueueRuntimeEvent() as { node?: { req?: { headers?: Headers | Record<string, unknown> } }, req?: { headers?: Headers | Record<string, unknown> }, request?: Request } | undefined
-  const requestHeaders = event?.request instanceof Request ? event.request.headers : event?.req?.headers ?? event?.node?.req?.headers
-
+  // SAFETY: Queue host integrations supply Fetch or Nitro events; every header container is optional.
+  const event = getQueueRuntimeEvent() as { req?: { headers?: HeaderSource }, request?: { headers?: HeaderSource } } | undefined
+  const headers = event?.request?.headers ?? event?.req?.headers
   return {
-    region: readHeader(requestHeaders, "ce-vqsregion") || parseRegionFromVercelId(readHeader(requestHeaders, "x-vercel-id")),
+    region: readHeader(headers, "ce-vqsregion") || parseRegionFromVercelId(readHeader(headers, "x-vercel-id")),
     requestScoped: event !== undefined,
   }
 }

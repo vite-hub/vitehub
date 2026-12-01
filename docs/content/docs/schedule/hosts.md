@@ -1,85 +1,75 @@
 ---
 title: Schedule hosts
-description: Understand Schedule Provider Output, development inspection, Runtime Schedule wake drivers, and production checks.
+description: See the cron files each host gets, how the Node process runtime works, and how to inspect schedules in development.
 navigation.title: Hosts
 navigation.order: 6
 icon: i-lucide-cloud-cog
 ---
 
+## Failed runs
+
+When a handler throws, ViteHub logs `[vitehub:schedule] Schedule "<name>" failed (cron "<cron>").` with the message, stack, `status`, and `cause` chain. Other schedules on that cron still finish. Then the run rejects with the error (an `AggregateError` for several), so the host marks the cron call as failed. ViteHub does not retry; the next cron tick runs it again.
+
 ## Provider output
+
+Provider output is the cron config that the build writes for your host.
 
 | Mode | Output | Nuance |
 | --- | --- | --- |
-| `auto` | Selects the appropriate generated output for the active build context. | Default mode for Vite projects. |
-| `standalone` | Writes standalone provider output outside Nitro. | Use when ViteHub owns provider output directly. |
-| `nitro` | Writes Nitro Cloudflare module and plugin output. | Use when Nitro owns Cloudflare cron wiring. |
-| `false` | Disables generated provider output. | Runtime helpers still work when you wire execution yourself. |
+| `auto` | Picks the output for the current build. | Default for Vite projects. |
+| `standalone` | Writes the build host's wake output outside Nitro. | ViteHub writes the output. For another host, build for that host. |
+| `nitro` | Writes Nitro output: the Cloudflare module and plugin, the Vercel cron routes, or the Netlify scheduled functions. | Nitro sets up the host's cron. |
+| `false` | Writes nothing. | Runtime helpers still work when you start runs yourself. |
 
-| Host | Static Schedule output | Runtime Schedule nuance |
-| --- | --- | --- |
-| Cloudflare | Cron trigger output and Cloudflare schedule runtime entry wiring. | Runtime Schedules still need Provider Wake output or a long-running runner. |
-| Vercel | Vercel cron-compatible output for static schedules. | Runtime Schedules still need Provider Wake output or a long-running runner. |
-| Deno | `Deno.cron` output loaded by generated Deno Agent server output. | Runtime Schedules still need Provider Wake output or a long-running runner. |
+| Host | Static Schedule output |
+| --- | --- |
+| Cloudflare | Cron triggers and the Cloudflare schedule entry. |
+| Vercel | One cron entry per schedule. In a Nitro build, `auto` and `nitro` add its route to Nitro's server function, so it has the same plugins, Database, and other primitives as a request. `standalone` bundles one function per schedule outside Nitro, without them. Set `CRON_SECRET` in the Vercel project: without it, the cron route returns `401` and no schedule runs. See [Vercel Cron Jobs](/docs/guides/vercel-cron-jobs#set-cron_secret). |
+| Netlify | One scheduled function per schedule. In a Nitro build, `auto` and `nitro` write each one next to Nitro's server function with its own server bundle copy, so it has the same plugins, Database, and other primitives as a request. `standalone` bundles it outside Nitro, without them. |
+| Deno | `.output/schedule/deno-cron.mjs` registers each Schedule with `Deno.cron`. The generated `.output/main.ts` loads it before the server. Like `standalone` output, it runs without Nitro plugins. |
+| Node or Docker | None. The Process Runtime (`runtime: { driver: 'process' }`) runs schedules in the server process. |
+
+When a Definition has no `cron`, the build adds the `vitehub/started-schedules` Schedule with the cron `* * * * *`. Each host wakes it like the other Static Schedules, and it runs the Schedules that code started with [`startSchedule()`](/docs/schedule/server-api#start-a-schedule-from-code). On Cloudflare it is one more Cron Trigger.
+
+Node has no host cron, so `vitehub({ host: 'node', schedule: true })` runs the schedules in the server process with the Process Runtime. Set `schedule: { providerOutput: false }` when your code or an external cron starts them, such as with `vitehub schedule run <name> --url <origin>`.
+
+On Node, `providerOutput: 'nitro'` and `'standalone'` hand the wake to a host cron that does not exist, so they fail the build with `VITE_HUB_R0137`.
+
+Each build writes one host's output and removes output that an earlier build wrote for another host. With Nitro, the host is Nitro's preset. Without Nitro, it comes from `nitro.preset` in the Vite config, then `NITRO_PRESET`, `SERVER_PRESET`, and `VITEHUB_HOST`. With no known host, it writes output for every host above.
 
 ::warning
-Provider Wake output requires a static five-field UTC cron string compatible with generated provider output. Runtime Schedules still need an existing Provider Wake or a long-running host to execute due schedules.
+Provider Wake output requires a static five-field cron string compatible with generated provider output. A Static Schedule with a `timeZone` gets a UTC cron that covers each offset of the time zone, and the runtime checks the local time on each wake. Write that `timeZone` as a string literal.
 ::
 
-## Inspect Runtime Schedules during development
+## Run and inspect Schedules during development
 
-`hubSchedule()` contributes the `vitehub schedule` CLI namespace. Start the Vite Development Server, then list, read, run, enable, or disable Runtime Schedules from another terminal.
+`vitehub()` adds the `vitehub schedule` commands, which call the [Console RPC](/docs/console/operations). `hubSchedule()` alone adds none. Start the Vite dev server, then run a manual schedule or list runs from another terminal.
 
 ```bash [Terminal]
-pnpm vitehub schedule list
-pnpm vitehub schedule runs weekday-report --limit 5 --json
-pnpm vitehub schedule run-runtime weekday-report
+pnpm vitehub schedule run daily-report
+pnpm vitehub schedule runs list daily-report --limit 5 --json
+pnpm vitehub schedule runs get <runId>
 ```
 
-The commands use the same Schedule stores and registry as the running server. The list shows the enabled state, the next due time in the Schedule time zone, and the last run. When no wake driver is installed, the output says that due times do not start runs in this runtime. Read [CLI](/docs/development/cli#inspect-and-control-runtime-schedules) for every command and option.
+The commands use the same run store and registry as the server. Read [CLI](/docs/cli/primitives#run-and-inspect-schedules) for every command and option.
 
-The Console Schedules page shows the same Runtime Schedules and their run history, next to the discovered Schedule Definitions. It reads the stores on each request and is read-only. Set `console: { enabled: false }` on a Runtime Schedule to hide it in the Console.
+The Console Schedules page lists the schedules, with cron and time zone under the process driver. Schedules with `cron` show a run action when Console invocation is on, unless they set `manual: false`. Each Schedule that code started has its own row with its id, time or cron, and payload. `vitehub schedule list` lists the Definitions with their cron and the started Schedules, and `start` and `cancel` change the started Schedules.
 
-Both surfaces redact values under secret-named keys in Schedule input, and credentials in URLs, bearer tokens, and secret assignments in error messages.
+The CLI and the Console hide credentials in URLs, bearer tokens, and secret assignments in error messages.
 
 | Host | `vitehub schedule` | Console Schedules page |
 | --- | --- | --- |
-| Vite + Nitro | Supported. The endpoint forwards each operation into the Nitro dev environment. | Definitions and Runtime Schedules. |
-| Nuxt | Not supported. Nitro does not run in the Vite process. | Definitions and Runtime Schedules. |
-| Plain Vite without Nitro | Not supported. The endpoint returns status 501. | Not available. |
-| Deployed runtime | Not exposed. The endpoint exists only on the Development Server. | Definitions and Runtime Schedules, when the Console is enabled. |
+| Vite + Nitro | Yes. They call the dev server's Console RPC in the Nitro dev environment. | Definitions and a run action. |
+| Nuxt 5 | Yes. Nitro runs in the Vite process, as on Vite + Nitro. Use `--url http://localhost:3000` when the dev server file is not found. | Definitions and a run action. |
+| Plain Vite without Nitro | No. There is no Console RPC. | Not available. |
+| Deployed runtime | `vitehub schedule runs list` and `runs get` call the Console with `--url` and Console credentials. `schedule run --url` needs `console.invoke` and signs with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` when it is set. | Definitions, when the Console is on. |
 
-Memory stores lose Runtime Schedules and runs when the runtime restarts. Configure KV stores to keep them.
-
-## Connect a Runtime Schedule wake driver
-
-Host integrations use a wake driver when the host can create and remove native schedule registrations at runtime.
-
-```ts [server/runtime/schedule.ts]
-import { installScheduleRuntime } from '@vite-hub/schedule/runtime/driver'
-
-const controller = await installScheduleRuntime({
-  createDriver: context => hostScheduler.driver(context),
-  registry: scheduleRegistry,
-  runtimeScheduleStore,
-  scheduleRunStore,
-  staticRegistry: scheduleRegistry,
-})
-```
-
-`createDriver(context)` returns a driver with `reconcile(schedules)`. Pass `staticRegistry` when the driver also schedules discovered Static Schedule Definitions. Each reconciliation then receives those definitions with the complete stored Runtime Schedule snapshot, including disabled records. Installation waits for the first reconciliation.
-
-The installed runtime processes Runtime Schedule creates, updates, and deletes one at a time. It saves each change before reconciling the wake driver. If reconciliation fails, ViteHub restores the previous record and rejects the change. Manual `schedules.run()` calls execute immediately and don't reconcile the driver.
-
-When the host fires a native wake, call `context.wake({ scheduleId, scheduledAt })` with the exact stored Runtime Schedule id and occurrence time. Call `controller.close()` during host shutdown to release process resources; closing does not delete definitions, schedules, or run history.
-
-Use `createProcessScheduleWakeDriver()` from `@vite-hub/schedule/runtime/process` when a custom long-running host wants the same in-process wake behavior without generated Nitro wiring.
-
-`startScheduleRunner()` has been removed. Existing self-hosted processes must install `createProcessScheduleWakeDriver()` through `installScheduleRuntime()` and await `controller.close()` during host shutdown.
-
-Static provider output remains build-time configuration; selecting the Process Runtime also executes discovered Static Schedule Definitions without requiring provider output.
+::warning
+Memory stores lose run records on restart. On a Node server, use a KV store to keep them. On Cloudflare, static cron runs are not recorded, so they do not appear in the CLI or Console, even in the same Worker isolate. Records for manual runs and runs of Schedules started with `startSchedule()` stay in the isolate that wrote them, even with KV. The build prints [`SCHEDULE_RUNS_IN_WORKER_MEMORY`](/docs/schedule/diagnostics/schedule_runs_in_worker_memory) to explain this limit.
+::
 
 ## Production checks
 
 Schedule Runs, Schedule Run Attempts, retry policy, overlap policy, and dedupe policy belong to Schedule. Naming a policy does not imply every policy is configurable in the first version.
 
-Static Schedule Definitions and Provider Wake output remain UTC. Runtime Schedules use UTC by default and can persist an IANA `timeZone` when local clock time must follow daylight-saving changes.
+Provider Wake output is UTC. A Static Schedule Definition with a `timeZone` wakes on a wider UTC cron and runs only at its local times, on every host. Each run gets an `idempotencyKey` for its occurrence; host cron output does not store runs, so pass the key to the work that must happen once.

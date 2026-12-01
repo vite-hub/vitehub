@@ -1,35 +1,70 @@
 import { readFileSync } from "node:fs"
 
-import { compile, createSSRApp, defineComponent, h } from "vue"
+import { compile, createRenderer, createSSRApp, defineComponent, h, ssrContextKey } from "vue"
 import { renderToString } from "vue/server-renderer"
-import { expect, it } from "vitest"
+import { createMemoryHistory, createRouter } from "vue-router"
+import { expect, it, vi } from "vitest"
 
 import { consoleScheduleRunDescription } from "../src/console/runtime/client/schedule-run"
 import type { ConsoleScheduleRunView } from "../src/console/runtime/client/schedule-run"
 
+vi.mock("../src/console/runtime/client/request", () => ({ requestConsole: async () => ({ sections: ["schedules"], operations: [] }) }))
+vi.mock("../src/console/runtime/client/read-only", () => ({ isConsoleSectionReadOnly: async () => false }))
+vi.mock("../src/console/runtime/components/console-frame.vue", () => ({ default: {} }))
+vi.mock("../src/console/runtime/components/console-search.vue", () => ({ default: {} }))
+
+import Definitions from "../src/console/runtime/components/console-definitions.vue"
+
 const source = readFileSync(new URL("../src/console/runtime/components/console-definitions.vue", import.meta.url), "utf8")
 // Render the actual record detail template without the page's navigation and network lifecycle.
-const start = source.indexOf('<main v-else-if="selectedRecord"')
-const template = source.slice(start, source.indexOf("</main>", start) + "</main>".length)
-  .replace('v-else-if="selectedRecord"', 'v-if="selectedRecord"')
+const start = source.indexOf('<article v-if="selectedRecord"')
+const template = source.slice(start, source.indexOf("</article>", start) + "</article>".length)
+
+// The component's own runStatus(), from a mount that renders nothing.
+async function componentRunStatus(): Promise<unknown> {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/schedules", component: {} }] })
+  await router.push("/schedules")
+  const renderer = createRenderer({
+    createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
+    insert() {}, nextSibling: () => null, parentNode: () => null,
+    patchProp() {}, remove() {}, setElementText() {}, setText() {},
+  })
+  const app = renderer.createApp({ ...Definitions, render: () => null }, {
+    agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv", searchBase: "/search", sectionsBase: "/sections",
+    details: { id: "schedules", label: "Schedules", icon: "i-lucide-calendar", description: "Schedules", view: { kind: "definition-catalog", notice: "Schedule metadata" } },
+  })
+  app.use(router)
+  app.provide(ssrContextKey, {})
+  try {
+    return Reflect.get((app.mount({}).$ as unknown as { setupState: object }).setupState, "runStatus")
+  }
+  finally {
+    app.unmount()
+  }
+}
 
 async function renderResult(selectedRun?: ConsoleScheduleRunView) {
+  const runStatus = await componentRunStatus()
   const app = createSSRApp({
     render: compile(template),
     setup: () => ({
       consoleScheduleRunDescription,
-      recordColumns: [],
-      records: [],
-      sectionDetails: { view: { notice: "Schedule metadata" } },
+      runStatus,
+      canRunSelected: false,
+      runningSchedule: undefined,
+      runSelectedSchedule: () => {},
       selectedName: "definition:nightly-digest",
       selectedRecord: { fields: [], id: "definition:nightly-digest" },
       selectedRun,
     }),
   })
-  app.component("UAlert", defineComponent({
-    props: { color: String, title: String, description: String },
-    setup: props => () => h("div", { "data-color": props.color }, [props.title, props.description]),
+  app.component("Status", defineComponent({
+    props: { label: String, pulse: Boolean, tone: String },
+    setup: props => () => h("span", { "data-tone": props.tone }, props.label),
   }))
+  for (const name of ["ConsolePropertyList", "UButton"]) {
+    app.component(name, defineComponent({ props: { hint: Object }, setup: props => () => h("span", props.hint ? String(Reflect.get(props.hint, "message")) : "") }))
+  }
   return renderToString(app)
 }
 
@@ -37,16 +72,17 @@ it.each([
   [{ durationMs: 1250, id: "run_1", status: "succeeded" }, "success", "Run succeeded", "1.3s · run_1"],
   [{ error: "mailbox unavailable", status: "failed" }, "error", "Run failed", "mailbox unavailable"],
   [{ error: "Request failed", status: "unavailable" }, "error", "Could not run this Schedule", "Request failed"],
-] satisfies [ConsoleScheduleRunView, string, string, string][])("renders a record Schedule result %j", async (run, color, title, description) => {
+] satisfies [ConsoleScheduleRunView, string, string, string][])("renders a record Schedule result %j as a status", async (run, tone, title, description) => {
   const html = await renderResult(run)
-  expect(html).toContain(`data-color="${color}"`)
+  expect(html).toContain(`data-tone="${tone}"`)
   expect(html).toContain(title)
   expect(html).toContain(description)
-  expect(html).not.toContain("Read-only records")
+  // A status dot reports the result, and no colored alert replaces it.
+  expect(html).not.toMatch(/alert/i)
 })
 
-it("keeps the read-only notice until a record has a run result", async () => {
+it("shows no result before a record runs", async () => {
   const html = await renderResult()
-  expect(html).toContain("Read-only records")
-  expect(html).toContain("Schedule metadata")
+  expect(html).not.toContain("data-tone")
+  expect(html).toContain("<article")
 })

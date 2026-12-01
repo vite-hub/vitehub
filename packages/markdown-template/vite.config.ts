@@ -1,8 +1,10 @@
 import { defineConfig } from "vite-plus"
 
+import { normalizePackageExports, packDefaults } from "@vite-hub/internal/package-exports"
+
 export default defineConfig({
   pack: {
-    tsconfig: "tsconfig.build.json",
+    ...packDefaults,
     deps: {
       neverBundle: ["comark", "vite"],
       onlyBundle: false,
@@ -17,14 +19,9 @@ export default defineConfig({
           default: "./dist/portable.js",
         }
         delete exports["./portable"]
-        return exports
+        return normalizePackageExports(exports)
       },
       inlinedDependencies: false,
     },
-    outExtensions: () => ({
-      dts: ".d.ts",
-      js: ".js",
-    }),
-    publint: true,
   },
 })

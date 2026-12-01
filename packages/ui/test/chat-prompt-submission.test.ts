@@ -2,12 +2,14 @@
 
 import type { ChatStatus, FileUIPart } from "ai";
 import UButton from "@nuxt/ui/components/Button.vue";
-import UChatPrompt from "@nuxt/ui/components/ChatPrompt.vue";
-import UChatPromptSubmit from "@nuxt/ui/components/ChatPromptSubmit.vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AgentChatPrompt } from "../src/components/agent-chat-prompt.ts";
-import * as attachments from "../src/composables/attachments.ts";
+import { type DefineComponent, h } from "vue";
+import * as attachments from "../registry/prompt-input/files.ts";
+import { PromptInput as PromptInputSFC, PromptInputAttach, PromptInputSubmit, PromptInputTextarea } from "../src/components/prompt-input.ts";
+import type { PromptInputProps } from "../registry/prompt-input/types.ts";
+
+const PromptInput = PromptInputSFC as DefineComponent<PromptInputProps>;
 
 const filePart: FileUIPart = {
   filename: "notes.txt",
@@ -17,8 +19,8 @@ const filePart: FileUIPart = {
 };
 
 async function renderPrompt(status: ChatStatus = "ready") {
-  const wrapper = mount(AgentChatPrompt, {
-    global: { components: { UButton, UChatPrompt, UChatPromptSubmit }, stubs: { UIcon: true } },
+  const wrapper = mount(PromptInput, {
+    global: { components: { UButton }, stubs: { UIcon: true } },
     props: { modelValue: "Read these notes", status },
   });
   await flushPromises();
@@ -36,7 +38,60 @@ async function pickFile(wrapper: Awaited<ReturnType<typeof renderPrompt>>) {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe("AgentChatPrompt submission with Nuxt UI", () => {
+describe("PromptInput submission with Nuxt UI", () => {
+  it("blocks custom submit buttons and form submission while read-only, then resumes", async () => {
+    const wrapper = mount(PromptInput, {
+      attachTo: document.body,
+      props: { modelValue: "Sending", readonly: true },
+      slots: {
+        default: ({ canSubmit }: { canSubmit: boolean }) => [
+          h(PromptInputTextarea),
+          h("button", { disabled: !canSubmit, type: "submit" }, "Publish"),
+        ],
+      },
+    });
+
+    expect(wrapper.get("button").element.disabled).toBe(true);
+    await wrapper.get("form").trigger("submit");
+    expect(wrapper.emitted("submit")).toBeUndefined();
+
+    await wrapper.setProps({ readonly: false });
+    expect(wrapper.get("button").element.disabled).toBe(false);
+    await wrapper.get("button").trigger("click");
+    expect(wrapper.emitted("submit")).toEqual([[{ text: "Sending", files: [] }]]);
+    wrapper.unmount();
+  });
+
+  it("takes no input while disabled, and keeps Stop pressable", async () => {
+    const wrapper = mount(PromptInput, {
+      global: { components: { UButton }, stubs: { UIcon: true } },
+      props: { disabled: true, files: [filePart], modelValue: "Read these notes" },
+    });
+    await flushPromises();
+
+    expect(wrapper.get("textarea").element.disabled).toBe(true);
+    expect(wrapper.get<HTMLInputElement>('input[type="file"]').element.disabled).toBe(true);
+    expect(wrapper.get<HTMLButtonElement>('button[aria-label="Add attachment"]').element.disabled).toBe(true);
+    expect(wrapper.get<HTMLButtonElement>('button[aria-label="Remove notes.txt"]').element.disabled).toBe(true);
+    expect(wrapper.get<HTMLButtonElement>('button[aria-label="Send prompt"]').element.disabled).toBe(true);
+    await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
+    await wrapper.get("form").trigger("submit");
+    expect(wrapper.emitted("submit")).toBeUndefined();
+
+    await wrapper.setProps({ status: "error" });
+    expect(wrapper.get<HTMLButtonElement>('button[aria-label="Retry prompt"]').element.disabled).toBe(true);
+
+    await wrapper.setProps({ status: "streaming" });
+    await wrapper.get('button[aria-label="Stop response"]').trigger("click");
+    expect(wrapper.emitted("stop")).toHaveLength(1);
+
+    await wrapper.setProps({ disabled: false, status: "ready" });
+    expect(wrapper.get("textarea").element.disabled).toBe(false);
+    await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
+    expect(wrapper.emitted("submit")).toEqual([[{ text: "Read these notes", files: [filePart] }]]);
+    wrapper.unmount();
+  });
+
   it.each(["submitted", "streaming", "error"] satisfies ChatStatus[])(
     "keeps Enter and form submission inert in the %s state without losing the draft",
     async (status) => {
@@ -46,7 +101,7 @@ describe("AgentChatPrompt submission with Nuxt UI", () => {
       expect(wrapper.emitted("submit")).toBeUndefined();
       expect(wrapper.get("textarea").element.value).toBe("Read these notes");
 
-      const event = status === "error" ? "reload" : "stop";
+      const event = status === "error" ? "retry" : "stop";
       const label = status === "error" ? "Retry prompt" : "Stop response";
       await wrapper.get(`button[aria-label="${label}"]`).trigger("click");
       expect(wrapper.emitted(event)).toHaveLength(1);
@@ -62,6 +117,43 @@ describe("AgentChatPrompt submission with Nuxt UI", () => {
     const wrapper = await renderPrompt();
     await wrapper.get("textarea").trigger("keydown", { key: "Enter", isComposing: true });
     await wrapper.get("textarea").trigger("keydown", { key: "Enter", shiftKey: true });
+    expect(wrapper.emitted("submit")).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it.each([
+    ["(pointer: fine)", "send"],
+    ["(pointer: coarse)", "enter"],
+  ])("labels the on-screen Enter key for %s as %s", async (primary, hint) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === primary }));
+    const wrapper = await renderPrompt();
+    expect(wrapper.get("textarea").attributes("enterkeyhint")).toBe(hint);
+    wrapper.unmount();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["sends on a device with a fine pointer", "(pointer: fine)", true],
+    ["adds a line on a touch-only device", "(pointer: coarse)", false],
+  ])("Enter %s", async (_label, primary, sends) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === primary }));
+    const wrapper = await renderPrompt();
+    const event = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+    wrapper.get("textarea").element.dispatchEvent(event);
+    await flushPromises();
+    expect(event.defaultPrevented).toBe(sends);
+    expect(wrapper.emitted("submit") !== undefined).toBe(sends);
+    wrapper.unmount();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["Ctrl+Enter", { ctrlKey: true }],
+    ["Meta+Enter", { metaKey: true }],
+    ["Alt+Enter", { altKey: true }],
+  ])("keeps %s out of submission", async (_label, modifiers) => {
+    const wrapper = await renderPrompt();
+    await wrapper.get("textarea").trigger("keydown", { key: "Enter", ...modifiers });
     expect(wrapper.emitted("submit")).toBeUndefined();
     wrapper.unmount();
   });
@@ -118,11 +210,37 @@ describe("AgentChatPrompt submission with Nuxt UI", () => {
     pending.reject(error);
     await flushPromises();
 
-    expect(wrapper.emitted("error")).toEqual([[error]]);
+    expect(wrapper.emitted("error")).toEqual([[{ error }]]);
     expect(wrapper.emitted("update:files")).toBeUndefined();
     expect(wrapper.get('button[aria-label="Send prompt"]').attributes("disabled")).toBeUndefined();
     await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
     expect(wrapper.emitted("submit")).toEqual([[{ text: "Read these notes", files: [filePart] }]]);
+    wrapper.unmount();
+  });
+
+  it("keeps the custom submit icon mounted while a file is preparing", async () => {
+    const pending = Promise.withResolvers<FileUIPart>();
+    vi.spyOn(attachments, "fileToUIPart").mockReturnValue(pending.promise);
+    const wrapper = mount(PromptInput, {
+      props: { modelValue: "Read these notes" },
+      slots: {
+        default: () => [
+          h(PromptInputAttach),
+          h(PromptInputSubmit, {}, { default: ({ preparing }: { preparing: boolean }) => h("span", preparing ? "Preparing" : "Send") }),
+        ],
+      },
+    });
+    const button = wrapper.get('button[aria-label="Send prompt"]');
+    expect(button.text()).toBe("Send");
+
+    await pickFile(wrapper);
+    expect(button.text()).toBe("Preparing");
+    expect(button.element).toHaveProperty("disabled", true);
+
+    pending.resolve(filePart);
+    await flushPromises();
+    expect(button.text()).toBe("Send");
+    expect(button.element).toHaveProperty("disabled", false);
     wrapper.unmount();
   });
 
@@ -137,7 +255,7 @@ describe("AgentChatPrompt submission with Nuxt UI", () => {
       const button = wrapper.get(`button[aria-label="${label}"]`);
       expect(button.attributes("disabled")).toBeUndefined();
       await button.trigger("click");
-      expect(wrapper.emitted(status === "error" ? "reload" : "stop")).toHaveLength(1);
+      expect(wrapper.emitted(status === "error" ? "retry" : "stop")).toHaveLength(1);
       pending.resolve(filePart);
       await flushPromises();
       wrapper.unmount();

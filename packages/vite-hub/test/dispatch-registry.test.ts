@@ -19,26 +19,29 @@ it.each([
 ] as const)("generates public dispatch types with %s runtime adapters in %s", async (preset, framework) => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-public-dispatch-"))
   try {
+    const customScheduleRoot = preset === "vercel" && framework === "vite"
+    const scheduleRoot = customScheduleRoot ? join(root, "jobs") : root
     await mkdir(join(root, "src"))
+    if (customScheduleRoot) await mkdir(join(scheduleRoot, "server/schedules"), { recursive: true })
     await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
     await writeFile(join(root, "package.json"), '{"name":"public-dispatch","type":"module"}')
     await writeFile(join(root, "src/welcome.queue.ts"), [
       'import { defineQueue } from "vite-hub/queue"',
-      'export default defineQueue<{ email: string }>(job => job.payload.email)',
+      'export default defineQueue<{ email: string }>({ handler: ({ payload }) => payload.email })',
     ].join("\n"))
-    await writeFile(join(root, "src/report.schedule.ts"), [
-      'import { defineScheduleTarget } from "vite-hub/schedule"',
-      'export default defineScheduleTarget<{ prompt: string }>({ handler: context => context.input?.prompt })',
+    await writeFile(join(scheduleRoot, customScheduleRoot ? "server/schedules/report.ts" : "src/report.schedule.ts"), [
+      'import { defineSchedule } from "vite-hub/schedule"',
+      'export default defineSchedule({ cron: "0 9 * * *", handler: context => context.scheduledAt.toISOString() })',
     ].join("\n"))
     const options = {
       agent: false, auth: false, blob: false, database: false,
-      env: false, kv: false, preset, queue: true, rateLimit: false,
-      realtime: false, sandbox: false, schedule: true, workflow: false, workspace: false,
+      env: false, host: preset, kv: false, queue: true, rateLimit: false,
+      realtime: false, sandboxTask: false, schedule: customScheduleRoot ? { projectRoot: "./jobs" } : true, workflow: false, workspace: false,
     } as const
     if (framework === "nuxt") {
       const hooks: Array<(config: Record<string, unknown>) => Promise<void>> = []
       await viteHubNuxtModule(options, {
-        hook(name, callback) {
+        hook(name: string, callback: (config: Record<string, unknown>) => Promise<void>) {
           if (name === "nitro:config") hooks.push(callback)
         },
         options: { buildDir: join(root, ".nuxt"), rootDir: root, serverDir: join(root, "src") },
@@ -50,28 +53,35 @@ it.each([
     else {
       await resolveConfig({ configFile: false, root, plugins: vitehub(options) }, "build")
     }
-    for (const primitive of ["queue", "schedule"]) {
-      const contents = await readFile(join(root, `.vitehub/${primitive}.d.ts`), "utf8")
-      expect(contents).toContain(`declare module "vite-hub/${primitive}"`)
-      expect(contents).not.toContain("_internal")
-    }
+    const contents = await readFile(join(root, ".vitehub/queue.d.ts"), "utf8")
+    expect(contents).toContain(`declare module "vite-hub/queue"`)
+    expect(contents).not.toContain("_internal")
+    const scheduleTypes = await readFile(join(scheduleRoot, ".vitehub/schedule.d.ts"), "utf8")
+    expect(scheduleTypes).toContain(`declare module "vite-hub/schedule"`)
+    expect(scheduleTypes).toContain(`"report": true`)
     await writeFile(join(root, "consumer.mts"), [
-      'import { runQueue, getQueue } from "vite-hub/queue"',
-      'import { schedules } from "vite-hub/schedule/runtime"',
-      'await runQueue("welcome", { email: "ada@example.test" })',
-      'await (await getQueue("welcome")).send({ email: "ada@example.test" })',
+      'import { sendQueue, useQueue } from "vite-hub/queue"',
+      'const [error] = await sendQueue("welcome", { email: "ada@example.test" })',
+      'if (error) error.code satisfies "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"',
+      'await useQueue("welcome").send({ email: "ada@example.test" })',
       '// @ts-expect-error Queue payload comes from the generated public map.',
-      'await runQueue("welcome", { count: 1 })',
-      'await schedules.create({ target: "report", cron: "0 9 * * *", input: { prompt: "hello" } })',
-      '// @ts-expect-error The public map reaches the Schedule runtime subpath.',
-      'await schedules.create({ target: "report", cron: "0 9 * * *", input: { count: 1 } })',
+      'await sendQueue("welcome", { count: 1 })',
+      'import { runSchedule, startSchedule } from "vite-hub/schedule"',
+      'await runSchedule("report")',
+      '// @ts-expect-error Schedule names come from the generated registry.',
+      'await runSchedule("reprot")',
+      '// @ts-expect-error A Static Schedule remains invalid even when there are no startable Definitions.',
+      'await startSchedule("report", { at: new Date() })',
+      'declare const scheduleName: string',
+      'await startSchedule(scheduleName, { at: new Date() })',
     ].join("\n"))
     await writeFile(join(root, "tsconfig.json"), JSON.stringify({
       compilerOptions: {
         allowImportingTsExtensions: true, module: "NodeNext", moduleResolution: "NodeNext",
         noEmit: true, skipLibCheck: true, strict: true, target: "ESNext", types: ["node"],
       },
-      include: ["consumer.mts", "src/**/*.ts", ".vitehub/*.d.ts"],
+      ...framework === "vite" ? { extends: "vite-hub/tsconfig" } : {},
+      include: ["consumer.mts", "src/**/*.ts", framework === "nuxt" ? ".vitehub/*.d.ts" : ".vitehub/queue.d.ts"],
     }))
     const result = await exec(process.execPath, [require.resolve("typescript/lib/tsc.js"), "-p", join(root, "tsconfig.json")])
     expect(result.stdout).toBe("")

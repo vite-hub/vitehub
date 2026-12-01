@@ -1,0 +1,10 @@
+{
+  "name": "nuxt-resend-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@vite-hub/email": "^<version>",
+    "nuxt": "npm:nuxt-nightly@5x",
+    "vite-hub": "^<version>"
+  }
+}

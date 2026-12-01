@@ -1,15 +1,19 @@
-import { fileURLToPath } from "node:url";
-
 import { defineConfig } from "vite-plus";
+import { normalizePackageExports, packDefaults } from "@vite-hub/internal/package-exports";
 
 export default defineConfig({
   pack: {
-    alias: {
-      undici: fileURLToPath(new URL("./src/internal/vercel-fetch.ts", import.meta.url)),
+    ...packDefaults,
+    outputOptions: {
+      codeSplitting: {
+        groups: [
+          { name: "vitehub-grants", test: /[/\\]storage[/\\](?:target|materialization)\.ts$/ },
+          { name: "workspace-inspection-scanner", test: /[/\\]internal[/\\]src[/\\]build[/\\]scan-module\.ts$/, includeDependenciesRecursively: false },
+        ],
+      },
     },
-    tsconfig: "tsconfig.build.json",
     deps: {
-      alwaysBundle: [/^@vite-hub\/internal/, /^@vite-hub\/markdown-template/, /^@vercel\/blob/],
+      alwaysBundle: [/^@vite-hub\/internal/, /^@vite-hub\/markdown-template/],
       neverBundle: [
         "vite",
         "#vitehub-workspace-assets-registry",
@@ -22,24 +26,28 @@ export default defineConfig({
       onlyBundle: false,
     },
     entry: [
-      "src/ai.ts",
+      "src/blob-database.ts",
+      "src/blob-database/postgres.ts",
+      "src/checkout.ts",
       "src/cloudflare.ts",
-      "src/collections.ts",
-      "src/collections/client.ts",
+      "src/durability.ts",
+      "src/files.ts",
       "src/hosted.ts",
       "src/hosted-vercel-blob.ts",
       "src/index.ts",
+      "src/lineage.ts",
       "src/loader.ts",
-      "src/mountx.ts",
-      "src/nitro.ts",
-      "src/nuxt.ts",
-      "src/publish.ts",
+      "src/operations.ts",
       "src/runtime.ts",
       "src/runtime/workspace.ts",
+      "src/internal/path.ts",
+      "src/internal/workspace.ts",
       "src/source-metadata.ts",
       "src/runtime/empty-assets-registry.ts",
       "src/runtime/empty-registry.ts",
       "src/runtime/assets.ts",
+      "src/runtime/registry.ts",
+      "src/runtime/request.ts",
       "src/runtime/state.ts",
       "src/server.ts",
       "src/providers/github/store.ts",
@@ -50,9 +58,13 @@ export default defineConfig({
       exclude: [
         "hosted",
         "hosted-vercel-blob",
+        // Generated code imports these modules by path. They are not public API.
+        "operations",
         "runtime/assets",
         "runtime/empty-assets-registry",
         "runtime/empty-registry",
+        "runtime/registry",
+        "runtime/request",
         "runtime/state",
         "runtime/workspace",
         "providers/github/store",
@@ -61,31 +73,19 @@ export default defineConfig({
         exports["./internal/runtime/assets"] = "./dist/runtime/assets.js";
         exports["./internal/runtime/hosted"] = "./dist/hosted.js";
         exports["./internal/runtime/hosted-vercel-blob"] = "./dist/hosted-vercel-blob.js";
-        exports["./internal/runtime/state"] = "./dist/runtime/state.js";
         exports["./internal/runtime/workspace"] = "./dist/runtime/workspace.js";
         exports["./internal/stores/github"] = "./dist/providers/github/store.js";
 
-        return Object.fromEntries(
+        return normalizePackageExports(Object.fromEntries(
           Object.entries(exports).map(([key, value]) => {
             if (typeof value !== "string" || !value.endsWith(".js")) {
               return [key, value];
             }
-            return [
-              key,
-              {
-                types: value.replace(/\.js$/, ".d.ts"),
-                import: value,
-              },
-            ];
+            return [key, { types: value.replace(/\.js$/, ".d.ts"), import: value }];
           }),
-        );
+        ));
       },
       inlinedDependencies: false,
     },
-    outExtensions: () => ({
-      dts: ".d.ts",
-      js: ".js",
-    }),
-    publint: true,
   },
 });

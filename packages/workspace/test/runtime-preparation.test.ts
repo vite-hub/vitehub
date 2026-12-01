@@ -23,9 +23,17 @@ function registerPreparationWorkspace(getItems: (ctx: SourceContext) => Promise<
         materialize: "startup",
       }),
     },
-    store: store ?? { provider: "memory" },
+    store: store ?? { driver: "memory" },
   })
   return name
+}
+
+/** Whether the promise settles within 10 ms. */
+async function settlesSoon(promise: Promise<unknown>): Promise<boolean> {
+  let settled = false
+  void promise.then(() => { settled = true }, () => { settled = true })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  return settled
 }
 
 describe("Workspace runtime preparation", () => {
@@ -258,7 +266,7 @@ describe("Workspace runtime preparation", () => {
           async getKeys() { return ["ready.md"] },
         }),
       },
-      store: { provider: "memory" as const },
+      store: { driver: "memory" as const },
     })
     setWorkspaceRegistry({
       [name]: async () => {
@@ -309,7 +317,7 @@ describe("Workspace runtime preparation", () => {
                 async getKeys() { return ["ready.md"] },
               }),
             },
-            store: { provider: "memory" },
+            store: { driver: "memory" },
           },
         }
       },
@@ -357,31 +365,28 @@ describe("Workspace runtime preparation", () => {
       await blocked
       await ctx.store.writeFile("ready.md", { content: "# Ready", path: "ready.md" })
     })
-    const publish = vi.fn(async () => {})
     registerWorkspace(name, {
       loaders: [{ name: "shared-loader", load }],
-      publish: [{ name: "shared-publisher", publish }],
-      store: { provider: "memory" },
+      store: { driver: "memory" },
     })
 
     const firstRead = useWorkspace(name).fs.readFile("ready.md", { encoding: "utf8" })
     await loaderStarted
     const secondRead = useWorkspace(name).fs.readFile("ready.md", { encoding: "utf8" })
-    await Promise.resolve()
+    await new Promise(resolve => setTimeout(resolve, 10))
     expect(load).toHaveBeenCalledOnce()
     release()
 
     await expect(Promise.all([firstRead, secondRead])).resolves.toEqual(["# Ready", "# Ready"])
-    expect(publish).toHaveBeenCalledOnce()
+    expect(load).toHaveBeenCalledOnce()
     resetWorkspaceRegistry()
   })
 
-  it("retries canceled definition synchronization before publishing", async () => {
+  it("retries canceled definition synchronization before a snapshot", async () => {
     const name = `workspace-preparation-${crypto.randomUUID()}`
     let loading!: () => void
     const loaderStarted = new Promise<void>((resolve) => { loading = resolve })
     let attempts = 0
-    const publish = vi.fn(async () => {})
     registerWorkspace(name, {
       loaders: [{
         name: "cancelable-loader",
@@ -396,7 +401,6 @@ describe("Workspace runtime preparation", () => {
           })
         },
       }],
-      publish: [{ name: "publisher", publish }],
       sources: {
         docs: custom({
           async getItem(key) { return { content: "# Ready", key } },
@@ -404,20 +408,19 @@ describe("Workspace runtime preparation", () => {
           materialize: "startup",
         }),
       },
-      store: { provider: "memory" },
+      store: { driver: "memory" },
     })
     const workspace = useWorkspace(name, { mode: "write" })
     const abort = new AbortController()
 
     const materializing = workspace.materializeSources({ abortSignal: abort.signal })
     await loaderStarted
-    const publishing = workspace.publish()
+    const snapshotting = workspace.snapshot()
     abort.abort(new DOMException("Canceled", "AbortError"))
 
     await expect(materializing).rejects.toThrow("Canceled")
-    await expect(publishing).resolves.toBeUndefined()
+    await expect(snapshotting).resolves.toBeDefined()
     expect(attempts).toBe(2)
-    expect(publish).toHaveBeenCalledTimes(2)
     resetWorkspaceRegistry()
   })
 
@@ -449,7 +452,7 @@ describe("Workspace runtime preparation", () => {
           async getKeys() { return ["ready.md"] },
         }),
       },
-      store: { provider: "memory" },
+      store: { driver: "memory" },
     })
     const preparation = createWorkspacePreparation({ workspace: name })
 
@@ -696,7 +699,7 @@ describe("Workspace runtime preparation", () => {
     await writing
     const stopping = preparation.stop()
     const restarted = preparation.start()
-    await expect(Promise.race([stopping.then(() => "stopped"), Promise.resolve("pending")])).resolves.toBe("pending")
+    expect(await settlesSoon(stopping)).toBe(false)
     releaseWrite()
     await stopping
     await expect(first).resolves.toMatchObject({ status: "stopped" })
@@ -762,7 +765,7 @@ describe("Workspace runtime preparation", () => {
     await writing
     const stopping = preparation.stop()
     const restarted = preparation.start()
-    await expect(Promise.race([stopping.then(() => "stopped"), Promise.resolve("pending")])).resolves.toBe("pending")
+    expect(await settlesSoon(stopping)).toBe(false)
     releaseWrite()
     await stopping
     await expect(first).resolves.toMatchObject({ status: "stopped" })
@@ -823,8 +826,8 @@ describe("Workspace runtime preparation", () => {
     await snapshotting
     const stopping = preparation.stop()
     const restarted = preparation.start()
-    await expect(Promise.race([stopping.then(() => "stopped"), Promise.resolve("pending")])).resolves.toBe("pending")
-    await expect(Promise.race([restarted.then(() => "restarted"), Promise.resolve("pending")])).resolves.toBe("pending")
+    expect(await settlesSoon(stopping)).toBe(false)
+    expect(await settlesSoon(restarted)).toBe(false)
     expect(snapshots).toBe(1)
     releaseSnapshot()
     await stopping
@@ -832,58 +835,6 @@ describe("Workspace runtime preparation", () => {
     await expect(restarted).resolves.toMatchObject({ status: "ready" })
     expect(maxActiveSnapshots).toBe(1)
     expect(snapshots).toBe(2)
-    await preparation.stop()
-  })
-
-  it("waits for publisher side effects before restarting preparation", async () => {
-    let releasePublish!: () => void
-    const publishBlocked = new Promise<void>((resolve) => { releasePublish = resolve })
-    let publishStarted!: () => void
-    const publishing = new Promise<void>((resolve) => { publishStarted = resolve })
-    let activePublications = 0
-    let maxActivePublications = 0
-    let publications = 0
-    const name = `workspace-preparation-${crypto.randomUUID()}`
-    registerWorkspace(name, {
-      loaders: [{ name: "startup", async load() {} }],
-      publish: [{
-        name: "blocking-publisher",
-        async publish() {
-          publications++
-          activePublications++
-          maxActivePublications = Math.max(maxActivePublications, activePublications)
-          if (publications === 1) {
-            publishStarted()
-            await publishBlocked
-          }
-          activePublications--
-        },
-      }],
-      sources: {
-        docs: custom({
-          getItem: async key => ({ content: "# Ready", key }),
-          getItems: async () => [{ content: "# Ready", key: "ready.md" }],
-          getKeys: async () => ["ready.md"],
-          materialize: "startup",
-        }),
-      },
-      store: { provider: "memory" },
-    })
-    const preparation = createWorkspacePreparation({ workspace: name })
-
-    const first = preparation.start()
-    await publishing
-    const stopping = preparation.stop()
-    const restarted = preparation.start()
-    await expect(Promise.race([stopping.then(() => "stopped"), Promise.resolve("pending")])).resolves.toBe("pending")
-    await expect(Promise.race([restarted.then(() => "restarted"), Promise.resolve("pending")])).resolves.toBe("pending")
-    expect(publications).toBe(1)
-    releasePublish()
-    await stopping
-    await expect(first).resolves.toMatchObject({ status: "stopped" })
-    await expect(restarted).resolves.toMatchObject({ status: "ready" })
-    expect(maxActivePublications).toBe(1)
-    expect(publications).toBe(2)
     await preparation.stop()
   })
 

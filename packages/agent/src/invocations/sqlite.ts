@@ -1,41 +1,60 @@
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 import { createClient } from "@libsql/client"
 
-import { hasRuntimeType } from "../internal/runtime-type.ts"
 import { applyAgentInvocationStoreUpdate } from "../invocations.ts"
-import { countRetentionDue } from "./retention.ts"
+import { countRetentionDue, createSizeRetentionCadence } from "./retention.ts"
+import { normalizeRetention } from "../internal/retention-policy.ts"
 import { searchableAgentInvocationText } from "./search.ts"
-import { filteredObservationRecord } from "./observation-projection.ts"
+import { observationRecordProjection } from "./observation-projection.ts"
+import { observationRowChanges, parsedObservation } from "./observation-rows.ts"
 import { sqlTrimWhitespace } from "./sql-whitespace.ts"
 
 import type {
+  AgentInvocationGetOptions,
   AgentInvocationListOptions,
   AgentInvocationListResult,
+  AgentInvocationPruneResult,
   AgentInvocationRecord,
-  AgentInvocationRetentionOptions,
   AgentInvocationSummary,
   AgentInvocationStore,
   AgentInvocationStoreCreateInput,
   AgentInvocationStoreUpdateInput,
 } from "../invocations.ts"
-import type { Client, InStatement, Row } from "@libsql/client"
+import type { Client, Config, InStatement, ResultSet, Row } from "@libsql/client"
 import type { TraceEventLogEntry } from "@vite-hub/runtime"
+import type { RetentionSizeLimit } from "../internal/retention-policy.ts"
+import type { ObservationRow } from "./observation-rows.ts"
+import type { AgentRetentionPolicy } from "../retention.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { startWalCheckpointer } from "../internal/sqlite-wal-checkpointer.ts"
 
-export interface LibsqlAgentInvocationStoreOptions extends AgentInvocationRetentionOptions {
+export interface LibsqlAgentInvocationStoreOptions extends AgentRetentionPolicy {
   authToken?: string
   client?: Client
-  /** Maximum age of terminal invocation records. Defaults to 30 days. Set to false to disable age-based retention. */
-  maxAgeMs?: false | number
+  /** Maximum age of terminal invocation records, such as `"14d"` or a number of milliseconds. Defaults to 30 days. Set to false to disable age-based retention. */
+  maxAge?: AgentRetentionPolicy["maxAge"]
   /** Maximum number of terminal invocation records. Defaults to 10,000. Set to false to disable count-based retention. Writes apply it on about 1 in `ceil(maxRecords / 100)` prunes, so the count can exceed it by about 1%. */
   maxRecords?: false | number
+  /**
+   * Maximum live bytes of the database file, such as `"500MB"`, `"30%"` of its volume, or a number of bytes. Defaults to false.
+   * It counts every table in the file, so give the journal its own file. Only a local SQLite file supports it.
+   * Writes check it on a cadence and delete the oldest terminal records. Freed pages return to the file system only in files
+   * that use `auto_vacuum = INCREMENTAL`, which the store sets on new files.
+   */
+  maxSize?: AgentRetentionPolicy["maxSize"]
   tablePrefix?: string
   url?: string
 }
 
 const defaultMaxAgeMs = 30 * 24 * 60 * 60 * 1000
 const defaultMaxRecords = 10_000
-const maximumDateMs = 8_640_000_000_000_000
+/** Pages that one incremental vacuum returns to the file system. */
+const incrementalVacuumPages = 1000
+/**
+ * Bytes a WAL file keeps after a checkpoint resets it. SQLite reuses the WAL file without shrinking it, so one long
+ * reader during a write burst would otherwise leave a WAL as large as that burst on disk for the life of the database.
+ */
+const walSizeLimitBytes = 64 * 1024 * 1024
 const backfillPageSize = 100
 const observationInsertChunkSize = 200
 const searchVersion = 3
@@ -59,25 +78,12 @@ function stringify(value: unknown): string {
     return JSON.stringify(value)
   }
   catch {
-    return JSON.stringify(value, (_key, item: unknown) => hasRuntimeType(item, "bigint") ? String(item) : item)
+    return JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? String(item) : item)
   }
 }
 
 function serialize(record: Omit<AgentInvocationRecord, "cursor">): string {
   return stringify(record)
-}
-
-function parsedObservation(value: unknown): TraceEventLogEntry | undefined {
-  if (!hasRuntimeType(value, "string")) return
-  const parsed: unknown = JSON.parse(value)
-  if (parsed === null || !hasRuntimeType(parsed, "object") || !("name" in parsed) || !hasRuntimeType(parsed.name, "string")) return
-  // SAFETY: Observation rows are written from records that applyAgentInvocationStoreUpdate() produced.
-  return parsed as TraceEventLogEntry
-}
-
-interface ObservationRow {
-  observation: TraceEventLogEntry
-  position: number
 }
 
 function observationRows(rows: readonly Row[]): ObservationRow[] {
@@ -90,33 +96,6 @@ function observationRows(rows: readonly Row[]): ObservationRow[] {
 function withObservationRows(record: AgentInvocationRecord, rows: readonly Row[]): AgentInvocationRecord {
   if (!rows.length) return record
   return { ...record, observations: [...record.observations, ...observationRows(rows).map(row => row.observation)] }
-}
-
-/**
- * Returns the row changes when an update kept the record's observations and the order of existing rows.
- * Appends and evictions of appended observations qualify. Any other change returns undefined.
- */
-function observationRowChanges(
-  inRecord: readonly TraceEventLogEntry[],
-  rows: readonly ObservationRow[],
-  observations: readonly TraceEventLogEntry[],
-): { added: TraceEventLogEntry[], removed: number[] } | undefined {
-  if (observations.length < inRecord.length || inRecord.some((observation, index) => observations[index] !== observation)) return
-  const positions = new Map(rows.map(row => [row.observation, row.position]))
-  const kept = new Set<number>()
-  const added: TraceEventLogEntry[] = []
-  let lastPosition = -1
-  for (const observation of observations.slice(inRecord.length)) {
-    const position = positions.get(observation)
-    if (position === undefined) {
-      added.push(observation)
-      continue
-    }
-    if (added.length || position <= lastPosition) return
-    lastPosition = position
-    kept.add(position)
-  }
-  return { added, removed: rows.flatMap(row => kept.has(row.position) ? [] : [row.position]) }
 }
 
 function parsedRecord(value: unknown): Omit<AgentInvocationRecord, "cursor"> | undefined {
@@ -184,6 +163,170 @@ function triggeredByProjection() {
     THEN json_extract(${source}, '$.annotations.triggeredBy') END`
 }
 
+function journalSchema(table: string) {
+  const claimsTable = `${table}_claims`
+  const observationTable = `${table}_observations`
+  const column = (name: string, sql: string, after: string[] = []) => ({ name, statements: [`ALTER TABLE ${sql}`, ...after] })
+  return {
+    tables: [
+      `CREATE TABLE IF NOT EXISTS ${table} (
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL,
+        agent_name TEXT NOT NULL DEFAULT '',
+        search TEXT,
+        search_version INTEGER NOT NULL DEFAULT 0,
+        summary TEXT,
+        capability_ids TEXT,
+        updated_at TEXT NOT NULL DEFAULT '',
+        record TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS ${claimsTable} (
+        id TEXT PRIMARY KEY,
+        claim_id TEXT NOT NULL,
+        claimed_at INTEGER NOT NULL DEFAULT 0,
+        claim_token TEXT NOT NULL DEFAULT '',
+        expires_at INTEGER NOT NULL
+      )`,
+      // Observations appended to a running Invocation. They follow the observations in its record column
+      // in position order. The terminal update moves them back into the record column.
+      // AUTOINCREMENT keeps positions unique over time, so a position identifies one row version.
+      `CREATE TABLE IF NOT EXISTS ${observationTable} (
+        position INTEGER PRIMARY KEY AUTOINCREMENT,
+        invocation_sequence INTEGER NOT NULL,
+        observation TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS ${table}_schema (id INTEGER PRIMARY KEY CHECK (id = 1), fingerprint TEXT NOT NULL)`,
+    ],
+    columns: [
+      column("search", `${table} ADD COLUMN search TEXT`),
+      column("agent_name", `${table} ADD COLUMN agent_name TEXT`),
+      column("search_version", `${table} ADD COLUMN search_version INTEGER NOT NULL DEFAULT 0`),
+      column("summary", `${table} ADD COLUMN summary TEXT`),
+      column("capability_ids", `${table} ADD COLUMN capability_ids TEXT`),
+      column("updated_at", `${table} ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''`),
+    ],
+    claimColumns: [
+      column("claimed_at", `${claimsTable} ADD COLUMN claimed_at INTEGER NOT NULL DEFAULT 0`, [
+        `UPDATE ${claimsTable} SET claimed_at = CAST(unixepoch('subsec') * 1000 AS INTEGER) WHERE claimed_at = 0`,
+      ]),
+      column("claim_token", `${claimsTable} ADD COLUMN claim_token TEXT NOT NULL DEFAULT ''`),
+    ],
+    beforeBackfill: [
+      // Updates clear capability_ids in the same statement. The trigger clears it only for
+      // writers that change record alone, so it does not rewrite the row a second time.
+      `CREATE TRIGGER IF NOT EXISTS ${table}_capability_ids_update_v2
+        AFTER UPDATE OF record ON ${table}
+        WHEN NEW.capability_ids IS NOT NULL
+        BEGIN
+          UPDATE ${table} SET capability_ids = NULL WHERE sequence = NEW.sequence;
+        END`,
+      `DROP TRIGGER IF EXISTS ${table}_capability_ids_update`,
+      `CREATE TRIGGER IF NOT EXISTS ${table}_legacy_updated_at_insert
+        AFTER INSERT ON ${table}
+        WHEN NEW.updated_at = '' OR NEW.updated_at IS NULL
+        BEGIN
+          UPDATE ${table} SET updated_at = COALESCE(json_extract(NEW.record, '$.updatedAt'), '') WHERE sequence = NEW.sequence;
+        END`,
+      `CREATE TRIGGER IF NOT EXISTS ${table}_legacy_lifecycle_update_v2
+        AFTER UPDATE OF record ON ${table}
+        WHEN NEW.updated_at IS OLD.updated_at
+        BEGIN
+          UPDATE ${table} SET
+            status = COALESCE(json_extract(NEW.record, '$.status'), NEW.status),
+            updated_at = COALESCE(json_extract(NEW.record, '$.updatedAt'), '')
+          WHERE sequence = NEW.sequence;
+        END`,
+      `DROP TRIGGER IF EXISTS ${table}_legacy_updated_at_update`,
+      // Version 0 is already stale, so marking it stale again would only rewrite the row.
+      `CREATE TRIGGER IF NOT EXISTS ${table}_stale_legacy_search_update_v2
+        AFTER UPDATE OF search, record ON ${table}
+        WHEN NEW.search_version = OLD.search_version AND NEW.search_version <> 0
+        BEGIN
+          UPDATE ${table} SET search_version = 0 WHERE sequence = NEW.sequence;
+        END`,
+      `DROP TRIGGER IF EXISTS ${table}_stale_legacy_search_update`,
+      `CREATE TRIGGER IF NOT EXISTS ${table}_legacy_summary_insert
+        AFTER INSERT ON ${table}
+        WHEN NEW.summary IS NULL
+        BEGIN
+          UPDATE ${table} SET summary = CASE WHEN json_valid(NEW.record)
+            THEN json_remove(NEW.record, '$.observations') END WHERE sequence = NEW.sequence;
+        END`,
+      `CREATE TRIGGER IF NOT EXISTS ${table}_legacy_summary_update
+        AFTER UPDATE OF record ON ${table}
+        WHEN NEW.summary IS OLD.summary
+        BEGIN
+          UPDATE ${table} SET summary = CASE WHEN json_valid(NEW.record)
+            THEN json_remove(NEW.record, '$.observations') END WHERE sequence = NEW.sequence;
+        END`,
+      `CREATE INDEX IF NOT EXISTS ${table}_missing_updated_at_sequence
+        ON ${table} (sequence) WHERE updated_at = '' OR updated_at IS NULL`,
+      `CREATE TRIGGER IF NOT EXISTS ${table}_refresh_legacy_claim
+        AFTER UPDATE OF expires_at ON ${claimsTable}
+        WHEN NEW.claimed_at = OLD.claimed_at AND NEW.claim_token = OLD.claim_token
+        BEGIN
+          UPDATE ${claimsTable}
+          SET claimed_at = CAST(unixepoch('subsec') * 1000 AS INTEGER), claim_token = lower(hex(randomblob(16)))
+          WHERE id = NEW.id;
+        END`,
+    ],
+    afterBackfill: [
+      `CREATE INDEX IF NOT EXISTS ${table}_status_sequence ON ${table} (status, sequence DESC)`,
+      `CREATE INDEX IF NOT EXISTS ${table}_status_updated_at ON ${table} (status, updated_at)`,
+      `CREATE INDEX IF NOT EXISTS ${table}_agent_name_sequence ON ${table} (agent_name, sequence DESC)`,
+      `CREATE INDEX IF NOT EXISTS ${table}_legacy_agent_name_sequence
+        ON ${table} (json_extract(record, '$.agentName'), sequence DESC)
+        WHERE agent_name IS NULL OR agent_name = ''`,
+      // Tables from older versions store summary and capability_ids after the large record column.
+      // Reading those values from the row walks every overflow page of record, so filter lists read them from these indexes.
+      `CREATE INDEX IF NOT EXISTS ${table}_agent_name_capability_ids
+        ON ${table} (agent_name, capability_ids) WHERE capability_ids IS NOT NULL`,
+      `CREATE INDEX IF NOT EXISTS ${table}_sequence_capability_ids
+        ON ${table} (sequence DESC, capability_ids, status, agent_name, updated_at)`,
+      `CREATE INDEX IF NOT EXISTS ${table}_triggered_by_agent_name
+        ON ${table} (${triggeredByProjection()}, agent_name)`,
+      `CREATE INDEX IF NOT EXISTS ${observationTable}_invocation
+        ON ${observationTable} (invocation_sequence, position)`,
+      `CREATE INDEX IF NOT EXISTS ${observationTable}_invocation_name
+        ON ${observationTable} (invocation_sequence, json_extract(observation, '$.name'), position)`,
+      // A reader that follows a running Invocation reads only the rows after its last sequence.
+      `CREATE INDEX IF NOT EXISTS ${observationTable}_invocation_sequence
+        ON ${observationTable} (invocation_sequence, json_extract(observation, '$.sequence'))`,
+      // Deletes from any writer, including retention and older versions, remove the rows of the deleted Invocation.
+      `CREATE TRIGGER IF NOT EXISTS ${observationTable}_delete
+        AFTER DELETE ON ${table}
+        BEGIN
+          DELETE FROM ${observationTable} WHERE invocation_sequence = OLD.sequence;
+        END`,
+    ],
+    droppedTriggers: [`${table}_capability_ids_update`, `${table}_legacy_updated_at_update`, `${table}_stale_legacy_search_update`],
+  }
+}
+
+async function hasCurrentJournalSchema(client: Client, table: string): Promise<boolean> {
+  const schema = journalSchema(table)
+  const [objects, columns, claimColumns] = await client.batch([
+    `SELECT type, lower(name) AS name FROM sqlite_master
+      WHERE tbl_name COLLATE NOCASE IN ('${table}', '${table}_claims', '${table}_observations')`,
+    `PRAGMA table_info(${table})`,
+    `PRAGMA table_info(${table}_claims)`,
+  ], "read")
+  const names = new Set(objects!.rows.map(row => `${row.type}:${row.name}`))
+  return [...schema.tables, ...schema.beforeBackfill, ...schema.afterBackfill].every((sql) => {
+    const object = /^CREATE (TABLE|INDEX|TRIGGER) IF NOT EXISTS (\w+)/.exec(sql)
+    return !object || object[2] === `${table}_schema` || names.has(`${object[1]}:${object[2]}`.toLowerCase())
+  })
+    && schema.droppedTriggers.every(name => !names.has(`trigger:${name.toLowerCase()}`))
+    && schema.columns.every(column => columns!.rows.some(row => row.name === column.name))
+    && schema.claimColumns.every(column => claimColumns!.rows.some(row => row.name === column.name))
+}
+
+async function schemaFingerprint(schema: ReturnType<typeof journalSchema>): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(schema)))
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
+}
+
 function serializedSummary(record: Omit<AgentInvocationRecord, "cursor">): string {
   const { observations: _observations, ...summary } = record
   return stringify(summary)
@@ -197,13 +340,14 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, match => `\\${match}`)
 }
 
-function retentionValue(value: false | number | undefined, fallback: number, name: string, maximum = Number.MAX_SAFE_INTEGER): false | number {
-  if (value === false) return false
-  if (value === undefined) return fallback
-  if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
-    throw agentDiagnostics.AGENT_R0632({ message: `[vitehub] SQLite Agent Invocation ${name} must be a positive safe integer or false.` })
-  }
-  return value
+/** Text length of the arguments of a statement. Size retention uses it to estimate the bytes that a write added. */
+function statementTextLength(statement: InStatement): number {
+  if (typeof statement === "string" || !Array.isArray(statement.args)) return 0
+  return statement.args.reduce<number>((length, value) => length + (typeof value === "string" ? value.length : 0), 0)
+}
+
+function retentionError(message: string): Error {
+  return agentDiagnostics.AGENT_R0632({ message: `[vitehub] ${message}` })
 }
 
 function hasSqliteCode(error: unknown, code: string): boolean {
@@ -239,14 +383,44 @@ interface PendingUpdate {
   resolve: (record: AgentInvocationRecord | undefined) => void
 }
 
-export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationStoreOptions = {}): AgentInvocationStore {
+// Clients created by this package's @libsql/client. A checkpoint worker loads that same native addon;
+// another copy of SQLite in the process would drop this client's file locks when it closes.
+const ownedClients = new WeakSet<Client>()
+
+/** Creates a libSQL client whose WAL file the store may checkpoint on a worker thread. */
+export function createOwnedLibsqlClient(config: Config): Client {
+  const client = createClient(config)
+  ownedClients.add(client)
+  return client
+}
+
+export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationStoreOptions = {}): Required<AgentInvocationStore> {
+  return createSqliteJournalStore(options)
+}
+
+export function createFileBackedWasmJournalStore(options: LibsqlAgentInvocationStoreOptions & { client: Client }, backingFile: string): Required<AgentInvocationStore> {
+  return createSqliteJournalStore(options, backingFile)
+}
+
+function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, backingFile?: string): Required<AgentInvocationStore> {
   if (!options.client && !options.url) {
     throw agentDiagnostics.AGENT_R0633({ message: "[vitehub] SQLite Agent Invocations require url or client." })
   }
-  const client = options.client || createClient({
+  const { maxAgeMs, maxRecords, maxSize } = normalizeRetention({ maxAge: options.maxAge, maxRecords: options.maxRecords, maxSize: options.maxSize }, {
+    label: "SQLite Agent Invocation",
+    defaults: { maxAgeMs: defaultMaxAgeMs, maxRecords: defaultMaxRecords, maxSize: false },
+    size: "any",
+    error: retentionError,
+  })
+  const client = options.client || createOwnedLibsqlClient({
     ...(options.authToken ? { authToken: options.authToken } : {}),
     url: options.url!,
   })
+  // libSQL reports "file" for local and in-memory databases. A remote database does not report the size of its file.
+  if (maxSize !== false && client.protocol !== "file") {
+    if (!options.client) client.close()
+    throw retentionError("SQLite Agent Invocation maxSize needs a local SQLite file. Remote libSQL databases do not support it.")
+  }
   const table = tableName(options.tablePrefix)
   const observationTable = `${table}_observations`
   const insertObservationRows = (sequence: number, observations: readonly TraceEventLogEntry[]): InStatement[] => {
@@ -260,22 +434,41 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
     }
     return statements
   }
-  /** Reads the observation rows of one invocation in the order that they extend its record. */
-  const observationRowsStatement = (id: string, observationNames?: string): InStatement => ({
-    args: observationNames === undefined ? [id] : [id, observationNames],
-    sql: `SELECT position, observation FROM ${observationTable}
-      WHERE invocation_sequence = (SELECT sequence FROM ${table} WHERE id = ?)${observationNames === undefined
-        ? ""
-        : " AND json_extract(observation, '$.name') IN (SELECT value FROM json_each(?))"} ORDER BY position`,
-  })
-  const maxAgeMs = retentionValue(options.maxAgeMs, defaultMaxAgeMs, "maxAgeMs", maximumDateMs)
-  const maxRecords = retentionValue(options.maxRecords, defaultMaxRecords, "maxRecords")
+  // A filter uses the name or sequence index. Unary + then sorts the selected rows instead of scanning payloads through the position index.
+  const observationRowsStatement = (id: string, options: AgentInvocationGetOptions = {}): InStatement => {
+    const conditions: string[] = []
+    const args: (number | string)[] = [id]
+    if (options.observationNames) {
+      conditions.push(" AND json_extract(observation, '$.name') IN (SELECT value FROM json_each(?))")
+      args.push(JSON.stringify(options.observationNames))
+    }
+    if (options.afterSequence !== undefined) {
+      conditions.push(" AND json_extract(observation, '$.sequence') > ?")
+      args.push(options.afterSequence)
+    }
+    return {
+      args,
+      sql: `SELECT position, observation FROM ${observationTable}
+      WHERE invocation_sequence = (SELECT sequence FROM ${table} WHERE id = ?)${conditions.join("")} ORDER BY ${conditions.length ? "+position" : "position"}`,
+    }
+  }
   let initialized: Promise<void> | undefined
+  /** The database file. Set by initialize() when maxSize is set. */
+  let storePath: string | undefined
   let synchronousNormal = false
-  // synchronous is a per-connection setting, and libSQL opens pooled connections on demand.
-  // Each write sets it on the idle connection that the write borrows next.
+  const walSizeLimit = `PRAGMA journal_size_limit = ${walSizeLimitBytes}`
   const prepareWrite = async () => {
-    if (synchronousNormal) await client.execute("PRAGMA synchronous = NORMAL")
+    if (synchronousNormal) await client.executeMultiple("PRAGMA synchronous = NORMAL;")
+  }
+  const batchWrite = async (statements: InStatement[]) => {
+    if (!synchronousNormal) return await client.batch(statements, "write")
+    const results = await client.batch([walSizeLimit, ...statements], "write")
+    return results.slice(1)
+  }
+  const executeWrite = async (statement: InStatement) => {
+    if (!synchronousNormal) return await client.execute(statement)
+    const results = await batchWrite([statement])
+    return results[0]!
   }
   let searchBackfill: Promise<void> | undefined
   let summaryBackfill: Promise<void> | undefined
@@ -296,6 +489,7 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
       await prepareWrite()
       const transaction = await client.transaction("write")
       try {
+        if (synchronousNormal) await transaction.execute(walSizeLimit)
         const result = await transaction.execute({
           args: claimId === undefined ? [id] : [id, id, claimId],
           sql: `SELECT sequence, search_version, record FROM ${table} WHERE id = ?${claimId === undefined
@@ -340,13 +534,14 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
         // list and the terminal update rebuild it. Writing the current version again would fire the
         // stale-search trigger, so a terminal record that already has it is also marked stale.
         const freshSearch = terminal && numberValue(row.search_version) !== searchVersion
+        const serializedRow = serialize(recordRow)
         await transaction.execute(freshSearch
           ? {
-              args: [updated.status, agentNameRecord(next), searchableAgentInvocationText(next), searchVersion, serializedSummary(next), updated.updatedAt, serialize(recordRow), id],
+              args: [updated.status, agentNameRecord(next), searchableAgentInvocationText(next), searchVersion, serializedSummary(next), updated.updatedAt, serializedRow, id],
               sql: `UPDATE ${table} SET status = ?, agent_name = ?, search = ?, search_version = ?, summary = ?, updated_at = ?, record = ?, capability_ids = NULL WHERE id = ?`,
             }
           : {
-              args: [updated.status, agentNameRecord(next), serializedSummary(next), updated.updatedAt, serialize(recordRow), id],
+              args: [updated.status, agentNameRecord(next), serializedSummary(next), updated.updatedAt, serializedRow, id],
               sql: `UPDATE ${table} SET status = ?, agent_name = ?, search_version = 0, summary = ?, updated_at = ?, record = ?, capability_ids = NULL WHERE id = ?`,
             })
         if (changes) {
@@ -360,13 +555,15 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
         else if (rows.length) {
           await transaction.execute({ args: [sequence], sql: `DELETE FROM ${observationTable} WHERE invocation_sequence = ?` })
         }
-        for (const statement of insertObservationRows(sequence, terminal ? [] : changes ? changes.added : updated.observations)) {
+        const inserted = insertObservationRows(sequence, terminal ? [] : changes ? changes.added : updated.observations)
+        for (const statement of inserted) {
           await transaction.execute(statement)
         }
         if (terminal) {
           await prune(transaction)
         }
         await transaction.commit()
+        recordWrite(serializedRow.length + inserted.reduce((bytes, statement) => bytes + statementTextLength(statement), 0), terminal)
         return results
       }
       catch (error) {
@@ -426,7 +623,7 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
             : []
         })
         if (searchUpdates.length) {
-          await client.batch(searchUpdates, "write")
+          await batchWrite(searchUpdates)
           projected = true
         }
       }
@@ -455,11 +652,11 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
       })
       if (!missingSummaries.rows.length) break
       beforeSequence = Math.min(...missingSummaries.rows.map(row => numberValue(row.sequence)))
-      await client.batch(missingSummaries.rows.map(row => ({
+      await batchWrite(missingSummaries.rows.map(row => ({
         args: [numberValue(row.sequence)],
         sql: `UPDATE ${table} SET summary = json_remove(record, '$.observations')
           WHERE sequence = ? AND summary IS NULL AND json_valid(record)`,
-      })), "write")
+      })))
     }
   }
   const startSummaryBackfill = () => {
@@ -474,6 +671,14 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
     if (!initialized) initialized = (async () => {
       // libSQL reports "file" for local and in-memory databases. Remote libSQL and D1 manage their own journal.
       if (client.protocol === "file") {
+        // auto_vacuum can change only before the first table exists. INCREMENTAL lets size retention return
+        // freed pages to the file system. Existing files keep their mode until a VACUUM rebuilds them.
+        const pages = await client.execute("PRAGMA page_count")
+        if (numberValue(pages.rows[0]?.page_count) === 0) {
+          await client.execute("PRAGMA auto_vacuum = INCREMENTAL").catch((error: unknown) => {
+            if (!hasSqliteCode(error, "SQLITE_READONLY")) throw error
+          })
+        }
         // WAL appends each commit instead of copying pages to a rollback journal, and readers do not block the writer.
         // NORMAL then syncs at checkpoints instead of at every commit: a power loss can drop the latest commits,
         // but the database stays consistent. A read-only file keeps its mode, so read-only inspection still works.
@@ -483,227 +688,85 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
         })
         synchronousNormal = mode?.rows[0]?.journal_mode === "wal"
       }
-      await client.execute(`CREATE TABLE IF NOT EXISTS ${table} (
-        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-        id TEXT NOT NULL UNIQUE,
-        status TEXT NOT NULL,
-        agent_name TEXT NOT NULL DEFAULT '',
-        search TEXT,
-        search_version INTEGER NOT NULL DEFAULT 0,
-        summary TEXT,
-        capability_ids TEXT,
-        updated_at TEXT NOT NULL DEFAULT '',
-        record TEXT NOT NULL
-      )`)
-      const columns = await client.execute(`PRAGMA table_info(${table})`)
-      if (!columns.rows.some(row => row.name === "search")) {
-        try {
-          await client.execute(`ALTER TABLE ${table} ADD COLUMN search TEXT`)
-        }
-        catch (error) {
-          const currentColumns = await client.execute(`PRAGMA table_info(${table})`)
-          if (!currentColumns.rows.some(row => row.name === "search")) throw error
+      const checkpoints = synchronousNormal && ownedClients.has(client)
+      const file = checkpoints || (maxSize !== false && !backingFile)
+        ? (await client.execute("PRAGMA database_list")).rows.find(row => row.name === "main")?.file
+        : undefined
+      // The store has no close, so the worker runs for the life of the process.
+      if (checkpoints && typeof file === "string" && file) startWalCheckpointer(file)
+      if (maxSize !== false) {
+        storePath = backingFile ?? (typeof file === "string" ? file : undefined)
+        if (!storePath) {
+          throw retentionError("SQLite Agent Invocation maxSize needs a database file. In-memory databases do not support it.")
         }
       }
-      if (!columns.rows.some(row => row.name === "agent_name")) {
-        try {
-          await client.execute(`ALTER TABLE ${table} ADD COLUMN agent_name TEXT`)
-        }
-        catch (error) {
-          const currentColumns = await client.execute(`PRAGMA table_info(${table})`)
-          if (!currentColumns.rows.some(row => row.name === "agent_name")) throw error
-        }
-      }
-      if (!columns.rows.some(row => row.name === "search_version")) {
-        try {
-          await client.execute(`ALTER TABLE ${table} ADD COLUMN search_version INTEGER NOT NULL DEFAULT 0`)
-        }
-        catch (error) {
-          const currentColumns = await client.execute(`PRAGMA table_info(${table})`)
-          if (!currentColumns.rows.some(row => row.name === "search_version")) throw error
-        }
-      }
-      if (!columns.rows.some(row => row.name === "summary")) {
-        try {
-          await client.execute(`ALTER TABLE ${table} ADD COLUMN summary TEXT`)
-        }
-        catch (error) {
-          const currentColumns = await client.execute(`PRAGMA table_info(${table})`)
-          if (!currentColumns.rows.some(row => row.name === "summary")) throw error
-        }
-      }
-      if (!columns.rows.some(row => row.name === "capability_ids")) {
-        try {
-          await client.execute(`ALTER TABLE ${table} ADD COLUMN capability_ids TEXT`)
-        }
-        catch (error) {
-          const currentColumns = await client.execute(`PRAGMA table_info(${table})`)
-          if (!currentColumns.rows.some(row => row.name === "capability_ids")) throw error
-        }
-      }
-      // Updates clear capability_ids in the same statement. The trigger clears it only for
-      // writers that change record alone, so it does not rewrite the row a second time.
-      await client.execute(`CREATE TRIGGER IF NOT EXISTS ${table}_capability_ids_update_v2
-        AFTER UPDATE OF record ON ${table}
-        WHEN NEW.capability_ids IS NOT NULL
-        BEGIN
-          UPDATE ${table} SET capability_ids = NULL WHERE sequence = NEW.sequence;
-        END`)
-      await client.execute(`DROP TRIGGER IF EXISTS ${table}_capability_ids_update`)
-      if (!columns.rows.some(row => row.name === "updated_at")) {
-        try {
-          await client.execute(`ALTER TABLE ${table} ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''`)
-        }
-        catch (error) {
-          const currentColumns = await client.execute(`PRAGMA table_info(${table})`)
-          if (!currentColumns.rows.some(row => row.name === "updated_at")) throw error
-        }
-      }
-      await client.execute(`CREATE TRIGGER IF NOT EXISTS ${table}_legacy_updated_at_insert
-        AFTER INSERT ON ${table}
-        WHEN NEW.updated_at = '' OR NEW.updated_at IS NULL
-        BEGIN
-          UPDATE ${table} SET updated_at = COALESCE(json_extract(NEW.record, '$.updatedAt'), '') WHERE sequence = NEW.sequence;
-        END`)
-      await client.execute(`CREATE TRIGGER IF NOT EXISTS ${table}_legacy_lifecycle_update_v2
-        AFTER UPDATE OF record ON ${table}
-        WHEN NEW.updated_at IS OLD.updated_at
-        BEGIN
-          UPDATE ${table} SET
-            status = COALESCE(json_extract(NEW.record, '$.status'), NEW.status),
-            updated_at = COALESCE(json_extract(NEW.record, '$.updatedAt'), '')
-          WHERE sequence = NEW.sequence;
-        END`)
-      await client.execute(`DROP TRIGGER IF EXISTS ${table}_legacy_updated_at_update`)
-      // Version 0 is already stale, so marking it stale again would only rewrite the row.
-      await client.execute(`CREATE TRIGGER IF NOT EXISTS ${table}_stale_legacy_search_update_v2
-        AFTER UPDATE OF search, record ON ${table}
-        WHEN NEW.search_version = OLD.search_version AND NEW.search_version <> 0
-        BEGIN
-          UPDATE ${table} SET search_version = 0 WHERE sequence = NEW.sequence;
-        END`)
-      await client.execute(`DROP TRIGGER IF EXISTS ${table}_stale_legacy_search_update`)
-      await client.execute(`CREATE TRIGGER IF NOT EXISTS ${table}_legacy_summary_insert
-        AFTER INSERT ON ${table}
-        WHEN NEW.summary IS NULL
-        BEGIN
-          UPDATE ${table} SET summary = CASE WHEN json_valid(NEW.record)
-            THEN json_remove(NEW.record, '$.observations') END WHERE sequence = NEW.sequence;
-        END`)
-      await client.execute(`CREATE TRIGGER IF NOT EXISTS ${table}_legacy_summary_update
-        AFTER UPDATE OF record ON ${table}
-        WHEN NEW.summary IS OLD.summary
-        BEGIN
-          UPDATE ${table} SET summary = CASE WHEN json_valid(NEW.record)
-            THEN json_remove(NEW.record, '$.observations') END WHERE sequence = NEW.sequence;
-        END`)
-      await client.execute(`CREATE INDEX IF NOT EXISTS ${table}_missing_updated_at_sequence
-        ON ${table} (sequence) WHERE updated_at = '' OR updated_at IS NULL`)
-      let backfillSequence = 0
+      const schema = journalSchema(table)
+      const fingerprint = await schemaFingerprint(schema)
+      const storedFingerprint = await client.execute(`SELECT fingerprint FROM ${table}_schema WHERE id = 1
+        AND NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name IN (${schema.droppedTriggers.map(name => `'${name}'`).join(", ")}))`)
+        .then(result => result.rows[0]?.fingerprint, () => undefined)
+      if (storedFingerprint === fingerprint) return
+      const runSchema = async (statements: string[], reads: InStatement[]): Promise<ResultSet[]> => await retrySqliteBusy(async () => {
+        if (!synchronousNormal) return (await client.batch([...statements, ...reads], "write")).slice(statements.length)
+        // executeMultiple keeps the connection-local pragma and the transaction on one borrowed connection.
+        await client.executeMultiple(`PRAGMA synchronous = NORMAL;\n${walSizeLimit};\nBEGIN IMMEDIATE;\n${statements.map(sql => `${sql};\n`).join("")}COMMIT;`)
+        return reads.length ? await client.batch(reads, "read") : []
+      })
+      const inspection = [`PRAGMA table_info(${table})`, `PRAGMA table_info(${table}_claims)`]
+      const missingColumns = ([columns, claimColumns]: ResultSet[]) => [
+        ...schema.columns.filter(column => !columns!.rows.some(row => row.name === column.name)),
+        ...schema.claimColumns.filter(column => !claimColumns!.rows.some(row => row.name === column.name)),
+      ].flatMap(column => column.statements)
+      const agentNamePage = (after: number): InStatement => ({
+        args: [after, backfillPageSize],
+        sql: `SELECT sequence, record FROM ${table} WHERE agent_name IS NULL AND sequence > ? ORDER BY sequence LIMIT ?`,
+      })
+      const updatedAtPage = (after: number): InStatement => ({
+        args: [after, backfillPageSize],
+        sql: `SELECT sequence FROM ${table}
+          WHERE (updated_at = '' OR updated_at IS NULL) AND sequence > ? ORDER BY sequence LIMIT ?`,
+      })
+      let migrations = missingColumns(await runSchema(schema.tables, inspection))
+      let backfills: ResultSet[]
       while (true) {
-        const missingAgentNames = await client.execute({
-          args: [backfillSequence, backfillPageSize],
-          sql: `SELECT sequence, record FROM ${table} WHERE agent_name IS NULL AND sequence > ? ORDER BY sequence LIMIT ?`,
-        })
-        if (!missingAgentNames.rows.length) break
-        const agentNameBackfill = missingAgentNames.rows.map((row) => {
-          backfillSequence = Math.max(backfillSequence, numberValue(row.sequence))
-          const record = deserialize(row.record, row.sequence)
-          return {
-            args: [record ? agentNameRecord(storedRecord(record)) : "", numberValue(row.sequence)],
-            sql: `UPDATE ${table} SET agent_name = ? WHERE sequence = ? AND agent_name IS NULL`,
-          }
-        })
-        await client.batch(agentNameBackfill, "write")
-      }
-      backfillSequence = 0
-      while (true) {
-        const missingUpdatedAt = await client.execute({
-          args: [backfillSequence, backfillPageSize],
-          sql: `SELECT sequence FROM ${table}
-            WHERE (updated_at = '' OR updated_at IS NULL) AND sequence > ? ORDER BY sequence LIMIT ?`,
-        })
-        if (!missingUpdatedAt.rows.length) break
-        const updatedAtBackfill = missingUpdatedAt.rows.map((row) => {
-          backfillSequence = Math.max(backfillSequence, numberValue(row.sequence))
-          return {
-            args: [numberValue(row.sequence)],
-            sql: `UPDATE ${table} SET
-              status = COALESCE(json_extract(record, '$.status'), status),
-              updated_at = COALESCE(json_extract(record, '$.updatedAt'), '')
-              WHERE sequence = ? AND (updated_at = '' OR updated_at IS NULL)`,
-          }
-        })
-        await client.batch(updatedAtBackfill, "write")
-      }
-      await client.execute(`CREATE INDEX IF NOT EXISTS ${table}_status_sequence ON ${table} (status, sequence DESC)`)
-      await client.execute(`CREATE INDEX IF NOT EXISTS ${table}_status_updated_at ON ${table} (status, updated_at)`)
-      await client.execute(`CREATE INDEX IF NOT EXISTS ${table}_agent_name_sequence ON ${table} (agent_name, sequence DESC)`)
-      await client.execute(`CREATE INDEX IF NOT EXISTS ${table}_legacy_agent_name_sequence
-        ON ${table} (json_extract(record, '$.agentName'), sequence DESC)
-        WHERE agent_name IS NULL OR agent_name = ''`)
-      // Tables from older versions store summary and capability_ids after the large record column.
-      // Reading those values from the row walks every overflow page of record, so filter lists read them from these indexes.
-      // Invocation list queries cannot use either index: one is partial, and the other starts with the label.
-      await client.execute(`CREATE INDEX IF NOT EXISTS ${table}_agent_name_capability_ids
-        ON ${table} (agent_name, capability_ids) WHERE capability_ids IS NOT NULL`)
-      await client.execute(`CREATE INDEX IF NOT EXISTS ${table}_triggered_by_agent_name
-        ON ${table} (${triggeredByProjection()}, agent_name)`)
-      await client.execute(`CREATE TABLE IF NOT EXISTS ${table}_claims (
-        id TEXT PRIMARY KEY,
-        claim_id TEXT NOT NULL,
-        claimed_at INTEGER NOT NULL DEFAULT 0,
-        claim_token TEXT NOT NULL DEFAULT '',
-        expires_at INTEGER NOT NULL
-      )`)
-      const claimColumns = await client.execute(`PRAGMA table_info(${table}_claims)`)
-      if (!claimColumns.rows.some(row => row.name === "claimed_at")) {
         try {
-          await client.execute(`ALTER TABLE ${table}_claims ADD COLUMN claimed_at INTEGER NOT NULL DEFAULT 0`)
+          backfills = await runSchema([...migrations, ...schema.beforeBackfill], [agentNamePage(0), updatedAtPage(0)])
+          break
         }
         catch (error) {
-          const currentColumns = await client.execute(`PRAGMA table_info(${table}_claims)`)
-          if (!currentColumns.rows.some(row => row.name === "claimed_at")) throw error
-        }
-        await client.execute(`UPDATE ${table}_claims
-          SET claimed_at = CAST(unixepoch('subsec') * 1000 AS INTEGER) WHERE claimed_at = 0`)
-      }
-      if (!claimColumns.rows.some(row => row.name === "claim_token")) {
-        try {
-          await client.execute(`ALTER TABLE ${table}_claims ADD COLUMN claim_token TEXT NOT NULL DEFAULT ''`)
-        }
-        catch (error) {
-          const currentColumns = await client.execute(`PRAGMA table_info(${table}_claims)`)
-          if (!currentColumns.rows.some(row => row.name === "claim_token")) throw error
+          const remaining = missingColumns(await client.batch(inspection, "read"))
+          if (remaining.length >= migrations.length) throw error
+          migrations = remaining
         }
       }
-      await client.execute(`CREATE TRIGGER IF NOT EXISTS ${table}_refresh_legacy_claim
-        AFTER UPDATE OF expires_at ON ${table}_claims
-        WHEN NEW.claimed_at = OLD.claimed_at AND NEW.claim_token = OLD.claim_token
-        BEGIN
-          UPDATE ${table}_claims
-          SET claimed_at = CAST(unixepoch('subsec') * 1000 AS INTEGER), claim_token = lower(hex(randomblob(16)))
-          WHERE id = NEW.id;
-        END`)
-      // Observations appended to a running Invocation. They follow the observations in its record column
-      // in position order. The terminal update moves them back into the record column.
-      // AUTOINCREMENT keeps positions unique over time, so a position identifies one row version.
-      await client.execute(`CREATE TABLE IF NOT EXISTS ${observationTable} (
-        position INTEGER PRIMARY KEY AUTOINCREMENT,
-        invocation_sequence INTEGER NOT NULL,
-        observation TEXT NOT NULL
-      )`)
-      await client.execute(`CREATE INDEX IF NOT EXISTS ${observationTable}_invocation
-        ON ${observationTable} (invocation_sequence, position)`)
-      // Deletes from any writer, including retention and older versions, remove the rows of the deleted Invocation.
-      await client.execute(`CREATE TRIGGER IF NOT EXISTS ${observationTable}_delete
-        AFTER DELETE ON ${table}
-        BEGIN
-          DELETE FROM ${observationTable} WHERE invocation_sequence = OLD.sequence;
-        END`)
+      const backfill = async (rows: Row[], page: (after: number) => InStatement, update: (row: Row) => InStatement) => {
+        while (rows.length) {
+          await batchWrite(rows.map(update))
+          rows = (await client.execute(page(numberValue(rows.at(-1)!.sequence)))).rows
+        }
+      }
+      await backfill(backfills[0]!.rows, agentNamePage, (row) => {
+        const record = deserialize(row.record, row.sequence)
+        return {
+          args: [record ? agentNameRecord(storedRecord(record)) : "", numberValue(row.sequence)],
+          sql: `UPDATE ${table} SET agent_name = ? WHERE sequence = ? AND agent_name IS NULL`,
+        }
+      })
+      await backfill(backfills[1]!.rows, updatedAtPage, row => ({
+        args: [numberValue(row.sequence)],
+        sql: `UPDATE ${table} SET
+          status = COALESCE(json_extract(record, '$.status'), status),
+          updated_at = COALESCE(json_extract(record, '$.updatedAt'), '')
+          WHERE sequence = ? AND (updated_at = '' OR updated_at IS NULL)`,
+      }))
+      await runSchema([
+        ...schema.afterBackfill,
+        `INSERT INTO ${table}_schema (id, fingerprint) VALUES (1, '${fingerprint}') ON CONFLICT(id) DO UPDATE SET fingerprint = excluded.fingerprint`,
+      ], [])
       startSearchBackfill()
       startSummaryBackfill()
-    })().catch((error) => {
+    })().catch(async (error: unknown) => {
+      if (hasSqliteCode(error, "SQLITE_READONLY") && await hasCurrentJournalSchema(client, table).catch(() => false)) return
       initialized = undefined
       throw error
     })
@@ -711,14 +774,11 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
   }
   const read: AgentInvocationStore["get"] = async (id, options) => {
     await initialize()
-    const observationNames = options?.observationNames ? JSON.stringify(options.observationNames) : undefined
+    const projection = observationRecordProjection(options)
     // One read transaction keeps the record and its observation rows consistent with a concurrent terminal update.
     const [result, rows] = await client.batch([
-      {
-        args: observationNames === undefined ? [id] : [observationNames, id],
-        sql: `SELECT sequence, ${observationNames === undefined ? "record" : filteredObservationRecord} AS record FROM ${table} WHERE id = ? LIMIT 1`,
-      },
-      observationRowsStatement(id, observationNames),
+      { args: [...projection.args, id], sql: `SELECT sequence, ${projection.sql} AS record FROM ${table} WHERE id = ? LIMIT 1` },
+      observationRowsStatement(id, options),
     ], "read")
     const row = result!.rows[0]
     const record = row ? deserialize(row.record, row.sequence) : undefined
@@ -768,17 +828,173 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
   const prune = async (executor: Pick<Client, "execute">) => {
     for (const statement of pruneStatements(countRetentionDue(maxRecords))) await executor.execute(statement)
   }
+  let liveBytesStatement: "pragma-functions" | "pragmas" = "pragma-functions"
+  /** Bytes of the pages that hold data. Free pages do not count, so deletes lower it before the file shrinks. */
+  const liveBytes = async (executor: Pick<Client, "execute">): Promise<number> => {
+    if (liveBytesStatement === "pragma-functions") {
+      try {
+        const result = await executor.execute(`SELECT (page_count - freelist_count) * page_size AS bytes
+          FROM pragma_page_count(), pragma_freelist_count(), pragma_page_size()`)
+        return numberValue(result.rows[0]?.bytes)
+      }
+      catch (error) {
+        if (isSqliteBusy(error)) throw error
+        liveBytesStatement = "pragmas"
+      }
+    }
+    const pages = numberValue((await executor.execute("PRAGMA page_count")).rows[0]?.page_count)
+    const free = numberValue((await executor.execute("PRAGMA freelist_count")).rows[0]?.freelist_count)
+    const pageSize = numberValue((await executor.execute("PRAGMA page_size")).rows[0]?.page_size)
+    return (pages - free) * pageSize
+  }
+  const budgetBytes = async (limit: RetentionSizeLimit): Promise<number> => {
+    if ("bytes" in limit) return limit.bytes
+    // Workers can load this module, so the volume reader loads only for a percent budget.
+    const { retentionBudgetBytes } = await import("../internal/retention-volume.ts")
+    return await retentionBudgetBytes(limit, storePath!)
+  }
+  /** Deletes the oldest terminal records in batches until the live bytes fit the budget. Pending and running records stay. */
+  const pruneSize = async (executor: Pick<Client, "execute">, budget: number) => {
+    let bytes = await liveBytes(executor)
+    const ids: string[] = []
+    if (bytes <= budget) return { afterBytes: bytes, ids }
+
+    let rows = numberValue((await executor.execute(`SELECT count(*) AS count FROM ${table}`)).rows[0]?.count)
+    while (bytes > budget && rows > 0) {
+      const averageRowBytes = bytes / Math.max(1, rows)
+      const batch = Math.min(500, Math.max(1, Math.ceil((bytes - budget) / averageRowBytes * 1.1)))
+      const deleted = await executor.execute({
+        args: [...terminalStatuses, batch],
+        sql: `DELETE FROM ${table} WHERE sequence IN (
+          SELECT sequence FROM ${table} WHERE status IN (${terminalPlaceholders}) ORDER BY sequence LIMIT ?
+        ) RETURNING id`,
+      })
+      if (!deleted.rows.length) break
+      for (const row of deleted.rows) if (typeof row.id === "string") ids.push(row.id)
+      rows -= deleted.rows.length
+      await executor.execute(deleteOrphanClaims)
+      bytes = await liveBytes(executor)
+    }
+    return { afterBytes: bytes, ids }
+  }
+  /**
+   * Returns free pages to the file system. A failure only delays it, so it does not fail the prune.
+   * `execute()` runs this PRAGMA for one step, frees one page, and keeps the write lock. `executeMultiple()` runs it to the end.
+   */
+  const vacuumFreePages = async () => {
+    try {
+      const vacuum = `PRAGMA incremental_vacuum(${incrementalVacuumPages})`
+      await client.executeMultiple(synchronousNormal ? `${walSizeLimit};\n${vacuum}` : vacuum)
+    }
+    catch (error) {
+      console.warn(`[vitehub] SQLite Agent Invocation incremental vacuum failed. The next prune frees the remaining pages: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  const sizeCadence = createSizeRetentionCadence()
+  let knownBudgetBytes: number | undefined
+  let sizeRetentionQueued = false
+  let overBudget = false
+  const applySizeRetention = async (limit: RetentionSizeLimit) => {
+    const budget = await budgetBytes(limit)
+    knownBudgetBytes = budget
+    // Most checks find the store within budget, so measure before taking the write lock.
+    if (await liveBytes(client) <= budget) {
+      overBudget = false
+      return
+    }
+    await prepareWrite()
+    const transaction = await client.transaction("write")
+    let result: Awaited<ReturnType<typeof pruneSize>>
+    try {
+      if (synchronousNormal) await transaction.execute(walSizeLimit)
+      result = await pruneSize(transaction, budget)
+      await transaction.commit()
+    }
+    catch (error) {
+      await transaction.rollback().catch(() => undefined)
+      throw error
+    }
+    finally {
+      await transaction.close()
+    }
+    if (result.ids.length) await vacuumFreePages()
+    if (result.afterBytes > budget && !overBudget) {
+      console.warn(`[vitehub] SQLite Agent Invocation journal uses ${result.afterBytes} live bytes, above its maxSize budget of ${budget} bytes. Only pending and running records remain to delete.`)
+    }
+    overBudget = result.afterBytes > budget
+  }
+  /** Counts the bytes of a committed write, and queues a size check after create and terminal commits when it is due. */
+  const recordWrite = (bytes: number, check: boolean) => {
+    if (maxSize === false) return
+    sizeCadence.record(bytes)
+    if (!check || sizeRetentionQueued || !sizeCadence.due(knownBudgetBytes)) return
+    sizeRetentionQueued = true
+    void write(async () => {
+      try {
+        await retrySqliteBusy(async () => await applySizeRetention(maxSize))
+      }
+      catch (error) {
+        console.warn(`[vitehub] SQLite Agent Invocation size retention failed and will run again after later writes: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      finally {
+        sizeRetentionQueued = false
+        sizeCadence.checked()
+      }
+    })
+  }
+  /**
+   * Applies age, count, and size retention in one write transaction. A dry run makes the same deletes and rolls them back,
+   * so it reports exactly what a prune would delete.
+   */
+  const pruneWithSize = async (limit: RetentionSizeLimit, dryRun: boolean, updatedBefore?: string): Promise<AgentInvocationPruneResult> => {
+    const budget = await budgetBytes(limit)
+    knownBudgetBytes = budget
+    const result = await retrySqliteBusy(async () => {
+      await prepareWrite()
+      const transaction = await client.transaction("write")
+      try {
+        if (synchronousNormal) await transaction.execute(walSizeLimit)
+        const beforeBytes = await liveBytes(transaction)
+        const ids: string[] = []
+        for (const selection of pruneSelections(true, updatedBefore)) {
+          const deleted = await transaction.execute({ args: selection.args, sql: `DELETE FROM ${table} WHERE ${selection.where} RETURNING id` })
+          for (const row of deleted.rows) if (typeof row.id === "string") ids.push(row.id)
+        }
+        await transaction.execute(deleteOrphanClaims)
+        const size = await pruneSize(transaction, budget)
+        ids.push(...size.ids)
+        if (dryRun) await transaction.rollback()
+        else await transaction.commit()
+        return { dryRun, ids, size: { beforeBytes, afterBytes: size.afterBytes, budgetBytes: budget } }
+      }
+      catch (error) {
+        await transaction.rollback().catch(() => undefined)
+        throw error
+      }
+      finally {
+        await transaction.close()
+      }
+    })
+    if (!dryRun) {
+      overBudget = result.size.afterBytes > budget
+      if (result.ids.length) await vacuumFreePages()
+    }
+    return result
+  }
   return {
+    open: initialize,
     async claim(id, claimId, leaseMs, options) {
       return write(async () => {
         await initialize()
         await prepareWrite()
         const claimToken = globalThis.crypto.randomUUID()
         const expectedClaimIds = options?.expectedClaimIds === undefined ? null : JSON.stringify(options.expectedClaimIds)
-        const result = await client.execute({
-          args: [id, claimId, claimToken, leaseMs, id, expectedClaimIds, expectedClaimIds, expectedClaimIds, options?.replaceExisting ? 1 : 0, options?.replaceClaimToken ?? null, options?.replaceClaimToken ?? null],
+        const expectedTraceId = options?.expectedTraceId ?? null
+        const expectedCursor = options?.expectedCursor === undefined ? null : Number(options.expectedCursor)
+        const result = await executeWrite({
+          args: [id, claimId, claimToken, leaseMs, id, expectedCursor, expectedCursor, expectedTraceId, expectedTraceId, expectedClaimIds, expectedClaimIds, expectedClaimIds, options?.replaceExisting ? 1 : 0, options?.replaceClaimToken ?? null, options?.replaceClaimToken ?? null],
           sql: `INSERT INTO ${table}_claims (id, claim_id, claim_token, claimed_at, expires_at)
-            SELECT ?, ?, ?, CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER) + ? WHERE EXISTS (SELECT 1 FROM ${table} WHERE id = ?)
+            SELECT ?, ?, ?, CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER) + ? WHERE EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND (? IS NULL OR sequence = ?) AND (? IS NULL OR json_extract(record, '$.traceId') = ?))
             ON CONFLICT(id) DO UPDATE SET claim_id = excluded.claim_id, claim_token = excluded.claim_token, claimed_at = excluded.claimed_at, expires_at = excluded.expires_at
             WHERE (? IS NOT NULL AND ${table}_claims.claim_id IN (SELECT value FROM json_each(?)))
               OR (? IS NULL AND (? = 1 OR (? IS NOT NULL AND ${table}_claims.claim_token = ?) OR ${table}_claims.claim_id = excluded.claim_id
@@ -793,13 +1009,14 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
         return await retrySqliteBusy(async () => {
           await prepareWrite()
           const retentionNow = Date.now()
+          const serializedInput = serialize(input)
           const count = countRetentionDue(maxRecords)
           const prePrune = pruneStatements(count, retentionNow)
           const insertIndex = prePrune.length
           const statements: InStatement[] = [
             ...prePrune,
             {
-              args: [input.id, input.status, agentNameRecord(input), searchableAgentInvocationText(input), searchVersion, serializedSummary(input), input.updatedAt, serialize(input)],
+              args: [input.id, input.status, agentNameRecord(input), searchableAgentInvocationText(input), searchVersion, serializedSummary(input), input.updatedAt, serializedInput],
               sql: `INSERT OR IGNORE INTO ${table} (id, status, agent_name, search, search_version, summary, updated_at, record) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
             }
           ]
@@ -810,12 +1027,14 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
             args: [input.id],
             sql: `SELECT sequence, record FROM ${table} WHERE id = ? LIMIT 1`,
           }, observationRowsStatement(input.id))
-          const results = await client.batch(statements, "write")
+          const results = await batchWrite(statements)
           const row = results.at(-2)?.rows[0]
           const stored = row ? deserialize(row.record, row.sequence) : undefined
           const record = stored && withObservationRows(stored, results.at(-1)?.rows ?? [])
           if (!record) throw agentDiagnostics.AGENT_R0634({ message: `[vitehub] SQLite Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
-          return { created: results[insertIndex]!.rowsAffected > 0, record }
+          const created = results[insertIndex]!.rowsAffected > 0
+          if (created) recordWrite(serializedInput.length, true)
+          return { created, record }
         })
       })
     },
@@ -826,7 +1045,7 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
         sql: `SELECT claim_token FROM ${table}_claims WHERE id = ?`,
       })
       const claimToken = result.rows[0]?.claim_token
-      return hasRuntimeType(claimToken, "string") ? claimToken : undefined
+      return typeof claimToken === "string" ? claimToken : undefined
     },
     get: read,
     getSummary: readSummary,
@@ -858,6 +1077,12 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
         filters.push(`status IN (${statuses.map(() => "?").join(", ")})`)
         args.push(...statuses)
       }
+      // With a status list, this range uses the (status, updated_at) index.
+      const updatedSince = typeof listOptions.updatedSince === "string" ? listOptions.updatedSince : undefined
+      if (updatedSince !== undefined) {
+        filters.push("updated_at >= ?")
+        args.push(updatedSince)
+      }
       const agentName = listOptions.agentName?.trim()
       if (agentName) {
         filters.push("(agent_name = ? OR ((agent_name IS NULL OR agent_name = '') AND json_extract(record, '$.agentName') = ?))")
@@ -865,6 +1090,12 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
       }
       const capabilityId = listOptions.capabilityId?.trim()
       if (capabilityId) {
+        // The sequence index skips payloads from records that cannot match, in page order.
+        // The full predicate still checks original values, since cached IDs are trimmed.
+        filters.push(`(capability_ids IS NULL OR EXISTS (
+          SELECT 1 FROM json_each(capability_ids) AS capability WHERE capability.value = ?
+        ))`)
+        args.push(capabilityId)
         filters.push(`(EXISTS (SELECT 1
           FROM json_each(CASE WHEN json_valid(record) THEN record ELSE '{}' END, '$.capabilityIds') AS capability
           WHERE capability.value = ?)
@@ -887,11 +1118,17 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
         args.push(`%${escapeLike(search.toLowerCase())}%`)
       }
       args.push(limit + 1)
+      const where = filters.length ? ` WHERE ${filters.join(" AND ")}` : ""
+      const selectedTable = capabilityId && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
       const result = await client.execute({
         args,
+        // An updated_at range is sorted by sequence after the index search. Sorting only sequences keeps
+        // that sort from reading the summary of every match, which sits behind the large search column.
         sql: `SELECT sequence, COALESCE(summary, CASE WHEN json_valid(record)
           THEN json_remove(record, '$.observations') END) AS summary
-          FROM ${table}${filters.length ? ` WHERE ${filters.join(" AND ")}` : ""} ORDER BY sequence DESC LIMIT ?`,
+          FROM ${selectedTable}${updatedSince === undefined
+            ? `${where} ORDER BY sequence DESC LIMIT ?`
+            : ` WHERE sequence IN (SELECT sequence FROM ${table}${where} ORDER BY sequence DESC LIMIT ?) ORDER BY sequence DESC`}`,
       })
       const records = result.rows
         .map(row => deserializeSummary(row.summary, row.sequence))
@@ -911,7 +1148,6 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
           WHERE agent_name IS NULL OR agent_name = ''
       ) WHERE typeof(name) = 'text' AND name <> '' ORDER BY name`)
       return result.rows.flatMap((row) => {
-        // doctor-disable-next-line typescript/strict/no-runtime-typeof -- LibSQL rows are external storage values, so validate the indexed Agent name before exposing it.
         return typeof row.name === "string" ? [row.name] : []
       })
     },
@@ -927,7 +1163,7 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
         : "1 = 1"
       // Cache complete IDs only when requested. Record writes invalidate the projection,
       // including writes from older clients that do not know about this column.
-      await write(async () => await retrySqliteBusy(async () => await client.execute({
+      await write(async () => await retrySqliteBusy(async () => await executeWrite({
         args,
         sql: `UPDATE ${table} SET capability_ids = ${capabilityIdsProjection(table)}
           WHERE capability_ids IS NULL AND ${filter}`,
@@ -948,7 +1184,7 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
           FROM (${rows}) AS invocation, json_each(invocation.ids) AS capability ORDER BY capability_id`,
       })
       return result.rows.flatMap((row) => {
-        return hasRuntimeType(row.capability_id, "string") ? [row.capability_id] : []
+        return typeof row.capability_id === "string" ? [row.capability_id] : []
       })
     },
     async listTriggeredBy(agentName) {
@@ -968,7 +1204,7 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
         args: selectedAgent ? [selectedAgent, selectedAgent] : [],
         sql: `SELECT DISTINCT triggered_by FROM (${rows}) WHERE trim(triggered_by) <> '' ORDER BY triggered_by`,
       })
-      return result.rows.flatMap(row => hasRuntimeType(row.triggered_by, "string") ? [row.triggered_by] : [])
+      return result.rows.flatMap(row => typeof row.triggered_by === "string" ? [row.triggered_by] : [])
     },
     async delete(id) {
       return write(async () => {
@@ -976,11 +1212,11 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
         return await retrySqliteBusy(async () => {
           await prepareWrite()
           const terminalPlaceholders = terminalStatuses.map(() => "?").join(", ")
-          const results = await client.batch([
+          const results = await batchWrite([
             { args: [id, ...terminalStatuses], sql: `DELETE FROM ${table} WHERE id = ? AND status IN (${terminalPlaceholders})` },
             { args: [id, id], sql: `DELETE FROM ${table}_claims WHERE id = ? AND NOT EXISTS (SELECT 1 FROM ${table} WHERE id = ?)` },
             { args: [id], sql: `SELECT 1 FROM ${table} WHERE id = ? LIMIT 1` },
-          ], "write")
+          ])
           if (results[0]!.rowsAffected > 0) return "deleted"
           return results[2]!.rows.length ? "not-terminal" : "not-found"
         })
@@ -990,19 +1226,20 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
       const dryRun = pruneOptions.dryRun === true
       return write(async () => {
         await initialize()
+        if (maxSize !== false) return await pruneWithSize(maxSize, dryRun, pruneOptions.updatedBefore)
         return await retrySqliteBusy(async () => {
           const selections = pruneSelections(true, pruneOptions.updatedBefore)
           if (!selections.length) return { dryRun, ids: [] }
-          const results = await client.batch(dryRun
-            ? [{
+          const results = dryRun
+            ? await client.batch([{
                 args: selections.flatMap<number | string>(selection => selection.args),
                 sql: `${selections.map(selection => `SELECT id, sequence FROM ${table} WHERE ${selection.where}`).join(" UNION ")} ORDER BY sequence`,
-              }]
-            : [
+              }], "write")
+            : await batchWrite([
                 ...selections.map(selection => ({ args: selection.args, sql: `DELETE FROM ${table} WHERE ${selection.where} RETURNING id` })),
                 deleteOrphanClaims,
-              ], "write")
-          const ids = results.slice(0, selections.length).flatMap(result => result.rows.flatMap(row => hasRuntimeType(row.id, "string") ? [row.id] : []))
+              ])
+          const ids = results.slice(0, selections.length).flatMap(result => result.rows.flatMap(row => typeof row.id === "string" ? [row.id] : []))
           return { dryRun, ids }
         })
       })
@@ -1011,7 +1248,7 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
       await write(async () => {
         await initialize()
         await prepareWrite()
-        await client.execute({
+        await executeWrite({
           args: [id, claimId],
           sql: `DELETE FROM ${table}_claims WHERE id = ? AND claim_id = ?`,
         })

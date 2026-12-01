@@ -1,0 +1,168 @@
+import { readFile, readdir } from "node:fs/promises"
+import { basename, extname, join, relative, resolve } from "node:path"
+
+import { argumentExpression, exportNames, findCalls, objectProperties, scanModule, staticValue, unwrapExpression } from "@vite-hub/internal/build/scan-module"
+
+import { sourceErrorDiagnostics } from "../error-diagnostics.ts"
+
+import type { CallExpression, Expression, Node, ScannedModule } from "@vite-hub/internal/build/scan-module"
+
+export interface CollectionDiscoveryOptions {
+  projectRoot: string
+  serverDirs?: string[]
+}
+
+export interface DiscoveredCollection {
+  /** The exported `defineCollection(...)` call, when it can be found without running the module. */
+  definition?: CallExpression
+  exportName: string
+  file: string
+  name: string
+  route: boolean
+}
+
+function declarationInitializers(module: ScannedModule, name: string, exportedOnly: boolean) {
+  return module.program.body.flatMap((statement) => {
+    const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : exportedOnly ? undefined : statement
+    if (declaration?.type !== "VariableDeclaration") return []
+    return declaration.declarations.flatMap(declarator => declarator.id.type === "Identifier" && declarator.id.name === name && declarator.init
+      ? [{ init: declarator.init, constant: declaration.kind === "const" }]
+      : [])
+  })
+}
+
+const viteHubSourceSpecifier = /^(?:@vite-hub\/source|vite-hub\/source)(?:\/|$)/
+
+function bindsCollectionFactory(binding: Node): boolean {
+  switch (binding.type) {
+    case "Identifier": return binding.name === "defineCollection"
+    case "ObjectPattern": return binding.properties.some(property => bindsCollectionFactory(property.type === "RestElement" ? property.argument : property.value))
+    case "ArrayPattern": return binding.elements.some(element => element !== null && bindsCollectionFactory(element))
+    case "AssignmentPattern": return bindsCollectionFactory(binding.left)
+    case "RestElement": return bindsCollectionFactory(binding.argument)
+    default: return false
+  }
+}
+
+function callsViteHubFactory(module: ScannedModule): boolean {
+  for (const statement of module.program.body) {
+    if (statement.type === "ImportDeclaration") {
+      const local = statement.specifiers.some(specifier => specifier.local.name === "defineCollection")
+      if (local) return statement.importKind !== "type" && viteHubSourceSpecifier.test(statement.source.value)
+      continue
+    }
+    const declaration = statement.type === "ExportNamedDeclaration" || statement.type === "ExportDefaultDeclaration" ? statement.declaration : statement
+    if ((declaration?.type === "FunctionDeclaration" || declaration?.type === "ClassDeclaration") && declaration.id?.name === "defineCollection") return false
+    if (declaration?.type === "VariableDeclaration" && declaration.declarations.some(declarator => bindsCollectionFactory(declarator.id))) return false
+  }
+  return true
+}
+
+function exportedLocalName(module: ScannedModule, exportName: string): string | undefined {
+  for (const statement of module.program.body) {
+    if (statement.type !== "ExportNamedDeclaration" || statement.source || statement.exportKind === "type") continue
+    for (const specifier of statement.specifiers) {
+      const exported = specifier.exported.type === "Identifier" ? specifier.exported.name : specifier.exported.value
+      if (exported === exportName && specifier.local.type === "Identifier") return specifier.local.name
+    }
+  }
+}
+
+function findCollectionDefinitionCall(source: string, exportName: string, file: string): CollectionDefinitionCall | undefined {
+  const module = scanModule(source, `${file}.ts`)
+  const calls = findCalls(module, ["defineCollection"])
+  const factory = callsViteHubFactory(module)
+  const callIn = ({ init, constant }: { init: Expression, constant: boolean }) => {
+    const matches = calls.filter(call => call.start >= init.start && call.end <= init.end)
+    const [call] = matches
+    return matches.length === 1 && call ? { call, exported: factory && constant && unwrapExpression(init) === call } : undefined
+  }
+  for (const initializer of declarationInitializers(module, exportName, true)) {
+    const call = callIn(initializer)
+    if (call) return call
+  }
+  const localName = exportedLocalName(module, exportName)
+  if (localName === undefined) return
+  for (const initializer of declarationInitializers(module, localName, false)) {
+    const call = callIn(initializer)
+    if (call) return call
+  }
+}
+
+interface CollectionDefinitionCall {
+  call: CallExpression
+  exported: boolean
+}
+
+function collectionRouteDisabled(definition: CollectionDefinitionCall | undefined): boolean {
+  if (!definition?.exported) return false
+  const options = argumentExpression(definition.call.arguments[1] ?? definition.call.arguments[0])
+  if (options?.type !== "ObjectExpression") return false
+  const properties = objectProperties(options)
+  const index = properties.findLastIndex(property => property.key === "route")
+  const route = properties[index]?.value
+  return route !== undefined && staticValue(route) === false && properties.slice(index + 1).every(property => property.key !== undefined)
+}
+
+/** Whether the module exports `exportName`, and whether that Collection gets a generated route. */
+export function inspectCollectionSource(file: string, source: string, exportName: string): { exported: boolean, routeEnabled: boolean } {
+  const exported = exportNames(source, `${file}.ts`).includes(exportName)
+  return { exported, routeEnabled: exported && !collectionRouteDisabled(findCollectionDefinitionCall(source, exportName, file)) }
+}
+
+export async function collectCollectionFiles(directory: string): Promise<string[]> {
+  let entries
+  try {
+    entries = await readdir(directory, { withFileTypes: true })
+  }
+  catch (error) {
+    if (error instanceof Error && Reflect.get(error, "code") === "ENOENT") return []
+    throw error
+  }
+  const files: string[] = []
+  for (const entry of entries) {
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) files.push(...await collectCollectionFiles(path))
+    else if (entry.isFile() && /\.(?:[cm]?[jt]s)$/.test(entry.name) && !/\.d\.[cm]?ts$/.test(entry.name)) files.push(path)
+  }
+  return files
+}
+
+/** Lists Collection modules under `<serverDir>/collections`. It reads the files and does not import them. */
+export async function discoverCollections(options: CollectionDiscoveryOptions): Promise<DiscoveredCollection[]> {
+  const serverDirs = options.serverDirs === undefined
+    ? [resolve(options.projectRoot, "server")]
+    : options.serverDirs.map(directory => resolve(options.projectRoot, directory))
+  const collections = (await Promise.all(serverDirs.map(async (serverDir) => {
+    const directory = resolve(serverDir, "collections")
+    return await Promise.all((await collectCollectionFiles(directory)).sort().map(async (file) => {
+      const extension = extname(file)
+      const exportName = basename(file, extension)
+      if (!/^[A-Z_$][\w$]*$/i.test(exportName)) {
+        throw sourceErrorDiagnostics.SOURCE_B0003({ message: `[vitehub] Collection file ${JSON.stringify(relative(options.projectRoot, file))} must use a valid JavaScript identifier as its filename.` })
+      }
+      const name = relative(directory, file).slice(0, -extension.length).replaceAll("\\", "/")
+      const source = await readFile(file, "utf8")
+      if (!exportNames(source, `${file}.ts`).includes(exportName)) {
+        throw sourceErrorDiagnostics.SOURCE_B0004({ message: `[vitehub] Collection file ${JSON.stringify(relative(options.projectRoot, file))} must export a Collection named ${JSON.stringify(exportName)} to match its filename.` })
+      }
+      const definition = findCollectionDefinitionCall(source, exportName, file)
+      return { definition: definition?.call, exportName, file, name, route: !collectionRouteDisabled(definition) }
+    }))
+  }))).flat().sort((left, right) => left.name.localeCompare(right.name))
+
+  const generatedPaths = new Map<string, DiscoveredCollection>()
+  for (const collection of collections) {
+    const generatedPath = `${collection.name}.mjs`.toLowerCase()
+    const previous = generatedPaths.get(generatedPath)
+    if (previous?.name === collection.name) {
+      throw sourceErrorDiagnostics.SOURCE_B0005({ message: `[vitehub] Collection name ${JSON.stringify(collection.name)} is defined in more than one server directory.` })
+    }
+    if (previous) {
+      const [firstName, secondName] = [previous.name, collection.name].sort()
+      throw sourceErrorDiagnostics.SOURCE_B0006({ message: `[vitehub] Collection names ${JSON.stringify(firstName)} and ${JSON.stringify(secondName)} generate the same route module on case-insensitive filesystems.` })
+    }
+    generatedPaths.set(generatedPath, collection)
+  }
+  return collections
+}

@@ -1,19 +1,17 @@
 import { posix } from "node:path"
 import { createHash } from "node:crypto"
-import { isDeepStrictEqual } from "node:util"
 
 import { workspaceError } from "../core/errors.ts"
-import { contentStreamChunks, contentStreamToBytes, decodeFile, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { contentStreamChunks, contentStreamToBytes, decodeFile, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { createSourceContext, normalizeWorkspaceSources, sourceMountContainsPath, sourceMountIntersectsPath } from "./config.ts"
 import { prepareWorkspaceSource } from "./preparation.ts"
 import { normalizeMetadataValue, normalizeSourceFileMetadata } from "./file-metadata.ts"
 import { normalizeSourceItemPath, normalizeWorkspaceSourceItemPath } from "./source-items.ts"
 import { searchText } from "../core/search.ts"
-import { hasRuntimeType } from "../internal/runtime-type.ts"
 import { withWorkspaceStoreMutation } from "../storage/mutation.ts"
 import { workspaceStoreIdentity } from "../storage/identity.ts"
 import { resolveWorkspaceStoreTarget } from "../storage/target.ts"
-import { withWorkspaceFileCheckpoint, recordWorkspaceFileOwner, readWorkspaceFileOwner, removeWorkspaceFileOwner, removeWorkspaceOwnedFile } from "./file-ownership.ts"
+import { withWorkspaceFileCheckpoint, recordWorkspaceFileOwner, readWorkspaceFileOwner, removeWorkspaceFileOwner, removeWorkspaceOwnedFile, writeWorkspaceOwnedFiles } from "./file-ownership.ts"
 import { createWorkspaceSourceMountAuthority, type WorkspaceSourceMountGrant } from "./mount-grants.ts"
 import type { ResolvedWorkspaceSource } from "./config.ts"
 import type { ResolvedSourcePath } from "./resolver.ts"
@@ -36,7 +34,7 @@ import type {
   WorkspaceSourceMaterializationStatus,
 } from "../core/types.ts"
 
-export interface LazyMaterializedMetadata {
+interface LazyMaterializedMetadata {
   source: string
   sourcePath: string
   materializedAt: string
@@ -145,7 +143,18 @@ export async function invalidateSourceSnapshot(store: WorkspaceStore, workspace:
   if (snapshot) await writeSourceSnapshotMetadata(store, workspace, { ...snapshot, status: "updating" })
 }
 
-export async function hasCurrentSourceSnapshot(store: WorkspaceStore, workspace: string, source: ResolvedWorkspaceSource, verifyOwnership: boolean | "workspace" = false, activeSources: ResolvedWorkspaceSource[] = []) {
+/** A file path checks that item only. A directory checks the items below it. Without a scope, every item is checked. */
+export type SourceSnapshotScope = string | { directory: string }
+
+function scopedSnapshotPaths(items: SourceSnapshotMetadata["items"], scope: SourceSnapshotScope | undefined) {
+  const all = items || {}
+  if (scope === undefined) return Object.keys(all)
+  if (typeof scope === "string") return Object.hasOwn(all, scope) ? [scope] : []
+  const prefix = scope.directory ? `${scope.directory}/` : ""
+  return Object.keys(all).filter(path => path.startsWith(prefix))
+}
+
+export async function hasCurrentSourceSnapshot(store: WorkspaceStore, workspace: string, source: ResolvedWorkspaceSource, verifyOwnership: boolean | "workspace" = false, activeSources: ResolvedWorkspaceSource[] = [], scope?: SourceSnapshotScope) {
   const configHash = await sourceConfigHash(source, store)
   const meta = await readSourceSnapshotMetadata(store, workspace, source.key, source)
   if (meta?.status !== "ready" || meta.configHash !== configHash) return false
@@ -153,7 +162,7 @@ export async function hasCurrentSourceSnapshot(store: WorkspaceStore, workspace:
     // Refresh may intentionally remove an empty mount and relinquish its ownership.
     if (Object.keys(meta.items || {}).length === 0 && meta.ownsMount !== false && meta.mountPath && (await store.stat(meta.mountPath))?.type !== "directory") return false
     // Normal reads preserve external edits, but cannot reuse files owned by another Workspace.
-    for (const path of Object.keys(meta.items || {})) {
+    for (const path of scopedSnapshotPaths(meta.items, scope)) {
       const file = await store.readFile(path)
       if (!file) return false
       const inlineOwner = file.metadata?.workspaceSourceOwner
@@ -164,13 +173,19 @@ export async function hasCurrentSourceSnapshot(store: WorkspaceStore, workspace:
     }
     return true
   }
-  return !verifyOwnership || await snapshotHasCurrentOwners(store, workspace, source, meta, activeSources)
+  return !verifyOwnership || await snapshotHasCurrentOwners(store, workspace, source, meta, activeSources, scope)
 }
 
-async function snapshotHasCurrentOwners(store: WorkspaceStore, workspace: string, source: ResolvedWorkspaceSource, meta: SourceSnapshotMetadata, activeSources: ResolvedWorkspaceSource[] = []) {
+async function snapshotHasCurrentOwners(store: WorkspaceStore, workspace: string, source: ResolvedWorkspaceSource, meta: SourceSnapshotMetadata, activeSources: ResolvedWorkspaceSource[] = [], scope?: SourceSnapshotScope) {
   if (Object.keys(meta.items || {}).length === 0 && meta.mountPath && (await store.stat(meta.mountPath))?.type !== "directory") return false
-  for (const path of Object.keys(meta.items || {})) {
-    const stat = await store.stat(path)
+  // A local Store's stat() computes a content digest for every file. A cache
+  // hit only needs the stored metadata in the common case, so list the mount
+  // once and keep the digest fallback for providers that omit metadata.
+  const listed = typeof scope !== "string" && source.mountPath
+    ? new Map((await store.list(source.mountPath, { recursive: true })).map(entry => [entry.path, entry]))
+    : undefined
+  for (const path of scopedSnapshotPaths(meta.items, scope)) {
+    const stat = listed?.get(path) ?? await store.stat(path)
     if (await materializedFileHasCurrentOwner(store, workspace, source.key, path, stat)) continue
     // Startup snapshots share the most recent write at overlapping paths.
     const owner = await readWorkspaceFileOwner(store, path)
@@ -251,7 +266,7 @@ function checkpointItems(items: Record<string, LazyMaterializedMetadata>) {
 }
 
 function contentSize(content: string | Uint8Array) {
-  return content instanceof Uint8Array ? content.byteLength : new TextEncoder().encode(content).byteLength
+  return isWorkspaceBytes(content) ? content.byteLength : new TextEncoder().encode(content).byteLength
 }
 
 function observableFileMetadata(metadata: Record<string, unknown> | undefined): Record<string, unknown> {
@@ -259,6 +274,28 @@ function observableFileMetadata(metadata: Record<string, unknown> | undefined): 
     .filter(([key, value]) => key !== "materializedAt" && key !== "validatedAt" && value !== undefined)
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([key, value]) => [key, normalizeMetadataValue(value)]))
+}
+
+function isDeepStrictEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (!left || !right || typeof left !== "object" || typeof right !== "object") return false
+  if (Array.isArray(left) !== Array.isArray(right)) return false
+  const prototype = Object.getPrototypeOf(left)
+  if (prototype !== Object.getPrototypeOf(right)) return false
+  if (left instanceof Date) return right instanceof Date && Object.is(left.getTime(), right.getTime())
+  // Maps, RegExps, and class instances keep their state outside enumerable keys. Report them as changed, so a changed
+  // value cannot skip materialization.
+  if (!Array.isArray(left) && prototype !== Object.prototype && prototype !== null) return false
+  if (Array.isArray(left)) {
+    return left.length === (right as unknown[]).length
+      && left.every((value, index) => isDeepStrictEqual(value, (right as unknown[])[index]))
+  }
+  const leftRecord = left as Record<string, unknown>
+  const rightRecord = right as Record<string, unknown>
+  const leftKeys = Object.keys(leftRecord)
+  const rightKeys = Object.keys(rightRecord)
+  return leftKeys.length === rightKeys.length
+    && leftKeys.every(key => Object.hasOwn(rightRecord, key) && isDeepStrictEqual(leftRecord[key], rightRecord[key]))
 }
 
 function fileAttributesEqual(
@@ -340,8 +377,8 @@ function materializationPaths(options: WorkspaceMaterializeSourcesOptions | unde
 }
 
 function contentEquals(left: string | Uint8Array, right: string | Uint8Array) {
-  const leftBytes = left instanceof Uint8Array ? left : new TextEncoder().encode(left)
-  const rightBytes = right instanceof Uint8Array ? right : new TextEncoder().encode(right)
+  const leftBytes = isWorkspaceBytes(left) ? left : new TextEncoder().encode(left)
+  const rightBytes = isWorkspaceBytes(right) ? right : new TextEncoder().encode(right)
   return leftBytes.byteLength === rightBytes.byteLength && leftBytes.every((byte, index) => byte === rightBytes[index])
 }
 
@@ -390,6 +427,7 @@ async function removeStaleMaterializedSourceFiles(
 ) {
   const sourceStore = sourceMaterializationGrants.store(grant, store)
   const previousPaths = new Set(Object.keys(previousSnapshot?.items || {}))
+  const scopedPreviousPaths = [...previousPaths].filter(path => materializationPathMatches(path, scope))
   const nextDirectories = new Set([...nextPaths].flatMap(path => parentDirectoryPaths(path)))
   // Owned directories survive failed cleanup after their last file was removed.
   const staleDirectories = new Set((previousSnapshot?.ownedDirectories || []).filter(path =>
@@ -413,11 +451,11 @@ async function removeStaleMaterializedSourceFiles(
   const hasStartupIndex = source.materialize === "startup" && store.getMeta && store.setMeta
     && previousSnapshot?.mountPath !== undefined
   const entries = hasStartupIndex
-    ? await Promise.all([...previousPaths].map(async path => await store.stat(path)))
+    ? await Promise.all(scopedPreviousPaths.map(async path => await store.stat(path)))
     : source.mountPath
       ? await store.list(source.mountPath, { recursive: true })
       : previousPaths.size || (store.getMeta && store.setMeta && (!previousSnapshot || previousSnapshot.items))
-        ? await Promise.all([...previousPaths].map(async path => await store.stat(path)))
+        ? await Promise.all(scopedPreviousPaths.map(async path => await store.stat(path)))
         : await store.list("", { recursive: true })
   for (const path of previousPaths) {
     if (source.mountPath && !sourceMountContainsPath(source, path)) {
@@ -554,7 +592,6 @@ async function reconcileRemovedStartupSourcesInternal(
 ) {
   const workspaceIndex = await readStartupIndex(store, startupWorkspacesMetaKey)
   const workspaces = new Set(Array.isArray(workspaceIndex)
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Validate persisted Workspace names at the untyped Store boundary.
     ? workspaceIndex.filter((name): name is string => typeof name === "string")
     : [])
   workspaces.add(workspace)
@@ -757,24 +794,14 @@ async function writeStartupIndex(store: WorkspaceStore, key: string, value: stri
 }
 
 function isMaterializedStartupSource(value: unknown): value is MaterializedStartupSource {
-  if (!hasRuntimeType(value, "object") || value === null) return false
-  // SAFETY: hasRuntimeType establishes an object record before private metadata fields are read.
+  if (typeof value !== "object" || value === null) return false
+  // SAFETY: The typeof check establishes an object record before private metadata fields are read.
   const source = value as Record<string, unknown>
   return readStringMeta(source, "key") !== undefined && readStringMeta(source, "mountPath") !== undefined
 }
 
-async function* iterateSourceItems(source: ResolvedWorkspaceSource, ctx: SourceContext): AsyncGenerator<WorkspaceSourceItem> {
-  if (source.source.getItems) {
-    yield* await source.source.getItems(ctx)
-    return
-  }
-
-  for (const key of await source.source.getKeys(ctx)) {
-    yield await source.source.getItem(key, ctx)
-  }
-}
-
 interface MaterializationEntry {
+  batchable?: boolean
   content?: string | Uint8Array
   contentStream?: WorkspaceContentStream
   item?: WorkspaceSourceItem
@@ -828,10 +855,12 @@ async function* iterateMaterializationEntries(
   }
 
   if (source.source.getItems) {
-    for await (const item of iterateSourceItems(source, ctx)) {
+    const items = await source.source.getItems(ctx)
+    const batchable = !source.source.getMeta || items.every(item => item.metadata != null)
+    for (const item of items) {
       const upstreamMeta = item.metadata ?? await source.source.getMeta?.(item.key, ctx)
       const entry = createMaterializationEntry(source, item, upstreamMeta)
-      if (materializationPathMatches(entry.path, options)) yield entry
+      if (materializationPathMatches(entry.path, options)) yield { ...entry, batchable }
     }
     return
   }
@@ -1029,33 +1058,20 @@ async function materializeWorkspaceSourcesInternal(
       revision = ctx.revision
       const directorySet = new Set<string>(source.mountPath ? [source.mountPath] : [])
       const nextPaths = new Set<string>()
-      for await (const entry of iterateMaterializationEntries(source, ctx, store, existing, configHash, options, workspace)) {
-        throwIfAborted(options.abortSignal)
+      const reportUpdate = async (force = false) => {
+        if (!force && !shouldReportMaterializationUpdate(lastProgressAt, sourceFiles)) return
+        await reportMaterializationProgress(options, source, {
+          bytes: sourceBytes,
+          cacheStatus,
+          counts: { ...counts },
+          files: sourceFiles,
+          revision,
+          status: "updating",
+        })
+        lastProgressAt = Date.now()
+      }
+      const writeOne = async (entry: MaterializationEntry, item: WorkspaceSourceItem) => {
         const path = entry.path
-        nextPaths.add(path)
-        const parts = path.split("/")
-        for (let index = 1; index < parts.length; index++) directorySet.add(parts.slice(0, index).join("/"))
-        if (entry.reused) {
-          itemMetadata[path] = entry.metadata
-          sourceFiles++
-          const reusedFile = entry.reused.size === undefined ? await store.readFile(path) : undefined
-          sourceBytes += entry.reused.size ?? (reusedFile ? contentSize(reusedFile.content) : 0)
-          counts.unchanged++
-          paths.push({ path, status: "unchanged" })
-          if (shouldReportMaterializationUpdate(lastProgressAt, sourceFiles)) {
-            await reportMaterializationProgress(options, source, {
-              bytes: sourceBytes,
-              cacheStatus,
-              counts: { ...counts },
-              files: sourceFiles,
-              revision,
-              status: "updating",
-            })
-            lastProgressAt = Date.now()
-          }
-          continue
-        }
-        const item = entry.item!
         const metadata = normalizeSourceFileMetadata(item.metadata || {})
         const previousStat = await store.stat(path)
         const previous = entry.contentStream && store.writeFileStream ? undefined : await store.readFile(path)
@@ -1120,18 +1136,120 @@ async function materializeWorkspaceSourcesInternal(
           : previousExists ? "updated" as const : "added" as const
         counts[status]++
         paths.push({ path, status })
-        if (shouldReportMaterializationUpdate(lastProgressAt, sourceFiles)) {
-          await reportMaterializationProgress(options, source, {
-            bytes: sourceBytes,
-            cacheStatus,
-            counts: { ...counts },
-            files: sourceFiles,
-            revision,
-            status: "updating",
-          })
-          lastProgressAt = Date.now()
-        }
+        await reportUpdate()
       }
+      const batchWrites = source.materialize === "startup" && Boolean(sourceStore.writeFiles && store.getMeta && store.setMeta)
+      let pending: { entry: MaterializationEntry & { content: string | Uint8Array }, item: WorkspaceSourceItem }[] = []
+      let pendingBytes = 0
+      const pendingPaths = new Set<string>()
+      const pendingDirectories = new Set<string>()
+      const overlapsPending = (path: string) => pendingPaths.has(path) || pendingDirectories.has(path)
+        || parentDirectoryPaths(path).some(directory => pendingPaths.has(directory))
+      const flush = async () => {
+        if (!pending.length) return
+        const batch = pending
+        pending = []
+        pendingBytes = 0
+        pendingPaths.clear()
+        pendingDirectories.clear()
+        const replaced: typeof batch = []
+        const written = await control.mutate(() => withWorkspaceStoreMutation(store, async () => {
+          const existingPaths = new Map((await store.list(source.mountPath, { recursive: true })).map(entry => [entry.path, entry.type]))
+          const verifiedPaths = new Map<string, "directory" | "file" | undefined>()
+          const pathType = async (path: string) => {
+            const listed = existingPaths.get(path)
+            if (listed) return listed
+            if (!verifiedPaths.has(path)) verifiedPaths.set(path, (await store.stat(path))?.type)
+            return verifiedPaths.get(path)
+          }
+          const missingDirectories = new Set<string>()
+          const fresh = []
+          for (const { entry, item } of batch) {
+            const ancestors = parentDirectoryPaths(entry.path)
+            let blocked = false
+            const absent = []
+            for (const directory of ancestors) {
+              const type = await pathType(directory)
+              if (type === "file") {
+                blocked = true
+                break
+              }
+              if (!type && directory !== source.mountPath && sourceOwnsDirectory(source, directory)) absent.push(directory)
+            }
+            if (blocked || await pathType(entry.path)) {
+              replaced.push({ entry, item })
+              continue
+            }
+            for (const directory of absent) missingDirectories.add(directory)
+            const fileMetadata = normalizeSourceFileMetadata({
+              ...normalizeSourceFileMetadata(item.metadata || {}),
+              ...entry.metadata,
+              source: source.key,
+              workspaceSourceOwner: workspace,
+            })
+            fresh.push({ entry, item, fileMetadata, digest: await sha256(entry.content), size: contentSize(entry.content) })
+          }
+          throwIfAborted(options.abortSignal)
+          if (fresh.length) {
+            await writeWorkspaceOwnedFiles(sourceStore, fresh.map(({ entry, item, fileMetadata, digest }) => ({
+              file: { path: entry.path, content: entry.content, mediaType: item.mediaType, metadata: fileMetadata },
+              owner: { workspace, source: source.key, digest },
+            })))
+          }
+          for (const directory of missingDirectories) ownedDirectories.add(directory)
+          return fresh
+        }))
+        const previousFileCount = sourceFiles
+        for (const { entry, item, fileMetadata, digest, size } of written) {
+          const path = entry.path
+          const previousBytes = Object.hasOwn(itemMetadata, path) ? itemMetadata[path]?.materializedBytes ?? 0 : 0
+          itemMetadata[path] = {
+            ...entry.metadata,
+            materializedAttributes: true,
+            materializedContentDigest: digest,
+            materializedBytes: size,
+            materializedMediaType: item.mediaType,
+            materializedMetadata: observableFileMetadata(fileMetadata),
+          }
+          sourceFiles++
+          sourceBytes += size
+          persistedBytesDelta += size - previousBytes
+          counts.added++
+          paths.push({ path, status: "added" })
+        }
+        if (written.length) await reportUpdate(previousFileCount === 0 || Math.floor(previousFileCount / 25) < Math.floor(sourceFiles / 25))
+        for (const { entry, item } of replaced) await writeOne(entry, item)
+      }
+      for await (const entry of iterateMaterializationEntries(source, ctx, store, existing, configHash, options, workspace)) {
+        throwIfAborted(options.abortSignal)
+        const path = entry.path
+        nextPaths.add(path)
+        const parts = path.split("/")
+        for (let index = 1; index < parts.length; index++) directorySet.add(parts.slice(0, index).join("/"))
+        if (entry.reused) {
+          itemMetadata[path] = entry.metadata
+          sourceFiles++
+          const reusedFile = entry.reused.size === undefined ? await store.readFile(path) : undefined
+          sourceBytes += entry.reused.size ?? (reusedFile ? contentSize(reusedFile.content) : 0)
+          counts.unchanged++
+          paths.push({ path, status: "unchanged" })
+          await reportUpdate()
+          continue
+        }
+        const item = entry.item!
+        if (overlapsPending(path)) await flush()
+        if (batchWrites && entry.batchable && entry.content !== undefined && !entry.contentStream) {
+          pending.push({ entry: { ...entry, content: entry.content }, item })
+          pendingPaths.add(path)
+          for (const directory of parentDirectoryPaths(path)) pendingDirectories.add(directory)
+          pendingBytes += contentSize(entry.content)
+          if (pending.length >= 512 || pendingBytes >= 32 * 1024 * 1024) await flush()
+          continue
+        }
+        await flush()
+        await writeOne(entry, item)
+      }
+      await flush()
       throwIfAborted(options.abortSignal)
       const removedDirectories = await removeStaleMaterializedSourceFiles(store, grant, workspace, source, configuredSources, nextPaths, options, control, existing, ownedDirectories, async (path, owned) => {
         const previouslyOwned = ownedDirectories.has(path)
@@ -1394,7 +1512,7 @@ export async function searchMaterializedStore(store: WorkspaceStore, query: Work
     if (entry.type !== "file") continue
     const file = await store.readFile(entry.path)
     if (!file) continue
-    const text = file.content instanceof Uint8Array ? new TextDecoder().decode(file.content) : file.content
+    const text = isWorkspaceBytes(file.content) ? new TextDecoder().decode(file.content) : file.content
     result.push(...searchText(entry.path, text, { ...query, limit: limit - result.length }))
     if (result.length >= limit) break
   }

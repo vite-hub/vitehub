@@ -3,6 +3,10 @@ import { createHash } from "node:crypto"
 import { minimatch } from "minimatch"
 
 import { workspacePathError } from "./errors.ts"
+import { normalizeSafeWorkspacePath } from "../internal/path.ts"
+
+export { normalizeSafeWorkspacePath }
+export type { SafeWorkspacePathOptions } from "../internal/path.ts"
 
 import type { ReadFileOptions, ReadFileResult, WorkspaceContent, WorkspaceContentStream } from "./types.ts"
 
@@ -18,42 +22,6 @@ export function isExcludedWorkspacePath(path: string, excluded: readonly string[
       || normalized === excludedPath
       || normalized.startsWith(`${excludedPath}/`)
   })
-}
-
-export interface SafeWorkspacePathOptions {
-  allowEmpty?: boolean
-  allowReserved?: boolean
-  pattern?: boolean
-}
-
-function classifyWindowsComponent(part: string): { normalized: string; isTraversal: boolean } {
-  const name = part.toLowerCase()
-  const withoutStream = name.split(":", 1)[0]!
-  const basename = withoutStream.replace(/[ .]+$/, "")
-  return { normalized: basename, isTraversal: /^(?:\.(?: +[. ]*)?|\.\.(?: +[. ]*)?)$/.test(withoutStream) }
-}
-
-export function normalizeSafeWorkspacePath(path = "", options: SafeWorkspacePathOptions = {}): string {
-  const raw = path.replace(/\\/g, "/")
-  const normalized = normalizeWorkspacePath(path)
-  const parts = normalized.split("/").filter(Boolean)
-
-  if (!options.allowEmpty && !normalized) throw workspacePathError(path)
-  if (raw.startsWith("/") || /^[a-z]:/i.test(raw) || raw.includes("\0")) throw workspacePathError(path)
-  if (parts.some((part, index) => {
-    const name = part.toLowerCase()
-    const classification = classifyWindowsComponent(part)
-    const reserved = classification.normalized === ".git"
-      || /^git~\d+$/.test(classification.normalized)
-      || (index === 0 && classification.normalized === ".vitehub")
-      || (index === 0 && /^vitehu~\d+$/.test(classification.normalized))
-    const canonical = (classification.normalized === ".git" || (index === 0 && classification.normalized === ".vitehub"))
-      && name === classification.normalized
-    return classification.isTraversal
-      || (reserved && (!options.allowReserved || !canonical))
-  })) throw workspacePathError(path)
-
-  return normalized
 }
 
 export function normalizeSafeWorkspacePattern(pattern: string): string {
@@ -78,6 +46,14 @@ export function matchesAny(path: string, patterns?: string | string[]): boolean 
   const list = Array.isArray(patterns) ? patterns : [patterns]
   const normalizedPath = normalizeWorkspacePath(path)
   return list.some(pattern => minimatch(normalizedPath, normalizeWorkspacePath(pattern), { dot: true }))
+}
+
+// The intrinsic getter reads the typed array kind without trusting Symbol.toStringTag.
+const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get
+
+/** Recognize byte arrays from VM and sandbox realms. */
+export function isWorkspaceBytes(value: unknown): value is Uint8Array {
+  return ArrayBuffer.isView(value) && typedArrayTag?.call(value) === "Uint8Array"
 }
 
 export function contentToBytes(content: string | Uint8Array): Uint8Array {
@@ -142,6 +118,6 @@ export function decodeFile<TOptions extends ReadFileOptions | undefined>(
 }
 
 export async function sha256(input: unknown): Promise<string> {
-  const bytes = contentToBytes(typeof input === "string" || input instanceof Uint8Array ? input : JSON.stringify(input))
+  const bytes = contentToBytes(typeof input === "string" || isWorkspaceBytes(input) ? input : JSON.stringify(input))
   return createHash("sha256").update(bytes).digest("hex")
 }

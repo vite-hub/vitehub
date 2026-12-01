@@ -1,119 +1,69 @@
-export interface ScheduleRunContext<TInput = unknown> {
+export interface ScheduleRunContext {
   id: string
   attemptId?: string
-  input?: TInput
+  /** The `payload` that `startSchedule()` stored. Absent for a run on the Definition's own cron. */
+  payload?: unknown
+  /**
+   * Key derived from `scheduledAt`: `schedule:<name>:<scheduledAt ISO>`. Cloudflare and the Process Runtime retain
+   * occurrence identity. Vercel, Netlify, and Deno estimate it from callback time, so a late delivery or retry across
+   * a host cron boundary can have a different key. Pass it to Queue, Email, or a Channel to dedupe the same key.
+   */
+  idempotencyKey: string
   runId?: string
   scheduleId?: string
   scheduledAt: Date
-  target?: ScheduleTargetName
+  /** Name of the Schedule Definition that runs. */
+  target?: string
   waitUntil(promise: PromiseLike<unknown>): void
 }
 
-export type ScheduleHandler<TResult = unknown, TInput = unknown> = {
-  bivarianceHack(context: ScheduleRunContext<TInput>): TResult | Promise<TResult>
+export type ScheduleHandler<TResult = unknown> = {
+  bivarianceHack(context: ScheduleRunContext): TResult | Promise<TResult>
 }["bivarianceHack"]
 
 export interface ScheduleDefinitionInput<TResult = unknown> {
-  /** Allows `runSchedule()`, the Console, and `vitehub schedule run` to start this definition outside its cron. */
+  /**
+   * Set `false` to stop `runSchedule()`, the Console, and `vitehub schedule run` from starting a Definition with `cron`
+   * outside its cron. Defaults to `true`.
+   */
   manual?: boolean
-  allowRuntimeSchedules?: boolean
-  cron: string
+  /**
+   * Five-field cron expression, evaluated in `timeZone`. Leave it out for a Schedule that runs only when code starts it
+   * with `startSchedule()`.
+   */
+  cron?: string
   handler: ScheduleHandler<TResult>
+  /**
+   * IANA time zone of `cron`, such as `"Europe/Madrid"`. Defaults to `"UTC"`. Every host follows daylight saving time:
+   * a skipped local time runs once, shifted by the gap, and a repeated local time runs once. For host cron output
+   * (Cloudflare, Vercel, Netlify, Deno), write it as a string literal so the build can read it.
+   */
+  timeZone?: string
 }
 
 export interface ScheduleDefinitionOptions {
-  /** Allows `runSchedule()`, the Console, and `vitehub schedule run` to start this definition outside its cron. */
+  /**
+   * Set `false` to stop `runSchedule()`, the Console, and `vitehub schedule run` from starting a Definition with `cron`
+   * outside its cron. Defaults to `true`.
+   */
   manual?: boolean
-  allowRuntimeSchedules?: boolean
+  /** IANA time zone of the cron, such as `"Europe/Madrid"`. Defaults to `"UTC"`. */
+  timeZone?: string
 }
 
 export interface ScheduleDefinition<TResult = unknown> {
-  cron: string
+  /** Absent for a Schedule that runs only when code starts it with `startSchedule()`. */
+  cron?: string
   handler: ScheduleHandler<TResult>
-  options?: ScheduleDefinitionOptions
+  /** IANA time zone of `cron`. Absent means UTC. */
+  timeZone?: string
+  options?: Omit<ScheduleDefinitionOptions, "timeZone">
 }
 
-export interface ScheduleTargetDefinitionInput<TInput = unknown, TResult = unknown> {
-  handler: ScheduleHandler<TResult, TInput>
-}
-
-export interface ScheduleTargetDefinition<TInput = unknown, TResult = unknown> {
-  handler: ScheduleHandler<TResult, TInput>
-  options: {
-    allowRuntimeSchedules: true
-  }
-}
-
-export type ScheduleRegistryDefinition = ScheduleDefinition | ScheduleTargetDefinition
+export type ScheduleRegistryDefinition = ScheduleDefinition
 
 export interface ScheduleDefinitionRegistry {
   [name: string]: () => Promise<{ default?: ScheduleRegistryDefinition } | ScheduleRegistryDefinition>
-}
-
-/** Discovered targets that allow Runtime Schedules. */
-export interface ScheduleTargetRegistry {}
-
-export type RegisteredScheduleTargetName = Extract<keyof ScheduleTargetRegistry, string>
-export type ScheduleTargetInput<TTarget extends RegisteredScheduleTargetName> = ScheduleTargetRegistry[TTarget] extends { handler: (context: infer TContext) => unknown }
-  ? TContext extends ScheduleRunContext<infer TInput> ? TInput : never
-  : never
-
-// Durable records and operational calls can reference targets outside this build.
-export type ScheduleTargetName = string & {}
-
-export interface RuntimeScheduleMetadata {
-  createdAt: Date
-  updatedAt: Date
-}
-
-/** Console options for one Runtime Schedule. */
-export interface ScheduleConsoleOptions {
-  /** Shows the Runtime Schedule in the Console. Defaults to `true`. `vitehub schedule` still lists it. */
-  enabled?: boolean
-  /** Stored for Console run actions. The Console is read-only, so it only shows this value. */
-  dispatch?: boolean
-}
-
-export interface RuntimeScheduleRecord<TInput = unknown> extends RuntimeScheduleMetadata {
-  console?: ScheduleConsoleOptions
-  cron: string
-  enabled: boolean
-  id: string
-  input?: TInput
-  target: ScheduleTargetName
-  timeZone?: string
-}
-
-export interface RuntimeScheduleWake {
-  scheduleId: string
-  scheduledAt: Date
-}
-
-export interface RuntimeScheduleCreateInput<TTarget extends ScheduleTargetName = ScheduleTargetName, TInput = unknown> {
-  console?: ScheduleConsoleOptions
-  cron: string
-  enabled?: boolean
-  id?: string
-  input?: TInput
-  target: TTarget
-  timeZone?: string
-}
-
-export interface RuntimeScheduleUpdateInput<TTarget extends ScheduleTargetName = ScheduleTargetName, TInput = unknown> {
-  console?: ScheduleConsoleOptions
-  cron?: string
-  enabled?: boolean
-  input?: TInput
-  target?: TTarget
-  timeZone?: string
-}
-
-export interface RuntimeScheduleStore {
-  create: (record: RuntimeScheduleRecord) => Promise<RuntimeScheduleRecord> | RuntimeScheduleRecord
-  delete: (id: string) => Promise<boolean> | boolean
-  get: (id: string) => Promise<RuntimeScheduleRecord | undefined> | RuntimeScheduleRecord | undefined
-  list: () => Promise<RuntimeScheduleRecord[]> | RuntimeScheduleRecord[]
-  update: (id: string, patch: RuntimeScheduleUpdateInput & { updatedAt: Date }) => Promise<RuntimeScheduleRecord | undefined> | RuntimeScheduleRecord | undefined
 }
 
 export type ScheduleRunStatus = "pending" | "running" | "succeeded" | "failed"
@@ -140,7 +90,8 @@ export interface ScheduleRunRecord {
   scheduledAt: Date
   startedAt?: Date
   status: ScheduleRunStatus
-  target: ScheduleTargetName
+  /** Name of the Schedule Definition that ran. */
+  target: string
   updatedAt: Date
 }
 
@@ -156,10 +107,10 @@ export interface ScheduleRunAttemptRecord {
 }
 
 export interface ScheduleRunListOptions {
+  /** Only records whose ID starts with this prefix. Applied before `limit`. */
+  idPrefix?: string
   /** Maximum number of records, newest scheduled occurrence first. */
   limit?: number
-  /** Includes only Runtime Schedule runs when true. */
-  runtimeOnly?: boolean
   scheduleId?: string
 }
 
@@ -177,11 +128,88 @@ export interface ScheduleRunStore {
 }
 
 export interface DiscoveredScheduleDefinition {
+  /** False when the Definition sets `manual: false` or has no `cron`. Only these Definitions cannot run by name. */
   manual?: boolean
-  allowRuntimeSchedules?: boolean
+  /** True when the Definition declares no `cron`, so it runs only when code starts it with `startSchedule()`. */
+  startable?: boolean
+  /** Plugin that contributed the Definition through `vitehub.schedules`. Only set for contributed Definitions. */
+  contributor?: string
   handler: string
   name: string
-  runtimeOnly?: boolean
-  source?: "server-schedules" | "vite-suffix"
+  /** Why the plugin contributed the Definition. Only set for contributed Definitions. */
+  reason?: string
+  source?: "server-schedules" | "vite-plugin-contribution" | "vite-suffix"
 }
 import type { SerializedResponse } from "@vite-hub/runtime"
+
+/**
+ * The Static Schedule Definitions of the app, by name. ViteHub writes it to `.vitehub/schedule.d.ts` from the files
+ * with `cron` in `server/schedules/` and the Schedules that plugins contribute, so `runSchedule()` checks the name.
+ */
+export interface ScheduleRegistry {}
+
+/**
+ * The Schedule Definitions without `cron`, by name. ViteHub writes it to `.vitehub/schedule.d.ts`, so
+ * `startSchedule()` checks the name.
+ */
+export interface StartableScheduleRegistry {}
+
+/** @internal Augmented when Schedule discovery writes a registry, even if it finds no Definitions. */
+export interface ScheduleRegistryState {}
+
+type RegistryName<TRegistry> = [keyof (TRegistry & ScheduleRegistryState)] extends [never] ? string : Extract<keyof TRegistry, string>
+
+/** A Static Schedule name from `ScheduleRegistry`. Any string before ViteHub writes the registry. */
+export type ScheduleName = RegistryName<ScheduleRegistry>
+
+/** A name of a Schedule Definition without `cron`, from `StartableScheduleRegistry`. Any string before ViteHub writes the registry. */
+export type StartableScheduleName = RegistryName<StartableScheduleRegistry>
+
+/**
+ * A name that the code reads at runtime, such as from a request. It accepts a `string` value but not a string
+ * literal, so a typo in a literal name still fails the type check.
+ */
+export type DynamicScheduleName<TName extends string> = TName & (string extends TName ? unknown : never)
+
+/** When a started Schedule runs: once at `at`, or on each occurrence of `cron` until you cancel it. */
+export type StartScheduleTiming =
+  | {
+    /** One run at this time: a `Date`, or an ISO 8601 date-time with a time zone, such as `"2026-11-08T09:00:00Z"`. */
+    at: Date | string
+    cron?: never
+    timeZone?: never
+  }
+  | {
+    at?: never
+    /** Five-field cron expression. The Schedule runs on each occurrence until you cancel it. */
+    cron: string
+    /** IANA time zone of `cron`, such as `"Europe/Madrid"`. Defaults to `"UTC"`. */
+    timeZone?: string
+  }
+
+export type StartScheduleOptions = StartScheduleTiming & {
+  /** JSON value that the handler receives as `context.payload`. */
+  payload?: unknown
+}
+
+/** A Schedule that code started with `startSchedule()`. It stays in the store until its last run or `cancelSchedule()`. */
+export interface StartedSchedule {
+  /** One-time run. Absent for a cron Schedule. */
+  at?: Date
+  createdAt: Date
+  cron?: string
+  /** Pass it to `getSchedule()` and `cancelSchedule()`. Its runs use it as `scheduleId`. */
+  id: string
+  payload?: unknown
+  /** Name of the Schedule Definition that runs. */
+  name: string
+  timeZone?: string
+}
+
+/** Stores the Schedules that code started. Records do not change after `put()`. */
+export interface StartedScheduleStore {
+  delete: (id: string) => Promise<boolean>
+  get: (id: string) => Promise<StartedSchedule | undefined>
+  list: () => Promise<StartedSchedule[]>
+  put: (schedule: StartedSchedule) => Promise<void>
+}

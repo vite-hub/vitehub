@@ -3,7 +3,7 @@ import { Diagnostic } from "nostics"
 import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 
 import { defineCapability, normalizeCapabilities } from "../src/capability-runtime.ts"
-import { getAgentFromRegistry } from "../src/index.ts"
+import { loadAgent } from "../src/index.ts"
 import { formatAgentError, toAgentPublicError } from "../src/agent-error.ts"
 import { withAgentToolStepReporting } from "../src/tool-runtime.ts"
 import { agentGeneratedRuntimeError } from "../src/server/internal.ts"
@@ -30,8 +30,18 @@ describe("Agent diagnostics", () => {
     expect(isAgentTypeDiagnostic(agentDiagnostics.AGENT_R0007({ message: "Attachment too large" }))).toBe(false)
   })
 
+  it("keeps missing memory workspace failures classified as server errors", () => {
+    for (const code of ["AGENT_R0118", "AGENT_R0119"] as const) {
+      expect(isAgentTypeDiagnostic(agentDiagnostics[code]({ message: "Missing workspace" }))).toBe(false)
+    }
+  })
+
+  it("classifies MCP override contract errors as input errors", () => {
+    expect(isAgentTypeDiagnostic(agentDiagnostics.AGENT_R0983({ message: "Invalid MCP input schema" }))).toBe(true)
+  })
+
   it("keeps stable codes in generated Agent runtime errors", () => {
-    for (const code of ["AGENT_R0892", "AGENT_R0893", "AGENT_R0894", "AGENT_R0895", "AGENT_R0896", "AGENT_R0897"] as const) {
+    for (const code of ["AGENT_R0893", "AGENT_R0894", "AGENT_R0895", "AGENT_R0896", "AGENT_R0897"] as const) {
       expect(agentGeneratedRuntimeError(code, "Generated runtime failed.")).toMatchObject({
         code,
         message: "Generated runtime failed.",
@@ -58,19 +68,19 @@ describe("Agent diagnostics", () => {
   })
 
   it("keeps registry suggestions and supplies a repair instruction", async () => {
-    await expect(getAgentFromRegistry("triage", { triager: () => ({}) })).rejects.toMatchObject({
+    await expect(loadAgent("triage", { triager: () => ({}) })).rejects.toMatchObject({
       code: "AGENT_R0001",
       message: expect.stringContaining('Did you mean "triager"?'),
       fix: expect.stringContaining("Use a discovered Agent name"),
     })
-    await expect(getAgentFromRegistry("triager", { triager: () => ({ default: undefined }) })).rejects.toMatchObject({
+    await expect(loadAgent("triager", { triager: () => ({ default: undefined }) })).rejects.toMatchObject({
       code: "AGENT_R0002",
       fix: expect.stringContaining("default export"),
     })
   })
 
   it.each(["constructor", "toString", "__proto__"])("rejects inherited registry entry %s", async (name) => {
-    await expect(getAgentFromRegistry(name, {})).rejects.toMatchObject({ code: "AGENT_R0001" })
+    await expect(loadAgent(name, {})).rejects.toMatchObject({ code: "AGENT_R0001" })
   })
 
   it("preserves tool diagnostic guidance and the original failure", async () => {
@@ -95,6 +105,25 @@ describe("Agent diagnostics", () => {
     expect(text).not.toContain("private provider response")
     expect(formatAgentError(JSON.parse(JSON.stringify(failure)))).toBe(text)
     expect(toAgentPublicError(failure, "http")).toEqual({ code: "INTERNAL", error: "Agent request failed." })
+  })
+
+  it("maps enforced budget failures with bounded details", () => {
+    const error = Object.assign(new Error("Agent budget exceeded."), {
+      name: "ViteHubError",
+      code: "AGENT_BUDGET_EXCEEDED",
+      details: {
+        limits: { tokens: { total: 100 }, usd: "1.25" },
+        exceeded: [{ actual: 120, limit: 100, metric: "totalTokens" }],
+      },
+    })
+    expect(toAgentPublicError(error, "http")).toEqual({
+      code: "AGENT_BUDGET_EXCEEDED",
+      error: "Agent budget exceeded.",
+      details: {
+        limits: { tokens: { total: 100 }, usd: "1.25" },
+        exceeded: [{ actual: 120, limit: 100, metric: "totalTokens" }],
+      },
+    })
   })
 
   it("keeps cancellation errors unchanged in tool reporting", async () => {

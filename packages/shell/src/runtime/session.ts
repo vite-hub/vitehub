@@ -3,7 +3,7 @@ import { analyzeShellCommand } from "../command/analyze.ts"
 import type {
   CreateShellRuntimeOptions,
   CreateShellSessionOptions,
-  ShellExecutionProvider,
+  ShellDriver,
   ShellObservation,
   ShellProcess,
   ShellRuntime,
@@ -14,18 +14,105 @@ import type {
 import { shellErrorDiagnostics } from "../error-diagnostics.ts"
 
 function applyOutputLimit(result: ShellObservation, maxLength?: number): ShellObservation {
-  if (!maxLength) return result
-  const next = { ...result, maxOutputLength: maxLength }
+  const limit = normalizeLimit(maxLength)
+  if (limit === undefined) return result
+  const next: ShellObservation = {
+    command: result.command,
+    cwd: result.cwd,
+    durationMs: result.durationMs,
+    event: result.event,
+    exitCode: result.exitCode,
+    maxOutputLength: limit,
+    outputTruncated: result.outputTruncated,
+    stderr: result.stderr,
+    stdout: result.stdout,
+    timedOut: result.timedOut,
+    workspaceGuardrail: result.workspaceGuardrail,
+  }
   let truncated = false
-  if (next.stdout.length > maxLength) {
-    next.stdout = `${next.stdout.slice(0, maxLength)}\n[output truncated to ${maxLength} characters]\n`
+  if (next.stdout.length > limit) {
+    next.stdout = `${next.stdout.slice(0, limit)}\n[output truncated to ${limit} characters]\n`
     truncated = true
   }
-  if (next.stderr.length > maxLength) {
-    next.stderr = `${next.stderr.slice(0, maxLength)}\n[output truncated to ${maxLength} characters]\n`
+  if (next.stderr.length > limit) {
+    next.stderr = `${next.stderr.slice(0, limit)}\n[output truncated to ${limit} characters]\n`
     truncated = true
   }
   return truncated ? { ...next, outputTruncated: true } : next
+}
+
+function normalizeLimit(value: number | undefined): number | undefined {
+  if (value === undefined) return undefined
+  if (value === Number.POSITIVE_INFINITY) return undefined
+  return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
+}
+
+function lowerLimit(requested: number | undefined, policy: number | undefined): number | undefined {
+  const call = normalizeLimit(requested)
+  const bound = normalizeLimit(policy)
+  if (call === undefined) return bound
+  if (bound === undefined) return call
+  return Math.min(call, bound)
+}
+
+function limitOutputOptions(options: ShellRuntimeExecOptions, policy: ShellSessionPolicy): ShellRuntimeExecOptions {
+  const maxOutputLength = lowerLimit(options.maxOutputLength, policy.maxOutputLength)
+  let stdoutRemaining = maxOutputLength
+  let stderrRemaining = maxOutputLength
+  const limitedCallback = (callback: ((data: string) => void) | undefined, remaining: () => number | undefined, consume: (value: number) => void) =>
+    callback && ((data: string) => {
+      const limit = remaining()
+      if (limit === undefined) return callback(data)
+      if (limit <= 0) return
+      const chunk = data.slice(0, limit)
+      consume(chunk.length)
+      if (chunk) callback(chunk)
+    })
+  return {
+    ...options,
+    maxOutputLength,
+    timeout: lowerLimit(options.timeout, policy.timeout),
+    onStdout: limitedCallback(options.onStdout, () => stdoutRemaining, value => { stdoutRemaining = Math.max(0, (stdoutRemaining ?? 0) - value) }),
+    onStderr: limitedCallback(options.onStderr, () => stderrRemaining, value => { stderrRemaining = Math.max(0, (stderrRemaining ?? 0) - value) }),
+  }
+}
+
+function createTimeoutObservation(command: string, cwd: string | undefined, timeout: number): ShellObservation {
+  return {
+    command,
+    cwd,
+    event: "command_timed_out",
+    exitCode: null,
+    stderr: `[vitehub] Shell command timed out after ${timeout}ms.\n`,
+    stdout: "",
+    timedOut: true,
+  }
+}
+
+async function execWithRuntimeTimeout(
+  driver: ShellDriver,
+  command: string,
+  options: ShellRuntimeExecOptions,
+  timeout: number,
+): Promise<ShellObservation> {
+  const controller = new AbortController()
+  const running = driver.exec(command, {
+    ...options,
+    signal: options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal,
+  })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timedOut = new Promise<ShellObservation>((resolve) => {
+    timer = setTimeout(() => {
+      resolve(createTimeoutObservation(command, options.cwd, timeout))
+      controller.abort()
+    }, timeout)
+  })
+  try {
+    return await Promise.race([running, timedOut])
+  }
+  finally {
+    clearTimeout(timer)
+  }
 }
 
 function createPolicyObservation(command: string, cwd: string | undefined, message: string): ShellObservation {
@@ -48,25 +135,27 @@ class RuntimeShellSession implements ShellSession {
   #disposeTask: Promise<ShellObservation> | undefined
   #processes = new Set<ShellProcess>()
   #starts = new Set<Promise<void>>()
+  #cancelStarts = new Set<(error: Error) => void>()
   #shellCalls = 0
 
   constructor(
-    private readonly provider: ShellExecutionProvider,
+    private readonly driver: ShellDriver,
     policy: ShellSessionPolicy,
     private readonly env?: Record<string, string>,
   ) {
-    this.boundary = provider.boundary
+    this.boundary = driver.boundary
     this.policy = policy
   }
 
   async analyze(command: string, options?: Parameters<ShellSession["analyze"]>[1]) {
-    return await (this.provider.analyze ?? analyzeShellCommand)(command, options)
+    return await (this.driver.analyze ?? analyzeShellCommand).call(this.driver, command, options)
   }
 
   async exec(command: string, options: ShellRuntimeExecOptions = {}) {
     if (this.#disposed) {
       return createPolicyObservation(command, options.cwd, shellSessionDisposedMessage)
     }
+    if (!options.budgetCharged) options.budget?.recordToolCall(new TextEncoder().encode(command).byteLength)
     if (typeof this.policy.maxShellCalls === "number" && this.#shellCalls >= this.policy.maxShellCalls) {
       return createPolicyObservation(
         command,
@@ -77,57 +166,106 @@ class RuntimeShellSession implements ShellSession {
 
     this.#shellCalls += 1
     const started = Date.now()
-    const result = await this.provider.exec(command, {
+    options = limitOutputOptions(options, this.policy)
+    const maxOutputLength = options.maxOutputLength
+    const signal = options.budget && options.signal && options.signal !== options.budget.signal
+      ? AbortSignal.any([options.signal, options.budget.signal])
+      : options.budget?.signal ?? options.signal
+    const execOptions = {
       ...options,
       env: { ...this.env, ...options.env },
-      timeout: options.timeout ?? this.policy.timeout,
-    })
+      maxOutputLength,
+      signal,
+    }
+    const result = this.boundary.timeout.enforcedBy === "runtime" && options.timeout !== undefined
+      ? await execWithRuntimeTimeout(this.driver, command, execOptions, options.timeout)
+      : await this.driver.exec(command, execOptions)
+    options.budget?.recordOutputBytes(new TextEncoder().encode(result.stdout).byteLength + new TextEncoder().encode(result.stderr).byteLength)
 
+    const timedOut = result.timedOut
     return applyOutputLimit({
-      ...result,
       command: result.command ?? command,
       cwd: result.cwd ?? options.cwd,
       durationMs: result.durationMs ?? Date.now() - started,
-      event: result.timedOut ? "command_timed_out" : result.event,
-    }, this.policy.maxOutputLength)
+      event: timedOut ? "command_timed_out" : result.event,
+      exitCode: result.exitCode,
+      maxOutputLength: result.maxOutputLength,
+      outputTruncated: result.outputTruncated,
+      stderr: result.stderr,
+      stdout: result.stdout,
+      timedOut,
+      workspaceGuardrail: result.workspaceGuardrail,
+    }, maxOutputLength)
   }
 
   async startProcess(command: string, options: ShellRuntimeExecOptions = {}) {
     if (this.#disposed) throw shellErrorDiagnostics.SHELL_R0008({ message: shellSessionDisposedMessage })
-    if (!this.provider.startProcess || !this.boundary.processes.background) {
-      throw shellErrorDiagnostics.SHELL_R0009({ message: "[vitehub] Shell provider does not support long-running processes." })
+    if (!this.driver.startProcess || !this.boundary.processes.background) {
+      throw shellErrorDiagnostics.SHELL_R0009({ message: "[vitehub] Shell driver does not support long-running processes." })
     }
+    if (!options.budgetCharged) options.budget?.recordToolCall(new TextEncoder().encode(command).byteLength)
     const maxProcesses = this.policy.maxProcesses
     if (maxProcesses !== undefined && this.#processes.size + this.#starts.size >= maxProcesses) {
       throw shellErrorDiagnostics.SHELL_R0010({ message: `[vitehub] Shell session process budget exhausted after ${this.policy.maxProcesses} processes.` })
     }
+    options = limitOutputOptions(options, this.policy)
+    const signal = options.budget && options.signal && options.signal !== options.budget.signal
+      ? AbortSignal.any([options.signal, options.budget.signal])
+      : options.budget?.signal ?? options.signal
     let finishStart!: () => void
     const start = new Promise<void>((resolve) => {
       finishStart = resolve
     })
     this.#starts.add(start)
     void start.finally(() => this.#starts.delete(start))
-    let process: ShellProcess
+
+    const timeout = this.boundary.timeout.enforcedBy === "runtime" ? options.timeout : undefined
+    const controller = timeout === undefined ? undefined : new AbortController()
+    let stop: (() => Promise<ShellObservation>) | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let cancelStart!: (error: Error) => void
+    const cancelled = new Promise<never>((_, reject) => {
+      cancelStart = (error) => {
+        reject(error)
+        controller?.abort(error)
+      }
+    })
+    if (timeout !== undefined) {
+      timer = setTimeout(() => {
+        if (stop) stop().catch(() => {})
+        else cancelStart(shellErrorDiagnostics.SHELL_R0024({ message: `[vitehub] Shell process start timed out after ${timeout}ms.` }))
+      }, timeout)
+      this.#cancelStarts.add(cancelStart)
+    }
+    let starting: Promise<ShellProcess> | undefined
+    let started: ShellProcess
     try {
-      process = await this.provider.startProcess(command, {
+      starting = this.driver.startProcess(command, {
         ...options,
+        signal: controller ? (signal ? AbortSignal.any([signal, controller.signal]) : controller.signal) : signal,
         env: { ...this.env, ...options.env },
-        timeout: options.timeout ?? this.policy.timeout,
       })
+      started = await (controller ? Promise.race([starting, cancelled]) : starting)
     }
     catch (error) {
+      clearTimeout(timer)
       finishStart()
+      if (controller?.signal.aborted) void starting?.then(late => late.stop()).catch(() => {})
       throw error
+    }
+    finally {
+      this.#cancelStarts.delete(cancelStart)
     }
 
     let stopTask: Promise<ShellObservation> | undefined
     let trackedProcess: ShellProcess
-    const stop = () => {
+    stop = () => {
+      clearTimeout(timer)
       if (stopTask) return stopTask
-      stopTask = Promise.resolve().then(() => process.stop()).then(
+      stopTask = Promise.resolve().then(() => started.stop()).then(
         result => {
           this.#processes.delete(trackedProcess)
-          return result
+          return applyOutputLimit(result, options.maxOutputLength)
         },
         error => {
           stopTask = undefined
@@ -136,12 +274,17 @@ class RuntimeShellSession implements ShellSession {
       )
       return stopTask
     }
-    trackedProcess = { ...process, stop }
+    trackedProcess = {
+      get id() { return started.id },
+      get command() { return started.command },
+      get cwd() { return started.cwd },
+      stop,
+    }
     this.#processes.add(trackedProcess)
     finishStart()
     if (this.#disposed) {
       try {
-        await stop()
+        await trackedProcess.stop()
       }
       catch (error) {
         throw new AggregateError(
@@ -162,6 +305,7 @@ class RuntimeShellSession implements ShellSession {
     this.#disposed = true
     if (this.#disposeTask) return this.#disposeTask
     this.#disposeTask = (async () => {
+      for (const cancel of this.#cancelStarts) cancel(shellErrorDiagnostics.SHELL_R0012({ message: shellSessionDisposedMessage }))
       await Promise.all(this.#starts)
       const failures: unknown[] = []
       for (const process of [...this.#processes].reverse()) {
@@ -194,15 +338,15 @@ class RuntimeShellSession implements ShellSession {
 }
 
 export function createShellRuntime(options: CreateShellRuntimeOptions): ShellRuntime {
-  const { provider } = options
-  const policy = options.policy ?? {}
+  const { driver } = options
+  const policy = { ...(options.policy ?? {}) }
   return {
-    boundary: provider.boundary,
+    boundary: driver.boundary,
     createSession(sessionOptions: CreateShellSessionOptions = {}) {
-      return new RuntimeShellSession(provider, { ...policy, ...sessionOptions.policy }, sessionOptions.env)
+      return new RuntimeShellSession(driver, { ...policy, ...sessionOptions.policy }, sessionOptions.env)
     },
     async exec(command: string, execOptions: ShellRuntimeExecOptions = {}) {
-      const session = new RuntimeShellSession(provider, policy)
+      const session = new RuntimeShellSession(driver, policy)
       try {
         return await session.exec(command, execOptions)
       }

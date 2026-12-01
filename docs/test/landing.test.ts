@@ -1,79 +1,54 @@
-import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
   agentStory,
   installOptions,
   landingPrimitives,
-  nuxtHubMigration,
-  sharedApi,
+  portabilityExamples,
 } from "../app/components/landing/content";
 
-const landingFiles = [
-  "Hero.vue",
-  "InstallCommand.vue",
-  "AgentStory.vue",
-  "SharedApi.vue",
-  "Primitives.vue",
-  "NuxtHubMigration.vue",
-  "Closing.vue",
-  "PrimitiveMotion.vue",
-  "content.ts",
-];
-
 describe("landing page", () => {
-  it("tells one Agent story where each step highlights its own field", () => {
+  it("annotates each Agent field on its own line", () => {
     const code = agentStory.code.join("\n");
 
     expect(agentStory.tutorialPath).toBe("/docs/getting-started/first-agent");
     expect(code).toContain("vite-hub/agent");
     expect(code).not.toContain("@vite-hub/");
-    expect(agentStory.steps.map((step) => step.id)).toEqual([
-      "channel",
+    expect(agentStory.notes.map((note) => note.id)).toEqual([
+      "channels",
       "driver",
       "workspace",
       "capabilities",
     ]);
 
-    const fields = {
-      channel: "channels:",
-      driver: "driver:",
-      workspace: "workspace:",
-      capabilities: "capabilities:",
-    } as const;
-    for (const step of agentStory.steps) {
-      const lines = step.lines.map((line) => agentStory.code[line]);
-      expect(lines.every((line) => line !== undefined)).toBe(true);
-      expect(lines.some((line) => line?.trimStart().startsWith(fields[step.id]))).toBe(true);
-      expect(step.to).toMatch(/^\/docs\//);
-      expect(step.description.length).toBeLessThan(80);
+    const files = [
+      { code: agentStory.code, notes: agentStory.notes },
+      { code: agentStory.route.code, notes: agentStory.route.notes },
+    ];
+    for (const file of files) {
+      for (const note of file.notes) {
+        // The note sits on the line that names its field, and that line is one of the lines it lights.
+        expect(file.code[note.line]).toContain(note.id);
+        expect((note.lines as readonly number[]).includes(note.line)).toBe(true);
+        expect(note.lines.every((line) => file.code[line] !== undefined)).toBe(true);
+        expect(note.to).toMatch(/^\/docs\//);
+        // Notes fit on one row beside the code.
+        expect(note.text.length).toBeLessThanOrEqual(56);
+      }
     }
   });
 
-  it("shows one primitive called from a route and from an Agent Capability", () => {
-    const [route, agent] = sharedApi.panes;
-    const routeCode = route.code.join("\n");
-    const agentCode = agent.code.join("\n");
+  it("reads the store the Agent writes from an ordinary route", () => {
+    const agentCode = agentStory.code.join("\n");
+    const routeCode = agentStory.route.code.join("\n");
 
+    expect(agentCode).toContain('import { browser, kv } from "vite-hub/agent/capabilities"');
+    expect(agentCode).toContain('kv({ mode: "write" })');
     expect(routeCode).toContain('import { kv } from "vite-hub/kv"');
-    expect(routeCode).toContain("kv.get(");
-    expect(agentCode).toContain('import { kv } from "vite-hub/agent/capabilities"');
-    expect(agentCode).toContain("capabilities: [kv(");
-    expect(`${routeCode}\n${agentCode}`).not.toContain("@vite-hub/");
-    expect(sharedApi.primitiveTo).toBe("/docs/kv");
-    expect(sharedApi.capabilityTo).toBe("/docs/kv/agent-capability");
-  });
-
-  it("links NuxtHub users to a migration guide with real import paths", async () => {
-    const guide = await readFile(
-      new URL("../content/docs/frameworks-hosts/migrate-from-nuxthub.md", import.meta.url),
-      "utf8",
-    );
-
-    expect(nuxtHubMigration.to).toBe("/docs/frameworks-hosts/migrate-from-nuxthub");
-    for (const entry of nuxtHubMigration.imports) {
-      expect(guide).toContain(entry.from);
-      expect(guide).toContain(entry.to);
-    }
+    expect(routeCode).toContain('kv.list()');
+    expect(`${agentCode}\n${routeCode}`).not.toContain("@vite-hub/");
+    expect(agentStory.route.to).toBe("/docs/kv/agent-capability");
+    // Flue and Eve are open and self-hostable, so the line must not claim openness or naming them.
+    expect(agentStory.positioning).not.toMatch(/flue|eve|lock-in|open/i);
   });
 
   it("offers one-click skill and package commands in the hero", () => {
@@ -87,117 +62,67 @@ describe("landing page", () => {
 
     for (const option of installOptions.packages) {
       expect(option.command).toContain("vite-hub");
+      expect(option.command).toContain("nitro");
       expect(option.command).not.toContain("@vite-hub/");
     }
 
   });
 
-  it("keeps one focal point while restoring concrete code and motion", async () => {
-    const source = (
-      await Promise.all(
-        landingFiles.map((file) =>
-          readFile(new URL(`../app/components/landing/${file}`, import.meta.url), "utf8"),
-        ),
-      )
-    ).join("\n");
-    const normalizedSource = source.replace(/\s+/g, " ");
-
-    expect(source).toContain("Any agent, anywhere.");
-    expect(source).toContain("The server layer for Vite apps");
-    expect(source).toContain("One server API, Agents included.");
-    expect(source).toContain("Coming from NuxtHub?");
-    expect(normalizedSource).toContain(
-      "Bring any model or coding provider, compose your own Capabilities around a persistent Workspace",
-    );
-    expect(normalizedSource).toContain("deploy the same Agent across supported hosts.");
-    expect(source).toContain("Build your first Agent");
-    expect(source).toContain("prefers-reduced-motion");
-    expect(source).toMatch(/<pre|<code/);
-    expect(source).not.toMatch(/vitehub-backplane\.webp|server-primitives\.webp|agents\.webp/);
-    expect(source).not.toMatch(
-      /Pick this path|Verified contract|First success \/|The map \/|Your move \/|DIRECT|COMPOSED/,
-    );
-    expect(source).not.toMatch(/Math\.random|Date\.now|window\.matchMedia/);
-    expect(source).not.toMatch(/any host|Deploy anywhere|Write it once/i);
-    expect(source).toContain(":aria-pressed");
-    expect(source).not.toMatch(/role="(?:tab|tablist|radio|radiogroup)"/);
-  });
-
-  it("keeps the full set of animated primitives", async () => {
-    const primitiveMotion = await readFile(
-      new URL("../app/components/landing/PrimitiveMotion.vue", import.meta.url),
-      "utf8",
-    );
-
+  it("keeps the full set of animated primitives", () => {
     expect(landingPrimitives.map((primitive) => primitive.id)).toEqual([
       "agent",
-      "workspace",
-      "sandbox",
-      "connections",
-      "workflow",
       "kv",
       "database",
-      "queue",
-      "schedule",
       "blob",
+      "queue",
+      "workflow",
       "auth",
+      "schedule",
+      "workspace",
+      "sandbox",
+      "env",
+      "logs",
+      "content",
+      "source",
+      "connections",
+      "gateways",
+      "choices",
+      "realtime",
       "browser",
       "shell",
-      "source",
-      "content",
+      "channels",
       "email",
-      "env",
+      "forms",
       "rate-limit",
-      "realtime",
+      "cms",
+      "i18n",
+      "comments",
+      "ui",
+      "sync",
+      "device",
+      "forge",
+      "webhooks",
+      "mcp",
     ]);
     for (const primitive of landingPrimitives) {
-      expect(primitiveMotion).toContain(`name === '${primitive.id}'`);
       expect(primitive.to).toMatch(/^\/docs\//);
+      // The ViteHub set, as in the docs sidebar and the Console.
+      expect(primitive.icon).toMatch(/^i-vitehub-/);
     }
-  });
-
-  it("keeps reduced-motion and hidden install controls static", async () => {
-    const primitiveMotion = await readFile(
-      new URL("../app/components/landing/PrimitiveMotion.vue", import.meta.url),
-      "utf8",
-    );
-    const reducedMotion = primitiveMotion.slice(
-      primitiveMotion.indexOf("@media (prefers-reduced-motion: reduce)"),
-    );
-    const installCommand = await readFile(
-      new URL("../app/components/landing/InstallCommand.vue", import.meta.url),
-      "utf8",
-    );
-
-    expect(reducedMotion).toContain("animation: none;");
-    expect(primitiveMotion).toContain(".primitive-motion:not(.is-playing) .a {\n  animation-play-state: paused;");
-    expect(primitiveMotion).toContain("animation-iteration-count: infinite;");
-    const primitives = await readFile(
-      new URL("../app/components/landing/Primitives.vue", import.meta.url),
-      "utf8",
-    );
-    expect(primitives).not.toContain("Replay scenes");
-    expect(primitives).toContain(':play="visible"');
-    expect(primitives).toContain("useIntersectionObserver(");
-    expect(installCommand).toContain(
-      `:class="activeTab === 'package' ? 'w-[16.5rem]' : 'w-0'"`,
-    );
-    expect(installCommand).toContain("transition: none;");
-  });
-
-  it("wires landing-page metadata through Docus", async () => {
-    const source = await readFile(new URL("../app/pages/index.vue", import.meta.url), "utf8");
-
-    expect(source).toContain("<LandingPrimitives />");
-    expect(source).toContain("<LandingHero />");
-    expect(source.indexOf("<LandingPrimitives />")).toBeLessThan(source.indexOf("<LandingHero />"));
-    expect(source).not.toContain("<LandingSharedApi />");
-    expect(source).not.toContain("<LandingNuxtHubMigration />");
-    expect(source).toContain("useSeo({");
-    expect(source).toContain('type: "website"');
-    expect(source).toContain('defineOgImage("Landing"');
-    expect(source).toContain("run it across supported hosts");
-    expect(source).not.toMatch(/any host/i);
-    expect(source).not.toContain("titleTemplate");
+    expect(portabilityExamples.map((example) => example.id)).toEqual([
+      "storage",
+      "blob",
+      "database",
+      "queue",
+      "workflow",
+      "schedule",
+      "sandbox",
+    ]);
+    for (const example of portabilityExamples) {
+      expect(example.code.join("\n")).toContain("vite-hub/");
+      expect(example.code.join("\n")).not.toContain("@vite-hub/");
+      expect(example.hosts.length).toBeGreaterThanOrEqual(3);
+      expect(example.to).toMatch(/^\/docs\//);
+    }
   });
 });

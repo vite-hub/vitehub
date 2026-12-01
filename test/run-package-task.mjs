@@ -1,15 +1,35 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { appendFile, readdir, readFile } from "node:fs/promises"
 import { constants } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const DEFAULT_MAX_PARALLEL = 2
+const BUILD_MAX_PARALLEL = 4
+const LEADING_BUILD = /^vp run (?:--cache )?-t ([@\w./-]+)#build(?:\s*&&\s*|$)/
 const DEFAULT_PARALLEL_SAFE_PACKAGES = Object.freeze([
   "@vite-hub/env",
+  "@vite-hub/gateways",
   "@vite-hub/markdown-template",
   "@vite-hub/runtime",
+])
+
+const OUTSIDE_TEST_INPUTS = Object.freeze([
+  ["docs/content/", ["@vite-hub/ui", "vite-hub"]],
+  ["fixtures/tutorials/", ["@vite-hub/agent", "vite-hub"]],
+  ["playground/console/", ["vite-hub"]],
+  ["playground/vite/", ["@vite-hub/blob", "@vite-hub/internal", "@vite-hub/queue", "@vite-hub/workflow"]],
+])
+const NO_PACKAGE_TEST_INPUTS = Object.freeze([
+  /^\.github\/(?!actions\/)/,
+  /^docs\//,
+  /^fixtures\/(?:consumer|docs-hosts)\//,
+  /^skills\//,
+  /^test\/(?!run-package-task\.mjs$)/,
+  /^[^/]+\.md$/,
+  /^LICENSE$/,
+  /^vitest\.config\.ts$/,
 ])
 
 function parseList(value) {
@@ -21,7 +41,10 @@ function parseArguments(argv) {
   if (!task) throw new Error("Usage: node test/run-package-task.mjs <task> [options]")
 
   const options = {
+    affectedBase: undefined,
+    cache: false,
     excludedNames: [],
+    list: false,
     maxParallel: DEFAULT_MAX_PARALLEL,
     packageNames: undefined,
     parallelSafePackages: DEFAULT_PARALLEL_SAFE_PACKAGES,
@@ -29,11 +52,20 @@ function parseArguments(argv) {
     workspaceRoot: process.cwd(),
   }
 
-  for (let index = 0; index < rest.length; index += 2) {
+  for (let index = 0; index < rest.length; index += 1) {
     const flag = rest[index]
-    const value = rest[index + 1]
+    if (flag === "--list") {
+      options.list = true
+      continue
+    }
+    if (flag === "--cache") {
+      options.cache = true
+      continue
+    }
+    const value = rest[++index]
     if (!value) throw new Error(`Missing value for ${flag}`)
-    if (flag === "--workspace") options.workspaceRoot = resolve(value)
+    if (flag === "--affected") options.affectedBase = value
+    else if (flag === "--workspace") options.workspaceRoot = resolve(value)
     else if (flag === "--packages") {
       options.packageNames = parseList(value)
       if (options.packageNames.length === 0) throw new Error("--packages must name at least one package")
@@ -61,7 +93,7 @@ async function loadPackages(workspaceRoot) {
     .map(async (entry) => {
       const dir = join(packagesDir, entry.name)
       const manifest = JSON.parse(await readFile(join(dir, "package.json"), "utf8"))
-      return { dir, manifest, name: manifest.name }
+      return { dir, manifest, name: manifest.name, path: `packages/${entry.name}` }
     }))
   return packages.sort((left, right) => left.name.localeCompare(right.name))
 }
@@ -79,7 +111,6 @@ function workspaceDependencies(pkg, packageByName) {
 
 function selectPackages(packages, task, requestedNames, excludedNames = []) {
   const packageByName = new Map(packages.map(pkg => [pkg.name, pkg]))
-  // Excluded names must exist, so a renamed package cannot silently leave a CI shard.
   for (const name of excludedNames) if (!packageByName.has(name)) throw new Error(`Unknown workspace package: ${name}`)
   const excluded = new Set(excludedNames)
   const selectedNames = requestedNames
@@ -98,6 +129,61 @@ function selectPackages(packages, task, requestedNames, excludedNames = []) {
   }
 }
 
+function changedFiles(workspaceRoot, base) {
+  const output = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", `${base}...HEAD`], {
+    cwd: workspaceRoot,
+    encoding: "utf8",
+  })
+  return output.split("\0").filter(Boolean)
+}
+
+export function affectedPackageNames(packages, files) {
+  const packageByName = new Map(packages.map(pkg => [pkg.name, pkg]))
+  const packageByPath = new Map(packages.map(pkg => [pkg.path, pkg]))
+  const allNames = packages.map(pkg => pkg.name)
+  const changed = new Set()
+  for (const file of files) {
+    const owner = /^packages\/[^/]+(?=\/)/.exec(file)?.[0]
+    if (owner) {
+      const pkg = packageByPath.get(owner)
+      if (!pkg) return allNames
+      changed.add(pkg.name)
+      continue
+    }
+    const outside = OUTSIDE_TEST_INPUTS.find(([prefix]) => file.startsWith(prefix))
+    if (outside) {
+      for (const name of outside[1]) if (packageByName.has(name)) changed.add(name)
+      continue
+    }
+    if (NO_PACKAGE_TEST_INPUTS.some(pattern => pattern.test(file))) continue
+    return allNames
+  }
+
+  const dependents = new Map(allNames.map(name => [name, []]))
+  for (const pkg of packages) {
+    for (const dependency of workspaceDependencies(pkg, packageByName)) dependents.get(dependency).push(pkg.name)
+  }
+  const affected = new Set()
+  const pending = [...changed]
+  while (pending.length > 0) {
+    const name = pending.pop()
+    if (affected.has(name)) continue
+    affected.add(name)
+    pending.push(...dependents.get(name))
+  }
+  return [...affected].sort((left, right) => left.localeCompare(right))
+}
+
+function leadingBuildTargets(script) {
+  const targets = []
+  let rest = script.trim()
+  for (let build = LEADING_BUILD.exec(rest); build; build = LEADING_BUILD.exec(rest)) {
+    targets.push(build[1])
+    rest = rest.slice(build[0].length)
+  }
+  return targets
+}
+
 function buildClosure(selected, packageByName) {
   const names = new Set()
   function add(pkg) {
@@ -105,7 +191,12 @@ function buildClosure(selected, packageByName) {
     names.add(pkg.name)
     for (const dependency of workspaceDependencies(pkg, packageByName)) add(packageByName.get(dependency))
   }
-  for (const pkg of selected) add(pkg)
+  for (const pkg of selected) {
+    add(pkg)
+    for (const target of leadingBuildTargets(pkg.manifest.scripts.test)) {
+      if (packageByName.has(target)) add(packageByName.get(target))
+    }
+  }
   return [...names]
     .map(name => packageByName.get(name))
     .filter(pkg => pkg.manifest.scripts?.build)
@@ -120,9 +211,8 @@ function executePackage(pkg, phase, options) {
   if (phase === "test") {
     const packageScript = pkg.manifest.scripts.test
     let testScript = packageScript.trim()
-    // Only remove leading build tasks that this runner has already completed.
     for (;;) {
-      const build = /^vp run -t ([@\w./-]+)#build(?:\s*&&\s*|$)/.exec(testScript)
+      const build = LEADING_BUILD.exec(testScript)
       if (!build || options.buildResults?.get(build[1])?.status !== "passed") break
       testScript = testScript.slice(build[0].length)
     }
@@ -130,6 +220,9 @@ function executePackage(pkg, phase, options) {
     if (testScript !== packageScript.trim()) {
       return spawnCommand("corepack", ["pnpm", "--dir", pkg.dir, "--shell-mode", "exec", testScript], options.workspaceRoot, options.signal)
     }
+  }
+  if (phase === "build" && options.cache) {
+    return spawnCommand("corepack", ["pnpm", "exec", "vp", "run", "--cache", "--filter", pkg.name, "build"], options.workspaceRoot, options.signal)
   }
   return spawnCommand("corepack", ["pnpm", "--dir", pkg.dir, "run", phase], options.workspaceRoot, options.signal)
 }
@@ -261,11 +354,26 @@ function renderSummary(task, packages, buildResults, taskResults) {
 export async function runPackageTask(options) {
   const workspaceRoot = resolve(options.workspaceRoot ?? process.cwd())
   const packages = await loadPackages(workspaceRoot)
-  const { packageByName, selected } = selectPackages(packages, options.task, options.packageNames, options.excludedNames)
+  const selection = selectPackages(packages, options.task, options.packageNames, options.excludedNames)
+  const { packageByName } = selection
+  let selected = selection.selected
+  if (options.affectedBase) {
+    const affected = new Set(affectedPackageNames(packages, changedFiles(workspaceRoot, options.affectedBase)))
+    selected = selected.filter(pkg => affected.has(pkg.name))
+  }
+  if (options.list) {
+    console.log(selected.map(pkg => pkg.name).join(","))
+    return { exitCode: 0, failures: [], markdown: "", output: "" }
+  }
+  if (selected.length === 0) {
+    console.log(`No package changed since ${options.affectedBase} defines ${options.task}.`)
+    return { exitCode: 0, failures: [], markdown: "", output: "" }
+  }
   const controller = options.controller ?? new AbortController()
   const execute = options.execute ?? ((pkg, phase, executionOptions) => executePackage(pkg, phase, {
     ...executionOptions,
     buildResults,
+    cache: options.cache,
     workspaceRoot,
   }))
   let buildResults
@@ -274,10 +382,10 @@ export async function runPackageTask(options) {
     const buildPackages = buildClosure(selected, packageByName)
     buildResults = await runPhase({
       execute,
-      maxParallel: options.maxParallel ?? DEFAULT_MAX_PARALLEL,
+      maxParallel: options.cache ? 1 : BUILD_MAX_PARALLEL,
       packages: buildPackages,
       packageByName,
-      parallelSafePackages: options.parallelSafePackages ?? DEFAULT_PARALLEL_SAFE_PACKAGES,
+      parallelSafePackages: buildPackages.map(pkg => pkg.name),
       phase: "build",
       signal: controller.signal,
     })
@@ -285,7 +393,7 @@ export async function runPackageTask(options) {
 
   const taskResults = await runPhase({
     execute,
-    maxParallel: options.maxParallel ?? DEFAULT_MAX_PARALLEL,
+    maxParallel: options.task === "typecheck" ? 1 : options.maxParallel ?? DEFAULT_MAX_PARALLEL,
     packages: selected,
     packageByName,
     parallelSafePackages: options.parallelSafePackages ?? DEFAULT_PARALLEL_SAFE_PACKAGES,

@@ -1,45 +1,62 @@
 ---
 title: Shell configuration
-description: Select a Shell provider and set runtime, session, and exec options.
+description: Choose a Shell driver and set the runtime, session, and exec options that control what commands can run.
 navigation.title: Configure
 navigation.order: 3
 icon: i-lucide-sliders-horizontal
 ---
 
-## Providers
+## Drivers
 
-Shell providers implement `ShellExecutionProvider`. Shell has provider adapters, not a Vite Integration or Provider Output.
+A Shell driver implements `ShellDriver`. Shell has no Vite plugin and generates no host files.
 
-| Provider | Configure with | Boundary |
+| Driver | Configure with | Boundary |
 | --- | --- | --- |
-| Just Bash | `createJustBashProvider({ fs, commands?, cwd?, networkGrants? })` | Runs `just-bash` against the filesystem adapter you provide. Network is off unless you pass `networkGrants`. No background or interactive processes. Output callbacks run once after the command ends. |
-| Cloudflare | `createCloudflareShellProvider({ sandbox })` | Delegates to a client that exposes `exec(command, args, options)`. The command is split into an executable and arguments, with no shell syntax. CWD and env support come from `sandbox.supports`. Network is reported as `unknown`. Streams output. |
-| Custom | A `ShellExecutionProvider` object | Implement `boundary`, `exec`, and optional `analyze` and `startProcess`. |
+| Just Bash | `createJustBashDriver({ fs, commands?, cwd?, executionLimits?, executionLimitProfile?, networkGrants? })` | Runs `just-bash` on the filesystem adapter you give it. Network is off unless you pass `networkGrants`. No background or interactive processes. Output callbacks run once, after the command ends. |
+| Custom | A `ShellDriver` object | Implement `boundary`, `exec`, and optional `analyze` and `startProcess`. |
 
-Read `runtime.boundary` or `session.boundary` to check what the provider declares: CWD, env, filesystem mount point and write access, network, background and interactive processes, streaming, and timeout enforcement.
+Without `cwd`, Just Bash starts in `/workspace`. A driver `cwd` sets the default directory, and an `exec` `cwd` wins over it. Observations report the directory used, also for controlled curl and timeout results. Set `cwd` when your custom filesystem uses another root.
 
-ViteHub has no adapter for Cloudflare's `@cloudflare/shell` package, which is not a Bash interpreter. `createCloudflareShellProvider()` needs a client with the `exec(command, args, options)` shape above. To translate Shell calls into another runtime, implement a custom `ShellExecutionProvider`.
+`executionLimits` and `executionLimitProfile` go to the Just Bash interpreter. They limit work that a timeout cannot stop cheaply: loop iterations, command count, call depth, jq/awk/sed iterations, file traversal, and retained bytes. `executionLimitProfile: "hardened"` picks the stricter Just Bash preset, and `executionLimits` values override it. A resource limit exits with code 126 and names the limit in stderr. A deadline exits with code 124. The driver copies both options when you create it.
+
+```ts fragment
+const driver = createJustBashDriver({
+  fs,
+  executionLimitProfile: "hardened",
+  executionLimits: { maxLoopIterations: 10_000, maxCommandCount: 5_000 },
+})
+```
+
+Controlled `curl` is a Just Bash command that goes through the Source network grant, also in pipelines and substitutions. Interpreter limits apply to its output and deadline. Interpreter deadlines, Shell timeouts, and Shell cancellation abort the signal passed to the Source request, and the Source executor must respect it. `maxOutputLength` cuts the output to that many characters.
+
+> [!WARNING]
+> Source responses are buffered before output checks and truncation. The Source executor must limit response bytes or memory while it reads.
+
+Read `runtime.boundary` or `session.boundary` to see what the driver declares: CWD, env, filesystem mount point and write access, network, background and interactive processes, streaming, timeout enforcement, execution model, and output limits. These are declarations for inspection. They do not make an in-process driver an OS isolate. When a driver declares `timeout.enforcedBy: "runtime"`, the runtime enforces the timeout: The time starts when the call starts, so driver startup counts. `exec()` returns `command_timed_out` and aborts the driver signal. `startProcess()` throws `SHELL_R0024` if the process does not start in time, and the runtime stops the process if the driver returns it later. A started background process is stopped when the time ends.
+
+To run Shell calls in another runtime, implement a custom `ShellDriver`.
 
 ## Runtime options
 
 | Option | Type | Description |
 | --- | --- | --- |
-| `provider` | `ShellExecutionProvider` | Required Execution Provider. |
-| `policy` | `ShellSessionPolicy` | Default policy for runtime `exec()` calls and new sessions. |
+| `driver` | `ShellDriver` | Required driver. |
+| `policy` | `ShellSessionPolicy` | Default policy for `runtime.exec()` and new sessions. |
 
-`runtime.exec(command, options?)` creates a short-lived session, runs one command, disposes the session, and returns a Shell Observation.
+`runtime.exec(command, options?)` creates a short session, runs one command, closes the session, and returns a Shell Observation (the command result).
 
 ## Session and exec options
 
 | Option | Type | Applies to | Description |
 | --- | --- | --- | --- |
-| `policy` | `ShellSessionPolicy` | `createSession` | Session policy. Merged over the runtime policy. |
-| `env` | `Record<string, string>` | `createSession`, `exec` | Environment for commands. `exec` values override session values. |
-| `maxOutputLength` | `number` | `policy` | Truncates stdout and stderr in the Shell Observation. |
-| `maxShellCalls` | `number` | `policy` | Limits calls to `exec()` in one session. |
-| `maxProcesses` | `number` | `policy` | Limits tracked background processes when a provider supports them. |
-| `timeout` | `number` | `policy`, `exec` | Command timeout in milliseconds. `exec` overrides the policy value. |
-| `cwd` | `string` | `exec` | Working directory when the provider supports CWD. |
-| `stdin` | `string` | `exec` | Standard input when the provider supports it. Just Bash ignores it. |
-| `onStdout` | `function` | `exec` | Receives stdout. Streaming providers send chunks. |
-| `onStderr` | `function` | `exec` | Receives stderr. Streaming providers send chunks. |
+| `policy` | `ShellSessionPolicy` | `createSession` | Session policy, merged over the runtime policy. |
+| `env` | `Record<string, string>` | `createSession`, `exec` | Command environment. `exec` values win. |
+| `maxOutputLength` | `number` | `policy`, `exec` | Character limit (zero or more) for stdout and stderr. When both are set, the lower one applies. |
+| `maxShellCalls` | `number` | `policy` | Most `exec()` calls in one session. |
+| `maxProcesses` | `number` | `policy` | Most tracked background processes, when the driver supports them. |
+| `timeout` | `number` | `policy`, `exec` | Command timeout in milliseconds. When both are set, the lower one applies. |
+| `signal` | `AbortSignal` | `exec` | Cancels the command and driver work, such as a controlled Source request. |
+| `cwd` | `string` | `exec` | Working directory, when the driver supports CWD. |
+| `stdin` | `string` | `exec` | Standard input, when the driver supports it. Just Bash passes it to the script. |
+| `onStdout` | `function` | `exec` | Receives stdout. Streaming drivers send chunks. |
+| `onStderr` | `function` | `exec` | Receives stderr. Streaming drivers send chunks. |

@@ -22,36 +22,6 @@ function isViteHubMode(mode: string | undefined): mode is ViteHubMode {
   return mode !== undefined && Object.values<string>(VITEHUB_MODES).includes(mode)
 }
 
-function isViteCli(argv: string[]): boolean {
-  return argv.some(arg => /(?:^|[/\\])vite(?:\.[cm]?js)?$/.test(arg) || arg === "vite")
-}
-
-function getViteCliMode(argv: string[] = process.argv): ViteHubMode | undefined {
-  if (!isViteCli(argv)) {
-    return undefined
-  }
-
-  const modes = new Set<string>(Object.values(VITEHUB_MODES))
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index]
-    const mode = arg === "--mode" || arg === "-m"
-      ? argv[index + 1]
-      : arg.startsWith("--mode=")
-        ? arg.slice("--mode=".length)
-        : undefined
-    if (modes.has(mode ?? "") && isViteHubMode(mode)) return mode
-  }
-}
-
-function getViteMode(): ViteHubMode | undefined {
-  const mode = process.env.VITEHUB_VITE_MODE
-  return isViteHubMode(mode)
-    ? mode
-    : getViteCliMode()
-}
-
-const buildMode: ViteHubMode = getViteMode() || VITEHUB_MODES.queue
-
 const inputByMode: Record<ViteHubMode, string> = {
   e2e: "src/server.e2e.ts",
   blob: "src/server.blob.ts",
@@ -65,10 +35,17 @@ const inputByMode: Record<ViteHubMode, string> = {
   workspace: "src/server-workspace.ts",
   workflow: "src/server-workflow.ts",
 }
-const input = inputByMode[buildMode]
 
-export default defineConfig(async () => {
-  const hosting = process.env.VITEHUB_HOSTING || ""
+function resolveBuildMode(viteMode: string): ViteHubMode {
+  const mode = process.env.VITEHUB_VITE_MODE
+  if (isViteHubMode(mode)) return mode
+  return isViteHubMode(viteMode) ? viteMode : VITEHUB_MODES.queue
+}
+
+export default defineConfig(async ({ mode }) => {
+  const buildMode = resolveBuildMode(mode)
+  const input = inputByMode[buildMode]
+  const hosting = process.env.VITEHUB_HOST || ""
   const baseConfig = {
     appType: "custom" as const,
     build: {
@@ -81,21 +58,19 @@ export default defineConfig(async () => {
   }
 
   if (buildMode === VITEHUB_MODES.e2e) {
-    const [{ hubBlob }, { hubDb }, { hubKv }, { hubQueue }, { hubSchedule }, { hubSandbox }, { hubWorkspace }, { hubWorkflow }] = await Promise.all([
+    const [{ hubBlob }, { hubDatabase }, { hubKV }, { hubQueue }, { hubSchedule }, { hubSandboxTask }, { hubWorkspace }, { hubWorkflow }] = await Promise.all([
       import("@vite-hub/blob/vite"),
       import("@vite-hub/database/vite"),
       import("@vite-hub/kv/vite"),
       import("@vite-hub/queue/vite"),
       import("@vite-hub/schedule/vite"),
-      import("@vite-hub/sandbox/vite"),
+      import("@vite-hub/sandbox/task/vite"),
       import("@vite-hub/workspace/vite"),
       import("@vite-hub/workflow/vite"),
     ])
-    const { createViteE2EComposer, resolveViteE2EOptions } = await import("./build/vite-e2e")
+    const { createViteE2EComposer, resolveViteE2EModuleOptions, resolveViteE2EOptions, withoutProviderOutput } = await import("./build/vite-e2e")
     const composerOptions = resolveViteE2EOptions(import.meta.dirname, hosting)
-    const providerImportAliases: Record<string, string> = {}
-    // SAFETY: This private option only shares generated string aliases between the playground's Queue and compatibility plugins.
-    const queuePlugin = hubQueue({ providerImportAliases } as never)
+    const moduleOptions = resolveViteE2EModuleOptions(hosting)
 
     return {
       ...baseConfig,
@@ -114,31 +89,22 @@ export default defineConfig(async () => {
         },
         ssr: true,
       },
-      blob: composerOptions.hosting.includes("vercel")
-        ? { access: "private", driver: "vercel-blob" }
-        : {},
-      kv: {},
       plugins: [
-        queuePlugin,
-        hubSchedule(),
-        hubKv(),
-        hubWorkflow(),
-        hubBlob(),
-        hubDb(),
-        hubSandbox(),
-        hubWorkspace(),
+        withoutProviderOutput(hubQueue(moduleOptions.queue)),
+        withoutProviderOutput(hubSchedule()),
+        withoutProviderOutput(hubKV(moduleOptions.kv ?? {})),
+        withoutProviderOutput(hubWorkflow(moduleOptions.workflow)),
+        hubBlob(composerOptions.hosting.includes("vercel") ? { access: "private", driver: "vercel" } : {}),
+        withoutProviderOutput(hubDatabase()),
+        hubSandboxTask(composerOptions.sandbox),
+        withoutProviderOutput(hubWorkspace({ store: { driver: "memory" } })),
         createViteE2EComposer({
           ...composerOptions,
           clientOutDir: "dist/client",
-          providerImportAliases,
           rootDir: import.meta.dirname,
           workspace: composerOptions.workspace,
         }),
       ],
-      queue: {},
-      sandbox: composerOptions.sandbox,
-      workspace: { store: { provider: "memory" } },
-      workflow: {},
     }
   }
 
@@ -146,8 +112,7 @@ export default defineConfig(async () => {
     const { hubBlob } = await import("@vite-hub/blob/vite")
     return {
       ...baseConfig,
-      blob: {},
-      plugins: [hubBlob()],
+      plugins: [hubBlob({})],
     }
   }
 
@@ -155,7 +120,6 @@ export default defineConfig(async () => {
     const { hubAgent } = await import("@vite-hub/agent/vite")
     return {
       ...baseConfig,
-      agent: true,
       plugins: [hubAgent()],
     }
   }
@@ -164,15 +128,14 @@ export default defineConfig(async () => {
     const { env, hubEnv } = await import("@vite-hub/env/vite")
     return {
       ...baseConfig,
-      env: {
+      plugins: [hubEnv({
         define: {
-          __VITEHUB_PLAYGROUND_ENV__: env({ default: "enabled", mode: "build" }),
+          __VITEHUB_PLAYGROUND_ENV__: env({ default: "enabled" }),
         },
         public: {
-          appName: env({ default: "Vite playground", mode: "build" }),
+          appName: env({ default: "Vite playground" }),
         },
-      },
-      plugins: [hubEnv()],
+      })],
     }
   }
 
@@ -180,13 +143,12 @@ export default defineConfig(async () => {
     const { hubWorkflow } = await import("@vite-hub/workflow/vite")
     return {
       ...baseConfig,
-      plugins: [hubWorkflow()],
-      workflow: {},
+      plugins: [hubWorkflow({}, { includeUserAppEntry: "server-workflow.ts" })],
     }
   }
 
   if (buildMode === VITEHUB_MODES.schedule) {
-    const [{ hubKv }, { hubSchedule }] = await Promise.all([
+    const [{ hubKV }, { hubSchedule }] = await Promise.all([
       import("@vite-hub/kv/vite"),
       import("@vite-hub/schedule/vite"),
     ])
@@ -196,8 +158,7 @@ export default defineConfig(async () => {
         ...baseConfig.build,
         ssr: true,
       },
-      kv: {},
-      plugins: [hubSchedule(), hubKv()],
+      plugins: [hubSchedule(), hubKV({})],
     }
   }
 
@@ -205,28 +166,34 @@ export default defineConfig(async () => {
     const { hubWorkspace } = await import("@vite-hub/workspace/vite")
     return {
       ...baseConfig,
-      plugins: [hubWorkspace()],
-      workspace: {},
+      plugins: [hubWorkspace({})],
     }
   }
 
   if (buildMode === VITEHUB_MODES.db) {
-    const { hubDb } = await import("@vite-hub/database/vite")
+    const { hubDatabase } = await import("@vite-hub/database/vite")
     return {
       ...baseConfig,
-      plugins: [hubDb()],
+      plugins: [hubDatabase()],
     }
   }
 
-  const [{ hubKv }, { hubQueue }] = await Promise.all([
+  if (buildMode === VITEHUB_MODES.sandbox) {
+    const { hubSandboxTask } = await import("@vite-hub/sandbox/task/vite")
+    return {
+      ...baseConfig,
+      plugins: [hubSandboxTask()],
+      sandboxTask: {},
+    }
+  }
+
+  const [{ hubKV }, { hubQueue }] = await Promise.all([
     import("@vite-hub/kv/vite"),
     import("@vite-hub/queue/vite"),
   ])
 
   return {
     ...baseConfig,
-    plugins: [hubQueue(), hubKv()],
-    kv: {},
-    queue: {},
+    plugins: [hubQueue({}), hubKV({})],
   }
 })

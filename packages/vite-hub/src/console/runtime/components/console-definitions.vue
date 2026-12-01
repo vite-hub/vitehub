@@ -1,16 +1,33 @@
 <script setup lang="ts">
+import { Status } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import type { ConsoleContributedSection, ConsoleDefinitionSummary, ConsoleRecord, ConsoleSectionContent } from "../definitions";
 import { requestConsole } from "../client/request";
+import { consoleQueryText, queryText, useConsoleQuery } from "../client/route-query";
+import { loadConsoleNavigation } from "../client/sections";
 import { consoleScheduleRunDescription, runConsoleScheduleDefinition } from "../client/schedule-run";
 import type { ConsoleScheduleRunView } from "../client/schedule-run";
 import { parseConsoleSectionContent } from "../definitions";
+import { isConsoleSectionReadOnly } from "../client/read-only";
+import { consoleDefinitionsDocs, consoleDefinitionsPrompt } from "../client/prompts/empty";
 import { rememberConsoleSection } from "../sections";
-import ConsoleFrame from "./console-frame.vue";
+import { consoleInitials, consoleStatusValue } from "../client/format";
+import ConsolePageHeader from "./console-page-header.vue";
+import ConsolePageToolbar from "./console-page-toolbar.vue";
+import ConsolePropertyList from "./console-property-list.vue";
+import ConsoleRateLimit from "./console-rate-limit.vue";
+import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
+import ConsoleSetupHint from "./console-setup-hint.vue";
+import ConsoleState from "./console-state.vue";
+import ConsoleWorkflowActions from "./console-workflow-actions.vue";
+import ConsoleValue from "./console-value.vue";
+import ConsoleWorkspaceBrowser from "./console-workspace-browser.vue";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
+import ConsoleSection from "./console-section.vue";
+import Icon from "./console-icon.vue";
 
 const props = defineProps<{
   agentsBase: string;
@@ -18,9 +35,15 @@ const props = defineProps<{
   /** Descriptor of the contributed section. The owner package defines it. */
   details: ConsoleContributedSection;
   kvBase: string;
+  /** Route of the Rate Limits operations. Only the Rate Limits section reads and resets counters. */
+  rateLimitBase?: string;
   scheduleRunBase?: string;
   searchBase: string;
   sectionsBase: string;
+  /** Console route of the `workflow.*` operations. Set on the Workflows section. */
+  workflowBase?: string;
+  /** Console route of `workspaces.files`. Set on a section with the `workspace-browser` view. */
+  workspaceFilesBase?: string;
 }>();
 
 interface ConsoleSectionEntry {
@@ -34,14 +57,27 @@ const sidebarOpen = ref(false);
 const content = ref<ConsoleSectionContent>();
 const selectedName = ref<string>();
 const loading = ref(true);
+const hasMounted = ref(false);
 const error = ref<unknown>();
-const scheduleRuns = ref<Record<string, ConsoleScheduleRunView>>({});
+const scheduleRuns = ref(new Map<string, ConsoleScheduleRunView>());
 const runningSchedule = ref<string>();
 let request: AbortController | undefined;
 
 const section = computed(() => props.details.id);
+// The name search lives in the URL with the selection, so a reload or a shared link opens the same list.
+const { q: search } = useConsoleQuery({ q: queryText() }, {
+  active: current => current.meta.consoleSection === props.details.id,
+});
+function clearSearch(): void {
+  search.value = "";
+}
+const sectionReadOnly = ref(false);
 const sectionDetails = computed(() => props.details);
-const catalogView = computed(() => props.details.view.kind === "definition-catalog");
+const emptyPrompt = computed(() => consoleDefinitionsPrompt(props.details.id));
+const emptyDocs = computed(() => consoleDefinitionsDocs(props.details.id));
+// A Workspace browser lists its Definitions like a catalog. The main view browses the selected Workspace.
+const workspaceBrowser = computed(() => props.details.view.kind === "workspace-browser" && Boolean(props.workspaceFilesBase));
+const catalogView = computed(() => props.details.view.kind === "definition-catalog" || props.details.view.kind === "workspace-browser");
 const recordColumns = computed(() => props.details.view.kind === "record-table" ? props.details.view.columns : []);
 const selectionQuery = computed(() => catalogView.value ? "definition" : "record");
 const itemsTitle = computed(() => catalogView.value ? `${sectionDetails.value.label} Definitions` : sectionDetails.value.label);
@@ -60,20 +96,75 @@ const selectedDefinition = computed(() =>
   definitions.value.find((definition) => definition.name === selectedName.value),
 );
 const selectedRecord = computed(() => records.value.find((row) => row.id === selectedName.value));
+// Records with a link get a last column that opens it, such as a comment thread on its page.
+const recordLinks = computed(() => records.value.some((row) => row.link));
+// The Console lists the operations that run app code and that this request may run. `console.invoke` off or a read-only
+// grant leaves them out, so the page offers no action that the server would refuse.
+const registeredOperations = ref<readonly string[]>([]);
 const canRunSelected = computed(() =>
-  Boolean(props.scheduleRunBase && (selectedDefinition.value?.runnable || selectedRecord.value?.runnable)),
+  Boolean(props.scheduleRunBase && registeredOperations.value.includes("schedule.run") && (selectedDefinition.value?.runnable || selectedRecord.value?.runnable)),
 );
 const selectedRun = computed(() =>
-  selectedName.value ? scheduleRuns.value[selectedName.value] : undefined,
+  selectedName.value ? scheduleRuns.value.get(selectedName.value) : undefined,
 );
 const selectedEntry = computed(() => entries.value.find((entry) => entry.id === selectedName.value));
+const filterPrefix = "filter.";
+/** Columns that the owner marked as filters, such as the status of a comment, with the values that the records have. */
+const filterColumns = computed(() => recordColumns.value
+  .filter(column => column.filter)
+  .map(column => ({ ...column, values: [...new Set(records.value.map(row => row.cells[column.key]).filter(Boolean))].sort() })));
+// A column filter is a link like the search: `?filter.status=open`. Filters for other columns are ignored.
+const columnFilters = computed(() => Object.fromEntries(filterColumns.value.flatMap((column) => {
+  const value = consoleQueryText(route.query[`${filterPrefix}${column.key}`]);
+  return value ? [[column.key, value]] : [];
+})));
+function setColumnFilter(key: string, value: unknown): void {
+  const next = consoleQueryText(value);
+  void router.replace({ query: { ...route.query, [`${filterPrefix}${key}`]: next && next !== anyValue ? next : undefined } });
+}
+const anyValue = "*";
+function filterItems(column: { label: string, values: string[] }) {
+  return [{ label: `Any ${column.label.toLowerCase()}`, value: anyValue }, ...column.values.map(value => ({ label: value, value }))];
+}
+function matches(text: string, query: string): boolean {
+  return text.toLowerCase().includes(query);
+}
+/** Entries whose name or detail contains the search. */
+const visibleEntries = computed(() => {
+  const query = search.value.trim().toLowerCase();
+  return query ? entries.value.filter(entry => matches(`${entry.id} ${entry.detail}`, query)) : entries.value;
+});
+/** Records with the column filter values whose id or cells contain the search, such as a recipient or a page. */
+const visibleRecords = computed(() => {
+  const query = search.value.trim().toLowerCase();
+  return records.value.filter(row =>
+    Object.entries(columnFilters.value).every(([key, value]) => row.cells[key] === value)
+    && (!query || matches([row.id, ...Object.values(row.cells)].join(" "), query)));
+});
+const recordsFiltered = computed(() => Boolean(search.value.trim()) || Object.keys(columnFilters.value).length > 0);
+function clearRecordFilters(): void {
+  search.value = "";
+  const query = Object.fromEntries(Object.entries(route.query).filter(([key]) => key !== "q" && !key.startsWith(filterPrefix)));
+  void router.replace({ query });
+}
+// A detail line that every entry shares, such as "Queue" under each Queue, tells nothing, so the sidebar hides it.
+const showEntryDetail = computed(() => new Set(entries.value.map((entry) => entry.detail)).size > 1);
+/** Records open in a slideover over the full table. Closing it clears the selection. */
+const recordOpen = computed({
+  get: () => Boolean(selectedRecord.value),
+  set: (open: boolean) => {
+    if (!open) selectRecord(undefined);
+  },
+});
 
-function errorMessage(value: unknown): string | undefined {
-  return value instanceof Error
-    ? value.message
-    : value
-      ? "The Console could not load these definitions."
-      : undefined;
+/** A manual run result as a status: `Run succeeded` with a green dot, or why it did not run. */
+function runStatus(run: ConsoleScheduleRunView): { label: string, pending?: boolean, tone: "error" | "neutral" | "success" | "warning" } {
+  const status = consoleStatusValue(run.status);
+  return {
+    label: run.status === "unavailable" ? "Could not run this Schedule" : `Run ${run.status}`,
+    tone: status?.tone ?? "neutral",
+    ...(status?.pending ? { pending: true } : {}),
+  };
 }
 
 async function runSelectedSchedule(): Promise<void> {
@@ -84,7 +175,7 @@ async function runSelectedSchedule(): Promise<void> {
   runningSchedule.value = selection;
   try {
     const run = await runConsoleScheduleDefinition(props.scheduleRunBase, name);
-    scheduleRuns.value = { ...scheduleRuns.value, [selection]: run };
+    scheduleRuns.value.set(selection, run);
   } finally {
     runningSchedule.value = undefined;
   }
@@ -98,6 +189,11 @@ function sourceLabel(value: string): string {
     .join(" ");
 }
 
+/** The first column names a record, such as an Email subject. The id is the fallback. */
+function recordTitle(row: ConsoleRecord): string {
+  return recordSummary(row) || row.id;
+}
+
 function recordSummary(row: ConsoleRecord): string {
   const column = recordColumns.value[0];
   return column ? row.cells[column.key] || "" : "";
@@ -105,20 +201,20 @@ function recordSummary(row: ConsoleRecord): string {
 
 function queryValue(): string | undefined {
   const value = route.query[selectionQuery.value];
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Vue Router query values require string narrowing before selection.
   return typeof value === "string" ? value : undefined;
 }
 
 async function loadDefinitions(): Promise<void> {
   request?.abort();
-  const previousSelection = selectedName.value;
+  const previousSelection = selectedName.value ?? (catalogView.value ? undefined : queryValue());
   content.value = undefined;
   selectedName.value = undefined;
   const controller = new AbortController();
   request = controller;
   loading.value = true;
   const current = section.value;
-  const kind = props.details.view.kind;
+  // A Workspace browser lists catalog content. Its main view reads the files itself.
+  const kind = props.details.view.kind === "workspace-browser" ? "definition-catalog" : props.details.view.kind;
   try {
     const installed = parseConsoleSectionContent(
       await requestConsole(props.definitionsBase, {
@@ -134,7 +230,8 @@ async function loadDefinitions(): Promise<void> {
     content.value = installed;
     selectedName.value = entries.value.some((entry) => entry.id === previousSelection)
       ? previousSelection
-      : entries.value[0]?.id;
+      : catalogView.value ? entries.value[0]?.id : undefined;
+    if (!catalogView.value && selectedName.value === undefined) selectRecord(undefined, "replace");
     error.value = undefined;
   } catch (requestError) {
     if (
@@ -152,23 +249,47 @@ async function loadDefinitions(): Promise<void> {
   }
 }
 
+/** A selection adds a history entry, so Back returns to the previous one. A selection that the page corrects replaces it. */
+function selectRecord(name: string | undefined, history: "push" | "replace" = "push"): void {
+  if (name) return selectDefinition(name);
+  selectedName.value = undefined;
+  const { [selectionQuery.value]: selection, ...query } = route.query;
+  if (selection !== undefined) void (history === "push" ? router.push({ query }) : router.replace({ query }));
+}
+
 function selectDefinition(name: string): void {
-  selectedName.value = name;
   sidebarOpen.value = false;
   if (route.query[selectionQuery.value] !== name) {
-    void router.replace({ query: { ...route.query, [selectionQuery.value]: name } });
+    const query = { ...route.query, [selectionQuery.value]: name };
+    // A new Rate Limit starts without a counter; history entries keep their own keys.
+    if (section.value === "rate-limits") delete query.key;
+    if (section.value === "workspaces") {
+      delete query.ref;
+      delete query.revision;
+      delete query.file;
+    }
+    void router.push({ query });
+  } else {
+    // Commit the selection with its URL so the counter reads the destination's key.
+    selectedName.value = name;
   }
 }
 
 onMounted(() => {
+  hasMounted.value = true;
+  void isConsoleSectionReadOnly(props.sectionsBase, section.value).then((value) => { sectionReadOnly.value = value; });
   rememberConsoleSection(section.value);
   selectedName.value = queryValue() ?? selectedName.value;
   void loadDefinitions();
+  void loadConsoleNavigation(props.sectionsBase).then((navigation) => {
+    registeredOperations.value = navigation?.operations ?? [];
+  });
 });
 
 watch(section, (current) => {
+  void isConsoleSectionReadOnly(props.sectionsBase, current).then((value) => { sectionReadOnly.value = value; });
   rememberConsoleSection(current);
-  scheduleRuns.value = {};
+  scheduleRuns.value.clear();
   content.value = undefined;
   error.value = undefined;
   selectedName.value = queryValue();
@@ -179,9 +300,8 @@ watch(
   () => route.query[selectionQuery.value],
   (name) => {
     if (name === undefined) {
-      selectedName.value = entries.value[0]?.id;
+      selectedName.value = catalogView.value ? entries.value[0]?.id : undefined;
     } else if (
-      // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Vue Router query values require string narrowing before selection.
       typeof name === "string" &&
       entries.value.some((entry) => entry.id === name)
     ) {
@@ -193,8 +313,9 @@ onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
-  <ConsoleFrame :active="section" :sections-base="sectionsBase">
+    <!-- Records list in the page table, so only Definition catalogs need a sidebar. -->
     <UDashboardSidebar
+      v-if="catalogView"
       id="console-navigation"
       class="vitehub-console__nav"
       v-model:open="sidebarOpen"
@@ -212,89 +333,65 @@ onBeforeUnmount(() => request?.abort());
       <template #header="{ collapsed }">
         <div v-if="!collapsed" class="vitehub-console__panel-title">
           <span class="min-w-0 flex-1 truncate">{{ sectionDetails.label }}</span>
-          <UTooltip text="Refresh definitions">
-            <UButton
-              aria-label="Refresh definitions"
-              color="neutral"
-              icon="i-ph-arrows-clockwise-light"
-              size="xs"
-              variant="ghost"
-              :loading="loading"
-              @click="loadDefinitions"
-            />
+          <UTooltip text="Refresh">
+            <UButton aria-label="Refresh definitions" icon="i-lucide-refresh-cw" size="xs" variant="ghost" :loading="loading" @click="loadDefinitions" />
           </UTooltip>
         </div>
-        <div v-else class="flex justify-center">
-          <UTooltip text="Refresh definitions">
-            <UButton aria-label="Refresh definitions" color="neutral" icon="i-ph-arrows-clockwise-light" size="xs" variant="ghost" :loading="loading" @click="loadDefinitions" />
-          </UTooltip>
-        </div>
+        <UTooltip v-else text="Refresh" :content="{ side: 'right' }">
+          <UButton class="mx-auto" aria-label="Refresh definitions" icon="i-lucide-refresh-cw" size="xs" variant="ghost" :loading="loading" @click="loadDefinitions" />
+        </UTooltip>
       </template>
 
       <template #default="{ collapsed }">
-        <div v-if="!collapsed && errorMessage(error)" class="px-3">
-          <UAlert
-            color="error"
-            variant="subtle"
-            icon="i-ph-cloud-slash-light"
-            title="Could not load definitions"
-            :description="errorMessage(error)"
-            :actions="[
-              { label: 'Try again', icon: 'i-ph-arrows-clockwise-light', onClick: loadDefinitions },
-            ]"
-          />
-        </div>
-        <div v-if="collapsed" class="min-h-0 flex-1 overflow-y-auto">
-          <div class="grid gap-1 px-2 py-1">
-            <UTooltip
-              v-for="entry in entries"
-              :key="entry.id"
-              :text="entry.id"
-              :content="{ side: 'right' }"
-            >
-              <UButton
-                :icon="sectionDetails.icon"
-                color="neutral"
-                :variant="selectedName === entry.id ? 'soft' : 'ghost'"
-                block
-                :aria-label="entry.id"
+        <nav class="vitehub-console__section-nav" :class="{ 'is-collapsed': collapsed }" :aria-label="itemsTitle">
+          <template v-if="loading && !entries.length">
+            <USkeleton v-for="index in 4" :key="index" class="my-0.5 h-11 rounded-md" />
+          </template>
+          <template v-else-if="entries.length">
+            <UInput
+              v-if="!collapsed"
+              v-model="search"
+              class="mb-1 w-full"
+              icon="i-lucide-search"
+              :placeholder="`Filter ${sectionDetails.label.toLowerCase()}…`"
+              :aria-label="`Filter ${sectionDetails.label}`"
+            />
+            <UEmpty
+              v-if="!visibleEntries.length"
+              variant="naked"
+              size="xs"
+              icon="i-lucide-search"
+              :title="`No match for “${search.trim()}”`"
+              description="Try another name."
+              :actions="[{ label: 'Clear filter', variant: 'ghost', onClick: clearSearch }]"
+            />
+            <UTooltip v-for="entry in visibleEntries" :key="entry.id" :text="entry.id" :content="{ side: 'right' }" :disabled="!collapsed">
+              <button
+                type="button"
+                class="vitehub-console__section-link text-start"
+                :class="{ 'is-detailed': !collapsed && entry.detail && showEntryDetail }"
+                :aria-current="selectedName === entry.id ? 'true' : undefined"
+                :aria-label="collapsed ? entry.id : undefined"
                 @click="selectDefinition(entry.id)"
-              />
+              >
+                <Icon v-if="collapsed" :name="sectionDetails.icon" class="vitehub-console__section-icon" aria-hidden="true" />
+                <span v-else class="grid min-w-0 gap-0.5">
+                  <span class="truncate font-mono text-xs">{{ entry.id }}</span>
+                  <span v-if="entry.detail && showEntryDetail" class="truncate text-xs font-normal text-dimmed">{{ entry.detail }}</span>
+                </span>
+              </button>
             </UTooltip>
-          </div>
-        </div>
-        <div v-else-if="loading && !entries.length" class="grid gap-2 px-3">
-          <USkeleton v-for="index in 6" :key="index" class="h-11 rounded-md" />
-        </div>
-        <nav
-          v-else-if="entries.length"
-          class="min-h-0 flex-1 overflow-y-auto px-2 pb-3"
-          :aria-label="itemsTitle"
-        >
-          <UButton
-            v-for="entry in entries"
-            :key="entry.id"
-            block
-            class="justify-start py-2"
-            color="neutral"
-            :variant="selectedName === entry.id ? 'soft' : 'ghost'"
-            @click="selectDefinition(entry.id)"
-          >
-            <span class="grid min-w-0 gap-0.5 text-start">
-              <span class="truncate font-mono text-xs">{{ entry.id }}</span>
-              <span class="truncate text-[11px] text-muted">{{ entry.detail }}</span>
-            </span>
-          </UButton>
+          </template>
+          <UEmpty
+            v-else-if="!collapsed && !loading && !error"
+            variant="naked"
+            size="xs"
+            :icon="sectionDetails.icon"
+            :title="`No ${sectionDetails.label} Definitions yet`"
+            :description="emptyPrompt ? undefined : 'Define one in the project, then reload the Console.'"
+          />
         </nav>
-        <UEmpty
-          v-else-if="!loading && !error && !collapsed"
-          class="min-h-0 flex-1 px-4"
-          :icon="sectionDetails.icon"
-          :title="`No ${itemsTitle}`"
-          :description="catalogView ? `Add a discovered ${sectionDetails.label.slice(0, -1)} Definition to this project.` : 'The owner package returned no records.'"
-        />
       </template>
-
     </UDashboardSidebar>
 
     <ConsoleSearch
@@ -307,183 +404,242 @@ onBeforeUnmount(() => request?.abort());
 
     <UDashboardPanel
       :id="`${section}-definition`"
-      :ui="{ body: 'min-h-0 overflow-hidden p-0 gap-0' }"
     >
-      <template #header>
-        <UDashboardNavbar
-          :toggle="{ 'aria-label': `Open ${itemsTitle}` }"
-          :ui="{ root: 'border-b border-default' }"
-        >
-          <template #title>
-            <span class="min-w-0">
-              <p class="truncate font-mono text-xs font-medium text-highlighted">
-                {{ selectedEntry?.id || sectionDetails.label }}
-              </p>
-              <p v-if="selectedEntry?.detail" class="mt-0.5 truncate text-[11px] text-muted">
-                {{ selectedEntry.detail }}
-              </p>
-            </span>
-          </template>
-          <template #right>
-            <UButton
-              v-if="canRunSelected"
-              color="neutral"
-              icon="i-ph-play-light"
-              label="Run now"
-              size="xs"
-              variant="outline"
-              :disabled="Boolean(runningSchedule)"
-              :loading="runningSchedule === selectedName"
-              @click="runSelectedSchedule"
-            />
-            <UBadge color="neutral" label="Read-only" size="sm" variant="soft" />
-          </template>
-        </UDashboardNavbar>
-      </template>
+      <ConsolePageHeader :title="(catalogView && selectedEntry?.id) || sectionDetails.label" :toggle="catalogView">
+        <template #right>
+          <UButton
+            v-if="canRunSelected && catalogView"
+            icon="i-lucide-play"
+            label="Run now"
+            variant="outline"
+            data-compact
+            :disabled="Boolean(runningSchedule)"
+            :loading="runningSchedule === selectedName"
+            @click="runSelectedSchedule"
+          />
+          <UTooltip v-if="!catalogView" text="Refresh">
+            <UButton aria-label="Refresh records" icon="i-lucide-refresh-cw" variant="ghost" :loading="loading" @click="loadDefinitions" />
+          </UTooltip>
+        </template>
+      </ConsolePageHeader>
 
-      <template #body>
-        <UEmpty
-          v-if="!selectedEntry && !loading"
-          class="min-h-0 flex-1"
-          icon="i-ph-mouse-left-click-light"
-          :title="catalogView ? 'Select a definition' : 'Select a record'"
-          :description="catalogView ? 'Choose a discovered definition from the sidebar to inspect its metadata.' : 'Choose a record from the sidebar to inspect its fields.'"
+      <!-- The toolbar shows while the records load, so the list does not move down when it arrives. -->
+      <ConsolePageToolbar v-if="!catalogView && (records.length || (loading && !content))" width="page">
+        <UInput
+          v-model="search"
+          :disabled="!records.length"
+          class="w-full sm:w-64"
+          icon="i-lucide-search"
+          :placeholder="`Filter ${sectionDetails.label.toLowerCase()}…`"
+          :aria-label="`Filter ${sectionDetails.label}`"
         />
-        <div
-          v-else-if="loading && !selectedEntry"
-          class="flex min-h-0 flex-1 items-center justify-center"
-        >
-          <UIcon name="i-ph-circle-notch-light" class="size-4 animate-spin text-muted opacity-70" />
+        <USelect
+          v-for="column in filterColumns"
+          :key="column.key"
+          :model-value="columnFilters[column.key] ?? anyValue"
+          class="w-40"
+          :items="filterItems(column)"
+          :aria-label="`Filter by ${column.label.toLowerCase()}`"
+          @update:model-value="setColumnFilter(column.key, $event)"
+        />
+        <span v-if="recordsFiltered" class="ms-auto text-xs text-muted tabular-nums" aria-live="polite">{{ visibleRecords.length }} of {{ records.length }}</span>
+        <UButton v-if="recordsFiltered" label="Clear filters" variant="ghost" @click="clearRecordFilters" />
+      </ConsolePageToolbar>
+
+      <!-- Only the load state is announced. A live region around the whole list would read every refreshed row. -->
+      <!-- Mount empty so assistive technology registers the status before its text changes. -->
+      <p class="sr-only" role="status">{{ hasMounted && loading && !content ? "Loading…" : "" }}</p>
+      <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div v-if="loading && !content" class="vitehub-console-page grid gap-3" aria-busy="true">
+          <USkeleton class="h-4 w-40" />
+          <USkeleton v-for="index in 5" :key="index" class="h-9 w-full" />
         </div>
-        <main v-else-if="selectedDefinition" class="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-          <div class="mx-auto grid w-full max-w-5xl gap-4">
-            <section class="overflow-hidden rounded-lg border border-default bg-default">
-              <div class="flex h-10 items-center border-b border-default px-3">
-                <h2 class="text-xs font-medium text-highlighted">Definition</h2>
-              </div>
-              <dl class="divide-y divide-default">
-                <div class="grid gap-1 px-4 py-3 sm:grid-cols-[9rem_1fr] sm:gap-4">
-                  <dt class="text-[10px] font-semibold uppercase tracking-[.1em] text-muted">
-                    Name
-                  </dt>
-                  <dd class="break-all font-mono text-xs text-highlighted">
-                    {{ selectedDefinition.name }}
-                  </dd>
-                </div>
-                <div class="grid gap-1 px-4 py-3 sm:grid-cols-[9rem_1fr] sm:gap-4">
-                  <dt class="text-[10px] font-semibold uppercase tracking-[.1em] text-muted">
-                    Source
-                  </dt>
-                  <dd class="text-xs text-highlighted">
-                    {{ sourceLabel(selectedDefinition.source) }}
-                  </dd>
-                </div>
-                <div class="grid gap-1 px-4 py-3 sm:grid-cols-[9rem_1fr] sm:gap-4">
-                  <dt class="text-[10px] font-semibold uppercase tracking-[.1em] text-muted">
-                    File
-                  </dt>
-                  <dd class="break-all font-mono text-xs text-highlighted">
-                    {{ selectedDefinition.file }}
-                  </dd>
-                </div>
-                <div
-                  v-for="field in selectedDefinition.fields"
-                  :key="field.label"
-                  class="grid gap-1 px-4 py-3 sm:grid-cols-[9rem_1fr] sm:gap-4"
-                >
-                  <dt class="text-[10px] font-semibold uppercase tracking-[.1em] text-muted">
-                    {{ field.label }}
-                  </dt>
-                  <dd class="whitespace-pre-wrap break-words font-mono text-xs text-highlighted">{{ field.value }}</dd>
-                </div>
-              </dl>
-            </section>
-            <UAlert
-              v-if="selectedRun"
-              :color="selectedRun.status === 'succeeded' ? 'success' : selectedRun.status === 'failed' || selectedRun.status === 'unavailable' ? 'error' : 'neutral'"
-              :icon="selectedRun.status === 'succeeded' ? 'i-ph-check-circle-light' : 'i-ph-warning-circle-light'"
-              :title="selectedRun.status === 'unavailable' ? 'Could not run this Schedule' : `Run ${selectedRun.status}`"
-              :description="consoleScheduleRunDescription(selectedRun)"
-              variant="subtle"
+        <template v-else-if="!catalogView">
+          <ConsoleState v-if="error" :error="error" :title="`Couldn't load ${sectionDetails.label}`" :retry="loadDefinitions" />
+          <!-- Without rows, the empty state takes the free height above the notice, so it sits in the middle of the pane. -->
+          <main v-else class="vitehub-console-page grid flex-1 gap-4" :class="visibleRecords.length ? 'content-start' : 'grid-rows-[1fr_auto]'">
+            <ConsoleState
+              v-if="!records.length && emptyPrompt"
+              class="py-16"
+              :icon="sectionDetails.icon"
+              :title="`No ${sectionDetails.label} yet`"
+              :prompt="emptyPrompt"
+              :docs="emptyDocs"
             />
-            <UAlert
-              v-else
-              color="neutral"
-              icon="i-ph-info-light"
-              title="Definition metadata only"
-              :description="sectionDetails.view.notice"
-              variant="subtle"
+            <UEmpty
+              v-else-if="!records.length"
+              variant="naked"
+              class="py-16"
+              :icon="sectionDetails.icon"
+              :title="`No ${sectionDetails.label} yet`"
+              description="Records show here when the application creates them."
             />
-          </div>
-        </main>
-        <main v-else-if="selectedRecord" class="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-          <div class="mx-auto grid w-full max-w-5xl gap-4">
-            <section class="overflow-x-auto rounded-lg border border-default bg-default">
-              <table class="w-full text-left text-xs">
-                <thead class="border-b border-default">
-                  <tr>
-                    <th
-                      v-for="column in recordColumns"
-                      :key="column.key"
-                      class="h-10 px-3 text-[10px] font-semibold uppercase tracking-[.1em] text-muted"
-                      scope="col"
-                    >
+            <UEmpty
+              v-else-if="!visibleRecords.length"
+              variant="naked"
+              class="py-16"
+              icon="i-lucide-search"
+              :title="`No matching ${sectionDetails.label.toLowerCase()}`"
+              :description="search.trim() ? `Nothing matches “${search.trim()}”.` : 'Nothing matches this filter.'"
+              :actions="[{ label: 'Clear filters', color: 'neutral', variant: 'outline', onClick: clearRecordFilters }]"
+            />
+            <section v-else class="overflow-x-auto rounded-lg border border-default" :aria-label="sectionDetails.label">
+              <table class="w-full text-left text-[13px]">
+                <thead>
+                  <tr class="border-b border-default bg-elevated/30">
+                    <th v-for="column in recordColumns" :key="column.key" class="h-9 whitespace-nowrap px-3 text-xs font-medium text-muted" scope="col">
                       {{ column.label }}
                     </th>
+                    <th v-if="recordLinks" class="w-12 px-3" scope="col"><span class="sr-only">Link</span></th>
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-default">
+                <tbody>
                   <tr
-                    v-for="row in records"
+                    v-for="row in visibleRecords"
                     :key="row.id"
-                    class="cursor-pointer hover:bg-elevated/60"
+                    class="relative h-11 border-b border-default last:border-b-0 hover:bg-elevated"
                     :class="{ 'bg-elevated': row.id === selectedName }"
                     :aria-selected="row.id === selectedName"
-                    @click="selectDefinition(row.id)"
                   >
-                    <td v-for="column in recordColumns" :key="column.key" class="break-words px-3 py-2 font-mono text-highlighted">
-                      {{ row.cells[column.key] || "" }}
+                    <td v-for="(column, index) in recordColumns" :key="column.key" class="max-w-80 truncate px-3 py-2 align-middle" :class="index ? 'text-muted' : 'text-highlighted'">
+                      <!-- The first cell holds the row's button, and its overlay makes the whole row clickable. -->
+                      <button
+                        v-if="!index"
+                        type="button"
+                        class="rounded-md text-start font-medium after:absolute after:inset-0"
+                        @click="selectRecord(row.id)"
+                      >
+                        {{ row.cells[column.key] || row.id }}
+                      </button>
+                      <ConsoleValue v-else :value="row.cells[column.key] || ''" />
+                    </td>
+                    <td v-if="recordLinks" class="px-2 text-end">
+                      <UTooltip v-if="row.link" :text="row.link.label">
+                        <UButton
+                          class="relative"
+                          :aria-label="`${row.link.label}: ${recordTitle(row)}`"
+                          :to="row.link.href"
+                          external
+                          target="_blank"
+                          rel="noopener"
+                          icon="i-lucide-arrow-up-right"
+                          size="xs"
+                          variant="ghost"
+                        />
+                      </UTooltip>
                     </td>
                   </tr>
                 </tbody>
               </table>
             </section>
-            <section class="overflow-hidden rounded-lg border border-default bg-default">
-              <div class="flex h-10 items-center border-b border-default px-3">
-                <h2 class="truncate font-mono text-xs font-medium text-highlighted">{{ selectedRecord.id }}</h2>
+            <p class="flex gap-2 text-xs leading-relaxed text-pretty text-muted">
+              <Icon name="i-lucide-info" class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              <ConsoleSetupHint :hint="{ message: sectionDetails.view.notice }" />
+            </p>
+          </main>
+        </template>
+        <!-- The page shows a load failure, as the record table does. The sidebar has no room for its details. -->
+        <ConsoleState v-else-if="error" :error="error" :title="`Couldn't load ${sectionDetails.label}`" :retry="loadDefinitions" />
+        <ConsoleState
+          v-else-if="!entries.length && !loading && emptyPrompt"
+          class="py-16"
+          :icon="sectionDetails.icon"
+          :title="`No ${sectionDetails.label} yet`"
+          description="Each definition of the app shows here with its fields."
+          :prompt="emptyPrompt"
+          :docs="emptyDocs"
+        />
+        <UEmpty
+          v-else-if="!selectedDefinition"
+          variant="naked"
+          class="flex-1 py-16"
+          :icon="sectionDetails.icon"
+          title="No definition selected"
+          :description="entries.length ? 'Choose one from the sidebar to see its metadata.' : 'Nothing to show yet.'"
+        />
+        <ConsoleWorkspaceBrowser
+          v-else-if="workspaceBrowser && workspaceFilesBase"
+          class="min-h-0 flex-1"
+          :base="workspaceFilesBase"
+          :name="selectedDefinition.name"
+        />
+        <main v-else class="vitehub-console-page grid gap-8">
+          <header class="grid gap-3">
+            <dl class="flex flex-wrap gap-x-10 gap-y-3">
+              <div class="grid min-w-0 gap-1">
+                <dt class="text-xs text-dimmed">Source</dt>
+                <dd class="text-[13px] text-highlighted">{{ sourceLabel(selectedDefinition.source) }}</dd>
               </div>
-              <dl class="divide-y divide-default">
-                <div
-                  v-for="field in selectedRecord.fields"
-                  :key="field.label"
-                  class="grid gap-1 px-4 py-3 sm:grid-cols-[9rem_1fr] sm:gap-4"
-                >
-                  <dt class="text-[10px] font-semibold uppercase tracking-[.1em] text-muted">
-                    {{ field.label }}
-                  </dt>
-                  <dd class="break-words font-mono text-xs text-highlighted">{{ field.value }}</dd>
-                </div>
-              </dl>
-            </section>
-            <UAlert
-              v-if="selectedRun"
-              :color="selectedRun.status === 'succeeded' ? 'success' : selectedRun.status === 'failed' || selectedRun.status === 'unavailable' ? 'error' : 'neutral'"
-              :icon="selectedRun.status === 'succeeded' ? 'i-ph-check-circle-light' : 'i-ph-warning-circle-light'"
-              :title="selectedRun.status === 'unavailable' ? 'Could not run this Schedule' : `Run ${selectedRun.status}`"
-              :description="consoleScheduleRunDescription(selectedRun)"
-              variant="subtle"
-            />
-            <UAlert
-              v-else
-              color="neutral"
-              icon="i-ph-info-light"
-              title="Read-only records"
-              :description="sectionDetails.view.notice"
-              variant="subtle"
+              <div class="grid min-w-0 gap-1">
+                <dt class="text-xs text-dimmed">File</dt>
+                <dd class="break-all font-mono text-xs leading-5 text-highlighted">{{ selectedDefinition.file }}</dd>
+              </div>
+            </dl>
+            <div v-if="selectedRun" class="grid gap-1" role="status">
+              <Status :label="runStatus(selectedRun).label" :tone="runStatus(selectedRun).tone" :pulse="runStatus(selectedRun).pending" />
+              <p v-if="consoleScheduleRunDescription(selectedRun)" class="ps-3.5 text-xs text-muted tabular-nums">{{ consoleScheduleRunDescription(selectedRun) }}</p>
+            </div>
+          </header>
+          <ConsolePropertyList v-if="selectedDefinition.fields.length" title="Configuration" :items="selectedDefinition.fields" />
+          <ConsoleRateLimit v-if="rateLimitBase" :base="rateLimitBase" :name="selectedDefinition.name" :read-only="sectionReadOnly" />
+          <ConsoleWorkflowActions v-if="workflowBase && selectedDefinition" :base="workflowBase" :can-resume="registeredOperations.includes('workflow.resume')" :can-start="registeredOperations.includes('workflow.start')" :workflow="selectedDefinition.name" />
+          <p class="flex gap-2 text-xs leading-relaxed text-pretty text-muted">
+            <Icon name="i-lucide-info" class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            <ConsoleSetupHint :hint="{ message: sectionDetails.view.notice }" />
+          </p>
+        </main>
+      </div>
+    </UDashboardPanel>
+    <USlideover
+      v-if="!catalogView"
+      v-model:open="recordOpen"
+      :title="selectedRecord ? recordTitle(selectedRecord) : sectionDetails.label"
+      :description="selectedRecord?.id"
+      :ui="{ content: 'sm:max-w-xl', description: 'font-mono text-xs' }"
+    >
+      <template #body>
+        <article v-if="selectedRecord" class="grid gap-6">
+          <div v-if="canRunSelected || selectedRun" class="flex flex-wrap items-start justify-between gap-3">
+            <div v-if="selectedRun" class="grid gap-1" role="status">
+              <Status :label="runStatus(selectedRun).label" :tone="runStatus(selectedRun).tone" :pulse="runStatus(selectedRun).pending" />
+              <p v-if="consoleScheduleRunDescription(selectedRun)" class="ps-3.5 text-xs text-muted tabular-nums">{{ consoleScheduleRunDescription(selectedRun) }}</p>
+            </div>
+            <UButton
+              v-if="canRunSelected"
+              class="ms-auto"
+              icon="i-lucide-play"
+              label="Run now"
+              variant="outline"
+              :disabled="Boolean(runningSchedule)"
+              :loading="runningSchedule === selectedName"
+              @click="runSelectedSchedule"
             />
           </div>
-        </main>
+          <UButton
+            v-if="selectedRecord.link"
+            class="justify-self-start"
+            :to="selectedRecord.link.href"
+            external
+            target="_blank"
+            rel="noopener"
+            :label="selectedRecord.link.label"
+            trailing-icon="i-lucide-arrow-up-right"
+            variant="outline"
+          />
+          <ConsoleSection v-if="selectedRecord.activity?.length" :level="3" title="Activity" :count="selectedRecord.activity.length">
+            <ol class="grid gap-4">
+              <li v-for="(entry, index) in selectedRecord.activity" :key="index" class="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+                <UAvatar :text="consoleInitials(entry.author)" :alt="entry.author" size="xs" class="row-span-2" />
+                <p class="flex min-w-0 items-baseline gap-2">
+                  <span class="truncate text-[13px] font-medium text-highlighted">{{ entry.author }}</span>
+                  <span class="shrink-0 text-xs text-muted"><ConsoleRelativeTime :value="entry.at" /></span>
+                </p>
+                <p class="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-pretty text-default">{{ entry.text }}</p>
+              </li>
+            </ol>
+          </ConsoleSection>
+          <ConsolePropertyList :title="selectedRecord.activity?.length ? 'Details' : 'Fields'" :items="selectedRecord.fields" />
+        </article>
       </template>
-    </UDashboardPanel>
-  </ConsoleFrame>
+    </USlideover>
 </template>

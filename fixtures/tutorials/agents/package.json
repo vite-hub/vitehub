@@ -4,9 +4,11 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "start": "node dist/server.js"
+    "start": "node .output/server/index.mjs"
   },
   "dependencies": {
+    "@vite-hub/agent": "workspace:*",
+    "@vite-hub/workflow": "workspace:*",
     "h3": "catalog:unjs",
     "vite-hub": "workspace:*",
     "vite": "catalog:vite"

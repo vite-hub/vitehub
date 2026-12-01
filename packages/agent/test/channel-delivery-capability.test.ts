@@ -1,9 +1,20 @@
+import { MockLanguageModelV3 } from "ai/test"
 import { describe, expect, it, vi } from "vitest"
+import * as v from "valibot"
 
+import { defineCollection } from "../../source/src/index.ts"
+import { runAgentInline, runAgentWithContext, streamAgentInline } from "../src/internal/agent-run.ts"
+import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
+import { replayChannel } from "../src/channel-replay.ts"
 import { channelDelivery, inputCommands } from "../src/capabilities.ts"
-import { createAgentInspectionMetadata, defineAgent, defineCapability, resolveAgentInspectionMetadata, runAgent } from "../src/index.ts"
+import { defineAgent, defineCapability, runAgent } from "../src/index.ts"
+import { resolveAgentInspectionMetadata } from "../src/workspace-agent.ts"
+import { createAgentInspectionMetadata } from "../src/workspace-agent.ts"
+import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/invocations.ts"
+import { createMessage, getMessageText } from "../src/messages.ts"
 
-import type { AgentToolSet } from "../src/index.ts"
+import type { AgentCapabilityRuntimeContext, AgentToolSet } from "../src/index.ts"
+import type { Message } from "../src/messages.ts"
 
 const schedule = {
   id: "friday-2026-09-25",
@@ -15,8 +26,8 @@ function createChannel(error?: Error) {
   return {
     name: "teams",
     send: vi.fn(async (_text: string, _options: { recipient: string }) => error
-      ? [error, null] as [Error, null]
-      : [null, { deliveryId: "delivery-1" }] as [null, { deliveryId: string }]),
+      ? [error, undefined] as [Error, undefined]
+      : [undefined, { deliveryId: "delivery-1" }] as [undefined, { deliveryId: string }]),
   }
 }
 
@@ -52,8 +63,8 @@ describe("channelDelivery()", () => {
     })
 
     const [error, result] = await runAgent(agent, { prompt: "Write" })
-    expect(error).toMatchObject({ code: "CHANNEL_DELIVERY_TOOL_CONFLICT" })
-    expect(result).toBeNull()
+    expect(error?.cause).toMatchObject({ code: "CHANNEL_DELIVERY_TOOL_CONFLICT" })
+    expect(result).toBeUndefined()
     expect(run).not.toHaveBeenCalled()
     expect(execute).not.toHaveBeenCalled()
     expect(channel.send).not.toHaveBeenCalled()
@@ -71,8 +82,8 @@ describe("channelDelivery()", () => {
     })
 
     const [error, result] = await runAgent(agent, { prompt: "/debug" })
-    expect(error).toMatchObject({ code: "CHANNEL_DELIVERY_REQUIRED", details: { attempts: 0, tool: "send_message" } })
-    expect(result).toBeNull()
+    expect(error?.cause).toMatchObject({ code: "CHANNEL_DELIVERY_REQUIRED", details: { attempts: 0, tool: "send_message" } })
+    expect(result).toBeUndefined()
     expect(run).not.toHaveBeenCalled()
     expect(channel.send).not.toHaveBeenCalled()
   })
@@ -90,9 +101,9 @@ describe("channelDelivery()", () => {
     })
 
     const [error, result] = await runAgent(agent, { prompt: "/debug" })
-    expect(error).toBeNull()
-    expect(result).toBeInstanceOf(Response)
-    expect(result).toMatchObject({ status: 204 })
+    expect(error).toBeUndefined()
+    expect(result?.raw).toBeInstanceOf(Response)
+    expect(result?.raw).toMatchObject({ status: 204 })
     expect(run).not.toHaveBeenCalled()
     expect(channel.send).not.toHaveBeenCalled()
   })
@@ -111,7 +122,7 @@ describe("channelDelivery()", () => {
       capabilities: order === "before" ? [delivery, other] : [other, delivery],
     })
 
-    await expect(runAgent(agent, { prompt: "Write" })).resolves.toEqual([null, "done"])
+    await expect(runAgent(agent, { prompt: "Write" })).resolves.toEqual([undefined, expect.objectContaining({ text: "done" })])
     expect(channel.send).toHaveBeenCalledWith("Hello", { recipient: "user:1" })
   })
 
@@ -127,9 +138,56 @@ describe("channelDelivery()", () => {
       capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, required: true })],
     })
 
-    await expect(runAgent(agent, { prompt: "Write" })).resolves.toEqual([null, "done"])
+    await expect(runAgent(agent, { prompt: "Write" })).resolves.toEqual([undefined, expect.objectContaining({ text: "done" })])
     expect(channel.send).toHaveBeenCalledTimes(1)
     expect(channel.send).toHaveBeenCalledWith("Roast", { recipient: "user:1" })
+  })
+
+  it.each(["run", "replay"])("records a dry-run write through %s without sending through the Channel", async (mode) => {
+    const channel = createChannel()
+    const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
+    const agent = defineAgent({
+      extends: agentCalling(async tools => {
+        await expect(tools.send_message!.execute!({ message: "Draft reply" })).resolves.toMatchObject({ sent: true })
+      }),
+      capabilities: [channelDelivery({ channel, options: { recipient: "user:1" } })],
+      channels: { mailbox: channelAdapter("mailbox", {
+        history: { collection: defineCollection(async () => [{ id: "m1" }], { route: false, cursor: item => item.id, cursorSchema: v.string() }), key: item => item.id },
+        triggers: { received: defineChannelTrigger({ invoke: () => ({ input: { prompt: "Write" } }) }) },
+      }) },
+      invocations,
+    })
+
+    if (mode === "replay") await expect(replayChannel(agent, "mailbox", { dryRun: true })).resolves.toMatchObject({ processed: 1, failed: 0 })
+    else await expect(runAgent(agent, { dryRun: true, prompt: "Write" })).resolves.toEqual([undefined, expect.objectContaining({ text: "done" })])
+    expect(channel.send).not.toHaveBeenCalled()
+    const page = await invocations.list()
+    const record = page.invocations[0] && await invocations.get(page.invocations[0].id)
+    expect(record?.observations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "agent.channel.delivery.effect", attributes: expect.objectContaining({
+        "channel.effect.channel": "teams",
+        "channel.effect.content": "Draft reply",
+        "channel.effect.skipped": "dry-run",
+      }) }),
+    ]))
+  })
+
+  it.each([false, true])("retains raw drafts separately from formatted deliveries, dryRun=%s", async dryRun => {
+    const channel = createChannel()
+    const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
+    const agent = defineAgent({
+      extends: agentCalling(async tools => { await tools.send_message!.execute!({ message: "Raw draft" }) }),
+      invocations,
+      capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, required: true, format: message => `Formatted: ${message}` })],
+    })
+    await expect(runAgent(agent, { dryRun, prompt: "Write" })).resolves.toEqual([undefined, expect.objectContaining({ text: "done" })])
+    if (dryRun) expect(channel.send).not.toHaveBeenCalled()
+    else expect(channel.send).toHaveBeenCalledWith("Formatted: Raw draft", { recipient: "user:1" })
+    const page = await invocations.list()
+    const record = await invocations.get(page.invocations[0]!.id)
+    const effect = record?.observations?.find(observation => observation.name === "agent.channel.delivery.effect")
+    expect(effect?.attributes).toMatchObject({ "channel.effect.channel": "teams", "channel.effect.content": "Raw draft" })
+    expect(effect?.attributes?.["channel.effect.skipped"]).toBe(dryRun ? "dry-run" : undefined)
   })
 
   it("fails a required delivery that the Agent never sent", async () => {
@@ -140,9 +198,175 @@ describe("channelDelivery()", () => {
     })
 
     const [error, result] = await runAgent(agent, { prompt: "Write" })
-    expect(result).toBeNull()
-    expect(error).toMatchObject({ code: "CHANNEL_DELIVERY_REQUIRED", message: "[vitehub] The Agent finished without a successful send_message call." })
+    expect(result).toBeUndefined()
+    expect(error?.cause).toMatchObject({ code: "CHANNEL_DELIVERY_REQUIRED", message: "[vitehub] The Agent finished without a successful send_message call." })
     expect(channel.send).not.toHaveBeenCalled()
+  })
+
+  it("reminds the Agent with its previous answer when a required delivery is skipped", async () => {
+    const channel = createChannel()
+    const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
+    const turns: Array<{ messages: Message[], prompt: unknown }> = []
+    const agent = defineAgent({
+      name: "reminder-bot",
+      runtime: false,
+      driver: { async run({ input, messages, prompt, tools }) {
+        turns.push({ messages, prompt: input.prompt ?? prompt })
+        if (turns.length === 1) return { text: "Morning brief", usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } }
+        await tools?.send_message?.execute?.({ message: "Morning brief" })
+        return "sent"
+      } },
+      capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, required: true, reminder: { instruction: "Send the brief now." } })],
+      invocations,
+    })
+
+    await expect(runAgent(agent, { prompt: "Write the brief" })).resolves.toEqual([undefined, expect.objectContaining({ text: "sent" })])
+    expect(turns).toHaveLength(2)
+    expect(turns[1]!.messages.map(message => [message.role, getMessageText(message)])).toEqual([
+      ["user", "Write the brief"],
+      ["assistant", "Morning brief"],
+      ["user", "Send the brief now."],
+    ])
+    expect(turns[1]!.prompt).toBe(turns[1]!.messages)
+    expect(channel.send).toHaveBeenCalledExactlyOnceWith("Morning brief", { recipient: "user:1" })
+    const page = await invocations.list()
+    const record = await invocations.get(page.invocations[0]!.id)
+    expect(record?.observations?.filter(observation => observation.name === "agent.channel.delivery.reminder")).toEqual([
+      expect.objectContaining({ attributes: expect.objectContaining({
+        "capability.id": "channel-delivery.send_message",
+        "channel.delivery.reminder.previous.textLength": 13,
+        "channel.delivery.reminder.previous.usage.totalTokens": 15,
+        "channel.delivery.reminder.tool": "send_message",
+        "channel.delivery.reminder.turn": 1,
+        "channel.delivery.reminder.turns": 1,
+      }) }),
+    ])
+  })
+
+  it("keeps the full transcript across reminder turns and stops at the turn limit", async () => {
+    const channel = createChannel()
+    const turns: Message[][] = []
+    const agent = defineAgent({
+      runtime: false,
+      driver: { async run({ messages }) {
+        turns.push(messages)
+        return `answer ${turns.length}`
+      } },
+      capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, required: true, reminder: { turns: 2 } })],
+    })
+
+    const [error] = await runAgent(agent, { messages: [createMessage({ role: "user", text: "Write" })] })
+    expect(error?.cause).toMatchObject({ code: "CHANNEL_DELIVERY_REQUIRED", details: { attempts: 0, reminders: 2, tool: "send_message" } })
+    expect(turns).toHaveLength(3)
+    expect(turns[2]!.map(message => [message.role, getMessageText(message)])).toEqual([
+      ["user", "Write"],
+      ["assistant", "answer 1"],
+      ["user", expect.stringContaining("Call send_message now")],
+      ["assistant", "answer 2"],
+      ["user", expect.stringContaining("Call send_message now")],
+    ])
+    expect(channel.send).not.toHaveBeenCalled()
+  })
+
+  it("reminds a model Driver with the previous final text in the follow-up prompt", async () => {
+    const channel = createChannel()
+    const response = {
+      finishReason: { raw: "stop", unified: "stop" as const },
+      usage: { inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 }, outputTokens: { reasoning: 0, text: 1, total: 1 } },
+      warnings: [],
+    }
+    const model = new MockLanguageModelV3({ doGenerate: [
+      { ...response, content: [{ type: "text", text: "Morning brief" }] },
+      { ...response, content: [{ type: "tool-call", toolCallId: "send-1", toolName: "send_message", input: JSON.stringify({ message: "Morning brief" }) }], finishReason: { raw: "tool_calls", unified: "tool-calls" as const } },
+      { ...response, content: [{ type: "text", text: "Sent" }] },
+    ] })
+    const agent = defineAgent({
+      cli: { capabilities: false },
+      driver: { model },
+      capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, required: true, reminder: true })],
+    })
+
+    await runAgentWithContext(agent, { memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() }, { prompt: "Write the brief" })
+    expect(channel.send).toHaveBeenCalledExactlyOnceWith("Morning brief", { recipient: "user:1" })
+    const reminderPrompt = model.doGenerateCalls[1]!.prompt.filter(message => message.role !== "system")
+    expect(reminderPrompt).toEqual([
+      expect.objectContaining({ role: "user", content: [expect.objectContaining({ text: "Write the brief" })] }),
+      expect.objectContaining({ role: "assistant", content: [expect.objectContaining({ text: "Morning brief" })] }),
+      expect.objectContaining({ role: "user", content: [expect.objectContaining({ text: expect.stringContaining("Call send_message now") })] }),
+    ])
+  })
+
+  it("does not remind after a failed send attempt", async () => {
+    const channel = createChannel(new Error("Teams is down"))
+    let runs = 0
+    const agent = defineAgent({
+      runtime: false,
+      driver: { async run({ tools }) {
+        runs++
+        await expect(tools?.send_message?.execute?.({ message: "Attempt" })).rejects.toThrow("Teams is down")
+        return "done"
+      } },
+      capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, required: true, reminder: { turns: 3 } })],
+    })
+
+    await expect(runAgent(agent, { prompt: "Write" })).resolves.toEqual([expect.objectContaining({ code: "AGENT_RUN_FAILED", cause: expect.objectContaining({ code: "CHANNEL_DELIVERY_REQUIRED", details: expect.objectContaining({ attempts: 1, reminders: 0 }) }) }), undefined])
+    expect(runs).toBe(1)
+    expect(channel.send).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ["async iterable", () => (async function* () { yield { text: "partial", type: "text-delta" } })()],
+    ["Response", () => new Response("done")],
+    ["traceable stream", () => ({ textStream: (async function* () { yield "done" })() })],
+    ["UI message stream", () => ({ text: "done", toUIMessageStream: () => new ReadableStream() })],
+  ] as const)("does not remind before a %s result settles", async (_kind, output) => {
+    const channel = createChannel()
+    const run = vi.fn(output)
+    const agent = defineAgent({
+      runtime: false,
+      driver: { run },
+      capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, required: true, reminder: true })],
+    })
+
+    await runAgent(agent, { prompt: "Write" })
+    expect(run).toHaveBeenCalledOnce()
+  })
+
+  it("reminds a streamed invocation when the Driver returns a settled result", async () => {
+    const channel = createChannel()
+    const run = vi.fn(async ({ tools }: { tools?: AgentToolSet }) => {
+      if (run.mock.calls.length === 1) return "Morning brief"
+      await tools?.send_message?.execute?.({ message: "Morning brief" })
+      return "sent"
+    })
+    const agent = defineAgent({
+      runtime: false,
+      driver: { run },
+      capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, required: true, reminder: true })],
+    })
+
+    const stream = await streamAgentInline(agent, { memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() } as never, { prompt: "Write" })
+    for await (const _event of stream as AsyncIterable<unknown>) { /* drain */ }
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(channel.send).toHaveBeenCalledExactlyOnceWith("Morning brief", { recipient: "user:1" })
+  })
+
+  it("does not run a reminder after the caller aborts", async () => {
+    const channel = createChannel()
+    const controller = new AbortController()
+    const run = vi.fn(async () => {
+      controller.abort(new Error("caller aborted"))
+      return "done"
+    })
+    const agent = defineAgent({
+      runtime: false,
+      driver: { run },
+      capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, required: true, reminder: true })],
+    })
+
+    const [error] = await runAgent(agent, { abortSignal: controller.signal, prompt: "Write" })
+    expect(error).toBeTruthy()
+    expect(run).toHaveBeenCalledOnce()
   })
 
   it("keeps rejected messages retryable and fails a required delivery after a send error", async () => {
@@ -160,7 +384,7 @@ describe("channelDelivery()", () => {
     })
 
     const [error] = await runAgent(agent, { prompt: "Write" })
-    expect(error).toMatchObject({ code: "CHANNEL_DELIVERY_REQUIRED" })
+    expect(error?.cause).toMatchObject({ code: "CHANNEL_DELIVERY_REQUIRED" })
     expect(validate).toHaveBeenCalledTimes(2)
     expect(channel.send).toHaveBeenCalledTimes(1)
   })
@@ -177,7 +401,7 @@ describe("channelDelivery()", () => {
       capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, required: true, format })],
     })
 
-    await expect(runAgent(agent, { prompt: "Write" })).resolves.toEqual([null, "done"])
+    await expect(runAgent(agent, { prompt: "Write" })).resolves.toEqual([undefined, expect.objectContaining({ text: "done" })])
     expect(channel.send).toHaveBeenCalledExactlyOnceWith("Formatted", { recipient: "user:1" })
   })
 
@@ -192,7 +416,7 @@ describe("channelDelivery()", () => {
       capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, format })],
     })
 
-    await expect(runAgent(agent, { prompt: "Write" })).resolves.toEqual([null, "done"])
+    await expect(runAgent(agent, { prompt: "Write" })).resolves.toEqual([undefined, expect.objectContaining({ text: "done" })])
     expect(channel.send).toHaveBeenCalledExactlyOnceWith("Formatted", { recipient: "user:1" })
   })
 
@@ -239,7 +463,7 @@ describe("channelDelivery()", () => {
       capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, validate, format })],
     })
 
-    await expect(runAgent(agent, { prompt: "Write" })).resolves.toEqual([null, "done"])
+    await expect(runAgent(agent, { prompt: "Write" })).resolves.toEqual([undefined, expect.objectContaining({ text: "done" })])
     expect(validate).toHaveBeenCalledTimes(1)
     expect(format).toHaveBeenCalledTimes(1)
     expect(channel.send).toHaveBeenCalledTimes(1)
@@ -259,7 +483,7 @@ describe("channelDelivery()", () => {
       capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, required: true, format: async message => message })],
     })
 
-    await expect(runAgent(agent, { prompt: "Write" })).resolves.toEqual([null, "done"])
+    await expect(runAgent(agent, { prompt: "Write" })).resolves.toEqual([undefined, expect.objectContaining({ text: "done" })])
     expect(channel.send).toHaveBeenCalledTimes(1)
   })
 
@@ -271,7 +495,7 @@ describe("channelDelivery()", () => {
     })
 
     const [error] = await runAgent(agent, { prompt: "Write" })
-    expect(error).toMatchObject({ message: "Driver failed" })
+    expect(error?.cause).toMatchObject({ message: "Driver failed" })
     expect(channel.send).not.toHaveBeenCalled()
   })
 
@@ -290,11 +514,8 @@ describe("channelDelivery()", () => {
     })
 
     const [error, result] = await runAgent(agent, { prompt: "Write" })
-    expect(error).toBeNull()
-    expect(result).toBeInstanceOf(Response)
-    if (!(result instanceof Response)) throw new Error("Expected Response")
-    if (sends) await expect(result.text()).resolves.toBe("done")
-    else await expect(result.text()).rejects.toMatchObject({ code: "CHANNEL_DELIVERY_REQUIRED" })
+    if (sends) expect(result?.text).toBe("done")
+    else expect(error).toMatchObject({ code: "AGENT_RUN_FAILED", cause: expect.objectContaining({ code: "CHANNEL_DELIVERY_REQUIRED" }) })
   })
 
   it.each(["response", "stream"] as const)("does not require delivery after cancelling a %s", async (output) => {
@@ -309,8 +530,7 @@ describe("channelDelivery()", () => {
       capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, required: true })],
     })
 
-    const [error, result] = await runAgent(agent, { prompt: "Write" })
-    expect(error).toBeNull()
+    const result = await runAgentInline(agent, { runtime: "unknown", waitUntil: () => {} }, { prompt: "Write" })
     if (result instanceof Response) {
       await expect(result.body!.cancel()).resolves.toBeUndefined()
     }
@@ -338,7 +558,7 @@ describe("channelDelivery()", () => {
       })],
     })
 
-    await expect(runAgent(agent, { prompt: "Write", context: { thread: "thread-1" } })).resolves.toEqual([null, "done"])
+    await expect(runAgent(agent, { prompt: "Write", context: { thread: "thread-1" } })).resolves.toEqual([undefined, expect.objectContaining({ text: "done" })])
     expect(channel.send).toHaveBeenCalledWith("thread-1: Suggested reply", { recipient: "user:1" })
   })
 
@@ -357,13 +577,12 @@ describe("channelDelivery()", () => {
       capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, required: true })],
     })
     const options = {
-      output: "drained" as const,
       schedule,
       tools: { github_api_get: { name: "github_api_get", execute: vi.fn(async () => ({ data: [] })) } },
     }
 
-    await expect(runAgent(agent, { prompt: "Write" }, options)).resolves.toEqual([null, "done"])
-    await expect(runAgent(agent, { prompt: "Write" }, options)).resolves.toEqual([null, "done"])
+    await expect(runAgent(agent, { prompt: "Write" }, options)).resolves.toEqual([undefined, expect.objectContaining({ text: "done" })])
+    await expect(runAgent(agent, { prompt: "Write" }, options)).resolves.toEqual([undefined, expect.objectContaining({ text: "done" })])
     expect(channel.send).toHaveBeenCalledTimes(2)
   })
 
@@ -379,19 +598,117 @@ describe("channelDelivery()", () => {
       capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, required: true })],
     })
 
-    const [error, result] = await runAgent(agent, { prompt: "Write" }, { output: "drained" })
+    const [error, result] = await runAgent(agent, { prompt: "Write" })
     if (sends) {
-      expect(error).toBeNull()
-      expect(result).toBe("done")
+      expect(error).toBeUndefined()
+      expect(result?.text).toBe("done")
     }
     else {
-      expect(error).toMatchObject({ code: "CHANNEL_DELIVERY_REQUIRED" })
+      expect(error?.cause).toMatchObject({ code: "CHANNEL_DELIVERY_REQUIRED" })
     }
+  })
+
+  it("resolves options once per invocation from the invocation context", async () => {
+    const channel = createChannel()
+    const resolveOptions = vi.fn(async (context: AgentCapabilityRuntimeContext) => {
+      const value = context.invocation.input.get().context as { recipient: string }
+      return { recipient: value.recipient }
+    })
+    const delivery = channelDelivery({ channel, maxCalls: 2, options: resolveOptions })
+    const agent = defineAgent({
+      extends: agentCalling(async (tools) => {
+        await tools.send_message!.execute!({ message: "One" })
+        await tools.send_message!.execute!({ message: "Two" })
+      }),
+      capabilities: [delivery],
+    })
+
+    await expect(runAgent(agent, { context: { recipient: "user:a" }, prompt: "Write" })).resolves.toEqual([undefined, expect.objectContaining({ text: "done" })])
+    await expect(runAgent(agent, { context: { recipient: "user:b" }, prompt: "Write" })).resolves.toEqual([undefined, expect.objectContaining({ text: "done" })])
+    expect(resolveOptions).toHaveBeenCalledTimes(2)
+    expect(channel.send.mock.calls).toEqual([
+      ["One", { recipient: "user:a" }],
+      ["Two", { recipient: "user:a" }],
+      ["One", { recipient: "user:b" }],
+      ["Two", { recipient: "user:b" }],
+    ])
+  })
+
+  it.each([
+    ["throw", false], ["throw", true],
+    ["rejection", false], ["rejection", true],
+  ] as const)("fails the invocation before the Driver runs when options %s, dryRun=%s", async (failure, dryRun) => {
+    const channel = createChannel()
+    const run = vi.fn()
+    const cause = new Error("Missing thread ID")
+    const agent = defineAgent({
+      runtime: false,
+      driver: { run },
+      capabilities: [channelDelivery({
+        channel,
+        options: failure === "throw" ? () => { throw cause } : () => Promise.reject(cause),
+        required: true,
+      })],
+    })
+
+    const [error, result] = await runAgent(agent, { dryRun, prompt: "Write" })
+    expect(result).toBeUndefined()
+    expect(error?.cause).toMatchObject({ code: "CHANNEL_DELIVERY_OPTIONS", details: { tool: "send_message" }, message: "[vitehub] send_message could not resolve its send options." })
+    expect((error?.cause as Error | undefined)?.cause).toBe(cause)
+    expect(run).not.toHaveBeenCalled()
+    expect(channel.send).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])("reports each delivery to onDelivered, dryRun=%s", async (dryRun) => {
+    const channel = createChannel()
+    const onDelivered = vi.fn()
+    const agent = defineAgent({
+      extends: agentCalling(async (tools) => {
+        await tools.send_message!.execute!({ message: " Draft " })
+      }),
+      capabilities: [channelDelivery({ channel, format: message => `Formatted: ${message}`, onDelivered, options: { recipient: "user:1" } })],
+    })
+
+    await expect(runAgent(agent, { dryRun, prompt: "Write" })).resolves.toEqual([undefined, expect.objectContaining({ text: "done" })])
+    expect(onDelivered).toHaveBeenCalledTimes(1)
+    const [message, receipt, context] = onDelivered.mock.calls[0]!
+    expect(message).toBe("Draft")
+    expect(receipt).toEqual({ deliveryId: dryRun ? expect.stringMatching(/^dry-run:/) : "delivery-1", dryRun, text: "Formatted: Draft" })
+    expect(context.invocation.input.get().dryRun).toBe(dryRun)
+    expect(channel.send).toHaveBeenCalledTimes(dryRun ? 0 : 1)
+  })
+
+  it.each([false, true])("does not ask the model to resend when onDelivered fails, dryRun=%s", async (dryRun) => {
+    const channel = createChannel()
+    const cause = new Error("Could not record the delivery")
+    const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
+    const agent = defineAgent({
+      extends: agentCalling(async (tools) => {
+        await expect(tools.send_message!.execute!({ message: "Draft" })).resolves.toEqual({ deliveryId: dryRun ? expect.stringMatching(/^dry-run:/) : "delivery-1", sent: true })
+      }),
+      capabilities: [channelDelivery({ channel, onDelivered: () => { throw cause }, options: { recipient: "user:1" }, required: true })],
+      invocations,
+    })
+
+    const [error, result] = await runAgent(agent, { dryRun, prompt: "Write" })
+    expect(result).toBeUndefined()
+    expect(error?.cause).toMatchObject({ code: "CHANNEL_DELIVERY_HOOK_FAILED", details: { deliveryId: dryRun ? expect.stringMatching(/^dry-run:/) : "delivery-1", dryRun, tool: "send_message" } })
+    expect((error?.cause as Error | undefined)?.cause).toBe(cause)
+    expect(channel.send).toHaveBeenCalledTimes(dryRun ? 0 : 1)
+    const page = await invocations.list()
+    const record = await invocations.get(page.invocations[0]!.id)
+    expect(record?.observations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "agent.channel.delivery.effect", attributes: expect.objectContaining({ "channel.effect.content": "Draft" }) }),
+    ]))
   })
 
   it("rejects invalid options", () => {
     const channel = createChannel()
     expect(() => channelDelivery({ channel, options: { recipient: "user:1" }, maxCalls: 0 })).toThrow(/maxCalls/)
+    expect(() => channelDelivery({ channel, options: { recipient: "user:1" }, reminder: true })).toThrow(/required: true/)
+    expect(() => channelDelivery({ channel, options: { recipient: "user:1" }, required: true, reminder: { turns: 0 } })).toThrow(/turns/)
+    expect(() => channelDelivery({ channel, options: { recipient: "user:1" }, required: true, reminder: { instruction: " " } })).toThrow(/instruction/)
+    expect(() => channelDelivery({ channel, options: { recipient: "user:1" }, required: true, reminder: false })).not.toThrow()
     expect(() => channelDelivery({ channel: {} as never, options: {} })).toThrow(/Channel client/)
   })
 })

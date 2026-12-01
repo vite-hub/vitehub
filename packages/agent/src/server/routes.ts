@@ -1,19 +1,21 @@
+import { releaseReconcileRun } from "../internal/github-reconcile-branch.ts"
+import { formatChannelCitationMessage, formatChannelCitationStream, formatChannelCitationText, transformChannelTextStream } from "../internal/channel-citations.ts"
+import { isChannelSimulated, isSimulatedChatAdapter, simulatedChatUserId } from "../internal/channel-simulation.ts"
+import { agentRecoverySweepGraceMs, startAgentRecoverySweep, type AgentRecoverySweep } from "./recovery-sweep.ts"
 import { isDurableAgentState, requireAtomicAgentStateLock, type AgentStateCacheMutation, type AtomicAgentStateLockAdapter } from "../internal/state-lock.ts"
 import { parseStandardSchema } from "@vite-hub/internal/http-request"
-import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
-import { consoleInvocationUrl, createExecutionContext, createRuntimeContext as createHostRuntimeContext, getViteHubErrorShape, resolvePublicUrl, ViteHubError } from "@vite-hub/runtime"
+import { invariantError } from "@vite-hub/internal/invariant"
+import { createExecutionContext, getViteHubErrorShape, isRuntimeDiagnostic, ViteHubError } from "@vite-hub/runtime"
+import type { LeaseStore } from "@vite-hub/runtime"
 import { Chat, Message, StreamingPlan, ThreadImpl, convertEmojiPlaceholders } from "chat"
 
 import {
   portableAgentWorkflowInput,
   resolveAgentTriggerInvocation,
-  resolveAgentTriggers,
-  runAgent,
-  runAgentInline,
   startAgentInvocation,
-  streamAgent,
   streamAgentTrigger,
 } from "../index.ts"
+import { runAgentInline, runAgentWithContext, streamAgentInline } from "../internal/agent-run.ts"
 import { awaitAgentInvocationResult } from "../agent-invocation.ts"
 import type { AgentInvocationController } from "../agent-invocation.ts"
 import { appendLatestFinalText, hasTraceableStreamResult, isAsyncIterable, streamAgentOutputToEvents } from "../agent-output.ts"
@@ -22,6 +24,7 @@ import { getAccessCapabilityOptions } from "../capabilities/access.ts"
 import { assertChatDeliveryOptions, CHAT_FINISH_EXTENSION_CONTEXT_KEY, getChatCapabilityOptions, resolveChatErrorFallbackText } from "../chat-trigger.ts"
 import {
   chatMessageHookArgs,
+  chatTriggerHistoryImages,
   chatTriggerHistoryLimit,
   createChatMessageTriggerInput,
   derivedChatTriggerInvoker,
@@ -30,59 +33,95 @@ import {
   resolveChatSessionId,
   resolveChatTriggerHistory,
   uiMessagesToAgentMessages,
+  withDriverTriggerHistoryDefaults,
 } from "../chat-message-input.ts"
-import { normalizeCapabilities } from "../capability-runtime.ts"
+import { channelDeliveryFinishEffectsContextKey, normalizeCapabilities } from "../capability-runtime.ts"
 import { deliveryArtifactAttachments } from "../delivery-artifacts.ts"
 import { createAgentInvocationContextStore } from "../invocation-context.ts"
 import { withAgentInvocationResponseOwner } from "../internal/agent-invocation-response-owner.ts"
 import { sameInlineInvoker } from "../internal/inline-invoker.ts"
-import { agentInvocationId, recoverInterruptedAgentInvocations } from "../invocations.ts"
-import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts"
+import { isResponse } from "../internal/response.ts"
+import { agentInvocationClaimState, agentInvocationId, bindAgentInvocations, isAgentInvocations, queuedAgentInvocation, recoverInterruptedAgentInvocations, runInvocationReference } from "../invocations.ts"
+import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { isAgentInvocationCancellationError } from "../internal/invocation-cancellation.ts"
 import { finalChannelOutputContextKey, hasOnlyPortableAgentWorkflowCapabilities, requireAgentWorkflowContextKey } from "../internal/final-channel-output.ts"
 import { agentChannelHistoryHeader } from "../internal/channel-history.ts"
 import { agentChannelSyncProviderHeader } from "../internal/channel-sync.ts"
-import { attachmentStringBytes, isAttachmentData } from "../messages.ts"
+import { getAgentChannelStatusDefinition } from "../internal/channel-status.ts"
+import type { AgentChannelStatus } from "../internal/channel-status.ts"
+import { attachmentStringBytes, isArrayBufferValue, isAttachmentBlob, isAttachmentData, isAttachmentPart, isUint8ArrayValue } from "../messages.ts"
 import { agentInvokerLabel, hasResolvedAgentInvokerInput, resolveInputAgentInvoker, resolveAgentInvoker, withResolvedAgentInvokerInput } from "../invoker.ts"
-import { createAgentUIMessageStreamResponse } from "../stream-output.ts"
+import { createAgentUIMessageStreamResponse, isUIMessageStreamResponse, uiMessageStreamFromResponse } from "../stream-output.ts"
 import {
   bindAgentChannelTriggerState,
+  agentTriggerTask,
   isResolvedAgentTriggerHandledInvocation,
+  prepareAgentTriggerInvocation,
   resolveAgentTriggerInvocation as resolveAgentTriggerInvocationWithResolvedContext,
+  resolveAgentTriggers,
   resolveAgentTriggerInvocationResult,
+  taskAgentIdentity,
   verifyAgentWebhookRequest,
+  withRehydratedBodyDeliveryId,
+  webhookSecretHeader,
 } from "../trigger-runtime.ts"
-import { AgentHttpError, toHttpErrorResponse } from "../http-error.ts"
+import { serverVariable } from "../internal/server-variable.ts"
+import {
+  acquireChannelStateLock,
+  admitAgentChannelStateCommit,
+  createAgentChannelStateCommit,
+  releaseAgentChannelStateCommit,
+  settleAgentChannelStateCommit,
+} from "../internal/channel-state.ts"
+import type { ReplayChannelResult } from "../channel-replay.ts"
+import type { ResolvedAgentTriggerInvocation } from "../trigger-runtime.ts"
+import { agentHttpError, toHttpErrorResponse, type AgentHttpError } from "../http-error.ts"
 import { isWorkflowRun } from "../http-response.ts"
 import { messageChannelStateContextKey } from "../internal/channels.ts"
+import { acceptChannelFormAnswer, channelFormsOf, registerChannelForms } from "../internal/channel-forms.ts"
+import { chatMessageHeaderPartType, createChatMetadataEchoFilter, isChatReplyPartType, formatChatHeaderTime, formatChatMessageHeader, formatChatReplyLine, stripEchoedChatMessageMetadata } from "../internal/chat-message-header.ts"
 import { chatFinalReplyContextKey, chatFinishDeliveryRegistrarKey, chatFinishDirectReplyTrace, chatFinishPrimaryReplyTrace } from "../internal/chat-finish-delivery.ts"
+import type { ChatOmittedAttachment } from "../internal/input-attachments.ts"
 import type { ChatFinalReplyMode, ChatFinishDeliveryCallback, ChatFinishDeliveryCapture, ChatFinishDeliveryRegistrar } from "../internal/chat-finish-delivery.ts"
 import { createAgentChatApprovalCustody, resolveAgentChatApprovalTtl, withAgentChatApprovalGrant } from "../internal/chat-approvals.ts"
-import { agentChatInvocationIdHeader } from "../internal/routes.ts"
+import { agentChatInvocationIdHeader, defaultAgentWebhookRoute, resolveAgentRoutePath } from "../internal/routes.ts"
+import { interruptedChatRetrySuffix, isChatReplyTargetId } from "../internal/chat-reply.ts"
 import { requireAtomicAgentStateQueue } from "../internal/state-queue.ts"
 import { isAmbiguousAgentWorkflowStartFailure } from "../internal/workflow-start.ts"
 import { registerAgentWorkflowRetry } from "../internal/workflow-retry.ts"
-import { loadAgentWorkflowRuntimeStateModule, loadConfiguredAgentWorkflowCapabilities } from "../internal/workflow-runtime-loaders.ts"
+import { loadConfiguredAgentWorkflowCapabilities, loadInstalledAgentWorkflowRuntimeStateModule } from "../internal/workflow-runtime-loaders.ts"
 import { portableWorkflowCapabilityMask } from "../internal/workflow-portability.ts"
-import { createResumableChatProcessCustody } from "../internal/resumable-chat.ts"
+import { createResumableChatCustody } from "../internal/resumable-chat.ts"
 import { hasParsedAgentMessageMeta, parsedAgentMessageMetaState, restoreParsedAgentMessageMeta, withParsedAgentMessageMeta } from "../internal/message-meta.ts"
 import type { ParsedAgentMessageMetaState } from "../internal/message-meta.ts"
-import {
-  isRuntimeBigInt,
-  isRuntimeBoolean,
-  isRuntimeFunction,
-  isRuntimeNumber,
-  isRuntimeObject,
-  isRuntimeString,
-  isRuntimeSymbol,
-  isRuntimeUndefined,
-} from "../internal/runtime-value.ts"
-import { createAgentWebhookQueue, hasAgentWebhookQueue } from "../internal/webhook-queue.ts"
-import { sendAgentInvocationInput, activeAgentInvocation, registerActiveAgentInvocation } from "../internal/agent-invocation-control.ts"
+import { createAgentWebhookQueue, hasAgentWebhookQueue, webhookQueueStopGraceMs } from "../internal/webhook-queue.ts"
+import { channelTaskDebounceKey, registerChannelTaskQueue } from "../channel-tasks.ts"
+import { agentChannelOptions } from "../internal/agent-definition-options.ts"
+import { bindAgentChannelTriggerQueue, bindAgentChannelWebhookState, channelHandlerTriggerName } from "../internal/channel-delivery-handlers.ts"
+import type { AgentChannelQueuedDispatch } from "../internal/channel-delivery-handlers.ts"
+import type { ChannelTaskQueue } from "../channel-tasks.ts"
+import { agentInvocationInputSupport, sendAgentInvocationInput, sendAgentInvocationInputResult, activeAgentInvocation, registerActiveAgentInvocation } from "../internal/agent-invocation-control.ts"
 import { captureAgentInboundBody } from "./request-body.ts"
+import { keepStandardContext } from "../internal/webhook-request.ts"
+import { sendPreparedResponse } from "@vite-hub/runtime/internal/h3"
+import { channelWebhookEventTarget } from "../internal/channel-webhook-events.ts"
+import {
+  agentWebhookRegistrations,
+  createDeclaredWebhookPathMatcher,
+  createRuntimeContext,
+  normalizeWebhookPath,
+  resolveRuntimeWaitUntil,
+  routeAgentIdentity,
+  runWithRuntimeCloudflareEnv,
+  webhookRegistrationPaths,
+} from "./route-runtime.ts"
+import type { AgentRouteRuntimeOptions, AgentWebhookRegistrationMatch, ViteAgentRouteRuntimeConfig, ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
+import { agentChannelDeliveryWorkflowStateResolver, resolveAgentChannelChatRouteHandlerOptions } from "./route-handlers.ts"
+import { acknowledgeWebhookAdmission, drainDeferredWebhookAdmissions, openWebhookInbox, replayWebhookInbox, resolveWebhookAckTimeoutMs, webhookDeliveryHeader, webhookInboxId } from "./webhook-inbox.ts"
+import type { WebhookInbox } from "./webhook-inbox.ts"
 import {
   agentChannelDeliveryMessageIdentity,
-  agentChannelDeliveryPayloadFingerprint,
+  agentChannelDeliveryPayloadFingerprints,
   agentChannelDeliverySourceId,
   agentChannelDeliverySourceValue,
   agentChannelDeliveryTracker,
@@ -90,6 +129,7 @@ import {
   bindAgentChannelDeliveryMessage,
   bindAgentChannelDeliveryPayload,
   detachAgentChannelDelivery,
+  isUntrackedChannelWebhook,
   openAgentChannelDelivery,
   readAgentChannelDeliveries,
   resumeAgentChannelDelivery,
@@ -97,6 +137,7 @@ import {
   resumeAgentChannelDeliveryPayload,
   setAgentChannelDeliveryWorkflowOwnershipResolver,
   setAgentChannelDeliveryWorkflowResolver,
+  untrackedAgentChannelDelivery,
   withAgentChannelDelivery,
 } from "../internal/channel-delivery.ts"
 
@@ -106,12 +147,16 @@ import type {
   AgentChatStateResolver,
   AgentCapabilityDefinition,
   AgentChannelDefinition,
+  AgentChannelHistory,
+  AgentChannelHistoryQuery,
+  AgentChannelStateBinding,
   AgentChannelDeliveryEventInput,
   AgentChannelDeliveryInspection,
   AgentChatErrorHookArgs,
   AgentChatFinishExtension,
   AgentChatMessage,
   AgentChatOptions,
+  AgentChatWrapUpOptions,
   AgentDefinition,
   PublishedAgentDeliveryArtifact,
   AgentInput,
@@ -122,10 +167,7 @@ import type {
   AgentRunInput,
   AgentRunMetadata,
   AgentToolStepItem,
-  AgentRuntimeConfig,
   AgentRuntimeContext,
-  ResolvedAgentRuntimeContext,
-  AgentRuntimeName,
   AgentWaitUntil,
   AgentWebhookRegistrationDefinition,
   AgentWebhookStateResolver,
@@ -151,64 +193,86 @@ import type {
   QueueEntry,
   StateAdapter,
   Thread,
+  TranscriptsConfig,
   WebhookOptions,
 } from "chat"
 import type { UIMessage } from "ai"
-import type { AgentWebhookQueueDelivery, AgentWebhookQueueLease, AgentWebhookQueueRegistration, AgentWebhookQueueStateAdapter } from "../internal/webhook-queue.ts"
+import type { AgentWebhookQueue, AgentWebhookQueueDelivery, AgentWebhookQueueLease, AgentWebhookQueueRegistration, AgentWebhookQueueStateAdapter } from "../internal/webhook-queue.ts"
 import type { AgentInvocations } from "../invocations.ts"
 import type { AgentChannelDeliveryTracker, AgentChannelDeliveryWorkflowBinding } from "../internal/channel-delivery.ts"
-import type { ResumableChatProcessClaim } from "../internal/resumable-chat.ts"
+import type { ResumableChatClaim } from "../internal/resumable-chat.ts"
 import { agentDiagnostics, isAgentTypeDiagnostic } from "../agent-diagnostics.ts"
+import { channelConversationArchive, channelConversationPeople, stitchChannelConversation, stripChannelModelHeader, type ChannelConversationInvocation, type ChannelConversationMessage, type ChannelTranscriptEntry } from "../internal/channel-conversation.ts"
+import { chatStateAgentPrefix, chatStateChannelPrefix, chatStateScopedKey } from "../internal/chat-state-scope.ts"
 
-interface ViteAgentRouteRuntimeConfig extends AgentRuntimeConfig {
-  agent?: unknown
-}
-
-interface ViteAgentRouteRuntimeContext extends ResolvedAgentRuntimeContext<ViteAgentRouteRuntimeConfig> {
-  request: Request
-  runtime: AgentRuntimeName
-  runtimeConfig: ViteAgentRouteRuntimeConfig
-}
-
-interface AgentRouteRuntimeOptions {
-  capabilities?: ViteAgentRouteRuntimeContext["capabilities"]
-  agentIdentity?: AgentHostIdentity
-  cloudflare?: ViteAgentRouteRuntimeContext["cloudflare"]
-  runtime?: AgentRuntimeName
-  /** Maximum inbound request bytes. Defaults to 1 MiB and cannot exceed 10 MiB. */
-  maxBodyBytes?: number
-  waitUntil?: AgentWaitUntil
-}
+const webhookInboxPriorAttempts = Symbol("webhookInboxPriorAttempts")
+const webhookInboxReceivedAt = Symbol("webhookInboxReceivedAt")
 
 export interface AgentChannelWebhookRouteOptions extends AgentRouteRuntimeOptions {
   agentName?: string
+  /** Explicit host context for trusted polling calls. */
+  runtimeContext?: AgentRuntimeContext
   state?: AgentChatStateResolver<ViteAgentRouteRuntimeConfig>
   webhookState?: AgentWebhookStateResolver<ViteAgentRouteRuntimeConfig>
 }
 
-type AgentChannelDeliveryWorkflowStateResolver = (
-  context: ViteAgentRouteRuntimeContext,
-  binding: AgentChannelDeliveryWorkflowBinding,
-) => MaybePromise<Pick<AgentChannelWebhookRouteOptions, "state" | "webhookState">>
-
-let agentChannelDeliveryWorkflowStateResolver: AgentChannelDeliveryWorkflowStateResolver | undefined
-
-export function setAgentChannelDeliveryWorkflowStateResolver(resolver: AgentChannelDeliveryWorkflowStateResolver): void {
-  agentChannelDeliveryWorkflowStateResolver = resolver
-}
-
 export interface AgentChannelWebhookRouteHandler {
   (request: Request, webhook?: string, options?: AgentChannelWebhookRouteOptions): Promise<Response>
-  deliveries(request: Request, webhook?: string, options?: AgentChannelWebhookRouteOptions & { limit?: number }): Promise<AgentChannelDeliveryInspection[]>
+  /**
+   * Resolve the declared webhook paths once and return a test for a request pathname. A caller can then decide from
+   * the pathname alone, without a Request, the request body, or a delivery.
+   */
+  declaredPathMatcher(request: Request, options?: AgentChannelWebhookRouteOptions): Promise<(pathname: string) => boolean>
+  /** The Channels of the Agent that receive webhooks, with how long each keeps its history. For a trusted caller, such as the Console. */
+  channels(request: Request, options?: AgentChannelWebhookRouteOptions, channel?: string): Promise<AgentChannelInfo[]>
+  channelIds(request: Request, options?: AgentChannelWebhookRouteOptions): Promise<string[]>
+  /**
+   * Read one thread of a Channel as a conversation: the provider messages, the durable transcripts, and the Invocations
+   * that answered, stitched in time order. It checks nothing about the caller, so only trusted code may call it, but
+   * it refuses a thread that the Channel does not know (`AGENT_CHANNELS_THREAD_UNKNOWN`).
+   * `attachmentBytes` bounds the attachment data in the answer; 0 returns attachment metadata only.
+   */
+  conversation(request: Request, input: { attachmentBytes?: number, channel: string, signal?: AbortSignal, threadId: string }, options?: AgentChannelWebhookRouteOptions): Promise<AgentChannelConversation>
+  /**
+   * The threads that the Invocation journal knows for a Channel. `invokers` also reads who started each one, which costs
+   * a journal read for every Invocation.
+   */
+  threads(request: Request, input: { channel: string, invokers?: boolean }, options?: AgentChannelWebhookRouteOptions): Promise<AgentChannelThread[]>
+  /** The State that the Channel's triggers see as `channelState`. For trusted callers, such as the Console. */
+  channelState(request: Request, channel: string, options?: AgentChannelWebhookRouteOptions): Promise<AgentChannelStateBinding>
+  /** Sync health and skipped messages of a Channel that reads a provider cursor, such as Gmail. `undefined` for other Channels. */
+  channelStatus(request: Request, channel: string, options?: AgentChannelWebhookRouteOptions): Promise<AgentChannelStatus | undefined>
+  deliveries(request: Request, webhook?: string, options?: AgentChannelWebhookRouteOptions & { channelId?: string; limit?: number }): Promise<AgentChannelDeliveryInspection[]>
+  /**
+   * Runs the `poll` trigger of each Channel of the Agent that is `channel`, with the Channel State that its webhook route
+   * uses, and waits for its work. Returns the IDs of the polled Channels. It checks nothing about the caller, so only
+   * trusted code, such as a Schedule, may call it.
+   */
+  poll(request: Request, channel: AgentChannelDefinition, options?: AgentChannelWebhookRouteOptions): Promise<string[]>
   resume(options?: AgentChannelWebhookResumeOptions): () => Promise<void>
+  /**
+   * Builds what the first delivery would otherwise build: the trigger registrations, the webhook secrets,
+   * the connected and migrated webhook State, and its queue backend ID. Call it at startup so that the first
+   * delivery does not wait for this work. The generated webhook queue plugin calls it, and
+   * `/_vitehub/ready` answers 503 until it finishes. It rejects with the error that the first delivery
+   * would get, for example when a secret resolver or the State connection fails.
+   */
+  warm(options?: AgentChannelWebhookRouteOptions): Promise<void>
 }
 
-export interface AgentChannelWebhookResumeOptions extends AgentChannelWebhookRouteOptions {
+interface AgentChannelWebhookResumeOptions extends AgentChannelWebhookRouteOptions {
   /**
    * Before the queue resumes, fail this Agent's pending or running invocations that started before this time.
    * Invocations that a persisted queued delivery will run again stay active.
    */
   recoverInterruptedBefore?: number
+  discoveredJournalNames?: readonly string[]
+  /**
+   * After the queue resumes, sweep this Agent's journal every `intervalMs` (15 seconds by default) while this instance
+   * holds the Lease `agent-recovery:<agent>` in `leases`. A sweep fails the pending or running invocations that no live
+   * claim holds, such as those of an instance that crashed.
+   */
+  recoverySweep?: { leases: LeaseStore, intervalMs?: number, withoutQueue?: boolean }
 }
 
 export interface AgentDiscordGatewayRouteOptions extends AgentRouteRuntimeOptions {
@@ -227,6 +291,7 @@ export interface AgentTelegramPollingRouteOptions extends AgentRouteRuntimeOptio
 export interface AgentChannelChatRouteRequestOptions extends AgentRouteRuntimeOptions {
   agentName?: string
   state?: AgentChatStateResolver<ViteAgentRouteRuntimeConfig>
+  /** The host request context. The generated Nitro route passes its Request, which carries Standard Context. */
   event?: unknown
 }
 
@@ -258,6 +323,10 @@ export interface AgentChannelChatRouteStandardSchemaV1<T = unknown> {
 export interface AgentChannelChatRouteAdmissionContext<TBody extends AgentChannelChatRouteBody = AgentChannelChatRouteBody> {
   agentName: string
   body: TBody
+  /**
+   * The host request context. On the generated Nitro route, it is the incoming Request, which carries Standard Context:
+   * pass it to `getStandardContext()` or `getRuntimeContext()`. `request` is a copy for the Agent.
+   */
   event?: unknown
   rawBody: string
   request: Request
@@ -310,8 +379,13 @@ export interface AgentChannelChatRouteResumableOptions<
   TAuth = unknown,
 > {
   owner: (context: AgentChannelChatRouteResumableContext<TBody, TAuth>) => MaybePromise<string>
-  /** Keeps claims and response bytes in the generated route process. It does not survive process replacement or cross-instance routing. */
-  scope: "process"
+  /**
+   * Where claims and response bytes live. `"shared"` keeps them in the database of the Agent journal, so a client
+   * resumes on any instance that reads it. `"process"` keeps them in the route process, so they do not survive process
+   * replacement or cross-instance routing.
+   */
+  scope: "process" | "shared"
+  /** How long a finished stream stays resumable, in milliseconds. Defaults to 10 minutes. */
   ttlMs?: number
 }
 
@@ -338,7 +412,6 @@ const chatFinishMessagesKey = Symbol("vitehub.chat.finish.messages")
 const chatNativeStreamUpdateIntervalMs = 1
 const chatTypingRefreshIntervalMs = 4000
 const chatTypingRefreshTimeoutMs = 2000
-const vercelFunctionsPackage = "@vercel/functions"
 
 interface QueuedChatFinishMessage {
   callbacks: ChatFinishDeliveryCallback[]
@@ -358,7 +431,7 @@ interface ChatTypingRefresh {
 }
 
 function createRouteError(statusCode: number, message: string): AgentHttpError {
-  return new AgentHttpError(statusCode, message)
+  return agentHttpError(statusCode, message)
 }
 
 function createRouteBodyError(message: string): Error & { status?: number; statusCode?: number } {
@@ -366,20 +439,20 @@ function createRouteBodyError(message: string): Error & { status?: number; statu
 }
 
 function firstString(...values: unknown[]): string | undefined {
-  return values.find((value): value is string => isRuntimeString(value) && value.length > 0)
+  return values.find((value): value is string => typeof value === "string" && value.length > 0)
 }
 
 function isReadableStreamLike(value: unknown): value is ReadableStream<unknown> {
-  return isRecord(value) && isRuntimeFunction(value.getReader) && isRuntimeFunction(value.pipeThrough)
+  return isRecord(value) && typeof value.getReader === "function" && typeof value.pipeThrough === "function"
 }
 
 function isHeadersLike(value: unknown): value is Headers {
-  return isRecord(value) && isRuntimeFunction(value.entries) && isRuntimeFunction(value.get)
+  return isRecord(value) && typeof value.entries === "function" && typeof value.get === "function"
 }
 
 function isResponseLike(value: unknown): value is Response & { body: ReadableStream<unknown> } {
   return (
-    isRecord(value) && isReadableStreamLike(value.body) && isHeadersLike(value.headers) && isRuntimeNumber(value.status) && isRuntimeString(value.statusText)
+    isRecord(value) && isReadableStreamLike(value.body) && isHeadersLike(value.headers) && typeof value.status === "number" && typeof value.statusText === "string"
   )
 }
 
@@ -388,56 +461,6 @@ function readableStreamFromResult(value: unknown): ReadableStream<unknown> {
   if (value instanceof Response && value.body) return value.body
   if (isResponseLike(value)) return value.body
   throw agentDiagnostics.AGENT_R0769({ message: "[vitehub] Agent chat trigger expected a UI message stream." })
-}
-
-function isUiMessageStreamResponse(response: Response): boolean {
-  return response.headers.get("x-vercel-ai-ui-message-stream") === "v1"
-}
-
-function withCleanUiMessageStreamResponse(response: Response): Response {
-  if (!response.body || !isUiMessageStreamResponse(response)) return response
-
-  const doneFrame = new TextEncoder().encode("data: [DONE]\n\n")
-  const decoder = new TextDecoder()
-  const reader = response.body.getReader()
-  let tail = ""
-  const headers = new Headers([...response.headers.entries()])
-  headers.delete("content-encoding")
-  headers.delete("content-length")
-
-  function enqueueDone(controller: ReadableStreamDefaultController<Uint8Array>) {
-    if (!/(^|\r?\n)data: \[DONE]\r?\n\r?\n$/.test(tail)) {
-      controller.enqueue(doneFrame)
-    }
-  }
-
-  return new Response(
-    new ReadableStream<Uint8Array>({
-      async pull(controller) {
-        try {
-          const result = await reader.read()
-          if (result.done) {
-            enqueueDone(controller)
-            controller.close()
-            return
-          }
-
-          tail = `${tail}${decoder.decode(result.value, { stream: true })}`.slice(-128)
-          controller.enqueue(result.value)
-        } catch (error) {
-          controller.error(error)
-        }
-      },
-      async cancel(reason) {
-        await reader.cancel(reason)
-      },
-    }),
-    {
-      headers,
-      status: response.status,
-      statusText: response.statusText,
-    },
-  )
 }
 
 function createJsonErrorResponse(status: number, message: string): Response {
@@ -491,12 +514,12 @@ function serializeErrorForLog(
   },
   depth = 0,
 ): unknown {
-  if (isRuntimeString(value)) return serializeLogString(value, state)
-  if (value === null || isRuntimeNumber(value) || isRuntimeBoolean(value) || isRuntimeUndefined(value)) return value
-  if (isRuntimeBigInt(value) || isRuntimeSymbol(value) || isRuntimeFunction(value)) {
+  if (typeof value === "string") return serializeLogString(value, state)
+  if (value === null || typeof value === "number" || typeof value === "boolean" || value === undefined) return value
+  if (typeof value === "bigint" || typeof value === "symbol" || typeof value === "function") {
     return serializeLogString(String(value), state)
   }
-  if (!isRuntimeObject(value)) return serializeLogString(String(value), state)
+  if (typeof value !== "object" || value === null) return serializeLogString(String(value), state)
   if (value instanceof ArrayBuffer) return `[ArrayBuffer ${value.byteLength} bytes]`
   if (ArrayBuffer.isView(value)) return `[${value.constructor.name} ${value.byteLength} bytes]`
   if (value instanceof Blob) return `[Blob ${value.size} bytes, ${value.type || "unknown type"}]`
@@ -534,81 +557,32 @@ function serializeErrorForLog(
   if (Object.keys(value).length > keys.length) {
     output["[truncated]"] = `${Object.keys(value).length - keys.length} properties omitted`
   }
-  if (value instanceof Error && "cause" in value && !isRuntimeUndefined(value.cause)) {
+  if (value instanceof Error && "cause" in value && value.cause !== undefined) {
     output.cause = serializeErrorForLog(value.cause, state, depth + 1)
   }
   return output
 }
 
-function detectRuntime(): AgentRuntimeName {
-  if ("Deno" in globalThis) return "deno"
-  const runtimeProcess = globalThis.process
-  const env = isRuntimeObject(runtimeProcess) ? runtimeProcess.env : undefined
-  if (env?.VERCEL) return "vercel"
-  return "unknown"
-}
-
-function routeAgentIdentity(options: AgentRouteRuntimeOptions & { agentName?: string }): AgentHostIdentity | undefined {
-  return options.agentIdentity || (options.agentName ? { name: options.agentName } : undefined)
-}
-
-function createRuntimeContext(
-  request: Request,
-  run: AgentRunMetadata | undefined,
-  waitUntil?: AgentWaitUntil,
-  cloudflare?: ViteAgentRouteRuntimeContext["cloudflare"],
-  runtimeOverride?: AgentRuntimeName,
-  capabilities?: ViteAgentRouteRuntimeContext["capabilities"],
-  agentIdentity?: AgentHostIdentity,
-): ViteAgentRouteRuntimeContext {
-  const runtime = cloudflare ? "cloudflare-agents" : runtimeOverride || detectRuntime()
-  return createHostRuntimeContext({
-    ...(capabilities ? { capabilities } : {}),
-    ...(agentIdentity ? { agentIdentity } : {}),
-    ...(cloudflare ? { cloudflare } : {}),
-    request,
-    ...(run ? { run } : {}),
-    runtime,
-    runtimeConfig: {},
-    ...(runtime === "vercel" && waitUntil ? { vercel: { waitUntil } } : {}),
-    ...(waitUntil ? { waitUntil } : {}),
-  })
-}
-
 function createRuntimeRequest(request: Request, body?: string | Uint8Array): Request {
-  return new Request(request.url, {
+  return keepStandardContext(request, new Request(request.url, {
     ...(body ? { body } : {}),
     headers: request.headers,
     method: request.method,
-  })
-}
-
-async function runWithRuntimeCloudflareEnv<T>(context: ViteAgentRouteRuntimeContext, callback: () => Promise<T>): Promise<T> {
-  if (!context.cloudflare?.env) {
-    return callback()
-  }
-  return await runWithActiveCloudflareEnv(context.cloudflare.env, callback)
-}
-
-async function resolveRuntimeWaitUntil(waitUntil: AgentWaitUntil | undefined): Promise<AgentWaitUntil | undefined> {
-  if (detectRuntime() !== "vercel") return waitUntil
-  // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
-  const vercel = (await import(/* @vite-ignore */ vercelFunctionsPackage).catch(() => undefined)) as { waitUntil?: AgentWaitUntil } | undefined
-  return vercel?.waitUntil || waitUntil
+  }))
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return isRuntimeObject(value) && value !== null
+  return typeof value === "object" && value !== null
 }
 
 function isResolvableObject<T, TContext extends AgentRuntimeContext>(
   value: MaybeResolvable<T, TContext>,
 ): value is { resolve: (context: TContext) => T | Promise<T> } {
   if (!isRecord(value)) return false
-  if (Object.hasOwn(value, "resolve")) return isRuntimeFunction(value.resolve)
+  if (Object.hasOwn(value, "resolve")) return typeof value.resolve === "function"
   let prototype = Object.getPrototypeOf(value)
   while (prototype && prototype !== Object.prototype) {
-    if (Object.getOwnPropertyDescriptor(prototype, "resolve")) return isRuntimeFunction(value.resolve)
+    if (Object.getOwnPropertyDescriptor(prototype, "resolve")) return typeof value.resolve === "function"
     prototype = Object.getPrototypeOf(prototype)
   }
   return false
@@ -619,7 +593,7 @@ async function resolveMaybe<T, TContext extends AgentRuntimeContext>(
   context: TContext,
 ): Promise<T | undefined> {
   if (value === undefined) return undefined
-  if (isRuntimeFunction(value)) {
+  if (typeof value === "function") {
     // SAFETY: This value retains the generic type recorded when the owning runtime entry was created.
     return await (value as (context: TContext) => T | Promise<T>)(context)
   }
@@ -636,10 +610,12 @@ async function resolveWebhookSecret(
   context: AgentRuntimeContext,
 ): Promise<unknown> {
   if (value === undefined) return undefined
-  if (isRuntimeFunction(value)) {
+  // A string names the server variable that holds the secret.
+  if (typeof value === "string") return serverVariable(value)
+  if (typeof value === "function") {
     return await value(context)
   }
-  if (isRecord(value) && Object.hasOwn(value, "resolve") && isRuntimeFunction(value.resolve)) {
+  if (isRecord(value) && Object.hasOwn(value, "resolve") && typeof value.resolve === "function") {
     return await value.resolve(context)
   }
   return value
@@ -653,6 +629,9 @@ function getAgentCapabilities(agent: unknown): AgentCapabilityDefinition[] {
   return normalizeCapabilities(Array.isArray(capabilities) ? capabilities : undefined)
 }
 
+// The Driver kind that defineAgent() stores on each Agent Definition.
+const baseAgentDriverKind = Symbol.for("vitehub.baseAgentDriverKind")
+
 function getAgentChatOptions(agent: unknown): AgentChatOptions | undefined {
   if (!isRecord(agent)) return undefined
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
@@ -662,10 +641,28 @@ function getAgentChatOptions(agent: unknown): AgentChatOptions | undefined {
 }
 
 function getChannelChatOptions(agent: unknown, channelId: string | undefined, options: AgentChatOptions | undefined): AgentChatOptions | undefined {
-  if (!channelId || !isRecord(agent) || !isRecord(agent.channels)) return options
+  const driverKind = isRecord(agent) ? Reflect.get(agent, baseAgentDriverKind) : undefined
+  if (!channelId || !isRecord(agent) || !isRecord(agent.channels)) return withDriverTriggerHistoryDefaults(options, driverKind)
   const channel = agent.channels[channelId]
-  if (!isRecord(channel) || !isRecord(channel.messages)) return options
-  return { ...options, ...channel.messages }
+  if (!isRecord(channel)) return withDriverTriggerHistoryDefaults(options, driverKind)
+  const merged = isRecord(channel.messages) ? { ...options, ...channel.messages } : options
+  // `channels.<name>.transcripts` sets the transcripts of this Channel only.
+  return withDriverTriggerHistoryDefaults(
+    channel.transcripts === undefined ? merged : { ...merged, transcripts: channel.transcripts as AgentChatOptions["transcripts"] },
+    driverKind,
+  )
+}
+
+/**
+ * The transcripts of a chat Channel. ViteHub keeps every inbound and outbound message in Chat SDK's transcript store
+ * when the State is durable, `false` turns it off, and a config sets the limits. Without a durable State and without a
+ * config, nothing is kept.
+ */
+function effectiveTranscripts(options: AgentChatOptions | undefined, state: StateAdapter): TranscriptsConfig | undefined {
+  const configured = options?.transcripts
+  if (configured === false) return undefined
+  if (configured) return configured
+  return isDurableAgentState(state) ? {} : undefined
 }
 
 function hasExplicitNonStreamingMessages(agent: unknown, channelId?: string): boolean {
@@ -681,18 +678,8 @@ function hasExplicitNonStreamingMessages(agent: unknown, channelId?: string): bo
   return channels.some((channel) => isRecord(channel) && isRecord(channel.messages) && channel.messages.stream === false)
 }
 
-interface AgentWebhookRegistrationMatch {
-  registration: AgentWebhookRegistrationDefinition
-  trigger: ResolvedAgentTriggerDefinition<ViteAgentRouteRuntimeConfig>
-}
-
-function normalizeWebhookPath(path: string): string {
-  const normalized = path.startsWith("/") ? path : `/${path}`
-  return normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized
-}
-
 function webhookRegistrationPathMatches(request: Request, registration: AgentWebhookRegistrationDefinition): boolean {
-  return isRuntimeString(registration.path) && normalizeWebhookPath(new URL(request.url).pathname) === normalizeWebhookPath(registration.path)
+  return webhookRegistrationPaths(registration).includes(normalizeWebhookPath(new URL(request.url).pathname))
 }
 
 async function findAgentWebhookRegistration(
@@ -702,34 +689,26 @@ async function findAgentWebhookRegistration(
   webhook?: string,
 ): Promise<AgentWebhookRegistrationMatch | undefined> {
   const registrations = await agentWebhookRegistrations(agent, context)
+  const select = (matches: AgentWebhookRegistrationMatch[]) => {
+    if (matches.length === 1) return matches[0]
+    const first = matches[0]
+    if (!first) return undefined
+    const target = channelWebhookEventTarget(first.trigger.definition)
+    if (!target || !matches.every(match => match.registration.channelId === first.registration.channelId
+      && channelWebhookEventTarget(match.trigger.definition)?.webhook === target.webhook)) return undefined
+    // These targets share one adapter registration. Select the event after signature verification.
+    return first
+  }
   const pathMatches = registrations.filter((match) => webhookRegistrationPathMatches(request, match.registration))
-  if (pathMatches.length === 1) return pathMatches[0]
-  if (pathMatches.length > 1) return undefined
-  if (webhook === "" && registrations.length === 1) return registrations[0]
+  if (pathMatches.length) return select(pathMatches)
+  if (webhook === "") return select(registrations)
   if (!webhook) return undefined
   const directMatches = registrations.filter(
     ({ registration }) => registration.id === webhook || (registration.channelId === webhook && registration.id === registration.channelId),
   )
-  if (directMatches.length === 1) return directMatches[0]
-  if (directMatches.length > 1) return undefined
+  if (directMatches.length) return select(directMatches)
   const providerMatches = registrations.filter(({ registration }) => registration.provider === webhook)
-  return providerMatches.length === 1 ? providerMatches[0] : undefined
-}
-
-async function agentWebhookRegistrations(
-  agent: AgentInput<ViteAgentRouteRuntimeContext>,
-  context: ViteAgentRouteRuntimeContext,
-): Promise<AgentWebhookRegistrationMatch[]> {
-  // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-  const triggers = await resolveAgentTriggers(agent as never, context as never)
-  return Object.values(triggers).flatMap((trigger) =>
-    (trigger.webhooks || []).map((registration) => ({
-      registration,
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-      trigger: trigger as ResolvedAgentTriggerDefinition<ViteAgentRouteRuntimeConfig>,
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-    })),
-  )
+  return select(providerMatches)
 }
 
 async function matchedWebhookRegistrationRequiresVerification(
@@ -737,10 +716,14 @@ async function matchedWebhookRegistrationRequiresVerification(
   context: ViteAgentRouteRuntimeContext,
   requireConfiguredSecret: boolean,
 ): Promise<boolean> {
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Authored custom verifier objects require verification independently of shared secrets.
+  const secret = registration.secret === undefined ? undefined : await resolveWebhookSecret(registration.secret, context)
   if (registration.signature && typeof registration.signature === "object" && "verify" in registration.signature) return true
-  if (registration.secretToken !== undefined) return (await resolveWebhookSecret(registration.secretToken, context)) !== false
-  return requireConfiguredSecret && registration.secretHeader !== undefined
+  if (registration.secret !== undefined) return secret !== false
+  // A bearer registration always verifies, so a missing secret is reported instead of skipping the check.
+  if (registration.signature === "bearer") return true
+  // A Chat SDK adapter verifies chat messages itself. Every other registration verifies unless it opts out with
+  // `secret: false`, so a registration that declares nothing answers 401 instead of running its trigger.
+  return requireConfiguredSecret
 }
 
 function parseWebhookPayload(body: string): unknown {
@@ -757,7 +740,7 @@ function requestHeaders(request: Request): Record<string, string> {
 }
 
 function webhookDeliverySourceId(request: Request, provider: string, payload: unknown): string {
-  const header = request.headers.get("x-github-delivery") || request.headers.get("x-vitehub-delivery-id") || request.headers.get("idempotency-key")
+  const header = webhookDeliveryHeader(request)
   if (header) return header
   const source = agentChannelDeliverySourceId(provider, payload)
   if (source) return source
@@ -790,27 +773,43 @@ async function recordChannelDeliveryEvidence(delivery: AgentChannelDeliveryTrack
 
 async function settleChannelDeliveryInvocation(
   delivery: AgentChannelDeliveryTracker,
-  invocation: "completed" | "failed",
+  invocation: "completed" | "failed" | undefined,
   terminal: "completed" | "failed" | "rejected",
   input: Omit<AgentChannelDeliveryEventInput, "type"> = {},
 ): Promise<void> {
-  await recordChannelDeliveryEvidence(delivery, { ...input, type: `invocation.${invocation}` })
+  if (invocation) await recordChannelDeliveryEvidence(delivery, { ...input, type: `invocation.${invocation}` })
   await recordChannelDeliveryEvidence(delivery, { ...input, type: terminal })
 }
 
+/**
+ * Records the delivery's outcome before the route answers with `response`. A 5xx with a
+ * `message`, such as an invalid trigger result, is recorded as `failed` with that message,
+ * so the delivery log says why the provider got a server error.
+ */
 async function terminalChannelDeliveryResponse(
   delivery: AgentChannelDeliveryTracker,
   response: Response,
-  type: "completed" | "failed" | "rejected" = "rejected",
+  type?: "completed" | "failed" | "rejected",
 ): Promise<Response> {
-  await recordChannelDeliveryEvidence(delivery, { type })
+  const body: unknown = response.status >= 500 ? await response.clone().json().catch(() => undefined) : undefined
+  const error = isRecord(body) && typeof body.message === "string" ? body.message : undefined
+  await recordChannelDeliveryEvidence(delivery, { ...(error ? { error } : {}), type: type ?? (error ? "failed" : "rejected") })
   return response
+}
+
+/** The `reason` of a `retryLater()` or `rejected()` answer, when the body has one. */
+async function handledResponseReason(response: Response): Promise<string | undefined> {
+  if (!response.headers.get("content-type")?.includes("json")) return undefined
+  const body: unknown = await response.clone().json().catch(() => undefined)
+  return isRecord(body) && typeof body.reason === "string" ? body.reason : undefined
 }
 
 async function observeHandledChannelDeliveryResponse(response: Response, delivery: AgentChannelDeliveryTracker): Promise<Response> {
   const terminalType = response.ok ? "completed" : response.status >= 500 ? "failed" : "rejected"
+  // The reason of an answer such as `ignored(reason)` says why the delivery started no Invocation.
+  const reason = await handledResponseReason(response)
   if (!response.body) {
-    await recordChannelDeliveryEvidence(delivery, { type: terminalType })
+    await recordChannelDeliveryEvidence(delivery, { ...(reason ? { reason } : {}), type: terminalType })
     return response
   }
   const reader = response.body.getReader()
@@ -820,6 +819,7 @@ async function observeHandledChannelDeliveryResponse(response: Response, deliver
     finished = true
     await recordChannelDeliveryEvidence(delivery, {
       ...(error === undefined ? {} : { error: channelDeliveryError(error) }),
+      ...(reason ? { reason } : {}),
       type,
     })
   }
@@ -849,47 +849,131 @@ async function observeHandledChannelDeliveryResponse(response: Response, deliver
   )
 }
 
+/**
+ * Records the outcome of an acknowledged chat delivery that no message handler claimed once Chat finishes with it:
+ * Chat skipped it, such as an activity that is not a message or a message it already handled.
+ */
+async function settleUnclaimedChatDelivery(delivery: AgentChannelDeliveryTracker, tasks: readonly Promise<unknown>[], isQueued: () => boolean): Promise<void> {
+  const results = await Promise.allSettled(tasks)
+  if (delivery.claimed) return
+  const failure = results.find(result => result.status === "rejected")
+  if (!failure && isQueued()) {
+    detachAgentChannelDelivery(delivery)
+    return
+  }
+  await recordChannelDeliveryEvidence(delivery, failure
+    ? { error: channelDeliveryError(failure.reason), type: "failed" }
+    : { reason: "unhandled", type: "rejected" })
+}
+
+type ChatSteerOutcome = "accepted" | "deferred" | "failed"
+
+/** `deferred`: the run could not take the message, so the message waits for the run to end and starts the next one. */
+function chatSteerOutcome(result: "accepted" | "invalid-state" | "unavailable" | "unsupported", reason: string = result): { outcome: ChatSteerOutcome, reason?: string } {
+  if (result === "accepted") return { outcome: "accepted" }
+  return { outcome: result === "invalid-state" ? "failed" : "deferred", reason }
+}
+
+/**
+ * Appends one steer attempt to the Invocation that a chat message tried to reach, as `agent.input.steer`. The run
+ * shows each follow-up this way, also when its Driver records nothing.
+ */
+async function recordChatSteerAttempt(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  context: ViteAgentRouteRuntimeContext,
+  runId: string,
+  attempt: { deliveryId: string, messageId?: string, outcome: ChatSteerOutcome, reason?: string },
+): Promise<void> {
+  if (!isRecord(agent) || !agent.invocations) return
+  try {
+    // SAFETY: Agent Definitions own this field; the journal boundary validates it.
+    const invocations = agent.invocations as AgentInvocations
+    const id = await agentInvocationId(runId, routeAgentInvocationName(agent, context.agentIdentity))
+    await invocations.appendObservation(id, {
+      attributes: {
+        "channel.delivery.id": attempt.deliveryId,
+        ...(attempt.messageId ? { "input.steer.messageId": attempt.messageId } : {}),
+        "input.steer.outcome": attempt.outcome,
+        ...(attempt.reason ? { "input.steer.reason": attempt.reason } : {}),
+      },
+      name: "agent.input.steer",
+      type: "run",
+    }, { id: `steer:${attempt.deliveryId}:${attempt.outcome}` })
+  }
+  catch (error) {
+    console.error(JSON.stringify({
+      scope: "vitehub.channel.delivery",
+      event: "steer.record.failed",
+      deliveryId: attempt.deliveryId,
+      runId,
+      error: channelDeliveryError(error),
+    }))
+  }
+}
+
+/** Adds the Invocation that each delivery started or steered, from the run of its latest `invocation.started` event. */
+async function withDeliveryInvocationIds(deliveries: AgentChannelDeliveryInspection[], agentName: string | undefined): Promise<AgentChannelDeliveryInspection[]> {
+  return await Promise.all(deliveries.map(async (delivery) => {
+    const runId = delivery.events.findLast(event => event.type === "invocation.started" && event.runId)?.runId
+    return runId ? { ...delivery, invocationId: await agentInvocationId(runId, agentName) } : delivery
+  }))
+}
+
 function logChannelListener(event: string, provider: string, listenerId: string, extra: Record<string, unknown> = {}): void {
   console.info(JSON.stringify({ scope: "vitehub.channel.listener", event, provider, listenerId, ...extra }))
 }
 
 function observeChatThread(thread: Thread, delivery: AgentChannelDeliveryTracker): Thread {
+  const observe = async <T>(send: () => Promise<T>): Promise<T> => {
+    await recordChannelDeliveryEvidence(delivery, { type: "outbound.started" })
+    try {
+      const message = await send()
+      await recordChannelDeliveryEvidence(delivery, {
+        // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
+        messageId: agentChannelDeliverySourceValue((message as { id?: unknown }).id),
+        type: "outbound.completed",
+      })
+      return message
+    } catch (error) {
+      await recordChannelDeliveryEvidence(delivery, {
+        error: channelDeliveryError(error),
+        type: "outbound.failed",
+      })
+      throw error
+    }
+  }
   return new Proxy(thread, {
     get(target, property) {
       if (property === "post") {
-        return async (...args: Parameters<Thread["post"]>) => {
-          await recordChannelDeliveryEvidence(delivery, { type: "outbound.started" })
-          try {
-            const message = await target.post(...args)
-            await recordChannelDeliveryEvidence(delivery, {
-              // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
-              messageId: agentChannelDeliverySourceValue((message as { id?: unknown }).id),
-              type: "outbound.completed",
-            })
-            return message
-          } catch (error) {
-            await recordChannelDeliveryEvidence(delivery, {
-              error: channelDeliveryError(error),
-              type: "outbound.failed",
-            })
-            throw error
-          }
-        }
+        return async (...args: Parameters<Thread["post"]>) => await observe(() => target.post(...args))
+      }
+      if (property === "reply") {
+        return async (...args: Parameters<Thread["reply"]>) => await observe(() => target.reply(...args))
       }
       const value = Reflect.get(target, property, target)
-      return isRuntimeFunction(value) ? value.bind(target) : value
+      return typeof value === "function" ? value.bind(target) : value
     },
   })
 }
 
-async function observeChannelDeliveryResponse(response: Response, delivery: AgentChannelDeliveryTracker, runId?: string): Promise<Response> {
-  const terminalType = response.ok ? "completed" : response.status >= 500 ? "failed" : "rejected"
-  if (!response.body) {
-    await settleChannelDeliveryInvocation(delivery, "completed", terminalType, { runId })
-    return response
-  }
-  const reader = response.body.getReader()
+function channelDeliveryTerminalType(response: Pick<Response, "ok" | "status">): "completed" | "failed" | "rejected" {
+  return response.ok ? "completed" : response.status >= 500 ? "failed" : "rejected"
+}
+
+/**
+ * Records the delivery's outcome when `stream` ends. A delivery fails when the stream fails, is cancelled, or has a
+ * chunk that `failure` reports.
+ */
+function observeChannelDeliveryStream<T>(
+  stream: ReadableStream<T>,
+  delivery: AgentChannelDeliveryTracker,
+  terminalType: "completed" | "failed" | "rejected",
+  runId?: string,
+  failure?: (chunk: T) => string | undefined,
+): ReadableStream<T> {
+  const reader = stream.getReader()
   let finished = false
+  let reported: string | undefined
   const complete = async () => {
     if (finished) return
     finished = true
@@ -903,40 +987,49 @@ async function observeChannelDeliveryResponse(response: Response, delivery: Agen
       runId,
     })
   }
-  return new Response(
-    new ReadableStream({
-      async pull(controller) {
-        try {
-          const next = await reader.read()
-          if (next.done) {
-            await complete()
-            controller.close()
-          } else controller.enqueue(next.value)
-        } catch (error) {
-          await fail(error)
-          controller.error(error)
+  return new ReadableStream<T>({
+    async pull(controller) {
+      try {
+        const next = await reader.read()
+        if (next.done) {
+          await (reported === undefined ? complete() : fail(reported))
+          controller.close()
+        } else {
+          reported ??= failure?.(next.value)
+          controller.enqueue(next.value)
         }
-      },
-      async cancel(reason) {
-        try {
-          await reader.cancel(reason)
-        } finally {
-          await fail(reason || agentDiagnostics.AGENT_R0771({ message: "Channel response stream was cancelled." }))
-        }
-      },
-    }),
-    response,
-  )
+      } catch (error) {
+        await fail(error)
+        controller.error(error)
+      }
+    },
+    async cancel(reason) {
+      try {
+        await reader.cancel(reason)
+      } finally {
+        await fail(reason || agentDiagnostics.AGENT_R0771({ message: "Channel response stream was cancelled." }))
+      }
+    },
+  })
+}
+
+async function observeChannelDeliveryResponse(response: Response, delivery: AgentChannelDeliveryTracker, runId?: string): Promise<Response> {
+  const terminalType = channelDeliveryTerminalType(response)
+  if (!response.body) {
+    await settleChannelDeliveryInvocation(delivery, "completed", terminalType, { runId })
+    return response
+  }
+  return new Response(observeChannelDeliveryStream(response.body, delivery, terminalType, runId), response)
 }
 
 function githubInstallationId(payload: unknown): number | undefined {
-  if (!payload || !isRuntimeObject(payload)) return
+  if (!payload || typeof payload !== "object") return
   // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
   const installation = (payload as { installation?: unknown }).installation
-  if (!installation || !isRuntimeObject(installation)) return
+  if (!installation || typeof installation !== "object") return
   // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
   const id = (installation as { id?: unknown }).id
-  return isRuntimeNumber(id) ? id : undefined
+  return typeof id === "number" ? id : undefined
 }
 
 function createAgentWebhookTriggerInput(request: Request, registration: AgentWebhookRegistrationDefinition, body = ""): Record<string, unknown> {
@@ -986,10 +1079,10 @@ function resolveWebhookStateBackendId(state: StateAdapter): Promise<string> {
   const resolving = (async () => {
     const backendIdKey = "webhook:backend-id"
     const stored = await state.get(backendIdKey)
-    if (isRuntimeString(stored) && stored) return stored
+    if (typeof stored === "string" && stored) return stored
     await state.setIfNotExists(backendIdKey, globalThis.crypto.randomUUID())
     const backendId = await state.get(backendIdKey)
-    if (!isRuntimeString(backendId) || !backendId) {
+    if (typeof backendId !== "string" || !backendId) {
       throw agentDiagnostics.AGENT_R0772({ message: "[vitehub] Webhook Agent state returned an invalid backend identity." })
     }
     return backendId
@@ -1004,12 +1097,19 @@ async function resolveAgentWebhookState(
   registration: AgentWebhookRegistrationDefinition,
   handlerOptions: AgentChannelWebhookRouteOptions,
 ): Promise<{ keyPrefix: string; state: StateAdapter } | undefined> {
+  const { stateScope: declaredScope } = registration
+  const stateScope = declaredScope === undefined ? undefined : typeof declaredScope === "string" ? declaredScope.replace(/:+$/, "") : ""
+  if (stateScope !== undefined && !stateScope.trim()) {
+    throw agentDiagnostics.AGENT_WEBHOOK_STATE_SCOPE_INVALID({ id: registration.id || registration.provider })
+  }
   const stateOption = handlerOptions.webhookState
   if (!stateOption) return
   const agentName = routeAgentIdentity(handlerOptions)?.name || "agent"
   const origin = chatRegistrationOrigin(registration)
   const registrationId = registration.id || registration.path || origin
-  const keyPrefix = `webhook:${webhookScopeComponent(agentName)}:${webhookScopeComponent(origin)}:${webhookScopeComponent(registrationId)}:`
+  const keyPrefix = stateScope === undefined
+    ? `webhook:${webhookScopeComponent(agentName)}:${webhookScopeComponent(origin)}:${webhookScopeComponent(registrationId)}:`
+    : `${stateScope}:`
   // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
   const state = await resolveMaybe(stateOption, {
     ...context,
@@ -1044,7 +1144,7 @@ function webhookQueueExecutionTimeout(agent: unknown, input: unknown): number {
   const options = getAgentChatOptions(agent)
   const messages = isRecord(agent) && isRecord(agent.messages) ? agent.messages : undefined
   const requested = (isRecord(input) ? input.timeout : undefined) ?? options?.timeout ?? messages?.timeout
-  return isRuntimeNumber(requested) && Number.isFinite(requested) && requested > 0 && requested <= maxWebhookQueueExecutionMs
+  return typeof requested === "number" && Number.isFinite(requested) && requested > 0 && requested <= maxWebhookQueueExecutionMs
     ? requested
     : defaultWebhookQueueExecutionMs
 }
@@ -1057,6 +1157,24 @@ function positiveWebhookConcurrencyLimit(value: number | undefined): number | un
   return value
 }
 
+/**
+ * The answer to an accepted or duplicate webhook delivery: the trigger's `webhook.response`, or the JSON receipt.
+ * The queue never stores `webhook.response`, so a replayed delivery has no answer to send.
+ */
+function cloneWebhookResponse(response: Response | undefined): Response | undefined {
+  if (!response) return
+  try {
+    return response.clone()
+  }
+  catch {
+    return
+  }
+}
+
+function webhookReceipt(ownership: { response?: Response } | undefined, receipt: Record<string, unknown>): Response {
+  return cloneWebhookResponse(ownership?.response) ?? Response.json(receipt)
+}
+
 function persistedWebhookRequest(
   deliveryId: string,
   channelDeliveryId: string,
@@ -1064,17 +1182,20 @@ function persistedWebhookRequest(
   body: string,
   webhookId: string,
   ownership: {
+    busy?: string
     concurrencyGroup?: string
     concurrencyKey?: string
     concurrencyLimit: number
     concurrencyTtlMs?: number
+    debounce?: { delayMs: number, key: string }
   },
   scope: string,
   agentName: string,
-  invocation?: { input: unknown; run?: unknown },
+  invocation?: NonNullable<AgentWebhookQueueDelivery["invocation"]>,
   rehydrate?: boolean,
 ): AgentWebhookQueueDelivery {
   const enqueuedAt = Date.now()
+  const debounce = webhookDebounce(ownership)
   const concurrencyGroup = `${encodeURIComponent(agentName)}:${encodeURIComponent(ownership.concurrencyGroup?.trim() || "default")}`
   return {
     channelDeliveryId,
@@ -1083,6 +1204,7 @@ function persistedWebhookRequest(
     concurrencyLimit: ownership.concurrencyLimit,
     deliveryId,
     enqueuedAt,
+    ...(debounce ? { availableAt: enqueuedAt + debounce.delayMs, debounceKey: debounce.key } : {}),
     ...(invocation ? { invocation } : {}),
     leaseTtlMs: positiveWebhookDuration(ownership.concurrencyTtlMs, defaultWebhookConcurrencyTtlMs, "concurrencyTtlMs"),
     ...(rehydrate ? { rehydrate: true as const } : {}),
@@ -1098,22 +1220,74 @@ function persistedWebhookRequest(
 }
 
 function isJsonSafe(value: unknown, seen = new Set<object>()): boolean {
-  if (value === null || isRuntimeString(value) || isRuntimeBoolean(value)) return true
-  if (isRuntimeNumber(value)) return Number.isFinite(value)
-  if (!value || !isRuntimeObject(value) || seen.has(value)) return false
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true
+  if (typeof value === "number") return Number.isFinite(value)
+  if (!value || typeof value !== "object" || seen.has(value)) return false
   if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) return false
   seen.add(value)
-  const safe = Object.values(value).every((entry) => isJsonSafe(entry, seen))
+  // JSON omits undefined object properties. Optional translated fields must not
+  // discard an authenticated invocation and force the queue to ingest it again.
+  const safe = Object.values(value).every((entry) => (!Array.isArray(value) && entry === undefined) || isJsonSafe(entry, seen))
   seen.delete(value)
   return safe
 }
 
-function persistedWebhookInvocation(invocation: { input: AgentRunInput; run?: unknown }): { input: Record<string, unknown>; run?: unknown } {
+function migratePersistedForgeContext(input: Record<string, unknown>): Record<string, unknown> {
+  const context = input.context
+  if (!isRecord(context)) return input
+  const forge = context.forge || context.codeHost
+  const pullRequest = isRecord(context.pullRequest)
+    ? { ...context.pullRequest, ...(!context.pullRequest.forge && context.pullRequest.host ? { forge: context.pullRequest.host } : {}) }
+    : context.pullRequest
+  return { ...input, context: { ...context, ...(forge ? { forge } : {}), ...(pullRequest ? { pullRequest } : {}) } }
+}
+
+function persistedWebhookInvocation(invocation: { agent?: AgentInput; input: AgentRunInput; run?: unknown; task?: string; requiresPrepare?: boolean }, rehydrate = false): { agentName?: string; input: Record<string, unknown>; run?: unknown; task?: string; requiresPrepare?: true } {
   const input = Object.fromEntries(Object.entries(invocation.input).filter(([key]) => key !== "abortSignal"))
-  return {
-    input,
-    ...(invocation.run ? { run: invocation.run } : {}),
+  if (rehydrate && invocation.input.context) {
+    // Rehydration restores definition-owned finish callbacks. Persist the
+    // authenticated logical input, without executable callbacks or credentials.
+    input.context = Object.fromEntries(Object.entries(invocation.input.context).filter(([key]) => key !== channelDeliveryFinishEffectsContextKey))
   }
+  return {
+    ...(invocation.agent ? { agentName: taskAgentIdentity(invocation.agent).name } : {}),
+    input: migratePersistedForgeContext(input),
+    ...(invocation.run ? { run: invocation.run } : {}),
+    ...(invocation.task !== undefined ? { task: invocation.task } : {}),
+    ...(invocation.requiresPrepare ? { requiresPrepare: true as const } : {}),
+  }
+}
+
+/**
+ * The task of a stored delivery, resolved from the current trigger definition. The stored Agent name
+ * must still match the task, so a renamed or replaced task fails instead of running another Agent.
+ */
+function queuedWebhookTask(
+  trigger: ResolvedAgentTriggerDefinition<ViteAgentRouteRuntimeConfig>,
+  saved: NonNullable<AgentWebhookQueueDelivery["invocation"]>,
+  options: { validateOwnership?: boolean } = {},
+) {
+  if (saved.task === undefined) return undefined
+  const task = agentTriggerTask(trigger, saved.task)
+  if (options.validateOwnership !== false && saved.agentName !== (task.agent ? taskAgentIdentity(task.agent).name : undefined)) {
+    throw agentDiagnostics.AGENT_QUEUED_TASK_AGENT_CHANGED({ task: saved.task, triggerId: trigger.id })
+  }
+  return task
+}
+
+/**
+ * The task key of a queued delivery: the stored key, else the declared task that `run.origin` names.
+ * Rows stored without a task key, such as rows from before the trigger declared tasks, find their task this way.
+ */
+function queuedWebhookTaskKey(
+  trigger: Pick<ResolvedAgentTriggerDefinition, "tasks">,
+  saved: AgentWebhookQueueDelivery["invocation"],
+  run?: AgentRunMetadata,
+): string | undefined {
+  if (saved?.task !== undefined) return saved.task
+  const savedRun: unknown = saved?.run
+  const origin = isRecord(savedRun) && typeof savedRun.origin === "string" ? savedRun.origin : run?.origin
+  return origin !== undefined && trigger.tasks && Object.hasOwn(trigger.tasks, origin) ? origin : undefined
 }
 
 function requestFromPersistedWebhook(delivery: AgentWebhookQueueDelivery): Request {
@@ -1136,7 +1310,8 @@ async function steerQueuedWebhookDelivery(
   input: AgentRunInput,
   waitUntil: AgentWaitUntil | undefined,
   fallback: (reserved?: boolean) => Promise<Response>,
-): Promise<{ queued: boolean; response: Response; settlement?: Promise<boolean>; invalidState?: boolean } | undefined> {
+  beforeComplete?: () => Promise<void>,
+): Promise<{ queued: boolean; response: Response; settlement?: Promise<boolean>; invalidState?: boolean; duplicate?: boolean } | undefined> {
   if (!delivery.concurrencyKey) return
   const claimKey = webhookOwnershipKey(delivery.scope, "steer", delivery.deliveryId)
   const duplicateResponse = (claim: unknown) => {
@@ -1144,16 +1319,19 @@ async function steerQueuedWebhookDelivery(
       return {
         queued: false,
         invalidState: true,
+        duplicate: true,
         response: Response.json({ accepted: false, duplicate: true, ok: false, outcome: "invalid-state" }),
       }
     }
     return claim === "queued"
       ? {
           queued: true,
+          duplicate: true,
           response: Response.json({ accepted: false, duplicate: true, ok: true, queued: false }),
         }
       : {
           queued: claim === "steering",
+          duplicate: true,
           response: Response.json({ accepted: false, duplicate: true, ok: true, steered: true }),
         }
   }
@@ -1256,6 +1434,9 @@ async function steerQueuedWebhookDelivery(
             .then(async () => {
               let completed: boolean
               try {
+                // Persist any staged Channel State before marking the delivery
+                // complete. A failed commit must leave the delivery retryable.
+                await beforeComplete?.()
                 completed = await state.completeWebhookDelivery(delivery.scope, delivery.deliveryId, steeringLease.leaseToken)
               } catch {
                 await state.retryWebhookDelivery(delivery.scope, delivery.deliveryId, steeringLease.leaseToken, Date.now()).catch(() => false)
@@ -1303,6 +1484,26 @@ async function steerQueuedWebhookDelivery(
   }
 }
 
+function webhookDebounce(ownership: { busy?: string, debounce?: unknown }): { delayMs: number, key: string } | undefined {
+  const debounce = ownership.debounce
+  if (debounce === undefined) return undefined
+  if (ownership.busy === "steer") {
+    throw agentDiagnostics.AGENT_R0776({ message: "[vitehub] Webhook delivery ownership debounce is not available with busy: \"steer\"." })
+  }
+  if (!isRecord(debounce) || typeof debounce.key !== "string" || !debounce.key.trim() || typeof debounce.delayMs !== "number" || !Number.isSafeInteger(debounce.delayMs) || debounce.delayMs < 0) {
+    throw agentDiagnostics.AGENT_R0776({ message: "[vitehub] Webhook delivery ownership debounce needs a non-empty key and a non-negative integer delayMs." })
+  }
+  return { delayMs: debounce.delayMs, key: debounce.key }
+}
+
+// A debounced delivery is superseded once a later delivery with the same key is queued in its scope.
+async function supersededWebhookDelivery(state: AgentWebhookQueueStateAdapter, delivery: AgentWebhookQueueDelivery): Promise<boolean> {
+  if (!delivery.debounceKey) return false
+  const queued = await state.queuedWebhookDeliveries(delivery.scope)
+  const index = queued.findIndex(item => item.deliveryId === delivery.deliveryId)
+  return index !== -1 && queued.slice(index + 1).some(item => item.debounceKey === delivery.debounceKey)
+}
+
 function positiveWebhookDuration(value: number | undefined, fallback: number, name: string): number {
   const duration = value ?? fallback
   if (!Number.isFinite(duration) || duration <= 0) {
@@ -1320,13 +1521,7 @@ async function hasActiveWorkflowRuntime(
   if (!(await hasOnlyPortableAgentWorkflowCapabilities(context.capabilities))) return false
   if (agent.runtime.discoveryDefault !== true && !requireAvailable) return true
   if (agent.runtime.discoveryDefault === true && !context.agentIdentity) return false
-  try {
-    return Boolean((await loadAgentWorkflowRuntimeStateModule()).getWorkflowRuntimeConfig())
-  } catch (error) {
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-    if ((error as NodeJS.ErrnoException).code === "ERR_MODULE_NOT_FOUND") return false
-    throw error
-  }
+  return Boolean((await loadInstalledAgentWorkflowRuntimeStateModule())?.getWorkflowRuntimeConfig())
 }
 
 function startWebhookLockHeartbeat(state: StateAdapter, lock: Lock, ttlMs: number, onLost: () => void): () => void {
@@ -1431,20 +1626,7 @@ async function queuedWebhookInvocationCancelled(
 
 /** The name that identifies this Agent's Invocations. It matches the name of the Invocation journal. */
 function routeAgentInvocationName(agent: AgentInput<ViteAgentRouteRuntimeContext>, identity: AgentHostIdentity | undefined): string | undefined {
-  return (isRuntimeRecord(agent) && hasRuntimeType(agent.name, "string") && agent.name) || identity?.name
-}
-
-/** The Invocation ID and Console URL of a run. */
-async function runInvocationReference(agentName: string | undefined, run: AgentRunMetadata | undefined): Promise<AgentInvocationReference | undefined> {
-  if (!run?.runId) return
-  try {
-    const id = await agentInvocationId(run.runId, agentName)
-    const origin = agentName ? resolvePublicUrl({ agentName }) : undefined
-    return { id, ...(origin && agentName ? { consoleUrl: consoleInvocationUrl(origin, agentName, id) } : {}) }
-  }
-  catch {
-    return undefined
-  }
+  return (isRuntimeRecord(agent) && typeof agent.name === "string" && agent.name) || identity?.name
 }
 
 async function notifyQueuedWebhookFailure(
@@ -1453,16 +1635,42 @@ async function notifyQueuedWebhookFailure(
   delivery: AgentWebhookQueueDelivery,
   error: unknown,
   attempts: number,
-  invocation: { input?: AgentRunInput, run?: AgentRunMetadata } | undefined,
+  invocation: { agentName?: string, input?: AgentRunInput, run?: AgentRunMetadata } | undefined,
 ): Promise<void> {
   try {
     const request = requestFromPersistedWebhook(delivery)
     const identity = routeAgentIdentity(handlerOptions)
     const context = createRuntimeContext(request, invocation?.run, undefined, handlerOptions.cloudflare, handlerOptions.runtime, handlerOptions.capabilities, identity)
     const match = await runWithRuntimeCloudflareEnv(context, () => findAgentWebhookRegistration(agent, context, request, delivery.webhookId))
-    const failed = match?.trigger.definition.failed
-    if (!isRuntimeFunction(failed)) return
-    const reference = await runInvocationReference(routeAgentInvocationName(agent, identity), invocation?.run)
+    const dispatched = delivery.invocation?.trigger
+    // A queued dispatch item reports to the trigger that admitted it; ordinary
+    // queued webhook rows use the registration trigger.
+    const trigger = match?.registration.channelId && typeof dispatched === "string"
+      // SAFETY: The owning Agent runtime boundary creates these values with the asserted route contract.
+      ? (await runWithRuntimeCloudflareEnv(context, () => resolveAgentTriggers(agent as never, context as never)))[`${match.registration.channelId}.${dispatched}`] ?? match.trigger
+      : match?.trigger
+    // A task's own `failed` replaces the trigger's for its deliveries.
+    const taskKey = trigger ? queuedWebhookTaskKey(trigger, delivery.invocation, invocation?.run) : undefined
+    let taskFailed: unknown
+    if (trigger && taskKey !== undefined) {
+      try {
+        // Apply the same persisted-Agent identity check used by queued replay.
+        const task = queuedWebhookTask(
+          trigger,
+          { ...(delivery.invocation ?? {}), task: taskKey } as NonNullable<AgentWebhookQueueDelivery["invocation"]>,
+          { validateOwnership: delivery.invocation?.task !== undefined || delivery.invocation?.agentName !== undefined },
+        )
+        taskFailed = task?.failed
+      }
+      catch {
+        // A replaced task Agent cannot receive the failure; use the trigger fallback.
+        taskFailed = undefined
+      }
+    }
+    const failed = typeof taskFailed === "function" ? taskFailed : trigger?.definition.failed
+    if (typeof failed !== "function") return
+    // The Invocation of a task Agent belongs to that Agent.
+    const reference = await runInvocationReference(delivery.invocation?.agentName || invocation?.agentName || routeAgentInvocationName(agent, identity), invocation?.run)
     await failed({
       attempts,
       deliveryId: delivery.deliveryId,
@@ -1478,6 +1686,52 @@ async function notifyQueuedWebhookFailure(
   }
 }
 
+/**
+ * Fails the Invocation of a delivery that the queue gives up on. A queue stop leaves the
+ * Invocation open for the retry, so without a retry nothing else finishes it.
+ */
+async function failOpenQueuedWebhookInvocation(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  handlerOptions: AgentChannelWebhookRouteOptions,
+  delivery: AgentWebhookQueueDelivery,
+  error: unknown,
+  invocation: { input?: AgentRunInput, run?: AgentRunMetadata } | undefined,
+): Promise<void> {
+  // SAFETY: The queue persists run metadata from this route contract.
+  const run = (invocation?.run ?? delivery.invocation?.run) as AgentRunMetadata | undefined
+  if (!run?.runId || !isRecord(agent) || !agent.invocations) return
+  try {
+    // SAFETY: Agent Definitions own this field; the journal boundary validates it.
+    const invocations = agent.invocations as AgentInvocations
+    const identity = routeAgentIdentity(handlerOptions)
+    const agentName = delivery.invocation?.agentName || routeAgentInvocationName(agent, identity)
+    const summary = await invocations.getSummary(await agentInvocationId(run.runId, agentName))
+    if (summary?.status !== "pending" && summary?.status !== "running") return
+    const context = createRuntimeContext(requestFromPersistedWebhook(delivery), run, undefined, handlerOptions.cloudflare, handlerOptions.runtime, handlerOptions.capabilities, identity)
+    const journal = await bindAgentInvocations(invocations, context, { agentName, existingOnly: true, expectedCursor: summary.cursor })
+    if (!journal) return
+    await journal?.finish("failed", error)
+  }
+  catch (journalError) {
+    console.error(`[vitehub] Could not fail the open Invocation of webhook delivery "${delivery.deliveryId}".`, journalError)
+  }
+}
+
+async function rollbackQueuedDispatchOrder(state: AgentWebhookQueueStateAdapter, delivery: AgentWebhookQueueDelivery): Promise<void> {
+  const queuedOrder = delivery.invocation?.order
+  if (!queuedOrder) return
+  const lock = await acquireChannelStateLock(state, `${queuedOrder.key}:transaction`)
+  try {
+    const current = await state.get<unknown>(queuedOrder.key)
+    if (typeof current !== "number" || current !== queuedOrder.version) return
+    if (queuedOrder.previous === undefined) await state.delete(queuedOrder.key)
+    else await state.set(queuedOrder.key, queuedOrder.previous)
+  }
+  finally {
+    await state.releaseLock(lock).catch(() => undefined)
+  }
+}
+
 async function deliverQueuedWebhookFailure(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
   state: AgentWebhookQueueStateAdapter,
@@ -1485,9 +1739,17 @@ async function deliverQueuedWebhookFailure(
   delivery: AgentWebhookQueueLease,
   error: unknown,
   attempts: number,
-  invocation: { input?: AgentRunInput, run?: AgentRunMetadata } | undefined,
+  invocation: { agentName?: string, input?: AgentRunInput, run?: AgentRunMetadata } | undefined,
+  invocationStarted = true,
 ): Promise<boolean> {
-  const failure = { error: error instanceof Error ? error.message : String(error), attempts }
+  await rollbackQueuedDispatchOrder(state, delivery)
+  const publicErrorCode = toAgentPublicError(error, "http").code === "TIMEOUT" ? "TIMEOUT" as const : undefined
+  const failure = {
+    error: error instanceof Error ? error.message : String(error),
+    attempts,
+    ...(!invocationStarted ? { invocationStarted: false as const } : {}),
+    ...(publicErrorCode ? { publicErrorCode } : {}),
+  }
   if (state.markWebhookDeliveryFailure && state.beginWebhookFailureNotification) {
     // A notification claim is permanent. If completion failed after dispatch,
     // recovery only finalizes the durable row and must not call the user hook again.
@@ -1495,6 +1757,7 @@ async function deliverQueuedWebhookFailure(
       return await state.completeWebhookDelivery(delivery.scope, delivery.deliveryId, delivery.leaseToken)
     }
     if (!delivery.failure && !await state.markWebhookDeliveryFailure(delivery.scope, delivery.deliveryId, delivery.leaseToken, failure)) return false
+    await failOpenQueuedWebhookInvocation(agent, handlerOptions, delivery, error, invocation)
     // The dispatch marker is permanent, while queue ownership can expire.
     // Recovery finalizes the failure without repeating a paused callback.
     if (!await state.beginWebhookFailureNotification(delivery.scope, delivery.deliveryId, delivery.leaseToken)) return false
@@ -1502,8 +1765,33 @@ async function deliverQueuedWebhookFailure(
     return await state.completeWebhookDelivery(delivery.scope, delivery.deliveryId, delivery.leaseToken)
   }
   if (!await state.completeWebhookDelivery(delivery.scope, delivery.deliveryId, delivery.leaseToken)) return false
+  await failOpenQueuedWebhookInvocation(agent, handlerOptions, delivery, error, invocation)
   await notifyQueuedWebhookFailure(agent, handlerOptions, delivery, error, attempts, invocation)
   return true
+}
+
+/**
+ * The current trigger of a stored delivery, with the Channel State that the webhook route gave it. A queued dispatch
+ * item uses the trigger that admitted it.
+ */
+async function queuedWebhookTrigger(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  context: ViteAgentRouteRuntimeContext,
+  request: Request,
+  delivery: AgentWebhookQueueDelivery,
+  state: AgentWebhookQueueStateAdapter,
+): Promise<ResolvedAgentTriggerDefinition<ViteAgentRouteRuntimeConfig> | undefined> {
+  const match = await findAgentWebhookRegistration(agent, context, request, delivery.webhookId)
+  if (!match?.registration.channelId) return match?.trigger
+  bindAgentChannelTriggerState(request, match.registration.channelId, { keyPrefix: `${delivery.scope}channel-state:`, state })
+  const dispatched = delivery.invocation?.trigger
+  if (typeof dispatched === "string") {
+    // SAFETY: The owning Agent runtime boundary creates these values with the asserted route contract.
+    const triggers = await resolveAgentTriggers(agent as never, context as never)
+    return triggers[`${match.registration.channelId}.${dispatched}`] as ResolvedAgentTriggerDefinition<ViteAgentRouteRuntimeConfig> | undefined
+  }
+  // Resolve again, so `prepare` and task callbacks see the bound Channel State.
+  return (await findAgentWebhookRegistration(agent, context, request, delivery.webhookId))?.trigger
 }
 
 async function executeQueuedWebhookDelivery(
@@ -1514,14 +1802,19 @@ async function executeQueuedWebhookDelivery(
   delivery: AgentWebhookQueueLease,
   handlerOptions: AgentChannelWebhookRouteOptions,
   lifecycleSignal: AbortSignal,
+  webhookQueue: AgentWebhookQueue<AgentChannelWebhookRouteOptions>,
 ): Promise<number | undefined> {
   if (delivery.failure) {
     // SAFETY: The queue persists invocation input and run metadata from this route contract.
-    const recoveredInvocation = delivery.invocation as { input?: AgentRunInput, run?: AgentRunMetadata } | undefined
-    const delivered = await deliverQueuedWebhookFailure(agent, state, handlerOptions, delivery, new Error(delivery.failure.error), delivery.failure.attempts, recoveredInvocation)
+    let recoveredInvocation = delivery.invocation as { input?: AgentRunInput, run?: AgentRunMetadata } | undefined
+    if (delivery.failure.invocationStarted === false) recoveredInvocation = { input: recoveredInvocation?.input }
+    const recoveredError = delivery.failure.publicErrorCode === "TIMEOUT"
+      ? agentDiagnostics.AGENT_R0820({ message: delivery.failure.error })
+      : new Error(delivery.failure.error)
+    const delivered = await deliverQueuedWebhookFailure(agent, state, handlerOptions, delivery, recoveredError, delivery.failure.attempts, recoveredInvocation)
     if (delivered) {
       const channelDelivery = delivery.channelDeliveryId ? await resumeAgentChannelDelivery(state, delivery.channelDeliveryId) : undefined
-      if (channelDelivery) await settleChannelDeliveryInvocation(channelDelivery, "failed", "failed", {
+      if (channelDelivery) await settleChannelDeliveryInvocation(channelDelivery, delivery.failure.invocationStarted === false ? undefined : "failed", "failed", {
         attempt: delivery.failure.attempts,
         error: delivery.failure.error,
         runId: recoveredInvocation?.run?.runId,
@@ -1539,6 +1832,14 @@ async function executeQueuedWebhookDelivery(
     const retryAt = Date.now() + defaultWebhookQueueRetryMs
     await state.retryWebhookDelivery(delivery.scope, delivery.deliveryId, delivery.leaseToken, retryAt, { incrementAttempts: false })
     return retryAt
+  }
+  if (await supersededWebhookDelivery(state, delivery)) {
+    await rollbackQueuedDispatchOrder(state, delivery)
+    if (await state.completeWebhookDelivery(delivery.scope, delivery.deliveryId, delivery.leaseToken)) {
+      const channelDelivery = delivery.channelDeliveryId ? await resumeAgentChannelDelivery(state, delivery.channelDeliveryId) : undefined
+      await channelDelivery?.event({ type: "superseded" }).catch(() => undefined)
+    }
+    return
   }
   if (delivery.attempts >= maxWebhookQueueAttempts) {
     const channelDelivery = delivery.channelDeliveryId ? await resumeAgentChannelDelivery(state, delivery.channelDeliveryId) : undefined
@@ -1562,6 +1863,7 @@ async function executeQueuedWebhookDelivery(
   const request = requestFromPersistedWebhook(delivery)
   const ownershipAbort = new AbortController()
   let executionTimedOut = false
+  let executionTimeoutError: ReturnType<typeof agentDiagnostics.AGENT_R0820> | undefined
   let executionTimeoutTimer: ReturnType<typeof setTimeout> | undefined
   const executionStartedAt = Date.now()
   let rejectExecutionTimeout!: (reason: unknown) => void
@@ -1571,6 +1873,7 @@ async function executeQueuedWebhookDelivery(
   const expireExecution = (timeoutMs: number) => {
     executionTimedOut = true
     const reason = agentDiagnostics.AGENT_R0820({ message: `[vitehub] Queued webhook invocation timed out after ${timeoutMs}ms.` })
+    executionTimeoutError = reason
     ownershipAbort.abort(reason)
     return reason
   }
@@ -1586,6 +1889,7 @@ async function executeQueuedWebhookDelivery(
   })
   let webhookFence: Lock | undefined
   let stopWebhookFenceHeartbeat: (() => void) | undefined
+  let reconcileSignal: AbortSignal | undefined
   let retainWebhookFence = false
   const stopForLifecycle = () => {
     ownershipAbort.abort(lifecycleSignal.reason)
@@ -1620,8 +1924,13 @@ async function executeQueuedWebhookDelivery(
   let context: ViteAgentRouteRuntimeContext
   let channelDelivery: Awaited<ReturnType<typeof resumeAgentChannelDelivery>>
   let invocationRunId: string | undefined
+  let invocationStarted = false
+  let handledResponse: Response | undefined
+  let handledReason: string | undefined
+  // The Agent of the delivery's task, or the Agent that owns the webhook route.
+  let executionAgent: AgentInput<ViteAgentRouteRuntimeContext> = agent
   // SAFETY: The queue persists this value from the asserted route contract.
-  let failedInvocation = delivery.invocation as { input?: AgentRunInput, run?: AgentRunMetadata } | undefined
+  let failedInvocation = delivery.invocation as { agentName?: string, input?: AgentRunInput, run?: AgentRunMetadata } | undefined
   try {
     if (delivery.concurrencyKey) {
       const fenceAcquisition = state.acquireLock(webhookConcurrencyFenceKey(delivery.concurrencyKey), delivery.leaseTtlMs)
@@ -1634,7 +1943,7 @@ async function executeQueuedWebhookDelivery(
         }
         throw error
       }
-      if (!webhookFence) throw new Error(`[vitehub] Webhook delivery "${delivery.deliveryId}" could not acquire its concurrency fence.`)
+      if (!webhookFence) throw agentDiagnostics.AGENT_WEBHOOK_FENCE_UNAVAILABLE({ deliveryId: delivery.deliveryId })
       stopWebhookFenceHeartbeat = startWebhookLockHeartbeat(state, webhookFence, delivery.leaseTtlMs, () => {
         console.error(`[vitehub] Lost the durable fence for webhook delivery "${delivery.deliveryId}".`)
       })
@@ -1657,45 +1966,56 @@ async function executeQueuedWebhookDelivery(
           recordChannelDeliveryEvidence(channelDelivery, {
             attempt: delivery.attempts + 1,
             type: "retrying",
-            // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-            runId: (delivery.invocation?.run as AgentRunMetadata | undefined)?.runId,
           }),
           executionTimeout,
         ])
-      await Promise.race([
-        recordChannelDeliveryEvidence(channelDelivery, {
-          attempt: delivery.attempts + 1,
-          type: "invocation.started",
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          runId: (delivery.invocation?.run as AgentRunMetadata | undefined)?.runId,
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-        }),
-        executionTimeout,
-      ])
     }
     if (await hasActiveWorkflowRuntime(agent, context)) {
       throw agentDiagnostics.AGENT_R0778({ message: "[vitehub] Persisted webhook concurrency requires inline Agent execution." })
     }
     type PersistedInvocation = {
+      agentName?: string
       input: AgentRunInput
       run?: Parameters<typeof createRuntimeContext>[1]
+      task?: string
+      requiresPrepare?: true
     }
     // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
     let invocation = delivery.invocation as PersistedInvocation | undefined
+    if (invocation?.input) {
+      invocation = { ...invocation, input: migratePersistedForgeContext(invocation.input as Record<string, unknown>) as AgentRunInput }
+    }
+    // Resolve the registration for every replay so persisted invocations receive the same request-scoped Channel State and queue bindings.
+    const replayMatch = await Promise.race([runWithRuntimeCloudflareEnv(context, async () => {
+      const match = await findAgentWebhookRegistration(agent, context, request, delivery.webhookId)
+      if (match?.registration.channelId) {
+        bindAgentChannelTriggerState(request, match.registration.channelId, { keyPrefix: `${delivery.scope}channel-state:`, state })
+        // A queued task can call `dispatch({ queue: true })` or `pull()`, as `invoke` can on the webhook route.
+        if (hasAgentWebhookQueue(state)) {
+          bindAgentChannelTriggerQueue(
+            request,
+            match.registration.channelId,
+            createQueuedChannelDispatch(agent, request, match.registration, delivery.webhookId, { keyPrefix: delivery.scope, state }, handlerOptions, webhookQueue),
+          )
+        }
+      }
+      return match
+    }), executionTimeout])
+    let accepted: ResolvedAgentTriggerInvocation<ViteAgentRouteRuntimeConfig> | undefined
     if (!invocation || delivery.rehydrate) {
+      // A delivery stored without its invocation, or one that rehydrates, calls `invoke` again and needs its registration.
+      if (!replayMatch) throw agentDiagnostics.AGENT_R0779({ message: `[vitehub] Persisted webhook registration "${delivery.webhookId}" no longer exists.` })
       const resolved = await Promise.race([runWithRuntimeCloudflareEnv(context, async () => {
-        const match = await findAgentWebhookRegistration(agent, context, request, delivery.webhookId)
-        if (!match) throw agentDiagnostics.AGENT_R0779({ message: `[vitehub] Persisted webhook registration "${delivery.webhookId}" no longer exists.` })
-        const input = createAgentWebhookTriggerInput(request, match.registration, delivery.request.body)
+        const input = createAgentWebhookTriggerInput(request, replayMatch.registration, delivery.request.body)
         const replayed = await resolveAgentTriggerInvocationWithResolvedContext(
           // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
           agent as never,
           // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
           createExecutionContext(context as never) as never,
           // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          match.trigger.id,
+          replayMatch.trigger.id,
           input,
-          { verifyWebhook: false, queuedInvocation: invocation },
+          { verifyWebhook: false, queuedInvocation: invocation && { ...invocation, acceptedAt: delivery.enqueuedAt }, rawBody: new TextEncoder().encode(delivery.request.body), deliveryId: delivery.deliveryId },
         )
         if (delivery.rehydrate && isResolvedAgentTriggerHandledInvocation(replayed)) {
           throw agentDiagnostics.AGENT_R0780({ message: "[vitehub] Persisted webhook delivery requires rehydration, but its trigger handled the replayed request." })
@@ -1705,7 +2025,7 @@ async function executeQueuedWebhookDelivery(
         }
         const resolved =
           !isResolvedAgentTriggerHandledInvocation(replayed) && delivery.rehydrate && replayed.webhook?.rehydrate
-            ? resolveAgentTriggerInvocationResult(await replayed.webhook.rehydrate(), replayed.trigger)
+            ? resolveAgentTriggerInvocationResult(await withRehydratedBodyDeliveryId(await replayed.webhook.rehydrate(), delivery.request.body, delivery.deliveryId), replayed.trigger)
             : replayed
         await context.flushWaitUntil?.()
         return resolved
@@ -1714,13 +2034,90 @@ async function executeQueuedWebhookDelivery(
         if (!resolved.webhook || resolved.webhook.deliveryId !== delivery.deliveryId) {
           throw agentDiagnostics.AGENT_R0782({ message: "[vitehub] Persisted webhook delivery no longer resolves to the same deliveryId." })
         }
-        invocation = { input: resolved.input, run: resolved.run }
+        const resolvedAgentName = resolved.agent ? taskAgentIdentity(resolved.agent).name : undefined
+        if (invocation?.task !== undefined && resolved.task !== invocation.task) {
+          throw agentDiagnostics.AGENT_WEBHOOK_REHYDRATION_CHANGED({ kind: "task", resolved: resolved.task ?? "", expected: invocation.task })
+        }
+        if (invocation?.agentName !== undefined && resolvedAgentName !== invocation.agentName) {
+          throw agentDiagnostics.AGENT_WEBHOOK_REHYDRATION_CHANGED({ kind: "Agent", resolved: resolvedAgentName ?? "", expected: String(invocation.agentName) })
+        }
+        reconcileSignal = resolved.input.abortSignal
+        invocation = { ...invocation, input: resolved.input, run: resolved.run }
+        accepted = resolved
+      }
+      else {
+        invocation = undefined
+        handledResponse = resolved.response
+        handledReason = await Promise.race([handledResponseReason(handledResponse), executionTimeout])
+        // `retryLater(reason)` and other 5xx answers retry the delivery. The error names the reason.
+        const retryReason = handledResponse.status >= 500 ? handledReason : undefined
+        if (handledResponse.body) await Promise.race([
+          handledResponse.body.pipeTo(new WritableStream(), { signal: ownershipAbort.signal }),
+          executionTimeout,
+        ])
+        // The provider has already received admission, so this queue owns transient retries.
+        if (handledResponse.status >= 500) throw agentDiagnostics.AGENT_WEBHOOK_HANDLED_RETRY({ phase: "rehydration", status: handledResponse.status, reason: retryReason })
+      }
+    }
+    else if (delivery.invocation) {
+      const saved = delivery.invocation
+      const trigger = await Promise.race([runWithRuntimeCloudflareEnv(context, () => queuedWebhookTrigger(agent, context, request, delivery, state)), executionTimeout])
+      // Persisted tasks and prepared deliveries require their current trigger definition.
+      if (!trigger && (saved.task !== undefined || saved.requiresPrepare)) {
+        throw agentDiagnostics.AGENT_R0779({ message: `[vitehub] Persisted webhook registration "${delivery.webhookId}" no longer exists.` })
+      }
+      // The row runs what admission accepted. A row without a stored task key runs the host Agent;
+      // `run.origin` only selects the task `failed` handler for it (see queuedWebhookTaskKey).
+      const task = trigger ? queuedWebhookTask(trigger, saved) : undefined
+      if (trigger && invocation) {
+        accepted = {
+          ...(task?.agent ? { agent: task.agent } : {}),
+          input: invocation.input,
+          ...(invocation.run ? { run: invocation.run } : {}),
+          ...(saved.task !== undefined ? { task: saved.task } : {}),
+          trigger,
+        }
+      }
+    }
+    if (accepted && invocation) {
+      // A task may run another Agent. Apply that Agent's deadline before its
+      // preparation, while retaining the delivery-wide elapsed-time budget.
+      executionAgent = accepted.agent ?? agent
+      armExecutionTimeout(webhookQueueExecutionTimeout(executionAgent, invocation.input))
+      // `prepare` and a task's `run` see the queue's abort signal, as an Agent Invocation does.
+      const abortSignal = accepted.input.abortSignal ? AbortSignal.any([accepted.input.abortSignal, ownershipAbort.signal]) : ownershipAbort.signal
+      const prepared = await Promise.race([prepareAgentTriggerInvocation({ ...accepted, input: { ...accepted.input, abortSignal } }, routeAgentInvocationName(agent, routeAgentIdentity(handlerOptions))), executionTimeout])
+      if (isResolvedAgentTriggerHandledInvocation(prepared)) {
+        invocation = undefined
+        handledResponse = prepared.response
+        handledReason = await handledResponseReason(handledResponse)
+        const retryReason = handledResponse.status >= 500 ? handledReason : undefined
+        if (handledResponse.body) await Promise.race([
+          handledResponse.body.pipeTo(new WritableStream(), { signal: ownershipAbort.signal }),
+          executionTimeout,
+        ])
+        // A 5xx answer such as `retryLater()` retries the delivery. Its reason goes into the error.
+        if (handledResponse.status >= 500) throw agentDiagnostics.AGENT_WEBHOOK_HANDLED_RETRY({ phase: "delivery", status: handledResponse.status, reason: retryReason })
+      }
+      else {
+        invocation = { input: prepared.input, run: prepared.run }
+        reconcileSignal ??= prepared.input.abortSignal
+        if (prepared.agent) executionAgent = prepared.agent
       }
     }
     if (invocation) {
-      failedInvocation = invocation
-      armExecutionTimeout(webhookQueueExecutionTimeout(agent, invocation.input))
+      failedInvocation = { ...invocation, ...(executionAgent !== agent ? { agentName: taskAgentIdentity(executionAgent).name } : {}) }
+      armExecutionTimeout(webhookQueueExecutionTimeout(executionAgent, invocation.input))
       invocationRunId = invocation.run?.runId
+      if (channelDelivery) await Promise.race([
+        recordChannelDeliveryEvidence(channelDelivery, {
+          attempt: delivery.attempts + 1,
+          type: "invocation.started",
+          runId: invocationRunId,
+        }),
+        executionTimeout,
+      ])
+      invocationStarted = true
       const baseRunContext = createRuntimeContext(
         request,
         invocation.run,
@@ -1728,13 +2125,18 @@ async function executeQueuedWebhookDelivery(
         handlerOptions.cloudflare,
         handlerOptions.runtime,
         handlerOptions.capabilities,
-        routeAgentIdentity(handlerOptions),
+        executionAgent !== agent ? taskAgentIdentity(executionAgent) : routeAgentIdentity(handlerOptions),
       )
-      const runContext = channelDelivery ? withAgentChannelDelivery(baseRunContext, channelDelivery) : baseRunContext
+      const deliveryRunContext = channelDelivery ? withAgentChannelDelivery(baseRunContext, channelDelivery) : baseRunContext
+      // A shutdown requeue can keep its attempt count, so every lease may reopen an earlier failed Invocation.
+      const runContext = {
+        ...deliveryRunContext,
+        [queuedAgentInvocation]: { reopenFailed: true, retryPending: delivery.attempts + 1 < maxWebhookQueueAttempts },
+      }
       await runWithRuntimeCloudflareEnv(runContext, async () => {
         const invocationStartup = startAgentInvocation(
           // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-          agent as never,
+          executionAgent as never,
           // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
           runContext as never,
           // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
@@ -1862,18 +2264,20 @@ async function executeQueuedWebhookDelivery(
       throw agentDiagnostics.AGENT_R0783({ message: "[vitehub] Webhook queue completion lost its lease." })
     }
     if (channelDelivery)
-      await settleChannelDeliveryInvocation(channelDelivery, "completed", "completed", {
+      await settleChannelDeliveryInvocation(channelDelivery, invocationStarted ? "completed" : undefined, handledResponse && !handledResponse.ok ? "rejected" : "completed", {
         attempt: delivery.attempts + 1,
+        ...(handledReason ? { reason: handledReason } : {}),
         // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-        runId: (delivery.invocation?.run as AgentRunMetadata | undefined)?.runId,
+        ...(invocationStarted ? { runId: (delivery.invocation?.run as AgentRunMetadata | undefined)?.runId } : {}),
       })
     resolveActiveCompletion?.()
   } catch (error) {
     rejectActiveCompletion?.(error)
     // A user cancellation is final. A retry would run the cancelled Invocation again.
-    if (!executionTimedOut && await queuedWebhookInvocationCancelled(agent, handlerOptions, invocationRunId, error)) {
+    if (!executionTimedOut && await queuedWebhookInvocationCancelled(executionAgent, handlerOptions, invocationRunId, error)) {
+      await rollbackQueuedDispatchOrder(state, delivery)
       if (await state.completeWebhookDelivery(delivery.scope, delivery.deliveryId, delivery.leaseToken) && channelDelivery) {
-        await settleChannelDeliveryInvocation(channelDelivery, "failed", "failed", {
+        await settleChannelDeliveryInvocation(channelDelivery, invocationStarted ? "failed" : undefined, "failed", {
           attempt: delivery.attempts + 1,
           error: channelDeliveryError(error),
           runId: invocationRunId,
@@ -1883,14 +2287,16 @@ async function executeQueuedWebhookDelivery(
     }
     if (executionTimedOut || (!lifecycleSignal.aborted && delivery.attempts + 1 >= maxWebhookQueueAttempts)) {
       const failedInvocationWithRun = { ...failedInvocation }
-      if (failedInvocationWithRun.run === undefined && invocationRunId) failedInvocationWithRun.run = { runId: invocationRunId }
-      if (await deliverQueuedWebhookFailure(agent, state, handlerOptions, delivery, error, delivery.attempts + 1, failedInvocationWithRun)) {
+      if (!invocationStarted) delete failedInvocationWithRun.run
+      else if (failedInvocationWithRun.run === undefined && invocationRunId) failedInvocationWithRun.run = { runId: invocationRunId }
+      const failureError = executionTimedOut && executionTimeoutError ? executionTimeoutError : error
+      if (await deliverQueuedWebhookFailure(agent, state, handlerOptions, delivery, failureError, delivery.attempts + 1, failedInvocationWithRun, invocationStarted)) {
         if (channelDelivery)
-          await settleChannelDeliveryInvocation(channelDelivery, "failed", "failed", {
+          await settleChannelDeliveryInvocation(channelDelivery, invocationStarted ? "failed" : undefined, "failed", {
             attempt: delivery.attempts + 1,
             error: channelDeliveryError(error),
             // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-            runId: (delivery.invocation?.run as AgentRunMetadata | undefined)?.runId,
+            ...(invocationStarted ? { runId: (delivery.invocation?.run as AgentRunMetadata | undefined)?.runId } : {}),
             // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
           })
         console.error(
@@ -1903,7 +2309,7 @@ async function executeQueuedWebhookDelivery(
     const retryDelay = lifecycleSignal.aborted ? 0 : Math.min(60_000, defaultWebhookQueueRetryMs * 2 ** Math.min(delivery.attempts, 6))
     const retryAt = Date.now() + retryDelay
     if (await state.retryWebhookDelivery(delivery.scope, delivery.deliveryId, delivery.leaseToken, retryAt, { incrementAttempts: !lifecycleSignal.aborted })) {
-      if (channelDelivery)
+      if (channelDelivery && invocationStarted)
         await recordChannelDeliveryEvidence(channelDelivery, {
           attempt: delivery.attempts + 1,
           error: channelDeliveryError(error),
@@ -1916,7 +2322,7 @@ async function executeQueuedWebhookDelivery(
           attempt: delivery.attempts + 1,
           type: "retrying",
           // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          runId: (delivery.invocation?.run as AgentRunMetadata | undefined)?.runId,
+          ...(invocationStarted ? { runId: (delivery.invocation?.run as AgentRunMetadata | undefined)?.runId } : {}),
           // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
         })
       if (lifecycleSignal.aborted) return retryAt
@@ -1937,6 +2343,7 @@ async function executeQueuedWebhookDelivery(
     // The worker that reclaimed it owns the eventual terminal evidence.
     if (channelDelivery) detachAgentChannelDelivery(channelDelivery)
   } finally {
+    releaseReconcileRun(reconcileSignal)
     if (executionTimeoutTimer) clearTimeout(executionTimeoutTimer)
     lifecycleSignal.removeEventListener("abort", stopForLifecycle)
     stopHeartbeat()
@@ -2012,17 +2419,17 @@ async function collectAgentOutput(
         .clone()
         .json()
         .catch(() => undefined)
-      if (isRecord(body) && isRuntimeString(body.text)) {
+      if (isRecord(body) && typeof body.text === "string") {
         return body.text
       }
     }
     return await result.text()
   }
 
-  if (result && isRuntimeObject(result) && !isAsyncIterable(result) && !hasTraceableStreamResult(result)) {
+  if (result && typeof result === "object" && !isAsyncIterable(result) && !hasTraceableStreamResult(result)) {
     const descriptor = Object.getOwnPropertyDescriptor(result, "text")
     const text = descriptor && "value" in descriptor ? descriptor.value : undefined
-    if (isRuntimeString(text)) return text.trim()
+    if (typeof text === "string") return text.trim()
   }
 
   let explicitPhaseSeen = false
@@ -2062,7 +2469,7 @@ const manualDeliveryProgressDrainTimeoutMs = 100
 
 function progressSummaryFromEvent(event: unknown): string | undefined {
   if (!isRecord(event) || event.type !== "data-progress-summary") return
-  const summary = isRecord(event.data) && isRuntimeString(event.data.summary) ? event.data.summary.trim() : ""
+  const summary = isRecord(event.data) && typeof event.data.summary === "string" ? event.data.summary.trim() : ""
   return summary || undefined
 }
 
@@ -2070,13 +2477,14 @@ function createManualDeliveryProgressUpdater(
   manualDelivery: { placeholder?: unknown },
   waitUntil: AgentWaitUntil,
   abortSignal?: AbortSignal,
-  options?: { intervalMs?: number, updates?: "commentary" },
+  options?: { footer?: string, intervalMs?: number, updates?: "commentary" },
 ): {
   finish: () => Promise<void>
   update: (event: unknown) => void
 } {
   let latest: string | undefined
   let commentary = ""
+  let commentaryId: unknown
   let active = true
   let draining: Promise<void> | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -2084,7 +2492,16 @@ function createManualDeliveryProgressUpdater(
 
   const textFromEvent = (event: unknown): string | undefined => {
     if (options?.updates === "commentary") {
-      if (!isRecord(event) || event.type !== "text-delta" || event.phase !== "commentary" || !isRuntimeString(event.text)) return
+      // Codex sends most of its live progress as reasoning summaries, such as "**Inspecting the config**".
+      // Only a provider Driver emits `reasoning-delta`; reasoning text that a custom Driver marks with a phase stays hidden.
+      const progress = isRecord(event) && typeof event.text === "string"
+        && ((event.type === "text-delta" && event.phase === "commentary") || event.type === "reasoning-delta")
+      if (!progress) return
+      // Show the current step, not the whole run: a new commentary segment replaces the previous one.
+      if (event.id !== undefined) {
+        if (commentaryId !== undefined && event.id !== commentaryId) commentary = ""
+        commentaryId = event.id
+      }
       commentary += event.text
       return commentary.trim() || undefined
     }
@@ -2096,7 +2513,7 @@ function createManualDeliveryProgressUpdater(
     const summary = latest
     latest = undefined
     await replaceManualDeliveryPlaceholder(manualDelivery.placeholder, {
-      markdown: summary,
+      markdown: `${summary}${options?.footer ?? ""}`,
     }).catch(() => false)
     lastUpdateAt = Date.now()
   }
@@ -2302,7 +2719,7 @@ function streamAgentOutputToChatText(result: Promise<unknown>, onToolResult?: (r
             .json()
             .catch(() => undefined)
           if (isRecord(body)) {
-            if (isRuntimeString(body.text)) {
+            if (typeof body.text === "string") {
               collected += body.text
               yield body.text
             }
@@ -2464,7 +2881,7 @@ function discordContentParts(content: string): string[] {
 }
 
 function hasChatFiles(postable: AdapterPostableMessage): boolean {
-  if (!isRuntimeObject(postable) || postable === null) return false
+  if (typeof postable !== "object" || postable === null || postable === null) return false
   // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
   const value = postable as { attachments?: unknown[]; files?: unknown[] }
   return (Array.isArray(value.attachments) && value.attachments.length > 0) || (Array.isArray(value.files) && value.files.length > 0)
@@ -2472,16 +2889,16 @@ function hasChatFiles(postable: AdapterPostableMessage): boolean {
 
 function renderDiscordPostable(adapter: Adapter, postable: AdapterPostableMessage): string | undefined {
   if (hasChatFiles(postable)) return undefined
-  if (isRuntimeObject(postable) && postable !== null && ("card" in postable || "type" in postable)) return undefined
+  if (typeof postable === "object" && postable !== null && ("card" in postable || "type" in postable)) return undefined
   const adapterBoundary: unknown = adapter
   // SAFETY: Chat SDK adapters may expose this optional converter extension; optional access preserves adapters without it.
   const converter = (adapterBoundary as Adapter & { formatConverter?: { renderPostable?: (message: AdapterPostableMessage) => string } }).formatConverter
   if (converter?.renderPostable) {
     return convertEmojiPlaceholders(converter.renderPostable(postable), "discord")
   }
-  if (isRuntimeString(postable)) return postable
-  if (isRuntimeObject(postable) && postable !== null && "raw" in postable && isRuntimeString(postable.raw)) return postable.raw
-  if (isRuntimeObject(postable) && postable !== null && "markdown" in postable && isRuntimeString(postable.markdown)) return postable.markdown
+  if (typeof postable === "string") return postable
+  if (typeof postable === "object" && postable !== null && "raw" in postable && typeof postable.raw === "string") return postable.raw
+  if (typeof postable === "object" && postable !== null && "markdown" in postable && typeof postable.markdown === "string") return postable.markdown
 }
 
 async function postDiscordSplitContent(thread: Thread, postable: AdapterPostableMessage, abortSignal?: AbortSignal): Promise<boolean> {
@@ -2506,7 +2923,7 @@ async function finishDiscordSplitStream(thread: Thread, sent: unknown, markdown:
   if (!rendered || rendered.length <= discordMaxContentLength) return
   const [first, ...rest] = discordContentParts(rendered)
   const sentMessages = sent ? [sent] : []
-  if (first && sent && isRuntimeObject(sent) && "edit" in sent && isRuntimeFunction(sent.edit)) {
+  if (first && sent && typeof sent === "object" && "edit" in sent && typeof sent.edit === "function") {
     await sent.edit({ attachments: [], raw: first })
   } else if (first) {
     sentMessages.push(await thread.post({ raw: first }))
@@ -2526,7 +2943,7 @@ async function finishDiscordSplitStream(thread: Thread, sent: unknown, markdown:
 }
 
 function sentMessageText(sent: unknown): string {
-  return sent && isRuntimeObject(sent) && "text" in sent && isRuntimeString(sent.text) ? sent.text : ""
+  return sent && typeof sent === "object" && "text" in sent && typeof sent.text === "string" ? sent.text : ""
 }
 
 async function removeAbortedChatDelivery(sent: unknown, abortSignal?: AbortSignal): Promise<void> {
@@ -2569,6 +2986,12 @@ async function postChatStream(
   abortSignal?: AbortSignal,
   maximumDeadline?: number,
 ): Promise<void> {
+  if (fallback) fallback = formatChannelCitationText(fallback)
+  const originalResponse = response
+  response = {
+    getText: () => formatChannelCitationText(stripEchoedChatMessageMetadata(originalResponse.getText())),
+    [Symbol.asyncIterator]: () => formatChannelCitationStream(transformChannelTextStream(originalResponse, createChatMetadataEchoFilter))[Symbol.asyncIterator](),
+  }
   abortSignal?.throwIfAborted()
   let sent: unknown
   if (fallback === undefined) {
@@ -2627,7 +3050,7 @@ async function postChatStream(
     }
     const previousAdapter = chatThread._adapter
     const previousFallback = chatThread._fallbackStreamingPlaceholderText
-    // ponytail: Chat SDK does not expose whether native streaming was accepted.
+    // Chat SDK does not expose whether native streaming was accepted (https://github.com/vercel/chat/issues/1178).
     chatThread._adapter = new Proxy(adapter, {
       get(target, property) {
         if (property === "stream") {
@@ -2649,7 +3072,7 @@ async function postChatStream(
           }
         }
         const value = Reflect.get(target, property, target)
-        return isRuntimeFunction(value) ? value.bind(target) : value
+        return typeof value === "function" ? value.bind(target) : value
       },
     })
     chatThread._fallbackStreamingPlaceholderText = fallback
@@ -2669,7 +3092,8 @@ async function postChatStream(
     return
   }
 
-  // ponytail: Chat SDK has no per-stream fallback option; replace this when it exposes one.
+  // Chat SDK has no per-stream fallback option; replace this when it exposes one
+  // (https://github.com/vercel/chat/issues/1178).
   const adapter = thread.adapter
   const placeholder = fallback === null ? Promise.resolve(undefined) : adapter.postMessage(thread.id, fallback)
   const clearPlaceholder = () => {
@@ -2703,7 +3127,7 @@ async function postChatStream(
         }
       }
       const value = Reflect.get(target, property, target)
-      return isRuntimeFunction(value) ? value.bind(target) : value
+      return typeof value === "function" ? value.bind(target) : value
     },
   })
   chatThread._fallbackStreamingPlaceholderText = fallback
@@ -2725,7 +3149,7 @@ function randomToken(): string {
 }
 
 function isExpired(expiresAt: number | null | undefined): boolean {
-  return isRuntimeNumber(expiresAt) && expiresAt <= Date.now()
+  return typeof expiresAt === "number" && expiresAt <= Date.now()
 }
 
 class ViteHubInMemoryChatStateAdapter implements StateAdapter {
@@ -2910,7 +3334,7 @@ function getInMemoryChatState(key: string): StateAdapter {
 }
 
 function withChatStateScope(state: StateAdapter, channelPrefix: string, agentPrefix: string): StateAdapter {
-  const key = (value: string) => `${value.startsWith("transcripts:user:") ? agentPrefix : channelPrefix}${value}`
+  const key = (value: string) => chatStateScopedKey(value, agentPrefix, channelPrefix)
   const lock = (value: Lock) => ({ ...value, threadId: key(value.threadId) })
   const scoped: StateAdapter & { durable: boolean } = {
     durable: isDurableAgentState(state),
@@ -2940,7 +3364,7 @@ function withChatStateScope(state: StateAdapter, channelPrefix: string, agentPre
   }
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
   const atomic = state as Partial<ReturnType<typeof requireAtomicAgentStateQueue>>
-  if (isRuntimeFunction(atomic.queuePeek) && isRuntimeFunction(atomic.queueReplaceHead)) {
+  if (typeof atomic.queuePeek === "function" && typeof atomic.queueReplaceHead === "function") {
     Object.assign(scoped, {
       queuePeek: (threadId: string) => atomic.queuePeek!.call(state, key(threadId)),
       queueReplaceHead: (threadId: string, expected: QueueEntry | null, replacement: QueueEntry[], maxSize: number) =>
@@ -2949,10 +3373,20 @@ function withChatStateScope(state: StateAdapter, channelPrefix: string, agentPre
   }
   // SAFETY: State may implement these optional methods; each is checked before forwarding.
   const leaseState = state as Partial<AtomicAgentStateLockAdapter>
-  if (isRuntimeFunction(leaseState.mutateWithLock)) {
+  if (typeof leaseState.mutateWithLock === "function") {
     Object.assign(scoped, {
       mutateWithLock: (held: Lock, mutations: readonly AgentStateCacheMutation[]) => leaseState.mutateWithLock!.call(state, lock(held), mutations.map(mutation => ({ ...mutation, key: key(mutation.key) }))),
-      ...(isRuntimeFunction(leaseState.forCacheLocks) ? {
+      ...(typeof leaseState.acquireLockWith === "function" ? {
+        acquireLockWith: async (threadId: string, ttlMs: number, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]) => {
+          const result = await leaseState.acquireLockWith!.call(state, key(threadId), ttlMs, mutations.map(mutation => ({ ...mutation, key: key(mutation.key) })), keys.map(key))
+          return { ...result, lock: result.lock ? { ...result.lock, threadId } : null }
+        },
+      } : {}),
+      ...(typeof leaseState.releaseLockWith === "function" ? {
+        releaseLockWith: (held: Lock, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]) =>
+          leaseState.releaseLockWith!.call(state, lock(held), mutations.map(mutation => ({ ...mutation, key: key(mutation.key) })), keys.map(key)),
+      } : {}),
+      ...(typeof leaseState.forCacheLocks === "function" ? {
         forCacheLocks: () => requireAtomicAgentStateLock(withChatStateScope(leaseState.forCacheLocks!.call(state), channelPrefix, agentPrefix)),
       } : {}),
     })
@@ -2961,16 +3395,16 @@ function withChatStateScope(state: StateAdapter, channelPrefix: string, agentPre
 }
 
 function stateResolverOwnsScope(state: unknown): boolean {
-  if (isRuntimeFunction(state)) {
+  if (typeof state === "function") {
     // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
     return (state as typeof state & { ownsScope?: boolean }).ownsScope !== false
   }
-  return isRecord(state) && isRuntimeFunction(state.resolve)
+  return isRecord(state) && typeof state.resolve === "function"
 }
 
 function stateResolverSupportsWorkflowCustody(state: unknown): boolean {
   // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
-  return (isRuntimeFunction(state) || isRecord(state)) && (state as { workflowCustody?: unknown }).workflowCustody === true
+  return (typeof state === "function" || isRecord(state)) && (state as { workflowCustody?: unknown }).workflowCustody === true
 }
 
 async function resolveChatState(
@@ -2981,8 +3415,8 @@ async function resolveChatState(
 ): Promise<{ state: StateAdapter; titleKeyPrefix: string }> {
   const agentName = routeAgentIdentity(handlerOptions)?.name || context.agentIdentity?.name || "agent"
   const origin = chatRegistrationOrigin(registration)
-  const agentKeyPrefix = `chat:${agentName}:`
-  const stateKeyPrefix = `${agentKeyPrefix}${origin}:`
+  const agentKeyPrefix = chatStateAgentPrefix(agentName)
+  const stateKeyPrefix = chatStateChannelPrefix(agentName, origin)
   const state = await resolveMaybe(
     // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
     (options?.state ?? handlerOptions.state) as AgentChatStateResolver<ViteAgentRouteRuntimeConfig> | undefined,
@@ -3020,8 +3454,9 @@ async function resolveWorkflowAgentChannelDelivery(
     channelId: binding.channelId,
     id: binding.channelId,
     provider: binding.provider,
+    stateScope: binding.stateScope,
   }
-  const handlerOptions = (await agentChannelDeliveryWorkflowStateResolver?.(context, binding)) || {}
+  const handlerOptions = (await agentChannelDeliveryWorkflowStateResolver()?.(context, binding)) || {}
   const webhookState = binding.state === "webhook" ? await resolveAgentWebhookState(context, registration, handlerOptions) : undefined
   const state =
     webhookState || (await resolveChatState(getChannelChatOptions(agent, binding.channelId, getAgentChatOptions(agent)), context, registration, handlerOptions))
@@ -3029,488 +3464,65 @@ async function resolveWorkflowAgentChannelDelivery(
   return await resumeAgentChannelDelivery(state.state, binding.deliveryId)
 }
 
-export function installAgentChannelDeliveryWorkflowResolver(): void {
-  setAgentChannelDeliveryWorkflowResolver(
-    async (agent, context, binding) =>
+/** The Channel delivery resolvers of Agent workflows. This module installs them when it loads. */
+export const agentChannelDeliveryWorkflowResolver: Parameters<typeof setAgentChannelDeliveryWorkflowResolver>[0] = async (agent, context, binding) =>
+  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+  await resolveWorkflowAgentChannelDelivery(agent as AgentInput<ViteAgentRouteRuntimeContext>, context as ViteAgentRouteRuntimeContext, binding)
+
+export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof setAgentChannelDeliveryWorkflowOwnershipResolver>[0] = async (agent, context, binding) => {
+  if (!binding.steer) return
+  const registration = {
+    channelId: binding.channelId,
+    id: binding.channelId,
+    provider: binding.provider,
+  }
+  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+  const handlerOptions = (await agentChannelDeliveryWorkflowStateResolver()?.(context as ViteAgentRouteRuntimeContext, binding)) || {}
+  const resolved = await resolveChatState(
+    getChannelChatOptions(
       // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-      await resolveWorkflowAgentChannelDelivery(agent as AgentInput<ViteAgentRouteRuntimeContext>, context as ViteAgentRouteRuntimeContext, binding),
-  )
-  setAgentChannelDeliveryWorkflowOwnershipResolver(async (agent, context, binding) => {
-    if (!binding.steer) return
-    const registration = {
-      channelId: binding.channelId,
-      id: binding.channelId,
-      provider: binding.provider,
-    }
+      agent as AgentInput<ViteAgentRouteRuntimeContext>,
+      binding.channelId,
+      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+      getAgentChatOptions(agent as AgentInput<ViteAgentRouteRuntimeContext>),
+      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+    ),
     // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-    const handlerOptions = (await agentChannelDeliveryWorkflowStateResolver?.(context as ViteAgentRouteRuntimeContext, binding)) || {}
-    const resolved = await resolveChatState(
-      getChannelChatOptions(
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-        agent as AgentInput<ViteAgentRouteRuntimeContext>,
-        binding.channelId,
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-        getAgentChatOptions(agent as AgentInput<ViteAgentRouteRuntimeContext>),
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-      ),
-      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-      context as ViteAgentRouteRuntimeContext,
-      registration,
-      handlerOptions,
-    )
-    await resolved.state.connect()
-    requireAtomicAgentStateQueue(resolved.state)
-    const { claimId, lock, pendingQueue: ownedPendingQueue, queue, ttlMs } = binding.steer
-    const executionTtlMs = ttlMs
-    const executionLock = await acquireRequiredStateLock(resolved.state, `${ownedPendingQueue}:execution:${claimId}`, executionTtlMs)
-    let ownershipLost = false
-    const executionAbort = new AbortController()
-    const loseOwnership = () => {
-      ownershipLost = true
-      if (!executionAbort.signal.aborted) executionAbort.abort(agentDiagnostics.AGENT_R0788({ message: "[vitehub] Durable steered Channel delivery lost execution ownership." }))
-    }
-    const stopExecutionHeartbeat = startWebhookLockHeartbeat(resolved.state, executionLock, executionTtlMs, loseOwnership)
-    let pending: DurableSteerQueueEntry | null
-    try {
-      const ownerExtensionStartedAt = Date.now()
-      if (!(await resolved.state.extendLock(lock, ttlMs))) {
-        const recoveryLock = await acquireRequiredStateLock(resolved.state, `${lock.threadId}:handoff`, ttlMs)
-        let recoveryOwnershipLost = false
-        const stopRecoveryHeartbeat = startWebhookLockHeartbeat(resolved.state, recoveryLock, ttlMs, () => {
-          recoveryOwnershipLost = true
-        })
-        try {
-          pending = await claimDurableSteerPending(resolved.state, ownedPendingQueue, lock.token, claimId)
-          if (pending?.message?.input) {
-            if (pending.message.settlementStatus === "failed" && pending.message.settlementError) {
-              await failDurableSteerQueue(
-                resolved.state,
-                queue,
-                ownedPendingQueue,
-                pending,
-                agentDiagnostics.AGENT_R0789({ message: pending.message.settlementError }),
-                async (delivery, failure) =>
-                  await postDurableSteerErrorFallback(
-                    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-                    agent as AgentInput<ViteAgentRouteRuntimeContext>,
-                    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-                    context as ViteAgentRouteRuntimeContext,
-                    registration,
-                    resolved.state,
-                    delivery,
-                    failure,
-                    Date.now(),
-                    async () => {
-                      if (recoveryOwnershipLost || !(await resolved.state.extendLock(recoveryLock, ttlMs))) {
-                        throw agentDiagnostics.AGENT_R0790({ message: "[vitehub] Durable steered Channel delivery lost fallback ownership." })
-                      }
-                    },
-                  ),
-              )
-              stopExecutionHeartbeat()
-              await resolved.state.releaseLock(executionLock).catch(() => undefined)
-              return {
-                retrySettlementFailures: true,
-                settlementError: pending.message.settlementError,
-                settlementStatus: "failed",
-                verify: async () => undefined,
-                settle: async () => undefined,
-              }
-            }
-            await restoreDurableSteerQueue(resolved.state, queue, pending.message)
-            const atomicQueue = requireAtomicAgentStateQueue(resolved.state)
-            // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-            const restored = (await atomicQueue.queuePeek(queue)) as DurableSteerQueueEntry | null
-            if (restored?.message?.input) {
-              const restoredMessage = restored.message
-              const recoveredLock = await acquireRequiredStateLock(resolved.state, lock.threadId, ttlMs)
-              let recoveredOwnershipLost = false
-              const stopRecoveredHeartbeat = startWebhookLockHeartbeat(resolved.state, recoveredLock, ttlMs, () => {
-                recoveredOwnershipLost = true
-              })
-              const recoveredClaimId = crypto.randomUUID()
-              const recoveredDelivery = restored.message.input.context?.[agentChannelDeliveryWorkflowContextKey]
-              const recoveredInput: AgentRunInput = {
-                ...restored.message.input,
-                context: {
-                  ...restored.message.input.context,
-                  [agentChannelDeliveryWorkflowContextKey]: {
-                    ...(isRecord(recoveredDelivery) ? recoveredDelivery : {}),
-                    steer: {
-                      ...binding.steer,
-                      claimId: recoveredClaimId,
-                      deliveryIds: durableSteerMergedDeliveryIds(restored.message, isRecord(recoveredDelivery) ? recoveredDelivery.deliveryId : undefined),
-                      lock: recoveredLock,
-                      pendingQueue: ownedPendingQueue,
-                    },
-                  },
-                },
-              }
-              const recoveredPending: DurableSteerQueueEntry = {
-                enqueuedAt: Date.now(),
-                expiresAt: Number.MAX_SAFE_INTEGER,
-                message: {
-                  ...restored.message,
-                  claimId: recoveredClaimId,
-                  input: recoveredInput,
-                  ownerToken: recoveredLock.token,
-                },
-              }
-              // Replace the expired Workflow's claim atomically. Provider retry can
-              // still recover the old claim until its replacement is durable.
-              // SAFETY: Both entries are normalized durable queue data owned by this route boundary.
-              if (!(await atomicQueue.queueReplaceHead(ownedPendingQueue, pending as never, [recoveredPending] as never, 1))) {
-                stopRecoveredHeartbeat()
-                await resolved.state.releaseLock(recoveredLock).catch(() => undefined)
-                throw agentDiagnostics.AGENT_R0791({ message: "[vitehub] Durable steered Channel delivery pending ownership changed during recovery." })
-              }
-              // SAFETY: restored was read from this atomic queue and retains its internal entry representation.
-              if (!(await atomicQueue.queueReplaceHead(queue, restored as never, [], durableSteerQueueMaximum))) {
-                stopRecoveredHeartbeat()
-                await acknowledgeDurableSteerPending(resolved.state, ownedPendingQueue, recoveredPending)
-                await resolved.state.releaseLock(recoveredLock).catch(() => undefined)
-                throw agentDiagnostics.AGENT_R0792({ message: "[vitehub] Durable steered Channel delivery queue changed while restored ownership was being claimed." })
-              }
-              let recoveredWorkflowInput = recoveredInput
-              if (restored.message.parsedMessageMeta !== undefined) {
-                recoveredWorkflowInput = restoreParsedAgentMessageMeta(
-                  // SAFETY: route discovery narrows this runtime value to an Agent Definition before recovery starts.
-                  agent as AgentDefinition | undefined,
-                  recoveredWorkflowInput,
-                  restored.message.run,
-                  restored.message.parsedMessageMeta,
-                )
-              }
-              const recoveredDerivedInvokerNeedsResolution = restored.message.parsedMessageMeta?.derivedInvoker
-                && !hasParsedAgentMessageMeta(agent as AgentDefinition | undefined, recoveredWorkflowInput, restored.message.run)
-              if (restored.message.resolvedInvoker && !recoveredDerivedInvokerNeedsResolution) {
-                const recoveredInvoker = resolveInputAgentInvoker(recoveredWorkflowInput.context)
-                if (recoveredInvoker) recoveredWorkflowInput = withResolvedAgentInvokerInput(recoveredWorkflowInput, recoveredInvoker)
-              }
-              let recoveredWorkflowAccepted = false
-              let recoveredWorkflowRetryRegistered = false
-              try {
-                if (recoveryOwnershipLost || recoveredOwnershipLost) {
-                  throw agentDiagnostics.AGENT_R0793({ message: "[vitehub] Durable steered Channel delivery lost recovered startup ownership." })
-                }
-                // SAFETY: The owning route supplies normalized Agent and runtime values to the internal startup boundary.
-                await startAgentInvocation(
-                  // SAFETY: The route resolver receives the internal Agent representation expected by startup.
-                  agent as never,
-                  // SAFETY: The recovered context preserves the owning route context and portable provider fields.
-                  await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, restoredMessage) as never,
-                  // SAFETY: recoveredWorkflowInput is reconstructed from persisted, normalized Agent input.
-                  recoveredWorkflowInput as never,
-                )
-                recoveredWorkflowAccepted = true
-                if (!recoveryOwnershipLost && !(await resolved.state.extendLock(recoveryLock, ttlMs))) recoveryOwnershipLost = true
-                if (!recoveredOwnershipLost && !(await resolved.state.extendLock(recoveredLock, ttlMs))) recoveredOwnershipLost = true
-                if (recoveryOwnershipLost || recoveredOwnershipLost) {
-                  throw agentDiagnostics.AGENT_R0794({ message: "[vitehub] Durable steered Channel delivery lost recovered startup ownership." })
-                }
-              } catch (error) {
-                if (!recoveredWorkflowAccepted && isAmbiguousAgentWorkflowStartFailure(error)) {
-                  recoveredWorkflowRetryRegistered = true
-                  registerAgentWorkflowRetry(
-                    context,
-                    new Promise<void>((resolve) => setTimeout(resolve, 10)).then(async () => {
-                      if (recoveryOwnershipLost || recoveredOwnershipLost) {
-                        throw agentDiagnostics.AGENT_R0795({ message: "[vitehub] Durable steered Channel delivery lost recovered retry ownership." })
-                      }
-                      await startAgentInvocation(
-                        // SAFETY: The route resolver receives the internal Agent representation expected by startup.
-                        agent as never,
-                        // SAFETY: The recovered context preserves the owning route context and portable provider fields.
-                        await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, restoredMessage) as never,
-                        // SAFETY: recoveredWorkflowInput is reconstructed from persisted, normalized Agent input.
-                        recoveredWorkflowInput as never,
-                      )
-                      if (!recoveredOwnershipLost && !(await resolved.state.extendLock(recoveredLock, ttlMs))) {
-                        recoveredOwnershipLost = true
-                      }
-                      if (recoveryOwnershipLost || recoveredOwnershipLost) {
-                        throw agentDiagnostics.AGENT_R0796({ message: "[vitehub] Durable steered Channel delivery lost recovered retry ownership." })
-                      }
-                    }).finally(stopRecoveredHeartbeat),
-                  )
-                }
-                if (!recoveredWorkflowAccepted && !isAmbiguousAgentWorkflowStartFailure(error)) {
-                  // Restore the expired Workflow's claim so a provider retry can autonomously
-                  // attempt recovery again without waiting for another Channel webhook.
-                  // SAFETY: Both entries came from this queue's normalized durable delivery payloads.
-                  if (!(await atomicQueue.queueReplaceHead(ownedPendingQueue, recoveredPending as never, [pending] as never, 1))) {
-                    stopRecoveredHeartbeat()
-                    throw agentDiagnostics.AGENT_R0797({ message: "[vitehub] Durable steered Channel delivery pending ownership changed during failed-start restoration." })
-                  }
-                }
-                if (recoveryOwnershipLost || recoveredOwnershipLost) {
-                  stopRecoveredHeartbeat()
-                  if (recoveredOwnershipLost) {
-                    await resolved.state.releaseLock(recoveredLock).catch(() => undefined)
-                    throw error
-                  }
-                  if (!recoveredWorkflowAccepted) throw error
-                }
-                if (!recoveredWorkflowAccepted && !isAmbiguousAgentWorkflowStartFailure(error)) {
-                  stopRecoveredHeartbeat()
-                  await resolved.state.releaseLock(recoveredLock).catch(() => undefined)
-                  throw error
-                }
-              }
-              if (!recoveredWorkflowRetryRegistered) stopRecoveredHeartbeat()
-              stopExecutionHeartbeat()
-              await resolved.state.releaseLock(executionLock).catch(() => undefined)
-              return { handedOff: true, verify: async () => undefined, settle: async () => undefined }
-            }
-          }
-        } finally {
-          stopRecoveryHeartbeat()
-          await resolved.state.releaseLock(recoveryLock).catch(() => undefined)
-        }
-        throw agentDiagnostics.AGENT_R0798({ message: "[vitehub] Durable steered Channel delivery lost ownership before its Agent Workflow started." })
-      }
-      lock.expiresAt = ownerExtensionStartedAt + ttlMs
-      pending = await claimDurableSteerPending(resolved.state, ownedPendingQueue, lock.token, claimId)
-      if (!pending?.message?.input) {
-        throw agentDiagnostics.AGENT_R0799({ message: "[vitehub] Durable steered Channel delivery could not claim its persisted Agent Workflow input." })
-      }
-    } catch (error) {
-      stopExecutionHeartbeat()
-      await resolved.state.releaseLock(executionLock).catch(() => undefined)
-      throw error
-    }
-    // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
-    let claimedPending = pending as DurableSteerQueueEntry & { message: DurableSteerQueueMessage & { input: AgentRunInput } }
-    const stopHeartbeat = startWebhookLockHeartbeat(resolved.state, lock, ttlMs, loseOwnership)
-    const verify = async () => {
-      executionAbort.signal.throwIfAborted()
-      const extendWithinKnownLease = async (ownedLock: Lock, ownedTtlMs: number) => {
-        const retryMs = Math.max(1, Math.min(250, Math.floor(ownedTtlMs / 4)))
-        while (true) {
-          const extensionStartedAt = Date.now()
-          try {
-            const extended = await resolved.state.extendLock(ownedLock, ownedTtlMs)
-            if (extended) ownedLock.expiresAt = extensionStartedAt + ownedTtlMs
-            return extended
-          } catch (error) {
-            executionAbort.signal.throwIfAborted()
-            const remainingMs = ownedLock.expiresAt - Date.now()
-            if (remainingMs <= 0) throw error
-            await new Promise<void>((resolve) => setTimeout(resolve, Math.min(retryMs, remainingMs)))
-          }
-        }
-      }
-      let executionOwned = false
-      let scopeOwned = false
+    context as ViteAgentRouteRuntimeContext,
+    registration,
+    handlerOptions,
+  )
+  await resolved.state.connect()
+  requireAtomicAgentStateQueue(resolved.state)
+  const { claimId, lock, pendingQueue: ownedPendingQueue, queue, ttlMs } = binding.steer
+  const executionTtlMs = ttlMs
+  const executionLock = await acquireRequiredStateLock(resolved.state, `${ownedPendingQueue}:execution:${claimId}`, executionTtlMs)
+  let ownershipLost = false
+  const executionAbort = new AbortController()
+  const loseOwnership = () => {
+    ownershipLost = true
+    if (!executionAbort.signal.aborted) executionAbort.abort(agentDiagnostics.AGENT_R0788({ message: "[vitehub] Durable steered Channel delivery lost execution ownership." }))
+  }
+  const stopExecutionHeartbeat = startWebhookLockHeartbeat(resolved.state, executionLock, executionTtlMs, loseOwnership)
+  let pending: DurableSteerQueueEntry | null
+  try {
+    const ownerExtensionStartedAt = Date.now()
+    if (!(await resolved.state.extendLock(lock, ttlMs))) {
+      const recoveryLock = await acquireRequiredStateLock(resolved.state, `${lock.threadId}:handoff`, ttlMs)
+      let recoveryOwnershipLost = false
+      const stopRecoveryHeartbeat = startWebhookLockHeartbeat(resolved.state, recoveryLock, ttlMs, () => {
+        recoveryOwnershipLost = true
+      })
       try {
-        executionOwned = await extendWithinKnownLease(executionLock, executionTtlMs)
-        scopeOwned = executionOwned && (await extendWithinKnownLease(lock, ttlMs))
-      } catch (error) {
-        loseOwnership()
-        throw error
-      }
-      if (!executionOwned || !scopeOwned) {
-        loseOwnership()
-        executionAbort.signal.throwIfAborted()
-      }
-      ownershipLost = false
-    }
-    const checkpoint = async (status: "completed" | "failed") => {
-      if (claimedPending.message.settlementStatus) return
-      const settlementPending: typeof claimedPending = {
-        ...claimedPending,
-        message: { ...claimedPending.message, settlementStatus: status },
-      }
-      if (
-        // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-        !(await requireAtomicAgentStateQueue(resolved.state).queueReplaceHead(ownedPendingQueue, claimedPending as never, [settlementPending as never], 1))
-      ) {
-        loseOwnership()
-        executionAbort.signal.throwIfAborted()
-      }
-      claimedPending = settlementPending
-    }
-    const settle = async (status: "completed" | "failed") => {
-      let activePending: DurableSteerQueueEntry = claimedPending
-      let handoffLock: Lock | undefined
-      let stopHandoffHeartbeat: () => void = () => undefined
-      let queued: DurableSteerQueueEntry | null = null
-      let queuedAcknowledged = false
-      let pendingQueue: string | undefined
-      let pendingPersisted = false
-      let successorClaimId: string | undefined
-      let successorInput: AgentRunInput | undefined
-      let successorStartAttempted = false
-      let ownerReleased = false
-      try {
-        handoffLock = await acquireRequiredStateLock(resolved.state, `${lock.threadId}:handoff`, ttlMs)
-        stopHandoffHeartbeat = startWebhookLockHeartbeat(resolved.state, handoffLock, ttlMs, () => {
-          ownershipLost = true
-        })
-        // A transient heartbeat error is not permanent ownership loss. The
-        // token check below is the authority at settlement.
-        await verify()
-        if (activePending.message?.settlementStatus === "failed" && activePending.message.settlementError) {
-          await failDurableSteerQueue(
-            resolved.state,
-            queue,
-            ownedPendingQueue,
-            activePending,
-            agentDiagnostics.AGENT_R0800({ message: activePending.message.settlementError }),
-            async (delivery, failure) =>
-              await postDurableSteerErrorFallback(
-                // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-                agent as AgentInput<ViteAgentRouteRuntimeContext>,
-                // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-                context as ViteAgentRouteRuntimeContext,
-                registration,
-                resolved.state,
-                delivery,
-                failure,
-                Date.now(),
-                verify,
-              ),
-          )
-          await resolved.state.releaseLock(lock)
-          ownerReleased = true
-          return
-        }
-        await checkpoint(status)
-        activePending = claimedPending
-        for (const deliveryId of binding.steer?.deliveryIds ?? []) {
-          if (activePending.message?.settledDeliveryIds?.includes(deliveryId)) continue
-          const mergedDelivery = await resumeAgentChannelDelivery(resolved.state, deliveryId)
-          if (mergedDelivery) {
-            await mergedDelivery.event({ type: `invocation.${status}` })
-            await mergedDelivery.event({ type: status })
-          }
-          const settledPending: DurableSteerQueueEntry = {
-            ...activePending,
-            message: {
-              ...activePending.message!,
-              settledDeliveryIds: [...new Set([...(activePending.message?.settledDeliveryIds ?? []), deliveryId])],
-            },
-          }
-          // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-          if (!(await requireAtomicAgentStateQueue(resolved.state).queueReplaceHead(ownedPendingQueue, activePending as never, [settledPending as never], 1))) {
-            loseOwnership()
-            return
-          }
-          activePending = settledPending
-        }
-        const atomicQueue = requireAtomicAgentStateQueue(resolved.state)
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-        queued = (await atomicQueue.queuePeek(queue)) as DurableSteerQueueEntry | null
-        if (!queued?.message?.input) {
-          await resolved.state.releaseLock(lock)
-          ownerReleased = true
-          if (!(await acknowledgeDurableSteerPending(resolved.state, ownedPendingQueue, activePending))) return
-          return
-        }
-        pendingQueue = durableSteerPendingQueue(queue)
-        successorClaimId = crypto.randomUUID()
-        let queuedInput = queued.message.input
-        // SAFETY: queued durable messages retain the Agent Definition selected by this route.
-        if (queued.message.parsedMessageMeta !== undefined) queuedInput = restoreParsedAgentMessageMeta(agent as AgentDefinition | undefined, queuedInput, queued.message.run, queued.message.parsedMessageMeta)
-        const queuedDerivedInvokerNeedsResolution = queued.message.parsedMessageMeta?.derivedInvoker
-          && !hasParsedAgentMessageMeta(agent as AgentDefinition | undefined, queuedInput, queued.message.run)
-        if (queued.message.resolvedInvoker && !queuedDerivedInvokerNeedsResolution) {
-          const queuedInvoker = resolveInputAgentInvoker(queuedInput.context)
-          if (queuedInvoker) queuedInput = withResolvedAgentInvokerInput(queuedInput, queuedInvoker)
-        }
-        const queuedDelivery = queuedInput.context?.[agentChannelDeliveryWorkflowContextKey]
-        successorInput = {
-          ...queuedInput,
-          context: {
-            ...queuedInput.context,
-            [agentChannelDeliveryWorkflowContextKey]: {
-              ...(isRecord(queuedDelivery) ? queuedDelivery : {}),
-              steer: {
-                ...binding.steer,
-                claimId: successorClaimId,
-                deliveryIds: queued.message.deliveryIds,
-                pendingQueue,
-              },
-            },
-          },
-        }
-        const successorPending: DurableSteerQueueEntry = {
-          enqueuedAt: Date.now(),
-          expiresAt: Number.MAX_SAFE_INTEGER,
-          message: { ...queued.message, claimId: successorClaimId, input: successorInput, ownerToken: lock.token },
-        }
-        // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-        if (!(await atomicQueue.queueReplaceHead(pendingQueue, activePending as never, [successorPending as never], 1))) {
-          throw agentDiagnostics.AGENT_R0801({ message: "[vitehub] Durable steered Channel delivery pending ownership changed during successor handoff." })
-        }
-        pendingPersisted = true
-        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-        if (!(await atomicQueue.queueReplaceHead(queue, queued as never, [], durableSteerQueueMaximum))) {
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          throw agentDiagnostics.AGENT_R0802({ message: "[vitehub] Durable steered Channel delivery queue changed while its successor was being claimed." })
-        }
-        queuedAcknowledged = true
-        successorStartAttempted = true
-        await runAgent(
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          agent as never,
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, queued.message) as never,
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          successorInput as never,
-        )
-      } catch (error) {
-        if (ownerReleased) return
-        if (successorStartAttempted && isAmbiguousAgentWorkflowStartFailure(error) && successorInput && queued?.message) {
-          let retryInput = successorInput
-          // SAFETY: settlement retries reuse the Agent Definition selected for the queued message.
-          if (queued.message.parsedMessageMeta !== undefined) retryInput = restoreParsedAgentMessageMeta(agent as AgentDefinition | undefined, retryInput, queued.message.run, queued.message.parsedMessageMeta)
-          const retryDerivedInvokerNeedsResolution = queued.message.parsedMessageMeta?.derivedInvoker
-            && !hasParsedAgentMessageMeta(agent as AgentDefinition | undefined, retryInput, queued.message.run)
-          if (queued.message.resolvedInvoker && !retryDerivedInvokerNeedsResolution) {
-            const retryInvoker = resolveInputAgentInvoker(retryInput.context)
-            if (retryInvoker) retryInput = withResolvedAgentInvokerInput(retryInput, retryInvoker)
-          }
-          const retryMessage = queued.message
-          registerAgentWorkflowRetry(
-            context,
-            new Promise<void>((resolve) => setTimeout(resolve, 10))
-              .then(async () =>
-                await startAgentInvocation(
-                  // SAFETY: The route normalized this value for the internal startup boundary.
-                  agent as never,
-                  // SAFETY: The successor retains the persisted capabilities, request, and logical run context.
-                  await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, retryMessage) as never,
-                  // SAFETY: The successor input was cloned and JSON-validated before State persistence.
-                  retryInput as never,
-                ),
-              ),
-          )
-          return
-        }
-        if (ownershipLost && queued?.message?.input) {
-          stopHandoffHeartbeat()
-          if (handoffLock) await resolved.state.releaseLock(handoffLock).catch(() => undefined)
-          handoffLock = await acquireRequiredStateLock(resolved.state, `${lock.threadId}:handoff`, ttlMs)
-          stopHandoffHeartbeat = startWebhookLockHeartbeat(resolved.state, handoffLock, ttlMs, () => undefined)
-        }
-        let successorPending =
-          pendingQueue && pendingPersisted && successorClaimId
-            ? await claimDurableSteerPending(resolved.state, pendingQueue, lock.token, successorClaimId)
-            : null
-        if (successorStartAttempted) {
-          if (!pendingQueue || !successorPending?.message?.input) return
-          successorPending = await recordDurableSteerTerminalFailure(resolved.state, pendingQueue, successorPending, error)
-          if (!successorPending?.message?.input) {
-            throw agentDiagnostics.AGENT_R0803({ message: "[vitehub] Durable steered Channel delivery failure could not be persisted for settlement retry.", cause: error })
-          }
-          try {
+        pending = await claimDurableSteerPending(resolved.state, ownedPendingQueue, lock.token, claimId)
+        if (pending?.message?.input) {
+          if (pending.message.settlementStatus === "failed" && pending.message.settlementError) {
             await failDurableSteerQueue(
               resolved.state,
               queue,
-              pendingQueue,
-              successorPending,
-              error,
+              ownedPendingQueue,
+              pending,
+              agentDiagnostics.AGENT_R0789({ message: pending.message.settlementError }),
               async (delivery, failure) =>
                 await postDurableSteerErrorFallback(
                   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
@@ -3518,101 +3530,523 @@ export function installAgentChannelDeliveryWorkflowResolver(): void {
                   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
                   context as ViteAgentRouteRuntimeContext,
                   registration,
-                  resolved.state,
+                  { state: resolved.state, keyPrefix: resolved.titleKeyPrefix },
                   delivery,
                   failure,
                   Date.now(),
-                  verify,
+                  async () => {
+                    if (recoveryOwnershipLost || !(await resolved.state.extendLock(recoveryLock, ttlMs))) {
+                      throw agentDiagnostics.AGENT_R0790({ message: "[vitehub] Durable steered Channel delivery lost fallback ownership." })
+                    }
+                  },
                 ),
             )
-          } catch (settlementError) {
-            let retryInput = successorPending.message.input
-            // SAFETY: successor settlement retries retain the Agent Definition selected by this route.
-            if (successorPending.message.parsedMessageMeta !== undefined) retryInput = restoreParsedAgentMessageMeta(agent as AgentDefinition | undefined, retryInput, successorPending.message.run, successorPending.message.parsedMessageMeta)
-            const retryDerivedInvokerNeedsResolution = successorPending.message.parsedMessageMeta?.derivedInvoker
-              && !hasParsedAgentMessageMeta(agent as AgentDefinition | undefined, retryInput, successorPending.message.run)
-            if (successorPending.message.resolvedInvoker && !retryDerivedInvokerNeedsResolution) {
-              const retryInvoker = resolveInputAgentInvoker(retryInput.context)
-              if (retryInvoker) retryInput = withResolvedAgentInvokerInput(retryInput, retryInvoker)
+            stopExecutionHeartbeat()
+            await resolved.state.releaseLock(executionLock).catch(() => undefined)
+            return {
+              retrySettlementFailures: true,
+              settlementError: pending.message.settlementError,
+              settlementStatus: "failed",
+              verify: async () => undefined,
+              settle: async () => undefined,
             }
-            try {
-              await startAgentInvocation(
-                // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-                agent as never,
-                // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-                await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, successorPending.message) as never,
-                // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-                retryInput as never,
-              )
-            } catch (retryError) {
-              if (isAmbiguousAgentWorkflowStartFailure(retryError)) return
-              throw new AggregateError(
-                [error, settlementError, retryError],
-                "[vitehub] Durable steered Channel delivery terminal settlement retry could not start.",
-              )
-            }
-            return
           }
-          await resolved.state.releaseLock(lock).catch(() => undefined)
+          await restoreDurableSteerQueue(resolved.state, queue, pending.message)
+          const atomicQueue = requireAtomicAgentStateQueue(resolved.state)
+          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+          const restored = (await atomicQueue.queuePeek(queue)) as DurableSteerQueueEntry | null
+          if (restored?.message?.input) {
+            const restoredMessage = restored.message
+            const recoveredLock = await acquireRequiredStateLock(resolved.state, lock.threadId, ttlMs)
+            let recoveredOwnershipLost = false
+            const stopRecoveredHeartbeat = startWebhookLockHeartbeat(resolved.state, recoveredLock, ttlMs, () => {
+              recoveredOwnershipLost = true
+            })
+            const recoveredClaimId = crypto.randomUUID()
+            const recoveredDelivery = restored.message.input.context?.[agentChannelDeliveryWorkflowContextKey]
+            const recoveredInput: AgentRunInput = {
+              ...restored.message.input,
+              context: {
+                ...restored.message.input.context,
+                [agentChannelDeliveryWorkflowContextKey]: {
+                  ...(isRecord(recoveredDelivery) ? recoveredDelivery : {}),
+                  steer: {
+                    ...binding.steer,
+                    claimId: recoveredClaimId,
+                    deliveryIds: durableSteerMergedDeliveryIds(restored.message, isRecord(recoveredDelivery) ? recoveredDelivery.deliveryId : undefined),
+                    lock: recoveredLock,
+                    pendingQueue: ownedPendingQueue,
+                  },
+                },
+              },
+            }
+            const recoveredPending: DurableSteerQueueEntry = {
+              enqueuedAt: Date.now(),
+              expiresAt: Number.MAX_SAFE_INTEGER,
+              message: {
+                ...restored.message,
+                claimId: recoveredClaimId,
+                input: recoveredInput,
+                ownerToken: recoveredLock.token,
+              },
+            }
+            // Replace the expired Workflow's claim atomically. Provider retry can
+            // still recover the old claim until its replacement is durable.
+            // SAFETY: Both entries are normalized durable queue data owned by this route boundary.
+            if (!(await atomicQueue.queueReplaceHead(ownedPendingQueue, pending as never, [recoveredPending] as never, 1))) {
+              stopRecoveredHeartbeat()
+              await resolved.state.releaseLock(recoveredLock).catch(() => undefined)
+              throw agentDiagnostics.AGENT_R0791({ message: "[vitehub] Durable steered Channel delivery pending ownership changed during recovery." })
+            }
+            // SAFETY: restored was read from this atomic queue and retains its internal entry representation.
+            if (!(await atomicQueue.queueReplaceHead(queue, restored as never, [], durableSteerQueueMaximum))) {
+              stopRecoveredHeartbeat()
+              await acknowledgeDurableSteerPending(resolved.state, ownedPendingQueue, recoveredPending)
+              await resolved.state.releaseLock(recoveredLock).catch(() => undefined)
+              throw agentDiagnostics.AGENT_R0792({ message: "[vitehub] Durable steered Channel delivery queue changed while restored ownership was being claimed." })
+            }
+            let recoveredWorkflowInput = recoveredInput
+            if (restored.message.parsedMessageMeta !== undefined) {
+              recoveredWorkflowInput = restoreParsedAgentMessageMeta(
+                // SAFETY: route discovery narrows this runtime value to an Agent Definition before recovery starts.
+                agent as AgentDefinition | undefined,
+                recoveredWorkflowInput,
+                restored.message.run,
+                restored.message.parsedMessageMeta,
+              )
+            }
+            const recoveredDerivedInvokerNeedsResolution = restored.message.parsedMessageMeta?.derivedInvoker
+              && !hasParsedAgentMessageMeta(agent as AgentDefinition | undefined, recoveredWorkflowInput, restored.message.run)
+            if (restored.message.resolvedInvoker && !recoveredDerivedInvokerNeedsResolution) {
+              const recoveredInvoker = resolveInputAgentInvoker(recoveredWorkflowInput.context)
+              if (recoveredInvoker) recoveredWorkflowInput = withResolvedAgentInvokerInput(recoveredWorkflowInput, recoveredInvoker)
+            }
+            let recoveredWorkflowAccepted = false
+            let recoveredWorkflowRetryRegistered = false
+            try {
+              if (recoveryOwnershipLost || recoveredOwnershipLost) {
+                throw agentDiagnostics.AGENT_R0793({ message: "[vitehub] Durable steered Channel delivery lost recovered startup ownership." })
+              }
+              // SAFETY: The owning route supplies normalized Agent and runtime values to the internal startup boundary.
+              await startAgentInvocation(
+                // SAFETY: The route resolver receives the internal Agent representation expected by startup.
+                agent as never,
+                // SAFETY: The recovered context preserves the owning route context and portable provider fields.
+                await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, restoredMessage) as never,
+                // SAFETY: recoveredWorkflowInput is reconstructed from persisted, normalized Agent input.
+                recoveredWorkflowInput as never,
+              )
+              recoveredWorkflowAccepted = true
+              if (!recoveryOwnershipLost && !(await resolved.state.extendLock(recoveryLock, ttlMs))) recoveryOwnershipLost = true
+              if (!recoveredOwnershipLost && !(await resolved.state.extendLock(recoveredLock, ttlMs))) recoveredOwnershipLost = true
+              if (recoveryOwnershipLost || recoveredOwnershipLost) {
+                throw agentDiagnostics.AGENT_R0794({ message: "[vitehub] Durable steered Channel delivery lost recovered startup ownership." })
+              }
+            } catch (error) {
+              if (!recoveredWorkflowAccepted && isAmbiguousAgentWorkflowStartFailure(error)) {
+                recoveredWorkflowRetryRegistered = true
+                registerAgentWorkflowRetry(
+                  context,
+                  new Promise<void>((resolve) => setTimeout(resolve, 10)).then(async () => {
+                    if (recoveryOwnershipLost || recoveredOwnershipLost) {
+                      throw agentDiagnostics.AGENT_R0795({ message: "[vitehub] Durable steered Channel delivery lost recovered retry ownership." })
+                    }
+                    await startAgentInvocation(
+                      // SAFETY: The route resolver receives the internal Agent representation expected by startup.
+                      agent as never,
+                      // SAFETY: The recovered context preserves the owning route context and portable provider fields.
+                      await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, restoredMessage) as never,
+                      // SAFETY: recoveredWorkflowInput is reconstructed from persisted, normalized Agent input.
+                      recoveredWorkflowInput as never,
+                    )
+                    if (!recoveredOwnershipLost && !(await resolved.state.extendLock(recoveredLock, ttlMs))) {
+                      recoveredOwnershipLost = true
+                    }
+                    if (recoveryOwnershipLost || recoveredOwnershipLost) {
+                      throw agentDiagnostics.AGENT_R0796({ message: "[vitehub] Durable steered Channel delivery lost recovered retry ownership." })
+                    }
+                  }).finally(stopRecoveredHeartbeat),
+                )
+              }
+              if (!recoveredWorkflowAccepted && !isAmbiguousAgentWorkflowStartFailure(error)) {
+                // Restore the expired Workflow's claim so a provider retry can autonomously
+                // attempt recovery again without waiting for another Channel webhook.
+                // SAFETY: Both entries came from this queue's normalized durable delivery payloads.
+                if (!(await atomicQueue.queueReplaceHead(ownedPendingQueue, recoveredPending as never, [pending] as never, 1))) {
+                  stopRecoveredHeartbeat()
+                  throw agentDiagnostics.AGENT_R0797({ message: "[vitehub] Durable steered Channel delivery pending ownership changed during failed-start restoration." })
+                }
+              }
+              if (recoveryOwnershipLost || recoveredOwnershipLost) {
+                stopRecoveredHeartbeat()
+                if (recoveredOwnershipLost) {
+                  await resolved.state.releaseLock(recoveredLock).catch(() => undefined)
+                  throw error
+                }
+                if (!recoveredWorkflowAccepted) throw error
+              }
+              if (!recoveredWorkflowAccepted && !isAmbiguousAgentWorkflowStartFailure(error)) {
+                stopRecoveredHeartbeat()
+                await resolved.state.releaseLock(recoveredLock).catch(() => undefined)
+                throw error
+              }
+            }
+            if (!recoveredWorkflowRetryRegistered) stopRecoveredHeartbeat()
+            stopExecutionHeartbeat()
+            await resolved.state.releaseLock(executionLock).catch(() => undefined)
+            return { handedOff: true, verify: async () => undefined, settle: async () => undefined }
+          }
+        }
+      } finally {
+        stopRecoveryHeartbeat()
+        await resolved.state.releaseLock(recoveryLock).catch(() => undefined)
+      }
+      throw agentDiagnostics.AGENT_R0798({ message: "[vitehub] Durable steered Channel delivery lost ownership before its Agent Workflow started." })
+    }
+    lock.expiresAt = ownerExtensionStartedAt + ttlMs
+    pending = await claimDurableSteerPending(resolved.state, ownedPendingQueue, lock.token, claimId)
+    if (!pending?.message?.input) {
+      throw agentDiagnostics.AGENT_R0799({ message: "[vitehub] Durable steered Channel delivery could not claim its persisted Agent Workflow input." })
+    }
+  } catch (error) {
+    stopExecutionHeartbeat()
+    await resolved.state.releaseLock(executionLock).catch(() => undefined)
+    throw error
+  }
+  // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
+  let claimedPending = pending as DurableSteerQueueEntry & { message: DurableSteerQueueMessage & { input: AgentRunInput } }
+  const stopHeartbeat = startWebhookLockHeartbeat(resolved.state, lock, ttlMs, loseOwnership)
+  const verify = async () => {
+    executionAbort.signal.throwIfAborted()
+    const extendWithinKnownLease = async (ownedLock: Lock, ownedTtlMs: number) => {
+      const retryMs = Math.max(1, Math.min(250, Math.floor(ownedTtlMs / 4)))
+      while (true) {
+        const extensionStartedAt = Date.now()
+        try {
+          const extended = await resolved.state.extendLock(ownedLock, ownedTtlMs)
+          if (extended) ownedLock.expiresAt = extensionStartedAt + ownedTtlMs
+          return extended
+        } catch (error) {
+          executionAbort.signal.throwIfAborted()
+          const remainingMs = ownedLock.expiresAt - Date.now()
+          if (remainingMs <= 0) throw error
+          await new Promise<void>((resolve) => setTimeout(resolve, Math.min(retryMs, remainingMs)))
+        }
+      }
+    }
+    let executionOwned = false
+    let scopeOwned = false
+    try {
+      executionOwned = await extendWithinKnownLease(executionLock, executionTtlMs)
+      scopeOwned = executionOwned && (await extendWithinKnownLease(lock, ttlMs))
+    } catch (error) {
+      loseOwnership()
+      throw error
+    }
+    if (!executionOwned || !scopeOwned) {
+      loseOwnership()
+      executionAbort.signal.throwIfAborted()
+    }
+    ownershipLost = false
+  }
+  const checkpoint = async (status: "completed" | "failed") => {
+    if (claimedPending.message.settlementStatus) return
+    const settlementPending: typeof claimedPending = {
+      ...claimedPending,
+      message: { ...claimedPending.message, settlementStatus: status },
+    }
+    if (
+      // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
+      !(await requireAtomicAgentStateQueue(resolved.state).queueReplaceHead(ownedPendingQueue, claimedPending as never, [settlementPending as never], 1))
+    ) {
+      loseOwnership()
+      executionAbort.signal.throwIfAborted()
+    }
+    claimedPending = settlementPending
+  }
+  const settle = async (status: "completed" | "failed") => {
+    let activePending: DurableSteerQueueEntry = claimedPending
+    let handoffLock: Lock | undefined
+    let stopHandoffHeartbeat: () => void = () => undefined
+    let queued: DurableSteerQueueEntry | null = null
+    let queuedAcknowledged = false
+    let pendingQueue: string | undefined
+    let pendingPersisted = false
+    let successorClaimId: string | undefined
+    let successorInput: AgentRunInput | undefined
+    let successorStartAttempted = false
+    let ownerReleased = false
+    try {
+      handoffLock = await acquireRequiredStateLock(resolved.state, `${lock.threadId}:handoff`, ttlMs)
+      stopHandoffHeartbeat = startWebhookLockHeartbeat(resolved.state, handoffLock, ttlMs, () => {
+        ownershipLost = true
+      })
+      // A transient heartbeat error is not permanent ownership loss. The
+      // token check below is the authority at settlement.
+      await verify()
+      if (activePending.message?.settlementStatus === "failed" && activePending.message.settlementError) {
+        await failDurableSteerQueue(
+          resolved.state,
+          queue,
+          ownedPendingQueue,
+          activePending,
+          agentDiagnostics.AGENT_R0800({ message: activePending.message.settlementError }),
+          async (delivery, failure) =>
+            await postDurableSteerErrorFallback(
+              // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+              agent as AgentInput<ViteAgentRouteRuntimeContext>,
+              // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+              context as ViteAgentRouteRuntimeContext,
+              registration,
+              { state: resolved.state, keyPrefix: resolved.titleKeyPrefix },
+              delivery,
+              failure,
+              Date.now(),
+              verify,
+            ),
+        )
+        await resolved.state.releaseLock(lock)
+        ownerReleased = true
+        return
+      }
+      await checkpoint(status)
+      activePending = claimedPending
+      for (const deliveryId of binding.steer?.deliveryIds ?? []) {
+        if (activePending.message?.settledDeliveryIds?.includes(deliveryId)) continue
+        const mergedDelivery = await resumeAgentChannelDelivery(resolved.state, deliveryId)
+        if (mergedDelivery) {
+          await mergedDelivery.event({ type: `invocation.${status}` })
+          await mergedDelivery.event({ type: status })
+        }
+        const settledPending: DurableSteerQueueEntry = {
+          ...activePending,
+          message: {
+            ...activePending.message!,
+            settledDeliveryIds: [...new Set([...(activePending.message?.settledDeliveryIds ?? []), deliveryId])],
+          },
+        }
+        // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
+        if (!(await requireAtomicAgentStateQueue(resolved.state).queueReplaceHead(ownedPendingQueue, activePending as never, [settledPending as never], 1))) {
+          loseOwnership()
           return
         }
-        if (pendingQueue && successorPending) {
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          if (!(await requireAtomicAgentStateQueue(resolved.state).queueReplaceHead(pendingQueue, successorPending as never, [activePending as never], 1))) {
-            throw agentDiagnostics.AGENT_R0804({ message: "[vitehub] Durable steered Channel delivery pending ownership changed during settlement retry." })
-          }
-        }
-        if (queuedAcknowledged && queued?.message?.input) {
-          await restoreDurableSteerQueue(resolved.state, queue, queued.message)
-        }
-        let retryInput = claimedPending.message.input
-        // SAFETY: claimed pending messages retain the Agent Definition selected by this route.
-        if (claimedPending.message.parsedMessageMeta !== undefined) retryInput = restoreParsedAgentMessageMeta(agent as AgentDefinition | undefined, retryInput, claimedPending.message.run, claimedPending.message.parsedMessageMeta)
-        const retryDerivedInvokerNeedsResolution = claimedPending.message.parsedMessageMeta?.derivedInvoker
-          && !hasParsedAgentMessageMeta(agent as AgentDefinition | undefined, retryInput, claimedPending.message.run)
-        if (claimedPending.message.resolvedInvoker && !retryDerivedInvokerNeedsResolution) {
+        activePending = settledPending
+      }
+      const atomicQueue = requireAtomicAgentStateQueue(resolved.state)
+      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+      queued = (await atomicQueue.queuePeek(queue)) as DurableSteerQueueEntry | null
+      if (!queued?.message?.input) {
+        await resolved.state.releaseLock(lock)
+        ownerReleased = true
+        if (!(await acknowledgeDurableSteerPending(resolved.state, ownedPendingQueue, activePending))) return
+        return
+      }
+      pendingQueue = durableSteerPendingQueue(queue)
+      successorClaimId = crypto.randomUUID()
+      let queuedInput = queued.message.input
+      // SAFETY: queued durable messages retain the Agent Definition selected by this route.
+      if (queued.message.parsedMessageMeta !== undefined) queuedInput = restoreParsedAgentMessageMeta(agent as AgentDefinition | undefined, queuedInput, queued.message.run, queued.message.parsedMessageMeta)
+      const queuedDerivedInvokerNeedsResolution = queued.message.parsedMessageMeta?.derivedInvoker
+        && !hasParsedAgentMessageMeta(agent as AgentDefinition | undefined, queuedInput, queued.message.run)
+      if (queued.message.resolvedInvoker && !queuedDerivedInvokerNeedsResolution) {
+        const queuedInvoker = resolveInputAgentInvoker(queuedInput.context)
+        if (queuedInvoker) queuedInput = withResolvedAgentInvokerInput(queuedInput, queuedInvoker)
+      }
+      const queuedDelivery = queuedInput.context?.[agentChannelDeliveryWorkflowContextKey]
+      successorInput = {
+        ...queuedInput,
+        context: {
+          ...queuedInput.context,
+          [agentChannelDeliveryWorkflowContextKey]: {
+            ...(isRecord(queuedDelivery) ? queuedDelivery : {}),
+            steer: {
+              ...binding.steer,
+              claimId: successorClaimId,
+              deliveryIds: queued.message.deliveryIds,
+              pendingQueue,
+            },
+          },
+        },
+      }
+      const successorPending: DurableSteerQueueEntry = {
+        enqueuedAt: Date.now(),
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        message: { ...queued.message, claimId: successorClaimId, input: successorInput, ownerToken: lock.token },
+      }
+      // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
+      if (!(await atomicQueue.queueReplaceHead(pendingQueue, activePending as never, [successorPending as never], 1))) {
+        throw agentDiagnostics.AGENT_R0801({ message: "[vitehub] Durable steered Channel delivery pending ownership changed during successor handoff." })
+      }
+      pendingPersisted = true
+      // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+      if (!(await atomicQueue.queueReplaceHead(queue, queued as never, [], durableSteerQueueMaximum))) {
+        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+        throw agentDiagnostics.AGENT_R0802({ message: "[vitehub] Durable steered Channel delivery queue changed while its successor was being claimed." })
+      }
+      queuedAcknowledged = true
+      successorStartAttempted = true
+      await runAgentWithContext(
+        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+        agent as never,
+        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+        await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, queued.message) as never,
+        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+        successorInput as never,
+      )
+    } catch (error) {
+      if (ownerReleased) return
+      if (successorStartAttempted && isAmbiguousAgentWorkflowStartFailure(error) && successorInput && queued?.message) {
+        let retryInput = successorInput
+        // SAFETY: settlement retries reuse the Agent Definition selected for the queued message.
+        if (queued.message.parsedMessageMeta !== undefined) retryInput = restoreParsedAgentMessageMeta(agent as AgentDefinition | undefined, retryInput, queued.message.run, queued.message.parsedMessageMeta)
+        const retryDerivedInvokerNeedsResolution = queued.message.parsedMessageMeta?.derivedInvoker
+          && !hasParsedAgentMessageMeta(agent as AgentDefinition | undefined, retryInput, queued.message.run)
+        if (queued.message.resolvedInvoker && !retryDerivedInvokerNeedsResolution) {
           const retryInvoker = resolveInputAgentInvoker(retryInput.context)
           if (retryInvoker) retryInput = withResolvedAgentInvokerInput(retryInput, retryInvoker)
         }
-        try {
-          await startAgentInvocation(
-            // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-            agent as never,
-            // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-            await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, claimedPending.message) as never,
-            // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-            retryInput as never,
-          )
-        } catch (retryError) {
-          if (isAmbiguousAgentWorkflowStartFailure(retryError)) return
-          throw new AggregateError([error, retryError], "[vitehub] Durable steered Channel delivery settlement retry could not start.")
-        }
-      } finally {
-        stopHeartbeat()
-        stopExecutionHeartbeat()
+        const retryMessage = queued.message
+        registerAgentWorkflowRetry(
+          context,
+          new Promise<void>((resolve) => setTimeout(resolve, 10))
+            .then(async () =>
+              await startAgentInvocation(
+                // SAFETY: The route normalized this value for the internal startup boundary.
+                agent as never,
+                // SAFETY: The successor retains the persisted capabilities, request, and logical run context.
+                await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, retryMessage) as never,
+                // SAFETY: The successor input was cloned and JSON-validated before State persistence.
+                retryInput as never,
+              ),
+            ),
+        )
+        return
+      }
+      if (ownershipLost && queued?.message?.input) {
         stopHandoffHeartbeat()
         if (handoffLock) await resolved.state.releaseLock(handoffLock).catch(() => undefined)
-        await resolved.state.releaseLock(executionLock).catch(() => undefined)
+        handoffLock = await acquireRequiredStateLock(resolved.state, `${lock.threadId}:handoff`, ttlMs)
+        stopHandoffHeartbeat = startWebhookLockHeartbeat(resolved.state, handoffLock, ttlMs, () => undefined)
       }
+      let successorPending =
+        pendingQueue && pendingPersisted && successorClaimId
+          ? await claimDurableSteerPending(resolved.state, pendingQueue, lock.token, successorClaimId)
+          : null
+      if (successorStartAttempted) {
+        if (!pendingQueue || !successorPending?.message?.input) return
+        successorPending = await recordDurableSteerTerminalFailure(resolved.state, pendingQueue, successorPending, error)
+        if (!successorPending?.message?.input) {
+          throw agentDiagnostics.AGENT_R0803({ message: "[vitehub] Durable steered Channel delivery failure could not be persisted for settlement retry.", cause: error })
+        }
+        try {
+          await failDurableSteerQueue(
+            resolved.state,
+            queue,
+            pendingQueue,
+            successorPending,
+            error,
+            async (delivery, failure) =>
+              await postDurableSteerErrorFallback(
+                // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+                agent as AgentInput<ViteAgentRouteRuntimeContext>,
+                // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+                context as ViteAgentRouteRuntimeContext,
+                registration,
+                { state: resolved.state, keyPrefix: resolved.titleKeyPrefix },
+                delivery,
+                failure,
+                Date.now(),
+                verify,
+              ),
+          )
+        } catch (settlementError) {
+          let retryInput = successorPending.message.input
+          // SAFETY: successor settlement retries retain the Agent Definition selected by this route.
+          if (successorPending.message.parsedMessageMeta !== undefined) retryInput = restoreParsedAgentMessageMeta(agent as AgentDefinition | undefined, retryInput, successorPending.message.run, successorPending.message.parsedMessageMeta)
+          const retryDerivedInvokerNeedsResolution = successorPending.message.parsedMessageMeta?.derivedInvoker
+            && !hasParsedAgentMessageMeta(agent as AgentDefinition | undefined, retryInput, successorPending.message.run)
+          if (successorPending.message.resolvedInvoker && !retryDerivedInvokerNeedsResolution) {
+            const retryInvoker = resolveInputAgentInvoker(retryInput.context)
+            if (retryInvoker) retryInput = withResolvedAgentInvokerInput(retryInput, retryInvoker)
+          }
+          try {
+            await startAgentInvocation(
+              // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
+              agent as never,
+              // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+              await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, successorPending.message) as never,
+              // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+              retryInput as never,
+            )
+          } catch (retryError) {
+            if (isAmbiguousAgentWorkflowStartFailure(retryError)) return
+            throw new AggregateError(
+              [error, settlementError, retryError],
+              "[vitehub] Durable steered Channel delivery terminal settlement retry could not start.",
+            )
+          }
+          return
+        }
+        await resolved.state.releaseLock(lock).catch(() => undefined)
+        return
+      }
+      if (pendingQueue && successorPending) {
+        // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+        if (!(await requireAtomicAgentStateQueue(resolved.state).queueReplaceHead(pendingQueue, successorPending as never, [activePending as never], 1))) {
+          throw agentDiagnostics.AGENT_R0804({ message: "[vitehub] Durable steered Channel delivery pending ownership changed during settlement retry." })
+        }
+      }
+      if (queuedAcknowledged && queued?.message?.input) {
+        await restoreDurableSteerQueue(resolved.state, queue, queued.message)
+      }
+      let retryInput = claimedPending.message.input
+      // SAFETY: claimed pending messages retain the Agent Definition selected by this route.
+      if (claimedPending.message.parsedMessageMeta !== undefined) retryInput = restoreParsedAgentMessageMeta(agent as AgentDefinition | undefined, retryInput, claimedPending.message.run, claimedPending.message.parsedMessageMeta)
+      const retryDerivedInvokerNeedsResolution = claimedPending.message.parsedMessageMeta?.derivedInvoker
+        && !hasParsedAgentMessageMeta(agent as AgentDefinition | undefined, retryInput, claimedPending.message.run)
+      if (claimedPending.message.resolvedInvoker && !retryDerivedInvokerNeedsResolution) {
+        const retryInvoker = resolveInputAgentInvoker(retryInput.context)
+        if (retryInvoker) retryInput = withResolvedAgentInvokerInput(retryInput, retryInvoker)
+      }
+      try {
+        await startAgentInvocation(
+          // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
+          agent as never,
+          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+          await restoreDurableSteerRuntimeContext(context as ViteAgentRouteRuntimeContext, claimedPending.message) as never,
+          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+          retryInput as never,
+        )
+      } catch (retryError) {
+        if (isAmbiguousAgentWorkflowStartFailure(retryError)) return
+        throw new AggregateError([error, retryError], "[vitehub] Durable steered Channel delivery settlement retry could not start.")
+      }
+    } finally {
+      stopHeartbeat()
+      stopExecutionHeartbeat()
+      stopHandoffHeartbeat()
+      if (handoffLock) await resolved.state.releaseLock(handoffLock).catch(() => undefined)
+      await resolved.state.releaseLock(executionLock).catch(() => undefined)
     }
-    return {
-      abortSignal: executionAbort.signal,
-      checkpoint,
-      releaseExecutionCustody: async () => {
-        stopHeartbeat()
-        stopExecutionHeartbeat()
-        await resolved.state.releaseLock(executionLock).catch(() => undefined)
-      },
-      retrySettlementFailures: true,
-      settlementError: claimedPending.message.settlementError,
-      settlementStatus: claimedPending.message.settlementStatus,
-      verify,
-      settle,
-    }
-  })
+  }
+  return {
+    abortSignal: executionAbort.signal,
+    checkpoint,
+    releaseExecutionCustody: async () => {
+      stopHeartbeat()
+      stopExecutionHeartbeat()
+      await resolved.state.releaseLock(executionLock).catch(() => undefined)
+    },
+    retrySettlementFailures: true,
+    settlementError: claimedPending.message.settlementError,
+    settlementStatus: claimedPending.message.settlementStatus,
+    verify,
+    settle,
+  }
 }
 
-installAgentChannelDeliveryWorkflowResolver()
+setAgentChannelDeliveryWorkflowResolver(agentChannelDeliveryWorkflowResolver)
+setAgentChannelDeliveryWorkflowOwnershipResolver(agentChannelDeliveryWorkflowOwnershipResolver)
 
 async function acquireRequiredStateLock(state: StateAdapter, key: string, ttlMs: number, abortSignal?: AbortSignal): Promise<Lock> {
   for (;;) {
@@ -3683,6 +4117,8 @@ interface DurableSteerErrorDelivery {
     id?: string
     text: string
     threadId: string
+    /** Retain the identity resolved at admission; recovery must not resolve it again. */
+    userKey?: string | null
   }
   requestUrl?: string
   run?: AgentRunMetadata
@@ -3739,7 +4175,7 @@ function durableSteerDeliveryIds(message: DurableSteerQueueMessage | undefined):
 
 function durableSteerPrimaryDeliveryId(input: AgentRunInput | undefined): string | undefined {
   const binding = input?.context?.[agentChannelDeliveryWorkflowContextKey]
-  return isRecord(binding) && isRuntimeString(binding.deliveryId) ? binding.deliveryId : undefined
+  return isRecord(binding) && typeof binding.deliveryId === "string" ? binding.deliveryId : undefined
 }
 
 function durableSteerMergedDeliveryIds(message: DurableSteerQueueMessage | undefined, primaryDeliveryId: unknown): string[] {
@@ -3768,7 +4204,7 @@ async function postDurableSteerErrorFallback(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
   context: ViteAgentRouteRuntimeContext,
   registration: AgentWebhookRegistrationDefinition,
-  state: StateAdapter,
+  state: { state: StateAdapter; keyPrefix: string },
   delivery: DurableSteerErrorDelivery,
   error: unknown,
   maximumInvocationDeadline: number,
@@ -3789,13 +4225,18 @@ async function postDurableSteerErrorFallback(
   if (!adapterName || !adapter) {
     throw agentDiagnostics.AGENT_R0805({ message: "[vitehub] Durable steered Channel error delivery could not resolve its configured Chat adapter." })
   }
-  const chat = new Chat(createChatSdkConfig(adapterName, adapter, state, options))
+  const chat = await createChannelChat(agent, deliveryContext, registration, adapterName, adapter, options, {}, undefined, {
+    state: state.state,
+    titleKeyPrefix: state.keyPrefix,
+  })
+  const recorder = transcriptRecorders.get(chat)
+  const thread = chat.thread(delivery.message.threadId)
   // Fence the external effect itself. An earlier heartbeat or verification can
   // become stale while the adapter and Chat client are being resolved.
   await verifyOwnership?.()
   const delivered = await postChatErrorFallback(
     error,
-    chat.thread(delivery.message.threadId),
+    recorder ? recordTranscriptsOfThread(thread, recorder, delivery.message.userKey ?? null) : thread,
     // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
     delivery.message as ChatSdkMessage,
     options,
@@ -4020,16 +4461,37 @@ function chatSdkOption<T>(
 }
 
 interface ChatLockTracker {
+  queuedDeliveryId(message: ChatSdkMessage): string | undefined
   refresh(lockKey: string): () => void
   state: StateAdapter
 }
 
-function createChatLockTracker(state: StateAdapter): ChatLockTracker {
+function createChatLockTracker(state: StateAdapter, beforeEnqueue?: (enqueue: boolean) => Promise<string | undefined>): ChatLockTracker {
   const locks = new Map<string, { lock: Lock; ttlMs: number }>()
+  const queuedDeliveries = new WeakMap<object, string>()
   const trackedState = new Proxy(state, {
     get(target, property) {
+      if (property === "enqueue" && beforeEnqueue) {
+        return async (threadId: string, entry: QueueEntry, maxSize: number) => {
+          const channelDeliveryId = await beforeEnqueue(true)
+          const queuedEntry = channelDeliveryId ? { ...entry, channelDeliveryId } : entry
+          return await target.enqueue(threadId, queuedEntry, maxSize)
+        }
+      }
+      if (property === "dequeue") {
+        return async (threadId: string) => {
+          const entry = await target.dequeue(threadId)
+          if (entry && "channelDeliveryId" in entry && typeof entry.channelDeliveryId === "string" && isRecord(entry.message.raw)) {
+            queuedDeliveries.set(entry.message.raw, entry.channelDeliveryId)
+          }
+          return entry
+        }
+      }
       if (property === "acquireLock") {
         return async (lockKey: string, ttlMs: number) => {
+          // Chat enqueues a message right after it finds the thread lock busy. Resolve the delivery before that check,
+          // so the enqueue does not wait for a State write while the lock holder drains the queue and releases the lock.
+          await beforeEnqueue?.(false)
           const lock = await target.acquireLock(lockKey, ttlMs)
           if (lock) locks.set(lockKey, { lock, ttlMs })
           return lock
@@ -4054,11 +4516,12 @@ function createChatLockTracker(state: StateAdapter): ChatLockTracker {
         }
       }
       const value = Reflect.get(target, property)
-      return isRuntimeFunction(value) ? value.bind(target) : value
+      return typeof value === "function" ? value.bind(target) : value
     },
   })
 
   return {
+    queuedDeliveryId: (message) => isRecord(message.raw) ? queuedDeliveries.get(message.raw) : undefined,
     refresh(lockKey) {
       const tracked = locks.get(lockKey)
       if (!tracked) return () => undefined
@@ -4082,7 +4545,7 @@ function createChatLockTracker(state: StateAdapter): ChatLockTracker {
 async function chatSdkLockKey(adapter: Adapter, threadId: string, options: AgentChatOptions | undefined): Promise<string> {
   const channelId = adapter.channelIdFromThreadId(threadId)
   const configuredScope = chatSdkOption<ChatConfig["lockScope"]>(options, "lockScope")
-  const scope = isRuntimeFunction(configuredScope)
+  const scope = typeof configuredScope === "function"
     ? await configuredScope({
         adapter,
         channelId,
@@ -4095,21 +4558,30 @@ async function chatSdkLockKey(adapter: Adapter, threadId: string, options: Agent
   return scope
 }
 
+function chatSteerBurst(options: AgentChatOptions | undefined): number | undefined {
+  const debounceMs = options?.debounceMs
+  if (options?.concurrency === "steer" && typeof debounceMs === "number" && Number.isFinite(debounceMs) && debounceMs >= 0) return debounceMs
+}
+
 function createChatSdkConfig(adapterName: string, adapter: Adapter, state: StateAdapter, options: AgentChatOptions | undefined): ChatConfig {
   const configuredPlaceholderText = options?.loading?.text ?? options?.fallbackStreamingPlaceholderText
-  const fallbackStreamingPlaceholderText = isRuntimeString(configuredPlaceholderText)
-    ? configuredPlaceholderText
+  const fallbackStreamingPlaceholderText = typeof configuredPlaceholderText === "string"
+    ? formatChannelCitationText(configuredPlaceholderText)
     : configuredPlaceholderText === null
       ? null
       : undefined
   const identity: ChatConfig["identity"] =
     options?.identity ?? (options?.transcripts ? ({ author }) => (author.isBot === true ? null : `${adapterName}:${author.userId}`) : undefined)
   const concurrency = chatSdkOption<ChatConfig["concurrency"] | "parallel" | "serial" | "steer">(options, "concurrency")
+  const debounceMs = chatSteerBurst(options)
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
   return objectWithoutUndefined({
     adapters: { [adapterName]: adapter },
     // Steering must reach the running provider instead of waiting in Chat SDK's queue.
-    concurrency: concurrency === "parallel" || concurrency === "steer" ? "concurrent" : concurrency === "serial" ? "queue" : concurrency,
+    // With debounceMs, a burst of messages first starts one handler with the earlier messages as skipped context.
+    concurrency: debounceMs !== undefined
+      ? { debounceMs, strategy: "burst" }
+      : concurrency === "parallel" || concurrency === "steer" ? "concurrent" : concurrency === "serial" ? "queue" : concurrency,
     dedupeTtlMs: chatSdkOption<number>(options, "dedupeTtlMs"),
     fallbackStreamingPlaceholderText,
     identity,
@@ -4124,7 +4596,8 @@ function createChatSdkConfig(adapterName: string, adapter: Adapter, state: State
   }) as ChatConfig
 }
 
-function chatFinalDelivery(options: AgentChatOptions | undefined): "new-message" | undefined {
+function chatFinalDelivery(options: AgentChatOptions | undefined): "new-message" | "placeholder" | undefined {
+  if (options?.final?.delivery === "placeholder" || options?.finalDelivery === "placeholder") return "placeholder"
   if (options?.final?.delivery === "new-message" || options?.finalDelivery === "new-message") return "new-message"
 }
 
@@ -4159,11 +4632,12 @@ const imageAttachmentMimeTypes: Record<string, string> = {
 
 interface ChatMessagePartOptions {
   includeReplyAttachmentInput?: boolean
+  rehydrateAttachment?: (attachment: Attachment) => Attachment
   rejectOversizedTextAttachments?: boolean
 }
 
 function imageAttachmentMediaType(attachment: Attachment): string | undefined {
-  if (attachment.data instanceof Blob && attachment.data.type.startsWith("image/")) return attachment.data.type
+  if (isAttachmentBlob(attachment.data) && attachment.data.type.startsWith("image/")) return attachment.data.type
   for (const path of [attachment.name, attachment.url]) {
     const extension = path?.split(/[?#]/)[0]?.split(".").pop()?.toLowerCase()
     if (extension && imageAttachmentMimeTypes[extension]) return imageAttachmentMimeTypes[extension]
@@ -4172,7 +4646,7 @@ function imageAttachmentMediaType(attachment: Attachment): string | undefined {
 
 function isTextAttachment(attachment: Attachment): boolean {
   if (attachment.type !== "file") return false
-  const mimeType = isRuntimeString(attachment.mimeType) ? attachment.mimeType.split(";")[0]?.trim().toLowerCase() : undefined
+  const mimeType = typeof attachment.mimeType === "string" ? attachment.mimeType.split(";")[0]?.trim().toLowerCase() : undefined
   if (mimeType?.startsWith("text/") || (mimeType && textAttachmentMimeTypes.has(mimeType)) || mimeType?.endsWith("+json") || mimeType?.endsWith("+yaml")) {
     return true
   }
@@ -4181,7 +4655,7 @@ function isTextAttachment(attachment: Attachment): boolean {
 }
 
 function checkedTextAttachmentBytes(value: unknown, options: ChatMessagePartOptions = {}): Uint8Array | undefined {
-  const bytes = value instanceof ArrayBuffer ? new Uint8Array(value) : value instanceof Uint8Array ? value : undefined
+  const bytes = isArrayBufferValue(value) ? new Uint8Array(value) : isUint8ArrayValue(value) ? value : undefined
   if (!bytes) return
   if (bytes.byteLength > chatTextAttachmentMaxBytes) {
     if (!options.rejectOversizedTextAttachments) return
@@ -4191,24 +4665,43 @@ function checkedTextAttachmentBytes(value: unknown, options: ChatMessagePartOpti
 }
 
 function isTextAttachmentOversizeError(error: unknown): boolean {
-  return error instanceof Error && error.message === chatTextAttachmentOversizeMessage
+  if (error instanceof Error) return error.message === chatTextAttachmentOversizeMessage
+  if (typeof error !== "object" || error === null) return false
+  // SAFETY: Runtime object validation establishes the record shape before reading its optional diagnostic message.
+  const message = (error as { message?: unknown }).message
+  return typeof message === "string" && message === chatTextAttachmentOversizeMessage
 }
 
 async function textAttachmentBytes(attachment: Attachment, options: ChatMessagePartOptions = {}): Promise<Uint8Array | undefined> {
-  if (isRuntimeNumber(attachment.size) && attachment.size > chatTextAttachmentMaxBytes) {
+  if (typeof attachment.size === "number" && attachment.size > chatTextAttachmentMaxBytes) {
     if (!options.rejectOversizedTextAttachments) return
     throw agentDiagnostics.AGENT_R0815({ message: chatTextAttachmentOversizeMessage })
   }
-  if (isRuntimeFunction(attachment.fetchData)) {
+  if (typeof attachment.fetchData === "function") {
+    let data: unknown
     try {
-      return checkedTextAttachmentBytes(await attachment.fetchData(), options)
+      data = await attachment.fetchData()
+    } catch {
+      return undefined
+    }
+    if (isAttachmentBlob(data) && data.size > chatTextAttachmentMaxBytes) {
+      if (!options.rejectOversizedTextAttachments) return
+      throw agentDiagnostics.AGENT_R0814({ message: chatTextAttachmentOversizeMessage })
+    }
+    try {
+      if (isAttachmentBlob(data)) return checkedTextAttachmentBytes(new Uint8Array(await data.arrayBuffer()), options)
+      return checkedTextAttachmentBytes(data, options)
     } catch (error) {
       if (isTextAttachmentOversizeError(error)) throw error
       return undefined
     }
   }
-  if (attachment.data instanceof Blob) {
-    return checkedTextAttachmentBytes(await attachment.data.arrayBuffer(), options)
+  if (isAttachmentBlob(attachment.data)) {
+    if (attachment.data.size > chatTextAttachmentMaxBytes) {
+      if (!options.rejectOversizedTextAttachments) return
+      throw agentDiagnostics.AGENT_R0814({ message: chatTextAttachmentOversizeMessage })
+    }
+    return checkedTextAttachmentBytes(new Uint8Array(await attachment.data.arrayBuffer()), options)
   }
   return checkedTextAttachmentBytes(attachment.data, options)
 }
@@ -4230,7 +4723,7 @@ async function textPartFromAttachment(
 }
 
 function attachmentPartFromAttachment(attachment: Attachment, index: number): AttachmentPart | undefined {
-  const declaredMediaType = isRuntimeString(attachment.mimeType) && attachment.mimeType ? attachment.mimeType : undefined
+  const declaredMediaType = typeof attachment.mimeType === "string" && attachment.mimeType ? attachment.mimeType : undefined
   const type =
     declaredMediaType?.startsWith("audio/") || (attachment.type === "audio" && !declaredMediaType)
       ? "audio"
@@ -4239,7 +4732,7 @@ function attachmentPartFromAttachment(attachment: Attachment, index: number): At
         : "file"
   const mediaType = declaredMediaType ?? (type === "image" ? imageAttachmentMediaType(attachment) : undefined)
   const data = isAttachmentData(attachment.data) ? attachment.data : undefined
-  const fetchData = isRuntimeFunction(attachment.fetchData)
+  const fetchData = typeof attachment.fetchData === "function"
     ? async () => {
         try {
           const value = await attachment.fetchData?.()
@@ -4254,7 +4747,7 @@ function attachmentPartFromAttachment(attachment: Attachment, index: number): At
         }
       }
     : undefined
-  const url = isRuntimeString(attachment.url) && attachment.url ? attachment.url : undefined
+  const url = typeof attachment.url === "string" && attachment.url ? attachment.url : undefined
   if (!data && !fetchData && !url) return undefined
   const part = objectWithoutUndefined({
     data,
@@ -4288,8 +4781,8 @@ function replyAttachmentInputPart(part: AttachmentPart, index: number): Attachme
 }
 
 function attachmentFallbackLabel(attachment: Attachment): string {
-  if (isRuntimeString(attachment.type) && attachment.type) return attachment.type
-  if (isRuntimeString(attachment.mimeType) && attachment.mimeType) return attachment.mimeType
+  if (typeof attachment.type === "string" && attachment.type) return attachment.type
+  if (typeof attachment.mimeType === "string" && attachment.mimeType) return attachment.mimeType
   return "file"
 }
 
@@ -4313,7 +4806,8 @@ async function chatMessageParts(message: ChatSdkMessage, options: ChatMessagePar
   if (message.text) {
     parts.push({ id: "text-0", text: message.text, type: "text" })
   }
-  for (const [index, attachment] of message.attachments.entries()) {
+  for (const [index, source] of message.attachments.entries()) {
+    const attachment = options.rehydrateAttachment ? options.rehydrateAttachment(source) : source
     const textPart = await textPartFromAttachment(attachment, index, options)
     if (textPart) {
       parts.push(textPart)
@@ -4415,13 +4909,204 @@ async function chatSdkMessageToUiMessage(
   metadata?: Record<string, unknown>,
   options?: ChatMessagePartOptions,
 ): Promise<UIMessageLike> {
-  return {
+  const uiMessage: UIMessageLike = {
     createdAt: isoDate(message.metadata.dateSent),
     id: message.id,
     ...(metadata ? { metadata } : {}),
     parts: await chatMessagePartsWithReply(message, options),
     role: message.author.isMe ? "assistant" : "user",
   }
+  chatUiMessageSources.set(uiMessage, message)
+  return uiMessage
+}
+
+// Message headers need the Chat SDK author, attachments, and reply that the UI message does not keep.
+const chatUiMessageSources = new WeakMap<UIMessageLike, ChatSdkMessage>()
+const chatReplyQuoteMaxLength = 280
+
+/**
+ * Thread history returns serialized messages without attachment callbacks.
+ * Rebuild image callbacks only when `triggerHistory.maxImages` can send history images again.
+ */
+function chatHistoryPartOptions(thread: Thread, options: AgentChatOptions | undefined): ChatMessagePartOptions {
+  if (!chatTriggerHistoryImages(resolveChatTriggerHistory(options)).maxImages) return {}
+  // SAFETY: Chat SDK adapters may implement this optional method. The Adapter type does not declare it.
+  const adapter = thread.adapter as Adapter & { rehydrateAttachment?: (attachment: Attachment) => Attachment }
+  const rehydrate = adapter.rehydrateAttachment
+  if (typeof rehydrate !== "function") return {}
+  return {
+    rehydrateAttachment(attachment) {
+      const image = attachment.type === "image" || (typeof attachment.mimeType === "string" && attachment.mimeType.startsWith("image/"))
+      if (!image || attachment.fetchData || attachment.data) return attachment
+      try {
+        return rehydrate.call(adapter, attachment)
+      } catch {
+        return attachment
+      }
+    },
+  }
+}
+
+function chatMessageTime(value: unknown): number | undefined {
+  const time = value instanceof Date ? value.getTime() : typeof value === "string" ? Date.parse(value) : Number.NaN
+  return Number.isFinite(time) ? time : undefined
+}
+
+function chatHeaderTimeZone(options: AgentChatOptions | undefined): string {
+  const timeZone = typeof options?.timeZone === "string" && options.timeZone ? options.timeZone : "UTC"
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone })
+    return timeZone
+  } catch {
+    return "UTC"
+  }
+}
+
+function chatHeaderMessageId(id: unknown): string | undefined {
+  return typeof id === "string" && id ? id.split(":").pop() : undefined
+}
+
+function chatHeaderName(value: unknown): string {
+  return String(value ?? "").replace(/[[\]]/g, "").replace(/\s+/g, " ").trim()
+}
+
+function chatHeaderAttachmentLabel(attachment: Attachment): string {
+  const mediaType = typeof attachment.mimeType === "string" ? attachment.mimeType : ""
+  const label = attachment.type === "image" || mediaType.startsWith("image/")
+    ? "photo"
+    : attachment.type === "audio" || mediaType.startsWith("audio/")
+      ? "voice"
+      : attachment.type === "video" || mediaType.startsWith("video/") ? "video" : "file"
+  const uniqueId = attachment.fetchMetadata?.fileUniqueId
+  return typeof uniqueId === "string" && uniqueId ? `${label} ${uniqueId}` : label
+}
+
+function chatHeaderQuote(text: string): string {
+  const quote = text.replace(/\s+/g, " ").trim()
+  return quote.length > chatReplyQuoteMaxLength ? `${quote.slice(0, chatReplyQuoteMaxLength - 1)}…` : quote
+}
+
+type UIMessageLikePart = NonNullable<UIMessageLike["parts"]>[number]
+
+function chatPartType(part: UIMessageLikePart): string | undefined {
+  return typeof part.type === "string" ? part.type : undefined
+}
+
+function chatPartId(part: UIMessageLikePart): string | undefined {
+  return "id" in part && typeof part.id === "string" ? part.id : undefined
+}
+
+function isChatReplyModelPart(part: UIMessageLikePart): boolean {
+  const type = chatPartType(part)
+  return !!type && isChatReplyPartType(type)
+}
+
+function chatReplyLine(replyTo: ChatSdkMessage, timeZone: string, keptIds: Set<string>, shownIds: Set<string>): string {
+  const author = replyTo.author.isMe
+    ? "your"
+    : replyTo.author.isBot === true ? "bot" : `${chatHeaderName(replyTo.author.fullName || replyTo.author.userName || "user")}'s`
+  const time = chatMessageTime(replyTo.metadata.dateSent)
+  const quote = shownIds.has(replyTo.id) ? "(shown above)" : replyTo.text ? `"${chatHeaderQuote(replyTo.text)}"` : ""
+  const media = replyTo.attachments.map((attachment, index) =>
+    `${chatHeaderAttachmentLabel(attachment)}${keptIds.has(`reply-input-attachment-${index + 1}`) ? " attached below" : " (not shown)"}`)
+  return formatChatReplyLine({
+    author,
+    media,
+    messageId: chatHeaderMessageId(replyTo.id) ?? "unknown",
+    quote,
+    time: time === undefined ? undefined : formatChatHeaderTime(time, timeZone, true),
+  })
+}
+
+/**
+ * Steering input reaches a run that has not seen this message's history window, so its reply
+ * line quotes the message it answers instead of pointing to it as shown above.
+ */
+function chatSteeringUiMessage(uiMessage: UIMessageLike, message: ChatSdkMessage, options: AgentChatOptions | undefined): UIMessageLike {
+  if (!message.replyTo || !Array.isArray(uiMessage.parts)) return uiMessage
+  const keptIds = new Set(uiMessage.parts.map(chatPartId).filter((id) => typeof id === "string"))
+  const replyLine = chatReplyLine(message.replyTo, chatHeaderTimeZone(options), keptIds, new Set())
+  return {
+    ...uiMessage,
+    parts: uiMessage.parts.map(part => chatPartType(part) === "data-chat-reply-context"
+      ? { ...part, data: { ...("data" in part && isRecord(part.data) ? part.data : {}), modelText: replyLine } }
+      : part),
+  }
+}
+
+/**
+ * Give the model one readable header per user message and limit history attachments.
+ * Current and queued messages keep every attachment. History keeps only the newest
+ * `triggerHistory.maxImages` images sent within `triggerHistory.maxAgeMs`. The header's
+ * `data.omittedAttachments` names each attachment left out and why, so the Driver can record it.
+ */
+function decorateChatTriggerMessages(
+  thread: Thread,
+  message: ChatSdkMessage,
+  options: AgentChatOptions | undefined,
+  messageContext: MessageContext | undefined,
+  messages: UIMessageLike[],
+): UIMessageLike[] {
+  const timeZone = chatHeaderTimeZone(options)
+  const { maxAgeMs, maxImages } = chatTriggerHistoryImages(resolveChatTriggerHistory(options))
+  const currentTime = chatMessageTime(message.metadata.dateSent) ?? Date.now()
+  const isRecent = (time: number | undefined) => time !== undefined && currentTime - time <= maxAgeMs
+  const retainedIds = new Set([message.id, ...(messageContext?.skipped ?? []).map(item => item.id)].filter(Boolean))
+  const retainedMessages = new Set([message, ...(messageContext?.skipped ?? [])])
+  const shownIds = new Set(messages.filter(item => isRecent(chatMessageTime(item.createdAt))).map(item => item.id).filter((id) => typeof id === "string"))
+  let remainingImages = maxImages
+  const decorated = messages.slice().reverse().map((uiMessage): UIMessageLike => {
+    if (!Array.isArray(uiMessage.parts)) return uiMessage
+    if (uiMessage.role !== "user") return { ...uiMessage, parts: uiMessage.parts.filter(part => !isChatReplyModelPart(part)) }
+    const source = chatUiMessageSources.get(uiMessage)
+    const retained = (!!uiMessage.id && retainedIds.has(uiMessage.id)) || (!!source && retainedMessages.has(source))
+    if (!source) {
+      // A message from an earlier selection already has its header and attachment limit.
+      if (!retained) remainingImages -= uiMessage.parts.filter(part => isAttachmentPart(part) && part.type === "image").length
+      return uiMessage
+    }
+    const parts = uiMessage.parts.filter(part => chatPartType(part) !== chatMessageHeaderPartType)
+    if (!parts.length) return uiMessage
+    const time = chatMessageTime(uiMessage.createdAt)
+    const omittedAttachments: ChatOmittedAttachment[] = []
+    const kept = parts.filter((part) => {
+      if (retained || !isAttachmentPart(part) || chatPartId(part)?.startsWith("reply-input-")) return true
+      const reason = part.type !== "image" ? "not-image" : !isRecent(time) ? "max-age" : remainingImages <= 0 ? "max-images" : undefined
+      if (reason) {
+        omittedAttachments.push({ ...(part.id ? { id: part.id } : {}), mediaType: part.mediaType, ...(part.name ? { name: part.name } : {}), reason })
+        return false
+      }
+      remainingImages--
+      return true
+    })
+    const keptIds = new Set(kept.map(chatPartId).filter((id) => typeof id === "string"))
+    const media = source.attachments.map((attachment, index) => {
+      const label = chatHeaderAttachmentLabel(attachment)
+      return keptIds.has(`attachment-${index + 1}`) ? label : `${label} (not shown)`
+    })
+    const messageId = chatHeaderMessageId(uiMessage.id)
+    const sender = thread.isDM
+      ? undefined
+      : `from ${chatHeaderName(source.author.fullName || source.author.userName || "unknown")} (id ${chatHeaderName(source.author.userId)})`
+    const header = formatChatMessageHeader([
+      time === undefined ? undefined : formatChatHeaderTime(time, timeZone),
+      messageId ? `msg ${messageId}` : undefined,
+      sender,
+      ...media,
+      source.metadata.edited ? "edited" : undefined,
+    ])
+    const replyLine = source.replyTo ? chatReplyLine(source.replyTo, timeZone, keptIds, shownIds) : undefined
+    return {
+      ...uiMessage,
+      parts: [
+        { data: { modelText: header, ...(omittedAttachments.length ? { omittedAttachments } : {}) }, id: "message-header", type: chatMessageHeaderPartType },
+        ...kept.map(part => isChatReplyModelPart(part)
+          ? { ...part, data: { ...("data" in part && isRecord(part.data) ? part.data : {}), modelText: part.type === "data-chat-reply-context" && replyLine ? replyLine : "" } }
+          : part),
+      ],
+    }
+  })
+  return decorated.reverse()
 }
 
 function chatAuthorizationUiMessage(thread: Thread, message: ChatSdkMessage, messageContext?: MessageContext): UIMessageLike {
@@ -4442,10 +5127,10 @@ interface ChatThreadHistoryCache {
 function chatThreadHistoryCache(thread: Thread): ChatThreadHistoryCache | undefined {
   // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
   const history = (thread as { _threadHistory?: unknown })._threadHistory
-  if (!history || !isRuntimeObject(history)) return
+  if (!history || typeof history !== "object") return
   // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
   const getMessages = (history as { getMessages?: unknown }).getMessages
-  if (!isRuntimeFunction(getMessages)) return
+  if (typeof getMessages !== "function") return
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
   return history as ChatThreadHistoryCache
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
@@ -4467,11 +5152,23 @@ async function chatTriggerMessages(
   historyThroughCurrent = false,
   previousMessages?: UIMessageLike[],
 ): Promise<UIMessageLike[]> {
+  const messages = await selectChatTriggerMessages(thread, message, options, messageContext, historyThroughCurrent, previousMessages)
+  return decorateChatTriggerMessages(thread, message, options, messageContext, messages)
+}
+
+async function selectChatTriggerMessages(
+  thread: Thread,
+  message: ChatSdkMessage,
+  options: AgentChatOptions | undefined,
+  messageContext?: MessageContext,
+  historyThroughCurrent = false,
+  previousMessages?: UIMessageLike[],
+): Promise<UIMessageLike[]> {
   const current = await chatSdkMessageToUiMessage(message, chatMessageMetadata(thread, message, messageContext), {
     includeReplyAttachmentInput: true,
     rejectOversizedTextAttachments: true,
   })
-  const queued = options?.concurrency === "queue"
+  const queued = options?.concurrency === "queue" || options?.concurrency === "steer"
     ? await Promise.all((messageContext?.skipped ?? []).map(item => chatSdkMessageToUiMessage(item, undefined, {
         includeReplyAttachmentInput: true,
         rejectOversizedTextAttachments: true,
@@ -4480,6 +5177,7 @@ async function chatTriggerMessages(
   const retained = [...queued, current]
   const limit = chatTriggerHistoryLimit(resolveChatTriggerHistory(options))
   if (!limit) return retained
+  const history = chatHistoryPartOptions(thread, options)
 
   const fetchedNewestFirst: UIMessageLike[] = []
   const boundHistory = historyThroughCurrent || options?.concurrency === "steer"
@@ -4490,13 +5188,13 @@ async function chatTriggerMessages(
       if (!reachedCurrent) {
         if (item.id !== message.id) {
           if (!historyThroughCurrent && unindexedNewestFirst.length < limit) {
-            unindexedNewestFirst.push(await chatSdkMessageToUiMessage(item))
+            unindexedNewestFirst.push(await chatSdkMessageToUiMessage(item, undefined, history))
           }
           continue
         }
         reachedCurrent = true
       }
-      fetchedNewestFirst.push(item.id && message.id && item.id === message.id ? current : await chatSdkMessageToUiMessage(item))
+      fetchedNewestFirst.push(item.id && message.id && item.id === message.id ? current : await chatSdkMessageToUiMessage(item, undefined, history))
       if (fetchedNewestFirst.length >= limit) break
     }
   } catch {}
@@ -4509,7 +5207,7 @@ async function chatTriggerMessages(
     durable = currentIndex >= 0 ? durable.slice(0, currentIndex + 1) : []
   }
   let messages = [
-    ...(await Promise.all(durable.map((item) => (item.id && message.id && item.id === message.id ? current : chatSdkMessageToUiMessage(item))))),
+    ...(await Promise.all(durable.map((item) => (item.id && message.id && item.id === message.id ? current : chatSdkMessageToUiMessage(item, undefined, history))))),
     ...fetchedNewestFirst.slice().reverse(),
   ].reduce<UIMessageLike[]>((deduped, item) => {
     if (!item.id) {
@@ -4608,11 +5306,11 @@ function chatErrorHookArgs(
   abortSignal?: AbortSignal,
   onPost?: () => void,
   invocation?: AgentInvocationReference,
-  errorConsoleLink = false,
+  consoleLink = false,
 ): AgentChatErrorHookArgs<ViteAgentRouteRuntimeConfig> {
   const inputMessage = input?.messages.at(-1)
   // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
-  const metadata = inputMessage?.metadata && isRuntimeObject(inputMessage.metadata) ? (inputMessage.metadata as Record<string, unknown>) : undefined
+  const metadata = inputMessage?.metadata && typeof inputMessage.metadata === "object" && inputMessage.metadata !== null ? (inputMessage.metadata as Record<string, unknown>) : undefined
   return {
     error,
     publicError: toAgentPublicError(error, "http"),
@@ -4627,10 +5325,10 @@ function chatErrorHookArgs(
     toolResults: [...toolResults],
     thread: {
       post: async (postedMessage) => {
-        const consoleUrl = errorConsoleLink ? invocation?.consoleUrl : undefined
+        const consoleUrl = consoleLink ? invocation?.consoleUrl : undefined
         // SAFETY: The error hook accepts the same chat message payloads as postChatMessage.
         const posted = postedMessage as AgentChatMessage
-        const message = consoleUrl && isRuntimeString(postedMessage) && !postedMessage.includes(consoleUrl)
+        const message = consoleUrl && typeof postedMessage === "string" && !postedMessage.includes(consoleUrl)
           ? `${postedMessage}\n\nDetails: ${consoleUrl}`
           : consoleUrl && isTextChatMessage(posted) && !posted.text.includes(consoleUrl)
             ? { ...posted, text: `${posted.text}\n\nDetails: ${consoleUrl}` }
@@ -4645,7 +5343,7 @@ function chatErrorHookArgs(
 }
 
 function isTextChatMessage(message: AgentChatMessage): message is { text: string } {
-  return isRuntimeObject(message) && message !== null && "text" in message && isRuntimeString(message.text)
+  return typeof message === "object" && message !== null && "text" in message && typeof message.text === "string"
 }
 
 function chatMessageDeliveryArtifacts(message: AgentChatMessage): readonly PublishedAgentDeliveryArtifact[] {
@@ -4656,7 +5354,22 @@ function chatMessageDeliveryArtifacts(message: AgentChatMessage): readonly Publi
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
 }
 
+// Chat SDK keeps the triggering message only on the handler's ThreadImpl. Read it by shape, because an adapter can load another copy of `chat`.
+function chatReplyTargetId(thread: Thread): string | undefined {
+  if (!thread.adapter.reply) return undefined
+  const target: unknown = Reflect.get(thread, "_currentMessage")
+  if (!isRecord(target) || target.threadId !== thread.id || (isRecord(target.author) && (target.author.isMe === true || target.author.isBot === true))) return undefined
+  return isChatReplyTargetId(target.id) ? target.id : undefined
+}
+
+/** Answers the triggering message as a native reply when the adapter supports it. */
+async function postChatReply(thread: Thread, message: AdapterPostableMessage): Promise<unknown> {
+  const targetId = chatReplyTargetId(thread)
+  return targetId ? await thread.reply(targetId, message) : await thread.post(message)
+}
+
 async function postChatMessage(thread: Thread, message: AgentChatMessage, abortSignal?: AbortSignal): Promise<void> {
+  message = formatChannelCitationMessage(message)
   if (isAsyncIterable(message)) {
     let markdown = ""
     const stream = (async function* () {
@@ -4671,9 +5384,9 @@ async function postChatMessage(thread: Thread, message: AgentChatMessage, abortS
     await removeAbortedChatDelivery(sent, abortSignal)
     return
   }
-  if (!isRuntimeObject(message) || message === null) {
+  if (typeof message !== "object" || message === null) {
     if (await postDiscordSplitContent(thread, message, abortSignal)) return
-    await removeAbortedChatDelivery(await thread.post(message), abortSignal)
+    await removeAbortedChatDelivery(await postChatReply(thread, message), abortSignal)
     return
   }
 
@@ -4682,12 +5395,12 @@ async function postChatMessage(thread: Thread, message: AgentChatMessage, abortS
     // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
     const postable = isTextChatMessage(message) ? message.text : (message as AdapterPostableMessage)
     if (await postDiscordSplitContent(thread, postable, abortSignal)) return
-    await removeAbortedChatDelivery(await thread.post(postable), abortSignal)
+    await removeAbortedChatDelivery(await postChatReply(thread, postable), abortSignal)
     return
   }
 
   if (isTextChatMessage(message)) {
-    await removeAbortedChatDelivery(await thread.post({ attachments, raw: message.text }), abortSignal)
+    await removeAbortedChatDelivery(await postChatReply(thread, { attachments, raw: message.text }), abortSignal)
     return
   }
 
@@ -4699,7 +5412,7 @@ async function postChatMessage(thread: Thread, message: AgentChatMessage, abortS
   }
   await removeAbortedChatDelivery(
     // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-    await thread.post({
+    await postChatReply(thread, {
       ...postable,
       // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
       attachments: [...(Array.isArray(postable.attachments) ? (postable.attachments as Attachment[]) : []), ...attachments],
@@ -4710,7 +5423,8 @@ async function postChatMessage(thread: Thread, message: AgentChatMessage, abortS
 }
 
 async function replaceManualDeliveryPlaceholder(placeholder: unknown, message: AgentChatMessage): Promise<boolean> {
-  if (!placeholder || !isRuntimeObject(placeholder) || !("edit" in placeholder) || !isRuntimeFunction(placeholder.edit)) return false
+  message = formatChannelCitationMessage(message)
+  if (!placeholder || typeof placeholder !== "object" || !("edit" in placeholder) || typeof placeholder.edit !== "function") return false
   // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
   const target = placeholder as { edit: (message: unknown) => Promise<unknown> }
   if (isAsyncIterable(message)) {
@@ -4719,7 +5433,7 @@ async function replaceManualDeliveryPlaceholder(placeholder: unknown, message: A
     await target.edit({ markdown })
     return true
   }
-  if (!isRuntimeObject(message) || message === null) {
+  if (typeof message !== "object" || message === null) {
     await target.edit(message)
     return true
   }
@@ -4730,7 +5444,7 @@ async function replaceManualDeliveryPlaceholder(placeholder: unknown, message: A
 
 async function deleteManualDeliveryPlaceholder(placeholder: unknown): Promise<void> {
   const message = "Manual chat delivery could not remove its placeholder."
-  if (!placeholder || !isRuntimeObject(placeholder) || !("delete" in placeholder) || !isRuntimeFunction(placeholder.delete)) {
+  if (!placeholder || typeof placeholder !== "object" || !("delete" in placeholder) || typeof placeholder.delete !== "function") {
     throw agentDiagnostics.AGENT_R0818({ message: message })
   }
   try {
@@ -4795,11 +5509,11 @@ export async function postChatErrorFallback(
     chatErrorHookArgs(thread, message, input, run, error, toolResults, fallbackResolutionAbort?.signal, () => {
       callbackDelivered = true
       resolveCallbackDelivery?.()
-    }, invocation, options?.errorConsoleLink),
+    }, invocation, options?.consoleLink),
     () => callbackDelivered,
     (resolution) => enforceChatInvocationTimeout(resolution, fallbackResolutionTimeout, fallbackResolutionAbort),
   )
-  const fallback = isRuntimeFunction(options?.errorFallbackText)
+  const fallback = typeof options?.errorFallbackText === "function"
     ? await Promise.race([fallbackResolution, callbackDelivery.then(() => undefined)])
     : await fallbackResolution
   if (callbackDelivered) fallbackResolutionAbort?.abort()
@@ -4816,6 +5530,8 @@ export async function postChatErrorFallback(
   }
   const fallbackPlaceholder = manualDelivery?.placeholderCleanup ? undefined : manualDelivery?.placeholder
   const fallbackDeliveryAbort = maximumInvocationDeadline === undefined ? undefined : new AbortController()
+  const transcript = transcriptThreads.get(thread)
+  let fallbackPost: unknown
   const fallbackDelivery = (async (): Promise<boolean> => {
     if (!fallback) {
       if (fallbackPlaceholder) await deleteManualDeliveryPlaceholder(fallbackPlaceholder)
@@ -4823,20 +5539,33 @@ export async function postChatErrorFallback(
     }
     if (await deliverToManualDeliveryPlaceholder(fallbackPlaceholder, fallback)) return true
     fallbackDeliveryAbort?.signal.throwIfAborted()
-    const sent = await thread.post(fallback).catch(() => undefined)
+    // Record only after accepting the provider delivery; a late post is deleted below.
+    const sent = await (transcript?.thread ?? thread).post(fallback).catch(() => undefined)
     if (!sent) return false
     if (fallbackDeliveryAbort?.signal.aborted) {
       await deleteManualDeliveryPlaceholder(sent)
       fallbackDeliveryAbort.signal.throwIfAborted()
     }
+    fallbackPost = sent
     return true
   })()
-  if (maximumInvocationDeadline === undefined) return await fallbackDelivery
-  return await enforceChatInvocationTimeout(
-    fallbackDelivery,
-    Math.max(0, maximumInvocationDeadline + cloudflareChatFallbackTimeoutMs - Date.now()),
-    fallbackDeliveryAbort,
-  ).catch(() => false)
+  const delivered = maximumInvocationDeadline === undefined
+    ? await fallbackDelivery
+    : await enforceChatInvocationTimeout(
+        fallbackDelivery,
+        Math.max(0, maximumInvocationDeadline + cloudflareChatFallbackTimeoutMs - Date.now()),
+        fallbackDeliveryAbort,
+      ).catch(() => false)
+  if (delivered && fallback && fallbackPost && transcript) {
+    await transcript.recorder.outbound(
+      transcript.thread.adapter,
+      transcript.thread.id,
+      isRecord(fallbackPost) && typeof fallbackPost.id === "string" ? fallbackPost.id : undefined,
+      fallback,
+      transcript.userKey,
+    )
+  }
+  return delivered
 }
 
 function createChatFinishExtension(
@@ -4909,11 +5638,11 @@ async function collectAbortableChatMessage(message: AsyncIterable<string>, abort
 }
 
 function captureStaticChatFinishMessage(message: AgentChatMessage, capture: ChatFinishDeliveryCapture): void {
-  const content = isRuntimeString(message)
+  const content = typeof message === "string"
     ? message
     : isTextChatMessage(message)
       ? message.text
-      : isRuntimeObject(message) && "markdown" in message && isRuntimeString(message.markdown)
+      : typeof message === "object" && message !== null && "markdown" in message && typeof message.markdown === "string"
         ? message.markdown
         : undefined
   if (content === undefined) return
@@ -4987,13 +5716,13 @@ async function flushChatFinishExtensionMessages(
   chat: AgentChatQueuedFinishExtension,
   manualDelivery: ManualChatDeliveryState,
   waitUntil: AgentWaitUntil,
-  finalDelivery?: "new-message",
+  finalDelivery?: "new-message" | "placeholder",
   abortSignal?: AbortSignal,
 ): Promise<void> {
   const messages = chat[chatFinishMessagesKey].splice(0)
   for (const [index, queued] of messages.entries()) {
     const callbacks = queued.directCallback ? [queued.directCallback, ...queued.callbacks] : queued.callbacks
-    let { message } = queued
+    let message = formatChannelCitationMessage(queued.message)
     const capture: ChatFinishDeliveryCapture = { content: "", truncated: false }
     if (isAsyncIterable(message) && callbacks.length) {
       message = captureStreamedChatFinishMessage(message, capture)
@@ -5017,6 +5746,18 @@ async function flushChatFinishExtensionMessages(
           abortSignal?.throwIfAborted()
         }
         const placeholder = manualDelivery.placeholder
+        if (finalDelivery === "placeholder") {
+          const deliveredToPlaceholder = await deliverToManualDeliveryPlaceholder(placeholder, message)
+          if (deliveredToPlaceholder) {
+            if (manualDelivery.placeholder === placeholder) manualDelivery.placeholder = undefined
+            await settleChatFinishDeliveryCallbacks(callbacks, capture)
+            continue
+          }
+          if (manualDelivery.placeholder === placeholder) manualDelivery.placeholder = undefined
+          await postChatMessage(thread, message, abortSignal)
+          await settleChatFinishDeliveryCallbacks(callbacks, capture)
+          continue
+        }
         if (finalDelivery === "new-message") {
           let posted = false
           try {
@@ -5139,6 +5880,7 @@ async function isChatMessageAuthorized(
   message: ChatSdkMessage,
   input: AgentRunInput,
   run: AgentRunMetadata | undefined,
+  simulated: boolean,
   messageContext?: MessageContext,
 ): Promise<AgentInvoker | undefined> {
   const invocationContext = createAgentInvocationContextStore(input.context)
@@ -5156,11 +5898,11 @@ async function isChatMessageAuthorized(
     if (!accessOptions.chat) continue
     const result = await accessOptions.chat.resolve({
       ...context,
-      actor: invoker,
       invoker,
       input: accessChatInput(thread, message, messageContext),
       provider: chatRegistrationOrigin(registration),
       request: context.request,
+      simulated,
       webhook: registration,
     })
     if (result === false) return
@@ -5208,6 +5950,56 @@ interface InlineChatTurn {
   settleDelivery?: (delivery: AgentChannelDeliveryTracker) => Promise<void>
   steeredDeliveries?: AgentChannelDeliveryTracker[]
   runId?: string
+  threadId: string
+}
+
+const chatWrapUpBeforeMs = 120_000
+const chatWrapUpMinimumTimeoutMs = 300_000
+const chatWrapUpFirstRetryMs = 50
+const chatWrapUpMaximumRetryMs = 5_000
+
+/** Steers a running chat Invocation to answer with what it has, `beforeMs` before its timeout cancels it. */
+interface ChatWrapUpTimer {
+  cancel: () => void
+}
+
+function scheduleChatWrapUp(
+  runId: string | undefined,
+  timeout: number | undefined,
+  option: false | AgentChatWrapUpOptions | undefined,
+): ChatWrapUpTimer | undefined {
+  if (!runId || timeout === undefined || option === false) return
+  if (!option && timeout < chatWrapUpMinimumTimeoutMs) return
+  const beforeMs = typeof option?.beforeMs === "number" ? option.beforeMs : chatWrapUpBeforeMs
+  if (!(beforeMs > 0) || beforeMs >= timeout) return
+  const minutes = Math.max(1, Math.round(beforeMs / 60_000))
+  const prompt = typeof option?.prompt === "string"
+    ? option.prompt
+    : `Time check from the host: this run is stopped in about ${minutes} minute${minutes === 1 ? "" : "s"}. Stop investigating and send your final reply now with what you found, what is still unverified, and what to check next.`
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let cancelled = false
+  let retryMs = chatWrapUpFirstRetryMs
+  const deadline = Date.now() + timeout
+  const steer = async (): Promise<void> => {
+    if (cancelled) return
+    // Driver setup can register its input handler just after this timer fires.
+    // Retry that transient state, while leaving unsupported Drivers alone.
+    // A Driver that never registers one would otherwise be polled until the timeout, so back off.
+    const outcome = await sendAgentInvocationInput(runId, { prompt }, { mode: "steer" }).catch(() => "unavailable" as const)
+    if (!cancelled && outcome === "unavailable" && Date.now() < deadline) {
+      timer = setTimeout(() => void steer(), Math.min(retryMs, Math.max(1, deadline - Date.now())))
+      timer.unref?.()
+      retryMs = Math.min(retryMs * 2, chatWrapUpMaximumRetryMs)
+    }
+  }
+  timer = setTimeout(() => void steer(), timeout - beforeMs)
+  timer.unref?.()
+  return {
+    cancel() {
+      cancelled = true
+      if (timer) clearTimeout(timer)
+    },
+  }
 }
 
 const inlineChatTurns = new Map<string, InlineChatTurn>()
@@ -5247,10 +6039,17 @@ async function admitChatSdkMessage(
   deliveryKind: AgentMessageDeliveryKind,
   options: AgentChatOptions | undefined,
   delivery: AgentChannelDeliveryTracker,
+  state: { keyPrefix: string; state: StateAdapter },
+  simulated: boolean,
   messageContext?: MessageContext,
   historyThroughCurrent = false,
   inlineKey?: string,
 ) {
+  // The Chat SDK skips the Agent's own messages. Other bots can loop with the Agent, so they need `allowBots`.
+  if (message.author.isBot === true && options?.allowBots !== true) {
+    await recordChannelDeliveryEvidence(delivery, { reason: "bot-author", type: "rejected" })
+    return
+  }
   let input = createChatTriggerInput(
     chatRegistrationOrigin(registration),
     thread,
@@ -5265,7 +6064,7 @@ async function admitChatSdkMessage(
   // owner and thread namespaces stable so delivery retries retain their journal
   // identity even when several threads share the steering lock scope.
   if (inlineKey && input.run) input.run = { ...input.run, runId: JSON.stringify([inlineKey, thread.id, input.run.runId]) }
-  if (isRuntimeNumber(options?.timeout) && Number.isFinite(options.timeout) && options.timeout > 0) {
+  if (typeof options?.timeout === "number" && Number.isFinite(options.timeout) && options.timeout > 0) {
     input.timeout = options.timeout
   }
   const authorizationInput = await withParsedAgentMessageMeta(
@@ -5274,16 +6073,16 @@ async function admitChatSdkMessage(
     createChatMessageTriggerInput(options || {}, input).input,
     input.run,
   )
-  const invoker = await isChatMessageAuthorized(agent, context, registration, thread, message, authorizationInput, input.run, messageContext)
+  const invoker = await isChatMessageAuthorized(agent, context, registration, thread, message, authorizationInput, input.run, simulated, messageContext)
   if (!invoker) {
-    await recordChannelDeliveryEvidence(delivery, { type: "rejected" })
+    await recordChannelDeliveryEvidence(delivery, { reason: "unauthorized", type: "rejected" })
     return
   }
   const parsedChannelContext = authorizationInput.context?.channel
   input = withAgentInvokerRunAnnotation({
     ...input,
     context: authorizationInput.context,
-    ...(isRuntimeObject(parsedChannelContext) && isRuntimeObject(parsedChannelContext.meta) ? { meta: parsedChannelContext.meta } : {}),
+    ...(typeof parsedChannelContext === "object" && parsedChannelContext !== null && typeof parsedChannelContext.meta === "object" && parsedChannelContext.meta !== null ? { meta: parsedChannelContext.meta } : {}),
   }, invoker)
 
   const messages = scopeCurrentChatUiMessage(
@@ -5293,12 +6092,13 @@ async function admitChatSdkMessage(
   )
   const currentMessage = message.id ? messages.find((item) => item.id === message.id) : messages.at(-1)
   if (!currentMessage || !Array.isArray(currentMessage.parts) || currentMessage.parts.length === 0) {
-    await recordChannelDeliveryEvidence(delivery, { type: "rejected" })
+    await recordChannelDeliveryEvidence(delivery, { reason: "empty", type: "rejected" })
     return
   }
   const filter = options?.filter
   if (filter) {
-    const [current] = uiMessagesToAgentMessages([currentMessage])
+    // The message header is model input. Filters receive the message as the platform sent it.
+    const [current] = uiMessagesToAgentMessages([{ ...currentMessage, parts: currentMessage.parts.filter(part => chatPartType(part) !== chatMessageHeaderPartType) }])
     if (
       !current ||
       !(await filter({
@@ -5311,11 +6111,15 @@ async function admitChatSdkMessage(
         },
       }))
     ) {
-      await recordChannelDeliveryEvidence(delivery, { type: "rejected" })
+      await recordChannelDeliveryEvidence(delivery, { reason: "filtered", type: "rejected" })
       return
     }
   }
 
+  if (thread.adapter.name === "slack" && !interruptedChatRetryAttempt(message.id) && !await acceptChannelFormAnswer(state, thread, message)) {
+    await recordChannelDeliveryEvidence(delivery, { reason: "unhandled", type: "rejected" })
+    return
+  }
   return { input, invoker, messages, currentMessage }
 }
 
@@ -5338,11 +6142,15 @@ interface InterruptedChatRecord {
   channelId?: string
   message: ReturnType<Message["toJSON"]>
   placeholderId?: string
+  /** A failed retry dispatch must not deliver or record this recovery notice again. */
+  recoveryNoticeId?: string
   /** Durable, one-shot replay reservation. It must never expire into another dispatch. */
   recoveryToken?: string
   runId: string
   startedAt: string
   threadId: string
+  /** Message.toJSON omits the resolved transcript identity. Null preserves an explicit opt-out. */
+  transcriptUserKey?: string | null
 }
 
 export interface DrainInlineChatInvocationsOptions {
@@ -5359,7 +6167,6 @@ export interface DrainInlineChatInvocationsResult {
 }
 
 const inlineChatInvocations = new Set<InlineChatInvocation>()
-const interruptedChatRetrySuffix = "#vitehub-retry"
 const interruptedChatRetryNote = "[Retry after interruption] A server restart interrupted the previous attempt at this request. Before creating branches, commits, pull requests, comments, or messages, check whether the previous attempt already did it and reuse its results."
 
 function hostRestartedError(retry: "pending" | "exhausted"): ViteHubError<"HOST_RESTARTED", { retry: "pending" | "exhausted" }> {
@@ -5390,7 +6197,7 @@ async function updateInterruptedChatIndex(
     lock = await state.acquireLock(`${key}:lock`, 10_000).catch(() => null)
     if (!lock) await new Promise(resolve => setTimeout(resolve, 100))
   }
-  if (!lock) throw new Error("Could not acquire the interrupted chat index lock.")
+  if (!lock) throw agentDiagnostics.AGENT_CHAT_RECOVERY_INDEX_CONFLICT({ step: "acquire" })
   try {
     const current = await state.get(key)
     // SAFETY: This private index is written only with InterruptedChatRecord values below.
@@ -5399,7 +6206,7 @@ async function updateInterruptedChatIndex(
     const committed = await mutationState.mutateWithLock(lock, [Object.keys(records).length
       ? { type: "set", key, value: records }
       : { type: "delete", key }])
-    if (!committed) throw new Error("Lost the interrupted chat index lock before committing.")
+    if (!committed) throw agentDiagnostics.AGENT_CHAT_RECOVERY_INDEX_CONFLICT({ step: "commit" })
   }
   finally {
     await state.releaseLock(lock).catch(() => undefined)
@@ -5407,7 +6214,7 @@ async function updateInterruptedChatIndex(
 }
 
 function interruptedChatRetryAttempt(messageId: unknown): number {
-  return isRuntimeString(messageId) ? messageId.split(interruptedChatRetrySuffix).length - 1 : 0
+  return typeof messageId === "string" ? messageId.split(interruptedChatRetrySuffix).length - 1 : 0
 }
 
 function registerInlineChatInvocation(options: {
@@ -5434,7 +6241,7 @@ function registerInlineChatInvocation(options: {
     },
     setPlaceholder(placeholder) {
       const placeholderId = isRecord(placeholder) ? placeholder.id : undefined
-      if (!runId || !isRuntimeString(placeholderId)) return
+      if (!runId || typeof placeholderId !== "string") return
       entry.persisted = entry.persisted
         .then(() => updateInterruptedChatIndex(state, keyPrefix, (records) => {
           if (records[runId]) records[runId] = { ...records[runId], placeholderId }
@@ -5453,7 +6260,7 @@ function registerInlineChatInvocation(options: {
       })
     },
   }
-  if (runId && isRuntimeFunction(serialize)) {
+  if (runId && typeof serialize === "function") {
     entry.persisted = updateInterruptedChatIndex(state, keyPrefix, (records) => {
       // Once the retry is persisted, it owns recovery even if this process restarts again.
       if (interruptedChatRetryAttempt(message.id) > 0) {
@@ -5468,6 +6275,7 @@ function registerInlineChatInvocation(options: {
         runId,
         startedAt: new Date().toISOString(),
         threadId: message.threadId,
+        transcriptUserKey: message.userKey ?? null,
       }
     }).catch(logError)
   }
@@ -5513,15 +6321,17 @@ async function interruptedChatFallbackText(
 
 async function resumeInterruptedChatInvocation(options: {
   adapter: Adapter
+  adapterName: string
   agent: AgentInput<ViteAgentRouteRuntimeContext>
   agentName: string
   chat: Chat
   chatOptions: AgentChatOptions | undefined
   record: InterruptedChatRecord
+  persistNotice: (messageId: string) => Promise<void>
   waitUntil: ViteAgentRouteRuntimeContext["waitUntil"]
 }): Promise<boolean> {
-  const { adapter, agent, agentName, chat, chatOptions, record, waitUntil } = options
-  if (!isRecord(record) || !isRuntimeString(record.threadId) || !isRecord(record.message) || !isRuntimeString(record.message.id)) return false
+  const { adapter, adapterName, agent, agentName, chat, chatOptions, persistNotice, record, waitUntil } = options
+  if (!isRecord(record) || typeof record.threadId !== "string" || !isRecord(record.message) || typeof record.message.id !== "string") return false
   // SAFETY: Agent Definitions expose the invocation journal; only its optional summary reader is used.
   const invocations = isRecord(agent) && isRecord(agent.invocations) ? agent.invocations as { getSummary?: (id: string) => unknown } : undefined
   const summary = await Promise.resolve()
@@ -5533,11 +6343,24 @@ async function resumeInterruptedChatInvocation(options: {
   const thread = chat.thread(record.threadId)
   const exhausted = Boolean(record.recoveryToken) || interruptedChatRetryAttempt(record.message.id) >= 1
   const notice = await interruptedChatFallbackText(chatOptions, thread, message, exhausted ? "exhausted" : "pending")
-  if (notice) {
-    const edited = isRuntimeString(record.placeholderId)
-      ? await Promise.resolve(adapter.editMessage(record.threadId, record.placeholderId, notice)).then(() => true, () => false)
-      : false
-    if (!edited) await thread.post(notice)
+  if (notice && !record.recoveryNoticeId) {
+    const recorder = transcriptRecorders.get(chat)
+    let userKey = record.transcriptUserKey
+    if (recorder && userKey === undefined) {
+      // Records from older hosts did not retain the identity resolved during inbound dispatch.
+      try {
+        userKey = chatOptions?.identity
+          ? await chatOptions.identity({ adapter: adapter.name, author: message.author, message })
+          : message.author.isBot ? null : `${adapterName}:${message.author.userId}`
+      }
+      catch { userKey = null }
+    }
+    const editedId = typeof record.placeholderId === "string"
+      ? await Promise.resolve(adapter.editMessage(record.threadId, record.placeholderId, notice)).then(() => record.placeholderId, () => undefined)
+      : undefined
+    const messageId = editedId ?? (await thread.post(notice)).id
+    await recorder?.outbound(adapter, record.threadId, messageId, notice, userKey ?? null)
+    await persistNotice(messageId)
   }
   if (exhausted) return true
   const retry = Message.fromJSON({
@@ -5580,7 +6403,7 @@ async function resumeInterruptedChatInvocations(
     if (isRecord(current)) {
       for (const record of Object.values(current)) {
         if (!isRecord(record) || record.agentName !== agentName || record.channelId !== registration.channelId) continue
-        if (!isRuntimeString(record.startedAt) || !(Date.parse(record.startedAt) < recoveryBefore)) continue
+        if (!await isInterruptedChatRecord(agent.invocations, agentName, record, recoveryBefore)) continue
         records.push(record)
       }
     }
@@ -5602,7 +6425,17 @@ async function resumeInterruptedChatInvocations(
         claimed = true
       })
       if (!claimed) return
-      const accepted = await resumeInterruptedChatInvocation({ adapter, agent, agentName, chat, chatOptions, record, waitUntil: context.waitUntil })
+      const accepted = await resumeInterruptedChatInvocation({
+        adapter, adapterName, agent, agentName, chat, chatOptions, record, waitUntil: context.waitUntil,
+        async persistNotice(messageId) {
+          // Keep the delivered id when a failed dispatch below releases its replay reservation.
+          record.recoveryNoticeId = messageId
+          await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, (current) => {
+            if (current[record.runId]?.recoveryToken !== recoveryToken) throw agentDiagnostics.AGENT_CHAT_RECOVERY_INDEX_CONFLICT({ step: "owner" })
+            current[record.runId] = { ...current[record.runId], recoveryNoticeId: messageId }
+          })
+        },
+      })
         .catch(error => console.error("[vitehub] Interrupted chat invocation could not be resumed.", error))
       await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, (current) => {
         // The retry's admission or another startup may already own this record.
@@ -5615,6 +6448,29 @@ async function resumeInterruptedChatInvocations(
   }
 }
 
+/**
+ * A chat record is interrupted when it started before this process and no live run holds the journal claim of its
+ * Invocation. Processes can share one journal and one State, so a record from before this process can belong to a
+ * live run in another process. Without a journal record, only the start time is known.
+ */
+async function isInterruptedChatRecord(
+  invocations: unknown,
+  agentName: string,
+  record: InterruptedChatRecord,
+  recoveryBefore: number,
+): Promise<boolean> {
+  if (typeof record.startedAt !== "string" || !(Date.parse(record.startedAt) < recoveryBefore)) return false
+  if (!isAgentInvocations(invocations) || typeof record.runId !== "string") return true
+  try {
+    return await agentInvocationClaimState(invocations, await agentInvocationId(record.runId, agentName)) !== "held"
+  }
+  catch (error) {
+    // Keep the start time test, so a journal failure does not stop the recovery of the other records.
+    console.error("[vitehub] Interrupted chat invocation claim check failed. The start time decides.", error)
+    return true
+  }
+}
+
 async function handleChatSdkMessage(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
   context: ViteAgentRouteRuntimeContext,
@@ -5624,11 +6480,13 @@ async function handleChatSdkMessage(
   deliveryKind: AgentMessageDeliveryKind,
   options: AgentChatOptions | undefined,
   state: { keyPrefix: string; state: StateAdapter; workflowCustodySupported?: boolean; reconciliationWaitUntil?: AgentWaitUntil },
-  messageContext?: MessageContext,
-  maximumInvocationDeadline?: number,
-  historyThroughCurrent = false,
-  durableSteerScope?: string,
+  simulated: boolean,
+    messageContext?: MessageContext,
+    maximumInvocationDeadline?: number,
+    historyThroughCurrent = false,
+    durableSteerScope?: string,
   admitted?: ChatSdkMessageAdmission,
+  batchDeliveryIds: string[] = [],
 ): Promise<void> {
   const delivery =
     agentChannelDeliveryTracker(context) ||
@@ -5657,6 +6515,7 @@ async function handleChatSdkMessage(
   let durableHandoff = false
   let chatFinish: AgentChatQueuedFinishExtension | undefined
   let inlineTurn: InlineChatTurn | undefined
+  let wrapUpTimer: ChatWrapUpTimer | undefined
   let inlineOwnershipAbort: AbortController | undefined
   let inlineRestartEntry: InlineChatInvocation | undefined
   const inlineScope = options?.concurrency === "steer" ? `${state.keyPrefix}inline-steer:${durableSteerScope ?? thread.id}` : undefined
@@ -5664,7 +6523,7 @@ async function handleChatSdkMessage(
   try {
     if (inlineScope) inlineKey = `${await resolveWebhookStateBackendId(state.state)}:${inlineScope}`
     const admission = admitted || await admitChatSdkMessage(
-      agent, context, registration, thread, message, deliveryKind, options, delivery,
+      agent, context, registration, thread, message, deliveryKind, options, delivery, state, simulated,
       messageContext, historyThroughCurrent, inlineKey,
     )
     if (!admission) return
@@ -5685,6 +6544,13 @@ async function handleChatSdkMessage(
         ? maximumInvocationDeadline
         : Math.min(configuredWaitDeadline, maximumInvocationDeadline ?? Infinity)
       let waitedForActiveTurn = false
+      // Record each deferral once. The loop below polls while the active run gets ready.
+      let lastDeferral: string | undefined
+      const recordSteerDeferral = async (runId: string, reason: string) => {
+        if (lastDeferral === `${runId}:${reason}`) return
+        lastDeferral = `${runId}:${reason}`
+        await recordChannelDeliveryEvidence(delivery, { reason, runId, type: "steer.deferred" })
+      }
       while (!inlineTurn) {
         const active = inlineChatTurns.get(inlineKey)
         if (!active) {
@@ -5713,23 +6579,36 @@ async function handleChatSdkMessage(
               if (!ownershipLost) await state.state.releaseLock(ownerLock).catch(() => undefined)
             },
             invoker,
+            threadId: thread.id,
           }
           inlineChatTurns.set(inlineKey, inlineTurn)
           break
         }
         waitedForActiveTurn = true
-        if (active.runId && sameInlineInvoker(active.invoker, invoker)) {
-          const [steerMessage] = uiMessagesToAgentMessages([currentMessage])
+        // A participant's message steers as input only. The active run keeps its invoker.
+        const steersActiveTurn = sameInlineInvoker(active.invoker, invoker) ||
+          (options?.steerFromParticipants === true && active.threadId === thread.id && message.author.isBot !== true)
+        if (active.runId && steersActiveTurn) {
+          const [steerMessage] = uiMessagesToAgentMessages([chatSteeringUiMessage(currentMessage, message, options)])
           const activeRunId = active.runId
           // Once submitted, only the Driver can determine whether input was accepted.
           let timeoutEvidence: Promise<void> | undefined
-          const submitted = (active.steering ?? Promise.resolve()).then(() => {
+          let deferralReason: string | undefined
+          const submitted = (active.steering ?? Promise.resolve()).then(async () => {
             if (!inlineKey || inlineChatTurns.get(inlineKey) !== active) return "unavailable" as const
-            return steerMessage
-              ? sendAgentInvocationInput(activeRunId, { message: steerMessage, messages: [steerMessage] }, { mode: "steer" })
-              : "unsupported" as const
+            if (agentInvocationInputSupport(activeRunId).steer === false) return "unavailable" as const
+            if (!steerMessage) return "unsupported" as const
+            const { outcome, reason } = await sendAgentInvocationInputResult(activeRunId, { message: steerMessage, messages: [steerMessage] }, { mode: "steer" })
+            deferralReason = reason
+            return outcome
           })
           active.steering = submitted.then(() => undefined, () => undefined)
+          const steerAttempt = { deliveryId: delivery.delivery.id, messageId: message.id }
+          const observation = submitted.then(
+            result => recordChatSteerAttempt(agent, context, activeRunId, { ...steerAttempt, ...chatSteerOutcome(result, deferralReason) }),
+            (error: unknown) => recordChatSteerAttempt(agent, context, activeRunId, { ...steerAttempt, outcome: "failed", reason: channelDeliveryError(error) }),
+          )
+          state.reconciliationWaitUntil?.(observation)
           const submission = submitted.then(async (result) => {
             await timeoutEvidence
             if (result === "accepted") {
@@ -5777,13 +6656,14 @@ async function handleChatSdkMessage(
                 // Retain the claim on this turn so late duplicate continuations
                 // observe the same result even after the successor has finished.
                 fallback = (async () => {
+                  await recordSteerDeferral(activeRunId, deferralReason ?? result)
                   try {
                     await waitForInlineChatTurn(active, maximumInvocationDeadline)
                   } catch (error) {
                     await recordChannelDeliveryEvidence(delivery, { error: channelDeliveryError(error), type: "failed" })
                     return
                   }
-                  await handleChatSdkMessage(agent, context, registration, sourceThread, message, deliveryKind, options, state, messageContext, maximumInvocationDeadline, true, durableSteerScope)
+                  await handleChatSdkMessage(agent, context, registration, sourceThread, message, deliveryKind, options, state, simulated, messageContext, maximumInvocationDeadline, true, durableSteerScope)
                 })()
                 fallbacks.set(deliveryId, fallback)
               }
@@ -5800,9 +6680,12 @@ async function handleChatSdkMessage(
             })
             return
           }
+          // The Driver did not take the input. Unsupported input runs after the active run; unavailable input tries again.
+          await recordSteerDeferral(activeRunId, deferralReason ?? outcome)
           if (outcome === "unsupported") await waitForInlineChatTurn(active, inlineWaitDeadline)
           else await pollInlineChatTurn(active, inlineWaitDeadline)
         } else {
+          if (active.runId) await recordSteerDeferral(active.runId, "not-invoker")
           await pollInlineChatTurn(active, inlineWaitDeadline)
         }
       }
@@ -5814,7 +6697,7 @@ async function handleChatSdkMessage(
         )
         currentMessage = message.id ? messages.find(item => item.id === message.id) : messages.at(-1)
         if (!currentMessage || !Array.isArray(currentMessage.parts) || currentMessage.parts.length === 0) {
-          await recordChannelDeliveryEvidence(delivery, { type: "rejected" })
+          await recordChannelDeliveryEvidence(delivery, { reason: "empty", type: "rejected" })
           return
         }
       }
@@ -5853,6 +6736,10 @@ async function handleChatSdkMessage(
       runId: run?.runId,
     })
     invocationStarted = true
+    if (options?.transcripts) {
+      // Unlike an inbound transcript, this proves the Channel admitted an Invocation in the thread.
+      await state.state.set(channelTranscriptAdmissionKey(state.keyPrefix, thread.id), true).catch(() => undefined)
+    }
     const runContext = {
       ...context,
       ...(invocation.run ? { run: invocation.run } : {}),
@@ -5905,7 +6792,7 @@ async function handleChatSdkMessage(
       let workflowRunContext = runContext
       let workflowSettlementError: DurableSteerQueueMessage["settlementError"]
       let workflowSettlementStatus: DurableSteerQueueMessage["settlementStatus"]
-      if (steerKey) workflowInput = await portableAgentWorkflowInput(workflowInput)
+      if (steerKey) workflowInput = await portableAgentWorkflowInput(workflowInput, run?.messageId)
       const currentErrorDelivery: DurableSteerErrorDelivery = {
         capabilities: workflowCapabilities,
         input: workflowInput,
@@ -5913,6 +6800,7 @@ async function handleChatSdkMessage(
           ...(message.id ? { id: message.id } : {}),
           text: message.text,
           threadId: message.threadId,
+          userKey: message.userKey ?? null,
         },
         requestUrl: workflowRequestUrl,
         ...(run ? { run } : {}),
@@ -5958,7 +6846,7 @@ async function handleChatSdkMessage(
             expiresAt: Number.MAX_SAFE_INTEGER,
             message: {
               capabilities: workflowCapabilities,
-              deliveryIds: coalesceHead ? deliveryIds : [],
+              deliveryIds: coalesceHead ? [...new Set([...deliveryIds, ...batchDeliveryIds])] : batchDeliveryIds,
               errorDeliveries: coalesceHead
                 ? mergeDurableSteerErrorDeliveries(previous?.message?.errorDeliveries, [currentErrorDelivery])
                 : [currentErrorDelivery],
@@ -6021,7 +6909,7 @@ async function handleChatSdkMessage(
                 expiresAt: Number.MAX_SAFE_INTEGER,
                 message: {
                   capabilities: workflowCapabilities,
-                  deliveryIds: [],
+                  deliveryIds: batchDeliveryIds,
                   errorDeliveries: [currentErrorDelivery],
                   input: workflowInput,
                   invokerKey: workflowInvokerKey,
@@ -6069,7 +6957,7 @@ async function handleChatSdkMessage(
               queue: steerQueue,
               pendingQueue: durableSteerPendingQueue(steerQueue),
               ttlMs: steerTtlMs,
-              deliveryIds: sameInvoker ? deliveryIds : durableSteerMergedDeliveryIds(reclaimedMessage, recoveredPrimaryDeliveryId),
+              deliveryIds: sameInvoker ? [...new Set([...deliveryIds, ...batchDeliveryIds])] : durableSteerMergedDeliveryIds(reclaimedMessage, recoveredPrimaryDeliveryId),
             },
           }
         }
@@ -6139,7 +7027,7 @@ async function handleChatSdkMessage(
           ? restoreParsedAgentMessageMeta(agent, workflowInput, workflowRun, workflowInputHasParsedMessageMeta)
           : workflowInput
         // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-        await runAgent(agent as never, workflowRunContext as never, workflowStartInput as never)
+        await runAgentWithContext(agent as never, workflowRunContext as never, workflowStartInput as never)
         durableHandoff = true
         if (steerStartOwnershipLost && steerLock && !(await state.state.extendLock(steerLock, steerTtlMs))) {
           throw agentDiagnostics.AGENT_R0827({ message: "[vitehub] Durable steered Channel delivery lost ownership while its Agent Workflow was starting." })
@@ -6250,7 +7138,7 @@ async function handleChatSdkMessage(
                         ? restoreParsedAgentMessageMeta(agent, recoveryInput, workflowRun, workflowInputHasParsedMessageMeta)
                         : recoveryInput
                       // SAFETY: recovery reuses the input and context accepted by this Agent's initial run.
-                      await runAgent(agent as never, workflowRunContext as never, recoveryStartInput as never)
+                      await runAgentWithContext(agent as never, workflowRunContext as never, recoveryStartInput as never)
                       return
                     } catch (recoveryError) {
                       if (isAmbiguousAgentWorkflowStartFailure(recoveryError)) return
@@ -6290,7 +7178,7 @@ async function handleChatSdkMessage(
                 ? restoreParsedAgentMessageMeta(agent, workflowInput, workflowRun, workflowInputHasParsedMessageMeta)
                 : workflowInput
               // SAFETY: ownership recovery reuses the input and context accepted by this Agent's initial run.
-              await runAgent(agent as never, workflowRunContext as never, recoveredWorkflowInput as never)
+              await runAgentWithContext(agent as never, workflowRunContext as never, recoveredWorkflowInput as never)
               durableHandoff = true
             } catch (retryError) {
               if (isAmbiguousAgentWorkflowStartFailure(retryError)) {
@@ -6342,7 +7230,7 @@ async function handleChatSdkMessage(
                       agent,
                       context,
                       registration,
-                      state.state,
+                      state,
                       delivery,
                       failure,
                       maximumInvocationDeadline ?? Date.now(),
@@ -6362,7 +7250,7 @@ async function handleChatSdkMessage(
                     ? restoreParsedAgentMessageMeta(agent, workflowInput, workflowRun, workflowInputHasParsedMessageMeta)
                     : workflowInput
                   // SAFETY: settlement retry reuses the input and context accepted by this Agent's initial run.
-                  await runAgent(agent as never, workflowRunContext as never, settlementRetryInput as never)
+                  await runAgentWithContext(agent as never, workflowRunContext as never, settlementRetryInput as never)
                 } catch (retryError) {
                   if (!isAmbiguousAgentWorkflowStartFailure(retryError)) {
                     detachAgentChannelDelivery(delivery)
@@ -6392,7 +7280,7 @@ async function handleChatSdkMessage(
                     ? restoreParsedAgentMessageMeta(agent, workflowInput, workflowRun, workflowInputHasParsedMessageMeta)
                     : workflowInput
                   // SAFETY: this terminal settlement path reuses the input and context accepted by the initial run.
-                  await runAgent(agent as never, workflowRunContext as never, settlementRetryInput as never)
+                  await runAgentWithContext(agent as never, workflowRunContext as never, settlementRetryInput as never)
                 } catch (retryError) {
                   if (!isAmbiguousAgentWorkflowStartFailure(retryError)) {
                     detachAgentChannelDelivery(delivery)
@@ -6449,9 +7337,13 @@ async function handleChatSdkMessage(
       state: state.state,
     })
     const inlineRunContext = run?.runId ? withAgentInvocationResponseOwner(runContext, run.runId) : runContext
-    const thinkingFallback = invocation.metadata?.thinkingFallback
-    if (bufferedDelivery && isRuntimeString(thinkingFallback)) {
-      const placeholderDelivery = thread.post(thinkingFallback).then(async (placeholder) => {
+    const configuredThinkingFallback = invocation.metadata?.thinkingFallback
+    const thinkingFallback = typeof configuredThinkingFallback === "string" ? formatChannelCitationText(configuredThinkingFallback) : configuredThinkingFallback
+    // The footer stays on the loading message through every commentary update.
+    const consoleUrl = bufferedDelivery && options?.consoleLink ? (await invocationReference)?.consoleUrl : undefined
+    const loadingFooter = consoleUrl ? `\n\n[Details](<${consoleUrl}>)` : undefined
+    if (bufferedDelivery && typeof thinkingFallback === "string") {
+      const placeholderDelivery = thread.post(loadingFooter ? { markdown: `${thinkingFallback}${loadingFooter}` } : thinkingFallback).then(async (placeholder) => {
         if (invocationDeadlineAbort?.signal.aborted) {
           await deleteManualDeliveryPlaceholder(placeholder)
           invocationDeadlineAbort.signal.throwIfAborted()
@@ -6468,6 +7360,7 @@ async function handleChatSdkMessage(
     chatFinish = createChatFinishExtension(input, registration)
     progress = bufferedDelivery
       ? createManualDeliveryProgressUpdater(manualDeliveryState, context.waitUntil, invocationDeadlineAbort?.signal, {
+          footer: loadingFooter,
           intervalMs: options?.loading?.intervalMs,
           updates: options?.loading?.updates,
         })
@@ -6487,7 +7380,7 @@ async function handleChatSdkMessage(
           timeout: chatInvocationTimeout(resolvedInvocationInput.timeout, remainingMaximumInvocationTimeout),
           context: {
             ...resolvedInvocationInput.context,
-            [messageChannelStateContextKey]: state,
+            [messageChannelStateContextKey]: { ...state, adapterName: thread.adapter.name },
             ...(options?.stream === false || bufferedDelivery ? { [finalChannelOutputContextKey]: true } : {}),
             ...(manualDelivery ? {} : { [chatFinalReplyContextKey]: (bufferedDelivery ? "pending" : "posted") satisfies ChatFinalReplyMode }),
           },
@@ -6495,6 +7388,11 @@ async function handleChatSdkMessage(
         invoker,
       ),
       chatFinish,
+    )
+    wrapUpTimer = scheduleChatWrapUp(
+      run?.runId,
+      invocationInput.timeout,
+      options?.wrapUp,
     )
     if (!streamsPhasedReplies) {
       // Manual delivery disables Chat SDK reply streaming, but still consumes
@@ -6504,18 +7402,18 @@ async function handleChatSdkMessage(
         (async () => {
           const result = bufferedDelivery
             ? // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-              await streamAgent(agent as never, inlineRunContext as never, invocationInput as never, {
+              await streamAgentInline(agent as never, inlineRunContext as never, invocationInput as never, {
                 output: "events",
               })
             : // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
               await runAgentInline(agent as never, inlineRunContext as never, invocationInput as never)
           // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          const text = await collectAgentOutput(result, progress?.update, (toolResult) => toolResults.push(toolResult))
+          const text = formatChannelCitationText(stripEchoedChatMessageMetadata(await collectAgentOutput(result, progress?.update, (toolResult) => toolResults.push(toolResult))))
           if (!bufferedDelivery && text) {
             await deliverPrimaryChatReply(chatFinish, async () => {
               invocationDeadlineAbort?.signal.throwIfAborted()
               if (!(await postDiscordSplitContent(thread, { markdown: text }, invocationDeadlineAbort?.signal))) {
-                const sent = await thread.post({ markdown: text })
+                const sent = await postChatReply(thread, { markdown: text })
                 if (invocationDeadlineAbort?.signal.aborted) {
                   await deleteManualDeliveryPlaceholder(sent)
                   invocationDeadlineAbort.signal.throwIfAborted()
@@ -6549,7 +7447,7 @@ async function handleChatSdkMessage(
       await enforceChatInvocationTimeout(
         (async () => {
           // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          const result = streamAgent(agent as never, inlineRunContext as never, invocationInput as never, {
+          const result = streamAgentInline(agent as never, inlineRunContext as never, invocationInput as never, {
             output: "events",
           })
           try {
@@ -6558,7 +7456,7 @@ async function handleChatSdkMessage(
                 await postChatStream(
                   thread,
                   streamAgentOutputToChatText(result, (toolResult) => toolResults.push(toolResult)),
-                  isRuntimeString(thinkingFallback) || thinkingFallback === null ? thinkingFallback : undefined,
+                  typeof thinkingFallback === "string" || thinkingFallback === null ? thinkingFallback : undefined,
                   context.waitUntil,
                   invocationDeadlineAbort?.signal,
                   maximumInvocationDeadline,
@@ -6587,7 +7485,7 @@ async function handleChatSdkMessage(
                   finalDelivery = postChatStream(
                     thread,
                     response,
-                    isRuntimeString(thinkingFallback) || thinkingFallback === null ? thinkingFallback : undefined,
+                    typeof thinkingFallback === "string" || thinkingFallback === null ? thinkingFallback : undefined,
                     context.waitUntil,
                     invocationDeadlineAbort?.signal,
                     maximumInvocationDeadline,
@@ -6648,6 +7546,7 @@ async function handleChatSdkMessage(
     await postChatErrorFallback(inlineRestartEntry?.interrupted ? hostRestartedError("pending") : error, thread, message, options, input, run, toolResults, manualDeliveryState, maximumInvocationDeadline, await invocationReference)
     throw error
   } finally {
+    wrapUpTimer?.cancel()
     try {
       // An interrupted invocation keeps its restart record for the next process.
       if (inlineRestartEntry && !inlineRestartEntry.interrupted) await inlineRestartEntry.forget()
@@ -6693,12 +7592,13 @@ function createChatSdkMessageThread(
   options: AgentChatOptions | undefined,
 ): Thread {
   const configuredPlaceholderText = options?.loading?.text ?? options?.fallbackStreamingPlaceholderText
-  const fallbackStreamingPlaceholderText = isRuntimeString(configuredPlaceholderText)
-    ? configuredPlaceholderText
+  const fallbackStreamingPlaceholderText = typeof configuredPlaceholderText === "string"
+    ? formatChannelCitationText(configuredPlaceholderText)
     : configuredPlaceholderText === null
       ? null
       : undefined
-  return new ThreadImpl({
+  const recorder = transcriptRecorders.get(chat)
+  const created = new ThreadImpl({
     adapter,
     channelId: adapter.channelIdFromThreadId(message.threadId),
     channelVisibility: adapter.getChannelVisibility?.(message.threadId),
@@ -6713,13 +7613,16 @@ function createChatSdkMessageThread(
     // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
     threadHistory: chatThreadHistoryCache(source) as never,
   })
+  return recorder ? recordTranscriptsOfThread(created, recorder, message.userKey ?? null) : created
 }
 
-async function serialMessageDeliveryKind(thread: Thread, message: ChatSdkMessage): Promise<AgentMessageDeliveryKind | undefined> {
+async function serialMessageDeliveryKind(thread: Thread, message: ChatSdkMessage, options: AgentChatOptions | undefined): Promise<AgentMessageDeliveryKind | undefined> {
   if (thread.isDM) return "direct"
-  if (!message.isMention) return
-  if (!(await thread.isSubscribed())) await thread.subscribe().catch(() => undefined)
-  return "mention"
+  if (message.isMention) {
+    if (!(await thread.isSubscribed())) await thread.subscribe().catch(() => undefined)
+    return "mention"
+  }
+  if (options?.replyToSubscribedThreads === true && !message.author.isBot && await thread.isSubscribed()) return "subscribed"
 }
 
 async function handleChatSdkMessages(
@@ -6737,9 +7640,11 @@ async function handleChatSdkMessages(
   messageContext?: MessageContext,
   maximumInvocationDeadline?: number,
 ): Promise<void> {
+  const simulated = isSimulatedChatAdapter(adapter)
   const serial = chatSdkOption<string>(options, "concurrency") === "serial"
   const durableSteerScope = chatSdkOption<string>(options, "concurrency") === "steer" ? await chatSdkLockKey(adapter, thread.id, options) : undefined
-  const coalesced = chatSdkOption<string>(options, "concurrency") === "queue"
+  const burst = chatSteerBurst(options) !== undefined
+  const coalesced = chatSdkOption<string>(options, "concurrency") === "queue" || burst
   const individualMessages = serial || coalesced
   const accepted: Array<{ message: ChatSdkMessage; thread: Thread; delivery: AgentChannelDeliveryTracker; kind: AgentMessageDeliveryKind; admission: ChatSdkMessageAdmission }> = []
   const messages = individualMessages ? [...(messageContext?.skipped ?? []), message] : [message]
@@ -6751,11 +7656,14 @@ async function handleChatSdkMessages(
     for (const queuedMessage of messages) {
       let claimedDelivery: AgentChannelDeliveryTracker | undefined
       try {
-        const queuedThread = individualMessages ? createChatSdkMessageThread(chat, adapter, state.state, thread, queuedMessage, options) : thread
+        const queuedThread = individualMessages ? createChatSdkMessageThread(chat, thread.adapter, state.state, thread, queuedMessage, options) : thread
         const queuedMessageId = agentChannelDeliverySourceValue(queuedMessage.id)
-        const payloadFingerprint = await agentChannelDeliveryPayloadFingerprint(queuedMessage.raw).catch(() => undefined)
-        const queuedDelivery = individualMessages
-          ? (payloadFingerprint ? await resumeAgentChannelDeliveryPayload(state.state, chatRegistrationOrigin(registration), payloadFingerprint) : undefined) ||
+        const queuedDeliveryId = individualMessages ? lockTracker.queuedDeliveryId(queuedMessage) : undefined
+        const payloadFingerprints = individualMessages && !queuedDeliveryId ? await agentChannelDeliveryPayloadFingerprints(queuedMessage.raw).catch(() => []) : []
+        const queuedDelivery = queuedDeliveryId
+          ? await resumeAgentChannelDelivery(state.state, queuedDeliveryId)
+          : individualMessages
+          ? (await resumeAgentChannelDeliveryPayload(state.state, chatRegistrationOrigin(registration), payloadFingerprints)) ||
             (queuedMessageId
               ? (await resumeAgentChannelDeliveryMessage(state.state, chatRegistrationOrigin(registration), queuedMessage.threadId, queuedMessageId)) ||
                 (queuedMessage !== message
@@ -6770,41 +7678,42 @@ async function handleChatSdkMessages(
               : undefined)
           : undefined
         if (requestDelivery && queuedDelivery?.delivery.id === requestDelivery.delivery.id) requestDelivery.claimed = true
-        const deliveryKind = individualMessages ? await serialMessageDeliveryKind(queuedThread, queuedMessage) : await resolveDeliveryKind(queuedMessage)
+        const delivery = queuedDelivery || (!queuedDeliveryId && queuedMessage === message && (!individualMessages || !requestDelivery?.claimed) ? requestDelivery : undefined)
+        if (delivery) delivery.claimed = true
+        claimedDelivery = delivery
+        const deliveryKind = individualMessages ? await serialMessageDeliveryKind(queuedThread, queuedMessage, options) : await resolveDeliveryKind(queuedMessage)
         if (!deliveryKind) {
-          const delivery = queuedDelivery || (queuedMessage === message ? requestDelivery : undefined) || await openAgentChannelDelivery(state.state, {
+          const rejected = delivery || await openAgentChannelDelivery(state.state, {
             agentName: context.agentIdentity?.name || "agent",
             channelId: registration.channelId,
             provider: chatRegistrationOrigin(registration),
             scope: `${state.keyPrefix}${queuedThread.id}`,
             sourceId: queuedMessageId || randomToken(),
           }).catch(() => undefined)
-          if (delivery) {
-            delivery.claimed = true
-            await recordChannelDeliveryEvidence(delivery, { type: "rejected" })
-          }
+          if (rejected) await recordChannelDeliveryEvidence(rejected, { reason: "not-addressed", type: "rejected" })
           continue
         }
         if (coalesced) {
-          const delivery = queuedDelivery || (queuedMessage === message ? requestDelivery : undefined) || await openAgentChannelDelivery(state.state, {
+          const admittedDelivery = delivery || await openAgentChannelDelivery(state.state, {
             agentName: context.agentIdentity?.name || "agent",
             channelId: registration.channelId,
             provider: chatRegistrationOrigin(registration),
             scope: `${state.keyPrefix}${queuedThread.id}`,
             sourceId: queuedMessageId || randomToken(),
           })
-          claimedDelivery = delivery
-          delivery.claimed = true
+          claimedDelivery = admittedDelivery
+          admittedDelivery.claimed = true
           const admission = await admitChatSdkMessage(
-            agent, withAgentChannelDelivery(context, delivery), registration,
-            observeChatThread(queuedThread, delivery), queuedMessage, deliveryKind,
-            options, delivery, undefined, true,
+            agent, withAgentChannelDelivery(context, admittedDelivery), registration,
+            observeChatThread(queuedThread, admittedDelivery), queuedMessage, deliveryKind,
+            options, admittedDelivery, state, simulated, undefined, true,
           )
           if (!admission) continue
-          accepted.push({ message: queuedMessage, thread: queuedThread, delivery, kind: deliveryKind, admission })
+          accepted.push({ message: queuedMessage, thread: queuedThread, delivery: admittedDelivery, kind: deliveryKind, admission })
           continue
         }
-        const queuedContext = queuedDelivery ? withAgentChannelDelivery(context, queuedDelivery) : context
+        const queuedContext = delivery ? withAgentChannelDelivery(context, delivery) : context
+        claimedDelivery = undefined
         await handleChatSdkMessage(
           agent,
           queuedContext,
@@ -6814,6 +7723,7 @@ async function handleChatSdkMessages(
           deliveryKind,
           options,
           state,
+          simulated,
           individualMessages ? undefined : messageContext,
           maximumInvocationDeadline,
           individualMessages,
@@ -6846,16 +7756,170 @@ async function handleChatSdkMessages(
         latest.kind,
         options,
         state,
+        simulated,
         { skipped: accepted.slice(0, -1).map(item => item.message), totalSinceLastHandler: accepted.length },
         maximumInvocationDeadline,
-        true,
-        undefined,
+        !burst,
+        durableSteerScope,
         latest.admission,
+        accepted.slice(0, -1).map(item => item.delivery.delivery.id),
       )
     }
   } finally {
     stopRefreshingLock()
   }
+}
+
+/** Appends the messages of a chat Channel to Chat SDK's transcript store, for the people who wrote them. */
+interface TranscriptRecorder {
+  chat?: Chat
+  inbound(thread: Thread, message: ChatSdkMessage, context?: MessageContext): Promise<void>
+  outbound(adapter: Adapter, threadId: string, id: string | undefined, text: string, userKey: string | null): Promise<void>
+}
+
+function channelTranscriptParticipantsKey(prefix: string, threadId: string): string {
+  return `${prefix}transcripts:thread:${threadId}`
+}
+
+function channelTranscriptAdmissionKey(prefix: string, threadId: string): string {
+  return `${prefix}transcripts:admitted:${threadId}`
+}
+
+function createTranscriptRecorder(state: StateAdapter, keyPrefix: string): TranscriptRecorder {
+  const recorder: TranscriptRecorder = {
+    async inbound(thread, message, context) {
+      const history = recorder.chat?.history.user
+      if (!history) return
+      for (const entry of [...(context?.skipped ?? []), message]) {
+        // A transcript failure never stops a delivery.
+        try {
+          const saved = await history.append(thread, entry)
+          if (saved?.userKey) {
+            // Keep the lookup as long as the transcripts. Atomic appends may race into duplicates, never lost keys.
+            const index = channelTranscriptParticipantsKey(keyPrefix, thread.id)
+            const participants = await state.getList<string>(index)
+            if (!participants.includes(saved.userKey)) await state.appendToList(index, saved.userKey)
+          }
+        }
+        catch {}
+      }
+    },
+    async outbound(adapter, threadId, id, text, userKey) {
+      const history = recorder.chat?.history.user
+      if (!history || !userKey || !text) return
+      try {
+        // SAFETY: The transcript store reads the adapter name and the id of the thread, which this stand-in has.
+        await history.append({ adapter, id: threadId } as unknown as Thread, { ...(id ? { platformMessageId: id } : {}), role: "assistant", text }, { userKey })
+        const index = channelTranscriptParticipantsKey(keyPrefix, threadId)
+        const participants = await state.getList<string>(index)
+        if (!participants.includes(userKey)) await state.appendToList(index, userKey)
+      }
+      catch {}
+    },
+  }
+  return recorder
+}
+
+const transcriptRecorders = new WeakMap<Chat, TranscriptRecorder>()
+// Deadline-bound fallback posts defer recording until the provider delivery is accepted.
+const transcriptThreads = new WeakMap<Thread, { thread: Thread, recorder: TranscriptRecorder, userKey: string | null }>()
+
+function sentText(sent: unknown): string {
+  return isRecord(sent) && typeof sent.text === "string" ? sent.text : ""
+}
+
+/** A message that the thread sent. Editing it records the new text under the same id. */
+function recordTranscriptsOfSent<T>(sent: T, adapter: Adapter, threadId: string, recorder: TranscriptRecorder, userKey: string | null): T {
+  if (!isRecord(sent) || typeof sent.edit !== "function") return sent
+  return new Proxy(sent as object, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target)
+      if (property === "edit" && typeof value === "function") {
+        return async (content: unknown) => {
+          const edited = await value.call(target, content)
+          await recorder.outbound(adapter, threadId, typeof Reflect.get(target, "id") === "string" ? String(Reflect.get(target, "id")) : undefined, postableText(content) || sentText(edited), userKey)
+          return edited
+        }
+      }
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  }) as T
+}
+
+/**
+ * The thread, recording each message that it posts as an assistant message in the transcripts. The adapter of the thread
+ * records what ViteHub posts or edits through it, such as a placeholder and its final text. An edit appends the message
+ * again with the same id, and the reader keeps the last one.
+ */
+export function recordTranscriptsOfThread(thread: Thread, recorder: TranscriptRecorder, userKey: string | null): Thread {
+  const recorded = new Proxy(thread, {
+    get(target, property) {
+      if (property === "post" || property === "reply") {
+        return async (...args: unknown[]) => {
+          const sent = await (Reflect.get(target, property, target) as (...input: unknown[]) => Promise<unknown>).apply(target, args)
+          await recorder.outbound(target.adapter, target.id, isRecord(sent) && typeof sent.id === "string" ? sent.id : undefined, postableText(args.at(-1)) || sentText(sent), userKey)
+          return recordTranscriptsOfSent(sent, target.adapter, target.id, recorder, userKey)
+        }
+      }
+      if (property === "adapter") return recordTranscriptsOfAdapter(target.adapter, target.id, recorder, userKey)
+      const value = Reflect.get(target, property, target)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+  transcriptThreads.set(recorded, { thread, recorder, userKey })
+  return recorded
+}
+
+function postableText(message: unknown): string {
+  if (typeof message === "string") return message
+  if (!isRecord(message)) return ""
+  for (const key of ["markdown", "raw"]) if (typeof message[key] === "string") return message[key]
+  return ""
+}
+
+/**
+ * The adapter, recording each message that it posts or edits as an assistant message of the thread. An edit appends the
+ * message again with the same id, and the reader keeps the last one. A stream is recorded when it ends.
+ */
+function recordTranscriptsOfAdapter(adapter: Adapter, sourceThreadId: string, recorder: TranscriptRecorder, userKey: string | null): Adapter {
+  // The captured participant belongs to the wrapped thread; a different destination establishes no ownership.
+  return new Proxy(adapter, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target)
+      if (typeof value !== "function") return value
+      if (property === "postMessage") {
+        return async (threadId: string, message: unknown) => {
+          const sent = await target.postMessage(threadId, message as never)
+          await recorder.outbound(target, threadId, typeof sent?.id === "string" ? sent.id : undefined, postableText(message), threadId === sourceThreadId ? userKey : null)
+          return sent
+        }
+      }
+      if (property === "editMessage") {
+        return async (threadId: string, messageId: string, message: unknown) => {
+          const sent = await target.editMessage(threadId, messageId, message as never)
+          await recorder.outbound(target, threadId, messageId, postableText(message), threadId === sourceThreadId ? userKey : null)
+          return sent
+        }
+      }
+      if (property === "stream") {
+        return async (threadId: string, textStream: AsyncIterable<unknown>, options?: unknown) => {
+          let streamed = ""
+          const collected = (async function* () {
+            for await (const chunk of textStream) {
+              if (typeof chunk === "string") streamed += chunk
+              else if (isRecord(chunk) && chunk.type === "markdown_text" && typeof chunk.text === "string") streamed += chunk.text
+              yield chunk
+            }
+          })()
+          // SAFETY: The adapter declares `stream` for the same arguments that this wrapper forwards.
+          const sent = await (target.stream as (...args: unknown[]) => Promise<{ id?: string }>)(threadId, collected, options)
+          await recorder.outbound(target, threadId, typeof sent?.id === "string" ? sent.id : undefined, streamed, threadId === sourceThreadId ? userKey : null)
+          return sent
+        }
+      }
+      return value.bind(target)
+    },
+  })
 }
 
 async function createChannelChat(
@@ -6873,10 +7937,21 @@ async function createChannelChat(
     workflowCustodySupported?: boolean
   },
   resolveDelivery?: () => Promise<AgentChannelDeliveryTracker>,
+  beforeEnqueue?: (enqueue: boolean) => Promise<string | undefined>,
 ): Promise<Chat> {
+  // The simulated web adapter can reply only within its inbound request, so delivery cannot transfer to a Workflow.
+  if (isSimulatedChatAdapter(adapter)) options = { ...options, durable: false }
   const resolvedState = providedState || (await resolveChatState(options, context, registration, handlerOptions))
-  const lockTracker = createChatLockTracker(resolvedState.state)
+  const lockTracker = createChatLockTracker(resolvedState.state, beforeEnqueue)
+  const transcripts = effectiveTranscripts(options, resolvedState.state)
+  if (options && options.transcripts !== transcripts) options = { ...options, transcripts }
+  else if (!options && transcripts) options = { transcripts }
+  const recorder = transcripts ? createTranscriptRecorder(resolvedState.state, resolvedState.titleKeyPrefix) : undefined
   const chat = new Chat(createChatSdkConfig(adapterName, adapter, lockTracker.state, options))
+  if (recorder) {
+    recorder.chat = chat
+    transcriptRecorders.set(chat, recorder)
+  }
   const state = {
     keyPrefix: resolvedState.titleKeyPrefix,
     state: resolvedState.state,
@@ -6884,8 +7959,11 @@ async function createChannelChat(
     workflowCustodySupported: "workflowCustodySupported" in resolvedState ? resolvedState.workflowCustodySupported : undefined,
   }
   const deliveryContext = async () => (resolveDelivery ? withAgentChannelDelivery(context, await resolveDelivery()) : context)
-  chat.onDirectMessage(async (thread, message, _channel, messageContext) =>
-    handleChatSdkMessages(
+  if (adapter.name === "slack") registerChannelForms(chat, channelFormsOf(getAgentCapabilities(agent)), state, state.reconciliationWaitUntil)
+  chat.onDirectMessage(async (chatThread, message, _channel, messageContext) => {
+    const thread = recorder ? recordTranscriptsOfThread(chatThread, recorder, message.userKey ?? null) : chatThread
+    await recorder?.inbound(thread, message, messageContext)
+    return handleChatSdkMessages(
       agent,
       await deliveryContext(),
       registration,
@@ -6899,9 +7977,12 @@ async function createChannelChat(
       lockTracker,
       messageContext,
       maximumInvocationDeadline,
-    ),
-  )
-  chat.onNewMention(async (thread, message, messageContext) => {
+    )
+  })
+  chat.onNewMention(async (chatThread, message, messageContext) => {
+    await claimChatMessageMentions(state.state, state.keyPrefix, adapterName, adapter, message, messageContext)
+    const thread = recorder ? recordTranscriptsOfThread(chatThread, recorder, message.userKey ?? null) : chatThread
+    await recorder?.inbound(thread, message, messageContext)
     const messageRuntimeContext = await deliveryContext()
     if (chatSdkOption<string>(options, "concurrency") !== "serial") {
       await thread.subscribe().catch(() => undefined)
@@ -6938,14 +8019,17 @@ async function createChannelChat(
       maximumInvocationDeadline,
     )
   })
-  chat.onSubscribedMessage(async (thread, message, messageContext) =>
-    handleChatSdkMessages(
+  chat.onSubscribedMessage(async (chatThread, message, messageContext) => {
+    await claimChatMessageMentions(state.state, state.keyPrefix, adapterName, adapter, message, messageContext)
+    const thread = recorder ? recordTranscriptsOfThread(chatThread, recorder, message.userKey ?? null) : chatThread
+    await recorder?.inbound(thread, message, messageContext)
+    return handleChatSdkMessages(
       agent,
       await deliveryContext(),
       registration,
       thread,
       message,
-      (queuedMessage) => (thread.isDM ? "direct" : queuedMessage.isMention ? "mention" : undefined),
+      (queuedMessage) => serialMessageDeliveryKind(thread, queuedMessage, options),
       options,
       state,
       adapter,
@@ -6953,11 +8037,67 @@ async function createChannelChat(
       lockTracker,
       messageContext,
       maximumInvocationDeadline,
-    ),
-  )
+    )
+  })
+  // An edit that adds the first mention of the Agent starts work like a new mention. Teams sends no previous
+  // version, so the mention claim tells whether an earlier version already mentioned the Agent.
+  chat.onMessageUpdated(async (chatThread, message, previousMessage) => {
+    const starts =
+      !chatThread.isDM &&
+      message.isMention === true &&
+      previousMessage?.isMention !== true &&
+      (await claimChatMessageMention(state.state, state.keyPrefix, adapterName, adapter, chatThread.id, message.id))
+    if (!starts) {
+      const delivery = await resolveDelivery?.()
+      if (delivery) {
+        delivery.claimed = true
+        const reason = chatThread.isDM ? "edit-in-direct-message" : message.isMention === true ? "edit-already-mentioned" : "edit-without-mention"
+        await recordChannelDeliveryEvidence(delivery, { reason, type: "rejected" })
+      }
+      return
+    }
+    // The original message already holds Chat's dedupe key.
+    await chat.processMessage(adapter, chatThread.id, message, { deduplicate: false })
+  })
+  // Chat calls an unfiltered message handler for a message that does not mention the Agent, in a thread it does not
+  // follow. Record why that message started no work.
+  chat.onNewMessage(async (thread, message, messageContext) => handleChatSdkMessages(
+    agent, await deliveryContext(), registration, thread, message, () => undefined,
+    options, state, adapter, chat, lockTracker, messageContext, maximumInvocationDeadline,
+  ))
 
   return chat
 }
+
+/** Claims the mentioned messages of a delivery, including the ones Chat batched into it. */
+async function claimChatMessageMentions(
+  state: StateAdapter,
+  keyPrefix: string,
+  adapterName: string,
+  adapter: Adapter,
+  message: ChatSdkMessage,
+  messageContext?: MessageContext,
+): Promise<void> {
+  for (const entry of [...(messageContext?.skipped ?? []), message]) {
+    if (entry.isMention) await claimChatMessageMention(state, keyPrefix, adapterName, adapter, entry.threadId, entry.id)
+  }
+}
+
+/** Records the first mention of a message. Returns false when an earlier version already mentioned the Agent. */
+async function claimChatMessageMention(
+  state: StateAdapter,
+  keyPrefix: string,
+  adapterName: string,
+  adapter: Adapter,
+  threadId: string,
+  messageId: string,
+): Promise<boolean> {
+  if (!messageId) return false
+  const key = `${keyPrefix}mentioned:${adapterName}:${adapter.channelIdFromThreadId(threadId)}:${messageId}`
+  return await state.setIfNotExists(key, true, chatMessageMentionRetentionMs)
+}
+
+const chatMessageMentionRetentionMs = 30 * 24 * 60 * 60 * 1000
 
 function historyBytesToBase64(data: Uint8Array): string {
   let binary = ""
@@ -6971,8 +8111,26 @@ const channelHistoryAttachmentMaxBytes = 25 * 1024 * 1024
 const channelHistoryArchiveMaxBytes = 35 * 1024 * 1024
 
 function channelHistoryAttachmentBytes(value: unknown): Uint8Array | undefined {
-  const bytes = value instanceof Blob ? undefined : value instanceof ArrayBuffer ? new Uint8Array(value) : value instanceof Uint8Array ? value : undefined
-  return bytes && bytes.byteLength <= channelHistoryAttachmentMaxBytes ? bytes : undefined
+  let bytes: Uint8Array
+  const prototype = Object.getPrototypeOf(Uint8Array.prototype)
+  if (isUint8ArrayValue(value)) {
+    // Native accessors read the typed-array slots, ignoring shadowing own properties.
+    bytes = new Uint8Array(
+      Object.getOwnPropertyDescriptor(prototype, "buffer")!.get!.call(value),
+      Object.getOwnPropertyDescriptor(prototype, "byteOffset")!.get!.call(value),
+      Object.getOwnPropertyDescriptor(prototype, "byteLength")!.get!.call(value),
+    )
+  } else {
+    try {
+      // The native getter checks the ArrayBuffer brand across JavaScript realms.
+      Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!.call(value)
+      // SAFETY: The native getter above accepts only genuine ArrayBuffer values.
+      bytes = new Uint8Array(value as ArrayBuffer)
+    } catch {
+      return undefined
+    }
+  }
+  return bytes.byteLength <= channelHistoryAttachmentMaxBytes ? bytes : undefined
 }
 
 async function boundedChannelHistoryOperation(operation: () => unknown | Promise<unknown>, signal: AbortSignal): Promise<unknown> {
@@ -7066,17 +8224,38 @@ async function channelHistoryAttachment(
     return unavailable()
   }
   const maxBytes = Math.min(channelHistoryAttachmentMaxBytes, budget.remaining)
-  let data: unknown = isRuntimeNumber(resolved.size) && resolved.size > maxBytes ? undefined : resolved.data
-  if (data instanceof Blob) data = data.size <= maxBytes ? new Uint8Array(await data.arrayBuffer()) : undefined
-  const boundedLazySize = isRuntimeNumber(resolved.size) && Number.isFinite(resolved.size) && resolved.size >= 0 && resolved.size <= maxBytes
+  let data: unknown = typeof resolved.size === "number" && resolved.size > maxBytes ? undefined : resolved.data
+  if (isAttachmentBlob(data)) {
+    const blob = isAttachmentBlob(data) ? data : undefined
+    if (blob && blob.size <= maxBytes) {
+      try {
+        // SAFETY: The helper binds the native arrayBuffer method to a branded Blob.
+        data = new Uint8Array(await boundedChannelHistoryOperation(() => blob.arrayBuffer(), signal) as ArrayBuffer)
+      } catch {
+        data = undefined
+      }
+    } else data = undefined
+  }
+  const boundedLazySize = typeof resolved.size === "number" && Number.isFinite(resolved.size) && resolved.size >= 0 && resolved.size <= maxBytes
   if (!data && resolved.fetchData && boundedLazySize) {
     try {
       data = await boundedChannelHistoryOperation(() => resolved.fetchData!(), signal)
     } catch {}
   }
+  if (isAttachmentBlob(data)) {
+    const blob = isAttachmentBlob(data) ? data : undefined
+    if (blob && blob.size <= maxBytes) {
+      try {
+        // SAFETY: The helper binds the native arrayBuffer method to a branded Blob.
+        data = new Uint8Array(await boundedChannelHistoryOperation(() => blob.arrayBuffer(), signal) as ArrayBuffer)
+      } catch {
+        data = undefined
+      }
+    } else data = undefined
+  }
   let bytes: Uint8Array | undefined
   try {
-    if (isRuntimeString(data)) {
+    if (typeof data === "string") {
       const mediaType = resolved.mimeType || "application/octet-stream"
       const byteLength = channelHistoryStringByteLength(data, mediaType)
       bytes = byteLength !== undefined && byteLength <= maxBytes ? attachmentStringBytes(data, mediaType) : undefined
@@ -7100,9 +8279,9 @@ async function channelHistoryAttachment(
 
 function boundedJsonByteLength(value: unknown, maxBytes: number, seen = new Set<object>()): number | undefined {
   if (value === null) return 4
-  if (isRuntimeBoolean(value)) return value ? 4 : 5
-  if (isRuntimeNumber(value)) return Number.isFinite(value) ? String(value).length : 4
-  if (isRuntimeString(value)) {
+  if (typeof value === "boolean") return value ? 4 : 5
+  if (typeof value === "number") return Number.isFinite(value) ? String(value).length : 4
+  if (typeof value === "string") {
     let bytes = 2
     for (let index = 0; index < value.length; ) {
       const codePoint = value.codePointAt(index)!
@@ -7125,7 +8304,7 @@ function boundedJsonByteLength(value: unknown, maxBytes: number, seen = new Set<
     }
     return bytes
   }
-  if (!isRuntimeObject(value) || seen.has(value)) return
+  if (typeof value !== "object" || value === null || seen.has(value)) return
   seen.add(value)
   let bytes = Array.isArray(value) ? 2 : 2
   const entries = Array.isArray(value) ? value.map((item, index) => [String(index), item] as const) : Object.entries(value)
@@ -7169,12 +8348,14 @@ async function channelHistoryMessage(
   return objectWithoutUndefined({
     attachments,
     author: message.author,
+    deleted: isRecord(message) && message.deleted === true ? true : undefined,
     formatted: message.formatted,
     id: message.id,
     isMention: message.isMention,
     links: message.links,
     metadata: objectWithoutUndefined({
       dateSent: message.metadata.dateSent.toISOString(),
+      deleted: isRecord(message.metadata) && message.metadata.deleted === true ? true : undefined,
       edited: message.metadata.edited,
       editedAt: isoDate(message.metadata.editedAt),
     }),
@@ -7184,38 +8365,451 @@ async function channelHistoryMessage(
   })
 }
 
-async function createChannelHistoryResponse(
+function channelHistoryQuery(value: unknown): value is AgentChannelHistoryQuery {
+  return typeof value === "object" && value !== null && Object.values(value).every(entry => entry === undefined
+    || typeof entry === "string"
+    || (Array.isArray(entry) && entry.every(item => typeof item === "string")))
+}
+
+function channelHistoryInvocationText(record: { observations: readonly { name: string, attributes?: Record<string, unknown> }[] }): string | undefined {
+  const finish = record.observations.findLast(observation => observation.name === "agent.invocation.finish")
+  return typeof finish?.attributes?.["result.text"] === "string" ? finish.attributes["result.text"] : undefined
+}
+
+function channelHistoryInvocationDeliveries(
+  record: { observations: readonly { name: string, attributes?: Record<string, unknown> }[] },
+): Array<{ channel: string, text: string }> {
+  return record.observations.flatMap(observation => {
+    if (observation.name !== "agent.channel.delivery.effect" || observation.attributes?.["channel.effect.kind"] !== "reply") return []
+    const text = observation.attributes?.["channel.effect.content"]
+    if (typeof text !== "string" || !text) return []
+    const channel = typeof observation.attributes?.["channel.effect.channel"] === "string"
+      ? observation.attributes["channel.effect.channel"]
+      : "unknown"
+    return [{ channel, text }]
+  })
+}
+
+interface ChannelHistoryInvocationEntry {
+  thread?: string
+  invocation: Record<string, unknown>
+}
+
+async function channelHistoryInvocations(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  channel: string,
+  history: AgentChannelHistory,
+  keys: ReadonlySet<string>,
+  agentName?: string,
+): Promise<Map<string, ChannelHistoryInvocationEntry[]>> {
+  const result = new Map<string, ChannelHistoryInvocationEntry[]>()
+  if (!agent.invocations || !keys.size) return result
+  let cursor: string | undefined
+  do {
+    const page = await agent.invocations.list({ ...(agentName ? { agentName } : {}), ...(cursor ? { cursor } : {}), limit: 1000 })
+    for (const summary of page.invocations) {
+      if (summary.channelId !== channel) continue
+      const annotatedKey = summary.annotations?.["vitehub.channel.key"]
+      // A declared key remains authoritative. Only legacy records use the recovery hook.
+      if (annotatedKey !== undefined ? typeof annotatedKey !== "string" || !keys.has(annotatedKey) : !history.invocationItem) continue
+      const record = await agent.invocations.get(summary.id)
+      if (!record) continue
+      let key = annotatedKey
+      let thread = summary.annotations?.["vitehub.channel.thread"]
+      if (annotatedKey === undefined && history.invocationItem) {
+        try {
+          const item = await history.invocationItem(record)
+          if (item === undefined) continue
+          key = history.key(item)
+          thread = history.thread?.(item)
+        }
+        catch { continue }
+      }
+      if (typeof key !== "string" || !key.trim() || !keys.has(key)) continue
+      const start = record.observations.find(observation => observation.name === "agent.invocation.start")
+      const dryRun = start?.attributes?.["input.hasDryRun"] === true
+      const label = typeof record.annotations?.triggeredBy === "string" && record.annotations.triggeredBy.trim() ? record.annotations.triggeredBy : null
+      const entries = result.get(key) || []
+      entries.push({
+        ...(typeof thread === "string" && thread.trim() ? { thread } : {}),
+        invocation: {
+          id: record.id,
+          status: record.status,
+          createdAt: record.createdAt,
+          updatedAt: record.updatedAt,
+          dryRun,
+          label,
+          deliveries: channelHistoryInvocationDeliveries(record),
+          ...(channelHistoryInvocationText(record) !== undefined ? { text: channelHistoryInvocationText(record) } : {}),
+        },
+      })
+      result.set(key, entries)
+    }
+    cursor = page.cursor
+  } while (cursor)
+  return result
+}
+
+async function createCollectionChannelHistoryResponse(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  context: ViteAgentRouteRuntimeContext,
+  channelId: string,
+  history: AgentChannelHistory,
+  request: Request,
+): Promise<Response> {
+  const body: unknown = await request.json().catch(() => undefined)
+  if (!isRecord(body) || (body.cursor !== undefined && (typeof body.cursor !== "string" || !body.cursor)) || (body.threadId !== undefined && (typeof body.threadId !== "string" || !body.threadId.trim())) || (body.invocations !== undefined && typeof body.invocations !== "boolean") || (body.query !== undefined && !channelHistoryQuery(body.query))) {
+    return createBadRequest("Channel history export request is invalid.")
+  }
+  const rawQuery = body.query || {}
+  let query: object
+  try {
+    query = await history.collection.parseQuery(rawQuery)
+  }
+  catch (error) {
+    return createJsonErrorResponse(400, error instanceof Error ? error.message : "Channel history query is invalid.")
+  }
+  if (body.threadId && !history.thread) return createJsonErrorResponse(400, "Channel history export does not support --thread for this Channel.")
+  const threadId = typeof body.threadId === "string" ? body.threadId.trim() : undefined
+  const items: Array<Record<string, unknown>> = []
+  let page: { items: unknown[], nextCursor: string | null }
+  try {
+    page = await history.collection.page({ ...(typeof body.cursor === "string" ? { cursor: body.cursor } : {}), query, signal: request.signal })
+  }
+  catch (error) {
+    return createJsonErrorResponse(400, error instanceof Error ? error.message : "Channel history export failed.")
+  }
+  for (const item of page.items) {
+    let key = ""
+    let thread: string | undefined
+    try {
+      const value = history.key(item)
+      if (typeof value === "string") key = value
+    }
+    catch {}
+    if (history.thread) {
+      try {
+        const value = history.thread(item)
+        if (typeof value === "string") thread = value
+      }
+      catch {}
+    }
+    if (threadId && thread !== threadId) continue
+    items.push({ key, ...(thread !== undefined ? { thread } : {}), item })
+  }
+  if (body.invocations === true) {
+    const keys = new Set(items.flatMap(item => typeof item.key === "string" && item.key ? [item.key] : []))
+    const joined = await channelHistoryInvocations(agent, channelId, history, keys, routeAgentInvocationName(agent, context.agentIdentity))
+    for (const item of items) {
+      item.invocations = (typeof item.key === "string" ? joined.get(item.key) || [] : [])
+        .filter(entry => entry.thread === undefined || item.thread === undefined || entry.thread === item.thread)
+        .map(entry => entry.invocation)
+    }
+  }
+  const responseBody = {
+    agent: context.agentIdentity?.name || "agent",
+    channel: channelId,
+    exportedAt: new Date().toISOString(),
+    query: rawQuery,
+    items,
+    nextCursor: page.nextCursor,
+  }
+  const serialized = JSON.stringify(responseBody)
+  if (boundedUtf8ByteLength(serialized, channelHistoryArchiveMaxBytes) === undefined) {
+    return createJsonErrorResponse(400, "Channel history archive exceeds the 35 MiB response limit.")
+  }
+  return new Response(serialized, { headers: { "cache-control": "no-store", "content-type": "application/json" } })
+}
+
+export interface AgentChannelRetention {
+  /** True when the Channel keeps transcripts in durable Agent State, so history outlives the provider window. */
+  durable: boolean
+  /** The provider thread cache keeps this many messages per thread. */
+  maxMessages: number
+  transcripts: boolean
+  /** The provider thread cache keeps messages this long, in milliseconds. */
+  ttlMs: number
+}
+
+export interface AgentChannelInfo {
+  /** `false` for a Channel with its own history collection, which has no per-thread conversation. */
+  conversations: boolean
+  id: string
+  /** The origin that the Channel's Invocations record, for a chat Channel the name of its adapter. */
+  origin: string
+  provider: string
+  retention: AgentChannelRetention
+  /** True when the Channel runs on the simulated chat of `agent.channels.simulate`, not on its provider. */
+  simulated: boolean
+  /** The path of the chat page of a simulated Channel, which is its webhook route. Only when the Channel is simulated. */
+  simulator?: string
+}
+
+/** A thread that the Invocation journal knows. */
+export interface AgentChannelThread {
+  /** The ids of the people who started its Invocations. Read only when asked for. */
+  invokerIds: string[]
+  invocationCount: number
+  labels: string[]
+  lastActivity: string
+  thread: string
+  title?: string
+}
+
+export interface AgentChannelConversation {
+  agent: string
+  channel: string
+  messages: ChannelConversationMessage[]
+  /** The ids of the people in the thread: the authors, the transcript keys, and the starters of its Invocations. */
+  participants: string[]
+  provider: string
+  retention: AgentChannelRetention
+  /** True when the Channel runs on the simulated chat of `agent.channels.simulate`, not on its provider. */
+  simulated: boolean
+  threadId: string
+  /** True when the transcript limit cut the oldest messages. */
+  truncated: boolean
+}
+
+/** The most transcript entries that the reader takes for one person. */
+const channelTranscriptReadLimit = 500
+
+function channelRetention(chatOptions: AgentChatOptions | undefined, state: StateAdapter): AgentChannelRetention {
+  const configuredHistory = isRecord(chatOptions?.threadHistory) ? chatOptions.threadHistory : {}
+  const transcripts = effectiveTranscripts(chatOptions, state) !== undefined
+  return {
+    durable: transcripts && isDurableAgentState(state),
+    maxMessages: typeof configuredHistory.maxMessages === "number" ? configuredHistory.maxMessages : 100,
+    transcripts,
+    ttlMs: typeof configuredHistory.ttlMs === "number" ? configuredHistory.ttlMs : 7 * 24 * 60 * 60 * 1000,
+  }
+}
+
+type JournalObservations = { observations: readonly { name: string, attributes?: Record<string, unknown> }[] }
+
+/** The text of the message that started an Invocation, without the header line that ViteHub adds for the model. */
+function channelInvocationPrompt(record: JournalObservations): string | undefined {
+  const start = record.observations.find(observation => observation.name === "agent.invocation.start")
+  const messages = start?.attributes?.["input.messages"]
+  if (!Array.isArray(messages)) return undefined
+  const last = messages.findLast(message => isRecord(message) && message.role === "user")
+  if (!isRecord(last) || !Array.isArray(last.parts)) return undefined
+  const body = last.parts.flatMap(part => isRecord(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : []).join("\n")
+  return stripChannelModelHeader(body).trim() || undefined
+}
+
+async function* channelJournalSummaries(agent: AgentInput<ViteAgentRouteRuntimeContext>, context: ViteAgentRouteRuntimeContext) {
+  if (!agent.invocations) return
+  const agentName = routeAgentInvocationName(agent, context.agentIdentity)
+  let cursor: string | undefined
+  do {
+    const page = await agent.invocations.list({ ...(agentName ? { agentName } : {}), ...(cursor ? { cursor } : {}), limit: 1000 })
+    for (const summary of page.invocations) yield summary
+    cursor = page.cursor
+  } while (cursor)
+}
+
+/**
+ * The Invocations of one thread. A journal that cannot be read gives none: a conversation is read without it, and the
+ * signed `channels history` route never fails because of it.
+ */
+async function channelConversationInvocations(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  context: ViteAgentRouteRuntimeContext,
+  origin: string,
+  threadId: string,
+): Promise<{ invocations: ChannelConversationInvocation[], readable: boolean }> {
+  const invocations: ChannelConversationInvocation[] = []
+  if (!agent.invocations) return { invocations, readable: true }
+  try {
+    for await (const summary of channelJournalSummaries(agent, context)) {
+      // A chat Invocation records the adapter name of its Channel as its origin.
+      if (summary.origin !== origin || summary.threadId !== threadId) continue
+      const record = await agent.invocations.get(summary.id)
+      if (!record) continue
+      const start = record.observations.find(observation => observation.name === "agent.invocation.start")
+      const source = start?.attributes?.["channel.delivery.source.id"]
+      const invoker = start?.attributes?.["agent.invoker.id"]
+      // Native effects (including Chat finish traces without a Channel name) target this Invocation's thread.
+      // Independently configured channelDelivery() destinations have no `supported` evidence, even with the same name.
+      const delivered = record.observations.filter(observation => observation.name === "agent.channel.delivery.effect"
+        && observation.attributes?.["channel.effect.kind"] === "reply"
+        && (observation.attributes["channel.effect.channel"] === undefined || observation.attributes["channel.effect.channel"] === origin)
+        && observation.attributes["channel.effect.supported"] === true
+        && observation.attributes["channel.effect.skipped"] === undefined
+        && observation.attributes["error.message"] === undefined)
+      const deliveries = channelHistoryInvocationDeliveries({ observations: delivered }).map(delivery => delivery.text)
+      const finished = channelHistoryInvocationText(record)
+      const prompt = channelInvocationPrompt(record)
+      // The result text is only a reply when the Invocation delivered one to the thread.
+      const replies = deliveries.length ? deliveries : record.status === "completed" && finished && delivered.length > 0 ? [finished] : []
+      invocations.push({
+        createdAt: record.createdAt,
+        id: record.id,
+        ...(typeof invoker === "string" && invoker ? { invokerId: invoker } : {}),
+        ...(prompt ? { prompt } : {}),
+        replies,
+        ...(typeof source === "string" && source ? { sourceMessageId: source } : {}),
+        status: record.status,
+        ...(record.title ? { title: record.title } : {}),
+        updatedAt: record.updatedAt,
+      })
+    }
+  }
+  catch {
+    return { invocations: [], readable: false }
+  }
+  return { invocations, readable: true }
+}
+
+/** The threads that the journal knows for a Channel, one row each. Throws when the journal cannot be read. */
+async function channelJournalThreads(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  context: ViteAgentRouteRuntimeContext,
+  origin: string,
+  withInvokers: boolean,
+): Promise<AgentChannelThread[]> {
+  const threads = new Map<string, AgentChannelThread & { titleAt?: string }>()
+  for await (const summary of channelJournalSummaries(agent, context)) {
+    if (summary.origin !== origin || !summary.threadId) continue
+    const thread = threads.get(summary.threadId) ?? { invokerIds: [], invocationCount: 0, labels: [], lastActivity: summary.updatedAt, thread: summary.threadId }
+    thread.invocationCount += 1
+    if (summary.updatedAt > thread.lastActivity) thread.lastActivity = summary.updatedAt
+    const label = summary.annotations?.triggeredBy
+    if (typeof label === "string" && label.trim() && !thread.labels.includes(label.trim())) thread.labels.push(label.trim())
+    if (summary.title && (!thread.titleAt || summary.createdAt > thread.titleAt)) {
+      thread.title = summary.title
+      thread.titleAt = summary.createdAt
+    }
+    if (withInvokers) {
+      const record = await agent.invocations?.get(summary.id)
+      const invoker = record?.observations.find(observation => observation.name === "agent.invocation.start")?.attributes?.["agent.invoker.id"]
+      if (typeof invoker === "string" && invoker && !thread.invokerIds.includes(invoker)) thread.invokerIds.push(invoker)
+    }
+    threads.set(summary.threadId, thread)
+  }
+  return [...threads.values()].map(({ titleAt: _titleAt, ...thread }) => thread)
+}
+
+function channelTranscriptEntry(value: unknown): ChannelTranscriptEntry | undefined {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.text !== "string" || typeof value.timestamp !== "number") return undefined
+  const role = value.role === "assistant" || value.role === "system" ? value.role : "user"
+  return {
+    id: value.id,
+    ...(typeof value.platform === "string" ? { platform: value.platform } : {}),
+    ...(typeof value.platformMessageId === "string" ? { platformMessageId: value.platformMessageId } : {}),
+    role,
+    text: value.text,
+    threadId: typeof value.threadId === "string" ? value.threadId : "",
+    timestamp: value.timestamp,
+    ...(typeof value.userKey === "string" ? { userKey: value.userKey } : {}),
+  }
+}
+
+type UserHistory = { list: (query: Record<string, unknown>) => Promise<unknown[]> }
+
+/**
+ * Read one thread of a chat Channel as a stitched conversation: the provider messages (with attachment data within
+ * `attachmentBytes`), the durable transcripts of the people in the thread, and the Invocations that answered.
+ *
+ * With `requireKnown`, the thread must be one that the Channel knows: an Invocation of the Agent and Channel started in
+ * it, or a transcript holds it. Any other thread is refused before the provider is asked, so the bot token cannot be
+ * used to read a chat that the Agent never joined.
+ */
+async function readChannelConversation(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
   context: ViteAgentRouteRuntimeContext,
   registration: AgentWebhookRegistrationDefinition,
   options: AgentChannelWebhookRouteOptions,
-  request: Request,
-): Promise<Response> {
-  // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
-  const body = (await request.json().catch(() => undefined)) as { threadId?: unknown } | undefined
-  if (!body || !isRuntimeString(body.threadId) || !body.threadId.trim()) {
-    return createBadRequest("Channel history export requires threadId.")
-  }
+  input: { attachmentBytes: number, requireKnown: boolean, signal: AbortSignal, threadId: string },
+): Promise<AgentChannelConversation> {
   const baseChatOptions = getAgentChatOptions(agent)
   const adapters = await resolveChatAdapters(baseChatOptions, context)
   const adapterName = resolveChatAdapterName(adapters, registration)
   const adapter = adapterName ? adapters[adapterName] : undefined
-  if (!adapter) return createJsonErrorResponse(500, "Channel history export could not resolve the configured Chat adapter.")
+  if (!adapter) throw agentDiagnostics.AGENT_CHANNELS_ADAPTER_MISSING()
   const chatOptions = getChannelChatOptions(agent, registration.channelId, baseChatOptions)
   const state = await resolveChatState(chatOptions, context, registration, options)
-  await state.state.connect()
+  try {
+    await state.state.connect()
+  }
+  catch (error) {
+    throw agentDiagnostics.AGENT_CHANNELS_HOST_UNAVAILABLE({ detail: error instanceof Error ? error.message : String(error), read: "state", cause: error })
+  }
   const chat = await createChannelChat(agent, context, registration, adapterName!, adapter, chatOptions, options, undefined, state)
+  const retention = channelRetention(chatOptions, state.state)
+  // SAFETY: Chat SDK exposes the history API on every instance; its `user` member throws when transcripts are off.
+  const userHistory = (): UserHistory | undefined => retention.transcripts ? (chat as unknown as { history?: { user?: UserHistory } }).history?.user : undefined
+  const identity = chatOptions?.identity
+  const telegram = adapter.name === "telegram" || registration.provider === "telegram"
+  // In a Telegram direct message the chat is the person, so their transcript is found without the provider window.
+  const directKeys = (): string[] => {
+    const chatPart = input.threadId.split(":")[1]
+    return !identity && telegram && chatPart && adapter.isDM?.(input.threadId) !== false ? [`${adapterName}:${chatPart}`] : []
+  }
+  const keys = new Set<string>(directKeys())
+  if (retention.transcripts) {
+    try {
+      const participants = await state.state.getList<unknown>(channelTranscriptParticipantsKey(state.titleKeyPrefix, input.threadId))
+      for (const key of participants) if (typeof key === "string" && key) keys.add(key)
+    }
+    catch (error) {
+      throw agentDiagnostics.AGENT_CHANNELS_HOST_UNAVAILABLE({ detail: error instanceof Error ? error.message : String(error), read: "participants", cause: error })
+    }
+  }
+  const readTranscripts = async (keys: Iterable<string>, limit: number) => {
+    const entries: ChannelTranscriptEntry[] = []
+    let truncated = false
+    const history = userHistory()
+    if (!history) return { entries, truncated }
+    for (const userKey of keys) {
+      let listed: unknown[]
+      try {
+        listed = await history.list({ limit, threadId: input.threadId, userKey })
+      }
+      catch (error) {
+        throw agentDiagnostics.AGENT_CHANNELS_HOST_UNAVAILABLE({ detail: error instanceof Error ? error.message : String(error), read: "transcripts", cause: error })
+      }
+      if (listed.length >= limit) truncated = true
+      for (const entry of listed) {
+        const parsed = channelTranscriptEntry(entry)
+        if (parsed) {
+          const key = parsed.userKey ?? userKey
+          // The default identity is `${adapterName}:${author.userId}`. Custom resolvers establish no such equivalence.
+          const userId = !identity && key.startsWith(`${adapterName}:`) ? key.slice(adapterName!.length + 1) : undefined
+          entries.push({ ...parsed, ...(userId ? { userId } : {}), userKey: key })
+        }
+      }
+    }
+    return { entries, truncated }
+  }
+  const origin = chatRegistrationOrigin(registration)
+  const journal = await channelConversationInvocations(agent, context, origin, input.threadId)
+  if (input.requireKnown && !journal.invocations.length) {
+    let admitted = adapter.isDM?.(input.threadId) === true
+    if (!admitted && retention.transcripts) {
+      try {
+        admitted = await state.state.get(channelTranscriptAdmissionKey(state.titleKeyPrefix, input.threadId)) === true
+      }
+      catch (error) {
+        throw agentDiagnostics.AGENT_CHANNELS_HOST_UNAVAILABLE({ detail: error instanceof Error ? error.message : String(error), read: "admission", cause: error })
+      }
+    }
+    const known = admitted && (await readTranscripts(keys, 1)).entries.length > 0
+    if (!known) throw agentDiagnostics.AGENT_CHANNELS_THREAD_UNKNOWN({ thread: JSON.stringify(input.threadId) })
+  }
   const messages: Record<string, unknown>[] = []
-  const attachmentBudget = { remaining: channelHistoryAttachmentMaxBytes }
+  const chatMessages: ChatSdkMessage[] = []
+  const attachmentBudget = { remaining: input.attachmentBytes }
   let archiveBytes = 0
   let completed = false
   let iterator: AsyncIterator<ChatSdkMessage> | undefined
   try {
-    const historyIterator = chat.thread(body.threadId.trim()).allMessages[Symbol.asyncIterator]()
+    const historyIterator = chat.thread(input.threadId).allMessages[Symbol.asyncIterator]()
     iterator = historyIterator
     while (true) {
-      const next = await boundedChannelHistoryOperation(() => historyIterator.next(), request.signal)
-      if (!next || !isRuntimeObject(next) || !("done" in next)) throw agentDiagnostics.AGENT_R0837({ message: "Channel history provider returned an invalid result." })
+      const next = await boundedChannelHistoryOperation(() => historyIterator.next(), input.signal)
+      if (!next || typeof next !== "object" || !("done" in next)) throw agentDiagnostics.AGENT_R0837({ message: "Channel history provider returned an invalid result." })
       // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
       const result = next as IteratorResult<ChatSdkMessage>
       if (result.done) {
@@ -7223,15 +8817,14 @@ async function createChannelHistoryResponse(
         break
       }
       const message = result.value
-      const archivedMessage = await channelHistoryMessage(message, adapter, attachmentBudget, request.signal)
+      const archivedMessage = await channelHistoryMessage(message, adapter, attachmentBudget, input.signal)
       const messageBytes = boundedJsonByteLength(archivedMessage, channelHistoryArchiveMaxBytes - archiveBytes)
-      if (messageBytes === undefined) throw agentDiagnostics.AGENT_R0838({ message: "Channel history archive exceeds the 35 MiB response limit." })
+      if (messageBytes === undefined) throw agentDiagnostics.AGENT_CHANNELS_EXPORT_TOO_LARGE({ archive: "history" })
       archiveBytes += messageBytes
       messages.push(archivedMessage)
-      if (request.signal.aborted) break
+      chatMessages.push(message)
+      if (input.signal.aborted) break
     }
-  } catch (error) {
-    return createJsonErrorResponse(400, error instanceof Error ? error.message : "Channel history export failed.")
   } finally {
     if (!completed && iterator?.return) {
       try {
@@ -7239,21 +8832,67 @@ async function createChannelHistoryResponse(
       } catch {}
     }
   }
-  const configuredHistory = isRecord(chatOptions?.threadHistory) ? chatOptions.threadHistory : {}
-  const archive = {
-    agent: context.agentIdentity?.name || "agent",
-    channel: registration.channelId || registration.id,
-    exportedAt: new Date().toISOString(),
-    messages,
-    provider: registration.provider,
-    retention: {
-      maxMessages: configuredHistory.maxMessages ?? 100,
-      ttlMs: configuredHistory.ttlMs ?? 7 * 24 * 60 * 60 * 1000,
-    },
-    schemaVersion: 1,
-    threadId: body.threadId.trim(),
+  if (retention.transcripts) {
+    for (const message of chatMessages) {
+      const author: unknown = message.author
+      if (!isRecord(author) || author.isBot === true || author.isMe === true) continue
+      try {
+        const key = identity ? await identity({ adapter: adapterName!, author: author as never, message: message as never }) : typeof author.userId === "string" ? `${adapterName}:${author.userId}` : null
+        if (typeof key === "string" && key) keys.add(key)
+      }
+      catch {}
+    }
   }
-  const serialized = JSON.stringify(archive)
+  const transcripts = await readTranscripts(keys, channelTranscriptReadLimit)
+  const stitched = stitchChannelConversation({ invocations: journal.invocations, provider: messages, threadId: input.threadId, transcripts: transcripts.entries })
+  const participants = new Set<string>([...channelConversationPeople(stitched), ...journal.invocations.flatMap(invocation => invocation.invokerId ? [invocation.invokerId] : [])])
+  // The durable index locates transcripts; only retained entries establish their owners' access.
+  for (const entry of transcripts.entries) {
+    if (entry.userKey) participants.add(entry.userKey)
+    if (entry.userId) participants.add(entry.userId)
+  }
+  return {
+    agent: context.agentIdentity?.name || "agent",
+    channel: registration.channelId || registration.id || registration.provider,
+    messages: stitched,
+    participants: [...participants],
+    provider: registration.provider,
+    retention,
+    simulated: isSimulatedChatAdapter(adapter),
+    threadId: input.threadId,
+    truncated: transcripts.truncated,
+  }
+}
+
+async function createChannelHistoryResponse(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  context: ViteAgentRouteRuntimeContext,
+  registration: AgentWebhookRegistrationDefinition,
+  options: AgentChannelWebhookRouteOptions,
+  request: Request,
+): Promise<Response> {
+  const channelId = registration.channelId || registration.id || registration.provider
+  const channel = agentChannelOptions(agent)[channelId]
+  if (channel?.history) return createCollectionChannelHistoryResponse(agent, context, channelId, channel.history, request)
+  // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
+  const body = (await request.json().catch(() => undefined)) as { threadId?: unknown } | undefined
+  if (!body || typeof body.threadId !== "string" || !body.threadId.trim()) {
+    return createBadRequest("Channel history export requires threadId.")
+  }
+  let conversation: AgentChannelConversation
+  try {
+    // The caller holds the webhook secret, so the thread need not be one that the journal knows.
+    conversation = await readChannelConversation(agent, context, registration, options, {
+      attachmentBytes: channelHistoryAttachmentMaxBytes,
+      requireKnown: false,
+      signal: request.signal,
+      threadId: body.threadId.trim(),
+    })
+  } catch (error) {
+    if (isRuntimeDiagnostic(error) && error.code === "AGENT_CHANNELS_ADAPTER_MISSING") return createJsonErrorResponse(500, error.message)
+    return createJsonErrorResponse(400, error instanceof Error ? error.message : "Channel history export failed.")
+  }
+  const serialized = JSON.stringify(channelConversationArchive(conversation))
   if (boundedUtf8ByteLength(serialized, channelHistoryArchiveMaxBytes) === undefined) {
     return createJsonErrorResponse(400, "Channel history archive exceeds the 35 MiB response limit.")
   }
@@ -7271,6 +8910,7 @@ async function createChatWebhookHandler(
   maximumInvocationDeadline?: number,
   state?: { state: StateAdapter; titleKeyPrefix: string },
   resolveDelivery?: () => Promise<AgentChannelDeliveryTracker>,
+  beforeEnqueue?: (enqueue: boolean) => Promise<string | undefined>,
 ): Promise<(request: Request, webhookOptions: WebhookOptions) => Promise<Response>> {
   const chat = await createChannelChat(
     agent,
@@ -7283,6 +8923,7 @@ async function createChatWebhookHandler(
     maximumInvocationDeadline,
     state,
     resolveDelivery,
+    beforeEnqueue,
   )
   const handler = chat.webhooks[adapterName]
   if (!handler) {
@@ -7347,7 +8988,7 @@ function optionalBodyRecord(value: unknown, label: string): Record<string, unkno
 
 function optionalBodyString(value: unknown, label: string): string | undefined {
   if (value === undefined) return undefined
-  if (!isRuntimeString(value)) throw createRouteBodyError(`${label} must be a string when provided.`)
+  if (typeof value !== "string") throw createRouteBodyError(`${label} must be a string when provided.`)
   const trimmed = value.trim()
   return trimmed || undefined
 }
@@ -7408,55 +9049,6 @@ function agentChannelChatRouteInput(
   }
 }
 
-function agentChannelRouteOptions(channelId: string, channel: AgentChannelDefinition): AgentChannelChatRouteHandlerOptions | undefined {
-  if (channel.route === undefined || channel.route === false) return undefined
-  if (channel.route === true) {
-    return {
-      channelId,
-      origin: channel.kind,
-    }
-  }
-  if (isRecord(channel.route) && !Array.isArray(channel.route)) {
-    // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-    return {
-      channelId,
-      origin: channel.kind,
-      ...channel.route,
-    } as AgentChannelChatRouteHandlerOptions
-  }
-  throw agentDiagnostics.AGENT_R0840({ message: `[vitehub] Channel "${channelId}" route must be true or an agent chat route options object.` })
-}
-
-export function hasChannelChatRoute(agent: AgentInput<ViteAgentRouteRuntimeContext>): boolean {
-  if (!isRecord(agent) || !isRecord(agent.channels) || Array.isArray(agent.channels)) return false
-  return Object.values(agent.channels).some((channel) => isRecord(channel) && channel.route !== undefined && channel.route !== false)
-}
-
-function resolveAgentChannelChatRouteHandlerOptions(
-  agent: AgentInput<ViteAgentRouteRuntimeContext>,
-  options: AgentChannelChatRouteHandlerOptions = {},
-): AgentChannelChatRouteHandlerOptions {
-  const channels =
-    // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
-    isRecord(agent) && isRecord(agent.channels) && !Array.isArray(agent.channels) ? (agent.channels as Record<string, AgentChannelDefinition>) : {}
-  const routeEntries = Object.entries(channels)
-    .map(([channelId, channel]) => [channelId, agentChannelRouteOptions(channelId, channel)] as const)
-    .filter((entry): entry is readonly [string, AgentChannelChatRouteHandlerOptions] => entry[1] !== undefined)
-
-  if (routeEntries.length > 1) {
-    throw agentDiagnostics.AGENT_R0841({ message: "[vitehub] createChannelChatRouteHandler() found multiple route-enabled Channels. Keep one route-enabled Channel per generated chat route." })
-  }
-
-  const channelOptions = routeEntries[0]?.[1]
-  return {
-    ...channelOptions,
-    ...options,
-    admission: options.admission ?? channelOptions?.admission,
-    input: options.input ?? channelOptions?.input,
-    mapInput: options.mapInput ?? channelOptions?.mapInput,
-  }
-}
-
 function trustAgentChannelChatRouteInput(
   body: AgentChannelChatRouteBody,
   options: AgentChannelChatRouteInputOptions | undefined,
@@ -7468,7 +9060,7 @@ function trustAgentChannelChatRouteInput(
     else if (field === "session" && body.session !== undefined)
       // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
       patch.session = optionalBodyRecord(body.session, "session") as AgentChatMessageTriggerInput["session"]
-    else if (field === "timeout" && isRuntimeNumber(body.timeout) && Number.isFinite(body.timeout) && body.timeout > 0) patch.timeout = body.timeout
+    else if (field === "timeout" && typeof body.timeout === "number" && Number.isFinite(body.timeout) && body.timeout > 0) patch.timeout = body.timeout
     else if (field === "user" && body.user !== undefined) patch.user = optionalBodyRecord(body.user, "user")
   }
   return Object.keys(patch).length ? patch : undefined
@@ -7490,11 +9082,26 @@ function mergeAgentChannelChatRouteInput(
   }
 }
 
-async function toAgentChatFetchResponse(result: unknown): Promise<Response> {
-  if (result instanceof Response || isResponseLike(result)) {
-    return withCleanUiMessageStreamResponse(result)
-  }
-  return createAgentUIMessageStreamResponse({ stream: readableStreamFromResult(result) })
+/** The `errorText` of an AI SDK UI message `error` part. */
+function uiMessageErrorText(part: unknown): string | undefined {
+  if (!isRecord(part) || part.type !== "error") return
+  return typeof part.errorText === "string" ? part.errorText : "Agent stream failed."
+}
+
+async function toAgentChatFetchResponse(result: unknown, delivery: AgentChannelDeliveryTracker, runId?: string): Promise<Response> {
+  const response = result instanceof Response || isResponseLike(result) ? result : undefined
+  if (response && !isUIMessageStreamResponse(response)) return await observeChannelDeliveryResponse(response, delivery, runId)
+  // Encode the parts again. The encoder ends a failed stream with an error frame and `[DONE]`, so the response ends.
+  const headers = new Headers(response?.headers)
+  headers.delete("content-encoding")
+  headers.delete("content-length")
+  const parts = response ? uiMessageStreamFromResponse(response) : readableStreamFromResult(result)
+  return createAgentUIMessageStreamResponse({
+    headers,
+    status: response?.status,
+    statusText: response?.statusText,
+    stream: observeChannelDeliveryStream(parts, delivery, channelDeliveryTerminalType(response ?? { ok: true, status: 200 }), runId, uiMessageErrorText),
+  })
 }
 
 function withAgentChatInvocationId(response: Response, invocationId: string): Response {
@@ -7523,15 +9130,17 @@ export function createChannelChatRouteHandler(
 ): AgentChannelChatRouteHandler {
   const routeOptions = resolveAgentChannelChatRouteHandlerOptions(agent, options)
   const resumableCustody = routeOptions.resumable
-    ? createResumableChatProcessCustody<AgentChannelChatRouteResumableContext>(routeOptions.resumable)
+    ? createResumableChatCustody<AgentChannelChatRouteResumableContext>(routeOptions.resumable, {
+        journal: () => isRecord(agent) ? agent.invocations : undefined,
+      })
     : undefined
-  const handler: AgentChannelChatRouteHandler = async (request, handlerOptions = {}) => {
+  const respond = async (request: Request, handlerOptions: AgentChannelChatRouteRequestOptions = {}): Promise<Response> => {
     if (request.method !== "POST" && (!resumableCustody || (request.method !== "GET" && request.method !== "DELETE"))) {
       return createJsonErrorResponse(405, "Agent chat route only accepts POST requests.")
     }
 
     let delivery: AgentChannelDeliveryTracker | undefined
-    let resumableClaim: ResumableChatProcessClaim | undefined
+    let resumableClaim: ResumableChatClaim | undefined
     try {
       if (request.method !== "POST") {
         const searchParams = new URL(request.url).searchParams
@@ -7628,9 +9237,15 @@ export function createChannelChatRouteHandler(
       let triggerInput = mergeAgentChannelChatRouteInput(admittedInput, await routeOptions.mapInput?.({ ...inputContext, input: admittedInput }))
       triggerInput = { ...triggerInput, currentMessage }
       if (resumableSession) {
-        const claim = resumableSession.claim(resumableMessageId || "default")
+        const claim = await resumableSession.claim(resumableMessageId || "default")
         if (claim.kind === "existing") return await claim.response
         resumableClaim = claim
+        if (claim.signal) {
+          triggerInput = {
+            ...triggerInput,
+            abortSignal: triggerInput.abortSignal ? AbortSignal.any([triggerInput.abortSignal, claim.signal]) : claim.signal,
+          }
+        }
       }
       const chatOptions = getChannelChatOptions(agent, routeOptions.channelId, getAgentChatOptions(agent)) || {}
       let invokerInput: AgentRunInput
@@ -7661,7 +9276,7 @@ export function createChannelChatRouteHandler(
         ...triggerInput,
         context: invokerInput.context,
         invoker,
-        ...(isRuntimeObject(invokerInput.context?.channel) && isRuntimeObject(invokerInput.context.channel.meta)
+        ...(typeof invokerInput.context?.channel === "object" && invokerInput.context?.channel !== null && typeof invokerInput.context.channel.meta === "object" && invokerInput.context.channel.meta !== null
           ? { meta: invokerInput.context.channel.meta }
           : {}),
       } as never, invoker) as AgentChatMessageTriggerInput, invoker)
@@ -7745,18 +9360,18 @@ export function createChannelChatRouteHandler(
           }),
       )
       if (approvalCustody) result = approvalCustody.observe(result)
-      let response = await observeChannelDeliveryResponse(await toAgentChatFetchResponse(result), delivery, triggerInput.run?.runId)
+      let response = await toAgentChatFetchResponse(result, delivery, triggerInput.run?.runId)
       if (triggerInput.run?.runId) {
         response = withAgentChatInvocationId(response, await agentInvocationId(triggerInput.run.runId, agentName))
       }
       if (!resumableClaim) return response
-      return resumableClaim.complete(response, {
+      return await resumableClaim.complete(response, {
         messageId: resumableMessageId,
         runId: triggerInput.run?.runId,
         waitUntil: promise => context.waitUntil(promise),
       })
     } catch (error) {
-      resumableClaim?.fail(error)
+      await resumableClaim?.fail(error)
       if (delivery) {
         await settleChannelDeliveryInvocation(delivery, "failed", "failed", {
           error: channelDeliveryError(error),
@@ -7765,6 +9380,9 @@ export function createChannelChatRouteHandler(
       return agentChatFetchErrorResponse(error)
     }
   }
+  // A plain Fetch host sends only the Response of the route, so the route adds the headers that code prepared through
+  // the Standard Context of the request, such as the cookie deletions of `authenticated()`.
+  const handler: AgentChannelChatRouteHandler = async (request, handlerOptions = {}) => sendPreparedResponse(request, await respond(request, handlerOptions))
   handler.deliveries = async (request, handlerOptions = {}) => {
     const context = createRuntimeContext(
       request,
@@ -7784,7 +9402,10 @@ export function createChannelChatRouteHandler(
     const chatOptions = getChannelChatOptions(agent, routeOptions.channelId, getAgentChatOptions(agent)) || {}
     const { state } = await resolveChatState(chatOptions, context, registration, handlerOptions)
     await state.connect()
-    return await readAgentChannelDeliveries(state, handlerOptions.limit, `chat:${agentName}:${registration.provider}:`)
+    return await withDeliveryInvocationIds(
+      await readAgentChannelDeliveries(state, handlerOptions.limit, `chat:${agentName}:${registration.provider}:`),
+      routeAgentInvocationName(agent, context.agentIdentity),
+    )
   }
   return handler
 }
@@ -7794,36 +9415,441 @@ async function recoverInterruptedWebhookAgentInvocations(
   context: ViteAgentRouteRuntimeContext,
   before: number,
   queues: { owns: (scope: string) => boolean, state: AgentWebhookQueueStateAdapter }[],
+  options: { waitForBlocked?: boolean, canRecover?: () => boolean, discoveredJournalNames?: readonly string[] } = {},
 ): Promise<void> {
-  // Durable Workflows own their invocations and may not hold a journal claim while suspended.
-  if (!isRecord(agent) || !agent.invocations || await hasActiveWorkflowRuntime(agent, context)) return
+  if (options.canRecover?.() === false || !isRecord(agent) || !agent.invocations) return
   const agentName = firstString(agent.name, context.agentIdentity?.name)
   if (!agentName) return
-  // A persisted delivery with a run ID runs again under the same invocation record.
+  const workflowRoute = await hasActiveWorkflowRuntime(agent, context)
+  const { discoveredJournalNames, ...recoveryOptions } = options
+  if (workflowRoute && !discoveredJournalNames) return
+  const discovered = discoveredJournalNames && new Set(discoveredJournalNames)
   const resumed = new Set<string>()
   for (const { owns, state } of queues) {
+    if (options.canRecover?.() === false) return
     for (const scope of await state.webhookDeliveryScopes()) {
-      if (!owns(scope)) continue
+      if (options.canRecover?.() === false) return
+      if (!discovered && !owns(scope)) continue
       for (const delivery of await state.webhookDeliveries(scope)) {
+        if (options.canRecover?.() === false) return
         const run = delivery.invocation?.run
-        if (isRecord(run) && isRuntimeString(run.runId) && run.runId) {
-          resumed.add(await agentInvocationId(run.runId, agentName))
+        if (isRecord(run) && typeof run.runId === "string" && run.runId) {
+          const deliveryAgentName = delivery.invocation?.agentName
+          resumed.add(await agentInvocationId(run.runId, deliveryAgentName || agentName))
+          if (discovered && !deliveryAgentName) resumed.add(await agentInvocationId(run.runId, undefined))
         }
       }
     }
   }
   // SAFETY: Agent Definitions own this field; recovery validates it through the journal boundary.
   await recoverInterruptedAgentInvocations(agent.invocations as AgentInvocations, {
+    ...recoveryOptions,
     before,
-    recover: invocation => invocation.agentName === agentName && !resumed.has(invocation.id),
+    recover: invocation => {
+      if (invocation.executionMode === "workflow" || invocation.workflow || resumed.has(invocation.id)) return false
+      if (invocation.agentName === agentName) return !workflowRoute || invocation.executionMode === "inline"
+      return Boolean(discovered && invocation.executionMode === "inline" && (!invocation.agentName || !discovered.has(invocation.agentName)))
+    },
   })
+}
+
+/** The queue row and Console delivery of an accepted trigger invocation that runs later through the webhook queue. */
+async function queuedTriggerDelivery(options: {
+  agentName: string
+  body: string
+  /** The Agent that the Console lists the delivery under. */
+  deliveryAgentName: string
+  invocation: ResolvedAgentTriggerInvocation<ViteAgentRouteRuntimeConfig>
+  order?: NonNullable<AgentWebhookQueueDelivery["invocation"]>["order"]
+  ownership: Parameters<typeof persistedWebhookRequest>[5] & { deliveryId: string }
+  registration: AgentWebhookRegistrationDefinition & { channelId?: string }
+  requestUrl: string
+  sourceId: string
+  triggerName: string
+  webhookId: string
+  webhookState: { keyPrefix: string, state: StateAdapter }
+}): Promise<{ channelDelivery: AgentChannelDeliveryTracker, delivery: AgentWebhookQueueDelivery }> {
+  const { invocation, ownership, webhookState } = options
+  const triggerDefinition = invocation.trigger as typeof invocation.trigger & {
+    prepare?: unknown
+    tasks?: Record<string, { prepare?: unknown }>
+  }
+  const taskDefinition = invocation.task === undefined ? undefined : triggerDefinition.tasks?.[invocation.task]
+  const persistedInvocation = {
+    ...persistedWebhookInvocation({
+      ...(invocation.agent ? { agent: invocation.agent } : {}),
+      input: invocation.input,
+      run: invocation.run,
+      ...(invocation.task !== undefined ? { task: invocation.task } : {}),
+      ...((triggerDefinition.prepare || taskDefinition?.prepare) ? { requiresPrepare: true as const } : {}),
+    }),
+    trigger: options.triggerName,
+    ...(options.order ? { order: options.order } : {}),
+  }
+  if (!isJsonSafe(persistedInvocation)) {
+    throw agentDiagnostics.AGENT_QUEUED_INPUT_NOT_JSON({ triggerId: invocation.trigger.id })
+  }
+  const channelDelivery = await openAgentChannelDelivery(webhookState.state, {
+    agentName: options.deliveryAgentName,
+    channelId: options.registration.channelId,
+    provider: options.registration.provider,
+    scope: webhookState.keyPrefix,
+    sourceId: options.sourceId,
+  })
+  const delivery = persistedWebhookRequest(
+    ownership.deliveryId,
+    channelDelivery.delivery.id,
+    new Request(options.requestUrl, { body: options.body, headers: { "content-type": "application/json" }, method: "POST" }),
+    options.body,
+    options.webhookId,
+    { ...ownership, concurrencyLimit: positiveWebhookConcurrencyLimit(ownership.concurrencyLimit)! },
+    webhookState.keyPrefix,
+    options.agentName,
+    persistedInvocation,
+  )
+  return { channelDelivery, delivery }
+}
+
+/**
+ * The trigger that declares `task` in a Channel, and the webhook registration whose queue scope runs it: the trigger's
+ * own registration, else the first registration of the Channel, as for a queued dispatch item.
+ */
+async function channelTaskTarget(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  context: ViteAgentRouteRuntimeContext,
+  handlerOptions: AgentChannelWebhookRouteOptions,
+  channel: string,
+  task: string,
+  triggerName: string | undefined,
+) {
+  // SAFETY: The owning Agent runtime boundary creates these values with the asserted route contract.
+  const triggers = await resolveAgentTriggers(agent as never, context as never)
+  const declaring = Object.values(triggers).filter(trigger =>
+    trigger.channelId === channel
+    && (triggerName === undefined || trigger.id === `${channel}.${triggerName}`)
+    && trigger.tasks !== undefined && Object.hasOwn(trigger.tasks, task))
+  if (declaring.length !== 1) {
+    throw declaring.length
+      ? agentDiagnostics.AGENT_CHANNEL_TASK_TRIGGER_AMBIGUOUS({ channel, task, triggers: declaring.map(trigger => trigger.id).join(", ") })
+      : agentDiagnostics.AGENT_CHANNEL_TASK_UNDECLARED({ channel, task, ...(triggerName === undefined ? {} : { trigger: triggerName }) })
+  }
+  // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+  const trigger = declaring[0] as ResolvedAgentTriggerDefinition<ViteAgentRouteRuntimeConfig>
+  const registrations = (await agentWebhookRegistrations(agent, context)).filter(match => match.registration.channelId === channel)
+  const match = registrations.find(candidate => candidate.trigger.id === trigger.id) ?? registrations[0]
+  if (!match) throw agentDiagnostics.AGENT_CHANNEL_WEBHOOK_MISSING({ channel, target: "task", name: task })
+  const webhookState = await resolveAgentWebhookState(context, match.registration, handlerOptions)
+  if (!webhookState || !hasAgentWebhookQueue(webhookState.state)) {
+    throw agentDiagnostics.AGENT_CHANNEL_STATE_QUEUE_UNSUPPORTED({ channel, action: "queue tasks" })
+  }
+  return { registration: match.registration, trigger, webhookState: { keyPrefix: webhookState.keyPrefix, state: webhookState.state } }
+}
+
+/** Acknowledge durable replacement/cancellation evidence only after the Channel journal settles. */
+async function settleSupersededChannelDeliveries(state: AgentWebhookQueueStateAdapter, scope: string, fallback: AgentWebhookQueueDelivery[] = []): Promise<void> {
+  const pending = await state.pendingWebhookDeliverySettlements?.(scope) ?? fallback
+  for (const delivery of pending) {
+    if (!delivery.channelDeliveryId) continue
+    const channelDelivery = await resumeAgentChannelDelivery(state, delivery.channelDeliveryId)
+    try {
+      await channelDelivery?.event({ type: "superseded" })
+      await state.completeWebhookDeliverySettlement?.(scope, delivery.deliveryId)
+    }
+    finally {
+      if (channelDelivery) detachAgentChannelDelivery(channelDelivery)
+    }
+  }
+}
+
+/** The `enqueueChannelTask()` and `cancelChannelTask()` operations of one Agent's webhook queue. */
+function createChannelTaskQueue(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  handlerOptions: AgentChannelWebhookRouteOptions,
+  webhookQueue: AgentWebhookQueue<AgentChannelWebhookRouteOptions>,
+): ChannelTaskQueue {
+  const agentName = routeAgentIdentity(handlerOptions)?.name || "agent"
+  const withContext = async <T>(run: (context: ViteAgentRouteRuntimeContext) => Promise<T>): Promise<T> => {
+    const context = createRuntimeContext(
+      new Request("http://vitehub.local/_vitehub/channel-task"),
+      undefined,
+      await resolveRuntimeWaitUntil(handlerOptions.waitUntil),
+      handlerOptions.cloudflare,
+      handlerOptions.runtime,
+      handlerOptions.capabilities,
+      routeAgentIdentity(handlerOptions),
+    )
+    return await runWithRuntimeCloudflareEnv(context, () => run(context))
+  }
+  return {
+    agentName,
+    enqueue: (channel, task, input, options) => withContext(async (context) => {
+      const { registration, trigger, webhookState } = await channelTaskTarget(agent, context, handlerOptions, channel, task, options.trigger)
+      const deliveryId = `task:${task}:${globalThis.crypto.randomUUID()}`
+      const runId = `${channel}:${deliveryId}`
+      const invocation = resolveAgentTriggerInvocationResult({
+        input,
+        run: { channelId: channel, ...options.run, runId },
+        task,
+        webhook: { concurrencyGroup: `task:${task}`, concurrencyLimit: 1, deliveryId },
+      }, trigger)
+      if (isResolvedAgentTriggerHandledInvocation(invocation)) throw agentDiagnostics.AGENT_CHANNEL_TASK_HANDLED({ task })
+      // The registration path routes the queued row back to this Channel when it runs.
+      const requestUrl = new URL(webhookRegistrationPaths(registration)[0] ?? "/_vitehub/channel-task", "http://vitehub.local").href
+      const { channelDelivery, delivery } = await queuedTriggerDelivery({
+        agentName,
+        body: JSON.stringify(input.data ?? null),
+        deliveryAgentName: context.agentIdentity?.name || agentName,
+        invocation,
+        ownership: { concurrencyGroup: `task:${task}`, concurrencyLimit: 1, deliveryId },
+        registration,
+        requestUrl,
+        sourceId: `task:${deliveryId}`,
+        triggerName: trigger.id.slice(channel.length + 1),
+        webhookId: registration.id || registration.provider,
+        webhookState,
+      })
+      const queued = await webhookQueue.admit(
+        { backendId: await resolveWebhookStateBackendId(webhookState.state), options: handlerOptions, scope: webhookState.keyPrefix, state: webhookState.state },
+        {
+          ...delivery,
+          availableAt: options.notBefore,
+          ...(options.key === undefined ? {} : { debounceKey: channelTaskDebounceKey(trigger.id, task, options.key) }),
+        },
+        async (item) => {
+          const admitted = await webhookState.state.enqueueWebhookDelivery(item, { absoluteAvailableAt: options.absoluteStart })
+          // The queue drain retries a failed journal write from its durable settlement marker.
+          await settleSupersededChannelDeliveries(webhookState.state, webhookState.keyPrefix).catch(() => undefined)
+          return admitted
+        },
+      )
+      if (queued) detachAgentChannelDelivery(channelDelivery)
+      await recordChannelDeliveryEvidence(channelDelivery, { type: queued ? "queued" : "duplicate", runId })
+      return { deliveryId, notBefore: options.notBefore, runId }
+    }),
+    trigger: (channel, triggerName, input) => withContext(async (context) => {
+      // SAFETY: The owning Agent runtime boundary creates these values with the asserted route contract.
+      const triggers = await resolveAgentTriggers(agent as never, context as never)
+      const handlerEvent = !Object.hasOwn(triggers, `${channel}.${triggerName}`) && Object.hasOwn(triggers, `${channel}.${channelHandlerTriggerName}`)
+        && Object.hasOwn(triggers[`${channel}.${channelHandlerTriggerName}`]!.tasks ?? {}, triggerName)
+      const triggerId = `${channel}.${handlerEvent ? channelHandlerTriggerName : triggerName}`
+      const trigger = triggers[triggerId]
+      if (!trigger) throw agentDiagnostics.AGENT_CHANNEL_TRIGGER_UNKNOWN({ channel, trigger: triggerName })
+      const registrations = (await agentWebhookRegistrations(agent, context)).filter(match => match.registration.channelId === channel)
+      const match = registrations.find(candidate => candidate.trigger.id === triggerId) ?? registrations[0]
+      if (!match) throw agentDiagnostics.AGENT_CHANNEL_WEBHOOK_MISSING({ channel, target: "trigger", name: triggerName })
+      const webhookState = await resolveAgentWebhookState(context, match.registration, handlerOptions)
+      if (!webhookState || !hasAgentWebhookQueue(webhookState.state)) {
+        throw agentDiagnostics.AGENT_CHANNEL_STATE_QUEUE_UNSUPPORTED({ channel, action: "queue triggers" })
+      }
+      const queueState = { keyPrefix: webhookState.keyPrefix, state: webhookState.state }
+      // The trigger gets the same State and queue as on its webhook route, so its dispatch(), pull(), and
+      // channelState.transaction() work, and its result is admitted like a webhook delivery.
+      const request = context.request!
+      const admit = createQueuedChannelDispatch(agent, request, match.registration, match.registration.id || match.registration.provider, queueState, handlerOptions, webhookQueue)
+      bindAgentChannelTriggerState(request, channel, { keyPrefix: `${webhookState.keyPrefix}channel-state:`, state: webhookState.state })
+      bindAgentChannelWebhookState(request, channel)
+      bindAgentChannelTriggerQueue(request, channel, admit)
+      // A trigger that receives webhooks reads the body as `payload`, as from its route.
+      const receivesWebhooks = trigger.webhooks === undefined || trigger.webhooks.length > 0
+      const body = JSON.stringify(input ?? null)
+      const triggerInput = handlerEvent || receivesWebhooks
+        ? { body, payload: input, request: { headers: {}, method: "POST", url: request.url }, ...(handlerEvent ? { event: triggerName } : {}) }
+        : input
+      const key = globalThis.crypto.randomUUID()
+      const result = await admit(createExecutionContext(context as never) as never, [{ input: triggerInput, key }], { queue: true, rawBody: new TextEncoder().encode(body), trigger: triggerId.slice(channel.length + 1) })
+      const item = result.items[0]
+      return { deliveryId: item?.status === "queued" ? item.id : item?.id ?? key, queued: item?.status === "queued" }
+    }),
+    cancel: (channel, task, options) => withContext(async (context) => {
+      const { trigger, webhookState } = await channelTaskTarget(agent, context, handlerOptions, channel, task, options.trigger)
+      if (!webhookState.state.cancelWebhookDeliveries) {
+        throw agentDiagnostics.AGENT_CHANNEL_STATE_QUEUE_UNSUPPORTED({ channel, action: "cancel queued tasks" })
+      }
+      const cancelled = await webhookState.state.cancelWebhookDeliveries(webhookState.keyPrefix, channelTaskDebounceKey(trigger.id, task, options.key))
+      await settleSupersededChannelDeliveries(webhookState.state, webhookState.keyPrefix, cancelled).catch(() => undefined)
+      return cancelled.length
+    }),
+  }
+}
+
+/**
+ * `dispatch(items, { trigger, queue: true })`: each item goes through the trigger's `invoke` and is admitted to the
+ * webhook queue like its own webhook delivery, with the same ownership and debounce. The item's `order` version and
+ * its `channelState.transaction()` writes commit with its admission, or when the trigger answers below 400 without a
+ * delivery. Items are admitted in order. The first item that cannot be admitted throws, and later items are not admitted.
+ */
+function createQueuedChannelDispatch(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  request: Request,
+  registration: AgentWebhookRegistrationDefinition & { channelId?: string },
+  webhookId: string,
+  webhookState: { keyPrefix: string, state: AgentWebhookQueueStateAdapter },
+  handlerOptions: AgentChannelWebhookRouteOptions,
+  webhookQueue: AgentWebhookQueue<AgentChannelWebhookRouteOptions>,
+): AgentChannelQueuedDispatch {
+  return async (context, items, options) => {
+    const channelId = registration.channelId!
+    const triggerName = options?.trigger
+    const definition = agentChannelOptions(agent)[channelId]
+    if (typeof triggerName !== "string" || !definition?.triggers || !Object.hasOwn(definition.triggers, triggerName)) {
+      throw agentDiagnostics.AGENT_DISPATCH_TRIGGER_UNKNOWN({ channel: channelId, trigger: String(triggerName) })
+    }
+    if (!Array.isArray(items)) throw agentDiagnostics.AGENT_DISPATCH_ITEMS_INVALID({ channelId })
+    const triggerId = `${channelId}.${triggerName}`
+    const agentName = routeAgentIdentity(handlerOptions)?.name || "agent"
+    const queue: AgentWebhookQueueRegistration<AgentChannelWebhookRouteOptions> = {
+      backendId: await resolveWebhookStateBackendId(webhookState.state),
+      options: handlerOptions,
+      scope: webhookState.keyPrefix,
+      state: webhookState.state,
+    }
+    const result: ReplayChannelResult = { failed: 0, items: [], nextCursor: null, processed: 0, skipped: 0 }
+    for (const item of items) {
+      if (typeof item?.key !== "string" || !item.key.trim()) {
+        throw agentDiagnostics.AGENT_DISPATCH_ITEM_KEY_MISSING({ channelId })
+      }
+      const { order } = item
+      if (order !== undefined && (!isRecord(order) || typeof order.key !== "string" || !order.key.trim() || typeof order.version !== "number" || !Number.isFinite(order.version))) {
+        throw agentDiagnostics.AGENT_DISPATCH_ITEM_ORDER_INVALID({ channelId, key: item.key })
+      }
+      const commit = createAgentChannelStateCommit(webhookState.state)
+      try {
+        let admitted: unknown
+        if (order) {
+          const orderKey = `${webhookState.keyPrefix}order:${triggerId}:${order.key}`
+          commit.locks.push(await acquireChannelStateLock(webhookState.state, `${orderKey}:transaction`))
+          admitted = await webhookState.state.get<unknown>(orderKey)
+          if (typeof admitted === "number" && order.version <= admitted) {
+            result.items.push({ id: item.key, key: item.key, reason: "stale", status: "skipped" })
+            result.skipped += 1
+            continue
+          }
+          commit.mutations.push({ key: orderKey, type: "set", value: order.version })
+        }
+        const invocation = await resolveAgentTriggerInvocationWithResolvedContext(
+          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+          agent as never,
+          // SAFETY: The trigger that called dispatch() supplies its resolved runtime context.
+          context as never,
+          triggerId,
+          item.input,
+          { channelStateCommit: commit, rawBody: options?.rawBody, verifyWebhook: false },
+        )
+        if (isResolvedAgentTriggerHandledInvocation(invocation)) {
+          await invocation.response.body?.cancel()
+          if (invocation.response.status >= 400) {
+            throw agentDiagnostics.AGENT_DISPATCH_ITEM_REJECTED({ triggerId, key: item.key, status: invocation.response.status })
+          }
+          await settleAgentChannelStateCommit(commit)
+          result.items.push({ id: item.key, key: item.key, reason: "handled", status: "skipped" })
+          result.skipped += 1
+          continue
+        }
+        const ownership = invocation.webhook
+        if (
+          !ownership
+          || !ownership.deliveryId?.trim()
+          || ownership.concurrencyLimit === undefined
+          || ownership.busy === "steer"
+          || ownership.rehydrate
+          || (ownership.concurrencyKey !== undefined && !ownership.concurrencyKey.trim())
+        ) {
+          throw agentDiagnostics.AGENT_DISPATCH_QUEUE_OWNERSHIP_INVALID({ triggerId })
+        }
+        const { channelDelivery, delivery } = await queuedTriggerDelivery({
+          agentName,
+          body: JSON.stringify(item.input ?? null),
+          deliveryAgentName: context.agentIdentity?.name || agentName,
+          invocation,
+          // A terminal failure restores the previous version, so the item can be dispatched again.
+          ...(order ? { order: { key: `${webhookState.keyPrefix}order:${triggerId}:${order.key}`, version: order.version, ...(typeof admitted === "number" ? { previous: admitted } : {}) } } : {}),
+          ownership: { ...ownership, deliveryId: ownership.deliveryId, concurrencyLimit: ownership.concurrencyLimit },
+          registration,
+          requestUrl: request.url,
+          sourceId: `dispatch:${ownership.deliveryId}`,
+          triggerName,
+          webhookId,
+          webhookState,
+        })
+        const queued = await admitAgentChannelStateCommit(commit, webhookQueue, queue, delivery)
+        if (queued) detachAgentChannelDelivery(channelDelivery)
+        await recordChannelDeliveryEvidence(channelDelivery, { type: queued ? "queued" : "duplicate", runId: invocation.run?.runId })
+        result.items.push(queued
+          ? { id: ownership.deliveryId, key: item.key, status: "queued" }
+          : { id: ownership.deliveryId, key: item.key, reason: "duplicate", status: "skipped" })
+        if (queued) result.processed += 1
+        else result.skipped += 1
+      }
+      finally {
+        await releaseAgentChannelStateCommit(commit)
+      }
+    }
+    return result
+  }
+}
+
+/** The Channels of the Agent that run on the simulated chat, in definition order. */
+function simulatedChannels(agent: unknown): Array<{ id: string, kind: string }> {
+  if (!isRecord(agent) || !isRecord(agent.channels)) return []
+  return Object.entries(agent.channels).flatMap(([id, channel]) =>
+    isRuntimeRecord(channel) && typeof channel.kind === "string" && isChannelSimulated(channel.kind) ? [{ id, kind: channel.kind }] : [])
+}
+
+/**
+ * A browser GET on the webhook route of a simulated chat Channel opens a chat page in the look of its platform. The page
+ * POSTs to the same route, so opening the webhook URL is the way to chat with the Agent as that Channel.
+ */
+async function simulatedChannelPageResponse(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  request: Request,
+  webhook: string | undefined,
+  options: AgentChannelWebhookRouteOptions,
+): Promise<Response | undefined> {
+  const channels = agentChannelOptions(agent)
+  if (!Object.values(channels).some(channel => isChannelSimulated(channel.kind))) return undefined
+  const context = createRuntimeContext(
+    request,
+    undefined,
+    await resolveRuntimeWaitUntil(options.waitUntil),
+    options.cloudflare,
+    options.runtime,
+    options.capabilities,
+    routeAgentIdentity(options),
+  )
+  const webhookId = webhook ?? fallbackWebhookFromRequest(request)
+  const match = await runWithRuntimeCloudflareEnv(context, () => findAgentWebhookRegistration(agent, context, request, webhookId))
+  const channelId = match?.registration.channelId
+  const channel = channelId ? channels[channelId] : undefined
+  if (!match || !channelId || !isRuntimeRecord(channel) || typeof channel.kind !== "string" || !isChannelSimulated(channel.kind)) return undefined
+  const { isSimulatorPlatform, renderSimulatorPage } = await import("@vite-hub/channels/simulator")
+  const platform = channel.kind
+  if (!isSimulatorPlatform(platform)) return undefined
+  const route = new URL(request.url).pathname
+  // The other Channels share the route and differ in the webhook selector. Declared paths and aliases need not share
+  // that shape, so they link only themselves.
+  const segments = route.split("/")
+  const selector = match.registration.id || match.registration.provider
+  const index = webhookRegistrationPathMatches(request, match.registration) ? -1 : segments.lastIndexOf(encodeURIComponent(selector))
+  const registrations = index < 0 ? [] : await runWithRuntimeCloudflareEnv(context, () => agentWebhookRegistrations(agent, context))
+  const links = index < 0
+    ? []
+    : simulatedChannels(agent).flatMap(channel => {
+        const registration = registrations.find(match => match.registration.channelId === channel.id)?.registration
+        if (!registration || !isSimulatorPlatform(channel.kind)) return []
+        const href = [...segments.slice(0, index), encodeURIComponent(registration.id || registration.provider), ...segments.slice(index + 1)].join("/")
+        return [{ current: channel.id === channelId, href, name: channel.id === channel.kind ? undefined : channel.id, platform: channel.kind }]
+      })
+  const page = renderSimulatorPage({ agent: routeAgentIdentity(options)?.name || "agent", links, platform, route, user: simulatedChatUserId })
+  return new Response(page, { headers: { "cache-control": "no-store", "content-type": "text/html; charset=utf-8" } })
 }
 
 export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRouteRuntimeContext>): AgentChannelWebhookRouteHandler {
   const activeInvocationScope: WebhookActiveInvocationScope = { owner: "webhook" }
   const webhookQueue = createAgentWebhookQueue<AgentChannelWebhookRouteOptions>({
-    execute: async ({ backendId, delivery, lifecycleSignal, options, state }) =>
-      await executeQueuedWebhookDelivery(agent, state, activeInvocationScope, backendId, delivery, options, lifecycleSignal),
+    // The return type breaks the inference cycle through `webhookQueue`, which the callback passes on.
+    execute: async ({ backendId, delivery, lifecycleSignal, options, state }): Promise<number | undefined> =>
+      await executeQueuedWebhookDelivery(agent, state, activeInvocationScope, backendId, delivery, options, lifecycleSignal, webhookQueue),
+    settleSuperseded: async ({ scope, state }) => await settleSupersededChannelDeliveries(state, scope),
     resolveBackendId: resolveWebhookStateBackendId,
     resolveWaitUntil: async options => await resolveRuntimeWaitUntil(options.waitUntil),
     retryMs: defaultWebhookQueueRetryMs,
@@ -7833,6 +9859,12 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
 
   const handler: AgentChannelWebhookRouteHandler = async (request, webhook, handlerOptions = {}) => {
     const webhookStartedAt = Date.now()
+    // A replayed inbox request keeps its first arrival time for signature timestamps and retention.
+    const webhookReceivedAt = (handlerOptions as AgentChannelWebhookRouteOptions & { [webhookInboxReceivedAt]?: number })[webhookInboxReceivedAt] ?? webhookStartedAt
+    if (request.method === "GET") {
+      const page = await simulatedChannelPageResponse(agent, request, webhook, handlerOptions)
+      if (page) return page
+    }
     if (request.method !== "HEAD" && request.method !== "POST") {
       return createJsonErrorResponse(405, "Agent webhook route only accepts HEAD and POST requests.")
     }
@@ -7888,8 +9920,9 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         })
       }
       if (request.headers.get(agentChannelHistoryHeader) === "1") {
-        const secret = await resolveWebhookSecret(registration.secretToken, context)
-        if (!registration.secretHeader || !secret) {
+        const secret = await resolveWebhookSecret(registration.secret, context)
+        const secretHeader = webhookSecretHeader(registration)
+        if (!secretHeader || secret === false || (!secret && registration.signature !== "bearer")) {
           return createJsonErrorResponse(403, "Channel history export requires a configured webhook secret.")
         }
         try {
@@ -7908,6 +9941,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         try {
           await verifyAgentWebhookRequest([registration], request, context, {
             rawBody: rawBodyBytes,
+            receivedAt: webhookReceivedAt,
             requireSecretHeader: true,
           })
         } catch (error) {
@@ -7929,7 +9963,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       const deliveryState =
         (trigger.id === "chat.message" ? undefined : workflowCustody ? undefined : webhookDeliveryState) ||
         (chatDeliveryState ? { keyPrefix: chatDeliveryState.titleKeyPrefix, state: chatDeliveryState.state } : undefined)
-      if (!deliveryState) throw agentDiagnostics.AGENT_R0842({ message: "[vitehub] Agent Channel delivery state did not resolve." })
+      if (!deliveryState) throw invariantError("chatDeliveryState is set whenever webhookDeliveryState is not used, so the Agent Channel delivery state resolves")
       const channelState = webhookDeliveryState || deliveryState
       if (registration.durableState && (!isDurableAgentState(deliveryState.state) || !isDurableAgentState(channelState.state))) {
         return createJsonErrorResponse(503, "This Channel requires durable State. Configure persistent SQLite/libSQL storage or Cloudflare Durable Objects.")
@@ -7937,17 +9971,19 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       await deliveryState.state.connect()
       const webhookPayload = parseWebhookPayload(rawBody)
       const messageIdentity = agentChannelDeliveryMessageIdentity(registration.provider, webhookPayload)
-      const payloadFingerprint = await agentChannelDeliveryPayloadFingerprint(webhookPayload)
+      const payloadFingerprints = await agentChannelDeliveryPayloadFingerprints(webhookPayload)
       let channelDeliveryPromise: Promise<AgentChannelDeliveryTracker> | undefined
       const resolveChannelDelivery = async () => {
         channelDeliveryPromise ??= (async () => {
-          const delivery = await openAgentChannelDelivery(deliveryState.state, {
+          const input = {
             agentName: context.agentIdentity?.name || "agent",
             channelId: registration.channelId,
             provider: registration.provider,
             scope: deliveryState.keyPrefix || `channel:${context.agentIdentity?.name || "agent"}:${chatRegistrationOrigin(registration)}`,
             sourceId: await webhookDeliverySourceId(request, registration.provider, webhookPayload),
-          })
+          }
+          if (isUntrackedChannelWebhook(registration)) return untrackedAgentChannelDelivery(input)
+          const delivery = await openAgentChannelDelivery(deliveryState.state, input)
           if (messageIdentity) {
             await bindAgentChannelDeliveryMessage(
               deliveryState.state,
@@ -7957,17 +9993,15 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
               messageIdentity.messageId,
             ).catch((error) => logChannelDeliveryAliasFailure(delivery, "message", error))
           }
-          if (payloadFingerprint) {
-            await bindAgentChannelDeliveryPayload(deliveryState.state, delivery, chatRegistrationOrigin(registration), payloadFingerprint).catch((error) =>
-              logChannelDeliveryAliasFailure(delivery, "payload", error),
-            )
-          }
+          await bindAgentChannelDeliveryPayload(deliveryState.state, delivery, chatRegistrationOrigin(registration), payloadFingerprints).catch((error) =>
+            logChannelDeliveryAliasFailure(delivery, "payload", error),
+          )
           return delivery
         })()
         return await channelDeliveryPromise
       }
 
-      if (trigger.id !== "chat.message") {
+      const admitWebhook = async (): Promise<Response> => {
         const channelDelivery = await resolveChannelDelivery()
         context = withAgentChannelDelivery(context, channelDelivery)
         if (registration.channelId) {
@@ -7975,20 +10009,55 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             keyPrefix: `${channelState.keyPrefix}channel-state:`,
             state: channelState.state,
           })
+          if (webhookDeliveryState) bindAgentChannelWebhookState(request, registration.channelId)
+          if (webhookDeliveryState && hasAgentWebhookQueue(webhookDeliveryState.state)) {
+            bindAgentChannelTriggerQueue(
+              request,
+              registration.channelId,
+              createQueuedChannelDispatch(agent, request, registration, webhookId, { keyPrefix: webhookDeliveryState.keyPrefix, state: webhookDeliveryState.state }, handlerOptions, webhookQueue),
+            )
+          }
         }
+        // `channelState.transaction()` writes in `invoke` commit with this delivery's admission, or when it is accepted without one.
+        const stateCommit = registration.channelId ? createAgentChannelStateCommit(channelState.state) : undefined
+        let stateCommitDeferred = false
         try {
           const input = createAgentWebhookTriggerInput(request, registration, rawBody)
-          // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-          const invocation = await resolveAgentTriggerInvocation(agent as never, context as never, trigger.id, input)
+          const invocation = await resolveAgentTriggerInvocationWithResolvedContext(
+            // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+            agent as never,
+            // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
+            createExecutionContext(context as never) as never,
+            trigger.id,
+            input,
+            {
+              rawBody: rawBodyBytes,
+              receivedAt: webhookReceivedAt,
+              ...(stateCommit ? { channelStateCommit: stateCommit } : {}),
+            },
+          )
           if (isResolvedAgentTriggerHandledInvocation(invocation)) {
+            if (invocation.response.status < 400) await settleAgentChannelStateCommit(stateCommit)
             await recordChannelDeliveryEvidence(channelDelivery, { type: "accepted" })
             if (!waitUntil) await context.flushWaitUntil?.()
             return await observeHandledChannelDeliveryResponse(invocation.response, channelDelivery)
+          }
+          if (invocation.webhook?.response !== undefined && !isResponse(invocation.webhook.response)) {
+            return await terminalChannelDeliveryResponse(
+              channelDelivery,
+              createJsonErrorResponse(500, "Webhook response must be a Response."),
+            )
           }
           if (invocation.webhook?.busy === "steer" && (invocation.webhook.concurrencyKey === undefined || invocation.webhook.concurrencyLimit === undefined)) {
             return await terminalChannelDeliveryResponse(
               channelDelivery,
               createJsonErrorResponse(500, 'Webhook busy: "steer" requires concurrencyKey and concurrencyLimit.'),
+            )
+          }
+          if (invocation.webhook?.busy === "steer" && invocation.task !== undefined) {
+            return await terminalChannelDeliveryResponse(
+              channelDelivery,
+              createJsonErrorResponse(500, 'Webhook busy: "steer" sends input to a running Invocation. It does not run a task.'),
             )
           }
           if (
@@ -8009,7 +10078,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
           }
           if (invocation.webhook?.concurrencyLimit !== undefined && webhookState) {
             const { concurrencyKey, deliveryId } = invocation.webhook
-            if (!deliveryId.trim()) {
+            if (!deliveryId?.trim()) {
               return await terminalChannelDeliveryResponse(
                 channelDelivery,
                 createJsonErrorResponse(500, "Webhook delivery ownership requires a non-empty deliveryId."),
@@ -8029,7 +10098,24 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
               )
             }
             const backendId = await resolveWebhookStateBackendId(webhookState.state)
-            const persistedInvocation = persistedWebhookInvocation({ input: invocation.input, run: invocation.run })
+            const persistedInvocation = {
+              ...persistedWebhookInvocation({
+                ...(invocation.agent ? { agent: invocation.agent } : {}),
+                input: invocation.input,
+                run: invocation.run,
+                ...(invocation.task !== undefined ? { task: invocation.task } : {}),
+                ...(invocation.trigger.prepare ? { requiresPrepare: true as const } : {}),
+              }, Boolean(invocation.webhook.rehydrate)),
+              ...(channelWebhookEventTarget(invocation.trigger.definition) ? { trigger: invocation.trigger.name } : {}),
+            }
+            const persistable = isJsonSafe(persistedInvocation)
+            // A task or `prepare` runs from the stored input, so the queue never calls `invoke` again.
+            if (!persistable && (invocation.task !== undefined || invocation.trigger.prepare)) {
+              return await terminalChannelDeliveryResponse(
+                channelDelivery,
+                createJsonErrorResponse(500, `Trigger "${invocation.trigger.id}" uses prepare or a task, so its queued input and run metadata must be JSON-serializable.`),
+              )
+            }
             const delivery = persistedWebhookRequest(
               deliveryId,
               channelDelivery.delivery.id,
@@ -8039,7 +10125,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
               { ...invocation.webhook, concurrencyLimit },
               webhookState.keyPrefix,
               routeAgentIdentity(handlerOptions)?.name || "agent",
-              isJsonSafe(persistedInvocation) ? persistedInvocation : undefined,
+              persistable ? persistedInvocation : undefined,
               Boolean(invocation.webhook.rehydrate),
             )
             if (invocation.webhook.busy === "steer") {
@@ -8052,14 +10138,18 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
                 invocation.input,
                 waitUntil,
                 async (reserved) => {
-                  if (reserved)
+                  if (reserved) {
+                    // The existing delivery remains queued; this invocation was
+                    // not admitted, so discard its staged Channel State.
+                    await releaseAgentChannelStateCommit(stateCommit)
                     return Response.json({
                       accepted: true,
                       duplicate: false,
                       ok: true,
                       queued: true,
                     })
-                  const queued = await webhookQueue.admit({
+                  }
+                  const queued = await admitAgentChannelStateCommit(stateCommit, webhookQueue, {
                     backendId,
                     options: handlerOptions,
                     scope: webhookState.keyPrefix,
@@ -8067,8 +10157,27 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
                   }, delivery)
                   return Response.json({ accepted: queued, duplicate: !queued, ok: true, queued })
                 },
+                async () => {
+                  await settleAgentChannelStateCommit(stateCommit)
+                },
               )
               if (outcome) {
+                // A steered delivery is only committed after the active invocation
+                // completes successfully. If it fails, release the staged decision
+                // so the retry can re-evaluate it.
+                if (outcome.settlement) {
+                  // The settlement owns the staged commit after this route returns.
+                  stateCommitDeferred = true
+                  context.waitUntil(
+                    outcome.settlement.then(async completed => {
+                      if (!completed) await releaseAgentChannelStateCommit(stateCommit)
+                    }),
+                  )
+                } else if (outcome.response.ok && !outcome.invalidState && !outcome.duplicate) {
+                  await settleAgentChannelStateCommit(stateCommit)
+                } else if (outcome.invalidState || outcome.duplicate) {
+                  await releaseAgentChannelStateCommit(stateCommit)
+                }
                 if (outcome.queued) registerQueue(backendId, webhookState.keyPrefix, webhookQueueState, handlerOptions)
                 if (outcome.settlement) {
                   await recordChannelDeliveryEvidence(channelDelivery, {
@@ -8089,10 +10198,14 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
                     runId: invocation.run?.runId,
                   })
                 if (outcome.queued || outcome.settlement) detachAgentChannelDelivery(channelDelivery)
-                return outcome.response
+                // A steered, queued or duplicate delivery gets `webhook.response`; busy and failed answers keep theirs.
+                const webhookResponse = !outcome.invalidState && outcome.response.ok
+                  ? cloneWebhookResponse(invocation.webhook.response)
+                  : undefined
+                return webhookResponse ?? outcome.response
               }
             }
-            const queued = await webhookQueue.admit({
+            const queued = await admitAgentChannelStateCommit(stateCommit, webhookQueue, {
               backendId,
               options: handlerOptions,
               scope: webhookState.keyPrefix,
@@ -8103,14 +10216,14 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
               type: queued ? "queued" : "duplicate",
               runId: invocation.run?.runId,
             })
-            return Response.json({ accepted: queued, duplicate: !queued, ok: true, queued })
+            return webhookReceipt(invocation.webhook, { accepted: queued, duplicate: !queued, ok: true, queued })
           }
           let webhookLock: Lock | null = null
           let deliveryClaimKey: string | undefined
           let concurrencyTtlMs = defaultWebhookConcurrencyTtlMs
           if (invocation.webhook && webhookState) {
             const { concurrencyKey, deliveryId } = invocation.webhook
-            if (!deliveryId.trim()) {
+            if (!deliveryId?.trim()) {
               return await terminalChannelDeliveryResponse(
                 channelDelivery,
                 createJsonErrorResponse(500, "Webhook delivery ownership requires a non-empty deliveryId."),
@@ -8125,8 +10238,9 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             concurrencyTtlMs = positiveWebhookDuration(invocation.webhook.concurrencyTtlMs, defaultWebhookConcurrencyTtlMs, "concurrencyTtlMs")
             deliveryClaimKey = webhookOwnershipKey(webhookState.keyPrefix, "delivery", deliveryId)
             if ((await webhookState.state.get(deliveryClaimKey)) === true) {
+              await releaseAgentChannelStateCommit(stateCommit)
               await channelDelivery.event({ type: "duplicate", runId: invocation.run?.runId })
-              return Response.json({ accepted: false, duplicate: true, ok: true })
+              return webhookReceipt(invocation.webhook, { accepted: false, duplicate: true, ok: true })
             }
             if (concurrencyKey !== undefined) {
               webhookLock = await webhookState.state.acquireLock(webhookOwnershipKey(webhookState.keyPrefix, "lease", concurrencyKey), concurrencyTtlMs)
@@ -8143,11 +10257,33 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             }
             if (!claimed) {
               if (webhookLock) await webhookState.state.releaseLock(webhookLock)
+              await releaseAgentChannelStateCommit(stateCommit)
               await channelDelivery.event({ type: "duplicate", runId: invocation.run?.runId })
-              return Response.json({ accepted: false, duplicate: true, ok: true })
+              return webhookReceipt(invocation.webhook, { accepted: false, duplicate: true, ok: true })
             }
           }
-          const runContext = withAgentChannelDelivery(
+          // Without the webhook queue, `prepare` and a task run before the webhook is answered.
+          // A handled answer, such as `ignored()`, is the webhook response.
+          let prepared: Awaited<ReturnType<typeof prepareAgentTriggerInvocation<ViteAgentRouteRuntimeConfig>>>
+          try {
+            prepared = await prepareAgentTriggerInvocation(invocation, routeAgentInvocationName(agent, routeAgentIdentity(handlerOptions)))
+          } catch (error) {
+            if (webhookLock && webhookState) await webhookState.state.releaseLock(webhookLock)
+            if (deliveryClaimKey && webhookState) await webhookState.state.delete(deliveryClaimKey)
+            throw error
+          }
+          if (isResolvedAgentTriggerHandledInvocation(prepared)) {
+            if (webhookLock && webhookState) await webhookState.state.releaseLock(webhookLock)
+            // A 5xx answer lets the provider retry the delivery.
+            if (prepared.response.status >= 500 && deliveryClaimKey && webhookState) await webhookState.state.delete(deliveryClaimKey)
+            if (prepared.response.status < 400) await settleAgentChannelStateCommit(stateCommit)
+            await recordChannelDeliveryEvidence(channelDelivery, { type: "accepted" })
+            if (!waitUntil) await context.flushWaitUntil?.()
+            return await observeHandledChannelDeliveryResponse(prepared.response, channelDelivery)
+          }
+          const executionAgent: AgentInput<ViteAgentRouteRuntimeContext> = prepared.agent ?? agent
+          const runInput = prepared.input
+          const deliveryRunContext = withAgentChannelDelivery(
             createRuntimeContext(
               request,
               invocation.run,
@@ -8155,10 +10291,13 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
               handlerOptions.cloudflare,
               handlerOptions.runtime,
               handlerOptions.capabilities,
-              routeAgentIdentity(handlerOptions),
+              prepared.agent ? taskAgentIdentity(prepared.agent) : routeAgentIdentity(handlerOptions),
             ),
             channelDelivery,
           )
+          const runContext = deliveryClaimKey
+            ? { ...deliveryRunContext, [queuedAgentInvocation]: { reopenFailed: true, retryPending: false } }
+            : deliveryRunContext
           await recordChannelDeliveryEvidence(channelDelivery, {
             type: "accepted",
             runId: invocation.run?.runId,
@@ -8180,39 +10319,43 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
           })
           const task = dispatchGate.then(async (accepted) => {
             if (!accepted) return
+            let ran = false
             try {
               let durableHandoff = false
               await runWithRuntimeCloudflareEnv(runContext, async () => {
                 try {
-                  const result = await runAgent(
+                  const result = await runAgentWithContext(
                     // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-                    agent as never,
+                    executionAgent as never,
                     // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
                     runContext as never,
                     // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
                     {
-                      ...invocation.input,
+                      ...runInput,
                       context: {
-                        ...invocation.input.context,
+                        ...runInput.context,
                         [agentChannelDeliveryWorkflowContextKey]: {
                           channelId: registration.channelId,
                           deliveryId: channelDelivery.delivery.id,
                           provider: registration.provider,
                           state: workflowCustody ? "chat" : webhookDeliveryState ? "webhook" : "chat",
+                          ...(registration.stateScope === undefined ? {} : { stateScope: registration.stateScope }),
                         },
                       },
                       ...(ownershipAbort
                         ? {
-                            abortSignal: invocation.input.abortSignal
-                              ? AbortSignal.any([invocation.input.abortSignal, ownershipAbort.signal])
+                            abortSignal: runInput.abortSignal
+                              ? AbortSignal.any([runInput.abortSignal, ownershipAbort.signal])
                               : ownershipAbort.signal,
                           }
                         : {}),
                     } as never,
                   )
                   if (!isWorkflowRun(result) || result.status === "completed") {
+                    ran = true
                     await runContext.flushWaitUntil?.()
                   } else if (result.status === "queued" || result.status === "running") {
+                    ran = true
                     durableHandoff = true
                     await recordChannelDeliveryEvidence(channelDelivery, {
                       type: "queued",
@@ -8220,7 +10363,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
                     })
                     detachAgentChannelDelivery(channelDelivery)
                   } else {
-                    throw agentDiagnostics.AGENT_R0844({ message: isRuntimeString(result.metadata) ? result.metadata : `Agent Workflow returned ${result.status}.` })
+                    throw agentDiagnostics.AGENT_R0844({ message: typeof result.error?.message === "string" ? result.error.message : `Agent Workflow returned ${result.status}.` })
                   }
                 } finally {
                   stopHeartbeat?.()
@@ -8230,10 +10373,13 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
                 }
               })
               if (durableHandoff) return
+              await settleAgentChannelStateCommit(stateCommit)
               await settleChannelDeliveryInvocation(channelDelivery, "completed", "completed", {
                 runId: invocation.run?.runId,
               })
             } catch (error) {
+              await releaseAgentChannelStateCommit(stateCommit)
+              if (!ran && deliveryClaimKey && webhookState) await webhookState.state.delete(deliveryClaimKey)
               await settleChannelDeliveryInvocation(channelDelivery, "failed", "failed", {
                 error: channelDeliveryError(error),
                 runId: invocation.run?.runId,
@@ -8242,22 +10388,64 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             }
           })
           try {
+            stateCommitDeferred = true
             context.waitUntil(task)
             dispatch(true)
           } catch (error) {
+            stateCommitDeferred = false
+            await releaseAgentChannelStateCommit(stateCommit)
             dispatch(false)
             stopHeartbeat?.()
             if (webhookLock && webhookState) await webhookState.state.releaseLock(webhookLock)
             if (deliveryClaimKey && webhookState) await webhookState.state.delete(deliveryClaimKey)
             throw error
           }
-          return Response.json({ accepted: true, ok: true })
+          return webhookReceipt(invocation.webhook, { accepted: true, ok: true })
         } catch (error) {
           await channelDelivery.event({ error: channelDeliveryError(error), type: "failed" })
           const response = toHttpErrorResponse(error)
           if (response) return response
           throw error
+        } finally {
+          if (!stateCommitDeferred) await releaseAgentChannelStateCommit(stateCommit)
         }
+      }
+      if (trigger.id !== "chat.message") {
+        // With durable webhook State, the verified request is stored first, so a slow admission
+        // can be answered with 202 and a stopped process leaves the request for the next one.
+        const ackTimeoutMs = webhookDeliveryState && isDurableAgentState(webhookDeliveryState.state)
+          ? resolveWebhookAckTimeoutMs(registration.ackTimeoutMs)
+          : undefined
+        if (!webhookDeliveryState || ackTimeoutMs === undefined) return await admitWebhook()
+        const inboxFields = {
+          agentName: context.agentIdentity?.name || "agent",
+          ...(registration.channelId ? { channelId: registration.channelId } : {}),
+          deliveryScope: webhookDeliveryState.keyPrefix,
+          provider: registration.provider,
+        }
+        let inbox: WebhookInbox
+        try {
+          inbox = await openWebhookInbox(webhookDeliveryState, {
+            priorAttempts: (handlerOptions as AgentChannelWebhookRouteOptions & { [webhookInboxPriorAttempts]?: number })[webhookInboxPriorAttempts],
+            id: await webhookInboxId(request, rawBodyBytes),
+            receivedAt: new Date(webhookReceivedAt).toISOString(),
+            request: { body: rawBody, headers: requestHeaders(request), method: request.method, url: request.url },
+            webhookId,
+          }, webhookStartedAt + ackTimeoutMs)
+        }
+        catch (error) {
+          // Without a stored request, the route waits for admission as before.
+          console.error(JSON.stringify({ scope: "vitehub.channel.delivery", event: "inbox.open.failed", ...inboxFields, error: channelDeliveryError(error) }))
+          return await admitWebhook()
+        }
+        if (inbox.duplicate) {
+          // The first request has not stored its copy, and may never. The provider has to send it again.
+          if (!inbox.stored) {
+            return Response.json({ accepted: false, duplicate: true, ok: false }, { headers: { "cache-control": "no-store", "retry-after": "1", "x-vitehub-webhook-duplicate": "1" }, status: 503 })
+          }
+          return Response.json({ accepted: true, deferred: true, ok: true }, { headers: { "cache-control": "no-store", "x-vitehub-webhook-duplicate": "1" }, status: 202 })
+        }
+        return await acknowledgeWebhookAdmission(admitWebhook(), inbox, webhookStartedAt + ackTimeoutMs, inboxFields, waitUntil)
       }
 
       const webhookDeadlineAbort = maximumInvocationDeadline === undefined ? undefined : new AbortController()
@@ -8276,6 +10464,10 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
 
         try {
           const chatOptions = getChannelChatOptions(agent, registration.channelId, baseChatOptions)
+          const burst = chatSteerBurst(chatOptions) !== undefined
+          const queued = ["serial", "queue"].includes(chatOptions?.concurrency ?? "")
+          const storeQueuedDelivery = adapter.name === "telegram"
+          let queuedForBurst = false
           const handler = await createChatWebhookHandler(
             agent,
             context,
@@ -8287,28 +10479,48 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             maximumInvocationDeadline,
             chatDeliveryState,
             resolveChannelDelivery,
+            burst || (queued && storeQueuedDelivery) ? async (enqueue) => {
+              const delivery = await resolveChannelDelivery()
+              if (enqueue) queuedForBurst = burst
+              return storeQueuedDelivery ? delivery.delivery.id : undefined
+            } : undefined,
           )
           webhookDeadlineAbort?.signal.throwIfAborted()
-          const response = await handler(request, { waitUntil: context.waitUntil })
+          const chatTasks: Promise<unknown>[] = []
+          const response = await handler(request, {
+            propagateHandlerErrors: true,
+            waitUntil: (task) => {
+              chatTasks.push(task)
+              context.waitUntil(task.catch(() => undefined))
+            },
+          })
           if (response.status === 401 || response.status === 403) return response
           const channelDelivery = await resolveChannelDelivery()
           if (!channelDelivery.claimed && !channelDelivery.duplicate) {
-            const queued = ["serial", "queue"].includes(chatSdkOption<string>(chatOptions, "concurrency") || "")
             const ignored =
-              queued &&
+              (queued || burst) &&
               response.ok &&
               (await response
                 .clone()
                 .json()
                 .then((body) => isRecord(body) && body.ignored === true)
                 .catch(() => false))
-            await recordChannelDeliveryEvidence(channelDelivery, {
+            if (!response.ok) {
+              await recordChannelDeliveryEvidence(channelDelivery, { status: response.status, type: response.status >= 500 ? "failed" : "rejected" })
+            } else if (ignored) {
+              // Chat answered that it ignored the webhook, so no message handler runs.
+              await recordChannelDeliveryEvidence(channelDelivery, { reason: "unhandled", status: response.status, type: "rejected" })
+            } else if (queued) {
               // Chat SDK may evict or expire queued entries without exposing
               // their identity. Record transport acceptance until a drain
               // claims this delivery instead of promising durable queue custody.
-              type: response.ok ? (queued && !ignored ? "accepted" : "completed") : response.status >= 500 ? "failed" : "rejected",
-            })
-            if (queued && !ignored && response.ok) detachAgentChannelDelivery(channelDelivery)
+              await recordChannelDeliveryEvidence(channelDelivery, { type: "accepted" })
+              context.waitUntil(settleUnclaimedChatDelivery(channelDelivery, chatTasks, () => true))
+            } else {
+              // The answer only acknowledges the webhook. Chat handles the message after it, so the outcome comes later.
+              await recordChannelDeliveryEvidence(channelDelivery, { status: response.status, type: "acknowledged" })
+              context.waitUntil(settleUnclaimedChatDelivery(channelDelivery, chatTasks, () => queuedForBurst))
+            }
           }
           if (chatOptions?.stream === false && hasExplicitNonStreamingMessages(agent, registration.channelId)) {
             await context.flushWaitUntil?.()
@@ -8318,7 +10530,8 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
           const response = toHttpErrorResponse(error)
           if (response?.status === 401 || response?.status === 403) return response
           const channelDelivery = await resolveChannelDelivery()
-          if (!channelDelivery.duplicate) await channelDelivery.event({ error: channelDeliveryError(error), type: "failed" })
+          // A handler that claimed the delivery recorded its own outcome. The error can come from another message of the batch.
+          if (!channelDelivery.duplicate && !channelDelivery.claimed) await channelDelivery.event({ error: channelDeliveryError(error), type: "failed" })
           if (response) return response
           throw error
         }
@@ -8330,9 +10543,8 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       )
     })
   }
-  handler.deliveries = async (request, webhook, handlerOptions = {}) => {
-    const webhookId = webhook === undefined ? fallbackWebhookFromRequest(request) : webhook
-    if (webhookId === undefined) return []
+  handler.declaredPathMatcher = createDeclaredWebhookPathMatcher(agent)
+  handler.channelIds = async (request, handlerOptions = {}) => {
     const context = createRuntimeContext(
       request,
       undefined,
@@ -8342,65 +10554,257 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       handlerOptions.capabilities,
       routeAgentIdentity(handlerOptions),
     )
-    const match = await findAgentWebhookRegistration(agent, context, request, webhookId)
-    if (!match) return []
-    const webhookState = await resolveAgentWebhookState(context, match.registration, handlerOptions)
-    const chatState = await resolveChatState(
-      getChannelChatOptions(agent, match.registration.channelId, getAgentChatOptions(agent)),
-      context,
-      match.registration,
-      handlerOptions,
-    )
-    const workflowChatState = await resolveChatState(
-      getChannelChatOptions(agent, match.registration.channelId, getAgentChatOptions(agent)),
-      context,
-      match.registration,
-      {},
-    )
-    const fallbackScope = `channel:${context.agentIdentity?.name || "agent"}:${chatRegistrationOrigin(match.registration)}`
-    const sources = [
-      webhookState && { scope: webhookState.keyPrefix, state: webhookState.state },
-      { scope: chatState.titleKeyPrefix || fallbackScope, state: chatState.state },
-      { scope: workflowChatState.titleKeyPrefix || fallbackScope, state: workflowChatState.state },
-    ].filter((source): source is { scope: string; state: StateAdapter } => Boolean(source))
-    const inspections = (
-      await Promise.all(
-        sources.map(async ({ scope, state }) => {
-          await state.connect()
-          return await readAgentChannelDeliveries(state, handlerOptions.limit, scope)
-        }),
-      )
-    ).flat()
-    return [...new Map(inspections.map((delivery) => [delivery.id, delivery])).values()]
-      .sort((left, right) => right.receivedAt.localeCompare(left.receivedAt))
-      .slice(0, handlerOptions.limit ?? 100)
+    return await runWithRuntimeCloudflareEnv(context, async () => (await agentWebhookRegistrations(agent, context))
+      .map(({ registration }) => registration.channelId || registration.id || registration.provider))
   }
-  handler.resume = ({ recoverInterruptedBefore, ...handlerOptions } = {}) => {
+  handler.channels = async (request, handlerOptions = {}, channel) => {
+    const context = createRuntimeContext(
+      request,
+      undefined,
+      await resolveRuntimeWaitUntil(handlerOptions.waitUntil),
+      handlerOptions.cloudflare,
+      handlerOptions.runtime,
+      handlerOptions.capabilities,
+      routeAgentIdentity(handlerOptions),
+    )
+    return await runWithRuntimeCloudflareEnv(context, async () => {
+      const channels = new Map<string, AgentChannelInfo>()
+      const simulatedIds = new Set(simulatedChannels(agent).map(channel => channel.id))
+      const agentName = routeAgentIdentity(handlerOptions)?.name
+      for (const { registration, trigger } of await agentWebhookRegistrations(agent, context)) {
+        const id = registration.channelId || registration.id || registration.provider
+        if ((channel !== undefined && channel !== id) || channels.has(id)) continue
+        const chatOptions = getChannelChatOptions(agent, registration.channelId, getAgentChatOptions(agent))
+        const state = await resolveChatState(chatOptions, context, registration, handlerOptions)
+        const custom = Boolean(agentChannelOptions(agent)[id]?.history)
+        const simulated = simulatedIds.has(id)
+        // The page posts to this registration's route; a Channel key need not select a registration.
+        const simulator = simulated && agentName ? resolveAgentRoutePath(defaultAgentWebhookRoute, { agent: agentName, webhook: registration.id || registration.provider }) : undefined
+        channels.set(id, {
+          conversations: !custom && trigger.id === "chat.message",
+          id,
+          origin: chatRegistrationOrigin(registration),
+          provider: registration.provider,
+          retention: channelRetention(chatOptions, state.state),
+          simulated,
+          ...(simulator ? { simulator } : {}),
+        })
+      }
+      return [...channels.values()]
+    })
+  }
+  const channelContext = async (request: Request, handlerOptions: AgentChannelWebhookRouteOptions, runtimeContext?: AgentRuntimeContext) => createRuntimeContext(
+    request,
+    undefined,
+    await resolveRuntimeWaitUntil(runtimeContext?.waitUntil ?? handlerOptions.waitUntil),
+    handlerOptions.cloudflare,
+    handlerOptions.runtime,
+    handlerOptions.capabilities,
+    routeAgentIdentity(handlerOptions),
+    runtimeContext,
+  )
+  const channelRegistration = async (context: ViteAgentRouteRuntimeContext, channel: string) => {
+    const match = (await agentWebhookRegistrations(agent, context)).find(({ registration }) => (registration.channelId || registration.id || registration.provider) === channel)
+    if (!match) throw agentDiagnostics.AGENT_CHANNELS_NOT_FOUND({ channel: JSON.stringify(channel), problem: "unknown" })
+    if (agentChannelOptions(agent)[channel]?.history) throw agentDiagnostics.AGENT_CHANNELS_NO_CONVERSATIONS({ channel: JSON.stringify(channel) })
+    return match.registration
+  }
+  handler.conversation = async (request, input, handlerOptions = {}) => {
+    const context = await channelContext(request, handlerOptions)
+    return await runWithRuntimeCloudflareEnv(context, async () => await readChannelConversation(agent, context, await channelRegistration(context, input.channel), handlerOptions, {
+      attachmentBytes: Math.max(0, Math.min(input.attachmentBytes ?? 0, channelHistoryAttachmentMaxBytes)),
+      requireKnown: true,
+      signal: input.signal ?? request.signal,
+      threadId: input.threadId,
+    }))
+  }
+  handler.threads = async (request, input, handlerOptions = {}) => {
+    const context = await channelContext(request, handlerOptions)
+    return await runWithRuntimeCloudflareEnv(context, async () => {
+      const registration = await channelRegistration(context, input.channel)
+      const origin = chatRegistrationOrigin(registration)
+      return await channelJournalThreads(agent, context, origin, input.invokers === true)
+    })
+  }
+  handler.channelState = async (request, channel, handlerOptions = {}) => {
+    const context = await channelContext(request, handlerOptions)
+    return await runWithRuntimeCloudflareEnv(context, async () => {
+      const match = (await agentWebhookRegistrations(agent, context)).find(({ registration }) => registration.channelId === channel)
+      if (!match) throw agentDiagnostics.AGENT_CHANNELS_NOT_FOUND({ channel: JSON.stringify(channel), problem: "unknown" })
+      // The same choice as a webhook delivery: the webhook State, else the chat State.
+      let scope = await resolveAgentWebhookState(context, match.registration, handlerOptions)
+      if (!scope) {
+        const { state, titleKeyPrefix } = await resolveChatState(getChannelChatOptions(agent, channel, getAgentChatOptions(agent)), context, match.registration, handlerOptions)
+        scope = { keyPrefix: titleKeyPrefix, state }
+      }
+      await scope.state.connect()
+      return { keyPrefix: `${scope.keyPrefix}channel-state:`, state: scope.state }
+    })
+  }
+  handler.channelStatus = async (request, channel, handlerOptions = {}) => {
+    const definition = Object.hasOwn(agentChannelOptions(agent), channel) ? agentChannelOptions(agent)[channel] : undefined
+    const status = definition && getAgentChannelStatusDefinition(definition)
+    return status ? await status.read(await handler.channelState(request, channel, handlerOptions)) : undefined
+  }
+  handler.poll = async (request, channel, handlerOptions = {}) => {
+    const channelIds = Object.entries(agentChannelOptions(agent)).flatMap(([id, candidate]) => candidate === channel ? [id] : [])
+    if (!channelIds.length) return []
+    const context = await channelContext(request, handlerOptions, handlerOptions.runtimeContext)
+    try {
+      await runWithRuntimeCloudflareEnv(context, async () => {
+        const registrations = await agentWebhookRegistrations(agent, context)
+        for (const channelId of channelIds) {
+          const registration = registrations.find(({ registration }) => registration.channelId === channelId)?.registration
+          if (!registration) throw invariantError(`each Channel of the Agent, such as ${JSON.stringify(channelId)}, has a webhook registration`)
+          // The same State and key prefix as the webhook route, so a poll and a push share the cursor and its lock.
+          const webhookState = await resolveAgentWebhookState(context, registration, handlerOptions)
+          const channelState = webhookState ?? await (async () => {
+            const chatState = await resolveChatState(getChannelChatOptions(agent, channelId, getAgentChatOptions(agent)), context, registration, handlerOptions)
+            return { keyPrefix: chatState.titleKeyPrefix, state: chatState.state }
+          })()
+          if (registration.durableState && !isDurableAgentState(channelState.state)) {
+            throw agentDiagnostics.AGENT_CHANNELS_HOST_UNAVAILABLE({ read: "durable" })
+          }
+          await channelState.state.connect()
+          bindAgentChannelTriggerState(context.request, channelId, { keyPrefix: `${channelState.keyPrefix}channel-state:`, state: channelState.state })
+          const trigger = (await resolveAgentTriggers(agent as never, context as never))[`${channelId}.poll`]
+          if (!trigger) throw invariantError(`a Channel that pollGmailChannel() accepts, such as ${JSON.stringify(channelId)}, has a poll trigger`)
+          await trigger.invoke(undefined)
+        }
+      })
+    }
+    finally {
+      await context.flushWaitUntil?.()
+    }
+    return channelIds
+  }
+  handler.deliveries = async (request, webhook, handlerOptions = {}) => {
+    const context = createRuntimeContext(
+      request,
+      undefined,
+      await resolveRuntimeWaitUntil(handlerOptions.waitUntil),
+      handlerOptions.cloudflare,
+      handlerOptions.runtime,
+      handlerOptions.capabilities,
+      routeAgentIdentity(handlerOptions),
+    )
+    return await runWithRuntimeCloudflareEnv(context, async () => {
+      const webhookId = webhook ?? fallbackWebhookFromRequest(request)
+      const matches = handlerOptions.channelId !== undefined
+        ? (await agentWebhookRegistrations(agent, context)).filter(({ registration }) => (registration.channelId || registration.id || registration.provider) === handlerOptions.channelId)
+        : [await findAgentWebhookRegistration(agent, context, request, webhookId)].filter(match => match !== undefined)
+      const sources = new Map<StateAdapter, Set<string>>()
+      const addSource = (state: StateAdapter, scope: string) => {
+        const scopes = sources.get(state) ?? new Set<string>()
+        scopes.add(scope)
+        sources.set(state, scopes)
+      }
+      for (const { registration } of matches) {
+        const chatOptions = getChannelChatOptions(agent, registration.channelId, getAgentChatOptions(agent))
+        const webhookState = await resolveAgentWebhookState(context, registration, handlerOptions)
+        if (webhookState) addSource(webhookState.state, webhookState.keyPrefix)
+        const chatState = await resolveChatState(chatOptions, context, registration, handlerOptions)
+        const workflowChatState = await resolveChatState(chatOptions, context, registration, {})
+        const fallbackScope = `channel:${context.agentIdentity?.name || "agent"}:${chatRegistrationOrigin(registration)}`
+        addSource(chatState.state, chatState.titleKeyPrefix || fallbackScope)
+        addSource(workflowChatState.state, workflowChatState.titleKeyPrefix || fallbackScope)
+      }
+      const inspections = (await Promise.all([...sources].map(async ([state, scopes]) => {
+        await state.connect()
+        return (await Promise.all([...scopes].map(scope => readAgentChannelDeliveries(state, handlerOptions.limit, scope)))).flat()
+      }))).flat()
+      return await withDeliveryInvocationIds(
+        [...new Map(inspections.map((delivery) => [delivery.id, delivery])).values()]
+          .sort((left, right) => right.receivedAt.localeCompare(left.receivedAt))
+          .slice(0, handlerOptions.limit ?? 100),
+        routeAgentInvocationName(agent, context.agentIdentity),
+      )
+    })
+  }
+  handler.warm = async (handlerOptions = {}) => {
+    const context = createRuntimeContext(
+      new Request("http://vitehub.local/_vitehub/warm"),
+      undefined,
+      await resolveRuntimeWaitUntil(handlerOptions.waitUntil),
+      handlerOptions.cloudflare,
+      handlerOptions.runtime,
+      handlerOptions.capabilities,
+      routeAgentIdentity(handlerOptions),
+    )
+    await runWithRuntimeCloudflareEnv(context, async () => {
+      const connectedStates = new Set<StateAdapter>()
+      for (const { registration, trigger } of await agentWebhookRegistrations(agent, context)) {
+        await matchedWebhookRegistrationRequiresVerification(registration, context, trigger.id !== "chat.message")
+        const webhookState = await resolveAgentWebhookState(context, registration, handlerOptions)
+        if (webhookState) {
+          await webhookState.state.connect()
+          connectedStates.add(webhookState.state)
+          if (hasAgentWebhookQueue(webhookState.state)) await resolveWebhookStateBackendId(webhookState.state)
+        }
+        const chatOptions = getChannelChatOptions(agent, registration.channelId, getAgentChatOptions(agent))
+        const chatState = await resolveChatState(chatOptions, context, registration, handlerOptions)
+        if (!connectedStates.has(chatState.state)) {
+          await chatState.state.connect()
+          connectedStates.add(chatState.state)
+        }
+        const workflowChatState = await resolveChatState(chatOptions, context, registration, {})
+        if (!connectedStates.has(workflowChatState.state)) {
+          await workflowChatState.state.connect()
+          connectedStates.add(workflowChatState.state)
+        }
+      }
+    })
+  }
+  handler.resume = ({ discoveredJournalNames, recoverInterruptedBefore, recoverySweep, ...handlerOptions }: AgentChannelWebhookResumeOptions = {}) => {
+    const createQueueContext = async () => createRuntimeContext(
+      new Request("http://vitehub.local/_vitehub/webhook-queue"),
+      undefined,
+      await resolveRuntimeWaitUntil(handlerOptions.waitUntil),
+      handlerOptions.cloudflare,
+      handlerOptions.runtime,
+      handlerOptions.capabilities,
+      routeAgentIdentity(handlerOptions),
+    )
+    let sweep: AgentRecoverySweep | undefined
+    let stopped = false
+    function startSweep(context: ViteAgentRouteRuntimeContext, queues: Parameters<typeof recoverInterruptedWebhookAgentInvocations>[3]) {
+      const agentName = firstString(isRecord(agent) ? agent.name : undefined, context.agentIdentity?.name)
+      if (!recoverySweep || !agentName || sweep || stopped) return
+      sweep = startAgentRecoverySweep({
+        ...recoverySweep,
+        agentName,
+        sweep: canRecover => recoverInterruptedWebhookAgentInvocations(agent, context, Date.now() - agentRecoverySweepGraceMs, queues, { waitForBlocked: false, canRecover, discoveredJournalNames }),
+      })
+    }
+    if (recoverySweep?.withoutQueue) {
+      const ready = createQueueContext().then(context => startSweep(context, []))
+        .catch(error => console.error("[vitehub] Interrupted Agent invocation recovery failed.", error))
+      return async () => {
+        stopped = true
+        await ready
+        await sweep?.stop()
+      }
+    }
     const agentScopePrefix = `webhook:${webhookScopeComponent(routeAgentIdentity(handlerOptions)?.name || "agent")}:`
     let recoveryBefore = recoverInterruptedBefore
-    return webhookQueue.resume(async (registrar) => {
-      const request = new Request("http://vitehub.local/_vitehub/webhook-queue")
-      const context = createRuntimeContext(
-        request,
-        undefined,
-        await resolveRuntimeWaitUntil(handlerOptions.waitUntil),
-        handlerOptions.cloudflare,
-        handlerOptions.runtime,
-        handlerOptions.capabilities,
-        routeAgentIdentity(handlerOptions),
-      )
+    let inboxReplayBefore = recoverInterruptedBefore
+    const unregisterChannelTasks = registerChannelTaskQueue(Object.keys(agentChannelOptions(agent)), createChannelTaskQueue(agent, handlerOptions, webhookQueue))
+    const stopQueue = webhookQueue.resume(async (registrar) => {
+      const context = await createQueueContext()
       const trackedStates = new Set<StateAdapter>()
       const sharedState = handlerOptions.webhookState && !stateResolverOwnsScope(handlerOptions.webhookState)
-      if (sharedState && !isRuntimeFunction(handlerOptions.webhookState)) {
+      if (sharedState && typeof handlerOptions.webhookState !== "function") {
         // SAFETY: Non-resolver webhook state is the state adapter itself.
         const state = handlerOptions.webhookState as StateAdapter
         await state.connect()
         trackedStates.add(state)
       }
       const registrations: AgentWebhookQueueRegistration<AgentChannelWebhookRouteOptions>[] = []
+      const inboxes: { keyPrefix: string; state: StateAdapter }[] = []
       for (const { registration } of await agentWebhookRegistrations(agent, context)) {
         const webhookState = await resolveAgentWebhookState(context, registration, handlerOptions)
         if (sharedState && webhookState) trackedStates.add(webhookState.state)
+        if (webhookState && isDurableAgentState(webhookState.state)) inboxes.push(webhookState)
         if (webhookState && hasAgentWebhookQueue(webhookState.state)) {
           registrations.push({
             backendId: await resolveWebhookStateBackendId(webhookState.state),
@@ -8410,19 +10814,35 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
           })
         }
       }
+      const recoveryQueues = [
+        ...[...trackedStates].filter(hasAgentWebhookQueue).map(state => ({ owns: (scope: string) => scope.startsWith(agentScopePrefix), state })),
+        ...registrations.map(({ scope, state }) => ({ owns: (candidate: string) => candidate === scope, state })),
+      ]
       if (recoveryBefore !== undefined) {
         // Recover before the queue claims work, so recovery cannot race a resumed delivery.
-        await recoverInterruptedWebhookAgentInvocations(agent, context, recoveryBefore, [
-          ...[...trackedStates].filter(hasAgentWebhookQueue).map(state => ({ owns: (scope: string) => scope.startsWith(agentScopePrefix), state })),
-          ...registrations.map(({ scope, state }) => ({ owns: (candidate: string) => candidate === scope, state })),
-        ]).catch(error => console.error("[vitehub] Interrupted Agent invocation recovery failed.", error))
+        await recoverInterruptedWebhookAgentInvocations(agent, context, recoveryBefore, recoveryQueues, { discoveredJournalNames })
+          .catch(error => console.error("[vitehub] Interrupted Agent invocation recovery failed.", error))
         resumeInterruptedChatInvocations(agent, context, handlerOptions, recoveryBefore)
           .catch(error => console.error("[vitehub] Interrupted chat invocation resume failed.", error))
         recoveryBefore = undefined
       }
+      startSweep(context, recoveryQueues)
       for (const state of trackedStates) registrar.track(state, handlerOptions, agentScopePrefix)
       for (const registration of registrations) await registrar.register(registration)
+      if (inboxReplayBefore !== undefined) {
+        // Requests that an earlier process stored but did not finish admitting go through the route again.
+        void replayWebhookInbox(inboxes, inboxReplayBefore, async (request, webhookId, priorAttempts, receivedAt) => await handler(request, webhookId, { ...handlerOptions, [webhookInboxPriorAttempts]: priorAttempts, [webhookInboxReceivedAt]: receivedAt } as AgentChannelWebhookRouteOptions))
+          .catch(error => console.error("[vitehub] Webhook inbox replay failed.", error))
+        inboxReplayBefore = undefined
+      }
     }, { scopePrefix: agentScopePrefix })
+    return async () => {
+      stopped = true
+      unregisterChannelTasks()
+      await sweep?.stop()
+      // Admissions answered with 202 get the same grace as active queue deliveries.
+      await Promise.all([stopQueue(), drainDeferredWebhookAdmissions({ timeoutMs: webhookQueueStopGraceMs() })])
+    }
   }
   return handler
 }
@@ -8431,7 +10851,7 @@ const telegramPollingChats = new WeakMap<object, Map<string, Promise<Chat>>>()
 
 async function startChannelChat(chat: Chat): Promise<void> {
   const initialize = Reflect.get(chat, "initialize")
-  if (!isRuntimeFunction(initialize)) {
+  if (typeof initialize !== "function") {
     throw agentDiagnostics.AGENT_R0845({ message: "[vitehub] The installed Chat SDK does not support starting listener-based Channels." })
   }
   await Reflect.apply(initialize, chat, [])
@@ -8525,9 +10945,9 @@ export function createTelegramPollingRouteHandler(
   }
 }
 
-export function createDiscordGatewayRouteHandler(
+export function createDiscordGatewayHandler(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
-): (request: Request, options: AgentDiscordGatewayRouteOptions) => Promise<Response> {
+): (request: Request, options: AgentDiscordGatewayRouteOptions) => Promise<Response | null> {
   return async (request, handlerOptions) => {
     if (request.method !== "GET") {
       return createJsonErrorResponse(405, "Discord Gateway route only accepts GET requests.")
@@ -8545,7 +10965,9 @@ export function createDiscordGatewayRouteHandler(
     return await runWithRuntimeCloudflareEnv(context, async () => {
       const chatOptions = getAgentChatOptions(agent)
       const adapters = await resolveChatAdapters(chatOptions, context)
-      const entries = resolveDiscordAdapters(adapters)
+      const discordAdapters = resolveDiscordAdapters(adapters)
+      const entries = discordAdapters.filter(([, adapter]) => !isSimulatedChatAdapter(adapter))
+      if (entries.length === 0 && discordAdapters.length > 0) return null
       if (entries.length === 0) {
         return createJsonErrorResponse(500, "Discord Gateway route requires a Discord chat adapter.")
       }
@@ -8555,7 +10977,7 @@ export function createDiscordGatewayRouteHandler(
         const responsePromises: Array<Promise<Response>> = []
         for (const [adapterName, adapter] of entries) {
           const startGatewayListener: unknown = Reflect.get(adapter, "startGatewayListener")
-          if (!isRuntimeFunction(startGatewayListener)) {
+          if (typeof startGatewayListener !== "function") {
             return createJsonErrorResponse(500, `Discord chat adapter "${adapterName}" does not expose startGatewayListener().`)
           }
 
@@ -8578,7 +11000,7 @@ export function createDiscordGatewayRouteHandler(
           await (chat as { initialize?: () => Promise<void> }).initialize?.()
           chats.push(chat)
           const webhookId = registration.id || adapterName
-          const webhookUrl = isRuntimeFunction(handlerOptions.webhookUrl) ? handlerOptions.webhookUrl(webhookId) : handlerOptions.webhookUrl
+          const webhookUrl = typeof handlerOptions.webhookUrl === "function" ? handlerOptions.webhookUrl(webhookId) : handlerOptions.webhookUrl
 
           logChannelListener("started", "discord", adapterName)
           responsePromises.push(

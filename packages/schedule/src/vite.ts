@@ -1,36 +1,52 @@
-import { writeScheduleTypes } from "./registry-types.ts"
 import { randomUUID } from "node:crypto"
-import { existsSync } from "node:fs"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { ownModule } from "@vite-hub/internal/build/paths"
+import { rm } from "node:fs/promises"
 import { dirname, relative, resolve, normalize } from "node:path"
+import MagicString from "magic-string"
 
 import { contributeProviderDeploymentOutput, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
-import { encodeProviderOutputAliases } from "@vite-hub/internal/build/esbuild"
-import { removeProviderOutputArtifactDir, retainProviderOutputAliases, retainProviderOutputSources } from "@vite-hub/internal/build/provider-output-sources"
-import { getViteMode } from "@vite-hub/internal/build/mode"
-import { createRuntimeRegistryContents } from "@vite-hub/internal/definition-catalog"
-import { collectViteHubProviderImportAliases, createNoExternalMerger, hasNitroConfigContext, isServerEnvironment, prepareViteHubProviderSources, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { renderViteHubNitroDevHandler } from "@vite-hub/internal/dev-endpoint"
+import { durabilityModuleFile } from "@vite-hub/internal/durability"
+import { encodeProviderOutputAliases } from "@vite-hub/internal/build/bundle-options"
+import { providerOutputAliasSources, removeProviderOutputArtifactDir, retainProviderOutputAliases, retainProviderOutputSources } from "@vite-hub/internal/build/provider-output-sources"
+import { createRuntimeRegistryContents, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
+import { collectViteHubProviderImportAliases, createNoExternalMerger, createProviderOutputEnvironmentOwner, getDeploymentHost, hasNitroConfigContext, hasViteConfigPlugin, isServerEnvironment, prepareViteHubProviderSources, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS } from "@vite-hub/internal/hints"
+import { resolveHost } from "@vite-hub/internal/hosting"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 
-import { discoverScheduleDefinitions } from "./discovery.ts"
+import { scheduleDeploymentEnv } from "./deployment-env.ts"
+import { collectScheduleContributions } from "./contributions.ts"
+import { assertStaticScheduleCron, discoverScheduleDefinitions, discoverStartableScheduleDefinitions, isServerScheduleDefinition } from "./discovery.ts"
+import { writeScheduleTypes } from "./registry-types.ts"
 import { inspectScheduleDefinitions } from "./inspect.ts"
 import { getVercelSchedulePath } from "./integrations/vercel.ts"
-import { generateProviderOutputsWithinLock, readDefinitionCrons, readRuntimeDefinitionCrons, schedulePackageName } from "./internal/provider-output.ts"
-import { createScheduleTargetsContents, SCHEDULE_TARGETS_ID } from "./targets-module.ts"
-import { scheduleDevRuntimeRoute } from "./dev.ts"
-import { registerScheduleDevEndpoint } from "./vite-dev.ts"
+import { generateProviderOutputsWithinLock, netlifyScheduleFunctionNames, readDefinitionCrons, readRuntimeDefinitionCrons, readStaticScheduleTiming, readTimeZoneCrons, schedulePackageName } from "./internal/provider-output.ts"
+import { renderScheduleRegistryModule } from "./internal/registry-module.ts"
+import { cronWithWeekdayNames } from "./runtime/due.ts"
 
 import type { Plugin, ResolvedConfig, UserConfig } from "vite"
+import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
+import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { ProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
-import type { ScheduleWorkflowRuntime } from "./internal/provider-output.ts"
+import type { ScheduleCronOverrides, ScheduleTimeZoneCrons, ScheduleWorkflowRuntime } from "./internal/provider-output.ts"
 import type { ViteHubProviderImportContributor } from "@vite-hub/internal/build/vite"
-import type { ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
-import type { ViteHubCliPluginMetadata } from "@vite-hub/internal/cli"
+import type { ViteHubHintsConfig } from "@vite-hub/internal/hints"
+import type { ViteHubInspectionPluginMetadata, ViteHubResourceSummary } from "@vite-hub/internal/inspect"
+import type { OperationContributionEntry } from "@vite-hub/internal/operations"
+import type { CollectedScheduleContribution } from "./contributions.ts"
+import type { ScheduleDurabilityInput } from "./durability.ts"
 import type { DiscoveredScheduleDefinition } from "./types.ts"
 import { scheduleErrorDiagnostics } from "./error-diagnostics.ts"
 
-export { discoverScheduleDefinitions } from "./discovery.ts"
+export { collectScheduleContributions } from "./contributions.ts"
+export type {
+  CollectedScheduleContribution,
+  ScheduleContributingPlugin,
+  ScheduleContribution,
+  ScheduleContributionContext,
+  ScheduleContributionFactory,
+} from "./contributions.ts"
+export { contributedScheduleSource, discoverScheduleDefinitions, discoverStartableScheduleDefinitions, type ScheduleDiscoveryOptions } from "./discovery.ts"
 export { inspectScheduleDefinitions, type ScheduleInspectionOptions, scheduleConsoleSection } from "./inspect.ts"
 
 export async function readScheduleDefinitionCrons(
@@ -42,50 +58,76 @@ export async function readScheduleDefinitionCrons(
 const SCHEDULE_VITE_PLUGIN_NAME = "@vite-hub/schedule/vite"
 const SCHEDULE_REGISTRY_ID = "#vitehub/schedule/registry"
 const RESOLVED_SCHEDULE_REGISTRY_ID = "\0#vitehub/schedule/registry"
-const RESOLVED_SCHEDULE_TARGETS_ID = `\0${SCHEDULE_TARGETS_ID}`
-const registryImportAnchor = ".vitehub/schedule/registry.js"
+const scheduleRegistryImport = /\/\* @vite-ignore \*\/\s*\/\* @vitehub-schedule-registry \*\/\s*[\w$]+/g
 const generatedNitroSchedulePlugin = ".vitehub/nitro/schedule/plugin.ts"
 const generatedNitroProviderRegistry = ".vitehub/nitro/schedule/provider-registry.js"
-const generatedNitroRuntimeRegistry = ".vitehub/nitro/schedule/runtime-registry.js"
 const generatedNitroStaticRegistry = ".vitehub/nitro/schedule/static-registry.js"
-const generatedNitroCloudflareModule = "./.vitehub/nitro/schedule/module.mjs"
-const generatedNitroDevHandlerDirectory = ".vitehub/nitro/schedule/dev-handlers"
+const generatedNitroStartedRegistry = ".vitehub/nitro/schedule/started-registry.js"
+const generatedNitroInventoryRegistry = ".vitehub/nitro/schedule/inventory-registry.js"
+const defaultCatchUpMs = 60 * 60 * 1000
+const generatedNitroScheduleModule = "./.vitehub/nitro/schedule/module.mjs"
+const generatedNitroNetlifyEntry = ".vitehub/nitro/schedule/netlify-entry.mjs"
+const generatedNitroScheduleRunner = ".vitehub/nitro/schedule/runner.mjs"
+const generatedNitroVercelHandler = ".vitehub/nitro/schedule/vercel-handler.mjs"
+const generatedNitroVercelRoutes = ".vitehub/nitro/schedule/vercel"
 const mergeNoExternal = createNoExternalMerger(schedulePackageName)
 
 export interface ScheduleProcessRuntimeOptions {
+  catchUpMs?: number
   concurrency?: number
   driver: "process"
   intervalMs?: number
+  /** Milliseconds that a server holds an occurrence after it stops, before another server may run it. Defaults to `60000`. */
+  leaseTtlMs?: number
   prefix?: string
 }
 
-export interface ScheduleVitePluginOptions {
+export interface ScheduleOptions {
+  /**
+   * Cron per Schedule name for this build's host, in place of the cron that the Schedule declares. Set it in the
+   * host's build config, such as `{ cleanup: "0 0 * * *" }` for Vercel Hobby, which runs cron jobs at most once a day.
+   */
+  cron?: Readonly<Record<string, string>>
   providerOutput?: "auto" | "standalone" | "nitro" | false
   projectRoot?: string
   runtime?: ScheduleProcessRuntimeOptions
 }
 
-export interface ScheduleNitroConfigOptions extends ScheduleVitePluginOptions {
+export interface ScheduleNitroConfigOptions extends ScheduleOptions {
   command?: "build" | "serve"
   /** @internal Resolve generated Nitro registrations from the ViteHub project root. */
   nitroOwnsPaths?: boolean
   nitro?: unknown
+  /** Vite plugins that can contribute Schedule Definitions through `vitehub.schedules`. */
+  plugins?: readonly unknown[]
   root?: string
   /** @internal Framework-resolved server definition directories. */
   serverDirs?: string[]
 }
 
-interface InternalScheduleVitePluginOptions extends ScheduleVitePluginOptions {
+interface InternalScheduleNitroConfigOptions extends ScheduleNitroConfigOptions {
+  contributions?: readonly CollectedScheduleContribution[]
+  leaseDatabaseImport?: string
+  memoryProcessStores?: boolean
+  preliminary?: boolean
+  hints?: ViteHubHintsConfig
+  resolvedNitroPreset?: string
+}
+
+interface InternalScheduleVitePluginOptions extends ScheduleOptions {
+  databaseImport?: string
   importBase?: string
-  typesImportBase?: string
+  requireKVPluginForProcessStores?: boolean
   providerImportAliases?: Record<string, string>
   runtimeImport?: string
 }
 
 export interface ScheduleVitePlugin {
   name: string
+  /** The variables that Schedules read on the deployed host. See `scheduleDeploymentEnv()`. */
+  api?: { deploymentEnv: DeploymentEnvContribution }
   [hook: string]: unknown
-  vitehub?: ViteHubCliPluginMetadata & ViteHubInspectionPluginMetadata
+  vitehub?: ViteHubInspectionPluginMetadata & DurabilityPluginMetadata & { operations?: readonly OperationContributionEntry[] }
 }
 
 type NitroConfig = Record<string, unknown> & {
@@ -113,11 +155,11 @@ interface WorkflowVitePlugin extends Plugin {
   }
 }
 
-type ViteConfigWithNitro = UserConfig & {
+type ViteConfigWithNitro = Omit<UserConfig, "nitro"> & {
   nitro?: NitroConfig
 }
 
-function resolveSchedulePluginRoots(root: string, options: Pick<ScheduleVitePluginOptions, "projectRoot"> = {}) {
+function resolveSchedulePluginRoots(root: string, options: Pick<ScheduleOptions, "projectRoot"> = {}) {
   const resolvedViteRoot = resolve(root)
   const resolvedProjectRoot = resolveViteHubProjectRoot(resolvedViteRoot, {
     projectRoot: options.projectRoot,
@@ -137,18 +179,59 @@ function resolveProcessRuntimeOptions(value: unknown): ScheduleProcessRuntimeOpt
   if (value.prefix !== undefined && typeof value.prefix !== "string") {
     throw scheduleErrorDiagnostics.SCHEDULE_B0002({ message: "Schedule Process Runtime prefix must be a string." })
   }
+  if (value.catchUpMs !== undefined && (typeof value.catchUpMs !== "number" || !Number.isFinite(value.catchUpMs) || value.catchUpMs < 0)) {
+    throw scheduleErrorDiagnostics.SCHEDULE_RUNTIME_CATCH_UP_INVALID()
+  }
   if (value.intervalMs !== undefined && (typeof value.intervalMs !== "number" || !Number.isFinite(value.intervalMs) || value.intervalMs <= 0 || value.intervalMs > 60_000)) {
     throw scheduleErrorDiagnostics.SCHEDULE_B0003({ message: "Schedule Process Runtime intervalMs must be a positive number no greater than 60000." })
   }
   if (value.concurrency !== undefined && (typeof value.concurrency !== "number" || !Number.isInteger(value.concurrency) || value.concurrency < 1)) {
     throw scheduleErrorDiagnostics.SCHEDULE_B0004({ message: "Schedule Process Runtime concurrency must be a positive integer." })
   }
+  if (value.leaseTtlMs !== undefined && (typeof value.leaseTtlMs !== "number" || !Number.isFinite(value.leaseTtlMs) || value.leaseTtlMs <= 0)) {
+    throw scheduleErrorDiagnostics.SCHEDULE_B0009({ message: "Schedule Process Runtime leaseTtlMs must be a positive number." })
+  }
   return {
+    ...(value.catchUpMs !== undefined ? { catchUpMs: value.catchUpMs } : {}),
     ...(value.concurrency !== undefined ? { concurrency: value.concurrency } : {}),
     driver: "process",
     ...(value.intervalMs !== undefined ? { intervalMs: value.intervalMs } : {}),
+    ...(value.leaseTtlMs !== undefined ? { leaseTtlMs: value.leaseTtlMs } : {}),
     ...(value.prefix !== undefined ? { prefix: value.prefix } : {}),
   }
+}
+
+const databaseVitePluginName = "@vite-hub/database/vite"
+
+function hasVitePlugin(plugins: readonly unknown[] | undefined, name: string): boolean {
+  return (plugins ?? []).some(plugin => Array.isArray(plugin) ? hasVitePlugin(plugin, name) : isRecord(plugin) && plugin.name === name)
+}
+
+function resolveCronOverrides(
+  value: unknown,
+  definitions: DiscoveredScheduleDefinition[] | undefined,
+  options: Pick<ScheduleOptions, "providerOutput" | "runtime">,
+): ScheduleCronOverrides | undefined {
+  if (value === undefined) return
+  if (!isRecord(value) || Array.isArray(value)) {
+    throw scheduleErrorDiagnostics.SCHEDULE_B0008({ message: "Schedule `cron` must map Schedule names to cron strings, such as `{ cleanup: \"0 0 * * *\" }`." })
+  }
+  const names = definitions && new Set(definitions.map(definition => definition.name))
+  const overrides: Record<string, string> = {}
+  for (const [name, cron] of Object.entries(value)) {
+    if (typeof cron !== "string" || !cron.trim()) {
+      throw scheduleErrorDiagnostics.SCHEDULE_B0008({ message: `Schedule \`cron\` gives "${name}" a value that is not a cron string.` })
+    }
+    if (names && !names.has(name)) {
+      throw scheduleErrorDiagnostics.SCHEDULE_B0008({ message: `Schedule \`cron\` names "${name}", but no Schedule has that name. Schedules: ${[...names].map(entry => `"${entry}"`).join(", ") || "none"}.` })
+    }
+    overrides[name] = cron
+  }
+  const processOwnsWakes = options.runtime !== undefined && options.providerOutput !== "nitro" && options.providerOutput !== "standalone"
+  if (processOwnsWakes && Object.keys(overrides).length) {
+    throw scheduleErrorDiagnostics.SCHEDULE_B0008({ message: "Schedule `cron` sets the cron of host cron output, but the Process Runtime runs each Schedule on the cron it declares. Change the cron in the Schedule, or let the host wake Schedules with `providerOutput: \"nitro\"` or `\"standalone\"`." })
+  }
+  return overrides
 }
 
 function resolveStringAliases(config: ResolvedConfig): Record<string, string> {
@@ -201,7 +284,7 @@ function mergeNitroScheduleConfig(value: unknown, options: { crons: string[], mo
   if (!options.providerWake) return configured
   configured.modules = [
     ...(Array.isArray(configured.modules)
-      ? configured.modules.filter(module => !isGeneratedNitroRegistration(module, generatedNitroCloudflareModule))
+      ? configured.modules.filter(module => !isGeneratedNitroRegistration(module, generatedNitroScheduleModule))
       : []),
     options.module,
   ]
@@ -217,16 +300,6 @@ function mergeNitroScheduleConfig(value: unknown, options: { crons: string[], mo
     crons: [...new Set([...existingCrons, ...options.crons])],
   }
   return configured
-}
-
-async function addNitroScheduleDevHandler(value: unknown, roots: ReturnType<typeof resolveSchedulePluginRoots>, serverId: string, importBase?: string): Promise<NitroConfig> {
-  const handler = resolve(roots.projectRoot, generatedNitroDevHandlerDirectory, `${serverId}.ts`)
-  await mkdir(dirname(handler), { recursive: true })
-  const contents = renderViteHubNitroDevHandler({ context: { rootDir: roots.viteRoot, serverId }, export: "handleScheduleDevRequest", module: `${importBase ?? schedulePackageName}/runtime/dev` })
-  if (!existsSync(handler) || await readFile(handler, "utf8") !== contents) await writeFile(handler, contents, "utf8")
-  const kit = createNitroServerKit(cloneNitroConfig(value))
-  kit.addHandler({ handler, route: scheduleDevRuntimeRoute })
-  return kit.config as NitroConfig
 }
 
 function mergeNitroVercelCrons(
@@ -254,59 +327,108 @@ function mergeNitroVercelCrons(
 }
 
 interface RenderNitroSchedulePluginOptions {
-  importBase?: string
+  cronOverrides: ScheduleCronOverrides
+  triggerCrons: Readonly<Record<string, string>>
+  hostTimings: Record<string, { cron: string, timeZone?: string }>
+  inventoryRegistryFile?: string
+  timeZoneCrons: ScheduleTimeZoneCrons
+  leaseDatabaseImport?: string
+  memoryProcessStores?: boolean
   pluginFile: string
+  startedRegistryFile?: string
   processRuntime?: ScheduleProcessRuntimeOptions
+  processTimings?: Record<string, { cron: string, timeZone?: string }>
   providerDefinitions: DiscoveredScheduleDefinition[]
   providerRegistryFile: string
-  runtimeRegistryFile: string
   staticRegistryFile: string
   runtimeImport?: string
 }
 
+const scheduleRuntimeModule = ownModule(import.meta.url, "runtime")
+const scheduleKVRuntimeModule = ownModule(import.meta.url, "runtime/kv")
+const scheduleProcessRuntimeModule = ownModule(import.meta.url, "runtime/process")
+const scheduleStaticRuntimeModule = ownModule(import.meta.url, "runtime/static")
+const scheduleStateModule = ownModule(import.meta.url, "runtime/state")
+
 function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): string {
-  const importBase = options.importBase ?? schedulePackageName
   const providerWake = options.providerDefinitions.length > 0
+  const installInventory = options.inventoryRegistryFile !== undefined || Object.keys(options.hostTimings).length > 0
   const processRuntime = options.processRuntime
-  const processDriverOptions = processRuntime
-    ? {
+  const processRuntimeOptions = processRuntime
+      ? {
+        ...(processRuntime.catchUpMs !== undefined ? { catchUpMs: processRuntime.catchUpMs } : {}),
         ...(processRuntime.concurrency !== undefined ? { concurrency: processRuntime.concurrency } : {}),
         ...(processRuntime.intervalMs !== undefined ? { intervalMs: processRuntime.intervalMs } : {}),
+        ...(processRuntime.leaseTtlMs !== undefined ? { leaseTtlMs: processRuntime.leaseTtlMs } : {}),
+        ...(processRuntime.prefix !== undefined ? { prefix: processRuntime.prefix } : {}),
+        ...(options.processTimings && Object.keys(options.processTimings).length ? { timings: options.processTimings } : {}),
       }
     : undefined
+  const leaseDatabaseImport = processRuntime ? options.leaseDatabaseImport : undefined
   const scheduleStoreOptions = processRuntime?.prefix !== undefined ? { prefix: processRuntime.prefix } : {}
+  const memoryStores = processRuntime && options.memoryProcessStores
+  const runStoreFactory = memoryStores ? "createMemoryScheduleRunStore" : "createKVScheduleRunStore"
+  const startedStoreFactory = memoryStores ? "createMemoryStartedScheduleStore" : "createKVStartedScheduleStore"
   return [
     "import { definePlugin } from 'nitro'",
+    ...(installInventory ? [`import { setHostScheduleInventory } from ${JSON.stringify(scheduleStateModule)}`] : []),
+    ...(options.inventoryRegistryFile
+      ? [`import inventoryRegistry from ${JSON.stringify(moduleImportSpecifier(options.pluginFile, options.inventoryRegistryFile))}`]
+      : []),
     ...(providerWake
       ? [
           `import scheduleRegistry from ${JSON.stringify(moduleImportSpecifier(options.pluginFile, options.providerRegistryFile))}`,
-          `import { executeCloudflareStaticSchedules } from ${JSON.stringify(options.runtimeImport ?? `${importBase}/runtime/static`)}`,
+          `import { executeCloudflareStaticSchedules } from ${JSON.stringify(options.runtimeImport ?? scheduleStaticRuntimeModule)}`,
         ]
       : []),
     ...(processRuntime
       ? [
-          `import { normalizeScheduleRuntimeError } from ${JSON.stringify(options.runtimeImport ?? `${importBase}/runtime/static`)}`,
-          `import { createKVRuntimeScheduleStore, createKVScheduleRunStore } from ${JSON.stringify(`${importBase}/runtime`)}`,
-          `import { scheduleKVStorage } from ${JSON.stringify(`${importBase}/runtime/kv`)}`,
-          `import { installScheduleRuntime } from ${JSON.stringify(`${importBase}/runtime/driver`)}`,
-          `import { createProcessScheduleWakeDriver } from ${JSON.stringify(`${importBase}/runtime/process`)}`,
-          `import runtimeScheduleRegistry from ${JSON.stringify(moduleImportSpecifier(options.pluginFile, options.runtimeRegistryFile))}`,
+          `import { logScheduleRuntimeError, normalizeScheduleRuntimeError } from ${JSON.stringify(options.runtimeImport ?? scheduleStaticRuntimeModule)}`,
+          `import { ${runStoreFactory} } from ${JSON.stringify(scheduleRuntimeModule)}`,
+          `import { installProcessScheduleRuntime, onShutdown } from ${JSON.stringify(scheduleProcessRuntimeModule)}`,
+          ...(leaseDatabaseImport ? [`import { useLeases } from ${JSON.stringify(leaseDatabaseImport)}`] : []),
           `import staticScheduleRegistry from ${JSON.stringify(moduleImportSpecifier(options.pluginFile, options.staticRegistryFile))}`,
+        ]
+      : []),
+    ...(!memoryStores && (processRuntime || options.startedRegistryFile)
+      ? [`import { scheduleKVStorage } from ${JSON.stringify(scheduleKVRuntimeModule)}`]
+      : []),
+    ...(options.startedRegistryFile
+      ? [
+          `import { ${startedStoreFactory}, installStartedSchedules } from ${JSON.stringify(scheduleRuntimeModule)}`,
+          `import startedScheduleRegistry from ${JSON.stringify(moduleImportSpecifier(options.pluginFile, options.startedRegistryFile))}`,
         ]
       : []),
     "",
     ...(processRuntime
       ? [
-          `const processDriverOptions = ${JSON.stringify(processDriverOptions, null, 2)}`,
-          `const scheduleStoreOptions = { ...${JSON.stringify(scheduleStoreOptions, null, 2)}, kvStore: scheduleKVStorage }`,
+          `const processRuntimeOptions = ${JSON.stringify(processRuntimeOptions, null, 2)}`,
+          ...(memoryStores ? [] : [`const scheduleStoreOptions = { ...${JSON.stringify(scheduleStoreOptions, null, 2)}, kvStore: scheduleKVStorage }`]),
           "",
         ]
       : []),
     "export default definePlugin((nitroApp) => {",
+    ...(installInventory
+      ? [`  setHostScheduleInventory({ timings: ${JSON.stringify(options.hostTimings)}${options.inventoryRegistryFile ? ", registry: inventoryRegistry" : ""} })`]
+      : []),
+    ...(options.startedRegistryFile
+      ? [
+          "  installStartedSchedules({",
+          `    catchUpMs: ${processRuntime ? processRuntime.catchUpMs ?? defaultCatchUpMs : 0},`,
+          "    registry: startedScheduleRegistry,",
+          `    store: ${startedStoreFactory}(${memoryStores ? "" : `{ ...${JSON.stringify(scheduleStoreOptions)}, kvStore: scheduleKVStorage }`}),`,
+          "  })",
+        ]
+      : []),
     ...(providerWake
       ? [
           "  nitroApp.hooks.hook('cloudflare:scheduled', async (event) => {",
-          "    await executeCloudflareStaticSchedules(event, { registry: scheduleRegistry })",
+          `    await executeCloudflareStaticSchedules(event, { ${[
+            Object.keys(options.cronOverrides).length ? `cronOverrides: ${JSON.stringify(options.cronOverrides)}, ` : "",
+            "registry: scheduleRegistry",
+            Object.keys(options.timeZoneCrons).length ? `, timeZoneCrons: ${JSON.stringify(options.timeZoneCrons)}` : "",
+            Object.keys(options.triggerCrons).length ? `, triggerCrons: ${JSON.stringify(options.triggerCrons)}` : "",
+          ].join("")} })`,
           "  })",
         ]
       : []),
@@ -321,7 +443,7 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
           "      return",
           "    }",
           "    try {",
-          "      console.error('[vitehub:schedule]', runtimeError)",
+          "      logScheduleRuntimeError(error, runtimeError)",
           "    }",
           "    catch {}",
           "    try {",
@@ -329,13 +451,23 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
           "    }",
           "    catch {}",
           "  }",
-          "  const runtimeInstallation = installScheduleRuntime({",
-          "    createDriver: createProcessScheduleWakeDriver(processDriverOptions),",
+          ...(leaseDatabaseImport
+            ? [
+                "  let leases",
+                "  try {",
+                "    leases = useLeases()",
+                "  }",
+                "  catch {",
+                "    console.warn('[vitehub:schedule] Schedule leases need the default or only Database, and the app has several without a `default`, or none. Each server process runs every Schedule. Name one Database `default` to run more than one server.')",
+                "  }",
+              ]
+            : []),
+          "  const runtimeInstallation = installProcessScheduleRuntime({",
+          "    ...processRuntimeOptions,",
+          ...(leaseDatabaseImport ? ["    ...(leases ? { leases } : {}),"] : []),
           "    onError: captureRuntimeError,",
-          "    registry: runtimeScheduleRegistry,",
-          "    runtimeScheduleStore: createKVRuntimeScheduleStore(scheduleStoreOptions),",
-          "    scheduleRunStore: createKVScheduleRunStore(scheduleStoreOptions),",
-          "    staticRegistry: staticScheduleRegistry,",
+          "    registry: staticScheduleRegistry,",
+          `    scheduleRunStore: ${runStoreFactory}(${memoryStores ? "" : "scheduleStoreOptions"}),`,
           "  }).then(",
           "    controller => ({ controller }),",
           "    error => {",
@@ -343,30 +475,14 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
           "      return { error }",
           "    },",
           "  )",
-          "  const nodeProcess = globalThis.process",
-          "  const shutdownSignals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM']",
-          "  let runtimeClose: Promise<void> | undefined",
-          "  function removeRuntimeShutdownSignals() {",
-          "    for (const signal of shutdownSignals) nodeProcess?.off(signal, closeRuntimeOnSignal)",
-          "  }",
-          "  function closeRuntime() {",
-          "    removeRuntimeShutdownSignals()",
-          "    runtimeClose ??= runtimeInstallation.then(async (result) => {",
-          "      if ('controller' in result) await result.controller.close()",
-          "    })",
-          "    return runtimeClose",
-          "  }",
-          "  function closeRuntimeOnSignal(signal: NodeJS.Signals) {",
-          "    void closeRuntime().catch(captureRuntimeError).finally(() => {",
-          "      if (nodeProcess) nodeProcess.kill(nodeProcess.pid, signal)",
-          "    })",
-          "  }",
-          "  for (const signal of shutdownSignals) nodeProcess?.prependOnceListener(signal, closeRuntimeOnSignal)",
+          "  // ViteHub runs this drain on a stop signal, before the server closes HTTP, or when Nitro closes.",
+          "  onShutdown(nitroApp, 'schedule', () => runtimeInstallation.then(async (result) => {",
+          "    if ('controller' in result) await result.controller.close()",
+          "  }).catch(captureRuntimeError))",
           "  nitroApp.hooks.hook('request', async () => {",
           "    const result = await runtimeInstallation",
           "    if ('error' in result) throw result.error",
           "  })",
-          "  nitroApp.hooks.hook('close', closeRuntime)",
         ]
       : []),
     "})",
@@ -376,9 +492,137 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
   ].join("\n")
 }
 
-function renderNitroCloudflareModule(crons: string[]): string {
+interface NitroHostSchedule {
+  cron: string
+  inTimeZone?: boolean
+  name: string
+}
+
+interface NitroVercelScheduleRoute {
+  handler: string
+  name: string
+  route: string
+}
+
+interface NitroVercelScheduleRoutes {
+  error?: SerializedScheduleError
+  routes: NitroVercelScheduleRoute[]
+}
+
+interface RenderNitroScheduleModuleOptions {
+  crons: string[]
+  netlifyEntryFile: string
+  runnerFile: string
+  schedules: NitroHostSchedule[]
+  vercel: NitroVercelScheduleRoutes
+}
+
+interface SerializedScheduleError {
+  code: string
+  message: string
+  name: string
+}
+
+function serializeScheduleError(error: Error & { code: string }): SerializedScheduleError {
+  return { ...error, code: error.code, message: error.message, name: error.name }
+}
+
+function resolveNitroVercelScheduleRoutes(root: string, schedules: NitroHostSchedule[], standaloneNames: string[]): NitroVercelScheduleRoutes {
+  const paths = new Map<string, string>()
+  for (const name of [...schedules.map(schedule => schedule.name), ...standaloneNames]) {
+    const path = getVercelSchedulePath(name)
+    const existing = paths.get(path)
+    if (existing !== undefined) {
+      const error = scheduleErrorDiagnostics.SCHEDULE_R0005({ message: `Schedule "${name}" and "${existing}" both use the same Vercel cron path: ${path}` })
+      return { error: serializeScheduleError(error), routes: [] }
+    }
+    paths.set(path, name)
+  }
+  return {
+    routes: schedules.map(({ name }, index) => ({
+      handler: resolve(root, generatedNitroVercelRoutes, `${index}.mjs`),
+      name,
+      route: getVercelSchedulePath(name),
+    })),
+  }
+}
+
+function renderNitroScheduleRunner(options: { registryFile: string, runtimeImport: string, schedules: NitroHostSchedule[] }): string {
+  const crons = Object.fromEntries(options.schedules.map(schedule => [schedule.name, schedule.cron]))
+  const timeZoneNames = options.schedules.filter(schedule => schedule.inTimeZone).map(schedule => schedule.name)
   return [
+    'import { useNitroApp } from "nitro/app"',
+    `import scheduleRegistry from ${JSON.stringify(options.registryFile)}`,
+    `import { executeStaticSchedule, isTimeZoneWakeDue, missingScheduleDefinitionError, scheduledWakeTime, unwrapScheduleDefinition } from ${JSON.stringify(options.runtimeImport)}`,
+    "",
     `const crons = ${JSON.stringify(crons)}`,
+    `const timeZoneNames = new Set(${JSON.stringify(timeZoneNames)})`,
+    "",
+    "export async function runViteHubSchedule(name) {",
+    "  const scheduledAt = scheduledWakeTime(crons[name])",
+    "  await useNitroApp().ready",
+    "  const loader = scheduleRegistry[name]",
+    "  const definition = loader ? unwrapScheduleDefinition(await loader()) : undefined",
+    "  if (!definition) throw missingScheduleDefinitionError(name)",
+    "  if (timeZoneNames.has(name) && !isTimeZoneWakeDue(definition, name, scheduledAt)) return",
+    "  await executeStaticSchedule({ cron: crons[name], definition, name, scheduledAt })",
+    "}",
+    "",
+  ].join("\n")
+}
+
+function renderNitroVercelScheduleHandler(options: { runnerFile: string, runtimeImport: string }): string {
+  return [
+    'import { defineHandler } from "nitro/h3"',
+    `import { isScheduleCronAuthorized } from ${JSON.stringify(options.runtimeImport)}`,
+    `import { runViteHubSchedule } from ${JSON.stringify(options.runnerFile)}`,
+    "",
+    "export function defineVercelScheduleHandler(name) {",
+    "  return defineHandler(async (event) => {",
+    "    const cronSecret = process.env.CRON_SECRET",
+    "    if (!cronSecret) return new Response('Unauthorized. Set CRON_SECRET in the Vercel project to run Schedules.', { status: 401 })",
+    "    if (!isScheduleCronAuthorized(event.req.headers.get('authorization'), cronSecret)) return new Response('Unauthorized.', { status: 401 })",
+    "    await runViteHubSchedule(name)",
+    "    return new Response(null, { status: 204 })",
+    "  })",
+    "}",
+    "",
+  ].join("\n")
+}
+
+function renderNitroVercelScheduleRoute(handlerFile: string, name: string): string {
+  return [
+    `import { defineVercelScheduleHandler } from ${JSON.stringify(handlerFile)}`,
+    "",
+    `export default defineVercelScheduleHandler(${JSON.stringify(name)})`,
+    "",
+  ].join("\n")
+}
+
+function renderNitroScheduleModule(options: RenderNitroScheduleModuleOptions): string {
+  let netlifyFunctionNames = new Map<string, string>()
+  let netlifyNameError: SerializedScheduleError | undefined
+  try {
+    netlifyFunctionNames = netlifyScheduleFunctionNames(options.schedules)
+  }
+  catch (error) {
+    if (!scheduleErrorDiagnostics.SCHEDULE_R0006.is(error)) throw error
+    netlifyNameError = serializeScheduleError(error)
+  }
+  const netlifySchedules = options.schedules.map(schedule => ({ ...schedule, functionName: netlifyFunctionNames.get(schedule.name) }))
+  const crons = Object.fromEntries(options.schedules.map(schedule => [schedule.name, schedule.cron]))
+  const vercelRoutes = options.vercel.routes.map(({ handler, name, route }) => ({ handler, route, schedule: crons[name] }))
+  return [
+    "import { cp, rm, writeFile } from 'node:fs/promises'",
+    "import { join } from 'node:path'",
+    "",
+    `const crons = ${JSON.stringify(options.crons)}`,
+    `const netlifySchedules = ${JSON.stringify(netlifySchedules)}`,
+    `const netlifyNameError = ${JSON.stringify(netlifyNameError ?? null)}`,
+    `const netlifyEntryFile = ${JSON.stringify(options.netlifyEntryFile)}`,
+    `const runnerFile = ${JSON.stringify(options.runnerFile)}`,
+    `const vercelRoutes = ${JSON.stringify(vercelRoutes)}`,
+    `const vercelPathError = ${JSON.stringify(options.vercel.error ?? null)}`,
     "",
     "function dedupeCloudflareCrons(nitro) {",
     "  const wrangler = nitro.options.cloudflare?.wrangler",
@@ -386,13 +630,66 @@ function renderNitroCloudflareModule(crons: string[]): string {
     "  wrangler.triggers.crons = [...new Set(wrangler.triggers.crons.filter((cron) => typeof cron === 'string'))]",
     "}",
     "",
-    "export default function vitehubScheduleModule(nitro) {",
+    "async function writeNetlifyScheduleFunctions(nitro) {",
+    "  // Netlify Build reads generated sources from functions-internal or v1/functions, then bundles into functions.",
+    "  // Keeping schedules in Nitro's cleaned output also removes functions for deleted or renamed Schedules.",
+    "  const { dir: functionsDir, serverDir } = nitro.options.output",
+    "  for (const { cron, functionName, name } of netlifySchedules) {",
+    "    const functionDir = join(functionsDir, functionName)",
+    "    await rm(functionDir, { force: true, recursive: true })",
+    "    // Netlify deploys each function directory alone, so each one gets its own copy of the server bundle.",
+    "    await cp(serverDir, functionDir, { filter: source => source !== join(serverDir, 'server.mjs'), recursive: true })",
+    "    await writeFile(join(functionDir, `${functionName}.mjs`), [",
+    "      \"import { runViteHubSchedule } from './main.mjs'\",",
+    "      '',",
+    "      'export default async function vitehubNetlifySchedule() {',",
+    "      `  await runViteHubSchedule(${JSON.stringify(name)})`,",
+    "      '  return new Response(null, { status: 204 })',",
+    "      '}',",
+    "      '',",
+    "      `export const config = ${JSON.stringify({ includedFiles: ['**'], nodeBundler: 'none', schedule: cron })}`,",
+    "      '',",
+    "    ].join('\\n'))",
+    "  }",
+    "}",
+    "",
+    "async function setupNetlifySchedules(nitro) {",
+    "  if (netlifyNameError) throw Object.assign(new Error(netlifyNameError.message), netlifyNameError)",
+    "  if (!netlifySchedules.length) return",
+    "  // The server bundle keeps Nitro's entry and also exports the Schedule runner for the scheduled functions.",
+    "  await writeFile(netlifyEntryFile, `export { default } from ${JSON.stringify(nitro.options.entry)}\\nexport { runViteHubSchedule } from ${JSON.stringify(runnerFile)}\\n`)",
+    "  nitro.options.entry = netlifyEntryFile",
+    "  // Register after all modules have installed their compiled writers, including Database migrations.",
+    "  nitro.hooks.hookOnce('build:before', () => {",
+    "    nitro.hooks.hook('compiled', writeNetlifyScheduleFunctions)",
+    "  })",
+    "}",
+    "",
+    "function setupVercelSchedules(nitro) {",
+    "  if (vercelPathError) throw Object.assign(new Error(vercelPathError.message), vercelPathError)",
+    "  if (!vercelRoutes.length) return",
+    "  for (const { handler, route } of vercelRoutes) {",
+    "    nitro.options.handlers.push({ route, lazy: true, handler })",
+    "    nitro.options.routeRules[route] = { ...nitro.options.routeRules[route], cache: false, isr: false }",
+    "  }",
+    "  const base = nitro.options.baseURL.replace(/\\/$/, '')",
+    "  const vercelCrons = vercelRoutes.map(({ route, schedule }) => ({ path: `${base}${route}`, schedule }))",
+    "  nitro.options.vercel ??= {}",
+    "  nitro.options.vercel.config ??= {}",
+    "  const paths = new Set(vercelCrons.map(cron => cron.path))",
+    "  const existing = Array.isArray(nitro.options.vercel.config.crons) ? nitro.options.vercel.config.crons.filter(cron => !paths.has(cron?.path)) : []",
+    "  nitro.options.vercel.config.crons = [...existing, ...vercelCrons]",
+    "}",
+    "",
+    "export default async function vitehubScheduleModule(nitro) {",
     "  nitro.options.cloudflare ??= {}",
     "  nitro.options.cloudflare.wrangler ??= {}",
     "  nitro.options.cloudflare.wrangler.triggers ??= {}",
     "  const existingCrons = Array.isArray(nitro.options.cloudflare.wrangler.triggers.crons) ? nitro.options.cloudflare.wrangler.triggers.crons : []",
     "  nitro.options.cloudflare.wrangler.triggers.crons = [...new Set([...existingCrons, ...crons])]",
     "  nitro.hooks.hook('build:before', dedupeCloudflareCrons)",
+    "  if (nitro.options.preset === 'netlify') await setupNetlifySchedules(nitro)",
+    "  if (nitro.options.preset === 'vercel') setupVercelSchedules(nitro)",
     "}",
     "",
   ].join("\n")
@@ -409,137 +706,250 @@ function renderScheduleRegistryTypes(importBase = schedulePackageName): string {
 }
 
 interface WriteNitroSchedulePluginOptions {
+  cronOverrides: ScheduleCronOverrides
+  triggerCrons: Readonly<Record<string, string>>
+  hostTimings: Record<string, { cron: string, timeZone?: string }>
+  inventoryDefinitions: DiscoveredScheduleDefinition[]
+  leaseDatabaseImport?: string
+  memoryProcessStores?: boolean
+  startableDefinitions: DiscoveredScheduleDefinition[]
+  timeZoneCrons: ScheduleTimeZoneCrons
   crons: string[]
   importBase?: string
+  hostSchedules: NitroHostSchedule[]
   processRuntime?: ScheduleProcessRuntimeOptions
+  processTimings?: Record<string, { cron: string, timeZone?: string }>
   providerDefinitions: DiscoveredScheduleDefinition[]
-  runtimeDefinitions: DiscoveredScheduleDefinition[]
+  standaloneScheduleNames: string[]
   staticDefinitions: DiscoveredScheduleDefinition[]
   runtimeImport?: string
 }
 
 async function writeNitroSchedulePlugin(root: string, options: WriteNitroSchedulePluginOptions): Promise<string> {
   const pluginFile = resolve(root, generatedNitroSchedulePlugin)
-  const moduleFile = resolve(root, generatedNitroCloudflareModule)
+  const moduleFile = resolve(root, generatedNitroScheduleModule)
   const providerRegistryFile = resolve(root, generatedNitroProviderRegistry)
-  const runtimeRegistryFile = resolve(root, generatedNitroRuntimeRegistry)
   const staticRegistryFile = resolve(root, generatedNitroStaticRegistry)
-  await mkdir(dirname(pluginFile), { recursive: true })
+  const startedRegistryFile = options.startableDefinitions.length ? resolve(root, generatedNitroStartedRegistry) : undefined
+  const inventoryRegistryFile = options.inventoryDefinitions.length ? resolve(root, generatedNitroInventoryRegistry) : undefined
   const writes: Array<Promise<void>> = [
-    writeFile(pluginFile, renderNitroSchedulePlugin({
-      importBase: options.importBase,
+    writeFileIfChanged(pluginFile, renderNitroSchedulePlugin({
+      cronOverrides: options.cronOverrides,
+      triggerCrons: options.triggerCrons,
+      hostTimings: options.hostTimings,
+      inventoryRegistryFile,
+      timeZoneCrons: options.timeZoneCrons,
+      leaseDatabaseImport: options.leaseDatabaseImport,
+      memoryProcessStores: options.memoryProcessStores,
       pluginFile,
+      startedRegistryFile,
       processRuntime: options.processRuntime,
+      ...(options.processTimings ? { processTimings: options.processTimings } : {}),
       providerDefinitions: options.providerDefinitions,
       providerRegistryFile,
-      runtimeRegistryFile,
       staticRegistryFile,
       runtimeImport: options.runtimeImport,
-    }), "utf8"),
+    })),
   ]
+  if (inventoryRegistryFile) {
+    writes.push(writeFileIfChanged(inventoryRegistryFile, createRuntimeRegistryContents(inventoryRegistryFile, options.inventoryDefinitions)))
+    writes.push(writeFileIfChanged(inventoryRegistryFile.replace(/\.js$/, ".d.ts"), renderScheduleRegistryTypes(options.importBase)))
+  }
+  if (startedRegistryFile) {
+    writes.push(writeFileIfChanged(startedRegistryFile, createRuntimeRegistryContents(startedRegistryFile, options.startableDefinitions)))
+    writes.push(writeFileIfChanged(startedRegistryFile.replace(/\.js$/, ".d.ts"), renderScheduleRegistryTypes(options.importBase)))
+  }
   if (options.processRuntime) {
-    writes.push(writeFile(runtimeRegistryFile, createRuntimeRegistryContents(runtimeRegistryFile, options.runtimeDefinitions), "utf8"))
-    writes.push(writeFile(runtimeRegistryFile.replace(/\.js$/, ".d.ts"), renderScheduleRegistryTypes(options.importBase), "utf8"))
-    writes.push(writeFile(staticRegistryFile, createRuntimeRegistryContents(staticRegistryFile, options.staticDefinitions), "utf8"))
-    writes.push(writeFile(staticRegistryFile.replace(/\.js$/, ".d.ts"), renderScheduleRegistryTypes(options.importBase), "utf8"))
+    writes.push(writeFileIfChanged(staticRegistryFile, createRuntimeRegistryContents(staticRegistryFile, options.staticDefinitions)))
+    writes.push(writeFileIfChanged(staticRegistryFile.replace(/\.js$/, ".d.ts"), renderScheduleRegistryTypes(options.importBase)))
   }
   if (options.providerDefinitions.length > 0) {
-    await mkdir(dirname(providerRegistryFile), { recursive: true })
-    writes.push(writeFile(providerRegistryFile, createRuntimeRegistryContents(providerRegistryFile, options.providerDefinitions), "utf8"))
-    writes.push(writeFile(providerRegistryFile.replace(/\.js$/, ".d.ts"), renderScheduleRegistryTypes(options.importBase), "utf8"))
-    writes.push(writeFile(moduleFile, renderNitroCloudflareModule(options.crons), "utf8"))
+    writes.push(writeFileIfChanged(providerRegistryFile, createRuntimeRegistryContents(providerRegistryFile, options.providerDefinitions)))
+    writes.push(writeFileIfChanged(providerRegistryFile.replace(/\.js$/, ".d.ts"), renderScheduleRegistryTypes(options.importBase)))
+    const runnerFile = resolve(root, generatedNitroScheduleRunner)
+    const vercelHandlerFile = resolve(root, generatedNitroVercelHandler)
+    const runtimeImport = options.runtimeImport ?? scheduleStaticRuntimeModule
+    writes.push(writeFileIfChanged(runnerFile, renderNitroScheduleRunner({ registryFile: providerRegistryFile, runtimeImport, schedules: options.hostSchedules })))
+    writes.push(writeFileIfChanged(vercelHandlerFile, renderNitroVercelScheduleHandler({ runnerFile, runtimeImport })))
+    const vercel = resolveNitroVercelScheduleRoutes(root, options.hostSchedules, options.standaloneScheduleNames)
+    for (const { handler, name } of vercel.routes) writes.push(writeFileIfChanged(handler, renderNitroVercelScheduleRoute(vercelHandlerFile, name)))
+    writes.push(writeFileIfChanged(moduleFile, renderNitroScheduleModule({
+      crons: options.crons,
+      netlifyEntryFile: resolve(root, generatedNitroNetlifyEntry),
+      runnerFile,
+      schedules: options.hostSchedules,
+      vercel,
+    })))
   }
   await Promise.all(writes)
   return generatedNitroSchedulePlugin
 }
 
 function hasServerScheduleDefinitions(definitions: DiscoveredScheduleDefinition[]): boolean {
-  return definitions.some(definition => definition.runtimeOnly !== true && definition.source === "server-schedules")
+  return definitions.some(isServerScheduleDefinition)
 }
 
 function hasViteSuffixScheduleDefinitions(definitions: DiscoveredScheduleDefinition[]): boolean {
-  return definitions.some(definition => definition.runtimeOnly !== true && definition.source === "vite-suffix")
+  return definitions.some(definition => definition.source === "vite-suffix")
 }
 
-function selectNitroScheduleDefinitions(definitions: DiscoveredScheduleDefinition[], options: ScheduleVitePluginOptions): DiscoveredScheduleDefinition[] {
+function selectNitroScheduleDefinitions(definitions: DiscoveredScheduleDefinition[], options: ScheduleOptions): DiscoveredScheduleDefinition[] {
   if (options.providerOutput === false || options.providerOutput === "standalone") return []
-  const staticDefinitions = definitions.filter(definition => definition.runtimeOnly !== true)
-  if (options.providerOutput === "nitro") return staticDefinitions
-  return staticDefinitions.filter(definition => definition.source === "server-schedules")
+  if (options.providerOutput === "nitro") return definitions
+  return definitions.filter(isServerScheduleDefinition)
 }
 
-function selectStandaloneProviderSource(definitions: DiscoveredScheduleDefinition[], options: ScheduleVitePluginOptions): DiscoveredScheduleDefinition["source"] | undefined {
+function selectHostCronDefinitions(definitions: DiscoveredScheduleDefinition[], options: ScheduleOptions): DiscoveredScheduleDefinition[] {
+  return resolveProcessRuntimeOptions(options.runtime) && options.providerOutput !== "nitro" ? [] : selectNitroScheduleDefinitions(definitions, options)
+}
+
+async function inspectScheduleResources(definitions: DiscoveredScheduleDefinition[], options: ScheduleOptions, output: { nitro: boolean, standalone: DiscoveredScheduleDefinition[] }): Promise<ViteHubResourceSummary[]> {
+  const overrides = resolveCronOverrides(options.cron, definitions, options)
+  const nitro = await readDefinitionCrons(output.nitro ? selectHostCronDefinitions(definitions, options) : [], overrides)
+  const standalone = await readDefinitionCrons(output.standalone.filter(definition => !nitro.has(definition.name)), overrides)
+  const resource = (definition: string, cron: string, inStandalone: boolean): ViteHubResourceSummary => ({
+    definition,
+    host: "cloudflare",
+    kind: "cloudflare-cron",
+    name: cronWithWeekdayNames(cron),
+    note: inStandalone
+      ? "Cloudflare runs the Schedule from `triggers.crons` in the Wrangler config of the standalone Schedule Worker."
+      : "Cloudflare runs the Schedule from `triggers.crons` in the Wrangler config.",
+    owner: "schedule",
+    ...(inStandalone ? { standalone: true } : {}),
+  })
+  return [
+    ...[...nitro].map(([definition, cron]) => resource(definition, cron, false)),
+    ...[...standalone].map(([definition, cron]) => resource(definition, cron, true)),
+  ]
+}
+
+function selectStandaloneProviderSource(definitions: DiscoveredScheduleDefinition[], options: ScheduleOptions): DiscoveredScheduleDefinition["source"] | undefined {
   if (options.providerOutput === "auto" || options.providerOutput === undefined) {
     return hasServerScheduleDefinitions(definitions) ? "vite-suffix" : undefined
   }
 }
 
-function shouldInstallNitroSchedulePlugin(definitions: DiscoveredScheduleDefinition[], options: ScheduleVitePluginOptions): boolean {
-  return selectNitroScheduleDefinitions(definitions, options).length > 0 || options.runtime !== undefined
+function shouldInstallNitroSchedulePlugin(definitions: DiscoveredScheduleDefinition[], options: ScheduleNitroConfigOptions, startable: number): boolean {
+  return selectNitroScheduleDefinitions(definitions, options).length > 0 || options.runtime !== undefined || startable > 0
+    || (options.nitroOwnsPaths === true && definitions.length > 0)
 }
 
-function shouldEmitStandaloneProviderOutput(definitions: DiscoveredScheduleDefinition[], options: ScheduleVitePluginOptions): boolean {
+function shouldEmitStandaloneProviderOutput(definitions: DiscoveredScheduleDefinition[], options: ScheduleOptions): boolean {
   if (options.providerOutput === false || options.providerOutput === "nitro") return false
-  if (options.providerOutput === "standalone") return definitions.some(definition => definition.runtimeOnly !== true)
+  if (options.providerOutput === "standalone") return definitions.length > 0
   if (hasServerScheduleDefinitions(definitions)) return hasViteSuffixScheduleDefinitions(definitions)
-  return definitions.some(definition => definition.runtimeOnly !== true)
+  return definitions.length > 0
+}
+
+function readNitroPreset(nitro: unknown): string {
+  return isRecord(nitro) && typeof nitro.preset === "string"
+    ? nitro.preset
+    : process.env.NITRO_PRESET || process.env.SERVER_PRESET || process.env.VITEHUB_HOST || ""
+}
+
+function keepsScheduleRunsInWorkerMemory(nitroPreset: string, processRuntime: boolean, schedules: number): boolean {
+  return !processRuntime && schedules > 0 && nitroPreset.startsWith("cloudflare")
 }
 
 export async function createScheduleNitroConfig(options: ScheduleNitroConfigOptions = {}): Promise<NitroConfig | null> {
   const processRuntime = resolveProcessRuntimeOptions(options.runtime)
   const roots = resolveSchedulePluginRoots(options.root || process.cwd(), options)
+  const internal = options as InternalScheduleNitroConfigOptions
+  const hints = internal.hints ?? { root: options.root ?? roots.projectRoot, command: "build" as const }
+  if (options.command === "build" && !internal.preliminary && !internal.hints) startViteHubHints(hints)
+  // SAFETY: Only `hubSchedule()` passes the internal `contributions` field; public callers leave it undefined.
+  const contributions = (options as InternalScheduleNitroConfigOptions).contributions
+    ?? await collectScheduleContributions(options.plugins, { projectRoot: roots.projectRoot, root: roots.viteRoot, serverDirs: options.serverDirs })
   const definitions = discoverScheduleDefinitions({
+    contributions,
     rootDir: roots.viteRoot,
     serverDirs: options.serverDirs,
     serverRootDir: roots.projectRoot,
   })
-  // SAFETY: The framework can add this optional internal import path; standalone plugin options leave it undefined.
-  await writeScheduleTypes(roots.projectRoot, definitions, (options as InternalScheduleVitePluginOptions).typesImportBase)
-  const installNitroPlugin = shouldInstallNitroSchedulePlugin(definitions, options)
-  const nitroPreset = isRecord(options.nitro) && typeof options.nitro.preset === "string"
-    ? options.nitro.preset
-    : process.env.NITRO_PRESET || process.env.SERVER_PRESET || process.env.VITEHUB_HOSTING || ""
+  const startableDefinitions = discoverStartableScheduleDefinitions({
+    contributions,
+    rootDir: roots.viteRoot,
+    serverDirs: options.serverDirs,
+    serverRootDir: roots.projectRoot,
+  })
+  const cronOverrides = resolveCronOverrides(options.cron, (options as InternalScheduleNitroConfigOptions).preliminary ? undefined : definitions, options)
+  const installNitroPlugin = shouldInstallNitroSchedulePlugin(definitions, options, startableDefinitions.length)
+  const nitroPreset = readNitroPreset(options.nitro)
+  if (options.command === "build" && !internal.preliminary && keepsScheduleRunsInWorkerMemory(internal.resolvedNitroPreset ?? nitroPreset, Boolean(processRuntime), definitions.length + startableDefinitions.length)) {
+    reportViteHubHint(hints, scheduleErrorDiagnostics.SCHEDULE_RUNS_IN_WORKER_MEMORY())
+  }
   const standaloneProviderSource = selectStandaloneProviderSource(definitions, options)
-  const vercelDefinitions = options.command === "build"
-    && nitroPreset.startsWith("vercel")
-    && (options.runtime === undefined || options.providerOutput === "standalone")
+  const standaloneDefinitions = (options.runtime === undefined || options.providerOutput === "standalone")
     && shouldEmitStandaloneProviderOutput(definitions, options)
-    ? definitions.filter(definition =>
-        definition.runtimeOnly !== true
-        && (standaloneProviderSource === undefined || definition.source === standaloneProviderSource),
-      )
+    ? definitions.filter(definition => standaloneProviderSource === undefined || definition.source === standaloneProviderSource)
     : []
+  const vercelDefinitions = options.command === "build" && nitroPreset.startsWith("vercel") ? standaloneDefinitions : []
   if (!installNitroPlugin && !vercelDefinitions.length) return null
 
   let nitro = options.nitro
   if (vercelDefinitions.length) {
-    nitro = mergeNitroVercelCrons(nitro, vercelDefinitions, await readDefinitionCrons(vercelDefinitions))
+    nitro = mergeNitroVercelCrons(nitro, vercelDefinitions, await readDefinitionCrons(vercelDefinitions, cronOverrides))
   }
   if (!installNitroPlugin) return nitro as NitroConfig
 
-  const nitroDefinitions = processRuntime && options.providerOutput !== "nitro" ? [] : selectNitroScheduleDefinitions(definitions, options)
-  const crons = options.command === "build"
-    ? [...new Set((await readDefinitionCrons(nitroDefinitions)).values())]
-    : []
+  if (processRuntime && options.command === "build" && !internal.preliminary && !internal.leaseDatabaseImport) {
+    reportViteHubHint(hints, scheduleErrorDiagnostics.SCHEDULE_PROCESS_CLAIMS_IN_MEMORY())
+  }
+  const nitroDefinitions = selectHostCronDefinitions(definitions, options)
+  const nitroCrons = options.command === "build" ? await readDefinitionCrons(nitroDefinitions, cronOverrides) : new Map<string, string>()
+  const timeZoneCrons = options.command === "build" ? readTimeZoneCrons(nitroDefinitions, cronOverrides) : {}
+  const triggerCrons = Object.fromEntries([...nitroCrons].map(([name, cron]) => [name, cronWithWeekdayNames(cron)]))
+  const crons = [...new Set(Object.values(triggerCrons))]
+  const hostSchedules = [...nitroCrons].map(([name, cron]) => ({ cron, ...(Object.hasOwn(timeZoneCrons, name) ? { inTimeZone: true } : {}), name }))
   const nitroDefinitionNames = new Set(nitroDefinitions.map(definition => definition.name))
+  const staticDefinitions = definitions.filter(definition =>
+    !nitroDefinitionNames.has(definition.name)
+    && !(processRuntime && options.providerOutput === "standalone")
+  )
+  if (processRuntime) {
+    for (const definition of staticDefinitions) assertStaticScheduleCron(definition.handler)
+  }
+  const processTimings = processRuntime && options.command === "build"
+    ? Object.fromEntries(staticDefinitions.flatMap((definition) => {
+        const timing = readStaticScheduleTiming(definition.handler)
+        return timing ? [[definition.name, timing]] : []
+      }))
+    : undefined
+  const processNames = new Set(processRuntime ? staticDefinitions.map(definition => definition.name) : [])
+  const hostTimings = new Map<string, { cron: string, timeZone?: string }>()
+  const inventoryDefinitions = definitions.filter(({ name, handler }) => {
+    if (processNames.has(name)) return false
+    const override = options.providerOutput !== false && cronOverrides && Object.hasOwn(cronOverrides, name) ? cronOverrides[name] : undefined
+    const timing = override ? { cron: override, timeZone: "UTC" } : options.command === "build" ? readStaticScheduleTiming(handler) : undefined
+    if (!timing) return true
+    hostTimings.set(name, timing)
+    return false
+  })
   const plugin = await writeNitroSchedulePlugin(roots.projectRoot, {
+    cronOverrides: Object.fromEntries(Object.entries(cronOverrides ?? {}).filter(([name]) => nitroDefinitionNames.has(name))),
+    triggerCrons,
+    hostTimings: Object.fromEntries(hostTimings),
+    inventoryDefinitions,
     crons,
     importBase: (options as InternalScheduleVitePluginOptions).importBase,
+    leaseDatabaseImport: internal.leaseDatabaseImport,
+    memoryProcessStores: internal.memoryProcessStores,
+    hostSchedules,
+    timeZoneCrons,
     processRuntime,
+    ...(processTimings ? { processTimings } : {}),
     providerDefinitions: nitroDefinitions,
-    runtimeDefinitions: definitions,
-    staticDefinitions: definitions.filter(definition =>
-      definition.runtimeOnly !== true
-      && !nitroDefinitionNames.has(definition.name)
-      && !(processRuntime && options.providerOutput === "standalone")
-    ),
+    standaloneScheduleNames: standaloneDefinitions.map(definition => definition.name),
+    startableDefinitions,
+    staticDefinitions,
     runtimeImport: (options as InternalScheduleVitePluginOptions).runtimeImport,
   })
   return mergeNitroScheduleConfig(nitro, {
     crons,
     module: options.nitroOwnsPaths
-      ? resolve(roots.projectRoot, generatedNitroCloudflareModule)
-      : generatedNitroCloudflareModule,
+      ? resolve(roots.projectRoot, generatedNitroScheduleModule)
+      : generatedNitroScheduleModule,
     plugin: options.nitroOwnsPaths
       ? resolve(roots.projectRoot, plugin)
       : plugin,
@@ -547,30 +957,32 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
   })
 }
 
-export function hubSchedule(options: ScheduleVitePluginOptions = {}): ScheduleVitePlugin {
+export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
   const internalOptions = options as InternalScheduleVitePluginOptions
-  const devServerId = globalThis.crypto.randomUUID()
-  let closeDevEndpoint: (() => Promise<void>) | undefined
   let resolved: ResolvedConfig | undefined
   let emitStandaloneProviderOutput = true
   let projectRoot: string | undefined
   let providerOutput: ProviderOutputCatalog | undefined
   const providerOutputGenerations = createProviderDeploymentOutputGenerationState()
+  const providerOutputEnvironment = createProviderOutputEnvironmentOwner(SCHEDULE_VITE_PLUGIN_NAME)
+  let nitroPreset: string | undefined
   let standaloneProviderSource: DiscoveredScheduleDefinition["source"] | undefined
   let serverDirs: string[] | undefined
   let viteRoot: string | undefined
-
-  function discoverViteSchedules() {
-    if (!projectRoot || !viteRoot) {
-      return []
+  let contributions: CollectedScheduleContribution[] = []
+  let command: "build" | "serve" | undefined
+  // Set by the `config` hook too, because the Nuxt Nitro-only replay can skip this plugin's configResolved.
+  let leaseDatabase = false
+  const processStorageOptions = (hasPlugin: (name: string) => boolean) => {
+    leaseDatabase = hasPlugin(databaseVitePluginName)
+    return {
+      ...(leaseDatabase ? { leaseDatabaseImport: internalOptions.databaseImport ?? "@vite-hub/database" } : {}),
+      memoryProcessStores: internalOptions.requireKVPluginForProcessStores && !hasPlugin("@vite-hub/kv/vite"),
     }
+  }
 
-    return discoverScheduleDefinitions({
-      mode: "vite-suffix",
-      rootDir: viteRoot,
-      serverDirs,
-      serverRootDir: projectRoot,
-    })
+  async function collectPluginScheduleContributions(plugins: readonly unknown[] | undefined, roots: ReturnType<typeof resolveSchedulePluginRoots>) {
+    return await collectScheduleContributions(plugins, { projectRoot: roots.projectRoot, root: roots.viteRoot, serverDirs })
   }
 
   function discoverRegistrySchedules() {
@@ -579,6 +991,7 @@ export function hubSchedule(options: ScheduleVitePluginOptions = {}): ScheduleVi
     }
 
     return discoverScheduleDefinitions({
+      contributions,
       rootDir: viteRoot,
       serverDirs,
       serverRootDir: projectRoot,
@@ -586,62 +999,86 @@ export function hubSchedule(options: ScheduleVitePluginOptions = {}): ScheduleVi
   }
 
   function createRegistryContents() {
-    const definitions = discoverRegistrySchedules()
-    const registryImport = projectRoot ? resolve(projectRoot, registryImportAnchor) : registryImportAnchor
-    return createRuntimeRegistryContents(registryImport, definitions)
+    return renderScheduleRegistryModule(discoverRegistrySchedules())
   }
 
-  function createTargetsContents() {
-    return createScheduleTargetsContents(discoverViteSchedules(), { types: false })
+  async function writeRegistryTypes(roots: ReturnType<typeof resolveSchedulePluginRoots>, definitions: DiscoveredScheduleDefinition[]) {
+    const startable = discoverStartableScheduleDefinitions({ contributions, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot })
+    await writeScheduleTypes(roots.projectRoot, definitions, startable, internalOptions.importBase)
   }
 
   const plugin: Plugin = {
     name: SCHEDULE_VITE_PLUGIN_NAME,
     enforce: "pre",
     async config(config, env) {
+      command = env.command
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
       const roots = resolveSchedulePluginRoots(config.root || process.cwd(), options)
+      contributions = await collectPluginScheduleContributions(config.plugins, roots)
       const definitions = discoverScheduleDefinitions({
+        contributions,
         rootDir: roots.viteRoot,
         serverDirs,
         serverRootDir: roots.projectRoot,
       })
+      await writeRegistryTypes(roots, definitions)
       emitStandaloneProviderOutput = (options.runtime === undefined || options.providerOutput === "standalone") && shouldEmitStandaloneProviderOutput(definitions, options)
       standaloneProviderSource = selectStandaloneProviderSource(definitions, options)
-      const nitro = await createScheduleNitroConfig({
+      const nitroOptions: InternalScheduleNitroConfigOptions = {
         ...options,
         command: env.command,
+        contributions,
         nitroOwnsPaths: hasNitroConfigContext(config),
         nitro: (config as { nitro?: unknown }).nitro,
+        ...processStorageOptions(typeof Reflect.get(config, VITEHUB_NUXT_HINTS) === "function"
+          ? name => hasVitePlugin(config.plugins, name)
+          : name => hasViteConfigPlugin(env, name)),
+        preliminary: true,
         root: config.root || process.cwd(),
         serverDirs,
-      })
-      if (env.command === "serve") {
-        ;(config as ViteConfigWithNitro).nitro = await addNitroScheduleDevHandler(nitro ?? (config as { nitro?: unknown }).nitro, roots, devServerId, internalOptions.importBase)
-        return
       }
+      const nitro = await createScheduleNitroConfig(nitroOptions)
       if (!nitro) return null
       ;(config as ViteConfigWithNitro).nitro = nitro
     },
-    async configureServer(server) {
-      closeDevEndpoint = await registerScheduleDevEndpoint(server, {
-        serverId: devServerId,
-        nitroBaseURL: () => {
-          const baseURL = (resolved as (ResolvedConfig & { nitro?: { baseURL?: unknown } }) | undefined)?.nitro?.baseURL
-          return typeof baseURL === "string" ? baseURL : process.env.NITRO_APP_BASE_URL
-        },
-      })
-      const { registerScheduleDevRunEndpoint } = await import("./dev-run.ts")
-      registerScheduleDevRunEndpoint(server, { serverId: devServerId })
-    },
     async configResolved(config) {
+      startViteHubHints(config)
       resolved = config
       providerOutput = useProviderOutputCatalog(config)
       const roots = resolveSchedulePluginRoots(config.root, options)
       projectRoot = roots.projectRoot
       viteRoot = roots.viteRoot
-      // SAFETY: The framework can add this optional internal import path; standalone plugin options leave it undefined.
-      await writeScheduleTypes(projectRoot, discoverRegistrySchedules(), (options as InternalScheduleVitePluginOptions).typesImportBase)
+      contributions = await collectPluginScheduleContributions(config.plugins, roots)
+      const definitions = discoverRegistrySchedules()
+      await writeRegistryTypes(roots, definitions)
+      emitStandaloneProviderOutput = (options.runtime === undefined || options.providerOutput === "standalone") && shouldEmitStandaloneProviderOutput(definitions, options)
+      standaloneProviderSource = selectStandaloneProviderSource(definitions, options)
+      const storage = processStorageOptions(name => hasVitePlugin(config.plugins, name))
+      if (config.command) {
+        const nitro = await createScheduleNitroConfig({
+          ...options,
+          command: config.command,
+          contributions,
+          nitro: (config as ResolvedConfig & { nitro?: unknown }).nitro,
+          nitroOwnsPaths: hasNitroConfigContext(config),
+          ...storage,
+          hints: config,
+          resolvedNitroPreset: nitroPreset,
+          root: config.root,
+          serverDirs,
+        } as InternalScheduleNitroConfigOptions)
+        if (nitro) {
+          // SAFETY: Nitro integrations attach their generated config to the resolved Vite config at runtime.
+          const configWithNitro = config as Omit<ResolvedConfig, "nitro"> & { nitro?: NitroConfig }
+          configWithNitro.nitro = nitro
+        }
+      } else if (command === "build" && typeof Reflect.get(config, VITEHUB_NUXT_HINTS) === "function") {
+        if (options.runtime && !storage.leaseDatabaseImport) reportViteHubHint({ ...config, command }, scheduleErrorDiagnostics.SCHEDULE_PROCESS_CLAIMS_IN_MEMORY())
+        const startable = discoverStartableScheduleDefinitions({ contributions, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot })
+        if (keepsScheduleRunsInWorkerMemory(readNitroPreset((config as ResolvedConfig & { nitro?: unknown }).nitro), Boolean(resolveProcessRuntimeOptions(options.runtime)), definitions.length + startable.length)) {
+          reportViteHubHint({ ...config, command }, scheduleErrorDiagnostics.SCHEDULE_RUNS_IN_WORKER_MEMORY())
+        }
+      }
     },
     configEnvironment(name, config) {
       if (!isServerEnvironment(name, config)) {
@@ -651,82 +1088,100 @@ export function hubSchedule(options: ScheduleVitePluginOptions = {}): ScheduleVi
         resolve: { noExternal: mergeNoExternal(config.resolve?.noExternal) },
       }
     },
-    async handleHotUpdate(context) {
+    hotUpdate(context) {
       const file = normalize(context.file).replace(/\\/g, "/")
       const scheduleRoots = (serverDirs ?? [resolve(projectRoot ?? resolved?.root ?? context.server.config.root, "server")])
         .map(directory => `${resolve(directory, "schedules").replace(/\\/g, "/")}/`)
       const serverSchedule = scheduleRoots.some(directory =>
         file.startsWith(directory) && /\.(?:c|m)?[jt]s$/i.test(file.slice(directory.length)),
       )
-      if (!/\.schedule\.(?:c|m)?[jt]s$/i.test(file) && !serverSchedule) {
+      const contributedSchedule = contributions.some(contribution => normalize(contribution.definition.module).replace(/\\/g, "/") === file)
+      if (!/\.schedule\.(?:c|m)?[jt]s$/i.test(file) && !serverSchedule && !contributedSchedule) {
         return
       }
 
-      // SAFETY: The framework can add this optional internal import path; standalone plugin options leave it undefined.
-      await writeScheduleTypes(projectRoot ?? context.server.config.root, discoverRegistrySchedules(), (options as InternalScheduleVitePluginOptions).typesImportBase)
-      const registryModule = context.server.moduleGraph.getModuleById(RESOLVED_SCHEDULE_REGISTRY_ID)
-      if (registryModule) {
-        context.server.moduleGraph.invalidateModule(registryModule)
+      const environment = this.environment
+      const registry = environment.moduleGraph.getModuleById(RESOLVED_SCHEDULE_REGISTRY_ID)
+      if (registry) {
+        environment.moduleGraph.invalidateModule(registry)
+        if (environment.config.consumer === "server") environment.hot.send({ type: "full-reload" })
       }
-      const targetsModule = context.server.moduleGraph.getModuleById(RESOLVED_SCHEDULE_TARGETS_ID)
-      if (targetsModule) {
-        context.server.moduleGraph.invalidateModule(targetsModule)
-      }
+      if (projectRoot && viteRoot) return writeRegistryTypes({ projectRoot, viteRoot }, discoverRegistrySchedules())
     },
-    resolveId(id) {
-      if (id === SCHEDULE_REGISTRY_ID) {
-        return RESOLVED_SCHEDULE_REGISTRY_ID
-      }
-      if (id === SCHEDULE_TARGETS_ID) {
-        return RESOLVED_SCHEDULE_TARGETS_ID
-      }
+    resolveId: {
+      filter: { id: /^#vitehub\/schedule\/registry$/ },
+      handler(id) {
+        if (id === SCHEDULE_REGISTRY_ID) {
+          return RESOLVED_SCHEDULE_REGISTRY_ID
+        }
+      },
     },
-    load(id) {
-      if (id === RESOLVED_SCHEDULE_REGISTRY_ID) {
-        return createRegistryContents()
-      }
-      if (id === RESOLVED_SCHEDULE_TARGETS_ID) {
-        return createTargetsContents()
-      }
+    transform: {
+      filter: { code: /\/\* @vitehub-schedule-registry \*\// },
+      handler(code) {
+        const output = new MagicString(code)
+        for (const match of code.matchAll(scheduleRegistryImport)) output.overwrite(match.index, match.index + match[0].length, JSON.stringify(SCHEDULE_REGISTRY_ID))
+        if (!output.hasChanged()) return
+        return { code: output.toString(), map: output.generateMap({ hires: "boundary" }) }
+      },
     },
+    load: {
+      filter: { id: /^\0#vitehub\/schedule\/registry$/ },
+      handler(id) {
+        if (id === RESOLVED_SCHEDULE_REGISTRY_ID) {
+          return createRegistryContents()
+        }
+      },
+    },
+    buildApp: providerOutputEnvironment.buildApp,
     buildStart() {
+      if (providerOutputEnvironment.defers(this)) return
       providerOutputGenerations.capture(this, providerOutput)
     },
     async buildEnd(error) {
+      if (providerOutputEnvironment.defers(this)) return
       if (error) {
         await providerOutputGenerations.reset(this, providerOutput, error)
         return
       }
-      if (!resolved || shouldSkipViteProviderBuild(resolved.command, getViteMode())) {
+      if (!resolved || shouldSkipViteProviderBuild(resolved.command)) {
         return
       }
       const config = resolved
       const rootDir = projectRoot ?? config.root
       let artifactDir: string | undefined
       try {
-        const definitions = emitStandaloneProviderOutput ? discoverRegistrySchedules() : []
-        const crons = await readDefinitionCrons(definitions)
-        const prepareWorkflow = ((config.plugins ?? []) as WorkflowVitePlugin[])
-          .find(candidate => candidate.vitehub?.workflow?.prepareScheduleRuntime)
-          ?.vitehub?.workflow?.prepareScheduleRuntime
+        const discovered = discoverRegistrySchedules()
+        const definitions = emitStandaloneProviderOutput ? discovered : []
+        const cron = resolveCronOverrides(options.cron, discovered, options)
+        const crons = await readDefinitionCrons(definitions, cron)
+        const prepareWorkflow = definitions.length
+          ? ((config.plugins ?? []) as WorkflowVitePlugin[])
+            .find(candidate => candidate.vitehub?.workflow?.prepareScheduleRuntime)
+            ?.vitehub?.workflow?.prepareScheduleRuntime
+          : undefined
         artifactDir = resolve(rootDir, ".vitehub/schedule-generations", randomUUID())
         const contributionArtifactDir = artifactDir
         const workflow = await prepareWorkflow?.(resolve(contributionArtifactDir, "workflow"))
-        const contributedAliases = await collectViteHubProviderImportAliases((config.plugins ?? []) as Array<Plugin & ViteHubProviderImportContributor>)
+        const bundles = definitions.length > 0 || Boolean(workflow)
+        const contributedAliases = bundles
+          ? await collectViteHubProviderImportAliases((config.plugins ?? []) as Array<Plugin & ViteHubProviderImportContributor>)
+          : {}
         const aliases = {
           ...resolveStringAliases(config),
           ...contributedAliases,
           ...internalOptions.providerImportAliases,
           ...workflow?.bundleAlias,
         }
-        const retainedSources = definitions.length || workflow
+        const retainedSources = bundles
           ? await retainProviderOutputSources({
+              aliases,
               artifactDir: resolve(contributionArtifactDir, "sources"),
-              paths: [...definitions.map(definition => definition.handler), ...Object.keys(aliases), ...Object.values(aliases)],
+              paths: [...definitions.map(definition => definition.handler), ...providerOutputAliasSources(aliases, [rootDir])],
               roots: [rootDir],
             })
           : { resolve: (path: string) => path }
-        if (definitions.length || workflow) {
+        if (bundles) {
           // SAFETY: Configured plugins may expose the optional ViteHub provider contribution contract.
           await prepareViteHubProviderSources((config.plugins ?? []) as Array<Plugin & ViteHubProviderImportContributor>, retainedSources)
         }
@@ -739,7 +1194,7 @@ export function hubSchedule(options: ScheduleVitePluginOptions = {}): ScheduleVi
           ? ["@vitejs/devtools-core", "@vitejs/devtools-kit", "@vitejs/devtools-rolldown"]
           : undefined
         contributeProviderDeploymentOutput(providerOutput, {
-          discard: async () => await removeProviderOutputArtifactDir(contributionArtifactDir),
+          discard: async failure => await removeProviderOutputArtifactDir(contributionArtifactDir, failure),
           owner: "schedule",
           rootDir,
           write: async ({ signal }) => {
@@ -749,9 +1204,11 @@ export function hubSchedule(options: ScheduleVitePluginOptions = {}): ScheduleVi
               bundleExternal,
               clientOutDir: resolve(config.root, config.build.outDir),
               definitions: retainedDefinitions,
+              cron,
               crons,
               rootDir,
               retainedSourcesDir: resolve(contributionArtifactDir, "sources"),
+              host: resolveHost({ nitro: nitroPreset ? { preset: nitroPreset } : (config as ResolvedConfig & { nitro?: unknown }).nitro }),
               runtimeImport: internalOptions.runtimeImport,
               signal,
               source: standaloneProviderSource,
@@ -765,21 +1222,21 @@ export function hubSchedule(options: ScheduleVitePluginOptions = {}): ScheduleVi
         }, providerOutputGenerations.get(this))
       }
       catch (error) {
-        if (artifactDir) await removeProviderOutputArtifactDir(artifactDir)
+        if (artifactDir) await removeProviderOutputArtifactDir(artifactDir, error)
         await providerOutputGenerations.reset(this, providerOutput, error)
         throw error
       }
     },
     async renderError(error) {
+      if (providerOutputEnvironment.defers(this)) return
       await providerOutputGenerations.reset(this, providerOutput, error)
     },
     closeBundle: {
       order: "post",
       sequential: true,
       async handler() {
-        await closeDevEndpoint?.()
-        closeDevEndpoint = undefined
-        if (!resolved || shouldSkipViteProviderBuild(resolved.command, getViteMode())) return
+        if (providerOutputEnvironment.defers(this)) return
+        if (!resolved || shouldSkipViteProviderBuild(resolved.command)) return
         await finalizeProviderDeploymentOutputs(providerOutput)
       },
     },
@@ -787,21 +1244,47 @@ export function hubSchedule(options: ScheduleVitePluginOptions = {}): ScheduleVi
 
   // SAFETY: The implementation above supplies Vite's plugin hooks plus ViteHub's intentionally loose public hook index.
   const inspectable = plugin as ScheduleVitePlugin
-  inspectable.vitehub = {
-    cli: async () => {
-      const { createScheduleCliContributor } = await import(/* @vite-ignore */ "./cli.js")
-      return createScheduleCliContributor()
+  inspectable.nitro = {
+    name: SCHEDULE_VITE_PLUGIN_NAME,
+    setup(nitro: { options: { preset?: string, static?: boolean } }) {
+      if (nitro.options.preset !== "nitro-prerender") nitroPreset = nitro.options.preset
+      providerOutputEnvironment.nitro.setup(nitro)
     },
+  }
+  inspectable.api = { deploymentEnv: context => scheduleDeploymentEnv(discoverRegistrySchedules().length, context) }
+  inspectable.vitehub = {
+    // Only the process runtime runs schedules in the server. Other hosts trigger them from their own cron. The generated
+    // runtime keeps its leases in the Default Database when the app has the Database plugin.
+    durability: () => options.runtime?.driver === "process"
+      ? [{
+          export: "scheduleDurability",
+          input: { driver: "process", leases: leaseDatabase } satisfies ScheduleDurabilityInput,
+          module: durabilityModuleFile(import.meta.url),
+          primitive: "schedule",
+        }]
+      : [],
+    operations: [{ export: "scheduleOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).scheduleOperations, module: ownModule(import.meta.url, "operations") }],
     inspect: () => ({
       definitions: [{
         kind: "schedule",
         label: "Schedules",
         list: () => {
           const roots = resolveSchedulePluginRoots(viteRoot ?? process.cwd(), options)
-          return inspectScheduleDefinitions({ projectRoot: roots.projectRoot, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot })
+          return inspectScheduleDefinitions({ cron: options.cron, plugins: resolved?.plugins, projectRoot: roots.projectRoot, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot })
         },
       }],
+      resources: async () => {
+        const host = nitroPreset
+          ? resolveHost({ nitro: { preset: nitroPreset } })
+          : (resolved && getDeploymentHost(resolved)) ?? resolveHost({ nitro: Reflect.get(resolved ?? {}, "nitro") })
+        const definitions = discoverRegistrySchedules()
+        const standaloneHost = resolveHost({ nitro: nitroPreset ? { preset: nitroPreset } : Reflect.get(resolved ?? {}, "nitro") })
+        const standalone = emitStandaloneProviderOutput && (standaloneHost === undefined || standaloneHost === "cloudflare")
+          ? definitions.filter(definition => !standaloneProviderSource || definition.source === standaloneProviderSource)
+          : []
+        return await inspectScheduleResources(definitions, options, { nitro: host === "cloudflare", standalone })
+      },
     }),
-  } satisfies ViteHubInspectionPluginMetadata & ViteHubCliPluginMetadata
+  } satisfies ViteHubInspectionPluginMetadata & DurabilityPluginMetadata & { operations: readonly OperationContributionEntry[] }
   return inspectable
 }

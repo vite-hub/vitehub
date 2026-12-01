@@ -1,59 +1,51 @@
 import { randomId } from "@vite-hub/internal/runtime/random"
-import { serializeResponse, toResponse } from "@vite-hub/runtime"
+import { emitLogEvent, errorCode } from "@vite-hub/internal/runtime/request-log"
+import { isRecordOrFunction as isObjectRecord } from "@vite-hub/internal/object"
+import { serializeResponse, toResponse } from "@vite-hub/runtime/internal/response"
+import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-failed"
+import { runInRunScopes } from "@vite-hub/runtime/internal/run-scope"
 
-import { assertRuntimeScheduleId, invalidScheduleValueDetails, createScheduleError } from "../errors.ts"
-import { isRuntimeScheduleDue } from "./due.ts"
-import { getRuntimeScheduleStore, getScheduleRunStore, loadScheduleDefinition } from "./state.ts"
+import { createScheduleError } from "../errors.ts"
+import { parseScheduledAt, scheduleIdempotencyKey, validateScheduledAt } from "./date.ts"
+import { logScheduleRun } from "./log.ts"
+import { markLoggedScheduleError, normalizeScheduleRuntimeError } from "./static.ts"
+import { getScheduleRunStore } from "./state.ts"
 import { runWithScheduleWaitUntil } from "./wait-until.ts"
 
-import type { RuntimeScheduleRecord, RuntimeScheduleStore, RuntimeScheduleWake, ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRegistryDefinition, ScheduleRunAttemptRecord, ScheduleRunContext, ScheduleRunError, ScheduleRunRecord, ScheduleRunStore, ScheduleTargetName } from "../types.ts"
+import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRunAttemptRecord, ScheduleRunContext, ScheduleRunError, ScheduleRunRecord, ScheduleRunStore } from "../types.ts"
 
 interface ExecuteScheduleOptions {
-  definition: ScheduleRegistryDefinition
-  input?: unknown
+  captureHandlerFailure?: boolean
+  claimed?: boolean
+  definition: ScheduleDefinition
+  onExecution?: () => void
+  onRunLogged?: () => void
   runStore?: ScheduleRunStore
   runIdSuffix?: string
   scheduleId: string
-  source?: "direct" | "manual" | "runtime" | "static"
+  source?: "direct" | "manual" | "started" | "static"
   scheduledAt?: Date
-  target: ScheduleTargetName
+  target: string
   waitUntil?: (promise: PromiseLike<unknown>) => void
 }
 
 interface ExecuteStaticScheduleOptions {
+  claimed?: boolean
   cron: string
   definition: ScheduleDefinition
   name: string
+  onExecution?: () => void
+  onRunLogged?: () => void
   scheduledAt?: Date
   waitUntil?: (promise: PromiseLike<unknown>) => void
 }
 
 export interface RunScheduleOptions {
-  /** Loads the definition from this registry instead of the one installed with `setScheduleRuntimeRegistry()`. */
-  registry?: ScheduleDefinitionRegistry
-}
-
-interface ExecuteRuntimeScheduleOptions {
-  id: string
-  requireDue?: boolean
-  runtimeScheduleStore?: RuntimeScheduleStore
-  scheduledAt?: Date
-  scheduleRunStore?: ScheduleRunStore
-  waitUntil?: (promise: PromiseLike<unknown>) => void
-}
-
-interface ExecuteRuntimeScheduleWakeOptions {
-  runtimeScheduleStore: RuntimeScheduleStore
-  scheduleRunStore: ScheduleRunStore
-  waitUntil?: (promise: PromiseLike<unknown>) => void
-}
-
-function assertRuntimeExecuteOptionsObject(options: unknown): asserts options is ExecuteRuntimeScheduleOptions {
-  if (typeof options !== "object" || options === null || Array.isArray(options)) {
-    throw createScheduleError("SCHEDULE_INVALID_INPUT", {
-      details: invalidScheduleValueDetails("options", options),
-    })
-  }
+  /**
+   * The time the handler receives as `scheduledAt`, as if the cron fired then. A string is an ISO 8601 date-time with a
+   * time zone, such as `"2026-01-31T23:59:00Z"`. Defaults to now. The run records this time.
+   */
+  scheduledAt?: Date | string
 }
 
 function normalizeRunSource(source: ExecuteScheduleOptions["source"]): NonNullable<ExecuteScheduleOptions["source"]> {
@@ -65,34 +57,27 @@ export function toRunId(source: ExecuteScheduleOptions["source"], scheduleId: st
   return `srun_${normalizeRunSource(source)}_${encodeURIComponent(scheduleId)}_${scheduledAt.toISOString()}${runIdSuffix ? `_${runIdSuffix}` : ""}`
 }
 
-function isDate(value: unknown): value is Date {
-  if (Object.prototype.toString.call(value) !== "[object Date]") return false
-  try {
-    return !Number.isNaN(Date.prototype.getTime.call(value as Date))
-  }
-  catch {
-    return false
-  }
-}
-
-function validateScheduledAt(scheduledAt: Date): Date {
-  if (!isDate(scheduledAt)) {
-    throw createScheduleError("SCHEDULE_INVALID_SCHEDULED_AT", {
-      details: invalidScheduleValueDetails("scheduledAt", scheduledAt),
-    })
-  }
-  return new Date(Date.prototype.getTime.call(scheduledAt))
-}
+export { isScheduleDate, validateScheduledAt } from "./date.ts"
 
 function toRunError(error: unknown): ScheduleRunError {
-  if (error instanceof Error) {
-    return {
-      message: error.message,
-      name: error.name,
-      stack: error.stack,
+  try {
+    if (error instanceof Error) {
+      return {
+        message: error.message,
+        name: error.name,
+        stack: error.stack,
+      }
     }
+    return { message: String(error) }
   }
-  return { message: String(error) }
+  catch {
+    return { message: "[unprintable thrown value]" }
+  }
+}
+
+function errorCodeField(error: unknown): { code?: string } {
+  const code = errorCode(error)
+  return code ? { code } : {}
 }
 
 function requireUpdatedRun(run: ScheduleRunRecord | undefined): ScheduleRunRecord {
@@ -159,13 +144,12 @@ async function startAttempt(run: ScheduleRunRecord, store: ScheduleRunStore = ge
 function toHandlerContext(
   run: ScheduleRunRecord,
   attempt: ScheduleRunAttemptRecord,
-  input: unknown,
   waitUntil: (promise: PromiseLike<unknown>) => void,
 ): ScheduleRunContext {
   return {
     attemptId: attempt.id,
     id: run.id,
-    ...(input !== undefined ? { input } : {}),
+    idempotencyKey: scheduleIdempotencyKey(run.scheduleId, run.scheduledAt),
     runId: run.id,
     scheduleId: run.scheduleId,
     scheduledAt: run.scheduledAt,
@@ -206,6 +190,19 @@ async function failRun(run: ScheduleRunRecord, attempt: ScheduleRunAttemptRecord
   }))
 }
 
+const stoppedAttemptError: ScheduleRunError = {
+  message: "The process that ran this attempt stopped before the attempt finished.",
+  name: "ScheduleAttemptStopped",
+}
+
+async function failStoppedAttempts(run: ScheduleRunRecord, store: ScheduleRunStore): Promise<void> {
+  const now = new Date()
+  for (const attempt of await store.listAttempts(run.id)) {
+    if (attempt.status !== "running") continue
+    await store.updateAttempt(attempt.id, { completedAt: now, error: stoppedAttemptError, status: "failed", updatedAt: now })
+  }
+}
+
 export async function createScheduleRun(options: Omit<ExecuteScheduleOptions, "definition" | "waitUntil">): Promise<ScheduleRunRecord> {
   const scheduledAt = validateScheduledAt(options.scheduledAt ?? new Date())
   return (await createOrGetRun({ ...options, scheduledAt })).run
@@ -215,31 +212,62 @@ export async function executeSchedule(options: ExecuteScheduleOptions): Promise<
   const scheduledAt = validateScheduledAt(options.scheduledAt ?? new Date())
   const { created, run } = await createOrGetRun({ ...options, scheduledAt })
 
-  // v1 policy is intentionally fixed: the deterministic run id dedupes repeated
-  // delivery for one scheduled occurrence, and an existing run never overlaps or retries.
+  const runStore = options.runStore ?? getScheduleRunStore()
   if (!created) {
-    return run
+    if (!options.claimed || run.status === "succeeded" || run.status === "failed") {
+      options.onExecution?.()
+      return run
+    }
+    await failStoppedAttempts(run, runStore)
   }
 
-  const runStore = options.runStore ?? getScheduleRunStore()
   const attempt = await startAttempt(run, runStore)
+  options.onExecution?.()
+  const runLog = {
+    name: run.target,
+    ...(run.scheduleId === run.target ? {} : { id: run.scheduleId }),
+    runId: run.id,
+    source: normalizeRunSource(options.source),
+    scheduledAt: run.scheduledAt,
+    attempt: run.attemptCount + 1,
+  }
+  const waitUntil = options.waitUntil ? { waitUntil: (promise: Promise<unknown>) => options.waitUntil?.(promise) } : {}
+  const recordRun = async (write: () => Promise<ScheduleRunRecord>) => {
+    try {
+      return await write()
+    }
+    catch (error) {
+      const recorded = emitLogEvent({ field: "schedule", fields: { op: "record-run", name: run.target, runId: run.id, ...errorCodeField(error) }, level: "error", message: "Schedule could not record a finished run", ...waitUntil })
+      throw recorded ? markLoggedScheduleError(error) : error
+    }
+  }
+  const startedAt = performance.now()
+  let response: ScheduleRunRecord["response"]
   try {
-    const value = await runWithScheduleWaitUntil(
-      waitUntil => options.definition.handler(toHandlerContext(run, attempt, options.input, waitUntil)),
+    const value = await runInRunScopes(() => runWithScheduleWaitUntil(
+      waitUntil => options.definition.handler(toHandlerContext(run, attempt, waitUntil)),
       options.waitUntil,
-    )
-    const response = await serializeResponse(toResponse(value))
-    return await completeRun(run, attempt, response, runStore)
+    ))
+    response = await serializeResponse(toResponse(value))
   }
   catch (error) {
-    await failRun(run, attempt, error, runStore)
+    const logged = logScheduleRun(runLog, startedAt, "failure", { error: normalizeScheduleRuntimeError(error), ...waitUntil })
+    const failed = await recordRun(() => failRun(run, attempt, error, runStore))
+    await emitRunFailed({ event: "schedule.failed", schedule: failed.scheduleId, runId: failed.id, error: toRunFailedError(error), failedAt: (failed.completedAt ?? new Date()).toISOString() })
+    if (options.captureHandlerFailure) return failed
+    if (logged) options.onRunLogged?.()
     throw error
   }
+  logScheduleRun(runLog, startedAt, "success", waitUntil)
+  return await recordRun(() => completeRun(run, attempt, response, runStore))
 }
 
 export async function executeStaticSchedule(options: ExecuteStaticScheduleOptions): Promise<ScheduleRunRecord> {
   return await executeSchedule({
+    ...(options.claimed ? { claimed: true } : {}),
     definition: options.definition,
+    onExecution: options.onExecution,
+    ...(options.onRunLogged ? { onRunLogged: options.onRunLogged } : {}),
     scheduleId: options.name,
     source: "static",
     scheduledAt: options.scheduledAt,
@@ -248,28 +276,17 @@ export async function executeStaticSchedule(options: ExecuteStaticScheduleOption
   })
 }
 
-function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return Object(value) === value && !Array.isArray(value)
-}
-
 function isStaticScheduleDefinition(value: unknown): value is ScheduleDefinition {
   return isObjectRecord(value)
     && Object.hasOwn(value, "handler")
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Registry handlers cross module and JavaScript realm boundaries; validate callability without realm-sensitive instanceof.
     && typeof value.handler === "function"
     && Object.hasOwn(value, "cron")
+    && typeof value.cron === "string"
 }
 
-async function loadStaticScheduleDefinition(name: string, registry: ScheduleDefinitionRegistry | undefined): Promise<ScheduleDefinition | undefined> {
-  let loaded: unknown
-  if (registry) {
-    const entry = Object.hasOwn(registry, name) ? registry[name] : undefined
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Validate untrusted boundary values before use.
-    loaded = typeof entry === "function" ? await entry() : undefined
-  }
-  else {
-    loaded = await loadScheduleDefinition(name)
-  }
+export async function loadStaticScheduleDefinition(name: string, registry: ScheduleDefinitionRegistry): Promise<ScheduleDefinition | undefined> {
+  const entry = Object.hasOwn(registry, name) ? registry[name] : undefined
+  const loaded: unknown = typeof entry === "function" ? await entry() : undefined
   const record = isObjectRecord(loaded) ? loaded : undefined
   const definition = record && isStaticScheduleDefinition(record)
     ? record
@@ -279,83 +296,31 @@ async function loadStaticScheduleDefinition(name: string, registry: ScheduleDefi
   return definition
 }
 
-/** Runs a manually dispatchable static Schedule Definition immediately. */
-export async function runSchedule(name: string, options: RunScheduleOptions = {}): Promise<ScheduleRunRecord> {
-  const definition = typeof name === "string" && name ? await loadStaticScheduleDefinition(name, options.registry) : undefined
+export async function resolveManualSchedule(registry: ScheduleDefinitionRegistry, name: string): Promise<ScheduleDefinition> {
+  const definition = typeof name === "string" && name ? await loadStaticScheduleDefinition(name, registry) : undefined
   if (!definition) {
     throw createScheduleError("SCHEDULE_DEFINITION_NOT_FOUND")
   }
-  if (definition.options?.manual !== true) {
+  if (definition.options?.manual === false) {
     throw createScheduleError("SCHEDULE_MANUAL_RUN_DISABLED")
   }
-  const runStore = getScheduleRunStore()
-  const scheduledAt = new Date()
-  const runIdSuffix = randomId("manual")
-  try {
-    return await executeSchedule({ definition, runIdSuffix, runStore, scheduleId: name, source: "manual", scheduledAt, target: name })
-  }
-  catch (error) {
-    const run = await runStore.getRun(toRunId("manual", name, scheduledAt, runIdSuffix))
-    if (run?.status === "failed") return run
-    throw error
-  }
+  return definition
 }
 
-async function loadRequiredRuntimeSchedule(id: string, store: RuntimeScheduleStore = getRuntimeScheduleStore()): Promise<RuntimeScheduleRecord> {
-  const schedule = await store.get(id)
-  if (!schedule) {
-    throw createScheduleError("SCHEDULE_NOT_FOUND")
-  }
-  return schedule
-}
-
-export async function executeRuntimeSchedule(options: ExecuteRuntimeScheduleOptions | string): Promise<ScheduleRunRecord> {
-  const runtimeOptions = typeof options === "string" ? { id: options } : options
-  assertRuntimeExecuteOptionsObject(runtimeOptions)
-  assertRuntimeScheduleId(runtimeOptions.id)
-  const id = runtimeOptions.id
-  const scheduledAt = validateScheduledAt(runtimeOptions.scheduledAt ?? new Date())
-  const runtimeScheduleStore = runtimeOptions.runtimeScheduleStore
-  const scheduleRunStore = runtimeOptions.scheduleRunStore
-  const existingRun = await (scheduleRunStore ?? getScheduleRunStore()).getRun(toRunId("runtime", id, scheduledAt))
-  if (existingRun) {
-    return existingRun
-  }
-
-  const schedule = await loadRequiredRuntimeSchedule(id, runtimeScheduleStore)
-  if (!schedule.enabled) {
-    throw createScheduleError("SCHEDULE_DISABLED")
-  }
-  if (runtimeOptions.requireDue && !isRuntimeScheduleDue(schedule, scheduledAt)) {
-    throw createScheduleError("SCHEDULE_NOT_DUE")
-  }
-  const definition = await loadScheduleDefinition(schedule.target)
-  if (!definition) {
-    throw createScheduleError("SCHEDULE_TARGET_NOT_FOUND")
-  }
-  if (definition.options?.allowRuntimeSchedules !== true) {
-    throw createScheduleError("SCHEDULE_TARGET_NOT_ELIGIBLE")
-  }
-
-  return await executeSchedule({
+export function executeManualSchedule(definition: ScheduleDefinition, name: string, scheduledAt: Date): Promise<ScheduleRunRecord> {
+  return executeSchedule({
+    captureHandlerFailure: true,
     definition,
-    input: schedule.input,
-    runStore: scheduleRunStore,
-    scheduleId: schedule.id,
-    source: "runtime",
+    runIdSuffix: randomId("manual"),
+    scheduleId: name,
     scheduledAt,
-    target: schedule.target,
-    waitUntil: runtimeOptions.waitUntil,
+    source: "manual",
+    target: name,
   })
 }
 
-export async function executeRuntimeScheduleWake(input: RuntimeScheduleWake, options: ExecuteRuntimeScheduleWakeOptions): Promise<void> {
-  await executeRuntimeSchedule({
-    id: input.scheduleId,
-    requireDue: true,
-    runtimeScheduleStore: options.runtimeScheduleStore,
-    scheduledAt: input.scheduledAt,
-    scheduleRunStore: options.scheduleRunStore,
-    waitUntil: options.waitUntil,
-  })
+/** Runs a Static Schedule Definition of `registry` immediately, unless it sets `manual: false`. */
+export async function runScheduleFrom(registry: ScheduleDefinitionRegistry, name: string, options: RunScheduleOptions = {}): Promise<ScheduleRunRecord> {
+  const definition = await resolveManualSchedule(registry, name)
+  return await executeManualSchedule(definition, name, parseScheduledAt(options.scheduledAt))
 }

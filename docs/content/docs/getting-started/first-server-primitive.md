@@ -1,79 +1,93 @@
 ---
 title: First Server Primitive
 navigation.title: First Server Primitive
-description: Add local KV to a small Vite server and return one stored value.
+description: Add local KV to your app, save a setting, and return the stored value from a route.
+layout: tutorial
+codePanel: true
 navigation.order: 3
+navigation.group: Get started
 icon: i-lucide-server-cog
 ---
 
-Use this quickstart to see a Server Primitive work end to end. You add a local
-KV store to a small H3 server. One request writes a value, reads it back, and
-returns the result.
+Save a theme setting with KV and read it back in a server route. KV stores each value under a key. This tutorial uses local files, so you need no provider account or credentials.
 
-::note
-You need Node.js 24.15 or newer and `pnpm`. The first result runs locally without
-an account or credential.
+## Before you start
+
+Complete [Installation](/docs/getting-started/installation), check `/api/health`, and continue in that app with Node.js 24.15 or newer and pnpm.
+
+::run-tutorial{to="/learn/first-server-primitive"}
 ::
 
-## Create the project
+::tutorial-step{title="Enable local KV"}
+## Enable local KV
 
-Create an empty ESM project and install ViteHub with Vite and H3.
+Install the KV package:
 
-```bash [Terminal]
-mkdir vitehub-kv-start
-cd vitehub-kv-start
-pnpm init
-pnpm pkg set type=module
-pnpm add vite-hub h3 vite
+```bash [commands/install-kv]
+pnpm add @vite-hub/kv
 ```
 
-## Configure the Vite integration
+Add `kv: true` and keep your other options. On the `node` host, KV stores values in files under `.vitehub/data/kv`.
 
-Register `vitehub()` with the `node` preset and enable KV with the file-backed
-`fs-lite` driver. Values are stored under `.vitehub/data/kv`. `blob: false` and
-`env: false` keep the build to KV only. Vite builds `src/server.ts` into
-`dist/server.js`.
+:::tabs{sync="framework"}
+::::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    kv: true,
+  },
+})
+```
+::::
 
+::::tabs-item{label="Nitro"}
 ```ts [vite.config.ts]
-import { resolve } from "node:path"
+import { defineConfig } from "vite"
+import { nitro } from 'nitro/vite'
+import { vitehub } from "vite-hub"
 
+export default defineConfig({
+  plugins: [
+    vitehub({
+      kv: true,
+    }),
+    nitro(),
+  ],
+})
+```
+::::
+
+::::tabs-item{label="Vite"}
+```ts [vite.config.ts]
 import { defineConfig } from "vite"
 import { vitehub } from "vite-hub"
 
 export default defineConfig({
-  root: import.meta.dirname,
-  appType: "custom",
-  build: {
-    outDir: "dist",
-    rolldownOptions: {
-      input: resolve(import.meta.dirname, "src/server.ts"),
-      output: { entryFileNames: "server.js" },
-    },
-    ssr: true,
-  },
   plugins: [
     vitehub({
-      preset: "node",
-      blob: false,
-      env: false,
-      kv: { driver: "fs-lite", base: ".vitehub/data/kv" },
+      kv: true,
     }),
   ],
 })
 ```
+::::
+:::
 
+::
+
+::tutorial-step{title="Write and read one value"}
 ## Write and read one value
 
-Create one H3 route and use `kv` to write and read the setting.
+Create `server/api/settings.post.ts`. Nitro and Nuxt serve it at `POST /api/settings`. It saves the request body under the key `settings`, reads it back, and returns it.
 
-```ts [src/server.ts]
-import { createServer } from "node:http"
+KV calls return `[error, value]`. Check the error before you use the value. `kv.set()` returns no value, so the route only checks `writeError`.
 
-import { H3, readBody } from "h3"
-import { toNodeHandler } from "h3/node"
+```ts [server/api/settings.post.ts]
+import { defineEventHandler, readBody } from "h3"
 import { kv } from "vite-hub/kv"
 
-const app = new H3().post("/settings", async (event) => {
+export default defineEventHandler(async (event) => {
   const settings = await readBody<{ theme: string }>(event)
 
   const [writeError] = await kv.set("settings", settings)
@@ -83,43 +97,50 @@ const app = new H3().post("/settings", async (event) => {
   if (readError) throw readError
   return { settings: storedSettings }
 })
-
-const port = Number(process.env.PORT || 5173)
-
-createServer(toNodeHandler(app)).listen(port, () => {
-  console.log(`ViteHub KV tutorial listening on http://localhost:${port}`)
-})
 ```
 
-## Run the server
+Explicit H3 imports make the example work without Nuxt auto-imports.
 
-Build and start the generated Node.js entry. The server listens on port `5173`
-unless you set `PORT`.
+::
 
-```bash [Terminal]
-pnpm vite build
-node dist/server.js
+::tutorial-step{title="Check the stored setting"}
+## Check the stored setting
+
+Restart your app to load the new configuration:
+
+```bash [commands/dev]
+pnpm dev
 ```
 
-Send a value from another terminal.
+In another terminal, send the setting:
 
-```bash [Terminal]
-curl -X POST http://localhost:5173/settings \
+```bash [commands/request]
+curl -X POST http://localhost:3000/api/settings \
   -H 'content-type: application/json' \
   -d '{"theme":"system"}'
 ```
 
-The response proves that the route wrote and read through ViteHub:
+You should receive:
 
-```json [Response]
+```json [output/response.json]
 {"settings":{"theme":"system"}}
 ```
 
-To move to a hosted store, change the preset or the KV driver in
-`vite.config.ts`. The server route keeps importing `kv` from `vite-hub/kv`.
+Returning the result of `kv.get()` proves both the write and read worked. Send `"theme":"dark"` to replace the stored value.
 
-## Next steps
+To check the production server of the Vite app, stop `pnpm dev`, build and start the server, and repeat the request:
 
-- Follow the longer [Server Primitives tutorial](/blog/server-primitives) for a complete walkthrough.
-- Read [KV](/docs/kv) for named stores and hosted drivers.
-- Read [Runtime Helpers and stable imports](/docs/getting-started/concepts/runtime-helpers-and-stable-imports) to see how provider changes stay out of server code.
+```bash [commands/build]
+pnpm build
+pnpm start
+```
+
+In Nuxt, run `pnpm build` and `node .output/server/index.mjs` instead.
+
+::
+
+## Continue with storage
+
+Values survive a restart as long as `.vitehub/data/kv` exists on disk. Do not commit `.vitehub`. A deployed server needs persistent storage or a hosted KV provider. Changing the driver does not move existing data.
+
+Read [KV configuration](/docs/kv/configure) to pick a hosted store or add a named store. The [KV server API](/docs/kv/server-api) lists method results and errors. For other data, try the [Database tutorial](/docs/database/get-started) or [Blob tutorial](/docs/blob/get-started).

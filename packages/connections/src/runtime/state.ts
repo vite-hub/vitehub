@@ -1,21 +1,41 @@
-import discoveredRegistry, { database } from "#vitehub/connections/registry"
+import generatedRegistry, { activityRetention as generatedActivityRetention, database as generatedDatabase, docs as generatedDocs } from "#vitehub/connections/registry"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import * as v from "valibot"
 
-import { ConnectionError } from "../errors.ts"
+import { connectionsErrorDiagnostics } from "../error-diagnostics.ts"
+import { connectionResult, isConnectionError } from "../errors.ts"
 import { createConnectionsRuntime } from "../runtime.ts"
 
 import type { ConnectionDefinitionName, ConnectionRegistryClient } from "../registry-types.ts"
 import type { ConnectionRuntimeClient, ConnectionsRuntime, ConnectionsRuntimeOptions } from "../runtime.ts"
 import type { ConnectionStore } from "../store.ts"
-import { CONNECTION_NAME_MAX_LENGTH } from "../types.ts"
-import type { ConnectionClient, ConnectionFetchInit, UseConnectionOptions } from "../types.ts"
+import { connectionNameSchema } from "../types.ts"
+import type { ConnectionClient, ConnectionFetchInit, ConnectionStatus, UseConnectionOptions } from "../types.ts"
 
+let discoveredRegistry = generatedRegistry
+let activityRetention = generatedActivityRetention
+let database = generatedDatabase
+let docs = generatedDocs
 let runtime: ConnectionsRuntime | undefined
+let defaultRuntime: ConnectionsRuntime | undefined
 
 /** Replace the Connections runtime, for example with a custom store in tests. Pass `undefined` to reset it. */
 export function setConnectionsRuntime(options: ConnectionsRuntimeOptions | undefined): void {
   runtime = options ? createConnectionsRuntime(options) : undefined
+  defaultRuntime = undefined
+}
+
+/**
+ * Hands the generated registry to this package. Node loads the package without Vite in `vite dev`, so
+ * `#vitehub/connections/registry` resolves to the empty fallback, and the `vite dev` Nitro plugin calls this at
+ * startup and after each reload.
+ */
+export function installConnectionsRegistry(module: typeof import("#vitehub/connections/registry")): void {
+  discoveredRegistry = module.default
+  activityRetention = module.activityRetention
+  database = module.database
+  docs = module.docs
+  defaultRuntime = undefined
 }
 
 function decodeKey(value: string): Uint8Array {
@@ -28,33 +48,41 @@ function decodeKey(value: string): Uint8Array {
   }
 }
 
-function readEncryptionKey(): Uint8Array {
-  const processEnv = v.safeParse(v.object({ process: v.optional(v.object({ env: v.optional(v.object({ VITEHUB_CONNECTIONS_KEY: v.optional(v.string()) })) })) }), globalThis)
-  const cloudflareValue = getActiveCloudflareEnv()?.VITEHUB_CONNECTIONS_KEY
-  const parsedCloudflareValue = v.safeParse(v.string(), cloudflareValue)
-  const value = (processEnv.success ? processEnv.output.process?.env?.VITEHUB_CONNECTIONS_KEY : undefined) ?? (parsedCloudflareValue.success ? parsedCloudflareValue.output : undefined)
-  const key = value ? decodeKey(value.trim()) : undefined
-  if (key?.byteLength !== 32) {
-    throw new ConnectionError("invalid", "Connections need VITEHUB_CONNECTIONS_KEY with 32 random bytes as base64 or hex. Create one with `openssl rand -base64 32`.")
+function readVariable(name: "VITEHUB_CONNECTIONS_KEY" | "VITEHUB_CONNECTIONS_KEYS"): string | undefined {
+  const processEnv = v.safeParse(v.object({ process: v.optional(v.object({ env: v.optional(v.record(v.string(), v.optional(v.string()))) })) }), globalThis)
+  const cloudflareValue = v.safeParse(v.string(), getActiveCloudflareEnv()?.[name])
+  return (processEnv.success ? processEnv.output.process?.env?.[name] : undefined) ?? (cloudflareValue.success ? cloudflareValue.output : undefined)
+}
+
+function readEncryptionKeys(): Uint8Array[] {
+  const values = [...(readVariable("VITEHUB_CONNECTIONS_KEYS")?.split(",") ?? []), readVariable("VITEHUB_CONNECTIONS_KEY") ?? ""]
+    .map(value => value.trim())
+    .filter(Boolean)
+  const keys = [...new Set(values)].map(decodeKey)
+  if (!keys.length) {
+    throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "key" })
   }
-  return key
+  if (keys.some(key => key.byteLength !== 32)) {
+    throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "invalid-key" })
+  }
+  return keys
 }
 
 async function defaultStore(): Promise<ConnectionStore> {
   if (!database) {
-    throw new ConnectionError("invalid", "Connections need the ViteHub Database. Enable `database` in vitehub(), or call setConnectionsRuntime() with a store.")
+    throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "database" })
   }
   const { createDatabaseConnectionStore } = await import("../store.ts")
-  return createDatabaseConnectionStore({ db: await database(), encryptionKey: readEncryptionKey() })
+  return createDatabaseConnectionStore({ activityRetention, db: await database(), encryptionKeys: readEncryptionKeys() })
 }
 
 /** The active Connections runtime. */
 export function getConnectionsRuntime(): ConnectionsRuntime {
-  return runtime ??= createConnectionsRuntime({ definitions: discoveredRegistry, store: defaultStore })
+  return runtime ?? (defaultRuntime ??= createConnectionsRuntime({ definitions: discoveredRegistry, docs, store: defaultStore }))
 }
 
-function methodProxy(client: ConnectionRuntimeClient, path: string): unknown {
-  const call = (input?: unknown, options?: { signal?: AbortSignal }) => client.call(path, input, options)
+function methodProxy(client: Pick<ConnectionRuntimeClient, "call">, path: string): unknown {
+  const call = (input?: unknown, options?: { signal?: AbortSignal }) => connectionResult(() => client.call(path, input, options))
   return new Proxy(call, {
     get(_target, property) {
       const key = v.safeParse(v.string(), property)
@@ -64,26 +92,39 @@ function methodProxy(client: ConnectionRuntimeClient, path: string): unknown {
   })
 }
 
+async function connectionStatus(name: string): Promise<ConnectionStatus> {
+  try {
+    return (await getConnectionsRuntime().inspect(name)).status
+  }
+  catch (error) {
+    if (isConnectionError(error, ["CONNECTIONS_NOT_CONFIGURED", "CONNECTIONS_NOT_FOUND"])) return "disconnected"
+    throw error
+  }
+}
+
 /**
  * Use a Connection. The client calls provider API methods with the stored token,
  * applies the Connection access policy, and records activity.
+ * Each method and `fetch()` return `[error, data]`. Config errors, for example an unknown name, throw.
  */
 export function useConnection<const TName extends ConnectionDefinitionName, const TDryRun extends boolean = false>(name: TName, options?: Omit<UseConnectionOptions, "dryRun"> & { dryRun?: TDryRun }): ConnectionRegistryClient<TName, TDryRun>
 export function useConnection<TName extends string>(name: string extends TName ? TName : never, options?: UseConnectionOptions): ConnectionClient
 export function useConnection(name: string, options: UseConnectionOptions = {}): ConnectionClient {
-  if (!v.safeParse(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(CONNECTION_NAME_MAX_LENGTH)), name).success) throw new ConnectionError("invalid", "`useConnection()` requires a Connection name of at most 501 characters.")
+  const parsedName = v.safeParse(connectionNameSchema, name)
+  if (!parsedName.success) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_NAME({ problem: "use-connection" })
+  name = parsedName.output
   let client: ConnectionRuntimeClient | undefined
   const resolveClient = () => (client ??= getConnectionsRuntime().client(name, options))
   // SAFETY: The get trap supplies fetch and every dynamic API method required by ConnectionClient.
   return new Proxy({ name } as ConnectionClient, {
     get(target, property) {
       if (property === "name") return target.name
-      if (property === "fetch") return (input: string | URL, init?: ConnectionFetchInit) => resolveClient().fetch(input, init)
+      if (property === "fetch") return (input: string | URL, init?: ConnectionFetchInit) => connectionResult(() => resolveClient().fetch(input, init))
+      if (property === "status") return () => connectionStatus(name)
       const key = v.safeParse(v.string(), property)
       if (!key.success || key.output === "then" || key.output === "toJSON") return undefined
       return methodProxy({
         call: (action, input, callOptions) => resolveClient().call(action, input, callOptions),
-        fetch: (input, init) => resolveClient().fetch(input, init),
       }, key.output)
     },
   })

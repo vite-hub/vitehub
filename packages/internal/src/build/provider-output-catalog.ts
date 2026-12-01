@@ -1,13 +1,13 @@
-import { resolveViteHubBundleDefines } from "./esbuild.ts"
+import { resolveViteHubBundleDefines } from "./bundle-options.ts"
 import type { VercelFunctionRuntimePackage } from "./vercel-runtime-packages.ts"
 import type { ProviderDeploymentOutputContribution } from "./deployment-output.ts"
 
-export interface CloudflareQueueConsumer {
+interface CloudflareQueueConsumer {
   queue: string
   [key: string]: unknown
 }
 
-export interface CloudflareQueueProducer {
+interface CloudflareQueueProducer {
   binding: string
   queue: string
   [key: string]: unknown
@@ -16,10 +16,11 @@ export interface CloudflareQueueProducer {
 export interface CloudflareR2Bucket {
   binding: string
   bucket_name: string
+  jurisdiction?: string
   [key: string]: unknown
 }
 
-export interface CloudflareRateLimit {
+interface CloudflareRateLimit {
   name: string
   [key: string]: unknown
 }
@@ -51,9 +52,6 @@ interface ProviderRuntimeModulesByProduct {
     "cloudflare-definition-defaults"?: string
     vercel?: string
     "vercel-definition-defaults"?: string
-  }
-  "rate-limit": {
-    cloudflare?: string
   }
 }
 
@@ -150,8 +148,14 @@ export class ProviderOutputCatalog {
       ?? new Map<ProviderOutputProduct, ProviderRuntimeContribution>().entries()
   }
 
-  resetRuntimeContributions(): void {
-    this.#runtimeContributions.clear()
+  resetRuntimeContributions(generation?: ProviderDeploymentOutputGeneration, owner?: ProviderOutputProduct): void {
+    if (generation) {
+      if (owner) this.#runtimeContributionsByGeneration.get(generation)?.delete(owner)
+      else this.#runtimeContributionsByGeneration.delete(generation)
+      return
+    }
+    if (owner) this.#runtimeContributions.delete(owner)
+    else this.#runtimeContributions.clear()
   }
 
   createDeploymentGeneration(): ProviderDeploymentOutputGeneration {
@@ -173,7 +177,7 @@ export class ProviderOutputCatalog {
     this.#restoreDeploymentContribution(entry)
   }
 
-  resetDeploymentContributions(generation?: ProviderDeploymentOutputGeneration): void {
+  resetDeploymentContributions(generation?: ProviderDeploymentOutputGeneration, failure?: unknown): void {
     if (!generation) {
       for (const reference of this.#deploymentGenerations) {
         const current = reference.deref()
@@ -181,11 +185,11 @@ export class ProviderOutputCatalog {
       }
       this.#deploymentGenerations.clear()
       for (const entries of this.#deploymentContributions.values()) {
-        for (const entry of entries) this.#queueDeploymentDiscard(entry)
+        for (const entry of entries) this.#queueDeploymentDiscard(entry, failure)
       }
       for (const taken of this.#takenDeploymentContributions.values()) {
-        if (!taken.entryDiscarded) this.#queueDeploymentDiscard(taken.entry)
-        for (const fallback of taken.fallbacks) this.#queueDeploymentDiscard(fallback)
+        if (!taken.entryDiscarded) this.#queueDeploymentDiscard(taken.entry, failure)
+        for (const fallback of taken.fallbacks) this.#queueDeploymentDiscard(fallback, failure)
       }
       this.#deploymentContributions.clear()
       this.#takenDeploymentContributions.clear()
@@ -195,7 +199,7 @@ export class ProviderOutputCatalog {
     this.#deleteDeploymentGeneration(generation)
     for (const [owner, entries] of this.#deploymentContributions) {
       for (const entry of entries) {
-        if (entry.generation === generation) this.#queueDeploymentDiscard(entry)
+        if (entry.generation === generation) this.#queueDeploymentDiscard(entry, failure)
       }
       const remaining = entries.filter(entry => entry.generation !== generation)
       if (remaining.length) this.#deploymentContributions.set(owner, remaining)
@@ -204,10 +208,10 @@ export class ProviderOutputCatalog {
     for (const [contribution, taken] of this.#takenDeploymentContributions) {
       const invalidatedFallbacks = taken.fallbacks.filter(entry => entry.generation === generation)
       taken.fallbacks = taken.fallbacks.filter(entry => entry.generation !== generation)
-      for (const fallback of invalidatedFallbacks) this.#queueDeploymentDiscard(fallback)
+      for (const fallback of invalidatedFallbacks) this.#queueDeploymentDiscard(fallback, failure)
       if (taken.entry.generation !== generation) continue
       this.#takenDeploymentContributions.delete(contribution)
-      if (!taken.entryDiscarded) this.#queueDeploymentDiscard(taken.entry)
+      if (!taken.entryDiscarded) this.#queueDeploymentDiscard(taken.entry, failure)
       for (const fallback of taken.fallbacks) {
         if (taken.committed) this.#queueDeploymentDiscard(fallback)
         else this.#restoreDeploymentContribution(fallback)
@@ -259,7 +263,7 @@ export class ProviderOutputCatalog {
     if (failure) throw failure.reason
   }
 
-  async completeDeploymentContributions(contributions: ProviderDeploymentOutputContribution[]): Promise<void> {
+  async completeDeploymentContributions(contributions: ProviderDeploymentOutputContribution[], buildFailure?: unknown): Promise<void> {
     const discarded = this.#pendingDeploymentDiscards.splice(0)
     const completedGenerations = new Set<ProviderDeploymentOutputGeneration>()
     for (const contribution of contributions) {
@@ -269,7 +273,7 @@ export class ProviderOutputCatalog {
       const entries = taken.entryDiscarded ? taken.fallbacks : [...taken.fallbacks, taken.entry]
       for (const entry of entries) {
         if (entry.generation) completedGenerations.add(entry.generation)
-        if (entry.contribution.discard) discarded.push(entry.contribution.discard())
+        if (entry.contribution.discard) discarded.push(entry.contribution.discard(entry === taken.entry ? buildFailure : undefined))
       }
     }
     for (const generation of completedGenerations) this.#retireDeploymentGeneration(generation)
@@ -321,9 +325,9 @@ export class ProviderOutputCatalog {
     this.#deploymentGenerationRefs.delete(generation)
   }
 
-  #queueDeploymentDiscard(entry: ProviderDeploymentOutputEntry): void {
+  #queueDeploymentDiscard(entry: ProviderDeploymentOutputEntry, failure?: unknown): void {
     if (!entry.contribution.discard) return
-    const discard = Promise.resolve().then(entry.contribution.discard)
+    const discard = Promise.resolve().then(async () => await entry.contribution.discard?.(failure))
     void discard.catch(() => {})
     this.#pendingDeploymentDiscards.push(discard)
   }
@@ -344,14 +348,12 @@ export function createProviderOutputCatalog(): ProviderOutputCatalog {
   return new ProviderOutputCatalog()
 }
 
-// doctor-disable-next-line typescript/evidence/no-object-parameters -- Config identity determines catalog ownership.
 export function getProviderOutputCatalog(config: object): ProviderOutputCatalog | undefined {
   // SAFETY: This module owns the optional catalog symbol on Vite config objects.
   const owner = config as ProviderOutputCatalogOwner
   return owner[providerOutputCatalog] ?? providerOutputCatalogs.get(config)
 }
 
-// doctor-disable-next-line typescript/evidence/no-object-parameters -- The Vite config object's identity is the complete catalog ownership contract.
 export function useProviderOutputCatalog(config: object & { define?: Record<string, unknown> }): ProviderOutputCatalog {
   // SAFETY: The symbol property is optional and stores only ProviderOutputCatalog values on config objects owned by this module.
   const owner = config as ProviderOutputCatalogOwner
@@ -374,8 +376,8 @@ export function contributeProviderRuntime(catalog: ProviderOutputCatalog | undef
   catalog?.replaceRuntimeContribution(contribution, generation)
 }
 
-export function resetProviderOutputRuntime(catalog: ProviderOutputCatalog | undefined): void {
-  catalog?.resetRuntimeContributions()
+export function resetProviderOutputRuntime(catalog: ProviderOutputCatalog | undefined, generation?: ProviderDeploymentOutputGeneration, owner?: ProviderOutputProduct): void {
+  catalog?.resetRuntimeContributions(generation, owner)
 }
 
 export function getProviderRuntimeModule<

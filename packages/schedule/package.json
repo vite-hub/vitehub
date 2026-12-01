@@ -1,14 +1,20 @@
 {
   "name": "@vite-hub/schedule",
-  "version": "0.0.4",
+  "version": "0.6.1",
   "description": "Schedule primitives and definition discovery for ViteHub.",
   "keywords": [
+    "cloudflare",
     "cron",
+    "cron-jobs",
+    "netlify",
+    "nuxt",
     "schedule",
+    "typescript",
+    "vercel",
     "vite",
     "vitehub"
   ],
-  "homepage": "https://github.com/vite-hub/vitehub#readme",
+  "homepage": "https://vitehub.dev",
   "bugs": "https://github.com/vite-hub/vitehub/issues",
   "license": "Apache-2.0",
   "author": "onmax <maximogarciamtnez@gmail.com>",
@@ -25,37 +31,69 @@
   "sideEffects": false,
   "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./dist/index.js",
-    "./cli": "./dist/cli.js",
-    "./nuxt": "./dist/nuxt.js",
-    "./runtime": "./dist/runtime.js",
-    "./runtime/console": "./dist/runtime/console.js",
-    "./runtime/dev": "./dist/runtime/dev.js",
-    "./runtime/driver": "./dist/runtime/driver.js",
-    "./runtime/kv": "./dist/runtime/kv.js",
-    "./runtime/process": "./dist/runtime/process.js",
-    "./runtime/state": "./dist/runtime/state.js",
-    "./runtime/static": "./dist/runtime/static.js",
-    "./vite": "./dist/vite.js",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./durability": {
+      "types": "./dist/durability.d.ts",
+      "import": "./dist/durability.js",
+      "default": "./dist/durability.js"
+    },
+    "./os": {
+      "types": "./dist/os.d.ts",
+      "import": "./dist/os.js",
+      "default": "./dist/os.js"
+    },
+    "./runtime": {
+      "types": "./dist/runtime.d.ts",
+      "import": "./dist/runtime.js",
+      "default": "./dist/runtime.js"
+    },
+    "./runtime/kv": {
+      "types": "./dist/runtime/kv.d.ts",
+      "import": "./dist/runtime/kv.js",
+      "default": "./dist/runtime/kv.js"
+    },
+    "./runtime/process": {
+      "types": "./dist/runtime/process.d.ts",
+      "import": "./dist/runtime/process.js",
+      "default": "./dist/runtime/process.js"
+    },
+    "./runtime/static": {
+      "types": "./dist/runtime/static.d.ts",
+      "import": "./dist/runtime/static.js",
+      "default": "./dist/runtime/static.js"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "import": "./dist/vite.js",
+      "default": "./dist/vite.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
     "build": "vp pack",
     "dev": "vp pack --watch",
-    "typecheck": "tsc --noEmit -p ./tsconfig.json",
-    "test": "vp run -t @vite-hub/schedule#build && vp test"
+    "typecheck": "vp run --cache -t @vite-hub/schedule#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
+    "test": "vp run --cache -t @vite-hub/schedule#build && vp test"
   },
   "dependencies": {
+    "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/runtime": "workspace:*",
     "cron-schedule": "catalog:workflow",
-    "effect": "catalog:effect",
-    "esbuild": "catalog:tooling",
-    "nostics": "catalog:runtime"
+    "magic-string": "^1.4.5",
+    "nostics": "catalog:runtime",
+    "valibot": "catalog:runtime"
   },
   "devDependencies": {
     "@types/node": "catalog:tooling",
     "@vite-hub/internal": "workspace:*",
     "@vite-hub/kv": "workspace:*",
+    "esbuild": "catalog:tooling",
+    "nitro": "catalog:unjs",
+    "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",
@@ -64,10 +102,14 @@
   },
   "peerDependencies": {
     "@vite-hub/kv": "workspace:*",
+    "nitro": "catalog:nitro-compat",
     "vite": "catalog:vite-compat"
   },
   "peerDependenciesMeta": {
     "@vite-hub/kv": {
+      "optional": true
+    },
+    "nitro": {
       "optional": true
     },
     "vite": {

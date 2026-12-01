@@ -2,7 +2,9 @@ import { createTraceEventLog } from "@vite-hub/runtime"
 import * as v from "valibot"
 import { describe, expect, it, vi } from "vitest"
 
-import { defineAgent, defineCapability, runAgent, runAgentInline } from "../src/index.ts"
+import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
+import { defineAgent, defineCapability, runAgent, runAgentTrigger } from "../src/index.ts"
+import { runAgentInline, runAgentWithContext } from "../src/internal/agent-run.ts"
 
 const emailSchema = v.object({
   from: v.string(),
@@ -31,7 +33,57 @@ function labeller(run = vi.fn((_context: { input: { data?: unknown } }) => ({ la
   })
 }
 
+function interceptChannel(options: { omitMessage?: boolean } = {}) {
+  const messageSchema = v.pipe(v.object({
+    from: v.string(),
+    subject: v.string(),
+  }), v.transform(message => ({ ...message, subject: message.subject.toUpperCase() })))
+  return channelAdapter("mail", {
+    message: { data: messageSchema },
+    messages: false,
+    triggers: {
+      received: defineChannelTrigger({
+        input: v.object({
+          data: v.optional(v.object({ marker: v.string() })),
+          message: v.optional(v.looseObject({ subject: v.string() })),
+        }),
+        invoke(context, input) {
+          return {
+            input: {
+              prompt: input.message?.subject,
+              ...(input.data ? { data: input.data } : {}),
+            },
+            ...(options.omitMessage ? {} : { message: input.message }),
+            run: {
+              channelId: context.trigger.channelId,
+              origin: context.channel.kind,
+              runId: "mail-run",
+            },
+          }
+        },
+      }),
+    },
+  })
+}
+
 describe("Agent data and intercept", () => {
+  it("does not traverse input data for mutation tracking without a data schema", async () => {
+    const ownKeys = vi.fn((target: object) => Reflect.ownKeys(target))
+    const data = { records: new Proxy([{ id: 1 }], { ownKeys }) }
+    const run = vi.fn(({ input }: { input: { data?: unknown } }) => {
+      expect(input.data).toBe(data)
+      return "ok"
+    })
+    const agent = defineAgent({ driver: { run }, runtime: false })
+
+    const [error, result] = await runAgent(agent, { data })
+
+    expect(error).toBeUndefined()
+    expect(result?.output).toBe("ok")
+    expect(run).toHaveBeenCalledOnce()
+    expect(ownKeys).not.toHaveBeenCalled()
+  })
+
   it("rejects invalid data before the Driver runs", async () => {
     const run = vi.fn(() => ({ label: "jev" }))
     const intercept = vi.fn(() => undefined)
@@ -43,10 +95,10 @@ describe("Agent data and intercept", () => {
     })
 
     // @ts-expect-error The data schema requires a subject.
-    const [error, output] = await runAgent(agent, { data: { from: "a@example.com" } })
+    const [error, result] = await runAgent(agent, { data: { from: "a@example.com" } })
 
-    expect(output).toBeNull()
-    expect(error?.message).toContain("Invalid Agent input data")
+    expect(result).toBeUndefined()
+    expect(String(error?.cause)).toContain("Invalid Agent input data")
     expect(intercept).not.toHaveBeenCalled()
     expect(run).not.toHaveBeenCalled()
   })
@@ -75,12 +127,12 @@ describe("Agent data and intercept", () => {
 
   it("continues to the Driver when intercept returns undefined", async () => {
     const run = vi.fn(({ input }: { input: { data?: unknown } }) => ({ label: `jev:${v.parse(emailSchema, input.data).subject}` }))
-    const [error, output] = await runAgent(labeller(run), {
+    const [error, result] = await runAgent(labeller(run), {
       data: { from: "friend@example.com", subject: "Dinner" },
     })
 
-    expect(error).toBeNull()
-    expect(output).toEqual({ label: "jev:Dinner" })
+    expect(error).toBeUndefined()
+    expect(result?.output).toEqual({ label: "jev:Dinner" })
     expect(run).toHaveBeenCalledOnce()
   })
 
@@ -99,6 +151,136 @@ describe("Agent data and intercept", () => {
     expect(seen).toEqual([{ count: 2 }, { count: 2 }, { count: 2 }])
   })
 
+  it("validates and transforms a Channel message before intercept", async () => {
+    const message = { from: "friend@example.com", subject: "Dinner" }
+    const intercept = vi.fn(({ data }) => data.subject)
+    const agent = defineAgent({
+      channels: { mail: interceptChannel() },
+      driver: { run: () => "driver" },
+      intercept,
+      runtime: false,
+    })
+
+    await expect(runAgentTrigger(agent, runtime(), "mail.received", { message })).resolves.toBe("DINNER")
+    expect(intercept).toHaveBeenCalledWith(expect.objectContaining({ data: { from: message.from, subject: "DINNER" } }))
+  })
+
+  it("rejects an invalid Channel message before intercept", async () => {
+    const intercept = vi.fn(({ data }) => data)
+    const agent = defineAgent({
+      channels: { mail: interceptChannel() },
+      driver: { run: () => "driver" },
+      intercept,
+      runtime: false,
+    })
+
+    await expect(runAgentTrigger(agent, runtime(), "mail.received", { message: { subject: "Dinner" } })).rejects.toThrow(/Channel "mail" message data/)
+    expect(intercept).not.toHaveBeenCalled()
+  })
+
+  it("validates a missing Channel message before intercept", async () => {
+    const intercept = vi.fn(({ data }) => data)
+    const agent = defineAgent({
+      channels: { mail: interceptChannel({ omitMessage: true }) },
+      driver: { run: () => "driver" },
+      intercept,
+      runtime: false,
+    })
+
+    await expect(runAgentTrigger(agent, runtime(), "mail.received", { message: { subject: "Dinner" } })).rejects.toThrow(/Channel "mail" message data/)
+    expect(intercept).not.toHaveBeenCalled()
+  })
+
+  it("keeps explicit invocation data for intercept when a Channel message exists", async () => {
+    const message = { from: "friend@example.com", subject: "Dinner" }
+    const data = { marker: "explicit" }
+    const intercept = vi.fn(({ data: intercepted }) => intercepted)
+    const agent = defineAgent({
+      channels: { mail: interceptChannel() },
+      driver: { run: () => "driver" },
+      intercept,
+      runtime: false,
+    })
+
+    await expect(runAgentTrigger(agent, runtime(), "mail.received", { data, message })).resolves.toEqual(data)
+    expect(intercept).toHaveBeenCalledWith(expect.objectContaining({ data }))
+  })
+
+  it.each(["absent", "invalid"])("keeps explicit invocation data when the Channel message is %s", async (messageKind) => {
+    const data = { marker: "explicit" }
+    const intercept = vi.fn(({ data: intercepted }) => intercepted)
+    const agent = defineAgent({
+      channels: { mail: interceptChannel({ omitMessage: messageKind === "absent" }) },
+      driver: { run: () => "driver" },
+      intercept,
+      runtime: false,
+    })
+
+    await expect(runAgentTrigger(agent, runtime(), "mail.received", {
+      data,
+      ...(messageKind === "invalid" ? { message: { subject: "Dinner" } } : {}),
+    })).resolves.toEqual(data)
+    expect(intercept).toHaveBeenCalledWith(expect.objectContaining({ data }))
+  })
+
+  it("does not bypass an explicit input data schema for Channel message fallback", async () => {
+    const message = { from: "friend@example.com", subject: "Dinner" }
+    const intercept = vi.fn(({ data }) => data)
+    const agent = defineAgent({
+      channels: { mail: interceptChannel() },
+      data: v.optional(v.object({ marker: v.string() })),
+      driver: { run: () => "driver" },
+      intercept,
+      runtime: false,
+    })
+
+    await expect(runAgentTrigger(agent, runtime(), "mail.received", { message })).resolves.toBe("driver")
+    expect(intercept).toHaveBeenCalledWith(expect.objectContaining({ data: undefined }))
+  })
+
+  it("leaves Channel fallback data absent for direct invocations", async () => {
+    const intercept = vi.fn(({ data }) => data === undefined ? "handled" : data)
+    const agent = defineAgent({
+      channels: { mail: interceptChannel() },
+      driver: { run: () => "driver" },
+      intercept,
+      runtime: false,
+    })
+
+    await expect(runAgentWithContext(agent, runtime(), { prompt: "direct" })).resolves.toBe("handled")
+    expect(intercept).toHaveBeenCalledWith(expect.objectContaining({ data: undefined }))
+  })
+
+  it.each(["handled", "driver"])("leaves a missing Capability trigger message absent when intercept selects %s", async (result) => {
+    const intercept = vi.fn(({ data }) => {
+      expect(data).toBeUndefined()
+      return result === "handled" ? "handled" : undefined
+    })
+    const run = vi.fn(() => "driver")
+    const agent = defineAgent({
+      capabilities: [defineCapability({
+        id: "background",
+        triggers: {
+          requested: {
+            invoke: () => ({
+              input: { prompt: "background work" },
+              run: { channelId: "mail", origin: "background", runId: "background-run" },
+            }),
+          },
+        },
+      })],
+      channels: { mail: interceptChannel() },
+      driver: { run },
+      intercept,
+      runtime: false,
+    })
+
+    await expect(runAgentTrigger(agent, runtime(), "background.requested", {})).resolves.toBe(result)
+    expect(intercept).toHaveBeenCalledOnce()
+    if (result === "handled") expect(run).not.toHaveBeenCalled()
+    else expect(run).toHaveBeenCalledOnce()
+  })
+
   it.each(["replace", "clear", "mutate"])("revalidates data changed by an input hook through %s", async (change) => {
     const run = vi.fn(() => "ok")
     const close = vi.fn()
@@ -115,10 +297,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { data: { from: "friend@example.com", subject: "Dinner" } })
+    const [error, result] = await runAgent(agent, { data: { from: "friend@example.com", subject: "Dinner" } })
 
-    expect(error?.message).toContain("Invalid Agent input data")
-    expect(output).toBeNull()
+    expect(String(error?.cause)).toContain("Invalid Agent input data")
+    expect(result).toBeUndefined()
     expect(run).not.toHaveBeenCalled()
     expect(close).toHaveBeenCalledOnce()
   })
@@ -133,10 +315,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { data: { count: "2" } })
+    const [error, result] = await runAgent(agent, { data: { count: "2" } })
 
-    expect(error).toBeNull()
-    expect(output).toEqual({ count: 2 })
+    expect(error).toBeUndefined()
+    expect(result?.output).toEqual({ count: 2 })
     expect(transform).toHaveBeenCalledOnce()
   })
 
@@ -150,10 +332,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { data: { count: "2" } })
+    const [error, result] = await runAgent(agent, { data: { count: "2" } })
 
-    expect(error?.message).toContain("Invalid Agent input data")
-    expect(output).toBeNull()
+    expect(String(error?.cause)).toContain("Invalid Agent input data")
+    expect(result).toBeUndefined()
     expect(run).not.toHaveBeenCalled()
     expect(transform).toHaveBeenCalledOnce()
   })
@@ -167,10 +349,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { data: "2" })
+    const [error, result] = await runAgent(agent, { data: "2" })
 
-    expect(error?.message).toContain("Invalid Agent input data")
-    expect(output).toBeNull()
+    expect(String(error?.cause)).toContain("Invalid Agent input data")
+    expect(result).toBeUndefined()
     expect(run).not.toHaveBeenCalled()
   })
 
@@ -193,10 +375,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { data: { from: "friend@example.com", subject: "Dinner" } })
+    const [error, result] = await runAgent(agent, { data: { from: "friend@example.com", subject: "Dinner" } })
 
-    expect(error?.message).toContain("Invalid Agent input data")
-    expect(output).toBeNull()
+    expect(String(error?.cause)).toContain("Invalid Agent input data")
+    expect(result).toBeUndefined()
     expect(inputHook).not.toHaveBeenCalled()
     expect(intercept).not.toHaveBeenCalled()
     expect(run).not.toHaveBeenCalled()
@@ -222,10 +404,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { data: { from: "friend@example.com", subject: "Dinner" } })
+    const [error, result] = await runAgent(agent, { data: { from: "friend@example.com", subject: "Dinner" } })
 
-    expect(error?.message).toContain("Invalid Agent input data")
-    expect(output).toBeNull()
+    expect(String(error?.cause)).toContain("Invalid Agent input data")
+    expect(result).toBeUndefined()
     expect(inputHook).not.toHaveBeenCalled()
     expect(intercept).not.toHaveBeenCalled()
     expect(run).not.toHaveBeenCalled()
@@ -243,10 +425,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { data: { from: "friend@example.com", subject: "Dinner" } })
+    const [error, result] = await runAgent(agent, { data: { from: "friend@example.com", subject: "Dinner" } })
 
-    expect(error?.message).toContain("Invalid Agent input data")
-    expect(output).toBeNull()
+    expect(String(error?.cause)).toContain("Invalid Agent input data")
+    expect(result).toBeUndefined()
     expect(run).not.toHaveBeenCalled()
   })
 
@@ -263,10 +445,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { data: { from: "friend@example.com", subject: "Dinner" } })
+    const [error, result] = await runAgent(agent, { data: { from: "friend@example.com", subject: "Dinner" } })
 
-    expect(error?.message).toContain("Invalid Agent input data")
-    expect(output).toBeNull()
+    expect(String(error?.cause)).toContain("Invalid Agent input data")
+    expect(result).toBeUndefined()
     expect(finish).not.toHaveBeenCalled()
   })
 
@@ -282,10 +464,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { data: { url: "https://example.com/original" } })
+    const [error, result] = await runAgent(agent, { data: { url: "https://example.com/original" } })
 
-    expect(error?.message).toContain("Invalid Agent input data")
-    expect(output).toBeNull()
+    expect(String(error?.cause)).toContain("Invalid Agent input data")
+    expect(result).toBeUndefined()
     expect(run).not.toHaveBeenCalled()
   })
 
@@ -298,10 +480,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { data: { url: "https://example.com/original" } })
+    const [error, result] = await runAgent(agent, { data: { url: "https://example.com/original" } })
 
-    expect(error).toBeNull()
-    expect(output).toEqual({ url: new URL("https://example.com/original") })
+    expect(error).toBeUndefined()
+    expect(result?.output).toEqual({ url: new URL("https://example.com/original") })
     expect(run).toHaveBeenCalledOnce()
   })
 
@@ -319,10 +501,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { data: "2" })
+    const [error, result] = await runAgent(agent, { data: "2" })
 
-    expect(error).toBeNull()
-    expect(output).toEqual(new Count(2))
+    expect(error).toBeUndefined()
+    expect(result?.output).toEqual(new Count(2))
     expect(transform).toHaveBeenCalledOnce()
     expect(run).toHaveBeenCalledOnce()
   })
@@ -348,10 +530,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { data: { count: "2" } })
+    const [error, result] = await runAgent(agent, { data: { count: "2" } })
 
-    expect(error?.message).toContain("Invalid Agent input data")
-    expect(output).toBeNull()
+    expect(String(error?.cause)).toContain("Invalid Agent input data")
+    expect(result).toBeUndefined()
     expect(inputHook).not.toHaveBeenCalled()
     expect(intercept).not.toHaveBeenCalled()
     expect(run).not.toHaveBeenCalled()
@@ -370,10 +552,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { data: { from: "a@github.com" } })
+    const [error, result] = await runAgent(agent, { data: { from: "a@github.com" } })
 
-    expect(error).toBeNull()
-    expect(output).toEqual({ rule: "github" })
+    expect(error).toBeUndefined()
+    expect(result?.output).toEqual({ rule: "github" })
     expect(prepare).not.toHaveBeenCalled()
     expect(intercept).toHaveBeenCalledOnce()
   })
@@ -402,10 +584,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { prompt: "go" })
+    const [error, result] = await runAgent(agent, { prompt: "go" })
 
-    expect(error).toBeNull()
-    expect(output).toBe("ok")
+    expect(error).toBeUndefined()
+    expect(result?.output).toBe("ok")
     expect(phases).toEqual(["configure", "prepare", "bind", "input", "resolve", "output", "following:configure", "following:input", "tools", "driver"])
   })
 
@@ -418,10 +600,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { prompt: "go" })
+    const [error, result] = await runAgent(agent, { prompt: "go" })
 
-    expect(error).toBeNull()
-    expect(output).toBe("intercepted")
+    expect(error).toBeUndefined()
+    expect(result?.output).toBe("intercepted")
     expect(dependent).not.toHaveBeenCalled()
   })
 
@@ -439,10 +621,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { prompt: "go" })
+    const [error, result] = await runAgent(agent, { prompt: "go" })
 
-    expect(error).toBeNull()
-    expect(output).toBe("intercepted")
+    expect(error).toBeUndefined()
+    expect(result?.output).toBe("intercepted")
     expect(transform).not.toHaveBeenCalled()
   })
 
@@ -463,10 +645,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { data: { from: "friend@example.com", subject: "Dinner" } })
+    const [error, result] = await runAgent(agent, { data: { from: "friend@example.com", subject: "Dinner" } })
 
-    expect(error?.message).toContain("Invalid Agent input data")
-    expect(output).toBeNull()
+    expect(String(error?.cause)).toContain("Invalid Agent input data")
+    expect(result).toBeUndefined()
     expect(run).not.toHaveBeenCalled()
     expect(close).toHaveBeenCalledOnce()
   })
@@ -482,10 +664,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { data: { count: "2" } })
+    const [error, result] = await runAgent(agent, { data: { count: "2" } })
 
-    expect(error).toBeNull()
-    expect(output).toEqual({ count: 2 })
+    expect(error).toBeUndefined()
+    expect(result?.output).toEqual({ count: 2 })
     expect(transform).toHaveBeenCalledOnce()
   })
 
@@ -502,10 +684,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { prompt: "go" })
+    const [error, result] = await runAgent(agent, { prompt: "go" })
 
-    expect(error).toBeNull()
-    expect(output).toBe("ok")
+    expect(error).toBeUndefined()
+    expect(result?.output).toBe("ok")
     expect(phases).toEqual(["intercept", "prepare:before", "prepare:after", "input"])
   })
 
@@ -520,12 +702,11 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { prompt: "go" })
+    const [error, result] = await runAgent(agent, { prompt: "go" })
 
-    expect(error).toBeNull()
-    expect(output).toBeInstanceOf(Response)
-    if (!(output instanceof Response)) throw new Error("Expected a handled Response")
-    expect(await output.text()).toBe("handled")
+    expect(error).toBeUndefined()
+    expect(result?.raw).toBeInstanceOf(Response)
+    expect(result?.text).toBe("handled")
     expect(run).not.toHaveBeenCalled()
     expect(close).toHaveBeenCalledOnce()
   })
@@ -540,10 +721,10 @@ describe("Agent data and intercept", () => {
       runtime: false,
     })
 
-    const [error, output] = await runAgent(agent, { prompt: "go" })
+    const [error, result] = await runAgent(agent, { prompt: "go" })
 
-    expect(error?.message).toContain("prepare failed")
-    expect(output).toBeNull()
+    expect(String(error?.cause)).toContain("prepare failed")
+    expect(result).toBeUndefined()
     expect(run).not.toHaveBeenCalled()
     expect(close).toHaveBeenCalledOnce()
   })
@@ -576,10 +757,10 @@ describe("Agent data and intercept", () => {
 
     // @ts-expect-error The child schema requires from, not subject.
     const [error] = await runAgent(child, { data: { subject: "Hi" } })
-    const [, output] = await runAgent(child, { data: { from: "a@github.com" } })
+    const [, result] = await runAgent(child, { data: { from: "a@github.com" } })
 
-    expect(error?.message).toContain("Invalid Agent input data")
-    expect(output).toEqual({ label: "GitHub", rule: "github" })
+    expect(String(error?.cause)).toContain("Invalid Agent input data")
+    expect(result?.output).toEqual({ label: "GitHub", rule: "github" })
   })
 
   it("records data according to the trace content policy", async () => {

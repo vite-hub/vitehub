@@ -1,6 +1,6 @@
 {
   "name": "vitehub-workspace",
-  "version": "0.0.4",
+  "version": "0.6.1",
   "private": true,
   "description": "ViteHub monorepo workspace.",
   "license": "Apache-2.0",
@@ -9,13 +9,18 @@
     "url": "git+https://github.com/vite-hub/vitehub.git"
   },
   "type": "module",
+  "scripts": {
+    "test:templates": "node test/templates/run.mjs"
+  },
   "dependencies": {
     "yaml": "catalog:tooling"
   },
   "devDependencies": {
     "@cloudflare/sandbox": "catalog:sandbox",
     "@types/node": "catalog:tooling",
+    "@types/semver": "^7.8.0",
     "@vercel/blob": "catalog:storage",
+    "@vercel/functions": "catalog:vercel",
     "@vercel/queue": "catalog:vercel",
     "@vercel/sandbox": "catalog:sandbox",
     "@vite-hub/agent": "workspace:*",
@@ -35,32 +40,37 @@
     "@vite-hub/schedule": "workspace:*",
     "@vite-hub/workflow": "workspace:*",
     "@vite-hub/workspace": "workspace:*",
-    "chat": "catalog:chat",
-    "chat-state-cloudflare-do": "catalog:chat",
+    "@workflow/builders": "catalog:workflow",
     "drizzle-orm": "catalog:database",
     "h3": "catalog:unjs",
     "knip": "catalog:tooling",
     "nitro": "catalog:unjs",
-    "nitropack": "catalog:unjs",
     "oxlint": "catalog:tooling",
-    "oxlint-tsgolint": "catalog:tooling",
+    "pkg-pr-new": "0.0.94",
+    "playwright-core": "catalog:browser",
+    "semver": "^7.8.6",
+    "tsrs": "7.1.0-beta.tsrs4",
     "typescript": "catalog:tooling",
+    "typescript-native": "npm:typescript@7.0.2",
     "valibot": "catalog:runtime",
     "vite": "catalog:vite",
     "vite-doctor": "catalog:",
     "vite-hub": "workspace:*",
     "vite-plus": "catalog:tooling",
-    "vitest": "catalog:tooling"
+    "vitest": "catalog:tooling",
+    "vue": "catalog:ui",
+    "workflow": "catalog:workflow",
+    "wrangler": "catalog:"
   },
   "devEngines": {
     "runtime": {
       "name": "node",
-      "version": "24.x",
+      "version": "^24.15.0 || >=26.0.0",
       "onFail": "error"
     }
   },
   "engines": {
-    "node": ">=24.15.0"
+    "node": "^24.15.0 || >=26.0.0"
   },
-  "packageManager": "pnpm@10.34.6"
+  "packageManager": "pnpm@12.21.0"
 }

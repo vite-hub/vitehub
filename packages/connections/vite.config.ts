@@ -1,8 +1,10 @@
 import { defineConfig } from "vite-plus"
 
+import { normalizePackageExports, packDefaults } from "@vite-hub/internal/package-exports"
+
 export default defineConfig({
   pack: {
-    tsconfig: "tsconfig.build.json",
+    ...packDefaults,
     deps: {
       alwaysBundle: [/^@vite-hub\/internal/],
       neverBundle: ["#vitehub/connections/registry", "vite", "@vite-hub/env/internal/access", "@vite-hub/env/internal/connections"],
@@ -12,23 +14,20 @@ export default defineConfig({
       "src/index.ts",
       "src/agent.ts",
       "src/google.ts",
-      "src/http.ts",
+      "src/operations.ts",
+      "src/chatgpt.ts",
+      "src/cli.ts",
       "src/runtime/empty-registry.ts",
       "src/server.ts",
       "src/vite.ts",
     ],
     exports: {
       customExports(exports) {
-        return Object.fromEntries(
+        return normalizePackageExports(Object.fromEntries(
           Object.entries(exports).filter(([key]) => key !== "./runtime/empty-registry"),
-        )
+        ))
       },
       inlinedDependencies: false,
     },
-    outExtensions: () => ({
-      dts: ".d.ts",
-      js: ".js",
-    }),
-    publint: true,
   },
 })

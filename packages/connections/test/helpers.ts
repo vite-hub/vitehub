@@ -19,7 +19,9 @@ export const ACCESS_TOKEN = "access-token-secret-1"
 export const REFRESH_TOKEN = "refresh-token-secret-1"
 export const CLIENT_SECRET = "client-secret-value"
 
-export function testProvider(): ConnectionProvider<{ mail: MailApi }> {
+export type TestProvider = ConnectionProvider<{ mail: MailApi }> & Required<Pick<ConnectionProvider<{ mail: MailApi }>, "account" | "apis">>
+
+export function testProvider(): TestProvider {
   return {
     account: token => token.id_token ? { email: "owner@example.com", id: token.id_token } : undefined,
     apis: {
@@ -47,7 +49,6 @@ export function testProvider(): ConnectionProvider<{ mail: MailApi }> {
 export interface FakeProvider {
   calls: Array<{ body?: string, headers: Headers, method: string, url: string }>
   fetch: typeof fetch
-  /** Access tokens that the API accepts. */
   valid: Set<string>
   tokenResponses: Array<{ body: Record<string, unknown>, status?: number }>
 }
@@ -60,7 +61,6 @@ export function fakeProvider(): FakeProvider {
       const body = init?.body === undefined || init.body === null ? undefined : String(init.body)
       provider.calls.push({ ...(body === undefined ? {} : { body }), headers: new Headers(init?.headers), method: init?.method ?? "GET", url })
       if (url === "https://auth.example.com/token") {
-        // Give concurrent callers a chance to overlap.
         await new Promise(resolve => setTimeout(resolve, 5))
         const next = provider.tokenResponses.shift() ?? { body: { error: "invalid_grant" }, status: 400 }
         return Response.json(next.body, { status: next.status ?? 200 })
@@ -88,7 +88,7 @@ export function mailConnection(access?: Record<string, ConnectionAccessRule<Conn
 
 export function createStore(): ConnectionStore {
   const client = createClient({ url: ":memory:" })
-  return createDatabaseConnectionStore({ db: drizzle(client), encryptionKey: new Uint8Array(32).fill(3) })
+  return createDatabaseConnectionStore({ activityRetention: false, db: drizzle({ client: client }), encryptionKeys: [new Uint8Array(32).fill(3)] })
 }
 
 export interface TestRuntime {
@@ -105,11 +105,17 @@ export function createTestRuntime(definition: ConnectionDefinition | (() => Prom
   return { now, provider, runtime, store }
 }
 
-/** Run the authorization code flow against the fake provider. */
 export async function connect(test: TestRuntime, token: Record<string, unknown> = {}): Promise<void> {
-  const { state } = await test.runtime.authorize({ name: "mail", redirectUri: "http://127.0.0.1:8976/callback" })
+  const { state } = await test.runtime.authorize({ actor: "user:owner", name: "mail", redirectUri: "http://127.0.0.1:8976/callback" })
   test.provider.tokenResponses.push({
     body: { access_token: ACCESS_TOKEN, expires_in: 3600, id_token: "account-1", refresh_token: REFRESH_TOKEN, scope: "openid mail.modify", token_type: "Bearer", ...token },
   })
-  await test.runtime.complete({ code: "code-1", state })
+  await test.runtime.complete({ actor: "user:owner", code: "code-1", state })
+}
+
+export function approvalIdOf(error: unknown): string {
+  const why = error instanceof Error ? String(Reflect.get(error, "why") ?? "") : ""
+  const id = /(?:Request|Approval): (approval_[\w-]+)\./.exec(why)?.[1]
+  if (!id) throw new Error("Expected an approval request")
+  return id
 }

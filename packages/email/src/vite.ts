@@ -1,29 +1,47 @@
+import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
+import { ownModule } from "@vite-hub/internal/build/paths"
 import * as v from "valibot"
 import { randomUUID } from "node:crypto"
-import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rename, rm, stat } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, isAbsolute, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { createRuntimeEnvRegistry } from "@vite-hub/env/vite"
-import { resolveViteHubBundleDefines, bundleEsmEntry } from "@vite-hub/internal/build/esbuild"
+import { emailDeploymentEnv } from "./deployment-env.ts"
+import { emailServerEnv } from "./server-env.ts"
+import { resolveViteHubBundleDefines } from "@vite-hub/internal/build/bundle-options"
+import { collapseWranglerConfigFile, wranglerEntrySpecs } from "@vite-hub/internal/build/cloudflare"
+import { bundleEsmEntry } from "@vite-hub/internal/build/rolldown"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
-import { createNoExternalAddition, isServerEnvironment, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { getHostingProvider } from "@vite-hub/internal/hosting"
-import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
-import { renderViteHubNitroDevHandler } from "@vite-hub/internal/dev-endpoint"
+import { mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
+import { assertNoBindingsInCode, inferMarkdownTemplateDataType } from "@vite-hub/markdown-template/internal/vite"
+import { contributeServerEnv, createNoExternalAddition, isServerEnvironment, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveHost } from "@vite-hub/internal/hosting"
+import { isRecord } from "@vite-hub/internal/object"
+import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 
 import type { EnvRuntimeConfigOptions, EnvRuntimeRegistry } from "@vite-hub/env"
+import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import type { ViteHubProviderImportContributor } from "@vite-hub/internal/build/vite"
 import type { ViteHubCliPluginMetadata } from "@vite-hub/internal/cli"
-import type { Plugin, ResolvedConfig } from "vite"
-import { emailDevRuntimeRoute } from "./dev.ts"
+import type { OperationContributionEntry } from "@vite-hub/internal/operations"
+import type { Plugin } from "vite"
 import { emailErrorDiagnostics } from "./error-diagnostics.ts"
+import { parseEmailMarkdown } from "./frontmatter.ts"
 import { discoverEmailTemplates } from "./templates.ts"
+import { compileEmailVueTemplates, emailTemplateFileName, hostVuePluginOptions, isVueEmailTemplate } from "./vue-compile.ts"
 import { disposeEmailOutbox } from "./runtime/outbox.ts"
-import { registerEmailDevEndpoint } from "./vite-dev.ts"
+import { emailCaptureKey } from "./runtime/capture.ts"
 
 import type { EmailTemplate } from "./templates.ts"
+import type { EmailVueBuildOptions } from "./vue-compile.ts"
+
+const operationsModule = ownModule(import.meta.url, "operations")
+
+function resolveEmailProjectRoot(config: { root?: string, [VITEHUB_PROJECT_ROOT]?: string }): string {
+  return resolveViteHubProjectRoot(config.root ?? process.cwd(), { projectRoot: config[VITEHUB_PROJECT_ROOT] })
+}
 
 export { emailConsoleSection } from "./console.ts"
 
@@ -31,24 +49,27 @@ export const EMAIL_DEFINITION_ID = "#vitehub/email/definition"
 export const EMAIL_VITE_PLUGIN_NAME = "@vite-hub/email/vite"
 
 const resolvedEmailDefinitionId = `\0${EMAIL_DEFINITION_ID}`
+const EMAIL_RESOLVE_ID_PATTERN = /^#vitehub\/(?:email\/definition$|emails\/)/
+const EMAIL_LOAD_ID_PATTERN = /^\0#vitehub\/email\/definition$|\?email-template$/
 const noExternalAddition = createNoExternalAddition("@vite-hub/email")
 const resolvePackageImport = createRequire(import.meta.url).resolve
 const normalizeTemplateModulePath = (id: string) => {
   const path = id.split(/[?#]/, 1)[0]
   if (!path.startsWith("/@fs/")) return path
   const file = path.slice(5)
-  // Vite keeps a leading slash for POSIX paths, but prefixes Windows drive
-  // paths with one as well; remove that extra separator before comparison.
   const normalized = (/^\/?[A-Za-z]:[\\/]/.test(file) ? file.replace(/^\//, "") : file).replaceAll("\\", "/")
-  // Drive-letter paths are already absolute after removing Vite's prefix;
-  // adding a leading slash would turn `C:/...` into a root-relative path.
   return /^[A-Za-z]:\//.test(normalized) || normalized.startsWith("/") ? normalized : `/${normalized}`
 }
 const normalizeWatchedPath = (file: string) => file.replaceAll("\\", "/")
-export type EmailProvider = "cloudflare-email" | "resend"
+export type EmailDriverName = "cloudflare" | "log" | "resend" | "smtp"
+/**
+ * The path of a module, relative to the project root, that default-exports a driver factory. The factory receives
+ * `email.options` with Env values resolved, and returns an `EmailDriver`.
+ */
+export type EmailDriverModulePath = `./${string}` | `../${string}`
 
 interface GeneratedEmailDefinition {
-  driver: EmailProvider
+  driver: EmailDriverName | EmailDriverModulePath
   handler: string
   name: "default"
   options: EnvRuntimeRegistry
@@ -57,12 +78,6 @@ interface GeneratedEmailDefinition {
 /** Development outbox options. The outbox is active only in `vite dev`. */
 export interface EmailOutboxOptions {
   /**
-   * `true` sends each captured message through the configured provider. `false` only captures the message and
-   * returns an `outbox-<n>` id with `driver: "outbox"`.
-   * @default true
-   */
-  deliver?: boolean
-  /**
    * Number of messages to keep in memory. The oldest message is removed first. The value must be an integer from 1
    * to 1000.
    * @default 50
@@ -70,30 +85,47 @@ export interface EmailOutboxOptions {
   limit?: number
 }
 
-export interface EmailVitePluginOptions {
-  driver: EmailProvider
+export interface EmailOptions {
+  /** A built-in driver, or the path of a driver module, for example `"./server/email-driver.ts"`. */
+  driver: EmailDriverName | EmailDriverModulePath
   options?: EnvRuntimeConfigOptions
   /**
-   * Development outbox. In `vite dev`, `email.send()` records each message. `false` disables the outbox. Build output
-   * never contains the outbox.
-   * @default { deliver: true, limit: 50 }
+   * Development outbox. In `vite dev`, `email.send()` records each message. `false` disables the outbox, and then
+   * `remote: true` is required. Build output never contains the outbox.
+   * @default { limit: 50 }
    */
   outbox?: false | EmailOutboxOptions
+  /**
+   * `true` makes `vite dev` send each message through the provider, after the outbox records it. Without it, a dev
+   * send stays in the outbox, returns an `outbox-<n>` id with `driver: "outbox"`, and makes no provider request.
+   * Builds ignore `remote`.
+   * @default false
+   */
+  remote?: boolean
 }
 
 export interface EmailVitePluginAPI {
+  /** The variables of the provider options in `server/email.ts`. See `emailDeploymentEnv()`. */
+  deploymentEnv: DeploymentEnvContribution
   getDefinition: () => GeneratedEmailDefinition | undefined
-  prepareTypes: (options: { materialize?: boolean, projectRoot: string, serverDirs?: string[] }) => Promise<Record<string, string>>
+  prepareTypes: (options: { materialize?: boolean, projectRoot: string, serverDirs?: string[], vue?: EmailVueBuildOptions }) => Promise<Record<string, string>>
+}
+
+interface EmailNitroHost {
+  hooks: { hook: (name: "compiled", callback: () => Promise<void>) => void }
+  options: { output: { serverDir: string } }
 }
 
 export type EmailVitePlugin = Plugin & {
   api: EmailVitePluginAPI
-  vitehub: NonNullable<ViteHubProviderImportContributor["vitehub"]> & ViteHubCliPluginMetadata
+  nitro: { name: string, setup: (nitro: EmailNitroHost) => void }
+  vitehub: NonNullable<ViteHubProviderImportContributor["vitehub"]> & ViteHubCliPluginMetadata & { operations: readonly OperationContributionEntry[] }
 }
 
 export function hubEmailOptionalPeerResolver(): Plugin & { api: { prepareTypes: (projectRoot: string) => Promise<void> } } {
   const prepareTypes = async (projectRoot: string) => {
     await rm(resolve(projectRoot, ".vitehub", "types", "email.d.ts"), { force: true })
+    await rm(resolve(projectRoot, ".vitehub", "types", "email-templates.d.ts"), { force: true })
   }
   return {
     name: "@vite-hub/email/optional-peer-resolver",
@@ -108,14 +140,9 @@ export function hubEmailOptionalPeerResolver(): Plugin & { api: { prepareTypes: 
 
 interface InternalEmailVitePluginOptions {
   hosting?: string
-  /** Import path prefix for generated runtime imports, for example `vite-hub/_internal/email`. */
   importBase?: string
   runtimeEnvImport?: string
-  workflowProvider?: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
+  workflowDriver?: string
 }
 
 function isRuntimeEnvEntry(value: unknown): value is { default?: unknown, secret: boolean, source: Record<string, unknown> } {
@@ -125,10 +152,10 @@ function isRuntimeEnvEntry(value: unknown): value is { default?: unknown, secret
 function validateEmailRuntimeOptions(value: unknown, path = "email.options"): void {
   if (isRuntimeEnvEntry(value)) {
     if (value.source.kind === "provider") {
-      throw emailErrorDiagnostics.EMAIL_B0001({ message: `[vitehub] Email declaration ${path} cannot use env.provider() because Email options are resolved synchronously.` })
+      throw emailErrorDiagnostics.EMAIL_SYNC_OPTION_REQUIRED({ path })
     }
     if (value.secret && value.default !== undefined) {
-      throw emailErrorDiagnostics.EMAIL_B0002({ message: `[vitehub] Secret Email declaration ${path} cannot have a default because defaults are included in build output.` })
+      throw emailErrorDiagnostics.EMAIL_SECRET_DEFAULT({ path })
     }
     return
   }
@@ -146,12 +173,80 @@ function renderResolvedOptions(value: unknown, reference: string): string {
   ).join(", ")} }`
 }
 
+const renamedEmailDrivers = new Map([["cloudflare-email", "cloudflare"]])
+
+function isDriverModulePath(driver: unknown): driver is EmailDriverModulePath {
+  return typeof driver === "string" && (driver.startsWith("./") || driver.startsWith("../"))
+}
+
+const driverModuleExtensions = ["", ".ts", ".mts", ".js", ".mjs"]
+
+async function resolveDriverModule(driver: EmailDriverModulePath, projectRoot: string): Promise<string> {
+  const file = resolve(projectRoot, driver)
+  for (const extension of driverModuleExtensions) {
+    try {
+      if ((await stat(`${file}${extension}`)).isFile()) return `${file}${extension}`
+    }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    }
+  }
+  throw emailErrorDiagnostics.EMAIL_DRIVER_MODULE_NOT_FOUND({ driver, file })
+}
+
+async function assertNodemailerInstalled(entry: string): Promise<void> {
+  for (let directory = dirname(entry); ; directory = dirname(directory)) {
+    try {
+      if ((await stat(resolve(directory, "node_modules", "nodemailer", "package.json"))).isFile()) return
+    }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ENOTDIR") throw error
+    }
+    if (dirname(directory) === directory) throw emailErrorDiagnostics.EMAIL_SMTP_NODEMAILER_MISSING()
+  }
+}
+
+function relativeImport(from: string, to: string): string {
+  const path = relative(dirname(from), to).replaceAll("\\", "/")
+  return path.startsWith(".") ? path : `./${path}`
+}
+
 function resolveDriverImport(driver: string): string {
-  if (driver !== "resend" && driver !== "cloudflare-email") {
-    throw emailErrorDiagnostics.EMAIL_B0003({ message: '[vitehub] Email driver must be "resend" or "cloudflare-email".' })
+  if (driver !== "resend" && driver !== "smtp" && driver !== "cloudflare" && driver !== "log") {
+    throw emailErrorDiagnostics.EMAIL_UNKNOWN_DRIVER({ driver: JSON.stringify(driver) ?? String(driver), renamed: renamedEmailDrivers.get(String(driver)) })
   }
   const extension = import.meta.url.endsWith(".ts") ? "ts" : "js"
   return fileURLToPath(new URL(`./drivers/${driver}.${extension}`, import.meta.url))
+}
+
+function resolveMarkdownImport(): string {
+  const extension = import.meta.url.endsWith(".ts") ? "ts" : "js"
+  return fileURLToPath(new URL(`./markdown.${extension}`, import.meta.url))
+}
+
+function renderEmailTemplateModule(source: string): string {
+  return [
+    `import { renderEmailMarkdown } from ${JSON.stringify(resolveMarkdownImport())}`,
+    `const template = ${JSON.stringify(source)}`,
+    "export default (data) => renderEmailMarkdown(template, { data })",
+    "",
+  ].join("\n")
+}
+
+function renderEmailPreviewModule(preview: { templates: ReadonlyArray<{ file: string, name: string }> }): string {
+  const vueTemplates = preview.templates.filter(template => template.file.endsWith(".vue"))
+  return [
+    `export const emailPreview = ${JSON.stringify(preview)}`,
+    ...(preview.templates.length
+      ? [
+          `const vueTemplates = {${vueTemplates.map(({ name }) => ` ${JSON.stringify(name)}: () => import(${JSON.stringify(`./templates/${emailTemplateFileName(name)}.mjs`)}),`).join("")} }`,
+          "export const renderEmailTemplate = async (source, data, name) => Object.hasOwn(vueTemplates, name)",
+          "  ? (await vueTemplates[name]()).default(data)",
+          `  : (await import(${JSON.stringify(resolveMarkdownImport())})).renderEmailMarkdown(source, { data })`,
+        ]
+      : ["export const renderEmailTemplate = undefined"]),
+    "",
+  ].join("\n")
 }
 
 function resolveOutboxImport(): string {
@@ -159,48 +254,32 @@ function resolveOutboxImport(): string {
   return fileURLToPath(new URL(`./runtime/outbox.${extension}`, import.meta.url))
 }
 
-/** Checked development outbox options. `undefined` means the outbox is disabled. */
 interface ResolvedEmailOutboxOptions {
-  deliver: boolean
   limit: number
 }
 
 function resolveOutboxOptions(value: unknown): ResolvedEmailOutboxOptions | undefined {
   if (value === false) return
   if (value !== undefined && !isRecord(value)) {
-    throw emailErrorDiagnostics.EMAIL_B0008({ message: "[vitehub] email.outbox must be false or an object." })
+    throw emailErrorDiagnostics.EMAIL_INVALID_OUTBOX({ problem: "type" })
   }
-  const deliver = value?.deliver ?? true
+  if (value && "deliver" in value) {
+    throw emailErrorDiagnostics.EMAIL_INVALID_OUTBOX({ problem: "deliver" })
+  }
   const limit = value?.limit ?? 50
-  if (!v.is(v.boolean(), deliver)) {
-    throw emailErrorDiagnostics.EMAIL_B0008({ message: "[vitehub] email.outbox.deliver must be a boolean." })
-  }
   if (!v.is(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1000)), limit)) {
-    throw emailErrorDiagnostics.EMAIL_B0008({ message: "[vitehub] email.outbox.limit must be an integer from 1 to 1000." })
+    throw emailErrorDiagnostics.EMAIL_INVALID_OUTBOX({ problem: "limit" })
   }
-  return { deliver, limit }
+  return { limit }
 }
 
-const generatedNitroDevHandler = ".vitehub/nitro/email/dev-handler.ts"
-
-/**
- * Adds the development-only Nitro handler that runs `vitehub email outbox` operations in the Nitro runtime.
- * Build output never contains this handler.
- */
-async function addNitroEmailDevHandler(value: unknown, root: string, importBase: string, outbox: boolean, runtimeId: string): Promise<Record<string, unknown>> {
-  const handler = resolve(root, generatedNitroDevHandler)
-  await mkdir(dirname(handler), { recursive: true })
-  await writeFile(handler, renderViteHubNitroDevHandler({
-    export: outbox ? "handleEmailDevRequest" : "handleDisabledEmailDevRequest",
-    module: `${importBase}/runtime/console`,
-    context: outbox ? { runtimeId } : undefined,
-  }), "utf8")
-  const kit = createNitroServerKit(isRecord(value) ? { ...value } : {})
-  kit.addHandler({ handler, route: emailDevRuntimeRoute })
-  return kit.config
+function resolveRemote(value: unknown): boolean {
+  if (value === undefined) return false
+  if (!v.is(v.boolean(), value)) throw emailErrorDiagnostics.EMAIL_INVALID_REMOTE()
+  return value
 }
 
-function configuredDefinition(options: EmailVitePluginOptions): Omit<GeneratedEmailDefinition, "handler"> {
+function configuredDefinition(options: EmailOptions): Omit<GeneratedEmailDefinition, "handler"> {
   const runtimeOptions = createRuntimeEnvRegistry(options.options, { path: "email.options" })
   validateEmailRuntimeOptions(runtimeOptions)
   return {
@@ -216,74 +295,92 @@ function renderEmailDefinitionModule(
   return [
     `import definition from ${JSON.stringify(definition.handler)}`,
     "export { definition }",
-    `export { outboxRuntimeId } from ${JSON.stringify(definition.handler)}`,
+    `export { emailPreview, outboxRuntimeId, renderEmailTemplate } from ${JSON.stringify(definition.handler)}`,
     "export default definition",
     "",
   ].join("\n")
 }
 
-/** Development outbox that wraps the provider driver. Only `vite dev` passes it. */
 interface GeneratedEmailOutbox extends ResolvedEmailOutboxOptions {
   import: string
   runtimeId: string
+}
+
+interface GeneratedEmailDev {
+  outbox?: GeneratedEmailOutbox
+  remote: boolean
+}
+
+function remoteNotice(driver: GeneratedEmailDefinition["driver"]): string {
+  return `[vitehub] Email is remote: \`vite dev\` sends real email through ${driver}.`
 }
 
 function renderConfiguredEmailDefinitionModule(
   definition: GeneratedEmailDefinition,
   driverImport: string,
   runtimeEnvImport: string,
+  previewImport: string,
   cloudflare: boolean,
   cloudflareEmail: boolean,
-  outbox?: GeneratedEmailOutbox,
+  dev?: GeneratedEmailDev,
 ): string {
+  const outbox = dev?.outbox
+  const remote = dev?.remote === true
+  const checkProvider = definition.driver !== "log" && (!outbox || remote)
+  const checkOptions = isDriverModulePath(definition.driver) ? "resolveOptions()" : "createProviderDriver()"
+  const remoteDriver = remote && definition.driver !== "log"
+    ? [
+        "let remoteNoticeShown = false",
+        "const createRemoteDriver = () => {",
+        `  if (!remoteNoticeShown) { remoteNoticeShown = true; console.warn(${JSON.stringify(remoteNotice(definition.driver))}) }`,
+        "  return createProviderDriver()",
+        "}",
+      ]
+    : []
+  const devDriver = remoteDriver.length ? "createRemoteDriver" : "createProviderDriver"
   return [
     `import createDriver from ${JSON.stringify(driverImport)}`,
-    `import { resolveServerEnv } from ${JSON.stringify(runtimeEnvImport)}`,
+    `import { resolveServerEnv${cloudflare ? ", runWithCloudflareEnv" : ""} } from ${JSON.stringify(runtimeEnvImport)}`,
+    ...(checkProvider ? [`import { getViteHubTestMode } from ${JSON.stringify(resolvePackageImport("@vite-hub/runtime/internal/test-mode"))}`] : []),
+    `export { emailPreview, renderEmailTemplate } from ${JSON.stringify(previewImport)}`,
     ...(outbox ? [`import { createEmailDevOutboxDriver } from ${JSON.stringify(outbox.import)}`] : []),
     ...(cloudflare ? ["import { env as vitehubEmailEnv } from \"cloudflare:workers\""] : []),
     ...(cloudflareEmail ? ["import { EmailMessage } from \"cloudflare:email\""] : []),
     "",
     `const registry = JSON.parse(${JSON.stringify(JSON.stringify(definition.options))})`,
+    `const resolveOptions = () => ${cloudflare ? "runWithCloudflareEnv(vitehubEmailEnv, () => resolveServerEnv(registry))" : "resolveServerEnv(registry)"}`,
     "const createProviderDriver = () => {",
-    `  const options = resolveServerEnv(registry${cloudflare ? ", { env: vitehubEmailEnv }" : ""})`,
+    "  let options",
+    "  try { options = resolveOptions() }",
+    `  catch (cause) { throw Object.assign(new Error(String(cause?.message ?? cause), { cause }), { code: "NOT_CONFIGURED", driver: ${JSON.stringify(definition.driver)}, name: "EmailProviderError" }) }`,
     `  return createDriver(${cloudflareEmail
       ? `{ ...${renderResolvedOptions(definition.options, "options")}, binding: vitehubEmailEnv.EMAIL, EmailMessage }`
       : renderResolvedOptions(definition.options, "options")})`,
     "}",
+    ...remoteDriver,
+    `globalThis[Symbol.for(${JSON.stringify(emailCaptureKey)})] = ${dev ? outbox !== undefined : JSON.stringify("build")}`,
     `export const outboxRuntimeId = ${JSON.stringify(outbox?.runtimeId ?? "disabled")}`,
     "export const definition = {",
     outbox
-      ? `  driver: () => createEmailDevOutboxDriver({ deliver: ${outbox.deliver}, driver: createProviderDriver, limit: ${outbox.limit}, provider: ${JSON.stringify(definition.driver)}, runtimeId: ${JSON.stringify(outbox.runtimeId)} }),`
-      : "  driver: createProviderDriver,",
+      ? `  driver: () => createEmailDevOutboxDriver({ deliver: ${remote}, driver: ${devDriver}, limit: ${outbox.limit}, provider: ${JSON.stringify(definition.driver)}, runtimeId: ${JSON.stringify(outbox.runtimeId)} }),`
+      : `  driver: ${devDriver},`,
+    checkProvider
+      ? `  get canSend() { if (getViteHubTestMode()) return true; try { ${checkOptions}; return true } catch { return false } },`
+      : `  canSend: ${definition.driver !== "log"},`,
     "}",
     "export default definition",
     "",
   ].join("\n")
 }
 
-function resolveHosting(options: InternalEmailVitePluginOptions, config: Record<string, unknown>): string | undefined {
-  const nitro = isRecord(config.nitro) ? config.nitro : {}
-  const preset = typeof nitro.preset === "string" ? nitro.preset : undefined
-  return preset ?? options.hosting ?? process.env.NITRO_PRESET ?? process.env.SERVER_PRESET ?? process.env.VITEHUB_HOSTING
-}
-
-function mergeNitroExternal(value: unknown, addition: string): unknown {
-  if (typeof value === "undefined") return [addition]
-  if (Array.isArray(value)) return value.includes(addition) ? [...value] : [...value, addition]
-  if (typeof value === "string" || value instanceof RegExp) return [value, addition]
-  if (typeof value === "function") {
-    return (source: string, importer?: string, isResolved?: boolean) => source === addition || Boolean(value(source, importer, isResolved))
-  }
-  return value
-}
-
-function configureNitroCloudflareWorkers(config: Record<string, unknown>, email: boolean): void {
+function configureNitroCloudflareWorkers(config: Record<string, unknown>, email: boolean): boolean {
   const nitro = isRecord(config.nitro) ? config.nitro : {}
   const rollupConfig = isRecord(nitro.rollupConfig) ? nitro.rollupConfig : {}
   const cloudflare = isRecord(nitro.cloudflare) ? nitro.cloudflare : {}
   const wrangler = isRecord(cloudflare.wrangler) ? cloudflare.wrangler : {}
   const sendEmail = Array.isArray(wrangler.send_email) ? [...wrangler.send_email] : []
-  if (email && !sendEmail.some(binding => isRecord(binding) && binding.name === "EMAIL")) sendEmail.push({ name: "EMAIL" })
+  const addsBinding = email && !sendEmail.some(binding => isRecord(binding) && binding.name === "EMAIL")
+  if (addsBinding) sendEmail.push({ name: "EMAIL" })
   config.nitro = {
     ...nitro,
     cloudflare: {
@@ -301,7 +398,10 @@ function configureNitroCloudflareWorkers(config: Record<string, unknown>, email:
         : mergeNitroExternal(rollupConfig.external, "cloudflare:workers"),
     },
   }
+  return addsBinding
 }
+
+const sendEmailEntrySpecs = wranglerEntrySpecs.filter(spec => spec.path[0] === "send_email")
 
 const emailTemplatePrefix = "#vitehub/emails/"
 
@@ -309,15 +409,15 @@ function emailTemplateName(id: string): string | undefined {
   if (!id.startsWith(emailTemplatePrefix)) return
   const name = id.slice(emailTemplatePrefix.length)
   const segments = name.split("/")
-  if (!name || name.includes("\\") || name.includes("?") || name.includes("#") || name.endsWith(".md") || segments.some(segment => !segment || segment === "." || segment === "..")) {
-    throw emailErrorDiagnostics.EMAIL_B0004({ message: `[vitehub] Invalid Email template ${JSON.stringify(id)}.` })
+  if (!name || name.includes("\\") || name.includes("?") || name.includes("#") || /\.(?:md|vue)$/.test(name) || segments.some(segment => !segment || segment === "." || segment === ".." || segment.startsWith("_"))) {
+    throw emailErrorDiagnostics.EMAIL_INVALID_TEMPLATE({ id })
   }
   return name
 }
 
 export function resolveEmailTemplateModulePath(root: string, id: string): string | undefined {
   const name = emailTemplateName(id)
-  return name ? resolve(root, `${encodeURIComponent(name)}.mjs`) : undefined
+  return name ? resolve(root, `${emailTemplateFileName(name)}.mjs`) : undefined
 }
 
 function exactIdPattern(id: string): RegExp {
@@ -329,27 +429,69 @@ function isInside(directory: string, file: string): boolean {
   return path === "" || (!path.startsWith("..") && !isAbsolute(path))
 }
 
-function renderEmailTemplateTypes(names: string[]): string {
-  return names.map(name => [
-    `declare module ${JSON.stringify(`${emailTemplatePrefix}${name}`)} {`,
-    "  const render: (data?: Record<string, unknown>) => Promise<string>",
-    "  export default render",
-    "}",
-  ].join("\n")).join("\n\n") + (names.length ? "\n" : "")
+function vueTemplateDataType(file: string): { required: true, type: string } {
+  const component = `typeof import(${JSON.stringify(`../../${file.replaceAll("\\", "/")}`)}).default`
+  return { required: true, type: `Omit<InstanceType<${component}>["$props"], keyof import("vue").AllowedComponentProps | keyof import("vue").VNodeProps>` }
 }
 
-async function materializeEmailTemplates(templates: EmailTemplate[], outputRoot: string, rootDir: string): Promise<void> {
+interface EmailTemplateTypes {
+  modules: string
+  registry?: string
+}
+
+/**
+ * The types of `.vitehub/types/email.d.ts` (`modules`) and `.vitehub/types/email-templates.d.ts` (`registry`). The
+ * docs snippet gate uses it too.
+ * @internal
+ */
+export async function renderEmailTemplateTypes(templates: Array<{ file: string, name: string, source: string }>, importBase: string): Promise<EmailTemplateTypes> {
+  if (!templates.length) return { modules: "" }
+  const typed = await Promise.all(templates.map(async (template) => {
+    if (template.file.endsWith(".vue")) return { ...template, data: vueTemplateDataType(template.file), subject: false, vue: true }
+    try {
+      const { content, subject } = parseEmailMarkdown(template.source, template.file)
+      const data = await inferMarkdownTemplateDataType(content, { indent: "      ", text: subject })
+      await assertNoBindingsInCode(content)
+      return { ...template, data, subject: subject !== undefined, vue: false }
+    }
+    catch (cause) {
+      if (isRecord(cause) && cause.code === "EMAIL_TEMPLATE_FRONTMATTER_INVALID") throw cause
+      throw emailErrorDiagnostics.EMAIL_TEMPLATE_SYNTAX_INVALID({ cause, file: template.file })
+    }
+  }))
+  const modules = typed.map(({ data, name, subject, vue }) => [
+    `declare module ${JSON.stringify(`${emailTemplatePrefix}${name}`)} {`,
+    `  const render: (data${data.required ? "" : "?"}: ${data.type.replaceAll("\n      ", "\n  ")}) => Promise<{ ${subject ? "subject: string, " : vue ? "subject?: string, " : ""}html: string, text: string }>`,
+    "  export default render",
+    "}",
+  ].join("\n")).join("\n\n") + "\n"
+  const registry = [
+    `import ${JSON.stringify(importBase)}`,
+    "",
+    `declare module ${JSON.stringify(importBase)} {`,
+    "  interface EmailTemplateRegistry {",
+    ...typed.map(({ data, name, subject }) => `    ${JSON.stringify(name)}: {\n      data: ${data.type}\n      subject: ${subject}\n    }`),
+    "  }",
+    "}",
+    "",
+  ].join("\n")
+  return { modules, registry }
+}
+
+async function materializeEmailTemplates(templates: EmailTemplate[], outputRoot: string, rootDir: string, vue: EmailVueBuildOptions): Promise<string[]> {
   const stagingRoot = `${outputRoot}.staging`
   const backupRoot = `${outputRoot}.backup`
   await rm(stagingRoot, { force: true, recursive: true })
   await rm(backupRoot, { force: true, recursive: true })
   await mkdir(stagingRoot, { recursive: true })
-  for (const { file, name } of templates) {
-    const target = resolve(stagingRoot, `${encodeURIComponent(name)}.mjs`)
+  const vueTemplates = templates.filter(isVueEmailTemplate)
+  const vueSources = await compileEmailVueTemplates(vueTemplates, stagingRoot, rootDir, vue)
+  for (const { file, name } of templates.filter(template => !isVueEmailTemplate(template))) {
+    const target = resolve(stagingRoot, `${emailTemplateFileName(name)}.mjs`)
     const entry = `${target}.entry.mjs`
-    await writeFileIfChanged(entry, `export { default } from ${JSON.stringify(`/@fs/${file}?markdown-template`)}\n`)
+    await writeFileIfChanged(entry, renderEmailTemplateModule(await readFile(file, "utf8")))
     try {
-      await bundleEsmEntry(entry, target, { format: "esm", platform: "node", rootDir })
+      await bundleEsmEntry(entry, target, { format: "esm", platform: "node", rootDir, tsconfig: false })
     }
     finally {
       await rm(entry, { force: true })
@@ -371,25 +513,28 @@ async function materializeEmailTemplates(templates: EmailTemplate[], outputRoot:
     throw error
   }
   await rm(backupRoot, { force: true, recursive: true })
+  return vueSources
 }
 
-export function hubEmail(options: EmailVitePluginOptions): EmailVitePlugin {
+export function hubEmail(options: EmailOptions): EmailVitePlugin {
   if (!options || typeof options !== "object") {
-    throw emailErrorDiagnostics.EMAIL_B0006({ message: '[vitehub] Email requires driver: "resend" or driver: "cloudflare-email".' })
+    throw emailErrorDiagnostics.EMAIL_UNKNOWN_DRIVER({ driver: "missing" })
   }
-  const internalOptions = options as EmailVitePluginOptions & InternalEmailVitePluginOptions
+  const internalOptions = options as EmailOptions & InternalEmailVitePluginOptions
   const configured = configuredDefinition(options)
-  const driverImport = resolveDriverImport(configured.driver)
+  const driverSource = isDriverModulePath(configured.driver) ? configured.driver : resolveDriverImport(configured.driver)
   const outbox = resolveOutboxOptions(options.outbox)
+  const remote = resolveRemote(options.remote)
   const outboxRuntimeId = randomUUID()
-  const importBase = internalOptions.importBase ?? "@vite-hub/email"
   let command: "build" | "serve" | undefined
-  let resolvedConfig: ResolvedConfig | undefined
+  const importBase = internalOptions.importBase ?? "@vite-hub/email"
   const runtimeEnvImport = internalOptions.runtimeEnvImport
-    ?? resolve(dirname(resolvePackageImport("@vite-hub/env/package.json")), "dist/server.js")
+    ?? resolvePackageImport("@vite-hub/env/internal/server")
   let cloudflare = false
   let vercel = false
-  const cloudflareEmail = configured.driver === "cloudflare-email"
+  const cloudflareEmail = configured.driver === "cloudflare"
+  const smtp = configured.driver === "smtp"
+  let addedEmailBinding = false
   let definition: GeneratedEmailDefinition | undefined
   let serverDirs: string[] | undefined
   let templatesRoots = [resolve(process.cwd(), "server", "emails")]
@@ -398,8 +543,14 @@ export function hubEmail(options: EmailVitePluginOptions): EmailVitePlugin {
   let buildStarted = false
   let materialized = false
   let materializationRequested = false
+  let hasVueTemplates = false
+  let nuxtVue: EmailVueBuildOptions | undefined
+  let viteVue: EmailVueBuildOptions | undefined
+  let nuxtReplay = false
   let providerImportAliases: Promise<Record<string, string>> | undefined
   let watchFiles = new Set<string>()
+  let stopWatching: (() => Promise<void>) | undefined
+  const previewRegistryPath = () => resolve(projectRoot, ".vitehub", "email", "preview.mjs")
 
   const updateTemplateRoots = (nextProjectRoot: string, nextServerDirs = serverDirs) => {
     const nextTemplatesRoots = (nextServerDirs ?? [resolve(nextProjectRoot, "server")]).map(directory => resolve(directory, "emails"))
@@ -409,42 +560,74 @@ export function hubEmail(options: EmailVitePluginOptions): EmailVitePlugin {
     materializedRoot = resolve(projectRoot, ".vitehub", "email", "templates")
   }
 
-  const prepareTypes = async (options: { materialize?: boolean, projectRoot: string, serverDirs?: string[] }) => {
-    if (options.materialize) materializationRequested = true
+  const vueBuildOptions = (template?: EmailTemplate): EmailVueBuildOptions => {
+    if (template && viteVue && !viteVue.pluginOptions && !nuxtVue) {
+      throw emailErrorDiagnostics.EMAIL_VUE_PLUGIN_MISSING({ file: relative(projectRoot, template.file) })
+    }
+    return nuxtVue ?? viteVue ?? {}
+  }
+
+  const prepareTypes = async (options: { materialize?: boolean | "vue", projectRoot: string, serverDirs?: string[], vue?: EmailVueBuildOptions }) => {
+    if (options.materialize === true) materializationRequested = true
+    if (options.vue) nuxtVue = options.vue
     updateTemplateRoots(options.projectRoot, options.serverDirs)
     const templates = await discoverEmailTemplates(templatesRoots)
+    const vueTemplate = templates.find(isVueEmailTemplate)
+    hasVueTemplates = Boolean(vueTemplate)
     const files = templates.map(template => template.file)
     const names = templates.map(template => template.name)
-    await writeFileIfChanged(resolve(options.projectRoot, ".vitehub", "types", "email.d.ts"), renderEmailTemplateTypes(names))
+    const preview = {
+      roots: templatesRoots.map(root => relative(projectRoot, root)),
+      templates: await Promise.all(templates.map(async template => ({
+        file: relative(projectRoot, template.file),
+        name: template.name,
+        source: await readFile(template.file, "utf8"),
+      }))),
+    }
+    const types = await renderEmailTemplateTypes(preview.templates, importBase)
+    await writeFileIfChanged(resolve(options.projectRoot, ".vitehub", "types", "email.d.ts"), types.modules)
+    const registryTypes = resolve(options.projectRoot, ".vitehub", "types", "email-templates.d.ts")
+    if (types.registry) await writeFileIfChanged(registryTypes, types.registry)
+    else await rm(registryTypes, { force: true })
     const nextWatchFiles = new Set([...watchFiles, ...files])
     watchFiles = nextWatchFiles
-    if (options.materialize) {
-      await materializeEmailTemplates(templates, materializedRoot, options.projectRoot)
+    if (options.materialize === "vue" ? hasVueTemplates || materialized : (options.materialize ?? (hasVueTemplates && !materialized))) {
+      const vueSources = await materializeEmailTemplates(templates, materializedRoot, options.projectRoot, vueBuildOptions(vueTemplate))
+      watchFiles = new Set([...watchFiles, ...vueSources])
       materialized = true
     }
+    await writeFileIfChanged(previewRegistryPath(), renderEmailPreviewModule(preview))
     return Object.fromEntries(names
       .toSorted((left, right) => right.length - left.length || left.localeCompare(right))
       .map(name => [name, resolveEmailTemplateModulePath(materializedRoot, `${emailTemplatePrefix}${name}`)!]))
   }
-  const prepareTypesOnce = async () => {
-    await prepareTypes({ materialize: (materializationRequested || cloudflare || vercel) && !materialized, projectRoot, serverDirs })
+  const nitroModule: EmailVitePlugin["nitro"] = {
+    name: "@vite-hub/email/cloudflare-binding",
+    setup(nitro) {
+      nitro.hooks.hook("compiled", async () => {
+        if (addedEmailBinding) await collapseWranglerConfigFile(nitro.options.output.serverDir, { specs: sendEmailEntrySpecs })
+      })
+    },
   }
 
   return {
     name: EMAIL_VITE_PLUGIN_NAME,
     enforce: "pre",
     api: {
+      deploymentEnv: () => emailDeploymentEnv(definition?.options),
       getDefinition: () => definition,
       prepareTypes,
     },
+    nitro: nitroModule,
     vitehub: {
+      operations: [{ export: "emailOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).emailOperations, module: operationsModule }],
       cli: async () => {
-        const { createEmailCliContributor } = await import(/* @vite-ignore */ "./cli.js")
-        return createEmailCliContributor({ templateRoots: () => templatesRoots })
+        const { createEmailCliContributor } = await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./cli.ts" : "./cli.js")
+        return createEmailCliContributor({ templateRoots: () => templatesRoots, vue: vueBuildOptions })
       },
       providerOutput: {
         getImportAliases(): Promise<Record<string, string>> {
-          providerImportAliases ??= prepareTypes({ materialize: true, projectRoot, serverDirs }).then(templates => ({
+          providerImportAliases ??= prepareTypes({ materialize: !nuxtReplay && !materialized, projectRoot, serverDirs }).then(templates => ({
             ...(definition ? { [EMAIL_DEFINITION_ID]: definition.handler } : {}),
             ...Object.fromEntries(Object.entries(templates).map(([name, replacement]) => [`${emailTemplatePrefix}${name}`, replacement])),
           })).finally(() => {
@@ -455,25 +638,35 @@ export function hubEmail(options: EmailVitePluginOptions): EmailVitePlugin {
       },
     },
     async config(config, env) {
-      // Nuxt replays this hook with the host command. Tests and older callers can omit `env`, which means build.
-      command = env?.command
+      command = env.command
+      nuxtReplay = Reflect.get(config, VITEHUB_NITRO_CONFIG_CONTEXT) === true
+      await installStandaloneOperationRpc(config, env.command, operationsModule)
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
       const configRecord = config as Record<string, unknown>
-      const hosting = getHostingProvider(resolveHosting(internalOptions, configRecord))
+      const hosting = resolveHost({ hosting: internalOptions.hosting, nitro: configRecord.nitro })
       cloudflare = hosting === "cloudflare"
       if (cloudflareEmail && !cloudflare) {
-        throw emailErrorDiagnostics.EMAIL_B0007({ message: '[vitehub] Email driver "cloudflare-email" requires a Cloudflare hosting provider.' })
+        throw emailErrorDiagnostics.EMAIL_HOST_UNSUPPORTED({ driver: "cloudflare" })
       }
-      vercel = hosting === "vercel"
-        || internalOptions.workflowProvider === "vercel"
-        || (isRecord(configRecord.workflow) && configRecord.workflow.provider === "vercel")
-      updateTemplateRoots(resolveViteHubProjectRoot(config.root ?? process.cwd()))
-      if (cloudflare) configureNitroCloudflareWorkers(config as Record<string, unknown>, cloudflareEmail)
-      if (command === "serve") {
-        configRecord.nitro = await addNitroEmailDevHandler(configRecord.nitro, projectRoot, importBase, outbox !== undefined, outboxRuntimeId)
+      if (smtp && cloudflare) {
+        throw emailErrorDiagnostics.EMAIL_HOST_UNSUPPORTED({ driver: "smtp" })
+      }
+      vercel = hosting === "vercel" || internalOptions.workflowDriver === "vercel"
+      contributeServerEnv(config, "email", emailServerEnv(configured.options))
+      updateTemplateRoots(resolveEmailProjectRoot(config))
+      if (cloudflare && configureNitroCloudflareWorkers(config as Record<string, unknown>, cloudflareEmail)) addedEmailBinding = true
+      if (isRecord(configRecord.nitro)) {
+        const modules = Array.isArray(configRecord.nitro.modules)
+          ? configRecord.nitro.modules
+          : configRecord.nitro.modules
+            ? [configRecord.nitro.modules]
+            : []
+        if (!modules.some(module => module === nitroModule || (isRecord(module) && module.name === nitroModule.name))) {
+          configRecord.nitro.modules = [...modules, nitroModule]
+        }
       }
       const emailTemplatePaths = cloudflare || vercel
-        ? await prepareTypes({ materialize: true, projectRoot, serverDirs })
+        ? await prepareTypes({ materialize: false, projectRoot, serverDirs })
         : {}
       return {
         ...(cloudflare || vercel
@@ -489,25 +682,37 @@ export function hubEmail(options: EmailVitePluginOptions): EmailVitePlugin {
       }
     },
     async configResolved(config) {
-      resolvedConfig = config
-      updateTemplateRoots(resolveViteHubProjectRoot(config.root))
-      await prepareTypesOnce()
+      updateTemplateRoots(resolveEmailProjectRoot(config))
+      nuxtReplay = Reflect.get(config, VITEHUB_NITRO_CONFIG_CONTEXT) === true
+      if (!nuxtReplay) viteVue = { alias: config.resolve?.alias, pluginOptions: hostVuePluginOptions(config.plugins ?? []) }
+      const discovery = Reflect.get(config, "vitehubCliDiscovery") === true && Reflect.get(config, "vitehubNodeTest") !== true
+      await prepareTypes({ materialize: nuxtReplay || discovery ? false : materializationRequested || cloudflare || vercel ? !materialized : undefined, projectRoot, serverDirs })
       definition = {
         ...configured,
         handler: resolve(resolveViteHubGeneratedRoot(config), "email/definition.mjs"),
       }
       const entry = definition.handler.replace(/\.mjs$/, ".entry.mjs")
-      // The outbox is added only for `vite dev`. A build never imports the outbox module.
-      const devOutbox = command === "serve" && outbox ? { ...outbox, import: resolveOutboxImport(), runtimeId: outboxRuntimeId } : undefined
-      await writeFileIfChanged(entry, renderConfiguredEmailDefinitionModule(definition, driverImport, runtimeEnvImport, cloudflare, cloudflare && cloudflareEmail, devOutbox))
+      if (command === "serve" && !outbox && !remote && configured.driver !== "log") throw emailErrorDiagnostics.EMAIL_REMOTE_REQUIRED()
+      if (discovery) return
+      const dev = command === "serve"
+        ? { outbox: outbox && { ...outbox, import: resolveOutboxImport(), runtimeId: outboxRuntimeId }, remote }
+        : undefined
+      const previewImport = `./${relative(dirname(entry), previewRegistryPath()).replaceAll("\\", "/")}`
+      const appCompiledDriverImport = isDriverModulePath(driverSource)
+        ? relativeImport(entry, await resolveDriverModule(driverSource, projectRoot))
+        : undefined
+      const driverImport = appCompiledDriverImport ?? driverSource
+      if (smtp && (command === "build" || remote)) await assertNodemailerInstalled(entry)
+      await writeFileIfChanged(entry, renderConfiguredEmailDefinitionModule(definition, driverImport, runtimeEnvImport, previewImport, cloudflare, cloudflare && cloudflareEmail, dev))
       try {
         await bundleEsmEntry(entry, definition.handler, {
           define: resolveViteHubBundleDefines(config),
-          external: cloudflare ? ["node:*", "cloudflare:workers", ...(cloudflareEmail ? ["cloudflare:email"] : [])] : undefined,
+          external: [previewImport, ...(appCompiledDriverImport ? [appCompiledDriverImport] : []), ...(smtp ? ["nodemailer"] : []), ...(cloudflare ? ["node:*", "cloudflare:workers", ...(cloudflareEmail ? ["cloudflare:email"] : [])] : [])],
           format: "esm",
           minifyWhitespace: true,
           platform: cloudflare ? "neutral" : "node",
           rootDir: config.root,
+          tsconfig: false,
         })
       }
       finally {
@@ -515,48 +720,45 @@ export function hubEmail(options: EmailVitePluginOptions): EmailVitePlugin {
       }
     },
     async buildStart() {
-      await prepareTypes({ materialize: (materializationRequested || cloudflare || vercel) && (buildStarted || !materialized), projectRoot, serverDirs })
+      await prepareTypes({ materialize: (materializationRequested || cloudflare || vercel || hasVueTemplates) && (buildStarted || !materialized), projectRoot, serverDirs })
       buildStarted = true
       for (const templatesRoot of templatesRoots) this.addWatchFile(templatesRoot)
       for (const file of watchFiles) this.addWatchFile(file)
     },
-    closeBundle() {
+    async closeBundle() {
       disposeEmailOutbox(outboxRuntimeId)
+      await stopWatching?.()
     },
     configureServer(server) {
-      registerEmailDevEndpoint(server, {
-        nitroBaseURL: () => {
-          // SAFETY: Vite keeps unknown user config keys on the resolved config. Nitro reads the same `nitro` key.
-          const baseURL = (resolvedConfig as (ResolvedConfig & { nitro?: { baseURL?: unknown } }) | undefined)?.nitro?.baseURL
-          return v.is(v.string(), baseURL) ? baseURL : process.env.NITRO_APP_BASE_URL
-        },
-      })
+      publishStandaloneOperationServer(server)
       server.watcher.add(templatesRoots)
       server.watcher.add([...watchFiles])
       let refreshPending = false
       let refreshPromise: Promise<void> | undefined
+      let closed = false
       const refresh = async () => {
         let refreshed = false
         do {
           refreshPending = false
           try {
-            await prepareTypes({ materialize: materializationRequested || cloudflare || vercel, projectRoot, serverDirs })
+            await prepareTypes({ materialize: materializationRequested || cloudflare || vercel ? true : "vue", projectRoot, serverDirs })
             refreshed = true
           }
           catch (error) {
             refreshed = false
-            server.config.logger.error(String(error))
+            const cause = emailErrorDiagnostics.EMAIL_TEMPLATE_SYNTAX_INVALID.is(error) ? error.cause : undefined
+            server.config.logger.error(cause === undefined ? String(error) : `${String(error)}\n${formatRuntimeDiagnosticError(cause)}`)
           }
           finally {
-            server.watcher.add([...watchFiles])
+            if (!closed) server.watcher.add([...watchFiles])
           }
         } while (refreshPending)
-        if (refreshed) {
+        if (refreshed && !closed) {
           for (const module of server.moduleGraph.idToModuleMap.values()) {
             if (module.id) {
               const modulePath = module.id.split("?", 1)[0]
               const queriedSource = normalizeTemplateModulePath(module.id)
-              if (isInside(materializedRoot, modulePath) || watchFiles.has(queriedSource) || watchFiles.has(modulePath) || [...watchFiles].some(file => normalizeWatchedPath(file) === normalizeWatchedPath(queriedSource) || normalizeWatchedPath(file) === normalizeWatchedPath(modulePath))) {
+              if (modulePath === previewRegistryPath() || isInside(materializedRoot, modulePath) || watchFiles.has(queriedSource) || watchFiles.has(modulePath) || [...watchFiles].some(file => normalizeWatchedPath(file) === normalizeWatchedPath(queriedSource) || normalizeWatchedPath(file) === normalizeWatchedPath(modulePath))) {
                 server.moduleGraph.invalidateModule(module)
               }
             }
@@ -565,6 +767,7 @@ export function hubEmail(options: EmailVitePluginOptions): EmailVitePlugin {
         }
       }
       const refreshForFile = (file: string) => {
+        if (closed) return
         if (!templatesRoots.some(root => isInside(root, file)) && !watchFiles.has(file)) return
         refreshPending = true
         refreshPromise ??= refresh().finally(() => {
@@ -574,6 +777,13 @@ export function hubEmail(options: EmailVitePluginOptions): EmailVitePlugin {
       server.watcher.on("add", refreshForFile)
       server.watcher.on("change", refreshForFile)
       server.watcher.on("unlink", refreshForFile)
+      stopWatching = async () => {
+        closed = true
+        server.watcher.off("add", refreshForFile)
+        server.watcher.off("change", refreshForFile)
+        server.watcher.off("unlink", refreshForFile)
+        await refreshPromise
+      }
     },
     configEnvironment(name, config) {
       if (!isServerEnvironment(name, config)) return
@@ -581,32 +791,39 @@ export function hubEmail(options: EmailVitePluginOptions): EmailVitePlugin {
         resolve: { noExternal: noExternalAddition(config.resolve?.noExternal) },
       }
     },
-    resolveId(id) {
-      if (id === EMAIL_DEFINITION_ID) return resolvedEmailDefinitionId
-      const name = emailTemplateName(id)
-      if (name) return (async () => {
-        for (const templatesRoot of templatesRoots) {
-          const file = resolve(templatesRoot, `${name}.md`)
-          try {
-            if ((await stat(file)).isFile()) return `/@fs/${file}?markdown-template`
+    resolveId: {
+      filter: { id: EMAIL_RESOLVE_ID_PATTERN },
+      handler(id) {
+        if (id === EMAIL_DEFINITION_ID) return resolvedEmailDefinitionId
+        const name = emailTemplateName(id)
+        if (name) return (async () => {
+          for (const templatesRoot of templatesRoots) {
+            for (const extension of [".md", ".vue"]) {
+              const file = resolve(templatesRoot, `${name}${extension}`)
+              try {
+                if (!(await stat(file)).isFile()) continue
+                return extension === ".vue" ? resolveEmailTemplateModulePath(materializedRoot, id) : `/@fs/${file}?email-template`
+              }
+              catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+              }
+            }
           }
-          catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-          }
-        }
-      })()
+        })()
+      },
     },
-    load(id) {
-      if (id === resolvedEmailDefinitionId && definition) {
-        return renderEmailDefinitionModule(definition)
-      }
-      if (id.endsWith("?markdown-template")) {
-        const file = normalizeTemplateModulePath(id)
-        if (![...watchFiles].some(watched => normalizeWatchedPath(watched) === normalizeWatchedPath(file))) return
-        return import("node:fs/promises").then(({ readFile }) => readFile(file, "utf8")).then(template =>
-          `import { renderMarkdownTemplate } from ${JSON.stringify(resolvePackageImport("@vite-hub/markdown-template"))}\nconst template = ${JSON.stringify(template)}\nexport default (data) => renderMarkdownTemplate(template, { data })\n`,
-        )
-      }
+    load: {
+      filter: { id: EMAIL_LOAD_ID_PATTERN },
+      handler(id) {
+        if (id === resolvedEmailDefinitionId && definition) {
+          return renderEmailDefinitionModule(definition)
+        }
+        if (id.endsWith("?email-template")) {
+          const file = normalizeTemplateModulePath(id)
+          if (![...watchFiles].some(watched => normalizeWatchedPath(watched) === normalizeWatchedPath(file))) return
+          return readFile(file, "utf8").then(renderEmailTemplateModule)
+        }
+      },
     },
   }
 }

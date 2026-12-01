@@ -6,16 +6,11 @@ import { agentDiagnostics } from "../src/agent-diagnostics.ts"
 import { toAgentPublicError } from "../src/agent-error.ts"
 
 describe("Agent public error seams", () => {
-  it("preserves allowed retry and category details without a capability identifier", () => {
+  it("preserves allowed retry details without a capability identifier", () => {
     expect(toAgentPublicError(new ViteHubError("RATE_LIMIT_REJECTED", "private limiter response", { details: { retryAfter: 30 } }), "http")).toEqual({
       code: "RATE_LIMIT_REJECTED",
       details: { retryAfter: 30 },
       error: "Rate limit exceeded. Try again later.",
-    })
-    expect(toAgentPublicError(new ViteHubError("LLM_GATE_REJECTED", "private classifier response", { details: { category: "unsafe" } }), "invocation")).toEqual({
-      code: "LLM_GATE_REJECTED",
-      details: { category: "unsafe" },
-      error: "Agent request was rejected.",
     })
   })
 
@@ -28,6 +23,15 @@ describe("Agent public error seams", () => {
       code: "HOST_RESTARTED",
       error: "The server restarted twice while I was working on this. Please send your message again.",
     })
+  })
+
+  it("tells chat users that the Invocation ran out of time", () => {
+    expect(toAgentPublicError(agentDiagnostics.AGENT_R0820({ message: "Chat invocation timed out after 900000ms." }), "invocation")).toEqual({
+      code: "TIMEOUT",
+      error: "I ran out of time before I could finish this. Please try a narrower request.",
+    })
+    expect(toAgentPublicError(agentDiagnostics.AGENT_R0820({ message: "Chat invocation timed out while waiting to steer the active Agent invocation." }), "http").code).toBe("TIMEOUT")
+    expect(toAgentPublicError(agentDiagnostics.AGENT_R0820({ message: "Lost ownership of the active inline Channel turn." }), "invocation").code).toBe("INTERNAL")
   })
 
   it("preserves the stable authentication failure contract", () => {

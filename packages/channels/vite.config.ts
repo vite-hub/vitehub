@@ -1,31 +1,30 @@
 import { defineConfig } from "vite-plus"
 
+import { normalizePackageExports, packDefaults } from "@vite-hub/internal/package-exports"
+
 export default defineConfig({
   pack: {
-    tsconfig: "tsconfig.build.json",
+    ...packDefaults,
     deps: {
       alwaysBundle: [/^@vite-hub\/internal/],
       neverBundle: ["#vitehub/channels/registry", "vite"],
       onlyBundle: false,
     },
     entry: [
+      "src/adapters.ts",
       "src/index.ts",
       "src/runtime/empty-registry.ts",
       "src/server.ts",
+      "src/simulator.ts",
       "src/vite.ts",
     ],
     exports: {
       customExports(exports) {
-        return Object.fromEntries(
+        return normalizePackageExports(Object.fromEntries(
           Object.entries(exports).filter(([key]) => key !== "./runtime/empty-registry"),
-        )
+        ))
       },
       inlinedDependencies: false,
     },
-    outExtensions: () => ({
-      dts: ".d.ts",
-      js: ".js",
-    }),
-    publint: true,
   },
 })

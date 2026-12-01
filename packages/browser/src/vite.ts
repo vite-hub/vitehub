@@ -1,6 +1,5 @@
 import { normalize, resolve } from "node:path"
 
-import { getViteMode } from "@vite-hub/internal/build/mode"
 import { defaultCloudflareCompatibilityDate } from "@vite-hub/internal/build/cloudflare"
 import {
   contributeProviderDeploymentOutput,
@@ -11,7 +10,7 @@ import {
 } from "@vite-hub/internal/build/deployment-output"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
-import { isPlainObject } from "@vite-hub/internal/object"
+import { cloneRecord } from "@vite-hub/internal/object"
 import {
   createNoExternalAddition,
   isServerEnvironment,
@@ -19,15 +18,18 @@ import {
   shouldSkipViteProviderBuild,
   VITEHUB_SERVER_DIRS,
 } from "@vite-hub/internal/build/vite"
+import { resolveHost } from "@vite-hub/internal/hosting"
+import { mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
 
 import { discoverBrowserDefinitions } from "./discovery.ts"
+export { discoverBrowserDefinitions } from "./discovery.ts"
 
 import type { ViteHubDefinitionSummary, ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
 import type { Plugin, ResolvedConfig } from "vite"
 import type { BrowserEngine } from "./types.ts"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 
-export interface BrowserModuleOptions {
+export interface BrowserOptions {
   binding?: string
   engine?: BrowserEngine
   remote?: boolean
@@ -35,7 +37,7 @@ export interface BrowserModuleOptions {
 
 export type BrowserVitePlugin = Plugin & {
   api: {
-    getConfig(): Required<BrowserModuleOptions>
+    getConfig(): Required<BrowserOptions>
   }
   vitehub: ViteHubInspectionPluginMetadata
 }
@@ -57,6 +59,8 @@ export function inspectBrowserDefinitions(options: BrowserInspectionOptions): Vi
 
 const browserRegistryId = "#vitehub/browser/registry"
 const browserRuntimeId = "#vitehub/browser/runtime"
+const browserAvailabilityId = "#vitehub/browser/availability"
+const resolvedBrowserAvailabilityId = `\0${browserAvailabilityId}`
 const resolvedBrowserRegistryId = `\0${browserRegistryId}`
 const resolvedBrowserRuntimeId = `\0${browserRuntimeId}`
 const mergeNoExternal = createNoExternalAddition("@vite-hub/browser")
@@ -70,7 +74,7 @@ const browserWranglerConfigOwnership = {
   },
 }
 
-function resolveOptions(options: BrowserModuleOptions | false | undefined): Required<BrowserModuleOptions> {
+function resolveOptions(options: BrowserOptions | false | undefined): Required<BrowserOptions> {
   const binding = options && options.binding || "BROWSER"
   const engine = !options ? "kitesurf" : options.engine ?? "kitesurf"
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(binding)) {
@@ -82,30 +86,14 @@ function resolveOptions(options: BrowserModuleOptions | false | undefined): Requ
   return { binding, engine, remote: Boolean(options && options.remote) }
 }
 
-function browserBinding(options: Required<BrowserModuleOptions>) {
+function browserBinding(options: Required<BrowserOptions>) {
   return {
     binding: options.binding,
     ...(options.remote ? { remote: true } : {}),
   }
 }
 
-function cloneRecord(value: unknown): Record<string, unknown> {
-  return isPlainObject(value) ? { ...value } : {}
-}
-
-function mergeNitroExternal(value: unknown, addition: string): unknown {
-  if (value === undefined) return [addition]
-  if (Array.isArray(value)) return value.includes(addition) ? [...value] : [...value, addition]
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Nitro accepts a public string-or-RegExp external value, so this config boundary must distinguish the string representation.
-  if (typeof value === "string" || value instanceof RegExp) return [value, addition]
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Nitro accepts a public callback external value, so this config boundary must distinguish the callable representation.
-  if (typeof value === "function") {
-    return (source: string, importer?: string, isResolved?: boolean) => source === addition || Boolean(value(source, importer, isResolved))
-  }
-  return value
-}
-
-function configureNitroBrowser(value: unknown, options: Required<BrowserModuleOptions>, enabled: boolean): Record<string, unknown> {
+function configureNitroBrowser(value: unknown, options: Required<BrowserOptions>, enabled: boolean): Record<string, unknown> {
   const nitro = cloneRecord(value)
   const cloudflare = cloneRecord(nitro.cloudflare)
   const wrangler = cloneRecord(cloudflare.wrangler)
@@ -152,9 +140,11 @@ function renderBrowserRegistryTypes(definitions: ReturnType<typeof discoverBrows
   ].join("\n")
 }
 
-export function hubBrowser(options?: BrowserModuleOptions | false): BrowserVitePlugin {
+export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin {
   let enabled = options !== false
   let resolvedOptions = resolveOptions(options)
+  let host: string | undefined
+  let building = false
   let resolved: ResolvedConfig | undefined
   let providerOutput: ReturnType<typeof useProviderOutputCatalog> | undefined
   const providerOutputGenerations = createProviderDeploymentOutputGenerationState()
@@ -186,16 +176,28 @@ export function hubBrowser(options?: BrowserModuleOptions | false): BrowserViteP
   function runtimeContents() {
     const config = enabled ? {
       binding: resolvedOptions.binding,
+      driver: "cloudflare",
       engine: resolvedOptions.engine,
-      provider: "cloudflare",
+      ...(host ? { host } : {}),
     } : {}
+    const workerBuild = enabled && building && host === "cloudflare"
     return [
+      ...(workerBuild ? ['import { env } from "cloudflare:workers"'] : []),
       ...(enabled && resolvedOptions.engine === "chromium"
         ? ["export const loadCloudflarePlaywright = () => import(\"@cloudflare/playwright\")"]
         : ["export const loadCloudflarePlaywright = undefined"]),
-      `export default ${JSON.stringify(config, null, 2)}`,
+      workerBuild
+        ? `export default { ...${JSON.stringify(config, null, 2)}, getWorkerEnv: () => env }`
+        : `export default ${JSON.stringify(config, null, 2)}`,
       "",
     ].join("\n")
+  }
+
+  function availabilityContents() {
+    const availability = enabled
+      ? { available: true }
+      : { available: false, reason: "This build disables Browser.", fix: "Remove `browser: false` from the Vite config." }
+    return `export default ${JSON.stringify(availability)}\n`
   }
 
   async function refreshRegistryTypes(root: string) {
@@ -206,14 +208,14 @@ export function hubBrowser(options?: BrowserModuleOptions | false): BrowserViteP
     )
   }
 
-  const applyConfig = (config: { browser?: BrowserModuleOptions | false, nitro?: unknown, root?: string }) => {
-    const configured = config.browser ?? options
-    enabled = configured !== false
-    resolvedOptions = resolveOptions(configured)
+  const applyConfig = (config: { nitro?: unknown, root?: string }) => {
+    enabled = options !== false
+    resolvedOptions = resolveOptions(options)
     projectRoot = resolveViteHubProjectRoot(config.root || process.cwd())
     // SAFETY: ViteHub decorates resolved config with this symbol and only stores server-directory strings.
     serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
     config.nitro = configureNitroBrowser(config.nitro, resolvedOptions, enabled)
+    host = resolveHost({ nitro: config.nitro })
   }
 
   return {
@@ -237,7 +239,8 @@ export function hubBrowser(options?: BrowserModuleOptions | false): BrowserViteP
         }
       },
     },
-    config(config) {
+    config(config, env) {
+      building = env?.command === "build"
       applyConfig(config)
     },
     async configResolved(config) {
@@ -258,13 +261,21 @@ export function hubBrowser(options?: BrowserModuleOptions | false): BrowserViteP
       const registryModule = context.server.moduleGraph.getModuleById(resolvedBrowserRegistryId)
       if (registryModule) context.server.moduleGraph.invalidateModule(registryModule)
     },
-    resolveId(id) {
-      if (id === browserRegistryId) return resolvedBrowserRegistryId
-      if (id === browserRuntimeId) return resolvedBrowserRuntimeId
+    resolveId: {
+      filter: { id: /^#vitehub\/browser\/(?:registry|runtime|availability)$/ },
+      handler(id) {
+        if (id === browserRegistryId) return resolvedBrowserRegistryId
+        if (id === browserRuntimeId) return resolvedBrowserRuntimeId
+        if (id === browserAvailabilityId) return resolvedBrowserAvailabilityId
+      },
     },
-    load(id) {
-      if (id === resolvedBrowserRegistryId) return registryContents(resolved?.root || process.cwd())
-      if (id === resolvedBrowserRuntimeId) return runtimeContents()
+    load: {
+      filter: { id: /^\0#vitehub\/browser\/(?:registry|runtime|availability)$/ },
+      handler(id) {
+        if (id === resolvedBrowserRegistryId) return registryContents(resolved?.root || process.cwd())
+        if (id === resolvedBrowserRuntimeId) return runtimeContents()
+        if (id === resolvedBrowserAvailabilityId) return availabilityContents()
+      },
     },
     buildStart() {
       providerOutputGenerations.capture(this, providerOutput)
@@ -274,7 +285,7 @@ export function hubBrowser(options?: BrowserModuleOptions | false): BrowserViteP
         await providerOutputGenerations.reset(this, providerOutput, error)
         return
       }
-      if (!resolved || shouldSkipViteProviderBuild(resolved.command, getViteMode())) return
+      if (!resolved || shouldSkipViteProviderBuild(resolved.command)) return
       const rootDir = resolved.root
       const clientOutDir = resolved.build.outDir
       const cloudflare = enabled
@@ -311,15 +322,9 @@ export function hubBrowser(options?: BrowserModuleOptions | false): BrowserViteP
       order: "post",
       sequential: true,
       async handler() {
-        if (!resolved || shouldSkipViteProviderBuild(resolved.command, getViteMode())) return
+        if (!resolved || shouldSkipViteProviderBuild(resolved.command)) return
         await finalizeProviderDeploymentOutputs(providerOutput)
       },
     },
-  }
-}
-
-declare module "vite" {
-  interface UserConfig {
-    browser?: BrowserModuleOptions | false
   }
 }

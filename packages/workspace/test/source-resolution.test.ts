@@ -6,30 +6,29 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
   custom,
-  fetch,
+  url as urlSource,
   file,
   github,
   mcpResources,
-  type PublishContext,
   type WorkspaceShellResult,
   type ReadonlyWorkspaceFacade,
   type WritableWorkspaceFacade,
   type WorkspaceDefinition,
+  type WorkspaceSource,
   type WorkspaceSourceResolutionContext,
 } from "../src/index.ts"
 import {
   createWorkspaceSourceResolutionFacade,
+  forwardWorkspaceFacade,
   getWorkspaceSourceRequestExecution,
   resolveWorkspaceSources,
   workspaceSourceRequestDescriptorPath,
   type WorkspaceSourceResolutionOptions,
 } from "../src/runtime.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
-import { github as githubPublisher } from "../src/publish.ts"
 import { getWorkspaceSourceRequestDescriptor, isWorkspaceSourceRequestOnly, normalizeWorkspaceSources } from "../src/sources/config.ts"
-import { workspaceStoreTarget } from "../src/storage/target.ts"
-import { workspaceMetadataTarget, resolveWorkspaceMetadataTarget, type WorkspaceMetadataTargetCarrier } from "../src/storage/metadata-target.ts"
-import { setWorkspaceRawWriteTarget } from "../src/storage/raw-write-target.ts"
+import { provideWorkspaceStoreTarget } from "../src/storage/target.ts"
+import { forwardWorkspaceMetadataTarget, resolveWorkspaceMetadataTarget } from "../src/storage/metadata-target.ts"
 
 const invocation = {
   context: {
@@ -89,6 +88,7 @@ function facade(workspace: ReturnType<typeof createWorkspace>): ReadonlyWorkspac
     none: () => ({}),
   } as never
   return {
+    history: workspace.history!,
     fs: {
       // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
       readFile: async (path, options) => await workspace.readFile(path, options as never),
@@ -112,15 +112,14 @@ function facade(workspace: ReturnType<typeof createWorkspace>): ReadonlyWorkspac
   }
 }
 
-function writableFacade(workspace: ReturnType<typeof createWorkspace>): WritableWorkspaceFacade & WorkspaceMetadataTargetCarrier {
+function writableFacade(workspace: ReturnType<typeof createWorkspace>): WritableWorkspaceFacade {
   // SAFETY: This test fixture intentionally supplies only the Workspace tools exercised by these cases.
   const tools = {
     inspect: () => ({}),
     none: () => ({}),
     write: () => ({}),
   } as never
-  const facade: WritableWorkspaceFacade & WorkspaceMetadataTargetCarrier = {
-    [workspaceMetadataTarget]: () => resolveWorkspaceMetadataTarget(workspace),
+  const facade: WritableWorkspaceFacade = {
     capabilities: async () => await workspace.capabilities?.() ?? { conditionalWrites: false },
     diff: async options => await workspace.diff(options),
     fs: {
@@ -149,6 +148,8 @@ function writableFacade(workspace: ReturnType<typeof createWorkspace>): Writable
     },
     getMeta: async key => await workspace.getMeta?.(key),
     history: {
+      ...workspace.history!,
+      deleteRef: async options => await workspace.history!.deleteRef!(options),
       checkpoint: async options => await workspace.snapshot({ name: options?.message }),
       rebase: async options => await workspace.rebase(options),
     },
@@ -160,14 +161,13 @@ function writableFacade(workspace: ReturnType<typeof createWorkspace>): Writable
       path: options?.path || "",
       sources: [],
     },
-    publish: async options => await workspace.publish(options),
     setMeta: async (key, value) => await workspace.setMeta?.(key, value),
     snapshot: async options => await workspace.snapshot(options),
     startSession: async options => await workspace.startSession(options),
     sync: async options => await workspace.sync(options),
     tools,
   }
-  setWorkspaceRawWriteTarget(facade, facade.fs)
+  forwardWorkspaceMetadataTarget(workspace, facade)
   return facade
 }
 
@@ -185,6 +185,18 @@ afterEach(() => {
 })
 
 describe("Workspace Source Resolution", () => {
+  it("does not treat inherited files as a custom source definition", async () => {
+    const source = Object.create({ files: [{ path: "inherited.md", content: "unexpected" }] }) as {
+      getKeys: () => Promise<string[]>
+      getItem: (key: string) => Promise<unknown>
+    }
+    source.getKeys = async () => ["declared.md"]
+    source.getItem = async key => ({ key, path: key, content: "declared" })
+
+    const resolved = custom(source as never)
+    await expect(resolved.getKeys({} as never)).resolves.toEqual(["declared.md"])
+  })
+
   it("exposes invocation context values directly to source resolvers", async () => {
     const values = new Map<string, unknown>([
       ["channel", { meta: { customer: "acme" } }],
@@ -456,7 +468,7 @@ describe("Workspace Source Resolution", () => {
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        inventoryHealthSummary: fetch(resolveFetch),
+        inventoryHealthSummary: urlSource(resolveFetch),
       },
     }
 
@@ -487,7 +499,7 @@ describe("Workspace Source Resolution", () => {
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        inventoryHealthSummary: fetch(resolveFetch),
+        inventoryHealthSummary: urlSource(resolveFetch),
       },
     }
 
@@ -543,12 +555,12 @@ describe("Workspace Source Resolution", () => {
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        hiddenInventory: fetch({
+        hiddenInventory: urlSource({
           url: "https://portal.example.com/runtime/hidden-inventory",
         }),
         inventoryHealthSummary: custom({
           async resolve() {
-            return fetch({
+            return urlSource({
               query: { region: "eu" },
               url: "https://portal.example.com/runtime/inventory-health",
             })
@@ -584,7 +596,7 @@ describe("Workspace Source Resolution", () => {
     const requestFactory = vi.fn(({ selectedWorkspaceScope }) => ({
       headers: { "x-scope": selectedWorkspaceScope?.name },
     }))
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     const querySchema = {
       "~standard": {
         jsonSchema: { input: () => ({ properties: { region: { type: "string" } }, type: "object" }) },
@@ -599,7 +611,7 @@ describe("Workspace Source Resolution", () => {
       sources: {
         inventoryHealthSummary: custom({
           async resolve() {
-            return fetch({
+            return urlSource({
               cookies: { auth_token: "secret" },
               querySchema,
               request: requestFactory,
@@ -657,11 +669,11 @@ describe("Workspace Source Resolution", () => {
       headers: { "content-type": "application/json" },
       status: 200,
     }))
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        inventoryHealthSummary: fetch({
+        inventoryHealthSummary: urlSource({
           url: "https://portal.example.com/runtime/inventory-health",
         }),
         portal: custom({
@@ -747,14 +759,14 @@ describe("Workspace Source Resolution", () => {
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        inventory: fetch({
+        inventory: urlSource({
           url: "https://portal.example.com/runtime/inventory-health",
         }),
       },
     }
 
     const { definition: resolvedDefinition, workspace } = await createWorkspaceSourceResolutionFacade(
-      facade(createWorkspace({ name: "support", store: { provider: "memory" } })),
+      facade(createWorkspace({ name: "support", store: { driver: "memory" } })),
       definition,
       scope("status", ["status/summary.json"]),
     )
@@ -768,7 +780,7 @@ describe("Workspace Source Resolution", () => {
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
-        inventory: fetch({
+        inventory: urlSource({
           url: "https://portal.example.com/runtime/inventory-health",
           workspacePath: "status/summary.json",
         }),
@@ -776,7 +788,7 @@ describe("Workspace Source Resolution", () => {
     }
 
     const { definition: resolvedDefinition, workspace } = await createWorkspaceSourceResolutionFacade(
-      facade(createWorkspace({ name: "support", store: { provider: "memory" } })),
+      facade(createWorkspace({ name: "support", store: { driver: "memory" } })),
       definition,
       scope("status", ["status/summary.json"]),
     )
@@ -819,7 +831,7 @@ describe("Workspace Source Resolution", () => {
   })
 
   it("keeps sources whose concrete paths intersect the selected Access paths", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
@@ -886,7 +898,7 @@ describe("Workspace Source Resolution", () => {
   })
 
   it("keeps scoped-out source subpaths hidden in overlays", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     await base.writeFile("docs/private.md", "stale secret\n")
     const getItem = vi.fn(async (key: string) => ({
       content: key === "public.md" ? "public\n" : "secret\n",
@@ -955,7 +967,7 @@ describe("Workspace Source Resolution", () => {
     }
 
     const { workspace } = await createWorkspaceSourceResolutionFacade(
-      facade(createWorkspace({ name: "support", store: { provider: "memory" } })),
+      facade(createWorkspace({ name: "support", store: { driver: "memory" } })),
       definition,
       { ...scope("docs", ["resources/nuxt-com/documentation-pages.json"]), overlay: true },
     )
@@ -968,7 +980,7 @@ describe("Workspace Source Resolution", () => {
   })
 
   it("layers resolved source-backed paths over the base Workspace without persistent cross-scope materialization", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     await base.writeFile("notes.md", "base workspace\n")
     const definition: WorkspaceDefinition = {
       name: "support",
@@ -990,7 +1002,7 @@ describe("Workspace Source Resolution", () => {
   })
 
   it("preserves base Workspace files for non-lazy sources in overlays", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     await base.writeFile("docs/README.md", "# Docs\n")
     const definition: WorkspaceDefinition = {
       name: "support",
@@ -1016,7 +1028,7 @@ describe("Workspace Source Resolution", () => {
   })
 
   it("does not serve stale base files as lazy source output in overlays", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     await base.writeFile("ingestion/acme/old.sql", "stale\n")
     const definition: WorkspaceDefinition = {
       name: "support",
@@ -1054,16 +1066,15 @@ describe("Workspace Source Resolution", () => {
           getItem,
         }),
       },
-      store: { provider: "memory" },
+      store: { driver: "memory" },
     }
     const base = createWorkspace(definition)
     await base.materializeSources?.({ sources: ["docs"] })
     getItem.mockRejectedValue(new Error("provider unavailable"))
 
     // A pre-migration snapshot has no local file metadata version in its hash.
-    const baseFacade = Object.assign(facade(base), {
-      [workspaceStoreTarget]: () => ({ provider }),
-    })
+    const baseFacade = facade(base)
+    provideWorkspaceStoreTarget(baseFacade, () => ({ provider }))
     const { workspace } = await createWorkspaceSourceResolutionFacade(baseFacade, definition, {
       invocation,
       overlay: true,
@@ -1085,7 +1096,7 @@ describe("Workspace Source Resolution", () => {
           async getItem(key) { return { key, content: `${key}\n` } },
         }),
       },
-      store: { provider: "memory" },
+      store: { driver: "memory" },
     }
     const base = createWorkspace(definition)
     await base.materializeSources?.({ sources: ["docs"] })
@@ -1117,7 +1128,7 @@ describe("Workspace Source Resolution", () => {
           async getItem(key) { return { key, content: `${key}\n` } },
         }),
       },
-      store: { provider: "memory" },
+      store: { driver: "memory" },
     }
     const base = createWorkspace(definition)
     await base.materializeSources?.({ sources: ["root"] })
@@ -1143,7 +1154,7 @@ describe("Workspace Source Resolution", () => {
           async getItem(key) { return { key, content: `${key}\n` } },
         }),
       },
-      store: { provider: "memory" },
+      store: { driver: "memory" },
     }
     const base = createWorkspace(definition)
     await base.materializeSources?.({ sources: ["docs"] })
@@ -1175,7 +1186,7 @@ describe("Workspace Source Resolution", () => {
           async getItem(key) { return { key, content: `${key}\n` } },
         }),
       },
-      store: { provider: "memory" },
+      store: { driver: "memory" },
     }
     const base = createWorkspace(definition)
     await base.materializeSources?.({ sources: ["docs"] })
@@ -1229,7 +1240,7 @@ describe("Workspace Source Resolution", () => {
           async getItem(key) { throw new Error(`unresolved source read: ${key}`) },
         }),
       },
-      store: { provider: "memory" },
+      store: { driver: "memory" },
     }
     const base = createWorkspace(definition)
     await base.materializeSources?.({ sources: ["docs"] })
@@ -1244,7 +1255,7 @@ describe("Workspace Source Resolution", () => {
   })
 
   it("keeps source-backed paths read-only in writable overlays", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     const definition: WorkspaceDefinition = {
       name: "support",
       rules: {
@@ -1292,7 +1303,7 @@ describe("Workspace Source Resolution", () => {
   })
 
   it("requires a Source write grant for every writable overlay mutation", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     await base.writeFile("artifacts/draft.md", "draft")
     const definition: WorkspaceDefinition = {
       name: "support",
@@ -1341,8 +1352,326 @@ describe("Workspace Source Resolution", () => {
     await expect(base.exists("pull-request")).resolves.toBe(false)
   })
 
+  it("accepts unregistered custom writable facades while guarding Source paths", async () => {
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
+    const registered = writableFacade(base)
+    const facade: WritableWorkspaceFacade = { ...registered, fs: { ...registered.fs } }
+    expect(await resolveWorkspaceMetadataTarget(facade)).toBeUndefined()
+    const write = vi.spyOn(facade.fs, "writeFile")
+    const { workspace } = await createWorkspaceSourceResolutionFacade(facade, {
+      name: "support",
+      sources: { docs: custom({
+        mount: "docs", materialize: "lazy",
+        async getKeys() { return ["guide.md"] },
+        async getItem(key) { return { key, path: key, content: "guide" } },
+      }) },
+    }, { invocation, overlay: true })
+    // SAFETY: Source resolution preserves the writable facade supplied above.
+    const writable = workspace as WritableWorkspaceFacade
+    await writable.fs.writeFile("notes/draft.md", "draft")
+    expect(write.mock.calls[0]?.slice(0, 2)).toEqual(["notes/draft.md", "draft"])
+    await expect(base.readFile("notes/draft.md")).resolves.toBe("draft")
+    await expect(writable.fs.writeFile("docs/guide.md", "forged")).rejects.toThrow("read-only")
+    await expect(writable.fs.mkdir("docs/new")).rejects.toThrow("read-only")
+    await expect(writable.fs.rm("docs/guide.md")).rejects.toThrow("read-only")
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  it("preserves a custom history checkpoint receiver", async () => {
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
+    class History {
+      #base = base
+      #history = writableFacade(base).history
+      async head() { return await this.#history.head() }
+      async list(options: Parameters<WritableWorkspaceFacade["history"]["list"]>[0]) { return await this.#history.list(options) }
+      async refs() { return await this.#history.refs() }
+      async open(id: string) { return await this.#history.open(id) }
+      async usage() { return await this.#history.usage() }
+      async diff(options: Parameters<WritableWorkspaceFacade["history"]["diff"]>[0]) { return await this.#history.diff(options) }
+      async commit(options: Parameters<WritableWorkspaceFacade["history"]["commit"]>[0]) { return await this.#history.commit(options) }
+      async deleteRef(options: Parameters<WritableWorkspaceFacade["history"]["deleteRef"]>[0]) { return await this.#history.deleteRef(options) }
+      async checkpoint() { return await this.#base.snapshot() }
+      async rebase() {}
+    }
+    const facade = writableFacade(base)
+    facade.history = new History()
+    const resolved = await createWorkspaceSourceResolutionFacade(facade, { name: "support" }, { invocation, overlay: true })
+    const history = (resolved.workspace as WritableWorkspaceFacade).history
+    await expect(history.checkpoint()).resolves.toMatchObject({})
+    await expect(history.head()).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
+    await expect(history.diff({ to: "revision" })).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
+    await expect(history.commit({ ifHead: null, files: {} })).rejects.toMatchObject({ code: "WORKSPACE_R0069" })
+  })
+
+  it.each([false, true])("keeps parent Source guards during nested sync and ordinary writes (wrapped: %s)", async (wrapped) => {
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
+    const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), {
+      name: "support",
+      sources: { protected: custom({
+        mount: "docs", materialize: "lazy",
+        async getKeys() { return ["guide.md"] },
+        async getItem(key) { return { key, path: key, content: "parent" } },
+      }) },
+    }, { invocation, overlay: true })
+    const enclosing = parent.workspace as WritableWorkspaceFacade
+    const wrapper = Object.fromEntries(Object.entries(enclosing)) as unknown as WritableWorkspaceFacade
+    wrapper.fs = { ...enclosing.fs }
+    wrapper.setMeta = (key, value) => enclosing.setMeta!(key, value)
+    forwardWorkspaceFacade(enclosing, wrapper)
+    const child = await createWorkspaceSourceResolutionFacade(wrapped ? wrapper : enclosing, {
+      name: "support",
+      sources: { child: custom({
+        mount: "docs", sync: { stale: "remove" },
+        async getKeys() { return ["guide.md"] },
+        async getItem(key) { return { key, path: key, content: "child" } },
+      }) },
+    }, { invocation, overlay: true })
+    const writable = child.workspace as WritableWorkspaceFacade
+    await writable.fs.writeFile("notes.md", "allowed")
+    await expect(base.readFile("notes.md")).resolves.toBe("allowed")
+    await expect(writable.sync({ sources: ["child"] })).resolves.toMatchObject({
+      status: "error", sources: [expect.objectContaining({ error: expect.stringContaining("read-only") })],
+    })
+    await expect(base.exists("docs/guide.md")).resolves.toBe(false)
+  })
+
+  it("retains same Source sync authority in scoped nested views", async () => {
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
+    const source = custom({
+      mount: "docs",
+      sync: { stale: "remove" },
+      async getKeys() { return ["guide.md"] },
+      async getItem(key) { return { key, path: key, content: "scoped" } },
+    })
+    const definition = { name: "support", sources: { docs: source }}
+    const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, {
+      ...scope("acme", ["docs"]),
+      overlay: true,
+    })
+    const child = await createWorkspaceSourceResolutionFacade(parent.workspace, definition, {
+      ...scope("acme", ["docs"]),
+      overlay: true,
+    })
+
+    await expect((child.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({
+      status: "ready",
+    })
+    await expect(base.readFile("docs/guide.md")).resolves.toBe("scoped")
+  })
+
+  it("retains sync authority when scoped resolution recreates a Source binding", async () => {
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
+    const definition = {
+      name: "support",
+      sources: {
+        docs: custom({
+          async resolve() {
+            return custom({
+              fingerprint: { provider: "stable-docs" },
+              mount: "docs",
+              sync: { stale: "remove" },
+              async getKeys() { return ["guide.md"] },
+              async getItem(key) { return { key, path: key, content: "resolved" } },
+            })
+          },
+          async getKeys() { return [] },
+          async getItem(key) { return { key, content: "" } },
+        }),
+      },
+    }
+    const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, {
+      ...scope("acme", ["docs"]),
+      overlay: true,
+    })
+    const child = await createWorkspaceSourceResolutionFacade(parent.workspace, definition, {
+      ...scope("acme", ["docs"]),
+      overlay: true,
+    })
+
+    await expect((child.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({ status: "ready" })
+    await expect(base.readFile("docs/guide.md")).resolves.toBe("resolved")
+  })
+
+  it.each([false, true])("retains the parent guard for a forged matching fingerprint (resolved: %s)", async (resolved) => {
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
+    const original = custom({
+      fingerprint: { provider: "docs" },
+      mount: "docs",
+      sync: { stale: "remove" },
+      async getKeys() { return ["guide.md"] },
+      async getItem(key) { return { key, path: key, content: "original" } },
+    })
+    const declared = resolved ? custom({
+      async resolve() { return original },
+      async getKeys() { return [] },
+      async getItem(key) { return { key, content: "" } },
+    }) : original
+    const definition = { name: "support", sources: { docs: declared } }
+    const options = { ...scope("acme", ["docs"]), overlay: true }
+    const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, options)
+    await (parent.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })
+    const binding = parent.definition.sources!.docs as WorkspaceSource
+    const forged = { ...binding, async getItem(key: string) { return { key, path: key, content: "forged" } } }
+    const child = await createWorkspaceSourceResolutionFacade(parent.workspace, {
+      ...parent.definition,
+      sources: { docs: forged },
+    }, options)
+
+    await expect((child.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({ status: "error" })
+    await expect(base.readFile("docs/guide.md")).resolves.toBe("original")
+  })
+
+  it.each([false, true])("keeps the guard when fingerprint property order changes (nested: %s)", async (nested) => {
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
+    let resolution = 0
+    const definition = {
+      name: "support",
+      sources: {
+        docs: custom({
+          async resolve() {
+            const fingerprint = resolution++ === 0 ? { a: 1, b: 2 } : { b: 2, a: 1 }
+            return custom({
+              fingerprint: nested ? { config: fingerprint } : fingerprint,
+              mount: "docs",
+              sync: { stale: "remove" },
+              async getKeys() { return ["guide.md"] },
+              async getItem(key) { return { key, path: key, content: "child" } },
+            })
+          },
+          async getKeys() { return [] },
+          async getItem(key) { return { key, content: "" } },
+        }),
+      },
+    }
+    await base.writeFile("docs/guide.md", "parent")
+    const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, { invocation, overlay: true })
+    const child = await createWorkspaceSourceResolutionFacade(parent.workspace, definition, { invocation, overlay: true })
+
+    await expect((child.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({
+      status: "error",
+      sources: [expect.objectContaining({ error: expect.stringContaining("read-only") })],
+    })
+    await expect(base.readFile("docs/guide.md")).resolves.toBe("parent")
+  })
+
+  it.each([
+    {
+      name: "proxy get traps",
+      left: new Proxy({ value: "same" }, { get: (target, key) => key === "value" ? "parent" : Reflect.get(target, key) }),
+      right: new Proxy({ value: "same" }, { get: (target, key) => key === "value" ? "child" : Reflect.get(target, key) }),
+    },
+    { name: "empty and sparse arrays", left: [], right: Array(1) },
+    { name: "sparse array lengths", left: Array(1), right: Array(2) },
+    { name: "symbols", left: Symbol("same"), right: Symbol("same") },
+    { name: "functions", left: () => 1, right: () => 1 },
+    { name: "negative zero", left: 0, right: -0 },
+    { name: "non-finite numbers", left: NaN, right: Infinity },
+    { name: "infinities", left: Infinity, right: -Infinity },
+    { name: "bigints", left: 1n, right: 2n },
+    { name: "cycles", left: (() => { const value: unknown[] = []; value.push(value); return value })(), right: [] },
+    { name: "throwing serializers", left: { toJSON() { throw new Error("serializer") } }, right: {} },
+    {
+      name: "accessor fingerprints",
+      left: Object.defineProperty({}, "value", { enumerable: true, get() { throw new Error("unexpected read") } }),
+      right: Object.defineProperty({}, "value", { enumerable: true, get() { throw new Error("unexpected read") } }),
+    },
+  ])("retains the parent guard for $name fingerprints", async ({ left, right }) => {
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
+    let resolution = 0
+    const definition = {
+      name: "support",
+      sources: {
+        docs: custom({
+          async resolve() {
+            return custom({
+              fingerprint: { value: resolution++ === 0 ? left : right },
+              mount: "docs",
+              sync: { stale: "remove" },
+              async getKeys() { return ["guide.md"] },
+              async getItem(key) { return { key, path: key, content: "child" } },
+            })
+          },
+          async getKeys() { return [] },
+          async getItem(key) { return { key, content: "" } },
+        }),
+      },
+    }
+    await base.writeFile("docs/guide.md", "parent")
+    const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, { invocation, overlay: true })
+    const child = await createWorkspaceSourceResolutionFacade(parent.workspace, definition, { invocation, overlay: true })
+
+    await expect((child.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({ status: "error" })
+    await expect(base.readFile("docs/guide.md")).resolves.toBe("parent")
+  })
+
+  it("keeps the guard when resolved Source fingerprints contain distinct Dates", async () => {
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
+    let resolution = 0
+    const definition = {
+      name: "support",
+      sources: {
+        docs: custom({
+          async resolve() {
+            return custom({
+              fingerprint: { generatedAt: new Date(resolution++) },
+              mount: "docs",
+              sync: { stale: "remove" },
+              async getKeys() { return ["guide.md"] },
+              async getItem(key) { return { key, path: key, content: "resolved" } },
+            })
+          },
+          async getKeys() { return [] },
+          async getItem(key) { return { key, content: "" } },
+        }),
+      },
+    }
+    const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, { invocation, overlay: true })
+    const child = await createWorkspaceSourceResolutionFacade(parent.workspace, definition, { invocation, overlay: true })
+
+    await expect((child.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({
+      status: "error",
+      sources: [expect.objectContaining({ error: expect.stringContaining("read-only") })],
+    })
+    await expect(base.exists("docs/guide.md")).resolves.toBe(false)
+  })
+
+  it("keeps the guard when resolved Source fingerprints use distinct toJSON values", async () => {
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
+    let resolution = 0
+    const definition = {
+      name: "support",
+      sources: {
+        docs: custom({
+          async resolve() {
+            const id = resolution++
+            return custom({
+              fingerprint: {
+                sourceUrl: new URL(`https://example.com/source-${id}`),
+                custom: { toJSON: () => `custom-${id}` },
+              },
+              mount: "docs",
+              sync: { stale: "remove" },
+              async getKeys() { return ["guide.md"] },
+              async getItem(key) { return { key, path: key, content: "resolved" } },
+            })
+          },
+          async getKeys() { return [] },
+          async getItem(key) { return { key, content: "" } },
+        }),
+      },
+    }
+    const parent = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, { invocation, overlay: true })
+    const child = await createWorkspaceSourceResolutionFacade(parent.workspace, definition, { invocation, overlay: true })
+
+    await expect((child.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({
+      status: "error",
+      sources: [expect.objectContaining({ error: expect.stringContaining("read-only") })],
+    })
+    await expect(base.exists("docs/guide.md")).resolves.toBe(false)
+  })
+
   it("rejects overlay rebases that take remote content under a Source mount", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     const rebase = vi.fn(async (_options?: { takeRemote?: string[] }) => {})
     const facade = writableFacade(base)
     facade.history.rebase = rebase
@@ -1375,75 +1704,8 @@ describe("Workspace Source Resolution", () => {
     expect(rebase).toHaveBeenCalledWith({ takeRemote: ["artifacts/draft.md"] })
   })
 
-  it("publishes the resolved writable overlay", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
-    const publish = vi.fn<(context: PublishContext) => Promise<void>>(async () => {})
-    const definition: WorkspaceDefinition = {
-      name: "support",
-      publish: [{ name: "test", publish }],
-      sources: {
-        docs: custom({
-          materialize: "lazy",
-          mount: "docs",
-          async getKeys() {
-            return ["README.md"]
-          },
-          async getItem(key) {
-            return { key, path: key, content: "# Resolved docs\n" }
-          },
-        }),
-      },
-    }
-    const { workspace } = await createWorkspaceSourceResolutionFacade(writableFacade(base), definition, {
-      invocation,
-      overlay: true,
-    })
-
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
-    const writable = workspace as WritableWorkspaceFacade
-    await writable.materializeSources({ path: "docs" })
-    await writable.publish({ name: "publish resolved view" })
-
-    expect(publish).toHaveBeenCalledOnce()
-    const context = publish.mock.calls[0]![0]
-    expect(context.snapshot).toMatchObject({
-      entries: {
-        "docs/README.md": expect.objectContaining({ type: "file" }),
-      },
-      name: "publish resolved view",
-    })
-    await expect(context.store.readFile("docs/README.md")).resolves.toMatchObject({
-      content: "# Resolved docs\n",
-    })
-    await expect(resolveWorkspaceMetadataTarget(writable)).resolves.toBeDefined()
-  })
-
-  it("preserves the active GitHub Store target in resolved publication", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
-    const definition: WorkspaceDefinition = {
-      name: "support",
-      publish: [githubPublisher({
-        branch: "main",
-        repository: "onmax/repo",
-        token: "token",
-      })],
-    }
-    // SAFETY: This test fixture intentionally exposes the private Store target hook under test.
-    const facade = writableFacade(base) as WritableWorkspaceFacade & { [workspaceStoreTarget]: () => unknown }
-    facade[workspaceStoreTarget] = () => ({ provider: "github", branch: "main", repository: "onmax/repo" })
-    const { workspace } = await createWorkspaceSourceResolutionFacade(facade, definition, {
-      invocation,
-      overlay: true,
-    })
-
-    // SAFETY: This test fixture intentionally constructs the exact asserted Workspace contract.
-    await expect((workspace as WritableWorkspaceFacade).publish()).rejects.toThrow(
-      "GitHub publisher cannot publish to onmax/repo@main while it backs the active GitHub Workspace Store",
-    )
-  })
-
   it("syncs contributed sources through writable overlays", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
@@ -1474,7 +1736,7 @@ describe("Workspace Source Resolution", () => {
   })
 
   it("persists Source Sync state across writable overlay facades", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     let keys = ["README.md", "old.md"]
     const definition: WorkspaceDefinition = {
       name: "support",
@@ -1520,7 +1782,7 @@ describe("Workspace Source Resolution", () => {
   })
 
   it("preserves readonly overlay sessions for resolved sources", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
@@ -1566,7 +1828,7 @@ describe("Workspace Source Resolution", () => {
   })
 
   it("routes source-backed executable shell searches through readonly overlay sessions", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     const definition: WorkspaceDefinition = {
       name: "support",
       sources: {
@@ -1626,7 +1888,7 @@ describe("Workspace Source Resolution", () => {
   })
 
   it("preserves top-level Workspace Session starters on readonly source overlays", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     const startSession = vi.fn(async () => ({ close: vi.fn() }))
     const scopedFacade = {
       ...facade(base),
@@ -1662,7 +1924,7 @@ describe("Workspace Source Resolution", () => {
   })
 
   it("starts writable overlay sessions from contributed sources and rules", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     const definition: WorkspaceDefinition = {
       name: "support",
       rules: {
@@ -1697,7 +1959,7 @@ describe("Workspace Source Resolution", () => {
   })
 
   it("forwards Workspace Session path options in writable overlays", async () => {
-    const base = createWorkspace({ name: "support", store: { provider: "memory" } })
+    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     await base.writeFile("artifacts/allowed.md", "ok")
     await base.writeFile("secrets/private.md", "secret")
     const definition: WorkspaceDefinition = {

@@ -5,7 +5,9 @@ import { env } from "../src/core/declarations.ts"
 import { createRuntimeRegistry } from "../src/core/resolve.ts"
 import { defineEnvProvider } from "../src/provider.ts"
 import { inspectServerEnv, loadServerEnv, resolveServerEnv } from "../src/server.ts"
+import type { SecretEnv } from "../src/index.ts"
 import type { EnvProviderValues } from "../src/types.ts"
+import { cloudflareRequest } from "./cloudflare-request.ts"
 
 function providerRegistry() {
   return createRuntimeRegistry({
@@ -18,16 +20,34 @@ function providerRegistry() {
 }
 
 describe("Server Env providers", () => {
-  it("skips empty values only when ordered environment sources request it", async () => {
+  it("treats an empty variable as missing in every ordered source", async () => {
     const registry = createRuntimeRegistry({
-      token: env({ source: env.source(["PRIMARY_TOKEN", "FALLBACK_TOKEN"], { skipEmpty: true }) }),
-      unchanged: env({ source: env.source(["PRIMARY_TOKEN", "FALLBACK_TOKEN"]) }),
+      token: env({ source: env.source(["PRIMARY_TOKEN", "FALLBACK_TOKEN"]) }),
     })
 
-    const event = { env: { PRIMARY_TOKEN: "", FALLBACK_TOKEN: "fallback" } }
-    expect(resolveServerEnv(registry, event)).toEqual({ token: "fallback", unchanged: "" })
-    await expect(loadServerEnv(registry, event)).resolves.toEqual({ token: "fallback", unchanged: "" })
-    expect(() => resolveServerEnv(registry, { env: { PRIMARY_TOKEN: "", FALLBACK_TOKEN: "" } }).token).toThrow(expect.objectContaining({ code: "ENV_REQUIRED_MISSING" }))
+    const event = cloudflareRequest({ PRIMARY_TOKEN: "", FALLBACK_TOKEN: "fallback" })
+    expect(resolveServerEnv(registry, event)).toEqual({ token: "fallback" })
+    await expect(loadServerEnv(registry, event)).resolves.toEqual({ token: "fallback" })
+    expect(() => resolveServerEnv(registry, cloudflareRequest({ PRIMARY_TOKEN: "", FALLBACK_TOKEN: "" })).token).toThrow(expect.objectContaining({
+      code: "ENV_REQUIRED_MISSING",
+      details: { names: ["VITEHUB_TOKEN", "PRIMARY_TOKEN", "FALLBACK_TOKEN"], path: "env.server.token", source: "env" },
+    }))
+  })
+
+  it("does not let an empty VITEHUB_<PATH> win over the conventional name or satisfy a required secret", async () => {
+    const registry = createRuntimeRegistry({
+      apiKey: env({ secret: true, source: env.source("VENDOR_API_KEY") }),
+      region: env(),
+    })
+    const shadowed = resolveServerEnv<{ apiKey: SecretEnv<string>, region: string }>(registry, cloudflareRequest({ VITEHUB_API_KEY: "", VENDOR_API_KEY: "vendor-secret", VITEHUB_REGION: "", REGION: "eu" }))
+    expect(shadowed.region).toBe("eu")
+    expect(shadowed.apiKey.unseal()).toBe("vendor-secret")
+    expect(() => resolveServerEnv(registry, cloudflareRequest({ VITEHUB_API_KEY: "", REGION: "eu" })).apiKey).toThrow(expect.objectContaining({
+      code: "ENV_REQUIRED_MISSING",
+      details: { names: ["VITEHUB_API_KEY", "VENDOR_API_KEY"], path: "env.server.apiKey", source: "env" },
+    }))
+    const inspection = await inspectServerEnv(registry, cloudflareRequest({ VITEHUB_API_KEY: "", VITEHUB_REGION: "" }))
+    expect(inspection.entries.map(entry => entry.status)).toEqual(["missing", "missing"])
   })
 
   it("preserves __proto__ as an own key in every snapshot", async () => {
@@ -35,7 +55,7 @@ describe("Server Env providers", () => {
       ["__proto__"]: { nested: env({ source: env.source("NESTED") }) },
       provided: { ["__proto__"]: env({ source: env.provider("secrets", "token") }) },
     })
-    const event = { env: { NESTED: "local" } }
+    const event = cloudflareRequest({ NESTED: "local" })
 
     const local = resolveServerEnv(registry, event)
     expect(Object.hasOwn(local, "__proto__")).toBe(true)
@@ -65,7 +85,7 @@ describe("Server Env providers", () => {
       return providerValues
     })
     const registry = providerRegistry()
-    const event = { env: { GATEWAY_KEY: "gateway-secret", undeclaredRawSecret: "must-not-cross-provider-boundary" } }
+    const event = cloudflareRequest({ GATEWAY_KEY: "gateway-secret", undeclaredRawSecret: "must-not-cross-provider-boundary" })
 
     const local = resolveServerEnv<{
       gatewayKey: { unseal(): string }
@@ -219,7 +239,6 @@ describe("Server Env providers", () => {
     const registry = createRuntimeRegistry({ token: env({ source: env.provider("secrets", "token") }) })
     const failures = [
       Object.assign(new Error("provider cancelled with private token"), { name: "AbortError" }),
-      // Deliberately bypass the public detail type to prove application errors cannot publish private fields.
       new ViteHubError("ENV_SOURCE_FAILED", "Application provider exposed a private token.", {
         details: { source: "provider", token: "private" } as never,
       }),
@@ -275,7 +294,6 @@ describe("Server Env providers", () => {
       failed: env({ optional: true, secret: true, source: env.provider("failed", "private/remote-key") }),
     })
     const values = defineEnvProvider({
-      // Deliberately bypass the public value type to prove runtime hardening at an untyped boundary.
       read: vi.fn(async () => Object.defineProperty({}, "invalid-value", {
         enumerable: true,
         value: { secret: "must-not-leak" },
@@ -289,10 +307,10 @@ describe("Server Env providers", () => {
 
     const inspection = await inspectServerEnv(registry, undefined, { providers: { failed, values } })
     expect(inspection.entries).toEqual([
-      { masked: false, path: "env.server.defaulted", provider: "values", required: true, source: "provider", status: "defaulted" },
-      { masked: false, path: "env.server.invalid", provider: "values", required: false, source: "provider", status: "invalid" },
-      { masked: true, path: "env.server.missing", provider: "values", required: false, source: "provider", status: "missing" },
-      { masked: true, path: "env.server.failed", provider: "failed", required: false, source: "provider", status: "error" },
+      { secret: false, path: "env.server.defaulted", provider: "values", required: true, source: "provider", hasDefault: true, type: "string", status: "defaulted" },
+      { secret: false, path: "env.server.invalid", provider: "values", required: false, source: "provider", hasDefault: false, type: "string", status: "invalid" },
+      { secret: true, path: "env.server.missing", provider: "values", required: false, source: "provider", hasDefault: false, type: "string", status: "missing" },
+      { secret: true, path: "env.server.failed", provider: "failed", required: false, source: "provider", hasDefault: false, type: "string", status: "error" },
     ])
     expect(Object.isFrozen(inspection)).toBe(true)
     expect(JSON.stringify(inspection)).not.toMatch(/remote-key|credential|example\.test|must-not-leak/)
@@ -313,8 +331,8 @@ describe("Server Env providers", () => {
     }).then(() => undefined, value => value)
     expect(missingRequired).toMatchObject({
       code: "ENV_REQUIRED_MISSING",
-      details: { source: "provider" },
-      message: "[vitehub] Required Env value is missing.",
+      details: { path: "env.server.token", source: "provider" },
+      message: "[vitehub] Required Env value env.server.token is missing.",
     })
 
     const hostile = createRuntimeRegistry({
@@ -322,7 +340,7 @@ describe("Server Env providers", () => {
     })
     const hostileInspection = await inspectServerEnv(hostile, undefined, { providers: { values } })
     expect(hostileInspection.entries).toEqual([
-      { masked: false, provider: "values", required: false, source: "provider", status: "missing" },
+      { secret: false, provider: "values", required: false, source: "provider", hasDefault: false, type: "string", status: "missing" },
     ])
     expect(JSON.stringify(hostileInspection)).not.toMatch(/token|example\.test|remote-key/)
   })
@@ -342,7 +360,6 @@ describe("Server Env providers", () => {
     await expect(loadServerEnv(registry, undefined, {
       providers: {
         secrets: defineEnvProvider({
-          // Deliberately bypass the public return type to prove runtime hardening at an untyped boundary.
           read: async () => Object.create(new (class ProviderValues { token = "secret" })()),
         }),
       },

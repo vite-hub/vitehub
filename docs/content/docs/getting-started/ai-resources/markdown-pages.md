@@ -1,28 +1,27 @@
 ---
 title: Copy a page for an LLM
-navigation.group: AI resources
+navigation.group: Coding agents
 description: Copy, view, or open any ViteHub docs page as Markdown in ChatGPT, Claude, or another tool.
 navigation.title: Markdown pages
 navigation.order: 263
 icon: i-vscode-icons-file-type-markdown
 ---
 
-Every ViteHub docs page has a raw Markdown version without the site shell.
-Use it when you give one page to a chat tool or a coding agent.
+Every docs page has a raw Markdown version without the site shell. Use it to give one page to a chat tool or a coding agent.
 
 ## Use the page actions
 
-Each docs page shows **Copy page** next to its title. The arrow beside it opens more actions.
+**Copy page** sits next to each page title, and its arrow opens more actions.
 
 | Action | Result |
 | --- | --- |
-| Copy page | Copies the Markdown of the page to the clipboard. |
-| View as Markdown | Opens the raw Markdown page in a new tab. |
+| Copy page | Copies the page Markdown to the clipboard. |
+| View as Markdown | Opens the raw page in a new tab. |
 | Copy Markdown URL | Copies the raw URL, for example `https://vitehub.dev/raw/docs/kv.md`. |
 | Open in ChatGPT | Opens ChatGPT with a prompt that references the raw URL. |
 | Open in Claude | Opens Claude with the same prompt. |
 | Copy MCP server URL | Copies `https://vitehub.dev/mcp`. |
-| Add MCP server to Cursor or VS Code | Opens the editor prompt that installs the [docs MCP server](/docs/getting-started/ai-resources/mcp-server). |
+| Add MCP server to Cursor or VS Code | Opens the editor prompt to install the [docs MCP server](/docs/console/mcp). |
 
 **Open in ChatGPT** and **Open in Claude** start a new chat with this prompt:
 
@@ -42,14 +41,13 @@ Add `/raw` before the path and `.md` after it.
 | `/docs/<section>` | `/raw/docs/<section>.md` |
 | `/docs/<section>/<page>` | `/raw/docs/<section>/<page>.md` |
 
-For example, the rendered page `/docs/getting-started/ai-resources/markdown-pages` is available as `/raw/docs/getting-started/ai-resources/markdown-pages.md`.
+For example, `/docs/getting-started/ai-resources/markdown-pages` becomes `/raw/docs/getting-started/ai-resources/markdown-pages.md`.
 
-Raw pages keep the Markdown content and change site components into plain Markdown.
-A callout starts with a quoted label such as `> **Tip**`, a tab label becomes a heading, and an interactive preview becomes a short note that points to the rendered page.
+Raw pages turn site components into plain Markdown. A callout starts with a quoted label, such as `> **Tip**`. A tab label becomes a heading, and an interactive preview becomes a short note that links to the rendered page.
 
 ## Give an agent one page
 
-Start with the compact index, select one raw page, and keep its URL with the supplied context.
+Start with the compact index, pick one raw page, and keep its URL with the context.
 
 ```txt [Agent flow]
 1. Fetch https://vitehub.dev/llms.txt.
@@ -58,14 +56,11 @@ Start with the compact index, select one raw page, and keep its URL with the sup
 4. Keep the URL in the final implementation report.
 ```
 
-Add a second page only when the first page links to a required concept or reference.
-This keeps the task context small and makes documentation drift easier to find.
-Use the links in `https://vitehub.dev/llms.txt` to select a focused product or reference page.
+Add a second page only if the first links to a required concept or reference. Small context makes docs drift easier to find. Pick pages from the links in `https://vitehub.dev/llms.txt`.
 
 ## Paste context into another tool
 
-Copy the relevant section with its source URL.
-The receiving tool can then keep the provenance and fetch the current page when it needs more context.
+Copy the section with its source URL. The other tool then knows where the text came from and can fetch the current page for more context.
 
 ```txt [Prompt context]
 Source: https://vitehub.dev/raw/docs/agents/instructions.md
@@ -75,9 +70,8 @@ Source: https://vitehub.dev/raw/docs/agents/instructions.md
 
 ## Read local source
 
-Agents that contribute to this repository can read `docs/content/docs/` directly.
-Use the public raw URL when you build an external application, so that the context stays portable.
+Agents contributing to this repository can read `docs/content/docs/` directly. In your own app, use the public raw URL so the context stays portable.
 
 ::note
-Raw pages describe the current published documentation. If their examples disagree with the installed exports or types of an application, use the installed contract and report the difference.
+Raw pages describe the current published docs. If an example disagrees with your installed exports or types, follow the installed package and report the difference.
 ::

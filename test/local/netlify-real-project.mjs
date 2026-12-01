@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { parseArgs } from "node:util"
 
+import { parse as parseYaml } from "yaml"
+
+import { stopChild } from "./process.mjs"
+
 const repoRoot = resolve(import.meta.dirname, "..", "..")
-const baseDir = "/tmp/netlify"
+const baseDir = join(repoRoot, ".cache", "netlify")
 const appName = "vitehub-agent-netlify"
 const appDir = join(baseDir, appName)
 const log = message => console.log(`[e2e:netlify] ${message}`)
@@ -38,15 +42,18 @@ async function readPackageJson(file) {
   return JSON.parse(await readFile(file, "utf8"))
 }
 
+const fixturePackages = ["agent", "blob", "vite-hub"]
+
+function packageName(name) {
+  return name === "vite-hub" ? name : `@vite-hub/${name}`
+}
+
 async function createLocalPackageSpecs(packDir) {
   await mkdir(packDir, { recursive: true })
-  const packagesDir = join(repoRoot, "packages")
+  const { packedWorkspacePackages } = await import("../../packages/internal/test-utils/published-types.ts")
   const specs = {}
-  for (const entry of await readdir(packagesDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue
-    const packageDir = join(packagesDir, entry.name)
-    const pkg = await readPackageJson(join(packageDir, "package.json"))
-    if (typeof pkg.name !== "string" || (pkg.name !== "vite-hub" && !pkg.name.startsWith("@vite-hub/"))) continue
+  for (const name of await packedWorkspacePackages(repoRoot, fixturePackages)) {
+    const pkg = await readPackageJson(join(repoRoot, "packages", name, "package.json"))
     run("pnpm", ["--filter", pkg.name, "pack", "--pack-destination", packDir], { cwd: repoRoot })
     specs[pkg.name] = `file:${join(packDir, packageTarballName(pkg.name, pkg.version))}`
   }
@@ -57,7 +64,7 @@ function previewSpec(packageName, preview) {
   return `https://pkg.pr.new/vite-hub/vitehub/${packageName}@${preview}`
 }
 
-function renderWorkspaceYaml(overrides, vitePlusVersion, vitestVersion) {
+function renderWorkspaceYaml(overrides, vitePlus) {
   const overrideLines = Object.entries(overrides).map(([name, spec]) => `  ${JSON.stringify(name)}: ${JSON.stringify(spec)}`)
   return [
     "allowBuilds:",
@@ -67,10 +74,11 @@ function renderWorkspaceYaml(overrides, vitePlusVersion, vitestVersion) {
     "  esbuild: true",
     "  msgpackr-extract: false",
     "  node-liblzma: true",
+    "  vue-demi: false",
     "catalog:",
-    `  vite: npm:@voidzero-dev/vite-plus-core@${vitePlusVersion}`,
-    `  vitest: ${vitestVersion}`,
-    `  vite-plus: ${vitePlusVersion}`,
+    `  vite: ${vitePlus.dependencies.vite}`,
+    `  vitest: ${vitePlus.dependencies.vitest}`,
+    `  vite-plus: ${vitePlus.version}`,
     "overrides:",
     "  vite: \"catalog:\"",
     "  vitest: \"catalog:\"",
@@ -86,8 +94,8 @@ function renderWorkspaceYaml(overrides, vitePlusVersion, vitestVersion) {
   ].join("\n")
 }
 
-async function writeFixtureFiles(overrides, vitePlusVersion, vitestVersion) {
-  await writeFile(join(appDir, "pnpm-workspace.yaml"), renderWorkspaceYaml(overrides, vitePlusVersion, vitestVersion), "utf8")
+async function writeFixtureFiles(overrides, vitePlus) {
+  await writeFile(join(appDir, "pnpm-workspace.yaml"), renderWorkspaceYaml(overrides, vitePlus), "utf8")
   await mkdir(join(appDir, "src", "lib"), { recursive: true })
   await mkdir(join(appDir, "server", "agents"), { recursive: true })
   await writeFile(join(appDir, "src", "lib", "reply.ts"), "export const replyMarker = \"netlify-alias-ok\"\n", "utf8")
@@ -119,15 +127,16 @@ async function writeFixtureFiles(overrides, vitePlusVersion, vitestVersion) {
     "  fmt: {},",
     "  lint: { options: { typeAware: true, typeCheck: true } },",
     "  plugins: [vitehub({",
-    "    preset: \"netlify\",",
+    "    host: \"netlify\",",
     "    agent: {",
-    "      providers: { state: { provider: \"memory\" } },",
+    "      invocations: false,",
+    "      providers: { state: { driver: \"memory\" } },",
     "    },",
     "    blob: {},",
     "    database: false,",
     "    env: false,",
     "    kv: false,",
-    "    sandbox: false,",
+    "    sandboxTask: false,",
     "    schedule: false,",
     "    workflow: false,",
     "    workspace: false,",
@@ -174,6 +183,8 @@ async function writeFixtureFiles(overrides, vitePlusVersion, vitestVersion) {
 async function createProject({ packageSource, preview }) {
   await mkdir(baseDir, { recursive: true })
   await rm(appDir, { force: true, recursive: true })
+  await writeFile(join(baseDir, "package.json"), JSON.stringify({ private: true }), "utf8")
+  await writeFile(join(baseDir, "pnpm-workspace.yaml"), "packages: []\n", "utf8")
   const vitePlus = await readPackageJson(join(repoRoot, "node_modules/vite-plus/package.json"))
   run("vp", ["create", "vite:application", "--directory", appName, "--no-interactive", "--no-hooks", "--package-manager", "pnpm"], {
     cwd: baseDir,
@@ -194,11 +205,13 @@ async function createProject({ packageSource, preview }) {
   const overrides = packageSource === "local"
     ? await createLocalPackageSpecs(join(baseDir, "vitehub-packs"))
     : { "vite-hub": previewSpec("vite-hub", preview) }
-  await writeFixtureFiles(overrides, vitePlus.version, vitePlus.dependencies.vitest)
+  const workspace = parseYaml(await readFile(join(repoRoot, "pnpm-workspace.yaml"), "utf8"))
+  overrides.nuxt = workspace.catalogs.nuxt.nuxt
+  await writeFixtureFiles(overrides, vitePlus)
 
-  const packageSpecs = packageSource === "local"
-    ? [overrides["@vite-hub/agent"], overrides["vite-hub"]]
-    : [previewSpec("@vite-hub/agent", preview), previewSpec("vite-hub", preview)]
+  const packageSpecs = fixturePackages.map(packageName).map(name => packageSource === "local"
+    ? overrides[name]
+    : previewSpec(name, preview))
 
   run("pnpm", [
     "add",
@@ -211,12 +224,14 @@ async function assertNetlifyFunctionOutput() {
   const functionFile = join(appDir, ".netlify", "v1", "functions", "vitehub-agent.mjs")
   assert(existsSync(functionFile), "missing .netlify/v1/functions/vitehub-agent.mjs")
   const source = await readFile(functionFile, "utf8")
+  const directConfig = /^export const config = \{/m
+  const aliasedConfig = /^const (vitehubNetlifyFunctionConfig\d*) = \{[\s\S]*?^\}\nexport \{ \1 as config \}$/m
+  assert(directConfig.test(source) || aliasedConfig.test(source), "Netlify function output missing a static config export")
   for (const expected of [
-    "export const config = {",
     "\"name\": \"vitehub-agent\"",
     "\"nodeBundler\": \"esbuild\"",
-    "\"/api/_vitehub/agents/:agent/chat\"",
-    "VITEHUB_HOSTING",
+    "\"/_vitehub/agents/:agent/chat\"",
+    "VITEHUB_HOST",
     "globalThis.__filename",
     "globalThis.__dirname",
     "netlify-alias-ok",
@@ -224,11 +239,10 @@ async function assertNetlifyFunctionOutput() {
     assert(source.includes(expected), `Netlify function output missing ${expected}`)
   }
   assert(!source.includes("from \"@/"), "Netlify function output left the Vite alias unresolved")
-  assert(!source.includes("function config("), "Netlify function output used dynamic function config")
 }
 
 async function postChat(port) {
-  const response = await fetch(`http://127.0.0.1:${port}/api/_vitehub/agents/support/chat`, {
+  const response = await fetch(`http://127.0.0.1:${port}/_vitehub/agents/support/chat`, {
     body: JSON.stringify({
       id: "real-project-thread",
       messages: [{
@@ -270,34 +284,27 @@ function spawnLogged(command, args, options = {}) {
     cwd: options.cwd ?? appDir,
     env: { ...process.env, ...options.env },
     stdio: ["ignore", "pipe", "pipe"],
+    detached: process.platform !== "win32",
   })
   child.stdout.on("data", chunk => process.stdout.write(`[netlify-dev] ${chunk}`))
   child.stderr.on("data", chunk => process.stderr.write(`[netlify-dev] ${chunk}`))
   return child
 }
 
-async function stopProcess(child) {
-  if (child.exitCode !== null) return
-  child.kill("SIGTERM")
-  await sleep(750)
-  if (child.exitCode === null) child.kill("SIGKILL")
-}
-
 async function runNetlifyDevProof() {
-  await rm(join(appDir, ".netlify"), { force: true, recursive: true })
-  await rm(join(appDir, "dist"), { force: true, recursive: true })
   const port = 8888
-  const targetPort = 5173
   const dev = spawnLogged("netlify", [
     "dev",
     "--offline",
     "--no-open",
     "--port",
     String(port),
-    "--target-port",
-    String(targetPort),
-    "--command",
-    "pnpm dev -- --host 127.0.0.1",
+    "--framework",
+    "#static",
+    "--dir",
+    "dist/client",
+    "--functions",
+    ".netlify/v1/functions",
   ])
   try {
     const text = await waitForChat(port)
@@ -305,7 +312,7 @@ async function runNetlifyDevProof() {
     await assertNetlifyFunctionOutput()
   }
   finally {
-    await stopProcess(dev)
+    await stopChild(dev, 750)
   }
 }
 

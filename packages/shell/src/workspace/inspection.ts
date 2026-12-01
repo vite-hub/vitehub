@@ -1,24 +1,30 @@
 import { posix } from "node:path"
 
-import { createJustBashProvider } from "../providers/just-bash.ts"
+import { createJustBashDriver } from "../providers/just-bash.ts"
 import { createShellRuntime } from "../runtime/session.ts"
 import { analyzeWorkspaceInspectionCommand } from "./command-analysis.ts"
 import { workspaceMountPoint } from "./filesystem.ts"
 import { cleanWorkspaceShellPath } from "./path.ts"
 
-import type { ShellExecutionProvider, ShellObservation } from "../runtime/types.ts"
+import type { ShellDriver, ShellObservation } from "../runtime/types.ts"
+import type { ExecutionBudget } from "@vite-hub/runtime"
 import type { ShellNetworkGrantExecutor } from "../providers/just-bash.ts"
+import type { WorkspaceInspectionCommandSegment } from "./command-analysis.ts"
 import type { WorkspaceShellFileSystem } from "./filesystem.ts"
 import type { SearchableShellWorkspace } from "./types.ts"
+import type { SimpleCommandNode, WordNode } from "just-bash"
 
 interface WorkspaceInspectionCommandOptions {
+  budget?: ExecutionBudget
+  budgetCharged?: boolean
   broadSearchPaths?: string[]
   commands?: string[]
   cwd?: string
   fs: WorkspaceShellFileSystem
   maxOutputLength?: number
   networkGrants?: ShellNetworkGrantExecutor
-  provider?: ShellExecutionProvider
+  driver?: ShellDriver
+  signal?: AbortSignal
   timeout?: number
 }
 
@@ -27,25 +33,36 @@ export async function runWorkspaceInspectionCommand(
   command: string,
   options: WorkspaceInspectionCommandOptions,
 ): Promise<ShellObservation> {
-  const maxOutputLength = options.maxOutputLength || 30_000
-  const timeout = options.timeout || 30_000
-  const provider = options.networkGrants && usesWorkspaceNetworkGrant(command) ? undefined : options.provider
-  const unsupportedSyntax = preflightUnsupportedWorkspaceSyntax(command, options.commands, Boolean(provider))
-  if (unsupportedSyntax) return unsupportedSyntax
-  const preflight = await preflightWorkspaceInspectionCommand(command, options.fs, options.broadSearchPaths, options.cwd)
-  if (preflight) return preflight
-  const pipedBroadSearch = preflightPipedSearchWithoutPath(command, options.broadSearchPaths)
-  if (pipedBroadSearch) return pipedBroadSearch
-  const missingPath = await preflightMissingWorkspacePath(command, options.fs, options.cwd)
-  if (missingPath) return missingPath
-  const unsupported = preflightUnsupportedWorkspaceCommand(command, options.commands, Boolean(provider))
-  if (unsupported) return unsupported
+  throwIfAborted(options.signal)
+  const maxOutputLength = options.maxOutputLength === undefined
+    ? 30_000
+    : normalizeOutputLength(options.maxOutputLength)
+  const timeout = options.timeout ?? 30_000
+  const driver = options.driver && options.networkGrants && await usesWorkspaceNetworkGrant(command)
+    ? undefined
+    : options.driver
+  const chargeRejected = () => {
+    if (!options.budgetCharged) options.budget?.recordToolCall(new TextEncoder().encode(command).byteLength)
+  }
+  const segments = await analyzeWorkspaceInspectionCommand(command)
+  const unsupportedSyntax = preflightUnsupportedWorkspaceSyntax(command, segments, options.commands, Boolean(driver))
+  if (unsupportedSyntax) { chargeRejected(); return limitInspectionObservation(unsupportedSyntax, maxOutputLength) }
+  const preflight = await withInspectionTimeout(timeout, options.signal, async (signal) => {
+    const broad = await preflightWorkspaceInspectionCommand(segments, options.fs, options.broadSearchPaths, options.cwd, signal)
+    if (broad) return broad
+    return await preflightMissingWorkspacePath(command, segments, options.fs, options.cwd, signal)
+  }, command, options.cwd)
+  if (preflight) { chargeRejected(); return limitInspectionObservation(preflight, maxOutputLength) }
+  const pipedBroadSearch = preflightPipedSearchWithoutPath(segments, options.broadSearchPaths)
+  if (pipedBroadSearch) { chargeRejected(); return limitInspectionObservation(pipedBroadSearch, maxOutputLength) }
+  const unsupported = preflightUnsupportedWorkspaceCommand(command, segments, options.commands, Boolean(driver))
+  if (unsupported) { chargeRejected(); return limitInspectionObservation(unsupported, maxOutputLength) }
   const runtime = createShellRuntime({
     policy: {
       maxOutputLength,
       timeout,
     },
-    provider: provider ?? createJustBashProvider({
+    driver: driver ?? createJustBashDriver({
       commands: options.commands,
       cwd: options.cwd || workspaceMountPoint,
       fs: options.fs,
@@ -53,17 +70,91 @@ export async function runWorkspaceInspectionCommand(
     }),
   })
   const cwd = options.cwd || workspaceMountPoint
-  const result = await runtime.exec(command, { cwd, timeout, workspacePaths: workspaceSessionPaths(command, cwd) })
-  const noMatchFeedback = searchNoMatchFeedback(command, result, options.broadSearchPaths, options.cwd)
+  const result = await runtime.exec(command, {
+    budget: options.budget,
+    budgetCharged: options.budgetCharged,
+    cwd,
+    timeout,
+    signal: options.signal,
+    workspacePaths: workspaceSessionPaths(segments, cwd),
+  })
+  const noMatchFeedback = searchNoMatchFeedback(segments, result, options.broadSearchPaths, options.cwd)
 
-  return noMatchFeedback ? { ...result, stdout: noMatchFeedback, workspaceGuardrail: { kind: "no_match" } } : result
+  if (!noMatchFeedback) return result
+  const bounded = limitInspectionFeedback(noMatchFeedback, maxOutputLength)
+  return {
+    ...result,
+    stdout: bounded.stdout,
+    outputTruncated: result.outputTruncated || bounded.outputTruncated,
+    workspaceGuardrail: { kind: "no_match" },
+  }
 }
 
-function workspaceSessionPaths(command: string, cwd = workspaceMountPoint): string[] | undefined {
+function limitInspectionFeedback(feedback: string, maxLength: number | undefined) {
+  if (maxLength === undefined || feedback.length <= maxLength) return { stdout: feedback, outputTruncated: false }
+  return {
+    stdout: `${feedback.slice(0, maxLength)}\n[output truncated to ${maxLength} characters]\n`,
+    outputTruncated: true,
+  }
+}
+
+function limitInspectionObservation(observation: ShellObservation, maxLength: number | undefined): ShellObservation {
+  const bounded = limitInspectionFeedback(observation.stdout, maxLength)
+  const boundedError = limitInspectionFeedback(observation.stderr, maxLength)
+  if (!bounded.outputTruncated && !boundedError.outputTruncated) return observation
+  return {
+    ...observation,
+    stdout: bounded.stdout,
+    stderr: boundedError.stdout,
+    outputTruncated: true,
+  }
+}
+
+function normalizeOutputLength(value: number | undefined): number | undefined {
+  if (value === undefined) return undefined
+  if (value === Number.POSITIVE_INFINITY) return undefined
+  return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
+}
+
+async function withInspectionTimeout(timeout: number, callerSignal: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<ShellObservation | undefined>, command: string, cwd?: string) {
+  const controller = new AbortController()
+  const signal = callerSignal ? AbortSignal.any([callerSignal, controller.signal]) : controller.signal
+  if (!Number.isFinite(timeout) || timeout < 0) return await run(signal)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let removeCallerAbortListener: (() => void) | undefined
+  try {
+    const callerCancellation = callerSignal
+      ? new Promise<never>((_, reject) => {
+        const rejectOnAbort = () => reject(callerSignal.reason)
+        if (callerSignal.aborted) rejectOnAbort()
+        else {
+          callerSignal.addEventListener("abort", rejectOnAbort, { once: true })
+          removeCallerAbortListener = () => callerSignal.removeEventListener("abort", rejectOnAbort)
+        }
+      })
+      : undefined
+    return await Promise.race([
+      run(signal),
+      ...(callerCancellation ? [callerCancellation] : []),
+      new Promise<ShellObservation>((resolve) => {
+        timer = setTimeout(() => {
+          resolve({ command, cwd, event: "command_timed_out", exitCode: null, stderr: `[vitehub] Workspace shell command timed out after ${timeout}ms.`, stdout: "", timedOut: true, workspaceGuardrail: { kind: "timeout" } })
+          controller.abort(new Error("Workspace inspection preflight timed out."))
+        }, timeout)
+      }),
+    ])
+  }
+  finally {
+    if (timer) clearTimeout(timer)
+    removeCallerAbortListener?.()
+  }
+}
+
+function workspaceSessionPaths(segments: WorkspaceInspectionCommandSegment[], cwd = workspaceMountPoint): string[] | undefined {
   try {
     const paths = new Set<string>()
     let currentCwd = cwd
-    for (const segment of analyzeWorkspaceInspectionCommand(command)) {
+    for (const segment of segments) {
       const words = segment.words
       if (words[0] === "cd") {
         const path = words[1] || workspaceMountPoint
@@ -82,9 +173,9 @@ function workspaceSessionPaths(command: string, cwd = workspaceMountPoint): stri
   }
 }
 
-function preflightPipedSearchWithoutPath(command: string, broadSearchPaths: string[] = []): ShellObservation | undefined {
+function preflightPipedSearchWithoutPath(segments: WorkspaceInspectionCommandSegment[], broadSearchPaths: string[] = []): ShellObservation | undefined {
   try {
-    for (const segment of analyzeWorkspaceInspectionCommand(command)) {
+    for (const segment of segments) {
       if (segment.separatorAfter !== "|" || segment.paths.length) continue
       const name = segment.words[0]
       if (name === "rg" || name === "grep") return broadWorkspaceSearchFeedback(broadSearchPaths)
@@ -95,34 +186,61 @@ function preflightPipedSearchWithoutPath(command: string, broadSearchPaths: stri
   }
 }
 
-function usesWorkspaceNetworkGrant(command: string) {
+async function usesWorkspaceNetworkGrant(command: string) {
   try {
-    return analyzeWorkspaceInspectionCommand(command)
-      .some(segment => workspaceExecutable(segment.words)?.name === "curl")
+    const { Bash } = await import("just-bash/browser")
+    return containsCurlCommand(new Bash({ commands: [] }).transform(command).ast)
   }
   catch {
     return false
   }
 }
 
-async function preflightWorkspaceInspectionCommand(command: string, fs: WorkspaceShellFileSystem, broadSearchPaths: string[] = [], cwd = workspaceMountPoint): Promise<ShellObservation | undefined> {
+function containsCurlCommand(node: object): boolean {
+  if ("type" in node && node.type === "SimpleCommand") {
+    const { name } = node as SimpleCommandNode
+    if (name && staticCommandWord(name.parts) === "curl") return true
+  }
+  return Object.values(node).some(value => value && typeof value === "object" && containsCurlCommand(value))
+}
+
+function staticCommandWord(parts: WordNode["parts"]): string | undefined {
+  let word = ""
+  for (const part of parts) {
+    if (part.type === "Literal" || part.type === "SingleQuoted" || part.type === "Escaped") word += part.value
+    else if (part.type === "DoubleQuoted") {
+      const quoted = staticCommandWord(part.parts)
+      if (quoted === undefined) return undefined
+      word += quoted
+    }
+    else return undefined
+  }
+  return word
+}
+
+async function preflightWorkspaceInspectionCommand(segments: WorkspaceInspectionCommandSegment[], fs: WorkspaceShellFileSystem, broadSearchPaths: string[] = [], cwd = workspaceMountPoint, signal?: AbortSignal): Promise<ShellObservation | undefined> {
   try {
-    for await (const { segment, cwd: segmentCwd } of walkWorkspaceInspectionCommand(command, fs, cwd)) {
+    for await (const { segment, cwd: segmentCwd } of walkWorkspaceInspectionCommand(segments, fs, cwd, signal)) {
+      throwIfAborted(signal)
       if (isBroadWorkspaceSearch(segment, broadSearchPaths, segmentCwd)) return broadWorkspaceSearchFeedback(broadSearchPaths)
     }
   }
   catch {
+    throwIfAborted(signal)
     return undefined
   }
 }
 
-async function preflightMissingWorkspacePath(command: string, fs: WorkspaceShellFileSystem, cwd = workspaceMountPoint): Promise<ShellObservation | undefined> {
+async function preflightMissingWorkspacePath(command: string, segments: WorkspaceInspectionCommandSegment[], fs: WorkspaceShellFileSystem, cwd = workspaceMountPoint, signal?: AbortSignal): Promise<ShellObservation | undefined> {
   try {
-    for await (const { segment, cwd: segmentCwd } of walkWorkspaceInspectionCommand(command, fs, cwd)) {
+    for await (const { segment, cwd: segmentCwd } of walkWorkspaceInspectionCommand(segments, fs, cwd, signal)) {
+      throwIfAborted(signal)
       for (const path of segment.paths) {
         if (!isConcreteWorkspacePath(path)) continue
         const resolvedPath = resolveWorkspaceShellPath(segmentCwd, path)
-        if (await fs.exists(resolvedPath)) continue
+        const exists = await fs.exists(resolvedPath)
+        throwIfAborted(signal)
+        if (exists) continue
         if (segment.separatorAfter === "||") continue
         return missingWorkspacePathFeedback(command, resolvedPath)
       }
@@ -130,15 +248,17 @@ async function preflightMissingWorkspacePath(command: string, fs: WorkspaceShell
     }
   }
   catch {
+    throwIfAborted(signal)
     return undefined
   }
 }
 
-async function* walkWorkspaceInspectionCommand(command: string, fs: WorkspaceShellFileSystem, cwd: string) {
+async function* walkWorkspaceInspectionCommand(segments: WorkspaceInspectionCommandSegment[], fs: WorkspaceShellFileSystem, cwd: string, signal?: AbortSignal) {
   let currentCwd = cwd
   let skipAndChain = false
   let skipOrChain = false
-  for (const segment of analyzeWorkspaceInspectionCommand(command)) {
+  for (const segment of segments) {
+    throwIfAborted(signal)
     if (skipAndChain) {
       skipAndChain = segment.separatorAfter === "&&"
       continue
@@ -153,6 +273,7 @@ async function* walkWorkspaceInspectionCommand(command: string, fs: WorkspaceShe
       if (!isWorkspacePathCandidate(path)) continue
       const resolvedPath = resolveWorkspaceShellPath(currentCwd, path)
       const directory = await workspacePathIsDirectory(fs, resolvedPath)
+      throwIfAborted(signal)
       if (segment.separatorAfter === "&&" && !directory) skipAndChain = true
       if (segment.separatorAfter === "||" && directory) skipOrChain = true
       if (directory) {
@@ -162,6 +283,10 @@ async function* walkWorkspaceInspectionCommand(command: string, fs: WorkspaceShe
     }
     yield { segment, cwd: currentCwd }
   }
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  signal?.throwIfAborted()
 }
 
 async function workspacePathIsDirectory(fs: WorkspaceShellFileSystem, path: string) {
@@ -189,7 +314,7 @@ function missingWorkspacePathFeedback(command: string, resolvedPath: string): Sh
   }
 }
 
-function isBroadWorkspaceSearch(segment: ReturnType<typeof analyzeWorkspaceInspectionCommand>[number], broadSearchPaths: string[] = [], cwd = workspaceMountPoint) {
+function isBroadWorkspaceSearch(segment: WorkspaceInspectionCommandSegment, broadSearchPaths: string[] = [], cwd = workspaceMountPoint) {
   const name = segment.words[0]
   if (name === "rg" || name === "grep") {
     const paths = segment.paths
@@ -231,11 +356,11 @@ function isBroadWorkspacePath(path: string, broadSearchPaths: string[] = [], cwd
   return normalized === "." || broadSearchPaths.includes(normalized)
 }
 
-function searchNoMatchFeedback(command: string, result: ShellObservation, broadSearchPaths: string[] = [], cwd = workspaceMountPoint) {
+function searchNoMatchFeedback(segments: WorkspaceInspectionCommandSegment[], result: ShellObservation, broadSearchPaths: string[] = [], cwd = workspaceMountPoint) {
   if (result.exitCode !== 1 || result.stderr || result.stdout) return ""
   try {
     let currentCwd = cwd
-    for (const segment of analyzeWorkspaceInspectionCommand(command)) {
+    for (const segment of segments) {
       const words = segment.words
       if (words[0] === "cd") {
         const path = words[1] || workspaceMountPoint
@@ -247,7 +372,11 @@ function searchNoMatchFeedback(command: string, result: ShellObservation, broadS
         continue
       }
       const paths = segment.paths
-      const hasBroadPath = paths.some(path => isBroadWorkspacePath(path, broadSearchPaths, currentCwd))
+      const hasBroadPath = paths.some(path => {
+        const resolved = cleanWorkspaceShellPath(resolvedWorkspaceCwd(currentCwd, path))
+        return isBroadWorkspacePath(path, broadSearchPaths, currentCwd)
+          || broadSearchPaths.some(root => resolved.startsWith(`${cleanWorkspaceShellPath(root)}/`))
+      })
       if (!hasBroadPath) {
         if (segment.separatorAfter === "&&") return ""
         continue
@@ -264,26 +393,29 @@ function searchNoMatchFeedback(command: string, result: ShellObservation, broadS
   return ""
 }
 
-function preflightUnsupportedWorkspaceCommand(command: string, commands?: string[], strictProvider = false): ShellObservation | undefined {
-  const syntax = preflightUnsupportedWorkspaceSyntax(command, commands, strictProvider)
+function preflightUnsupportedWorkspaceCommand(command: string, segments: WorkspaceInspectionCommandSegment[], commands?: string[], strictDriver = false): ShellObservation | undefined {
+  const syntax = preflightUnsupportedWorkspaceSyntax(command, segments, commands, strictDriver)
   if (syntax) return syntax
-  if (!strictProvider && usesCompoundShellSyntax(command)) return undefined
+  if (!strictDriver && (usesShellSubstitution(command) || usesCompoundShellSyntax(segments))) return undefined
   if (!commands) return undefined
   const allowed = new Set([...commands, "cd", "false", "true"])
-  for (const segment of analyzeWorkspaceInspectionCommand(command)) {
+  for (const segment of segments) {
     const executable = workspaceExecutable(segment.words)
     if (!executable || allowed.has(executable.name)) continue
     return unsupportedWorkspaceCommandFeedback(command, executable.name, commands)
   }
 }
 
-function preflightUnsupportedWorkspaceSyntax(command: string, commands?: string[], strictProvider = false): ShellObservation | undefined {
+function preflightUnsupportedWorkspaceSyntax(command: string, segments: WorkspaceInspectionCommandSegment[], commands?: string[], strictDriver = false): ShellObservation | undefined {
+  if (segments.some(segment => segment.invalid)) {
+    return unsupportedWorkspaceCommandFeedback(command, "invalid shell syntax", commands)
+  }
   if (usesShellSubstitution(command)) {
-    if (strictProvider || commands) return unsupportedWorkspaceCommandFeedback(command, "shell substitution", commands)
+    if (strictDriver) return unsupportedWorkspaceCommandFeedback(command, "shell substitution", commands)
     return undefined
   }
-  if (usesCompoundShellSyntax(command)) {
-    if (strictProvider) return unsupportedWorkspaceCommandFeedback(command, "compound shell syntax", commands)
+  if (usesCompoundShellSyntax(segments)) {
+    if (strictDriver) return unsupportedWorkspaceCommandFeedback(command, "compound shell syntax", commands)
     return undefined
   }
 }
@@ -343,9 +475,8 @@ function workspaceExecutable(words: string[]) {
   }
 }
 
-function usesCompoundShellSyntax(command: string) {
-  return analyzeWorkspaceInspectionCommand(command)
-    .some(segment => isCompoundShellSyntaxWord(segment.words[0] || ""))
+function usesCompoundShellSyntax(segments: WorkspaceInspectionCommandSegment[]) {
+  return segments.some(segment => isCompoundShellSyntaxWord(segment.words[0] || ""))
 }
 
 function isCompoundShellSyntaxWord(word: string) {

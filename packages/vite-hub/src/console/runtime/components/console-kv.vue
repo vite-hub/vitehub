@@ -1,19 +1,24 @@
 <script setup lang="ts">
-import type { TableColumn, TableRow } from "@nuxt/ui";
+import { Status } from "@vite-hub/ui";
 import type { LocationQueryValue } from "vue-router";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { appendUniqueConsoleKeys, requestConsole } from "../client/request";
+import { queryText, useConsoleQuery } from "../client/route-query";
+import { useConsoleToast } from "../client/toast";
+import { isConsoleSectionReadOnly } from "../client/read-only";
 import { rememberConsoleSection } from "../sections";
-import ConsoleFrame from "./console-frame.vue";
+import { consoleBytes } from "../client/format";
+import ConsolePageHeader from "./console-page-header.vue";
+import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
+import ConsoleState from "./console-state.vue";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
+import ConsoleConfirm from "./console-confirm.vue";
 
 interface KVListResponse {
   cursor?: string;
-  error?: string;
-  errorCode?: "cursor_expired";
   keys: string[];
   limit: number;
   prefix: string;
@@ -22,18 +27,16 @@ interface KVListResponse {
 }
 
 interface KVValueResponse {
+  editable?: boolean;
   found: boolean;
+  /** `unknown`: the key may expire, and the store cannot say when. */
+  expiry?: "unknown";
   format?: "json" | "text";
   key: string;
   store: string;
   truncated?: boolean;
   type?: string;
   value?: string;
-}
-
-interface KVRow {
-  key: string;
-  store: string;
 }
 
 const props = defineProps<{
@@ -57,23 +60,41 @@ const valueLoading = ref(false);
 const listError = ref<unknown>();
 const valueError = ref<unknown>();
 const loadedStore = ref<string>();
+const toast = useConsoleToast();
+/** The access may only read KV (`"kv:read"`), so the page offers no edit or delete. */
+const readOnly = ref(false);
+const editing = ref(false);
+const editText = ref("");
+/** Seconds until the edited key expires. Empty: no expiry. */
+const editTtl = ref("");
+const editError = ref<string>();
+const saving = ref(false);
+const removeOpen = ref(false);
+const removing = ref(false);
 let listRequest: AbortController | undefined;
 let valueRequest: AbortController | undefined;
 let applyingRouteSelection = false;
 
 const storeItems = computed(() => stores.value.map((store) => ({ label: store, value: store })));
-const tableRows = computed<KVRow[]>(() =>
-  keys.value.map((key) => ({ key, store: selectedStore.value })),
-);
-const columns: TableColumn<KVRow>[] = [
-  { accessorKey: "key", header: "Key" },
-  { accessorKey: "store", header: "Store" },
-];
-const tableMeta = computed(() => ({
-  class: {
-    tr: (row: TableRow<KVRow>) => (row.original.key === selectedKey.value ? "bg-elevated/60" : ""),
-  },
-}));
+/** The KV route truncates large values at this size. */
+const valueLimit = 256 * 1024;
+// The filter lives in the URL with the store and key, so a reload or a shared link opens the same view.
+const { q: keyFilter } = useConsoleQuery({ q: queryText() });
+function clearKeyFilter(): void {
+  keyFilter.value = "";
+}
+// The filter narrows the loaded keys. Load more to search further in a large store.
+const visibleKeys = computed(() => {
+  const filter = keyFilter.value.trim().toLowerCase();
+  return filter ? keys.value.filter(key => key.toLowerCase().includes(filter)) : keys.value;
+});
+const keyCount = computed(() => `${keys.value.length}${nextCursor.value ? "+" : ""} ${keys.value.length === 1 && !nextCursor.value ? "key" : "keys"}`);
+// The namespace before the last `:`, such as `cache:nitro:`, shows dimmed so the last segment reads first.
+function keyPrefix(key: string): string {
+  const index = key.lastIndexOf(":");
+  return index > 0 && index < key.length - 1 ? key.slice(0, index + 1) : "";
+}
+const valueFormat = computed(() => [selectedValue.value?.type, selectedValue.value?.format?.toUpperCase()].filter(Boolean).join(" · "));
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value instanceof Object && !Array.isArray(value)
@@ -91,27 +112,17 @@ function parseList(value: unknown): KVListResponse {
     throw viteHubErrorDiagnostics.VITE_HUB_R0103({ message: "The Console returned an invalid KV key list." });
   }
   return {
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Console responses are untrusted JSON.
     cursor: typeof source.cursor === "string" ? source.cursor : undefined,
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Console responses are untrusted JSON.
-    error: typeof source.error === "string" ? source.error : undefined,
-    errorCode: source.errorCode === "cursor_expired" ? source.errorCode : undefined,
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Console responses are untrusted JSON, so validate every key before rendering it.
     keys: source.keys.filter((key): key is string => typeof key === "string"),
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Console responses are untrusted JSON, so validate the optional limit at this boundary.
-    limit: typeof source.limit === "number" ? source.limit : 200,
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Console responses are untrusted JSON, so validate the optional prefix at this boundary.
+    limit: typeof source.limit === "number" ? source.limit : 100,
     prefix: typeof source.prefix === "string" ? source.prefix : "",
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Console responses are untrusted JSON, so validate the selected store at this boundary.
     store: typeof source.store === "string" ? source.store : "default",
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Console responses are untrusted JSON, so validate every store identity before rendering it.
     stores: source.stores.filter((store): store is string => typeof store === "string"),
   };
 }
 
 function parseValue(value: unknown): KVValueResponse {
   const source = record(value);
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Console responses are untrusted JSON, so validate required key and store identities at this boundary.
   if (!source || typeof source.key !== "string" || typeof source.store !== "string") {
     throw viteHubErrorDiagnostics.VITE_HUB_R0104({ message: "The Console returned an invalid KV value." });
   }
@@ -121,12 +132,83 @@ function parseValue(value: unknown): KVValueResponse {
     store: source.store,
   };
   if (source.format === "json" || source.format === "text") parsed.format = source.format;
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Console responses are untrusted JSON, so validate the optional type label at this boundary.
   if (typeof source.type === "string") parsed.type = source.type;
-  // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Console responses are untrusted JSON, so validate the optional serialized value at this boundary.
   if (typeof source.value === "string") parsed.value = source.value;
   if (source.truncated === true) parsed.truncated = true;
+  parsed.editable = source.editable === true;
+  if (source.expiry === "unknown") parsed.expiry = source.expiry;
   return parsed;
+}
+
+/** ViteHub keeps its own state under `vitehub:`. The keys can be read here, not changed. */
+const reserved = computed(() => (selectedValue.value?.key ?? "").replaceAll(/[/\\]/g, ":").replace(/^:+/, "").toLowerCase().startsWith("vitehub:"));
+
+/** Only complete previews that round-trip through text/JSON can be edited. */
+const editable = computed(() => {
+  const value = selectedValue.value;
+  return Boolean(value?.found && value.editable) && !value?.truncated && !reserved.value && !readOnly.value;
+});
+
+function startEdit(): void {
+  editText.value = selectedValue.value?.value ?? "";
+  editTtl.value = "";
+  editError.value = undefined;
+  editing.value = true;
+}
+
+/** A string stays text. Any other type is written as the JSON that the editor shows. */
+function editedValue(): unknown {
+  if (selectedValue.value?.type === "string") return editText.value;
+  try {
+    return JSON.parse(editText.value);
+  } catch {
+    throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_JSON_INVALID({ subject: "This value" });
+  }
+}
+
+async function saveEdit(): Promise<void> {
+  const key = selectedKey.value;
+  const store = selectedStore.value;
+  if (key === undefined || saving.value) return;
+  saving.value = true;
+  editError.value = undefined;
+  try {
+    const value = editedValue();
+    const ttl = editTtl.value.trim() === "" ? undefined : Number(editTtl.value);
+    if (ttl !== undefined && !(Number.isFinite(ttl) && ttl > 0)) {
+      editError.value = "Expires in must be a positive number of seconds, or empty for no expiry.";
+      return;
+    }
+    await requestConsole(props.kvBase, { body: { action: "set", key, store, ...(ttl === undefined ? {} : { ttl }), value }, method: "POST" });
+    toast.show({ title: "Value saved" });
+    if (selectedKey.value === key && selectedStore.value === store) {
+      editing.value = false;
+      await loadValue(key);
+    }
+  } catch (error) {
+    editError.value = errorMessage(error) ?? "The Console could not save this value.";
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function confirmRemove(): Promise<void> {
+  const key = selectedKey.value;
+  if (key === undefined || removing.value) return;
+  removing.value = true;
+  try {
+    await requestConsole(props.kvBase, { body: { action: "delete", key, store: selectedStore.value }, method: "POST" });
+    removeOpen.value = false;
+    toast.show({ title: "Key deleted" });
+    selectedKey.value = undefined;
+    syncRouteSelection();
+    await loadKeys();
+  } catch (error) {
+    removeOpen.value = false;
+    toast.error(errorMessage(error) ?? "The Console could not delete this key.");
+  } finally {
+    removing.value = false;
+  }
 }
 
 function errorMessage(error: unknown): string | undefined {
@@ -141,6 +223,7 @@ async function loadValue(key = selectedKey.value): Promise<void> {
   valueRequest?.abort();
   selectedValue.value = undefined;
   valueError.value = undefined;
+  editing.value = false;
   if (key === undefined) return;
   const controller = new AbortController();
   valueRequest = controller;
@@ -196,11 +279,6 @@ async function loadKeys(
     );
     if (listRequest !== controller) return;
     stores.value = value.stores;
-    if (value.error) {
-      const error = viteHubErrorDiagnostics.VITE_HUB_R0105({ message: value.error });
-      if (value.errorCode) Object.assign(error, { code: value.errorCode });
-      throw error;
-    }
     keys.value = options.append ? appendUniqueConsoleKeys(keys.value, value.keys) : value.keys;
     nextCursor.value = value.cursor;
     listError.value = undefined;
@@ -221,7 +299,7 @@ async function loadKeys(
         options.append === true &&
         error instanceof Object &&
         "code" in error &&
-        error.code === "cursor_expired";
+        error.code === "KV_INVALID_CURSOR";
       if (!retryExpiredCursor) listError.value = error;
     }
   } finally {
@@ -237,10 +315,6 @@ async function selectKey(key: string): Promise<void> {
   selectedKey.value = key;
   syncRouteSelection();
   await loadValue(key);
-}
-
-function selectRow(_event: Event, row: TableRow<KVRow>): void {
-  void selectKey(row.original.key);
 }
 
 async function refresh(): Promise<void> {
@@ -313,6 +387,7 @@ async function applyRouteSelection(): Promise<void> {
 }
 
 onMounted(() => {
+  void isConsoleSectionReadOnly(props.sectionsBase, "kv").then((value) => { readOnly.value = value; });
   rememberConsoleSection("kv");
   if (queryString(route.query.store) !== undefined) {
     void applyRouteSelection();
@@ -331,8 +406,6 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <ConsoleFrame active="kv" :sections-base="sectionsBase">
-
     <ConsoleSearch
       :agents-base="agentsBase"
       :definitions-base="definitionsBase"
@@ -341,151 +414,118 @@ onBeforeUnmount(() => {
       :sections-base="sectionsBase"
     />
 
-    <UDashboardPanel id="kv-value" :ui="{ body: 'min-h-0 overflow-hidden p-0 gap-0' }">
-      <template #header>
-        <UDashboardNavbar
-          title="KV"
-          :toggle="false"
-          :ui="{ root: 'border-b border-default' }"
-        >
-          <template #right>
-            <span class="hidden text-xs text-muted sm:inline"
-              >{{ keys.length }} {{ keys.length === 1 ? "key" : "keys" }}</span
-            >
-            <USelect
-              v-if="stores.length > 1"
-              v-model="selectedStore"
-              class="w-36"
-              :items="storeItems"
-              aria-label="KV store"
-            />
-            <span v-else class="hidden font-mono text-xs text-muted sm:inline">{{
-              selectedStore
-            }}</span>
-            <UTooltip text="Refresh keys">
-              <UButton
-                aria-label="Refresh keys"
-                color="neutral"
-                icon="i-ph-arrows-clockwise-light"
-                size="xs"
-                variant="ghost"
-                :loading="listLoading || valueLoading"
-                @click="refresh"
-              />
-            </UTooltip>
-            <UBadge color="neutral" label="Read-only" size="sm" variant="subtle" />
-          </template>
-        </UDashboardNavbar>
-      </template>
+    <UDashboardPanel id="kv-value">
+      <ConsolePageHeader title="KV" :description="stores.length > 1 ? undefined : selectedStore" :toggle="false">
+        <template #right>
+                    <UTooltip text="Refresh keys">
+            <UButton aria-label="Refresh keys" icon="i-lucide-refresh-cw" variant="ghost" :loading="listLoading || valueLoading" @click="refresh" />
+          </UTooltip>
+        </template>
+      </ConsolePageHeader>
+      <ConsolePageToolbar v-if="stores.length > 1 || keys.length">
+        <USelect v-if="stores.length > 1" v-model="selectedStore" class="w-40" :items="storeItems" aria-label="KV store" />
+        <UInput v-model="keyFilter" class="w-full sm:w-64" icon="i-lucide-search" placeholder="Filter loaded keys…" aria-label="Filter loaded keys" />
+        <span class="ms-auto text-xs text-muted tabular-nums" aria-live="polite">{{ keyFilter.trim() ? `${visibleKeys.length} of ${keyCount}` : keyCount }}</span>
+      </ConsolePageToolbar>
 
-      <template #body>
-        <main class="min-h-0 flex-1 overflow-y-auto">
-          <UAlert
-            v-if="errorMessage(listError)"
-            class="m-3"
-            color="error"
-            variant="subtle"
-            icon="i-ph-cloud-slash-light"
-            title="Could not load keys"
-            :description="errorMessage(listError)"
-            :actions="[
-              { label: 'Try again', icon: 'i-ph-arrows-clockwise-light', onClick: refresh },
-            ]"
+      <ConsoleState v-if="listError" :error="listError" title="Could not load keys" :retry="refresh" />
+      <div v-else class="flex min-h-0 flex-1 flex-col md:flex-row">
+        <nav class="flex max-h-[40vh] min-h-0 shrink-0 flex-col overflow-y-auto border-b border-default p-2 md:max-h-none md:w-80 md:border-r md:border-b-0" aria-label="Keys">
+          <template v-if="listLoading && !keys.length">
+            <USkeleton v-for="index in 8" :key="index" class="my-0.5 h-8 rounded-md" />
+          </template>
+          <template v-else-if="visibleKeys.length">
+            <button
+              v-for="key in visibleKeys"
+              :key="key"
+              type="button"
+              class="vitehub-console__section-link shrink-0 text-start"
+              :aria-current="key === selectedKey ? 'true' : undefined"
+              :title="key"
+              @click="selectKey(key)"
+            >
+              <span class="flex min-w-0 flex-1 font-mono text-xs">
+                <span v-if="keyPrefix(key)" class="min-w-0 truncate text-dimmed">{{ keyPrefix(key) }}</span>
+                <span class="max-w-[80%] shrink-0 truncate">{{ key.slice(keyPrefix(key).length) || "(empty key)" }}</span>
+              </span>
+            </button>
+            <UButton v-if="nextCursor" class="mt-1 self-start" label="Load more" variant="ghost" :loading="listLoading" @click="loadMore" />
+          </template>
+          <UEmpty
+            v-else-if="keys.length"
+            variant="naked"
+            size="xs"
+            icon="i-lucide-search"
+            :title="`No loaded keys match “${keyFilter.trim()}”`"
+            description="The filter checks only the keys that loaded."
+            :actions="[{ label: 'Clear filter', variant: 'ghost', onClick: clearKeyFilter }]"
           />
-          <template v-else>
-            <UTable
-              :columns="columns"
-              :data="tableRows"
-              empty="No keys in this store."
-              :loading="listLoading"
-              :meta="tableMeta"
-              sticky="header"
-              :on-select="selectRow"
-              :ui="{
-                root: 'max-h-[42vh] border-b border-default',
-                tr: 'outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary',
-              }"
-            >
-              <template #key-cell="{ row }">
-                <span class="flex min-w-0 items-center gap-2 font-mono text-xs text-highlighted">
-                  <UIcon name="i-ph-key-light" class="size-3.5 shrink-0 text-muted opacity-65" />
-                  <span class="truncate">{{ row.original.key || "(empty key)" }}</span>
-                </span>
-              </template>
-              <template #store-cell="{ row }">
-                <span class="font-mono text-[11px] text-muted">{{ row.original.store }}</span>
-              </template>
-            </UTable>
-            <div v-if="nextCursor" class="border-b border-default px-3 py-2">
-              <UButton
-                color="neutral"
-                label="Load more"
-                size="xs"
-                variant="ghost"
-                :loading="listLoading"
-                @click="loadMore"
-              />
-            </div>
-          </template>
+          <UEmpty v-else variant="naked" size="xs" icon="i-lucide-key-round" title="No keys yet" description="Keys show here when the application writes them." />
+        </nav>
 
-          <div v-if="valueLoading && !selectedValue" class="flex h-24 items-center justify-center">
-            <UIcon
-              name="i-ph-circle-notch-light"
-              class="size-4 animate-spin text-muted opacity-70"
-            />
+        <section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Value">
+          <div v-if="valueLoading && !selectedValue" class="grid gap-2 p-4" aria-busy="true">
+            <USkeleton class="h-4 w-56" />
+            <USkeleton v-for="index in 6" :key="index" class="h-3.5" :class="index % 2 ? 'w-2/3' : 'w-1/2'" />
           </div>
-          <UAlert
-            v-else-if="errorMessage(valueError)"
-            class="m-3"
-            color="error"
-            variant="subtle"
-            icon="i-ph-cloud-slash-light"
-            title="Could not load this value"
-            :description="errorMessage(valueError)"
-            :actions="[
-              {
-                label: 'Try again',
-                icon: 'i-ph-arrows-clockwise-light',
-                onClick: () => loadValue(),
-              },
-            ]"
-          />
-          <UAlert
+          <ConsoleState v-else-if="valueError" :error="valueError" title="Could not load this value" :retry="() => loadValue()" />
+          <UEmpty
             v-else-if="selectedValue && !selectedValue.found"
-            class="m-3"
-            color="warning"
-            variant="subtle"
-            icon="i-ph-key-light"
-            title="Key no longer exists"
-            description="Refresh the table to load the current store contents."
+            variant="naked"
+            class="flex-1 py-16"
+            icon="i-lucide-key-round"
+            title="This key no longer exists"
+            description="Someone deleted it after the list loaded. Refresh to load the current keys."
+            :actions="[{ label: 'Refresh', icon: 'i-lucide-refresh-cw', color: 'neutral', variant: 'outline', onClick: refresh }]"
           />
-          <section v-else-if="selectedValue" class="min-w-0">
-            <header
-              class="flex min-h-11 flex-wrap items-center gap-x-4 gap-y-1 border-b border-default px-3 py-2"
-            >
-              <h2 class="min-w-0 flex-1 truncate font-mono text-xs font-medium text-highlighted">
+          <template v-else-if="selectedValue">
+            <header class="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b border-default px-4 py-2">
+              <h2 class="min-w-0 flex-1 truncate font-mono text-xs font-medium text-highlighted" :title="selectedValue.key">
                 {{ selectedValue.key || "(empty key)" }}
               </h2>
-              <span class="font-mono text-[10px] uppercase tracking-[.08em] text-muted">{{
-                selectedValue.type
-              }}</span>
-              <span class="font-mono text-[10px] uppercase tracking-[.08em] text-muted">{{
-                selectedValue.format
-              }}</span>
-              <UBadge
-                v-if="selectedValue.truncated"
-                color="warning"
-                label="Truncated at 256 KiB"
-                size="sm"
-                variant="subtle"
-              />
+              <Status v-if="selectedValue.truncated" tone="warning" :label="`Truncated at ${consoleBytes(valueLimit)}`" />
+              <span v-if="valueFormat" class="text-xs text-muted">{{ valueFormat }}</span>
+              <template v-if="!editing">
+                <UTooltip :text="editable ? 'Edit value' : readOnly ? 'This access can only read KV' : reserved ? 'ViteHub keeps this key for itself' : 'Bytes and cut values are read only'">
+                  <UButton aria-label="Edit value" icon="i-lucide-pencil" variant="ghost" :disabled="!editable" @click="startEdit" />
+                </UTooltip>
+                <UTooltip text="Delete key">
+                  <UButton aria-label="Delete key" color="error" icon="i-lucide-trash-2" variant="ghost" :disabled="reserved || readOnly" @click="removeOpen = true" />
+                </UTooltip>
+              </template>
             </header>
-            <pre
-              class="min-h-48 overflow-auto p-4 font-mono text-xs leading-5 text-toned"
-            ><code>{{ selectedValue.value }}</code></pre>
-          </section>
-        </main>
-      </template>
+            <div v-if="editing" class="flex min-h-0 flex-1 flex-col gap-2 p-4">
+              <UTextarea v-model="editText" class="min-h-0 flex-1 items-stretch" :rows="12" :ui="{ base: 'font-mono' }" aria-label="Value" autofocus />
+              <div class="flex flex-wrap items-center gap-2">
+                <UInput v-model="editTtl" class="w-40" type="number" min="1" placeholder="No expiry" aria-label="Expires in seconds" />
+                <span class="text-xs text-muted">Expires in seconds</span>
+              </div>
+              <p v-if="selectedValue.expiry === 'unknown'" class="text-xs text-warning" role="status">
+                This store cannot report when the key expires. Saving replaces the value and removes any expiry unless you set one here.
+              </p>
+              <p v-if="editError" class="text-xs text-error" role="alert">{{ editError }}</p>
+              <div class="flex justify-end gap-2">
+                <UButton label="Cancel" variant="ghost" :disabled="saving" @click="editing = false" />
+                <UButton label="Save" :loading="saving" @click="saveEdit" />
+              </div>
+            </div>
+            <pre v-else class="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-5 text-toned"><code>{{ selectedValue.value }}</code></pre>
+          </template>
+          <UEmpty
+            v-else-if="!listLoading"
+            variant="naked"
+            class="flex-1 py-16"
+            icon="i-lucide-database"
+            :title="keys.length ? 'No key selected' : 'This store is empty'"
+            :description="keys.length ? 'Choose a key to see its value.' : 'Keys show here when the application writes them.'"
+          />
+        </section>
+      </div>
     </UDashboardPanel>
-  </ConsoleFrame>
+
+    <ConsoleConfirm v-model:open="removeOpen" title="Delete this key?" confirm-label="Delete" destructive :loading="removing" @confirm="confirmRemove">
+      <p>
+        <span class="font-mono text-xs text-highlighted">{{ selectedKey || "(empty key)" }}</span> is deleted from the store <span class="font-medium">{{ selectedStore }}</span>. This cannot be undone.
+      </p>
+    </ConsoleConfirm>
 </template>

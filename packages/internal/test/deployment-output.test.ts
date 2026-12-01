@@ -1,12 +1,12 @@
 import { existsSync, renameSync, rmSync } from "node:fs"
 import { spawnSync } from "node:child_process"
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
 import { tmpdir } from "node:os"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { bundleEsmEntry } from "../src/build/esbuild.ts"
+import { bundleEsmEntry } from "../src/build/rolldown.ts"
 import { removeProviderOutputArtifactDir } from "../src/build/provider-output-sources.ts"
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -14,8 +14,8 @@ vi.mock("node:fs", async (importOriginal) => {
   return { ...actual, renameSync: vi.fn(actual.renameSync), rmSync: vi.fn(actual.rmSync) }
 })
 
-vi.mock("../src/build/esbuild.ts", async importOriginal => ({
-  ...await importOriginal<typeof import("../src/build/esbuild.ts")>(),
+vi.mock("../src/build/rolldown.ts", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/build/rolldown.ts")>(),
   bundleEsmEntry: vi.fn(async (_entry: string, outfile: string) => {
     await mkdir(dirname(outfile), { recursive: true })
     await writeFile(outfile, "export default {}\n", "utf8")
@@ -86,27 +86,41 @@ describe("provider deployment outputs", () => {
     const rootDir = await createTempProject()
     const sourceRootDir = join(rootDir, ".vitehub", "agent-generations", "one", "sources", "0")
     const { writeProviderDeploymentOutputs } = await import("../src/build/deployment-output.ts")
+    const actual = await vi.importActual<typeof import("../src/build/rolldown.ts")>("../src/build/rolldown.ts")
+    const bundles: string[] = []
+    vi.mocked(bundleEsmEntry).mockImplementation(async (entryFile, outfile, options) => {
+      await actual.bundleEsmEntry(entryFile, outfile, options)
+      bundles.push(await readFile(outfile, "utf8"))
+    })
+    await mkdir(sourceRootDir, { recursive: true })
+    await writeFile(join(rootDir, "context.md"), "project root context", "utf8")
+    await writeFile(join(sourceRootDir, "context.md"), "retained source context", "utf8")
+    const entry = join(rootDir, "entry.mjs")
+    await writeFile(entry, 'import context from "/context.md?raw"\nexport default { fetch: () => new Response(context) }\n', "utf8")
 
     await writeProviderDeploymentOutputs({
       clientOutDir: "dist/client",
       cloudflare: {
-        bundleEntry: join(rootDir, "cloudflare.mjs"),
+        bundleEntry: entry,
         bundleOptions: {},
         wranglerConfig: {},
       },
       netlify: {
-        functions: [{ bundleEntry: join(rootDir, "netlify.mjs"), bundleOptions: {}, functionName: "agent" }],
+        functions: [{ bundleEntry: entry, bundleOptions: {}, functionName: "agent" }],
       },
       rootDir,
       sourceRootDir,
       vercel: {
-        bundleEntry: join(rootDir, "vercel.mjs"),
+        bundleEntry: entry,
         bundleOptions: {},
       },
     })
 
-    expect(vi.mocked(bundleEsmEntry).mock.calls).toHaveLength(3)
-    expect(vi.mocked(bundleEsmEntry).mock.calls.every(([, , options]) => options?.rootDir === sourceRootDir)).toBe(true)
+    expect(bundles).toHaveLength(3)
+    for (const bundled of bundles) {
+      expect(bundled).toContain("retained source context")
+      expect(bundled).not.toContain("project root context")
+    }
   })
 
   it("preserves default output roots for omitted providers", async () => {
@@ -236,6 +250,8 @@ describe("provider deployment outputs", () => {
     })
 
     expect(existsSync(copiedBackup)).toBe(false)
+    expect(existsSync(join(rootDir, "dist", "client", relative(clientDir, cloudflareDir)))).toBe(false)
+    await expect(readFile(join(rootDir, "dist", "client", "index.html"), "utf8")).resolves.toBe("<!doctype html>\n")
   })
 
   it("backs up custom Cloudflare roots outside their client tree", async () => {
@@ -642,12 +658,12 @@ describe("provider deployment outputs", () => {
         bundleEntry: join(rootDir, "entry.mjs"),
         bundleOptions: {},
         function: { kind: "isolated", name: "__blob.func" },
-        functionConfig: { runtime: "nodejs22.x" },
+        functionConfig: { runtime: "nodejs24.x" },
       },
     })
 
     await expect(readFile(join(functionDir, ".vc-config.json"), "utf8").then(JSON.parse)).resolves.toEqual({
-      runtime: "nodejs22.x",
+      runtime: "nodejs24.x",
     })
   })
 
@@ -726,7 +742,7 @@ describe("provider deployment outputs", () => {
       createDefaultNetlifyOutputRoot,
       writeProviderDeploymentOutputs,
     } = await import("../src/build/deployment-output.ts")
-    const { bundleEsmEntry } = await import("../src/build/esbuild.ts")
+    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
     const netlifyDir = createDefaultNetlifyOutputRoot(rootDir)
     const siblingFunction = join(netlifyDir, "functions", "other.mjs")
     vi.mocked(bundleEsmEntry).mockClear()
@@ -756,7 +772,7 @@ describe("provider deployment outputs", () => {
           config: {
             name: "vitehub-agent",
             nodeBundler: "esbuild",
-            path: ["/api/_vitehub/agents/:agent/chat", "/api/_vitehub/agents/:agent/webhooks/:webhook"],
+            path: ["/_vitehub/agents/:agent/chat", "/_vitehub/agents/:agent/webhooks/:webhook"],
           },
           functionName: "vitehub-agent",
         }],
@@ -767,11 +783,10 @@ describe("provider deployment outputs", () => {
     const functionFile = join(netlifyDir, "functions", "vitehub-agent.mjs")
     await expect(readFile(siblingFunction, "utf8")).resolves.toBe("export default {}")
     await expect(readFile(functionFile, "utf8")).resolves.toContain("export const config = {")
-    await expect(readFile(functionFile, "utf8")).resolves.toContain("\"nodeBundler\": \"esbuild\"")
     expect(vi.mocked(bundleEsmEntry)).toHaveBeenCalledWith(
       join(rootDir, "agent.mjs"),
-      join(`${netlifyDir}.pending`, "functions", "vitehub-agent.mjs"),
-      { define: {}, format: "esm", minifyIdentifiers: true, platform: "node", rootDir, signal: undefined },
+      expect.any(String),
+      expect.objectContaining({ minifyIdentifiers: true, minifySyntax: true, minifyWhitespace: true }),
     )
     await expect(readFile(join(netlifyDir, "config.json"), "utf8").then(JSON.parse)).resolves.toEqual({
       edge_functions: [{ function: "vitehub-edge", path: "/edge" }],
@@ -1116,7 +1131,7 @@ describe("provider deployment outputs", () => {
     const serverEntry = join(serverDir, "index.mjs")
     await mkdir(serverDir, { recursive: true })
     await writeFile(serverEntry, "valid function")
-    await writeFile(join(serverDir, ".vc-config.json"), "{\"runtime\":\"nodejs22.x\"}\n")
+    await writeFile(join(serverDir, ".vc-config.json"), "{\"runtime\":\"nodejs24.x\"}\n")
     const catalog = createProviderOutputCatalog()
     contributeProviderDeploymentOutput(catalog, {
       owner: "agent",
@@ -1137,7 +1152,7 @@ describe("provider deployment outputs", () => {
     await expect(finalization).rejects.toThrow("Provider Output finalization reset")
 
     await expect(readFile(serverEntry, "utf8")).resolves.toBe("valid function")
-    await expect(readFile(join(serverDir, ".vc-config.json"), "utf8")).resolves.toBe("{\"runtime\":\"nodejs22.x\"}\n")
+    await expect(readFile(join(serverDir, ".vc-config.json"), "utf8")).resolves.toBe("{\"runtime\":\"nodejs24.x\"}\n")
     expect(existsSync(`${serverDir}.pending`)).toBe(false)
     expect(existsSync(`${serverDir}.previous`)).toBe(false)
   })
@@ -1156,7 +1171,7 @@ describe("provider deployment outputs", () => {
     await mkdir(staticDir, { recursive: true })
     await mkdir(join(rootDir, "dist", "client"), { recursive: true })
     await writeFile(serverEntry, "valid function")
-    await writeFile(join(serverDir, ".vc-config.json"), "{\"runtime\":\"nodejs22.x\"}\n")
+    await writeFile(join(serverDir, ".vc-config.json"), "{\"runtime\":\"nodejs24.x\"}\n")
     await writeFile(join(outputRoot, "config.json"), "{\"version\":2}\n")
     await writeFile(join(staticDir, "index.html"), "old static")
     await writeFile(join(rootDir, "dist", "client", "index.html"), "new static")
@@ -1172,7 +1187,7 @@ describe("provider deployment outputs", () => {
     })).rejects.toThrow("Provider output config must be a JSON object")
 
     await expect(readFile(serverEntry, "utf8")).resolves.toBe("valid function")
-    await expect(readFile(join(serverDir, ".vc-config.json"), "utf8")).resolves.toBe("{\"runtime\":\"nodejs22.x\"}\n")
+    await expect(readFile(join(serverDir, ".vc-config.json"), "utf8")).resolves.toBe("{\"runtime\":\"nodejs24.x\"}\n")
     await expect(readFile(join(outputRoot, "config.json"), "utf8")).resolves.toBe("{\"version\":2}\n")
     await expect(readFile(join(staticDir, "index.html"), "utf8")).resolves.toBe("old static")
     expect(existsSync(`${outputRoot}.pending`)).toBe(false)
@@ -1486,7 +1501,7 @@ describe("provider deployment outputs", () => {
       },
       clientOutDir: "dist/client",
       rootDir,
-    })).rejects.toThrow("Cloudflare output file conflicts with bundle outfile")
+    })).rejects.toMatchObject({ code: "INTERNAL_INVARIANT_FAILED", message: expect.stringContaining("the name of the bundle file") })
   })
 
   it("copies Vercel function runtime package dependency closures", async () => {
@@ -1621,6 +1636,189 @@ describe("provider deployment outputs", () => {
     expect(resolvePackages).not.toHaveBeenCalled()
   })
 
+  it("traces each Vercel runtime package once when several contributions need it", async () => {
+    vi.resetModules()
+    const rootDir = await createTempProject()
+    const traced: string[] = []
+    vi.doMock("@vercel/nft", () => ({
+      nodeFileTrace: vi.fn(async (_files: string[], options: { base: string }) => {
+        traced.push(relative(join(rootDir, "node_modules"), options.base))
+        return { fileList: new Set(["index.js"]) }
+      }),
+    }))
+
+    try {
+      const {
+        contributeProviderDeploymentOutput,
+        createDefaultVercelOutputRoot,
+        createProviderOutputCatalog,
+        finalizeProviderDeploymentOutputs,
+      } = await import("../src/build/deployment-output.ts")
+      const nodeModules = join(createDefaultVercelOutputRoot(rootDir), "functions", "__server.func", "node_modules")
+      for (const name of ["shared", "agent-only", "workspace-only"]) await writePackage(rootDir, name, { exports: { ".": "./index.js" } })
+      await mkdir(dirname(nodeModules), { recursive: true })
+      const catalog = createProviderOutputCatalog()
+      const contribute = (owner: "agent" | "workflow" | "workspace", names: string[]) => contributeProviderDeploymentOutput(catalog, {
+        owner,
+        rootDir,
+        write: async ({ addVercelRuntimePackages }) => {
+          addVercelRuntimePackages({ packages: () => names.map(name => ({ name })), rootDir })
+        },
+      })
+      contribute("agent", ["shared", "agent-only"])
+      contribute("workflow", ["shared"])
+      contribute("workspace", ["workspace-only", "shared"])
+
+      await finalizeProviderDeploymentOutputs(catalog)
+
+      expect(traced.sort()).toEqual(["agent-only", "shared", "workspace-only"])
+      for (const name of ["shared", "agent-only", "workspace-only"]) {
+        expect(existsSync(join(nodeModules, name, "index.js")), name).toBe(true)
+      }
+    }
+    finally {
+      vi.doUnmock("@vercel/nft")
+      vi.resetModules()
+    }
+  })
+
+  it.for(["finishes", "resets"] as const)("%s provider output after the Vercel runtime package pass", async (outcome) => {
+    vi.resetModules()
+    let traceStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      traceStarted = resolve
+    })
+    let releaseTrace!: () => void
+    const released = new Promise<void>((resolve) => {
+      releaseTrace = resolve
+    })
+    vi.doMock("@vercel/nft", () => ({
+      nodeFileTrace: vi.fn(async () => {
+        traceStarted()
+        await released
+        return { fileList: new Set(["index.js"]) }
+      }),
+    }))
+
+    try {
+      const rootDir = await createTempProject()
+      const {
+        contributeProviderDeploymentOutput,
+        createDefaultVercelOutputRoot,
+        createProviderOutputCatalog,
+        finalizeProviderDeploymentOutputs,
+        resetProviderDeploymentOutputs,
+      } = await import("../src/build/deployment-output.ts")
+      const nodeModules = join(createDefaultVercelOutputRoot(rootDir), "functions", "__server.func", "node_modules")
+      await writePackage(rootDir, "runtime-package", { exports: { ".": "./index.js" } })
+      await writeFile(join(rootDir, "node_modules", "runtime-package", "index.js"), "export const version = 'new'\n", "utf8")
+      await mkdir(join(nodeModules, "runtime-package"), { recursive: true })
+      await writeFile(join(nodeModules, "runtime-package", "index.js"), "export const version = 'old'\n", "utf8")
+      const catalog = createProviderOutputCatalog()
+      contributeProviderDeploymentOutput(catalog, {
+        owner: "workspace",
+        rootDir,
+        write: async ({ addVercelRuntimePackages }) => {
+          addVercelRuntimePackages({ packages: [{ name: "runtime-package" }], rootDir })
+        },
+      })
+      let settled = false
+      const finalizing = finalizeProviderDeploymentOutputs(catalog).finally(() => {
+        settled = true
+      })
+
+      await started
+      await new Promise(resolve => setTimeout(resolve, 10))
+      expect(settled).toBe(false)
+      if (outcome === "resets") {
+        const resetting = resetProviderDeploymentOutputs(catalog, new Error("build failed"))
+        releaseTrace()
+        await expect(finalizing).rejects.toThrow("Provider Output finalization reset")
+        await resetting
+        await expect(readFile(join(nodeModules, "runtime-package", "index.js"), "utf8")).resolves.toBe("export const version = 'old'\n")
+      }
+      else {
+        releaseTrace()
+        await finalizing
+        await expect(readFile(join(nodeModules, "runtime-package", "index.js"), "utf8")).resolves.toBe("export const version = 'new'\n")
+      }
+    }
+    finally {
+      vi.doUnmock("@vercel/nft")
+      vi.resetModules()
+    }
+  })
+
+  it("rejects two installations of one Vercel runtime package in one function", async () => {
+    const rootDir = await createTempProject()
+    const { createDefaultVercelOutputRoot } = await import("../src/build/deployment-output.ts")
+    const { createVercelFunctionRuntimePackagesPass } = await import("../src/build/vercel-runtime-packages.ts")
+    const nodeModules = join(createDefaultVercelOutputRoot(rootDir), "functions", "__server.func", "node_modules")
+    await writePackage(rootDir, "runtime-package")
+    await writePackage(join(rootDir, "feature"), "runtime-package", { version: "2.0.0" })
+    await mkdir(join(nodeModules, "existing"), { recursive: true })
+    const pass = createVercelFunctionRuntimePackagesPass()
+    pass.add({ packages: [{ name: "runtime-package" }], rootDir })
+    pass.add({ packages: [{ name: "runtime-package", resolveFrom: join(rootDir, "feature", "package.json") }], rootDir })
+
+    await expect(pass.copy()).rejects.toMatchObject({
+      code: "INTERNAL_RUNTIME_PACKAGE_VERSION_CONFLICT",
+      message: expect.stringContaining(join(rootDir, "feature", "node_modules", "runtime-package")),
+    })
+    expect(existsSync(join(nodeModules, "existing"))).toBe(true)
+    expect(existsSync(join(nodeModules, "runtime-package"))).toBe(false)
+  })
+
+  it("keeps the last contribution's transitive installation when batching", async () => {
+    const rootDir = await createTempProject()
+    const { createDefaultVercelOutputRoot } = await import("../src/build/deployment-output.ts")
+    const { createVercelFunctionRuntimePackagesPass } = await import("../src/build/vercel-runtime-packages.ts")
+    const outputRoot = createDefaultVercelOutputRoot(rootDir)
+    const nodeModules = join(outputRoot, "functions", "__server.func", "node_modules")
+    const first = join(rootDir, "first")
+    const second = join(rootDir, "second")
+    await writePackage(first, "consumer", { dependencies: { shared: "1.0.0" } })
+    await writePackage(first, "shared")
+    await writePackage(second, "consumer-two", { dependencies: { shared: "2.0.0" } })
+    await writePackage(second, "shared", { version: "2.0.0" })
+    await mkdir(nodeModules, { recursive: true })
+
+    const pass = createVercelFunctionRuntimePackagesPass()
+    pass.add({ outputRoot, packages: [{ name: "consumer" }], rootDir: first })
+    pass.add({ outputRoot, packages: [{ name: "consumer-two" }], rootDir: second })
+    pass.add({ outputRoot, packages: [{ name: "consumer" }], rootDir: first })
+
+    await pass.copy()
+
+    await expect(readFile(join(nodeModules, "shared", "package.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({ version: "1.0.0" })
+  })
+
+  it("rolls back packages in a custom Vercel output when another function fails", async () => {
+    const rootDir = await createTempProject()
+    const {
+      contributeProviderDeploymentOutput,
+      createProviderOutputCatalog,
+      finalizeProviderDeploymentOutputs,
+    } = await import("../src/build/deployment-output.ts")
+    const outputRoot = join(rootDir, "custom-output")
+    const nodeModules = join(outputRoot, "functions", "__server.func", "node_modules")
+    await writePackage(rootDir, "runtime-package")
+    await mkdir(join(nodeModules, "existing"), { recursive: true })
+    await mkdir(join(outputRoot, "functions", "other.func"), { recursive: true })
+    const catalog = createProviderOutputCatalog()
+    contributeProviderDeploymentOutput(catalog, {
+      owner: "workspace",
+      rootDir,
+      write: async ({ addVercelRuntimePackages }) => {
+        addVercelRuntimePackages({ outputRoot, packages: [{ name: "runtime-package" }], rootDir })
+        addVercelRuntimePackages({ outputRoot, packages: [{ name: "missing-runtime-package" }], rootDir, serverFunctionName: "other.func" })
+      },
+    })
+
+    await expect(finalizeProviderDeploymentOutputs(catalog)).rejects.toThrow("Could not resolve package.json for missing-runtime-package")
+    expect(await readdir(nodeModules)).toEqual(["existing"])
+  })
+
   it("copies runtime packages into an explicit Node output", async () => {
     const rootDir = await createTempProject()
     const outputNodeModules = join(rootDir, ".output", "server", "node_modules")
@@ -1645,6 +1843,78 @@ describe("provider deployment outputs", () => {
       status: 0,
       stdout: "runtime-ready\n",
     })
+  })
+
+  it("copies optional Node runtime dependencies when installed", async () => {
+    const rootDir = await createTempProject()
+    const outputNodeModules = join(rootDir, ".output", "server", "node_modules")
+    const runtimePackageDir = await writePackage(rootDir, "runtime-package", {
+      optionalDependencies: { "optional-runtime": "1.0.0" },
+      exports: { ".": "./index.js" },
+      type: "module",
+    })
+    await writeFile(join(runtimePackageDir, "index.js"), "import 'optional-runtime'\n", "utf8")
+    await writePackage(rootDir, "optional-runtime")
+    const { copyNodeRuntimePackages } = await import("../src/build/vercel-runtime-packages.ts")
+
+    await copyNodeRuntimePackages({
+      outputNodeModules,
+      packages: [{ name: "runtime-package" }],
+      rootDir,
+    })
+
+    expect(existsSync(join(outputNodeModules, "optional-runtime", "index.js"))).toBe(true)
+  })
+
+  it("keeps duplicated optional Node runtime dependencies optional", async () => {
+    const rootDir = await createTempProject()
+    const outputNodeModules = join(rootDir, ".output", "server", "node_modules")
+    await writePackage(rootDir, "runtime-package", {
+      dependencies: { "optional-runtime": "1.0.0" },
+      optionalDependencies: { "optional-runtime": "1.0.0" },
+    })
+    const { copyNodeRuntimePackages } = await import("../src/build/vercel-runtime-packages.ts")
+
+    await expect(copyNodeRuntimePackages({
+      outputNodeModules,
+      packages: [{ name: "runtime-package" }],
+      rootDir,
+    })).resolves.toBeUndefined()
+  })
+
+  it("requires duplicated peer dependencies when the peer is not optional", async () => {
+    const rootDir = await createTempProject()
+    const outputNodeModules = join(rootDir, ".output", "server", "node_modules")
+    await writePackage(rootDir, "runtime-package", {
+      optionalDependencies: { "required-peer": "1.0.0" },
+      peerDependencies: { "required-peer": "1.0.0" },
+    })
+    const { copyNodeRuntimePackages } = await import("../src/build/vercel-runtime-packages.ts")
+
+    await expect(copyNodeRuntimePackages({
+      outputNodeModules,
+      packages: [{ includePeerDependencies: true, name: "runtime-package" }],
+      rootDir,
+    })).rejects.toMatchObject({
+      code: "INTERNAL_B0046",
+    })
+  })
+
+  it("keeps duplicated optional peer dependencies optional", async () => {
+    const rootDir = await createTempProject()
+    const outputNodeModules = join(rootDir, ".output", "server", "node_modules")
+    await writePackage(rootDir, "runtime-package", {
+      optionalDependencies: { "optional-peer": "1.0.0" },
+      peerDependencies: { "optional-peer": "1.0.0" },
+      peerDependenciesMeta: { "optional-peer": { optional: true } },
+    })
+    const { copyNodeRuntimePackages } = await import("../src/build/vercel-runtime-packages.ts")
+
+    await expect(copyNodeRuntimePackages({
+      outputNodeModules,
+      packages: [{ includePeerDependencies: true, name: "runtime-package" }],
+      rootDir,
+    })).resolves.toBeUndefined()
   })
 
   it("copies cyclic Node runtime package dependencies once", async () => {
@@ -1682,52 +1952,6 @@ describe("provider deployment outputs", () => {
     })
 
     expect(existsSync(join(outputNodeModules, "runtime-peer", "package.json"))).toBe(true)
-  })
-
-  it("preserves nested dependency versions in copied Vercel runtime packages", async () => {
-    const rootDir = await createTempProject()
-    const { createDefaultVercelOutputRoot } = await import("../src/build/deployment-output.ts")
-    const { copyVercelFunctionRuntimePackageDirectories } = await import("../src/build/vercel-runtime-package-copy.ts")
-    const serverDir = join(createDefaultVercelOutputRoot(rootDir), "functions", "__server.func")
-    const firstDir = await writePackage(rootDir, "first-runtime", { dependencies: { shared: "1.0.0" } })
-    await writePackage(rootDir, "shared", { version: "2.0.0" })
-    await writePackage(firstDir, "shared", { version: "1.0.0" })
-    await mkdir(serverDir, { recursive: true })
-
-    await copyVercelFunctionRuntimePackageDirectories({
-      packages: [{ name: "first-runtime" }, { name: "shared" }],
-      rootDir,
-    })
-
-    await expect(readFile(join(serverDir, "node_modules", "first-runtime", "node_modules", "shared", "package.json"), "utf8").then(JSON.parse)).resolves.toHaveProperty("version", "1.0.0")
-    await expect(readFile(join(serverDir, "node_modules", "shared", "package.json"), "utf8").then(JSON.parse)).resolves.toHaveProperty("version", "2.0.0")
-  })
-
-  it("rolls back copied Vercel runtime package directories when cancellation follows the live swap", async () => {
-    const rootDir = await createTempProject()
-    const { createDefaultVercelOutputRoot } = await import("../src/build/deployment-output.ts")
-    const { copyVercelFunctionRuntimePackageDirectories } = await import("../src/build/vercel-runtime-package-copy.ts")
-    const serverDir = join(createDefaultVercelOutputRoot(rootDir), "functions", "__server.func")
-    const existingPackage = join(serverDir, "node_modules", "runtime-package")
-    await writePackage(rootDir, "runtime-package")
-    await writeFile(join(rootDir, "node_modules", "runtime-package", "index.js"), "export const version = 'new'\n", "utf8")
-    await mkdir(existingPackage, { recursive: true })
-    await writeFile(join(existingPackage, "index.js"), "export const version = 'old'\n", "utf8")
-    let checks = 0
-    const signal = {
-      throwIfAborted() {
-        checks += 1
-        if (checks === 3) throw new DOMException("cancelled", "AbortError")
-      },
-    } as AbortSignal
-
-    await expect(copyVercelFunctionRuntimePackageDirectories({
-      packages: [{ name: "runtime-package" }],
-      rootDir,
-      signal,
-    })).rejects.toHaveProperty("name", "AbortError")
-
-    await expect(readFile(join(existingPackage, "index.js"), "utf8")).resolves.toBe("export const version = 'old'\n")
   })
 
   it("resolves import-only Vercel runtime packages from an explicit package location", async () => {

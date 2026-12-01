@@ -7,7 +7,7 @@ import { promisify } from "node:util"
 
 import { afterAll, beforeAll, it } from "vitest"
 
-import { syncPackedWorkspaceDependencies } from "../../internal/test-utils/published-types.js"
+import { packedWorkspacePackages, syncPackedWorkspaceDependencies } from "../../internal/test-utils/published-types.js"
 
 const execFileAsync = promisify(execFile)
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
@@ -15,24 +15,26 @@ const workspaceRoot = resolve(packageRoot, "../..")
 const fixtureRoot = join(packageRoot, "fixtures", "published-chat-adapter-types")
 const tsc = resolve(workspaceRoot, "node_modules/typescript/bin/tsc")
 const childProcessTimeout = 20_000
-const packedPackages = [
+const packedPackages = await packedWorkspacePackages(workspaceRoot, [
   "agent",
-  "box",
+  "sandbox",
   "connections",
   "env",
+  "forge",
+  "gateways",
   "markdown-template",
   "rate-limit",
   "runtime",
   "source",
   "workspace",
-] as const
+])
 let consumerRoot: string | undefined
 
 async function runPnpm(args: string[], cwd: string): Promise<void> {
   try {
     const npmExecPath = process.env.npm_execpath
     if (npmExecPath?.includes("pnpm")) {
-      await execFileAsync(process.execPath, [npmExecPath, ...args], {
+      await execFileAsync(npmExecPath, args, {
         cwd,
         killSignal: "SIGKILL",
         timeout: childProcessTimeout,
@@ -102,7 +104,7 @@ it("shares private authority across packed Agent, Connections, and Env", { timeo
     import { agentEnvAccess } from "@vite-hub/env/internal/agent";
     import { apiKey, defineConnection } from "@vite-hub/connections";
     import { createConnectionsRuntime, createDatabaseConnectionStore } from "@vite-hub/connections/server";
-    assert.deepEqual(Object.keys(identityAPI), ["readAgentEnvIdentity"]);
+    assert.deepEqual(Object.keys(identityAPI), ["readAgentEnvIdentity", "readAgentEnvParents"]);
     assert.throws(() => agentEnvAccess({ name: "owner" }), { code: "ENV_BRIDGE_UNTRUSTED" });
     const db = createClient({ url: ":memory:" });
     try {
@@ -111,13 +113,13 @@ it("shares private authority across packed Agent, Connections, and Env", { timeo
           provider: apiKey({ origins: ["https://service.example"] }),
           access: { "agent:owner": { read: true } },
         }) },
-        store: createDatabaseConnectionStore({ db: drizzle(db), encryptionKey: new Uint8Array(32).fill(3) }),
+        store: createDatabaseConnectionStore({ db: drizzle({ client: db }), encryptionKeys: [new Uint8Array(32).fill(3)] }),
         fetch: async (_input, init) => {
           assert.equal(new Headers(init.headers).get("authorization"), "Bearer packed-secret");
           return new Response("ok");
         },
       });
-      await runtime.setKey({ name: "service", key: "packed-secret" });
+      await runtime.setKey({ actor: "user:owner", name: "service", key: "packed-secret" });
       for (const name of ["owner", "other"]) {
         const agent = defineAgent({ name, runtime: false, driver: { async run(context) {
           const access = agentEnvAccess(context.agentIdentity);
@@ -125,8 +127,8 @@ it("shares private authority across packed Agent, Connections, and Env", { timeo
           return await (await runtime.client("service", { access }).fetch("https://service.example/data")).text();
         } } });
         const [error, result] = await runAgent(agent, {});
-        if (name === "owner") { assert.equal(error, null); assert.equal(result, "ok"); }
-        else assert.equal(error.code, "CONNECTION_DENIED");
+        if (name === "owner") { assert.equal(error, undefined); assert.equal(result.text, "ok"); }
+        else assert.equal(error.cause.code, "CONNECTIONS_DENIED");
       }
     } finally { db.close(); }
   `], { cwd: consumerRoot!, timeout: childProcessTimeout, killSignal: "SIGKILL" });

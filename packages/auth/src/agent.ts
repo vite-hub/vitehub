@@ -1,9 +1,9 @@
-import { getAuthForRequest } from "./server.ts"
 import {
   invalidAuthenticationErrorOptions,
   throwAuthenticationProviderError,
 } from "./errors.ts"
-import { getAuthenticationSession } from "./session.ts"
+import { authenticationRefusalError, getAuthenticationSession } from "./session.ts"
+import { prepareSessionCookies } from "./session-cookies.ts"
 
 import { ViteHubError } from "@vite-hub/runtime"
 
@@ -16,6 +16,16 @@ import type {
 } from "@vite-hub/agent"
 import type { AuthenticationSessionSnapshot } from "./session.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
+import { isRecord } from "@vite-hub/internal/object"
+
+// The server module loads Better Auth. Agent routes import this module at startup, so load the server on first use.
+// One shared import also keeps Vitest module mocks in place for concurrent first calls. A failed import lets the next
+// call try again.
+let server: Promise<typeof import("./internal/server.ts")> | undefined
+const loadServer = () => server ??= import("./internal/server.ts").catch((error: unknown) => {
+  server = undefined
+  throw error
+})
 
 export interface AuthenticatedUser {
   email?: string | null
@@ -91,6 +101,48 @@ export interface AuthenticatedOptions<
   source?: AuthenticatedSource<TRuntimeConfig, CALL_OPTIONS, TUser, TSession>
 }
 
+/**
+ * The `auth` primitive that Agent Capabilities receive when Auth is configured. Generated Agent routes and Schedules
+ * pass it, so a Capability can act for the Auth user behind an Agent Invoker.
+ */
+export interface AgentAuth {
+  /**
+   * Reads the Auth user from the database by `invoker.meta.authUserId` or, for an `authUser` Invoker, by its `id`.
+   * Returns null when the Invoker does not name an Auth user or the user no longer exists.
+   */
+  user(invoker: AgentInvoker | null | undefined): Promise<AuthenticatedUser | null>
+}
+
+function authUserIdOf(invoker: AgentInvoker | null | undefined): string | undefined {
+  const meta: unknown = invoker?.meta
+  return (isRecord(meta) ? readString(meta.authUserId) : undefined) ?? (invoker?.kind === "authUser" ? readString(invoker.id) : undefined)
+}
+
+function namedAuthUserInvoker(context: AgentInvokerResolveContext): AgentInvoker | undefined {
+  const inputContext: unknown = context.input?.context
+  if (!isRecord(inputContext) || inputContext.invoker === undefined) return undefined
+  const invoker = context.defaultInvoker
+  const userId = invoker.kind === "authUser" ? readString(invoker.id) : undefined
+  return userId ? { ...invoker, meta: { ...invoker.meta, authUserId: userId } } : undefined
+}
+
+export const agentAuth: AgentAuth = {
+  async user(invoker) {
+    const userId = authUserIdOf(invoker)
+    if (!userId) return null
+    const { getAuth } = await loadServer()
+    let user: unknown
+    try {
+      user = await (await getAuth().$context).internalAdapter.findUserById(userId)
+    }
+    catch (cause) {
+      throwAuthenticationProviderError(cause, "get-user")
+    }
+    // SAFETY: Better Auth returns its user record, which has the string id checked here.
+    return isRecord(user) && readString(user.id) ? user as AuthenticatedUser : null
+  },
+}
+
 function authenticationRequired(message = "[vitehub] Authentication required.") {
   if (!message || message.length > 16_384) invalidAuthenticationErrorOptions()
   return new ViteHubError("AUTHENTICATION_REQUIRED", message)
@@ -110,6 +162,10 @@ export function authenticated<
       let providerFields: AuthenticationSessionSnapshot | undefined
       if (options.source) {
         auth = await options.source(context)
+      }
+      else if (!context.request) {
+        const named = namedAuthUserInvoker(context)
+        if (named) return named
       }
       else {
         const resolved = await defaultAuthenticatedSource(context)
@@ -144,14 +200,19 @@ async function defaultAuthenticatedSource(
 ): Promise<AuthenticationSessionSnapshot | null | undefined> {
   if (!context.request) return undefined
 
-  const auth = getAuthForRequest(context.request)
-  return await getAuthenticationSession(auth, {
+  const { useAuth } = await loadServer()
+  const auth = useAuth(context.request)
+  const { refusal, session, setCookies } = await getAuthenticationSession(auth, {
     headers: context.request.headers,
     query: {
       disableCookieCache: true,
       disableRefresh: true,
     },
   })
+  // Without a refresh, Better Auth only deletes the cookies of an ended session. The Agent route sends them like a guard.
+  prepareSessionCookies(context.request, setCookies)
+  if (refusal) throw authenticationRefusalError(refusal)
+  return session
 }
 
 function readProviderField<T>(read: () => T): T {
@@ -229,6 +290,3 @@ function readString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}

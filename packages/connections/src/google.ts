@@ -1,9 +1,11 @@
-import * as v from "valibot"
+import { getActiveCloudflareEnv, ownValue } from "@vite-hub/internal/runtime/cloudflare-env-lookup"
+import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
+import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { gmailMethods, gmailRootUrl } from "./google/gmail.ts"
 
 import type { GmailMethods } from "./google/gmail.ts"
-import type { ConnectionAccount, ConnectionProvider, ConnectionValue } from "./types.ts"
+import type { ConnectionProvider, ConnectionValue } from "./types.ts"
 
 export type * from "./google/gmail.ts"
 
@@ -12,40 +14,33 @@ export interface GoogleApis {
 }
 
 export interface GoogleProviderOptions {
-  clientId: ConnectionValue
-  clientSecret: ConnectionValue
+  /** The OAuth client ID. Defaults to `GOOGLE_CLIENT_ID`, which ViteHub declares in Server Env. */
+  clientId?: ConnectionValue
+  /** The OAuth client secret. Defaults to `GOOGLE_CLIENT_SECRET`, which ViteHub declares in Server Env. */
+  clientSecret?: ConnectionValue
 }
 
-const accountClaims = v.object({ sub: v.string(), email: v.optional(v.string()) })
-
-function decodeIdToken(token: string | undefined): ConnectionAccount | undefined {
-  const payload = token?.split(".")[1]
-  if (!payload) return undefined
-  try {
-    const claims: unknown = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(payload.replace(/-/g, "+").replace(/_/g, "/")), character => character.charCodeAt(0))))
-    const parsed = v.safeParse(accountClaims, claims)
-    if (!parsed.success) return undefined
-    const account: ConnectionAccount = { id: parsed.output.sub }
-    if (parsed.output.email !== undefined) account.email = parsed.output.email
-    return account
-  }
-  catch {
-    return undefined
+function hostEnv(variable: string): () => string {
+  return () => {
+    const value = getViteHubTestMode()?.env[variable] ?? ownValue(getActiveCloudflareEnv(), variable) ?? globalThis.process?.env?.[variable]
+    if (typeof value !== "string" || !value) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_DEFINITION({ problem: "not-configured", provider: "google", variable })
+    return value
   }
 }
 
 /**
- * Google OAuth 2.0 with offline access. The account comes from the ID token that
- * Google returns from the token endpoint over TLS.
+ * Google OAuth 2.0 with offline access. It requests `openid`, so the account comes
+ * from the ID token that Google returns from the token endpoint.
+ * Without options, it reads `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
  */
-export function google(options: GoogleProviderOptions): ConnectionProvider<GoogleApis> {
+export function google(options: GoogleProviderOptions = {}): ConnectionProvider<GoogleApis> {
   return {
     id: "google",
     authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
     tokenEndpoint: "https://oauth2.googleapis.com/token",
     revocationEndpoint: "https://oauth2.googleapis.com/revoke",
-    clientId: options.clientId,
-    clientSecret: options.clientSecret,
+    clientId: options.clientId ?? hostEnv("GOOGLE_CLIENT_ID"),
+    clientSecret: options.clientSecret ?? hostEnv("GOOGLE_CLIENT_SECRET"),
     identityScopes: ["openid", "email"],
     authorizationParams: { access_type: "offline", prompt: "consent" },
     apis: {
@@ -64,6 +59,5 @@ export function google(options: GoogleProviderOptions): ConnectionProvider<Googl
         ],
       },
     },
-    account: token => decodeIdToken(token.id_token),
   }
 }

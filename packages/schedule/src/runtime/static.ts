@@ -1,7 +1,19 @@
 import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRunContext } from "../types.ts"
 import { runWithScheduleWaitUntil } from "./wait-until.ts"
+import { createScheduleError, invalidScheduleValueDetails } from "../errors.ts"
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 import { isViteHubBearerSecretEqual } from "@vite-hub/internal/secret"
+import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
+import { logFailure } from "@vite-hub/internal/runtime/request-log"
+import { normalizeRuntimeDiagnosticError } from "@vite-hub/runtime"
+import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-failed"
+import { runInRunScopes } from "@vite-hub/runtime/internal/run-scope"
+import { isScheduleDate, scheduleIdempotencyKey, validateScheduledAt } from "./date.ts"
+import { cronWithWeekdayNames, isScheduleDue, latestCronMinute } from "./due.ts"
+import { isLoggedScheduleError, logScheduleRun, rememberLoggedScheduleError } from "./log.ts"
+import { startedSchedulesTickName } from "./started-name.ts"
+
+export { cronWithWeekdayNames }
 
 export interface ExecuteStaticScheduleOptions {
   cron: string
@@ -9,17 +21,32 @@ export interface ExecuteStaticScheduleOptions {
   name: string
   scheduledAt?: Date
   waitUntil?: (promise: PromiseLike<unknown>) => void
+  /** Called when the run's evlog event has the failure, so the caller does not log it again. */
+  onRunLogged?: () => void
 }
 
 export interface ExecuteMatchingStaticSchedulesOptions {
   cron: string
+  /** Cron per Schedule name that the host registered in place of the Definition's cron. */
+  cronOverrides?: Readonly<Record<string, string>>
   registry: ScheduleDefinitionRegistry
   scheduledAt?: Date
+  /**
+   * UTC cron that the host registered for each Schedule with a `timeZone`. A wake runs such a Schedule only when its
+   * own cron is due in its time zone at that minute. `cronOverrides` wins over this map.
+   */
+  timeZoneCrons?: Readonly<Record<string, string>>
   waitUntil?: (promise: PromiseLike<unknown>) => void
 }
 
 export interface ExecuteCloudflareStaticSchedulesOptions {
+  /** Cron per Schedule name that the host registered in place of the Definition's cron. */
+  cronOverrides?: Readonly<Record<string, string>>
   registry: ScheduleDefinitionRegistry
+  /** UTC cron that the host registered for each Schedule with a `timeZone`. */
+  timeZoneCrons?: Readonly<Record<string, string>>
+  /** Generated Cloudflare trigger per Schedule name, separate from the standard cron passed to the handler. */
+  triggerCrons?: Readonly<Record<string, string>>
   waitUntil?: (promise: PromiseLike<unknown>) => void
 }
 
@@ -32,6 +59,26 @@ interface CloudflareScheduledEventLike {
   cron?: string
   scheduledTime?: number | string | Date
 }
+
+const intrinsicErrorIsError = (Error as ErrorConstructor & { isError?: (value: unknown) => boolean }).isError
+const intrinsicNativeErrorIsError = (() => {
+  try {
+    // doctor-disable-next-line typescript/strict/require-safety-comment-for-type-assertion -- Node's optional process bridge is inspected at runtime to avoid importing Node-only modules in provider bundles.
+    const process = (globalThis as typeof globalThis & {
+      process?: { getBuiltinModule?: (name: string) => unknown }
+    }).process
+    const getBuiltinModule = process?.getBuiltinModule
+    if (typeof getBuiltinModule !== "function") return undefined
+    // doctor-disable-next-line typescript/strict/require-safety-comment-for-type-assertion -- getBuiltinModule returns an unknown namespace that is narrowed by the guarded predicate below.
+    const util = getBuiltinModule.call(process, "util") as {
+      types?: { isNativeError?: (value: unknown) => boolean }
+    } | undefined
+    return typeof util?.types?.isNativeError === "function" ? util.types.isNativeError : undefined
+  }
+  catch {
+    return undefined
+  }
+})()
 
 export interface StaticScheduleRun extends ScheduleRunContext {
   cron: string
@@ -49,18 +96,92 @@ export function isScheduleCronAuthorized(authorization: string | null | undefine
   return isViteHubBearerSecretEqual(authorization, cronSecret)
 }
 
+export function normalizeCron(cron: string): string {
+  return cron.trim().split(/\s+/).join(" ")
+}
+
+/**
+ * Logs a failure that the Process Runtime reports: as an evlog event `{ schedule: { op: "runtime" } }`, else on the
+ * console. A failed run that has its run event is not logged again.
+ */
+export function logScheduleRuntimeError(error: unknown, runtimeError: Error): void {
+  if (isLoggedScheduleError(error)) return
+  logFailure({ field: "schedule", fields: { op: "runtime" }, level: "error", message: "Schedule runtime failed", error: runtimeError }, () => console.error("[vitehub:schedule]", runtimeError))
+}
+
+/**
+ * Notes that a log event has `error`, and returns it to throw on. A thrown value that is not an object cannot be
+ * noted, so it becomes the Error that `normalizeScheduleRuntimeError()` makes of it anyway.
+ */
+export function markLoggedScheduleError(error: unknown): unknown {
+  const marked = typeof error === "object" && error !== null ? error : normalizeScheduleRuntimeError(error)
+  rememberLoggedScheduleError(marked)
+  return marked
+}
+
 export function normalizeScheduleRuntimeError(error: unknown): Error {
-  if (error instanceof Error) return error
-  return scheduleErrorDiagnostics.SCHEDULE_R0035({ cause: error, message: String(error) })
+  if (isScheduleRuntimeError(error)) return error
+  let message: string | undefined
+  try {
+    message = String(error)
+  }
+  catch {
+    message = "[unprintable thrown value]"
+  }
+  try {
+    return scheduleErrorDiagnostics.SCHEDULE_R0035({ cause: error, message })
+  }
+  catch {
+    const fallback = new Error(message)
+    Object.defineProperty(fallback, "code", { value: "SCHEDULE_R0035", enumerable: true })
+    Object.defineProperty(fallback, "cause", { value: error })
+    return fallback
+  }
+}
+
+function isScheduleRuntimeError(error: unknown): error is Error {
+  try {
+    if (error instanceof Error) return true
+  }
+  catch {
+    return false
+  }
+  if (error === null || typeof error !== "object") return false
+  if (typeof intrinsicNativeErrorIsError === "function") return intrinsicNativeErrorIsError(error)
+  try {
+    return typeof intrinsicErrorIsError === "function" && intrinsicErrorIsError(error) === true
+  }
+  catch {
+    return false
+  }
+}
+
+/**
+ * Estimates a wake minute from callback time when the host supplies no scheduled timestamp. This is the newest UTC
+ * cron match within one day, or the current minute when none matches. It cannot identify a delayed or retried wake
+ * after another cron match; callers must not treat it as the provider's occurrence identity.
+ */
+export function scheduledWakeTime(cron: string, now: Date = new Date()): Date {
+  return latestCronMinute(normalizeCron(cron), now)
+}
+
+/**
+ * Returns `true` when a host wake at `scheduledAt` is an occurrence of the Definition's cron in its `timeZone`. The host
+ * runs a wider UTC cron for a time-zoned Schedule, so the runtime skips the wakes that are not local occurrences.
+ */
+export function isTimeZoneWakeDue(definition: ScheduleDefinition & { cron: string }, name: string, scheduledAt: Date): boolean {
+  const minute = new Date(Math.floor(scheduledAt.getTime() / 60_000) * 60_000)
+  return isScheduleDue({ cron: definition.cron, id: name, ...(definition.timeZone ? { timeZone: definition.timeZone } : {}) }, minute)
 }
 
 export function createStaticScheduleRun(
   options: Omit<ExecuteStaticScheduleOptions, "definition" | "waitUntil"> & { waitUntil: NonNullable<ExecuteStaticScheduleOptions["waitUntil"]> },
 ): StaticScheduleRun {
-  const scheduledAt = options.scheduledAt ?? new Date()
+  const scheduledAt = validateScheduledAt(options.scheduledAt)
   return {
     cron: options.cron,
     id: `run_${options.name}_${scheduledAt.toISOString()}`,
+    idempotencyKey: scheduleIdempotencyKey(options.name, scheduledAt),
     scheduleId: options.name,
     scheduledAt,
     waitUntil: options.waitUntil,
@@ -68,21 +189,83 @@ export function createStaticScheduleRun(
 }
 
 export async function executeStaticSchedule(options: ExecuteStaticScheduleOptions): Promise<unknown> {
-  return await runWithScheduleWaitUntil(
-    waitUntil => options.definition.handler(createStaticScheduleRun({ ...options, waitUntil })),
+  const scheduledAt = validateScheduledAt(options.scheduledAt)
+  const execute = () => runInRunScopes(() => runWithScheduleWaitUntil(
+    async (waitUntil) => {
+      const run = createStaticScheduleRun({ ...options, scheduledAt, waitUntil })
+      try {
+        return await options.definition.handler(run)
+      }
+      catch (error) {
+        await emitRunFailed({ event: "schedule.failed", schedule: run.scheduleId, runId: run.id, error: toRunFailedError(error), failedAt: new Date().toISOString() })
+        throw error
+      }
+    },
     options.waitUntil,
-  )
+  ))
+  if (options.name === startedSchedulesTickName) return await execute()
+  const run = { name: options.name, source: "static" as const, scheduledAt }
+  const startedAt = performance.now()
+  return await runWithScheduleWaitUntil(async (waitUntil) => {
+    try {
+      const value = await execute()
+      logScheduleRun(run, startedAt, "success", { waitUntil })
+      return value
+    }
+    catch (error) {
+      if (logScheduleRun(run, startedAt, "failure", { error: normalizeScheduleRuntimeError(error), waitUntil })) options.onRunLogged?.()
+      throw error
+    }
+  }, options.waitUntil)
+}
+
+function isHostCronTrigger(hostCron: string, trigger: string): boolean {
+  try {
+    return cronWithWeekdayNames(hostCron) === trigger
+  }
+  catch {
+    return false
+  }
 }
 
 export async function executeMatchingStaticSchedules(options: ExecuteMatchingStaticSchedulesOptions): Promise<unknown[]> {
-  const scheduledAt = options.scheduledAt ?? new Date()
-  const runs: Array<Promise<unknown>> = []
+  return await matchStaticSchedules(options)
+}
+
+async function matchStaticSchedules(
+  options: ExecuteMatchingStaticSchedulesOptions,
+  matchesTrigger?: (name: string, hostCron: string, trigger: string, hasOverride: boolean) => boolean,
+): Promise<unknown[]> {
+  if (typeof options.cron !== "string" || !options.cron.trim()) {
+    throw createScheduleError("SCHEDULE_INVALID_CRON", {
+      details: invalidScheduleValueDetails("cron", options.cron),
+    })
+  }
+  const cron = normalizeCron(options.cron)
+  const scheduledAt = validateScheduledAt(options.scheduledAt)
+  const runs: Array<{ logged: () => boolean, name: string, run: Promise<unknown> }> = []
   for (const [name, load] of Object.entries(options.registry)) {
     const definition = unwrapScheduleDefinition(await load())
-    if (!definition || definition.cron !== options.cron) continue
-    runs.push(executeStaticSchedule({ cron: options.cron, definition, name, scheduledAt, waitUntil: options.waitUntil }))
+    if (!definition) continue
+    const override = options.cronOverrides && Object.hasOwn(options.cronOverrides, name) ? options.cronOverrides[name] : undefined
+    const timeZoneCron = override === undefined && options.timeZoneCrons && Object.hasOwn(options.timeZoneCrons, name) ? options.timeZoneCrons[name] : undefined
+    const hostCron = normalizeCron(override ?? timeZoneCron ?? definition.cron)
+    if (!(matchesTrigger ? matchesTrigger(name, hostCron, cron, override !== undefined) : hostCron === cron)) continue
+    if (timeZoneCron !== undefined && !isTimeZoneWakeDue(definition, name, scheduledAt)) continue
+    let logged = false
+    const run = executeStaticSchedule({ cron: matchesTrigger ? hostCron : options.cron, definition, name, onRunLogged: () => { logged = true }, scheduledAt, waitUntil: options.waitUntil })
+    runs.push({ logged: () => logged, name, run })
   }
-  return await Promise.all(runs)
+  const results = await Promise.allSettled(runs.map(({ run }) => run))
+  const failures: unknown[] = []
+  results.forEach((result, index) => {
+    if (result.status === "fulfilled") return
+    failures.push(result.reason)
+    if (!runs[index]!.logged()) console.error(`[vitehub:schedule] Schedule "${runs[index]!.name}" failed (cron "${options.cron}").`, normalizeRuntimeDiagnosticError(result.reason, { includeStack: true }))
+  })
+  if (failures.length === 1) throw failures[0]
+  if (failures.length) throw new AggregateError(failures, `[vitehub:schedule] ${failures.length} schedules failed for cron "${options.cron}".`)
+  return results.map(result => result.status === "fulfilled" ? result.value : undefined)
 }
 
 export async function executeCloudflareStaticSchedules(
@@ -92,23 +275,29 @@ export async function executeCloudflareStaticSchedules(
   const scheduled = readCloudflareScheduledEvent(event)
   const hostWaitUntil = options.waitUntil ?? readCloudflareWaitUntil(event)
   return await runWithCloudflareServerEnv(event, async (waitUntil) => {
-    return await executeMatchingStaticSchedules({
+    return await matchStaticSchedules({
       cron: scheduled.cron,
+      cronOverrides: options.cronOverrides,
       registry: options.registry,
       scheduledAt: scheduled.scheduledAt,
+      timeZoneCrons: options.timeZoneCrons,
       waitUntil,
+    }, (name, hostCron, trigger, hasOverride) => {
+      const registered = options.triggerCrons && Object.hasOwn(options.triggerCrons, name) ? options.triggerCrons[name] : undefined
+      if (registered !== undefined) return normalizeCron(registered) === trigger
+      return hasOverride ? hostCron === trigger : isHostCronTrigger(hostCron, trigger)
     })
   }, hostWaitUntil)
 }
 
 function readCloudflareScheduledEvent(event: CloudflareScheduledEventLike): { cron: string, scheduledAt: Date } {
   const cron = event.controller?.cron ?? event.cron
-  if (!cron) {
+  if (typeof cron !== "string" || !cron.trim()) {
     throw scheduleErrorDiagnostics.SCHEDULE_R0027({ message: "[vitehub:schedule] Cloudflare scheduled event is missing a cron string." })
   }
   const scheduledTime = event.controller?.scheduledTime ?? event.scheduledTime
-  const scheduledAt = scheduledTime instanceof Date
-    ? scheduledTime
+  const scheduledAt = isScheduleDate(scheduledTime)
+    ? new Date(Date.prototype.getTime.call(scheduledTime))
     : scheduledTime === undefined
       ? new Date()
       : new Date(scheduledTime)
@@ -172,22 +361,10 @@ function restoreGlobalEnv(
   else delete globals.__env__
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Object(value) === value && !Array.isArray(value)
-}
-
 function isCallable(value: unknown): value is CallableFunction {
-  if (value === null || value === undefined || Object(value) !== value) return false
-  try {
-    Function.prototype.toString.call(value)
-    return true
-  }
-  catch {
-    return false
-  }
+  return typeof value === "function" || (typeof value === "undefined" && value !== undefined)
 }
 
-// ponytail: Keep this provider entry free of the Node-backed shared Cloudflare runtime module.
 function readCloudflareWaitUntil(event: CloudflareScheduledEventLike): ((promise: Promise<unknown>) => void) | undefined {
   const context = isRecord(event.context) ? event.context : undefined
   const cloudflareContext = isRecord(context?.cloudflare) ? context.cloudflare : undefined
@@ -229,19 +406,15 @@ function readCloudflareEventEnv(event: CloudflareScheduledEventLike): Record<str
   return isRecord(runtimeCloudflare?.env) ? runtimeCloudflare.env : undefined
 }
 
-function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return Object(value) === value && !Array.isArray(value)
-}
-
-function isStaticScheduleDefinition(value: unknown): value is ScheduleDefinition {
-  return isObjectRecord(value)
+function isStaticScheduleDefinition(value: unknown): value is ScheduleDefinition & { cron: string } {
+  return isRecord(value)
     && Object.hasOwn(value, "cron")
+    && typeof value.cron === "string"
     && Object.hasOwn(value, "handler")
-    // doctor-disable-next-line typescript/strict/no-runtime-typeof -- Registry handlers cross module and JavaScript realm boundaries; validate callability without realm-sensitive instanceof.
     && typeof value.handler === "function"
 }
 
-export function unwrapScheduleDefinition(loaded: unknown): ScheduleDefinition | undefined {
-  const candidate = isObjectRecord(loaded) && Object.hasOwn(loaded, "default") ? loaded.default : loaded
+export function unwrapScheduleDefinition(loaded: unknown): (ScheduleDefinition & { cron: string }) | undefined {
+  const candidate = isRecord(loaded) && Object.hasOwn(loaded, "default") ? loaded.default : loaded
   return isStaticScheduleDefinition(candidate) ? candidate : undefined
 }

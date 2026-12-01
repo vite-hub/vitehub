@@ -1,85 +1,328 @@
 ---
 title: Database configuration
-description: Set Database integration options and define Default and Named Databases.
+description: Define default and named databases, configure integration options, and connect without a Definition.
 navigation.title: Configure
 navigation.order: 3
 icon: i-lucide-sliders-horizontal
 ---
 
-## Configure the Vite Integration
-
-`hubDb()` accepts the integration options below. You can also set them under the `database` key in `vite.config.ts`. That key takes precedence over the options passed to `hubDb()`.
-
-```ts [vite.config.ts]
-import { hubDb } from '@vite-hub/database/vite'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [hubDb()],
-  database: {
-    cli: { generate: false },
-  },
-})
-```
-
-| Option | Type | Default | Description |
-| --- | --- | --- | --- |
-| `database` | `boolean` or `DBModulePublicOptions` | disabled | Enables database discovery and generated runtime imports through `vitehub()` with `true` or an options object. `false` leaves it disabled. |
-| `database.projectRoot` | `string` | effective application root | Sets the root used for Database Definition discovery, generated artifacts, and provisioning. Relative paths resolve from the Vite root in a Vite app and from the Nuxt `rootDir` in a Nuxt app. |
-| `database.cli.generate` | `false` | enabled | Disables the package-owned `db generate` command. |
-| `database.cli.migrate` | `false` | enabled | Disables the package-owned `db migrate` command. |
-| `database.connection` | `DatabaseConnectionConfig` | local SQLite | Supplies a hosted libSQL connection for Database Definitions that do not declare one. Definition connection values override matching integration values. |
-| `database.driver` | `DatabaseRuntimeD1Options['driver']` | none | Selects Cloudflare D1 runtime output at integration level. Value: `d1`. |
-| `database.binding` | `string` | `DB` or `DB_<NAME>` | Cloudflare D1 binding for integration-level runtime output. |
-| `database.databaseId` | `DatabaseConfigValue` | Provision State | Cloudflare D1 database id. |
-| `database.previewDatabaseId` | `DatabaseConfigValue` | none | Cloudflare D1 preview database id. |
-| `database.databaseName` | `DatabaseConfigValue` | none | Cloudflare D1 database name. |
-| `database.migrationsTable` | `string` | provider default | Cloudflare D1 migrations table. |
-
-With `vitehub()`, a discovered Database Definition does not enable Database. Without the `database` option, a build or `vite dev` that imports `vite-hub/database/drizzle` fails with `VITE_HUB_B0013`, and `vitehub db generate` and `vitehub db migrate` exit with an error. Add `database: true` or an options object to enable them. A directly composed `hubDb()` also provides Database.
-
 ## Define a database
 
-A Database Definition keeps the Database Table Schema next to the server code that uses it. ViteHub discovers Definitions from these files:
+A Database Definition holds your tables. A file in `server/databases/` turns Database on.
 
-| File | Database |
-| --- | --- |
-| `src/database.ts` or `server/databases/config.ts` | Default Database, addressed as `default`. |
-| `src/<name>.database.ts` or `server/databases/<name>/config.ts` | Named Database, addressed as `<name>`. The Definition must set `name: '<name>'`. |
-
-A project uses either one Default Database or a set of Named Databases. Mixing both modes, or declaring two Default Databases, fails discovery.
-
-```ts [src/database.ts]
-import { defineDatabase } from '@vite-hub/database'
+```ts [server/databases/default.ts]
+import { defineDatabase } from 'vite-hub/database'
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 export default defineDatabase({
   schema: {
     notes: sqliteTable('notes', {
-      id: integer('id').primaryKey(),
+      id: integer('id').primaryKey({ autoIncrement: true }),
       title: text('title').notNull(),
-      body: text('body').notNull(),
     }),
   },
 })
 ```
 
-## Database Definition options
+- In the folder form `server/databases/<name>/index.ts`, ViteHub skips the other files, `migrations/`, and the [seed file](/docs/database/manage-data#seed-data) `seed.ts`.
+- `schema` can be a literal, an imported object, a namespace import, or a spread. Migrations cover every table and view in it.
+- The schema keys `schema`, `relations`, and `default` are reserved.
+- Vite and Nuxt aliases work, through `.vitehub/database/tsconfig.json` for drizzle-kit. If an import still fails, dev and builds warn and read a literal `schema`, but `generate` fails, so it never drops a table.
+- Legacy `config.ts` files fail with `DATABASE_LEGACY_CONFIG_FILE`. The [`define-forms` codemod](/docs/codemods/upgrade-vitehub#define-forms) moves them.
 
-`defineDatabase()` accepts one object.
+### Query related tables
+
+Pass `relations` from Drizzle's `defineRelations()` to read related rows:
+
+```ts [server/databases/blog.ts]
+import { defineDatabase } from 'vite-hub/database'
+import { defineRelations } from 'drizzle-orm'
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+
+const users = sqliteTable('users', {
+  id: integer('id').primaryKey(),
+  name: text('name').notNull(),
+})
+const posts = sqliteTable('posts', {
+  id: integer('id').primaryKey(),
+  authorId: integer('author_id').notNull(),
+  title: text('title').notNull(),
+})
+
+export default defineDatabase({
+  name: 'blog',
+  schema: { users, posts },
+  relations: defineRelations({ users, posts }, r => ({
+    users: { posts: r.many.posts() },
+    posts: { author: r.one.users({ from: r.posts.authorId, to: r.users.id }) },
+  })),
+})
+```
+
+`with` reads typed related rows:
+
+```ts [server/api/users.get.ts]
+import { useDatabase } from 'vite-hub/database'
+import { defineEventHandler } from 'h3'
+
+export default defineEventHandler(() => {
+  const { db } = useDatabase('blog')
+  return db.query.users.findMany({ with: { posts: true } })
+})
+```
+
+- Without `relations`, ViteHub uses `defineRelations(schema)`. Postgres takes `relations` too.
+- `useDatabase(name).relations` holds the merged relations of layers and contributed tables.
+- A relation to a missing or replaced table fails with `DATABASE_INVALID_RELATIONS` at server start.
+
+### Name columns in snake_case
+
+Drizzle 1.0 sets column casing per table. `snakeCase.table()` stores camelCase keys as snake_case columns, here `display_name`.
+
+```ts [server/databases/default/index.ts]
+import { defineDatabase } from 'vite-hub/database'
+import { integer, snakeCase, text } from 'drizzle-orm/sqlite-core'
+
+export default defineDatabase({
+  schema: {
+    users: snakeCase.table('users', {
+      id: integer().primaryKey(),
+      displayName: text().notNull(),
+    }),
+  },
+})
+```
+
+Postgres imports it from `drizzle-orm/pg-core`. A `drizzle` option throws `DATABASE_DRIZZLE_OPTION_REMOVED`.
+
+## Named databases
+
+An app can define several databases. Each database has a name. The name comes from the file path.
+
+```txt [File tree]
+server/databases/
+  default.ts
+  default/
+    migrations/
+    seed.ts
+  analytics.ts
+  analytics/
+    migrations/
+    seed.ts
+```
+
+Set `name` to the file name:
+
+```ts [server/databases/analytics.ts]
+import { defineDatabase } from 'vite-hub/database'
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+
+export default defineDatabase({
+  name: 'analytics',
+  schema: {
+    events: sqliteTable('events', {
+      id: integer('id').primaryKey({ autoIncrement: true }),
+      type: text('type').notNull(),
+    }),
+  },
+})
+```
+
+Query it by name:
+
+```ts [server/api/events.get.ts]
+import { defineEventHandler } from 'h3'
+import { useDatabase } from 'vite-hub/database'
+
+export default defineEventHandler(() => {
+  const { db } = useDatabase('analytics')
+  return db.query.events.findMany()
+})
+```
+
+What the name sets:
+
+| | `default` | `analytics` |
+| --- | --- | --- |
+| Definition file | `server/databases/default.ts` | `server/databases/analytics.ts` |
+| `name` option | Not needed | `'analytics'`, else `DATABASE_NAME_MISMATCH` |
+| Migrations | `server/databases/default/migrations/` | `server/databases/analytics/migrations/` |
+| Seed file | `server/databases/default/seed.ts` | `server/databases/analytics/seed.ts` |
+| Local file | `.vitehub/data/database/sqlite.db` or `pglite` | `.vitehub/data/database/analytics.sqlite.db` or `analytics.pglite` |
+| D1 / Hyperdrive binding | `DB` / `HYPERDRIVE` | `DB_ANALYTICS` / `HYPERDRIVE_ANALYTICS` |
+| Runtime | `useDatabase()` | `useDatabase('analytics')` |
+| CLI | `--database default` | `--database analytics` on `seed`, `export`, `sql`, `drop`, `reset` |
+
+- `generate` and `migrate` have no `--database` flag and always run every database. With several databases, `sql`, `drop`, and `reset` need the flag.
+- `useDatabase()` without a name returns `default`, else the only database. With several databases and no `default`, it throws `DATABASE_NAME_REQUIRED`.
+- Nested files give nested names. `server/databases/tenants/eu.ts` is named `tenants/eu`, with the binding `DB_TENANTS_EU`.
+- A folder that contains `index.ts` is one database.
+- Without `index.ts`, every other file in the folder is its own Definition, so `server/databases/default/schema.ts` becomes the database `default/schema`. Use the folder form for schema modules.
+
+In production, separate names and bindings do not guarantee separate databases:
+
+- For native D1, give `analytics` a distinct `cloudflare.databaseName`, such as `'app-analytics'`. Set the matching `cloudflare.databaseId` or provision that Definition to record its ID before building. Without either field, a named Definition can inherit the top-level D1 resource under its own binding. Setting either field stops inheritance of both. An active D1 binding takes precedence over `connection.url`.
+- For libSQL, give each Definition its own `connection.url`. Without one, it uses `database.connection`. A libSQL URL does not override D1 over HTTP or an active D1 binding.
+- For Postgres, give each Definition its own `connection.url`, or its own `cloudflare.hyperdriveId` when using Hyperdrive. Without a URL or Hyperdrive, the Definitions read the same `PG*` variables.
+
+### Vite apps without a server folder
+
+A Vite app can keep Definitions in `src/` with `database: true`.
+
+| File | Database | Migrations |
+| --- | --- | --- |
+| `src/database.ts` | `default` | `src/migrations/` |
+| `src/<name>.database.ts` | `<name>`, with `name: '<name>'` | `migrations/` beside the file |
+
+- `src/database.ts` beside a named database fails with `DATABASE_MIXED_DEFINITIONS`. To add one, move `src/database.ts` to `server/databases/default.ts` and `src/migrations/` to `server/databases/default/migrations/`.
+- `src/analytics.database.ts` also uses `src/migrations/`, so prefer `server/databases/` for several databases.
+- With no Definition, a Vite app gets an empty `default` database that receives contributed tables. Nuxt adds it only when a package contributes tables to it.
+
+## Database Definition options
 
 | Option | Type | Required | Description |
 | --- | --- | --- | --- |
-| `name` | `string` | Named Databases only | Runtime identity. Must match the discovered file or directory name. |
-| `schema` | `Record<string, Drizzle table>` | Yes | Database Table Schema source of truth. |
-| `connection.url` | `DatabaseConfigValue` | No | SQLite or libSQL connection URL. Defaults to `file:.vitehub/data/database/sqlite.db` for a Default Database and `file:.vitehub/data/database/<name>.sqlite.db` for a Named Database. |
-| `connection.authToken` | `DatabaseConfigValue` | No | Hosted database auth token. |
-| `cloudflare.binding` | `string` | No | D1 binding. Defaults to `DB` for a Default Database and `DB_<NAME>` for a Named Database. |
+| `name` | `string` | Named only | Must match the file or folder name. |
+| `dialect` | `'sqlite' \| 'postgresql'` | No | Defaults to `sqlite`. Write a string literal. See [Postgres](/docs/database/postgres#define-a-postgres-database). |
+| `schema` | `Record<string, Drizzle table>` | Yes | Your tables. Packages can [contribute more](/docs/database/layers-and-packages#contribute-tables-from-a-package). |
+| `connection.url` | `DatabaseConfigValue` | No | SQLite or libSQL URL. Defaults to the local file. Env is not read: write `url: process.env.TURSO_DATABASE_URL`. |
+| `connection.authToken` | `DatabaseConfigValue` | No | Hosted auth token. |
+| `remote` | `boolean` | No | `vite dev` queries the [real D1 database](/docs/database/hosts#use-the-real-d1-database-in-development). Builds ignore it. |
+| `cloudflare.binding` | `string` | No | D1 binding. Defaults to `DB`, or `DB_<NAME>`. |
 | `cloudflare.databaseId` | `DatabaseConfigValue` | No | D1 database id. |
-| `cloudflare.http` | `true \| { url, authToken }` | No | Selects authenticated D1 raw HTTP access for local and hosted runtimes. `true` uses Cloudflare's API. An object selects a compatible proxy. |
 | `cloudflare.previewDatabaseId` | `DatabaseConfigValue` | No | D1 preview database id. |
 | `cloudflare.databaseName` | `DatabaseConfigValue` | No | D1 database name. |
-| `cloudflare.migrationsTable` | `string` | No | D1 migrations table. |
-| `drizzle.casing` | `DrizzleCasing` | No | Drizzle casing option. Values: `snake_case`, `camelCase`. |
+| `cloudflare.http` | `true \| { url?, authToken? }` | No | D1 over HTTP: `true` for Cloudflare's API, an object for a proxy. Implies `remote: true` in `vite dev`. |
+| `cloudflare.migrationsTable` | `string` | No | D1 migrations table. Default: `d1_migrations`. |
+| `cloudflare.readReplication` | `boolean` | No | Reads from [D1 read replicas](/docs/database/hosts#read-from-d1-replicas). Inherits `database.readReplication`. |
 
-ViteHub currently exposes `sqlite` as the only public `DatabaseDialect`.
+::details{summary="D1 resource inheritance and static analysis"}
+- Without `cloudflare.databaseId` or `databaseName`, a Definition uses the top-level D1 resource. With either, it owns its resource and inherits no ID, name, or preview ID.
+- HTTP URL and token inherit per field. HTTP access needs both.
+- Without `cloudflare.binding`, a named Definition uses its per-name binding and the default one keeps the top-level binding. Binding names must be unique.
+- A Definition that owns a native resource needs a database name and either a configured or provisioned ID at build time.
+- For a native binding, write `cloudflare` as a literal. An opaque value fails the Cloudflare build unless a D1 HTTP or libSQL connection is known.
+- For a fully opaque Definition, set `database: { driver: 'cloudflare' }`, or ViteHub writes no native D1 output. An opaque Definition with its own resource uses HTTP or libSQL and gets no top-level provisioned IDs.
+- Provisioned IDs fill unset runtime env values. Provision State is read from the Vite root, even with `projectRoot`.
+::
+
+## Configure the integration
+
+Pass these options to `database`. With `@vite-hub/database` alone, `hubDatabase()` accepts the same options. Do not add `hubDatabase()` next to `vitehub()`: the config then fails with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`.
+
+To migrate, remove `hubDatabase()` from the Vite plugins and move its options to `vitehub({ database: { ... } })`. If you have no options to move, set `database: true` to turn Database on explicitly, for example for a Definition in `src/database.ts`. A Definition in `server/databases/` turns Database on when `database` is unset.
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    database: {
+      cli: { generate: false },
+    },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Nitro"}
+```ts [vite.config.ts]
+import { nitro } from 'nitro/vite'
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      database: {
+        cli: { generate: false },
+      },
+    }),
+    nitro(),
+  ],
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      database: {
+        cli: { generate: false },
+      },
+    }),
+  ],
+})
+```
+:::
+::
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `database` | `boolean` or `DatabaseOptions` | on with a server Definition | `true` or an object turns Database on. `false` keeps it off. |
+| `database.projectRoot` | `string` | app root | Root for Definitions, generated files, and provisioning. Relative to the Vite root or Nuxt `rootDir`. |
+| `database.cli.<command>` | `false` | enabled | Turns off `drop`, `export`, `generate`, `migrate`, `reset`, `seed`, `sql`, or `up`. |
+| `database.connection` | `DatabaseConnectionConfig` | local SQLite | libSQL connection for Definitions that set none. |
+| `database.driver` | `DatabaseRuntimeD1Options['driver']` | none | `cloudflare` selects D1 output. `d1` fails with [`DATABASE_UNKNOWN_DRIVER`](/docs/database/diagnostics/database_unknown_driver). |
+| `database.binding` | `string` | `DB` | D1 binding of the default database. |
+| `database.databaseId` | `DatabaseConfigValue` | Provision State | D1 database id. |
+| `database.previewDatabaseId` | `DatabaseConfigValue` | none | D1 preview database id. |
+| `database.databaseName` | `DatabaseConfigValue` | none | D1 database name. Nuxt without a Definition uses the deployment name. |
+| `database.migrationsTable` | `string` | provider default | D1 migrations table. |
+| `database.migrateOnStart` | `boolean` or `{ allowDataLoss?, backup? }` | on for Postgres and local SQLite in Node builds, and for local SQLite and PGlite in development | Node also migrates local SQLite when the URL comes from the environment. `true` adds D1 over HTTP; remote libSQL is not supported. See [Migrate when the server starts](/docs/database/migrations#migrate-when-the-server-starts). |
+| `database.migrateOnDeploy` | `boolean` | `false` | [Migrates D1 in the deploy command](/docs/database/migrations#migrate-when-you-deploy). |
+| `database.readReplication` | `boolean` | `false` | Reads from [D1 read replicas](/docs/database/hosts#read-from-d1-replicas). |
+
+A Definition in `server/databases/` turns Database on. `src/database.ts` needs `database: true`. With `database: false`, importing `vite-hub/database` fails with `VITE_HUB_B0013`, and `vitehub database generate` and `migrate` fail.
+
+## Connect without a Definition
+
+A package such as [Comments](/docs/comments/configure#choose-the-database) can reach the app's database without a Definition. `connectDatabase()` takes a location and returns a Drizzle SQLite database:
+
+```ts [server/utils/notes.ts] fragment
+import { connectDatabase } from '@vite-hub/database/connect'
+import { notes } from './schema'
+
+export const db = connectDatabase('env:NOTES_DATABASE_URL', {
+  schema: { notes },
+  setup: ['CREATE TABLE IF NOT EXISTS notes (id integer PRIMARY KEY, body text NOT NULL)'],
+})
+```
+
+| Location | Connects to |
+| --- | --- |
+| `undefined` | `DATABASE_URL`, else `TURSO_DATABASE_URL`, else the D1 binding `DB`. Postgres URLs are skipped. |
+| `'d1:NAME'` | The D1 binding `NAME`. |
+| `'env:NAME'` | The libSQL URL in `NAME`. The token is its `authToken` parameter, or `NOTES_AUTH_TOKEN` for `NOTES_DATABASE_URL`. |
+| `'libsql://<host>'`, `'https://<host>'` | That libSQL URL. A token in it goes into the build. |
+| `'file:./data/app.sqlite'` | A SQLite file. Import from `@vite-hub/database/connect/node`. Not on Workers. |
+
+- Remote connections use libSQL over HTTP. `ws://`, `wss://`, and Postgres are not supported.
+- Each query reads variables and bindings again.
+- `setup` runs before the first query, and again if it fails. Use repeatable statements.
+- `fallback` is a second location.
+- Drizzle query errors carry [`DATABASE_NOT_CONNECTED`](/docs/database/limits-and-errors#database_not_connected) or [`DATABASE_UNSUPPORTED_URL`](/docs/database/limits-and-errors#database_unsupported_url) in `error.cause`.
+
+::card-group
+:::card{title="Migrations" icon="i-lucide-git-compare" to="/docs/database/migrations"}
+Generate and apply migrations.
+:::
+
+:::card{title="Manage data" icon="i-lucide-table" to="/docs/database/manage-data"}
+Seed, export, and query.
+:::
+
+:::card{title="Postgres" icon="i-lucide-database" to="/docs/database/postgres"}
+Define a Postgres database.
+:::
+
+:::card{title="Layers and packages" icon="i-lucide-layers" to="/docs/database/layers-and-packages"}
+Share tables from layers and packages.
+:::
+::

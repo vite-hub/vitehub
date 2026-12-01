@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest"
+import vm from "node:vm"
+import { describe, expect, it, vi } from "vitest"
 
 import {
   toAgentEventStreamResponse,
@@ -49,9 +50,48 @@ describe("agent HTTP response helpers", () => {
     expect(toAgentFetchResponse(response, true)).toBe(response)
   })
 
+  it("preserves Response objects created in another realm", () => {
+    const response = vm.runInNewContext("new Response('ok', { status: 200 })", { Response })
+
+    expect(toAgentHttpResult(response, false)).toBe(response)
+    expect(toAgentFetchResponse(response, false)).toBe(response)
+  })
+
+  it("preserves branded Responses with a custom observable tag", () => {
+    const response = vm.runInNewContext("new Response('ok')", { Response })
+    Object.defineProperty(response, Symbol.toStringTag, { value: "Object" })
+    // Node's VM has no separate fetch globals. Simulate the constructor identity
+    // mismatch while retaining the native accessors and the response's slots.
+    vi.stubGlobal("Response", new Proxy(Response, {
+      get(target, key, receiver) {
+        if (key === Symbol.hasInstance) return () => false
+        return Reflect.get(target, key, receiver)
+      },
+    }))
+    try {
+      expect(response instanceof Response).toBe(false)
+      expect(toAgentHttpResult(response, false)).toBe(response)
+      expect(toAgentFetchResponse(response, false)).toBe(response)
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("uses AI SDK stream response helpers when streaming Agent results provide them", async () => {
     const response = new Response("hello")
     const result = {
+      toTextStreamResponse: () => response,
+    }
+
+    expect(toAgentHttpResult(result, true)).toBe(response)
+    expect(await toAgentFetchResponse(result, true).text()).toBe("hello")
+  })
+
+  it("falls back when an optional UI stream helper is not callable", async () => {
+    const response = new Response("hello")
+    const result = {
+      toUIMessageStreamResponse: true,
       toTextStreamResponse: () => response,
     }
 

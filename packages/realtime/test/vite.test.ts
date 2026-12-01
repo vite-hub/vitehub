@@ -1,17 +1,120 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PREPARE } from "@vite-hub/internal/build/vite"
+import { nitro } from "nitro/vite"
+import { resolveConfig } from "vite"
 
 const tempDirs: string[] = []
+
+function hookHandler(hook: unknown): (id: string) => string {
+  const handler: unknown = typeof hook === "function" ? hook : Reflect.get(Object(hook), "handler")
+  if (typeof handler !== "function") throw new TypeError("Expected a Vite hook.")
+  // SAFETY: The Realtime availability hooks take an id and return module source or a resolved id.
+  return handler as (id: string) => string
+}
 
 afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
 describe("hubRealtime", () => {
-  it("uses Nitro's Durable Object transport for standalone Cloudflare realtime", async () => {
+  it("rejects the former authority key instead of picking the host driver", async () => {
+    const { hubRealtime } = await import("../src/vite.ts")
+    // SAFETY: An app config without types still passes the former key.
+    expect(() => hubRealtime({ authority: "redis" } as never)).toThrow(expect.objectContaining({
+      code: "REALTIME_RENAMED_AUTHORITY_KEY",
+      fix: expect.stringContaining('`realtime: { driver: "redis" }`'),
+    }))
+  })
+
+  it.each([
+    { base: "/", nitro: {}, route: "/_vitehub/realtime/**" },
+    { base: "/portal/", nitro: {}, route: "/portal/_vitehub/realtime/**" },
+    { base: "/portal/", nitro: { baseURL: "/portal/" }, route: "/_vitehub/realtime/**" },
+    { base: "/nested/portal/", nitro: { baseURL: "/nested/" }, route: "/portal/_vitehub/realtime/**" },
+    { base: "/assets/", define: { __VITEHUB_APP_BASE_URL__: JSON.stringify("/portal/") }, nitro: { baseURL: "/portal/" }, route: "/_vitehub/realtime/**" },
+  ])("mounts Realtime for $base with Nitro $nitro", async ({ base, define, nitro, route }) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(join(root, "server/realtime/comments.ts"), "export default {}\n")
+    const { hubRealtime } = await import("../src/vite.ts")
+    const config = { root, base, define, nitro }
+    const hook = hubRealtime({ driver: "memory" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
+    await hook(config)
+    expect(config.nitro).toMatchObject({ handlers: [expect.objectContaining({ route })] })
+  })
+
+  it("tells server code that the build has rooms", async () => {
+    const { hubRealtime } = await import("../src/vite.ts")
+    const plugin = hubRealtime({ driver: "memory" })
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    const hook = plugin.config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
+    await hook({ root, nitro: { preset: "node" } }, { command: "build" })
+    const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
+    expect(hookHandler(plugin.load)(id)).toBe("export default { available: true }\n")
+  })
+
+  it("filters the resolveId and load hooks to the availability module", async () => {
+    const { hubRealtime } = await import("../src/vite.ts")
+    const plugin = hubRealtime({ driver: "memory" })
+    const idFilter = (hook: unknown) => Reflect.get(Object(Reflect.get(Object(hook), "filter")), "id") as RegExp
+    const ids = ["\0#vitehub/realtime/availability", "#vitehub/realtime/availability", "#vitehub/realtime/availability.mjs", "@vite-hub/realtime", "/app/server/api/rooms.ts"]
+    expect(ids.filter(id => idFilter(plugin.resolveId).test(id))).toEqual(["#vitehub/realtime/availability"])
+    expect(ids.filter(id => idFilter(plugin.load).test(id))).toEqual(["\0#vitehub/realtime/availability"])
+  })
+
+  it("reads the package fallback when no Realtime integration runs", async () => {
+    const { default: availability } = await import("../src/internal/runtime/unavailable.ts")
+    expect(availability).toMatchObject({ available: false, reason: "This build does not enable Realtime." })
+  })
+
+  it("bundles the public Vue entry without server Node modules", async () => {
+    const { build } = await import("vite")
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-browser-"))
+    tempDirs.push(root)
+    const entry = fileURLToPath(new URL("../dist/vue.js", import.meta.url))
+    await writeFile(join(root, "index.html"), `<script type="module" src="/entry.js"></script>`)
+    await writeFile(join(root, "entry.js"), `export { useRealtimeTiptap } from ${JSON.stringify(entry)}`)
+    const result = await build({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [{
+        name: "reject-server-builtins-in-browser",
+        enforce: "pre",
+        resolveId(id) {
+          if (id.startsWith("node:")) throw new Error(`Browser entry imports server builtin ${id}`)
+        },
+      }],
+      build: { write: false, rollupOptions: { input: join(root, "entry.js"), preserveEntrySignatures: "strict" } },
+    })
+    const outputs = Array.isArray(result)
+      ? result.flatMap(bundle => bundle.output)
+      : "output" in result ? result.output : []
+    const expectedFacade = join(root, "entry.js").replaceAll("\\", "/")
+    const entryChunk = outputs.find(output => output.type === "chunk"
+      && output.facadeModuleId?.replaceAll("\\", "/") === expectedFacade)
+    if (entryChunk?.type !== "chunk") throw new Error("Vite did not emit a JavaScript entry chunk")
+    expect(entryChunk.exports).toContain("useRealtimeTiptap")
+  })
+
+  it("ships one y-tiptap copy, so carets find the sync plugin that Collaboration installs", async () => {
+    const { readdir, readFile } = await import("node:fs/promises")
+    const dist = fileURLToPath(new URL("../dist/", import.meta.url))
+    const files = (await readdir(dist)).filter(file => file.endsWith(".js"))
+    const sources = await Promise.all(files.map(file => readFile(join(dist, file), "utf8")))
+
+    expect(sources.join("\n").match(/new PluginKey\("y-sync"\)/g)).toHaveLength(1)
+    expect(sources.some(source => /from ["']@tiptap\/(?:y-tiptap|extension-collaboration)/.test(source))).toBe(false)
+  })
+
+  it.each([false, true])("uses Nitro's Durable Object transport for Cloudflare realtime (Nuxt replay: %s)", async (nuxt) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
     tempDirs.push(root)
     await mkdir(join(root, "server/realtime"), { recursive: true })
@@ -19,12 +122,13 @@ describe("hubRealtime", () => {
 
     const { hubRealtime } = await import("../src/vite.ts")
     const plugin = hubRealtime()
-    const config = { base: "/wiki/", root, nitro: { preset: "cloudflare" } }
+    const config = { [VITEHUB_NITRO_CONFIG_CONTEXT]: nuxt, base: "/wiki/", root, nitro: { preset: "cloudflare", ...(nuxt ? { baseURL: "/wiki/" } : {}) } }
     const hook = plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>
     await hook(config)
 
     expect(config.nitro).toMatchObject({
-      preset: "cloudflare-durable",
+      preset: "cloudflare-module",
+      handlers: [expect.objectContaining({ lazy: true, route: nuxt ? "/_vitehub/realtime/**" : "/wiki/_vitehub/realtime/**" })],
       cloudflare: {
         wrangler: {
           durable_objects: {
@@ -37,9 +141,113 @@ describe("hubRealtime", () => {
     expect(config).toMatchObject({
       define: { __VITEHUB_APP_BASE_URL__: JSON.stringify("/wiki/") },
     })
+    const plugins = (config.nitro as { plugins?: string[] }).plugins ?? []
+    const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
+    expect(hookHandler(plugin.load)(id)).toBe('export default { available: true, noticeBase: "/wiki" }\n')
+    const durable = plugins.find(file => file.endsWith("durable-object.mjs"))
+    expect(durable).toBeDefined()
+    const { readFile } = await import("node:fs/promises")
+    await expect(readFile(durable!, "utf8")).resolves.not.toContain("import ")
+    const hooks: Array<(durable: unknown, context: { state: unknown, env: unknown }) => void> = []
+    const { default: install } = await import(pathToFileURL(durable!).href) as { default: (nitroApp: unknown) => void }
+    install({ hooks: { hook: (name: string, fn: (typeof hooks)[number]) => name === "cloudflare:durable:init" && hooks.push(fn) } })
+    const autoResponses: unknown[] = []
+    vi.stubGlobal("WebSocketRequestResponsePair", class {
+      constructor(public request: string, public response: string) {}
+    })
+    const state = { storage: {}, setWebSocketAutoResponse: (pair: unknown) => autoResponses.push(pair) }
+    const env = { DB: {} }
+    for (const fn of hooks) fn({}, { state, env })
+    vi.unstubAllGlobals()
+    expect(autoResponses).toEqual([{ request: "ping", response: "pong" }])
   })
 
-  it("requires an explicit authority for non-Cloudflare production", async () => {
+  it("answers keepalive pings in workerd without running the Durable Object", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
+    const { hubRealtime } = await import("../src/vite.ts")
+    const config: { root: string, nitro: { plugins?: string[], preset: string } } = { root, nitro: { preset: "cloudflare" } }
+    await (hubRealtime().config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
+    const { readFile } = await import("node:fs/promises")
+    const plugin = await readFile(config.nitro.plugins!.find(file => file.endsWith("durable-object.mjs"))!, "utf8")
+    const { Miniflare } = await import("miniflare")
+    const runtime = new Miniflare({
+      compatibilityDate: "2026-07-30",
+      durableObjects: { ROOM: { className: "Room", useSQLite: true } },
+      modules: [
+        {
+          type: "ESModule",
+          path: "index.mjs",
+          contents: `import install from "./plugin.mjs"
+            const hooks = []
+            install({ hooks: { hook: (name, fn) => name === "cloudflare:durable:init" && hooks.push(fn) } })
+            export class Room {
+              constructor(state, env) {
+                this.state = state
+                this.messages = []
+                for (const fn of hooks) fn(this, { state, env })
+              }
+              fetch(request) {
+                if (request.headers.get("upgrade") !== "websocket") return Response.json(this.messages)
+                const [client, server] = Object.values(new WebSocketPair())
+                this.state.acceptWebSocket(server)
+                return new Response(null, { status: 101, webSocket: client })
+              }
+              webSocketMessage(socket, message) {
+                this.messages.push(message)
+                socket.send("seen")
+              }
+            }
+            export default {
+              fetch(request, env) { return env.ROOM.get(env.ROOM.idFromName("rooms")).fetch(request) },
+            }`,
+        },
+        { type: "ESModule", path: "plugin.mjs", contents: plugin },
+      ],
+    })
+    try {
+      const socket = (await runtime.dispatchFetch("https://example.com/", { headers: { upgrade: "websocket" } })).webSocket!
+      socket.accept()
+      const replies: unknown[] = []
+      const next = () => new Promise<void>(resolve => socket.addEventListener("message", (event) => {
+        replies.push(event.data)
+        resolve()
+      }, { once: true }))
+      let reply = next()
+      socket.send("ping")
+      await reply
+      reply = next()
+      socket.send("hello")
+      await reply
+      socket.close()
+
+      expect(replies).toEqual(["pong", "seen"])
+      await expect((await runtime.dispatchFetch("https://example.com/")).json()).resolves.toEqual(["hello"])
+    }
+    finally {
+      await runtime.dispose()
+    }
+  }, 30_000)
+
+  it("loads the Yjs packages as one module graph in the Nitro environment", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
+    const { hubRealtime } = await import("../src/vite.ts")
+    const plugin = hubRealtime({ driver: "memory" })
+    const config = { root } as Record<string, unknown>
+    const hook = plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>
+    const configEnvironment = plugin.configEnvironment as unknown as (name: string, config: Record<string, unknown>) => unknown
+    await hook(config)
+    expect(config).not.toHaveProperty("environments")
+    expect(configEnvironment("ssr", {})).toBeUndefined()
+    expect(configEnvironment("nitro", { resolve: { noExternal: [/^nitro/] } })).toMatchObject({ resolve: { noExternal: expect.arrayContaining(["yjs", "y-protocols", "lib0", "@tiptap/y-tiptap"]) } })
+  })
+
+  it("requires an explicit driver for a production host without a room driver", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
     tempDirs.push(root)
     await mkdir(join(root, "server/realtime"), { recursive: true })
@@ -47,11 +255,171 @@ describe("hubRealtime", () => {
 
     const { hubRealtime } = await import("../src/vite.ts")
     const plugin = hubRealtime()
-    const config = { root, nitro: { preset: "vercel" } }
+    const config = { root, nitro: { preset: "netlify" } }
     const hook = plugin.config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
 
     await expect(hook(config, { command: "build" }))
-      .rejects.toThrow("require one room authority")
+      .rejects.toMatchObject({ code: "REALTIME_MISSING_DRIVER" })
+  })
+
+  it.each([
+    { name: "auto", options: {}, expected: "auto" },
+    { name: "redis", options: { driver: "redis" as const }, expected: "redis" },
+  ])("shares rooms across instances in a Node build with $name", async ({ options, expected }) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
+
+    const { hubRealtime } = await import("../src/vite.ts")
+    const plugin = hubRealtime(options)
+    const config = { root, nitro: { preset: "node-server" } } as Record<string, unknown>
+    const hook = plugin.config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
+    await expect(hook(config, { command: "build" })).resolves.toBeUndefined()
+
+    const { readFile } = await import("node:fs/promises")
+    const handler = await readFile(join(root, ".vitehub/nitro/realtime/handler.ts"), "utf8")
+    expect(handler).toContain(`import { useRealtimeBus } from "@vite-hub/realtime/bus"`)
+    expect(handler).toContain(`createRealtimeHandler(registry, { bus: () => useRealtimeBus(${JSON.stringify(expected)}, { namespace: ${JSON.stringify(basename(root))} }) })`)
+    const busPlugin = join(root, ".vitehub/nitro/realtime/bus.mjs")
+    expect(await readFile(busPlugin, "utf8")).toContain("closeRealtimeBuses()")
+    expect(config.nitro).toMatchObject({ plugins: [busPlugin], features: { websocket: true }, handlers: [expect.objectContaining({ lazy: false })] })
+    const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
+    expect(hookHandler(plugin.load)(id)).toBe("export default { available: true }\n")
+  })
+
+  it.each([
+    { name: "auto", options: {}, expected: "auto" },
+    { name: "redis", options: { driver: "redis" as const }, expected: "redis" },
+  ])("shares rooms across Vercel Function instances with $name and no memory fallback", async ({ options, expected }) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
+
+    const { hubRealtime } = await import("../src/vite.ts")
+    const plugin = hubRealtime(options)
+    const assertEntry = { name: "assert-vercel-entry", nitro: { setup(nitro) {
+      expect(nitro.options.vercel?.entryFormat).toBe("node")
+    } } } satisfies import("vite").Plugin
+    const config = await resolveConfig({ configFile: false, root, nitro: { preset: "vercel" }, plugins: [plugin, nitro(), assertEntry] }, "build")
+
+    const { readFile } = await import("node:fs/promises")
+    const namespace = JSON.stringify(basename(root))
+    expect(await readFile(join(root, ".vitehub/nitro/realtime/handler.ts"), "utf8")).toContain(`useRealtimeBus(${JSON.stringify(expected)}, { namespace: ${namespace}, shared: true }) })`)
+    expect(await readFile(join(root, ".vitehub/nitro/realtime/bus.mjs"), "utf8")).toContain(`logRealtimeNodeDriver(${JSON.stringify(expected)}, { namespace: ${namespace}, shared: true })`)
+    expect(config.nitro).toMatchObject({ features: { websocket: true }, handlers: [expect.objectContaining({ lazy: false })] })
+    const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
+    expect(hookHandler(plugin.load)(id)).toBe("export default { available: true }\n")
+  })
+
+  it.each(["file", "inline"])("shares rooms when Nitro resolves Vercel from %s config", async (source) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
+    if (source === "file") await writeFile(join(root, "nitro.config.mjs"), 'export default { preset: "vercel" }\n')
+    const { hubRealtime } = await import("../src/vite.ts")
+    const createConfig = (driver: "auto" | "memory") => resolveConfig({
+      configFile: false,
+      root,
+      plugins: [hubRealtime({ driver }), nitro(source === "inline" ? { preset: "vercel" } : {})],
+    }, "build")
+
+    await createConfig("auto")
+    const { readFile } = await import("node:fs/promises")
+    expect(await readFile(join(root, ".vitehub/nitro/realtime/handler.ts"), "utf8")).toContain("shared: true")
+    await expect(createConfig("memory")).rejects.toMatchObject({ code: "REALTIME_DRIVER_CONFLICT" })
+  })
+
+  it("rejects the memory driver in a Vercel build", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
+
+    const { hubRealtime } = await import("../src/vite.ts")
+    await expect(resolveConfig({ configFile: false, root, nitro: { preset: "vercel" }, plugins: [hubRealtime({ driver: "memory" }), nitro()] }, "build"))
+      .rejects.toMatchObject({ code: "REALTIME_DRIVER_CONFLICT", why: expect.stringContaining("the vercel host runs more than one process") })
+  })
+
+  it.each([false, true])("requires a Vercel bus only for a generated handler (contribution: %s)", async (contribute) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    const { hubRealtime } = await import("../src/vite.ts")
+    const plugin = hubRealtime(contribute ? { contribute: () => ({ definitions: [{ name: "document", handler: join(root, "document.ts") }] }) } : {})
+    const config = { root, nitro: { preset: "vercel" } }
+    const hook = plugin.config as unknown as (config: unknown, environment: { command: string }) => Promise<void>
+    await hook(config, { command: "build" })
+    const entries = plugin.api.deploymentEnv({ host: "vercel" })
+    if (contribute) expect(entries).toContainEqual(expect.objectContaining({ required: true, names: ["REDIS_URL", "KV_URL", "REALTIME_POSTGRES_URL"] }))
+    else expect(entries).toEqual([])
+  })
+
+  it("passes the app's Databases to the bus when the Default Database is on Postgres, also when it resolves at buildStart", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
+
+    await writeFile(join(root, "package.json"), JSON.stringify({ name: "my-app" }))
+    const { hubRealtime } = await import("../src/vite.ts")
+    let dialect: string | undefined
+    let driver: string | undefined
+    const databasePlugin = { name: "@vite-hub/database/vite", api: { getConfig: () => dialect ? { databases: { default: { dialect, driver } } } : undefined } }
+    const plugin = hubRealtime({ databaseImport: "@vite-hub/database/runtime/registry", importBase: "vite-hub/realtime" })
+    const config = { root, nitro: { preset: "node-server" }, plugins: [[databasePlugin]] } as Record<string, unknown>
+    const hook = plugin.config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
+    await hook(config, { command: "build" })
+
+    const { readFile } = await import("node:fs/promises")
+    const handlerFile = join(root, ".vitehub/nitro/realtime/handler.ts")
+    const busFile = join(root, ".vitehub/nitro/realtime/bus.mjs")
+    expect(await readFile(handlerFile, "utf8")).toContain(`useRealtimeBus("auto", { namespace: "my-app" }) })`)
+
+    dialect = "postgresql"
+    await (plugin.buildStart as unknown as () => Promise<void>)()
+    expect(await readFile(handlerFile, "utf8")).toContain(`useRealtimeBus("auto", { databases: () => import("@vite-hub/database/runtime/registry").then(module => module.databases), namespace: "my-app" })`)
+    expect(await readFile(busFile, "utf8")).toContain(`logRealtimeNodeDriver("auto", { database: true, namespace: "my-app" })`)
+    expect(plugin.api.deploymentEnv({ host: "vercel" })[0]).toMatchObject({ required: false })
+
+    driver = "node-postgres"
+    await (plugin.buildStart as unknown as () => Promise<void>)()
+    expect(await readFile(handlerFile, "utf8")).not.toContain("databases:")
+    expect(await readFile(busFile, "utf8")).not.toContain("database: true")
+    expect(plugin.api.deploymentEnv({ host: "vercel" })[0]).toMatchObject({ required: true })
+  })
+
+  it.each([
+    { name: "the dev server", command: "serve", preset: "node-server", prepare: false, options: { driver: "postgres" as const } },
+    { name: "Nuxt prepare on Node", command: "build", preset: "node-server", prepare: true, options: {} },
+    { name: "Nuxt prepare on Vercel", command: "build", preset: "vercel", prepare: true, options: {} },
+  ])("keeps rooms in memory on $name", async ({ command, preset, prepare, options }) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
+
+    const { hubRealtime } = await import("../src/vite.ts")
+    const config = { root, nitro: { preset }, [VITEHUB_PREPARE]: prepare } as Record<string, unknown>
+    const hook = hubRealtime(options).config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
+    await hook(config, { command })
+
+    const { readFile } = await import("node:fs/promises")
+    expect(await readFile(join(root, ".vitehub/nitro/realtime/handler.ts"), "utf8")).toContain("export default createRealtimeHandler(registry)\n")
+    expect((config.nitro as { plugins?: string[] }).plugins ?? []).not.toContain(join(root, ".vitehub/nitro/realtime/bus.mjs"))
+  })
+
+  it("rejects a Postgres driver outside the Node and Vercel presets", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
+
+    const { hubRealtime } = await import("../src/vite.ts")
+    const hook = hubRealtime({ driver: "postgres" }).config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
+    await expect(hook({ root, nitro: { preset: "netlify" } }, { command: "build" }))
+      .rejects.toMatchObject({ code: "REALTIME_DRIVER_CONFLICT", why: expect.stringContaining("needs a Node.js server") })
   })
 
   it.each(["https://cdn.example.com/assets/", "//cdn.example.com/assets/", "./"])(
@@ -63,7 +431,7 @@ describe("hubRealtime", () => {
       await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
 
       const { hubRealtime } = await import("../src/vite.ts")
-      const plugin = hubRealtime({ authority: "memory" })
+      const plugin = hubRealtime({ driver: "memory" })
       const config = { base, root } as Record<string, unknown>
       const hook = plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>
       await hook(config)
@@ -74,29 +442,29 @@ describe("hubRealtime", () => {
     },
   )
 
-  it("rejects Cloudflare authority with a non-Cloudflare Nitro preset", async () => {
+  it("rejects the Cloudflare driver with a non-Cloudflare Nitro preset", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
     tempDirs.push(root)
     await mkdir(join(root, "server/realtime"), { recursive: true })
     await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
 
     const { hubRealtime } = await import("../src/vite.ts")
-    const plugin = hubRealtime({ authority: "cloudflare" })
+    const plugin = hubRealtime({ driver: "cloudflare" })
     const config = { root, nitro: { preset: "node-server" } }
     const hook = plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>
 
-    await expect(hook(config)).rejects.toThrow("conflicts with the node deployment preset")
+    await expect(hook(config)).rejects.toMatchObject({ code: "REALTIME_DRIVER_CONFLICT", why: expect.stringContaining("the node host") })
     expect(config.nitro.preset).toBe("node-server")
   })
 
-  it("allows an acknowledged single-process memory authority", async () => {
+  it("allows an acknowledged single-process memory driver", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
     tempDirs.push(root)
     await mkdir(join(root, "server/realtime"), { recursive: true })
     await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
 
     const { hubRealtime } = await import("../src/vite.ts")
-    const plugin = hubRealtime({ authority: "memory" })
+    const plugin = hubRealtime({ driver: "memory" })
     const config = { root } as Record<string, unknown>
     const hook = plugin.config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
 
@@ -104,17 +472,83 @@ describe("hubRealtime", () => {
     expect(config.nitro).toMatchObject({ features: { websocket: true } })
   })
 
-  it("rejects memory authority for distributed Deno deployments", async () => {
+  it("rejects the memory driver for distributed Deno deployments", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
     tempDirs.push(root)
     await mkdir(join(root, "server/realtime"), { recursive: true })
     await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
 
     const { hubRealtime } = await import("../src/vite.ts")
-    const plugin = hubRealtime({ authority: "memory" })
+    const plugin = hubRealtime({ driver: "memory" })
     const config = { root, nitro: { preset: "deno-deploy" } }
     const hook = plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>
 
-    await expect(hook(config)).rejects.toThrow("cannot use the deno deployment preset")
+    await expect(hook(config)).rejects.toMatchObject({ code: "REALTIME_DRIVER_CONFLICT", why: expect.stringContaining("the deno host") })
+  })
+  it.each([
+    { name: "Cloudflare", nitro: { preset: "cloudflare" }, command: "build", options: {}, driver: "cloudflare" },
+    { name: "development", nitro: {}, command: "serve", options: {}, driver: "memory" },
+    { name: "an explicit memory driver", nitro: { preset: "node" }, command: "build", options: { driver: "memory" as const }, driver: "memory" },
+    { name: "a Node build", nitro: { preset: "node" }, command: "build", options: {}, driver: "memory" },
+    { name: "a Vercel build", nitro: { preset: "vercel" }, command: "build", options: {}, driver: "memory" },
+  ])("adds contributed definitions and plugins on $name", async ({ nitro, command, options, driver }) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    const contexts: unknown[] = []
+    const { hubRealtime } = await import("../src/vite.ts")
+    const plugin = hubRealtime({
+      ...options,
+      contribute: (context) => {
+        contexts.push(context)
+        return { definitions: [{ handler: join(context.directory, "content.mjs"), name: "content" }], plugins: [join(context.directory, "content-live.mjs")] }
+      },
+    })
+    const config = { root, nitro } as Record<string, unknown>
+    const hook = plugin.config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
+    await hook(config, { command })
+
+    expect(contexts).toEqual([{ directory: join(root, ".vitehub/nitro/realtime"), driver, projectRoot: root, serverDirs: undefined }])
+    const registry = await import("node:fs/promises").then(fs => fs.readFile(join(root, ".vitehub/nitro/realtime/registry.mjs"), "utf8"))
+    expect(registry).toContain("content.mjs")
+    const durable = driver === "cloudflare" ? [join(root, ".vitehub/nitro/realtime/durable-object.mjs")] : []
+    const bus = command === "build" && !("driver" in options) && driver === "memory" ? [join(root, ".vitehub/nitro/realtime/bus.mjs")] : []
+    expect(config.nitro).toMatchObject({ plugins: [...durable, ...bus, join(root, ".vitehub/nitro/realtime/content-live.mjs")] })
+    const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
+    expect(hookHandler(plugin.load)(id)).toBe("export default { available: true }\n")
+  })
+
+  it.each(["netlify", "deno-deploy"])("leaves contributions out without an error on %s", async (preset) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    let called = false
+    const { hubRealtime } = await import("../src/vite.ts")
+    const plugin = hubRealtime({ contribute: () => {
+      called = true
+      return { definitions: [{ handler: join(root, "content.mjs"), name: "content" }] }
+    } })
+    const config = { root, nitro: { preset } } as Record<string, unknown>
+    const hook = plugin.config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
+
+    await expect(hook(config, { command: "build" })).resolves.toBeUndefined()
+    expect(called).toBe(false)
+    expect(config.nitro).toEqual({ preset })
+    const id = hookHandler(plugin.resolveId)("#vitehub/realtime/availability")
+    const source = hookHandler(plugin.load)(id)
+    const { default: availability } = await import(`data:text/javascript,${encodeURIComponent(source)}`)
+    expect(availability).toMatchObject({ available: false })
+  })
+
+  it("keeps an application definition over a contributed one with the same name", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await writeFile(join(root, "server/realtime/content.ts"), "export default {}\n")
+    const { hubRealtime } = await import("../src/vite.ts")
+    const plugin = hubRealtime({ driver: "memory", contribute: () => ({ definitions: [{ handler: join(root, "generated.mjs"), name: "content" }] }) })
+    const hook = plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>
+    await hook({ root })
+    const registry = await import("node:fs/promises").then(fs => fs.readFile(join(root, ".vitehub/nitro/realtime/registry.mjs"), "utf8"))
+    expect(registry).toContain("server/realtime/content.ts")
+    expect(registry).not.toContain("generated.mjs")
   })
 })

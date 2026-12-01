@@ -1,6 +1,6 @@
-import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { link, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -13,6 +13,31 @@ afterEach(async () => {
 })
 
 describe("fs blob driver", () => {
+  it.each([
+    `${"a".repeat(190)}.txt`,
+    `${"a".repeat(100)}/${"b".repeat(100)}/file.txt`,
+    `${"é".repeat(100)}.txt`,
+  ])("keeps sidecar names bounded for pathname %s", async (pathname) => {
+    const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-"))
+    tempDirs.push(base)
+    // The payload path fits the filesystem even when its Base64 sidecar does not.
+    await mkdir(dirname(join(base, pathname)), { recursive: true })
+    await writeFile(join(base, pathname), "external")
+    const driver = createDriver({ base, driver: "fs" })
+    const metadata = { contentType: "text/plain", customMetadata: { owner: "docs" } }
+
+    await expect(driver.put(pathname, "stored", metadata)).resolves.toMatchObject({ pathname, size: 6, ...metadata })
+    const reopened = createDriver({ base, driver: "fs" })
+    await expect(reopened.head(pathname)).resolves.toMatchObject({ pathname, size: 6, ...metadata })
+    expect(await (await reopened.get(pathname))?.text()).toBe("stored")
+    await expect(reopened.list()).resolves.toMatchObject({ blobs: [{ pathname, ...metadata }] })
+
+    await reopened.delete(pathname)
+    await expect(reopened.head(pathname)).resolves.toBeNull()
+    await expect(reopened.list()).resolves.toMatchObject({ blobs: [], hasMore: false })
+    await expect(readdir(join(base, ".vitehub", "blob-hashes"))).resolves.toEqual([])
+  })
+
   it("rechecks containment after consuming a streamed body", async () => {
     const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-"))
     const outside = await mkdtemp(join(tmpdir(), "vitehub-blob-outside-"))
@@ -59,8 +84,9 @@ describe("fs blob driver", () => {
     tempDirs.push(base)
     const driver = createDriver({ base, driver: "fs" })
     await driver.put("safe.txt", "safe")
-    const key = Buffer.from("safe.txt").toString("base64url")
-    await writeFile(join(base, ".vitehub", "blob-meta", `${key}.json`), JSON.stringify(metadata))
+    const metadataDirectory = join(base, ".vitehub", "blob-meta")
+    const sidecar = (await readdir(metadataDirectory)).find(name => name.startsWith("generation-"))!
+    await writeFile(join(metadataDirectory, sidecar), JSON.stringify(metadata))
 
     await expect(driver.head("safe.txt")).rejects.toThrow()
     await expect(driver.get("safe.txt")).rejects.toThrow()
@@ -100,18 +126,19 @@ describe("fs blob driver", () => {
   it.each([
     ["empty cursor", ""],
     ["invalid alphabet", "!!!"],
-    ["non-numeric payload", Buffer.from("foo").toString("base64url")],
-    ["padded numeric payload", `${Buffer.from("0").toString("base64url")}=`],
+    ["unknown payload", Buffer.from("foo").toString("base64url")],
+    ["old index payload", Buffer.from("0").toString("base64url")],
+    ["padded payload", `${Buffer.from("after:a").toString("base64url")}=`],
     ["noncanonical pad bits", "MB"],
-    ["leading-zero numeric payload", Buffer.from("01").toString("base64url")],
+    ["invalid UTF-8 key", Buffer.concat([Buffer.from("after:"), Buffer.from([0xFF])]).toString("base64url")],
   ])("rejects malformed list cursors (%s)", async (_, cursor) => {
     const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-"))
     tempDirs.push(base)
     const driver = createDriver({ base, driver: "fs" })
     await driver.put("notes/one.txt", "one")
 
-    await expect(driver.list({ cursor })).rejects.toThrow("Invalid Blob cursor.")
-    await expect(driver.list({ cursor, folded: true })).rejects.toThrow("Invalid Blob cursor.")
+    await expect(driver.list({ cursor })).rejects.toMatchObject({ code: "BLOB_INVALID_CURSOR" })
+    await expect(driver.list({ cursor, folded: true })).rejects.toMatchObject({ code: "BLOB_INVALID_CURSOR" })
   })
 
   it.each([false, true])("rejects malformed cursors before traversing a missing base (folded: %s)", async (folded) => {
@@ -119,8 +146,8 @@ describe("fs blob driver", () => {
     tempDirs.push(base)
     const driver = createDriver({ base: join(base, "missing"), driver: "fs" })
 
-    await expect(driver.list({ cursor: "MB", folded })).rejects.toThrow("Invalid Blob cursor.")
-    await expect(driver.list({ cursor: "", folded })).rejects.toThrow("Invalid Blob cursor.")
+    await expect(driver.list({ cursor: "MB", folded })).rejects.toMatchObject({ code: "BLOB_INVALID_CURSOR" })
+    await expect(driver.list({ cursor: "", folded })).rejects.toMatchObject({ code: "BLOB_INVALID_CURSOR" })
     await expect(driver.list({ folded })).resolves.toEqual({ blobs: [], hasMore: false })
   })
 
@@ -155,6 +182,41 @@ describe("fs blob driver", () => {
       folders: [],
       hasMore: false,
     })
+
+    await expect(driver.list({
+      cursor: firstPage.cursor,
+      folded: true,
+      limit: 0,
+      prefix: "a/",
+    })).resolves.toMatchObject({
+      blobs: [],
+      folders: [],
+      hasMore: true,
+    })
+    const resumedEmptyPage = await driver.list({
+      cursor: firstPage.cursor,
+      folded: true,
+      limit: 0,
+      prefix: "a/",
+    })
+    expect(resumedEmptyPage.cursor).toBe(firstPage.cursor)
+  })
+
+  it("returns no blobs for a zero folded-list limit", async () => {
+    const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-"))
+    tempDirs.push(base)
+
+    const driver = createDriver({ base, driver: "fs" })
+    await driver.put("root.txt", "root")
+    await driver.put("nested/file.txt", "nested")
+
+    await expect(driver.list({ folded: true, limit: 0 })).resolves.toMatchObject({
+      blobs: [],
+      folders: ["nested/"],
+      hasMore: true,
+    })
+    const emptyPage = await driver.list({ folded: true, limit: 0 })
+    expect(emptyPage.cursor).toBeDefined()
   })
 
   it("preserves content type when reading blobs", async () => {

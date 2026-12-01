@@ -1,17 +1,12 @@
-import { EventEmitter } from "node:events"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Readable, Writable } from "node:stream"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createEmailCliContributor, runEmailOutboxCli, runEmailPreviewCli } from "../src/cli.ts"
-import { emailDevHeader, emailDevHeaderValue, emailDevRoute, emailDevRuntimeRoute } from "../src/dev.ts"
-import { emailDevRuntimeUnavailableMessage, registerEmailDevEndpoint } from "../src/vite-dev.ts"
+import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 
-import type { IncomingMessage, ServerResponse } from "node:http"
-import type { ViteHubNitroDevServer } from "@vite-hub/internal/dev-endpoint"
 import type { EmailOutboxMessage } from "../src/runtime/console.ts"
 
 const rootDir = "/app"
@@ -35,14 +30,21 @@ function stream() {
 function context(root = rootDir) {
   const stdout = stream()
   const stderr = stream()
-  return { context: { cwd: root, env: {}, rootDir: root, stderr, stdout }, stderr, stdout }
+  return { context: { cwd: root, env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" } as NodeJS.ProcessEnv, rootDir: root, stderr, stdout }, stderr, stdout }
 }
 
-/** Fake dev server: `GET` discovery, then one `POST` operation. */
-function devServer(result: unknown, init: { discovery?: Record<string, unknown>, status?: number } = {}) {
-  return vi.fn(async (_url: string | URL | Request, request?: RequestInit) => request?.method === "POST"
-    ? Response.json(result, { status: init.status ?? 200 })
-    : Response.json(init.discovery ?? { root: rootDir, runtime: "nitro" }))
+function devServer(result: unknown, init: { status?: number } = {}) {
+  return vi.fn(async (_url: string | URL | Request, request?: RequestInit) => {
+    const status = init.status ?? 200
+    if (status < 400) return operationRpcResponse(request?.body, { ok: true, value: result }, { status })
+    const error = (result as { error: { code?: string, message: string } }).error
+    return operationRpcResponse(request?.body, { ok: false, code: error.code ?? "EMAIL_FAILED", message: error.message, status })
+  })
+}
+
+function sentCall(fetch: ReturnType<typeof devServer>) {
+  const request = fetch.mock.calls[0]?.[1]
+  return { body: operationRpcRequest(request?.body), headers: new Headers(request?.headers), method: request?.method }
 }
 
 const captured: EmailOutboxMessage = {
@@ -67,8 +69,60 @@ const listResult = {
   ],
 }
 
-describe("Email discovery failure output", () => {
-  it.each([["show", "--json"], ["list", "--json", "--html"], ["send", "--json"], ["--json"]])("returns JSON for outbox argument errors: %j", async (...args) => {
+describe("Email outbox clear confirmation", () => {
+  it.each([{ target: [] }, { target: ["--url", "https://app.example/base/"] }])("refuses an unconfirmed clear: $target", async ({ target }) => {
+    const output = context()
+    const fetch = devServer({ cleared: 2 })
+    await expect(runEmailOutboxCli(["clear", ...target], output.context, { fetch })).resolves.toBe(1)
+    expect(output.stderr.output()).toContain("was not confirmed")
+    expect(output.stderr.output()).toContain("--yes")
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("reports a declined confirmation as JSON without sending a request", async () => {
+    const output = context()
+    const fetch = devServer({ cleared: 2 })
+    await expect(runEmailOutboxCli(["clear", "--json"], output.context, { confirm: () => false, fetch })).resolves.toBe(1)
+    expect(JSON.parse(output.stdout.output())).toMatchObject({ error: { code: "EMAIL_NOT_CONFIRMED" } })
+    expect(output.stderr.output()).toBe("")
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each(["/app", "https://app.example/base/"])("asks about clearing the outbox at %s, then sends confirmation", async target => {
+    const output = context()
+    const fetch = devServer({ cleared: 2 })
+    const confirm = vi.fn(async (_question: string) => true)
+    const args = target === "/app" ? ["clear"] : ["clear", "--url", target]
+    await expect(runEmailOutboxCli(args, output.context, { confirm, fetch })).resolves.toBe(0)
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(confirm.mock.calls[0]?.[0]).toEqual(expect.stringContaining("every captured message"))
+    expect(confirm.mock.calls[0]?.[0]).toEqual(expect.stringContaining(target))
+    expect(sentCall(fetch).headers.get("x-vitehub-confirmation")).toBe("confirmed")
+    expect(sentCall(fetch).body).toEqual({ input: {}, operation: "email.outbox-clear" })
+  })
+
+  it.each(["--yes", "-y"])("clears with %s without prompting", async flag => {
+    const output = context()
+    const fetch = devServer({ cleared: 2 })
+    const confirm = vi.fn(() => false)
+    await expect(runEmailOutboxCli(["clear", flag, "--url", "https://app.example"], output.context, { confirm, fetch })).resolves.toBe(0)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(sentCall(fetch).headers.get("x-vitehub-confirmation")).toBe("confirmed")
+  })
+
+  it("keeps help available without prompting or sending a request", async () => {
+    const output = context()
+    const fetch = vi.fn()
+    const confirm = vi.fn(() => false)
+    await expect(runEmailOutboxCli(["clear", "--help"], output.context, { confirm, fetch })).resolves.toBe(0)
+    expect(output.stdout.output()).toContain("--yes")
+    expect(confirm).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe("Email outbox failure output", () => {
+  it.each([["get", "--json"], ["list", "--json", "--html"], ["send", "--json"], ["--json"]])("returns JSON for outbox argument errors: %j", async (...args) => {
     const output = context()
     const fetch = vi.fn()
     await expect(runEmailOutboxCli(args, output.context, { fetch })).resolves.toBe(1)
@@ -80,7 +134,7 @@ describe("Email discovery failure output", () => {
   it.each([{ flags: [] }, { flags: ["--json"] }])("reports malformed outbox rows with flags %j", async ({ flags }) => {
     const output = context()
     await expect(runEmailOutboxCli(["list", ...flags], output.context, { fetch: devServer({ ...listResult, messages: [{}] }) })).resolves.toBe(1)
-    expect(output.stdout.output() + output.stderr.output()).toContain("response is invalid")
+    expect(output.stdout.output() + output.stderr.output()).toContain("invalid result")
   })
 
   it("prints a JSON error without stderr diagnostics", async () => {
@@ -90,7 +144,7 @@ describe("Email discovery failure output", () => {
     expect(output.stderr.output()).toBe("")
   })
 
-  it("applies timeout to discovery", async () => {
+  it("applies the request timeout", async () => {
     const output = context()
     const fetch = vi.fn((_url: string | URL | Request, request?: RequestInit) => new Promise<Response>((_resolve, reject) => {
       request?.signal?.addEventListener("abort", () => reject(request.signal?.reason), { once: true })
@@ -99,25 +153,21 @@ describe("Email discovery failure output", () => {
     expect(JSON.parse(output.stdout.output())).toHaveProperty("error.message")
     expect(fetch).toHaveBeenCalledOnce()
   })
-
-  it("keeps a valid discovery root when another field is malformed", async () => {
-    const output = context()
-    const fetch = devServer({}, { discovery: { root: "/other", runtime: 123 } })
-    await expect(runEmailOutboxCli(["list"], output.context, { fetch })).resolves.toBe(1)
-    expect(fetch).toHaveBeenCalledOnce()
-    expect(fetch.mock.calls).toHaveLength(1)
-  })
-
-  it("rejects a malformed discovery root", async () => {
-    const output = context()
-    const fetch = devServer({}, { discovery: { root: 123 } })
-    await expect(runEmailOutboxCli(["list"], output.context, { fetch })).resolves.toBe(1)
-    expect(output.stderr.output()).toContain("Invalid Vite Development Server discovery root.")
-    expect(fetch).toHaveBeenCalledOnce()
-  })
 })
 
 describe("vitehub email outbox", () => {
+  it("sends a call on --url through the Console after vitehub login", async () => {
+    const output = context()
+    const fetch = devServer(listResult)
+    const consoleRoute = vi.fn(async () => ({ authorization: "Bearer vhk_secret", target: "https://console.example.com/p/a1" }))
+
+    await expect(runEmailOutboxCli(["list", "--url", "https://app.example.com"], { ...output.context, consoleRoute }, { fetch })).resolves.toBe(0)
+
+    expect(consoleRoute).toHaveBeenCalledWith("https://app.example.com", expect.any(AbortSignal))
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://console.example.com/p/a1/_vitehub/rpc"])
+    expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer vhk_secret")
+  })
+
   it("lists captured messages as a table and as JSON", async () => {
     const human = context()
     const fetch = devServer(listResult)
@@ -130,13 +180,10 @@ describe("vitehub email outbox", () => {
       "2 messages (limit 50).",
       "",
     ].join("\n"))
-    const [discovery, operation] = fetch.mock.calls
-    expect(String(discovery?.[0])).toBe(`http://127.0.0.1:4321${emailDevRoute}`)
-    expect(operation?.[1]).toMatchObject({
-      body: JSON.stringify({ operation: "list" }),
-      headers: { "content-type": "application/json", [emailDevHeader]: emailDevHeaderValue },
-      method: "POST",
-    })
+    expect(String(fetch.mock.calls[0]?.[0])).toBe("http://127.0.0.1:4321/_vitehub/rpc")
+    const sent = sentCall(fetch)
+    expect(sent).toMatchObject({ body: { input: {}, operation: "email.outbox-list" }, method: "POST" })
+    expect(sent.headers.get("x-vitehub-console")).toBe("1")
 
     const json = context()
     await expect(runEmailOutboxCli(["list", "--json"], json.context, { fetch: devServer(listResult) })).resolves.toBe(0)
@@ -150,8 +197,8 @@ describe("vitehub email outbox", () => {
   it("shows one message as a summary, HTML, text, or JSON", async () => {
     const human = context()
     const fetch = devServer({ message: captured })
-    await expect(runEmailOutboxCli(["show", "outbox-2"], human.context, { fetch })).resolves.toBe(0)
-    expect(fetch.mock.calls[1]?.[1]).toMatchObject({ body: JSON.stringify({ id: "outbox-2", operation: "get" }) })
+    await expect(runEmailOutboxCli(["get", "outbox-2"], human.context, { fetch })).resolves.toBe(0)
+    expect(sentCall(fetch).body).toEqual({ input: { id: "outbox-2" }, operation: "email.outbox-show" })
     expect(human.stdout.output()).toBe([
       "Message: outbox-2",
       "Captured: 2026-09-29T10:00:00.000Z",
@@ -172,45 +219,45 @@ describe("vitehub email outbox", () => {
     ].join("\n"))
 
     const html = context()
-    await expect(runEmailOutboxCli(["show", "outbox-2", "--html"], html.context, { fetch: devServer({ message: captured }) })).resolves.toBe(0)
+    await expect(runEmailOutboxCli(["get", "outbox-2", "--html"], html.context, { fetch: devServer({ message: captured }) })).resolves.toBe(0)
     expect(html.stdout.output()).toBe("<p>Your invoice.</p>\n")
 
     const text = context()
-    await expect(runEmailOutboxCli(["show", "--text", "outbox-2"], text.context, { fetch: devServer({ message: captured }) })).resolves.toBe(0)
+    await expect(runEmailOutboxCli(["get", "--text", "outbox-2"], text.context, { fetch: devServer({ message: captured }) })).resolves.toBe(0)
     expect(text.stdout.output()).toBe("Your invoice.\n")
 
     const json = context()
-    await expect(runEmailOutboxCli(["show", "outbox-2", "--json"], json.context, { fetch: devServer({ message: captured }) })).resolves.toBe(0)
+    await expect(runEmailOutboxCli(["get", "outbox-2", "--json"], json.context, { fetch: devServer({ message: captured }) })).resolves.toBe(0)
     expect(JSON.parse(json.stdout.output())).toEqual(captured)
   })
 
   it("shows the failed delivery reason", async () => {
     const failed = context()
     const message = { ...captured, delivery: { error: { code: "AUTH", message: "Invalid key." }, status: "failed" } }
-    await expect(runEmailOutboxCli(["show", "outbox-2"], failed.context, { fetch: devServer({ message }) })).resolves.toBe(0)
+    await expect(runEmailOutboxCli(["get", "outbox-2"], failed.context, { fetch: devServer({ message }) })).resolves.toBe(0)
     expect(failed.stdout.output()).toContain("Delivery: failed AUTH: Invalid key.\n")
   })
 
   it("clears the outbox", async () => {
     const human = context()
     const fetch = devServer({ cleared: 2 })
-    await expect(runEmailOutboxCli(["clear"], human.context, { fetch })).resolves.toBe(0)
-    expect(fetch.mock.calls[1]?.[1]).toMatchObject({ body: JSON.stringify({ operation: "clear" }) })
+    await expect(runEmailOutboxCli(["clear", "--yes"], human.context, { fetch })).resolves.toBe(0)
+    expect(sentCall(fetch).body).toEqual({ input: {}, operation: "email.outbox-clear" })
     expect(human.stdout.output()).toBe("Removed 2 messages from the outbox.\n")
 
     const json = context()
-    await expect(runEmailOutboxCli(["clear", "--json"], json.context, { fetch: devServer({ cleared: 1 }) })).resolves.toBe(0)
+    await expect(runEmailOutboxCli(["clear", "--json", "--yes"], json.context, { fetch: devServer({ cleared: 1 }) })).resolves.toBe(0)
     expect(JSON.parse(json.stdout.output())).toEqual({ cleared: 1 })
   })
 
   it("prints runtime failures as text or JSON", async () => {
     const error = { error: { code: "EMAIL_OUTBOX_MESSAGE_NOT_FOUND", message: "Outbox message was not found." } }
     const human = context()
-    await expect(runEmailOutboxCli(["show", "outbox-9"], human.context, { fetch: devServer(error, { status: 404 }) })).resolves.toBe(1)
+    await expect(runEmailOutboxCli(["get", "outbox-9"], human.context, { fetch: devServer(error, { status: 404 }) })).resolves.toBe(1)
     expect(human.stderr.output()).toBe("Outbox message was not found.\n")
 
     const json = context()
-    await expect(runEmailOutboxCli(["show", "outbox-9", "--json"], json.context, { fetch: devServer(error, { status: 404 }) })).resolves.toBe(1)
+    await expect(runEmailOutboxCli(["get", "outbox-9", "--json"], json.context, { fetch: devServer(error, { status: 404 }) })).resolves.toBe(1)
     expect(JSON.parse(json.stdout.output())).toEqual(error)
 
     const disabled = context()
@@ -219,27 +266,22 @@ describe("vitehub email outbox", () => {
     expect(JSON.parse(disabled.stdout.output())).toEqual(disabledError)
   })
 
-  it("explains hosts that cannot reach the Email runtime", async () => {
-    const unavailable = context()
-    const fetch = devServer({}, { discovery: { message: emailDevRuntimeUnavailableMessage, root: rootDir, runtime: "unavailable" } })
-    await expect(runEmailOutboxCli(["list", "--json"], unavailable.context, { fetch })).resolves.toBe(1)
-    expect(fetch).toHaveBeenCalledOnce()
-    expect(JSON.parse(unavailable.stdout.output())).toEqual({
-      error: { code: "EMAIL_DEV_RUNTIME_UNAVAILABLE", message: emailDevRuntimeUnavailableMessage },
-    })
-
-    const missing = context()
-    await expect(runEmailOutboxCli(["list"], missing.context, { fetch: vi.fn(async () => new Response("Not found", { status: 404 })) })).resolves.toBe(1)
-    expect(missing.stderr.output()).toContain("`vitehub email outbox` needs a running Vite + Nitro Development Server with `email` enabled. Nuxt and plain Vite are not supported.\n")
+  it("says to start the dev server when none runs", async () => {
+    const output = context()
+    output.context.env = {}
+    const fetch = vi.fn()
+    await expect(runEmailOutboxCli(["list"], output.context, { fetch })).resolves.toBe(1)
+    expect(output.stderr.output()).toContain("No dev server is running for /app.")
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it("validates arguments before it calls the server", async () => {
     const fetch = vi.fn()
     const missingId = context()
-    await expect(runEmailOutboxCli(["show"], missingId.context, { fetch })).resolves.toBe(1)
+    await expect(runEmailOutboxCli(["get"], missingId.context, { fetch })).resolves.toBe(1)
     expect(missingId.stderr.output()).toContain("Missing outbox message id.")
     const formats = context()
-    await expect(runEmailOutboxCli(["show", "outbox-1", "--html", "--text"], formats.context, { fetch })).resolves.toBe(1)
+    await expect(runEmailOutboxCli(["get", "outbox-1", "--html", "--text"], formats.context, { fetch })).resolves.toBe(1)
     expect(formats.stderr.output()).toContain("Use only one of --html, --text, and --json.")
     const unknown = context()
     await expect(runEmailOutboxCli(["list", "--html"], unknown.context, { fetch })).resolves.toBe(1)
@@ -249,10 +291,10 @@ describe("vitehub email outbox", () => {
     expect(command.stderr.output()).toContain("Unknown outbox command: send")
     const none = context()
     await expect(runEmailOutboxCli([], none.context, { fetch })).resolves.toBe(1)
-    expect(none.stderr.output()).toContain("Usage: vitehub email outbox <list|show|clear>")
+    expect(none.stderr.output()).toContain("Usage: vitehub email outbox <list|get|clear>")
     const help = context()
-    await expect(runEmailOutboxCli(["show", "--help"], help.context, { fetch })).resolves.toBe(0)
-    expect(help.stdout.output()).toContain("Usage: vitehub email outbox show <id> [--html|--text|--json] [--url <url>]")
+    await expect(runEmailOutboxCli(["get", "--help"], help.context, { fetch })).resolves.toBe(0)
+    expect(help.stdout.output()).toContain("Usage: vitehub email outbox get <id> [--html|--text|--json] [--url <url>]")
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -346,86 +388,5 @@ describe("vitehub email preview", () => {
     const usage = context(root)
     await expect(runEmailPreviewCli([], usage.context)).resolves.toBe(1)
     expect(usage.stderr.output()).toContain("Missing template name.")
-  })
-})
-
-type Middleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => void
-
-function fakeServer(environments?: Record<string, unknown>) {
-  const middlewares: Middleware[] = []
-  const server: ViteHubNitroDevServer = {
-    config: { root: rootDir, server: { port: 5173 } },
-    environments,
-    middlewares: { use: handler => middlewares.push(handler) },
-  }
-  return { middlewares, server }
-}
-
-async function call(middleware: Middleware, init: { body?: string, headers?: Record<string, string>, method: string }) {
-  const req = Object.assign(Readable.from(init.body ? [Buffer.from(init.body)] : []), {
-    headers: { host: "localhost:5173", ...init.headers },
-    method: init.method,
-    url: emailDevRoute,
-  }) as unknown as IncomingMessage
-  const done = new EventEmitter()
-  const chunks: Buffer[] = []
-  const headers: Record<string, string> = {}
-  const res = Object.assign(new Writable({
-    write(chunk, _encoding, callback) {
-      chunks.push(Buffer.from(chunk))
-      callback()
-    },
-    final(callback) {
-      done.emit("end")
-      callback()
-    },
-  }), {
-    setHeader(name: string, value: string) {
-      headers[name] = value
-    },
-    statusCode: 200,
-  })
-  const ended = new Promise(resolve => done.once("end", resolve))
-  middleware(req, res as unknown as ServerResponse, () => done.emit("end"))
-  await ended
-  return { body: Buffer.concat(chunks).toString("utf8"), headers, status: res.statusCode }
-}
-
-const guard = { [emailDevHeader]: emailDevHeaderValue }
-
-describe("Email dev endpoint", () => {
-  it("rejects requests without the guard header or from another origin", async () => {
-    const { middlewares, server } = fakeServer()
-    registerEmailDevEndpoint(server)
-
-    expect(await call(middlewares[0]!, { method: "GET" })).toMatchObject({ body: "Forbidden Email Dev request.", status: 403 })
-    expect(await call(middlewares[0]!, { headers: { ...guard, origin: "https://attacker.test" }, method: "GET" })).toMatchObject({ status: 403 })
-    expect(await call(middlewares[0]!, { body: "{}", headers: { ...guard, "content-type": "text/plain" }, method: "POST" })).toMatchObject({ status: 415 })
-    expect(await call(middlewares[0]!, { headers: guard, method: "DELETE" })).toMatchObject({ status: 405 })
-  })
-
-  it("reports hosts without an in-process Nitro environment", async () => {
-    const { middlewares, server } = fakeServer()
-    registerEmailDevEndpoint(server)
-
-    const discovery = await call(middlewares[0]!, { headers: guard, method: "GET" })
-    expect(JSON.parse(discovery.body)).toEqual({ message: emailDevRuntimeUnavailableMessage, root: rootDir, runtime: "unavailable" })
-    const operation = await call(middlewares[0]!, { body: "{\"operation\":\"list\"}", headers: { ...guard, "content-type": "application/json" }, method: "POST" })
-    expect(operation.status).toBe(501)
-    expect(JSON.parse(operation.body)).toMatchObject({ error: { code: "EMAIL_DEV_RUNTIME_UNAVAILABLE" } })
-  })
-
-  it("forwards operations into the Nitro environment under the Nitro base URL", async () => {
-    const dispatchFetch = vi.fn(async (request: Request) => Response.json({ body: await request.text(), url: request.url }))
-    const { middlewares, server } = fakeServer({ nitro: { dispatchFetch } })
-    registerEmailDevEndpoint(server, { nitroBaseURL: () => "/app/" })
-
-    expect(JSON.parse((await call(middlewares[0]!, { headers: guard, method: "GET" })).body)).toEqual({ root: rootDir, runtime: "nitro" })
-    const operation = await call(middlewares[0]!, { body: "{\"operation\":\"list\"}", headers: { ...guard, "content-type": "application/json" }, method: "POST" })
-
-    expect(operation.status).toBe(200)
-    expect(operation.headers["cache-control"]).toBe("no-store")
-    expect(JSON.parse(operation.body)).toEqual({ body: "{\"operation\":\"list\"}", url: `http://localhost/app${emailDevRuntimeRoute}` })
-    expect(dispatchFetch.mock.calls[0]?.[0].headers.get(emailDevHeader)).toBe(emailDevHeaderValue)
   })
 })

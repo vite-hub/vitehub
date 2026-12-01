@@ -9,6 +9,8 @@ import { promisify } from "node:util"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import type { Rolldown } from "vite"
+
 import {
   captureProviderDeploymentOutputGeneration,
   contributeProviderDeploymentOutput,
@@ -18,7 +20,7 @@ import {
   finalizeProviderDeploymentOutputs,
   resetProviderDeploymentOutputs,
 } from "../src/build/deployment-output.ts"
-import { bundleEsmEntry } from "../src/build/esbuild.ts"
+import { bundleEsmEntry } from "../src/build/rolldown.ts"
 import { createProviderOutputCatalog } from "../src/build/provider-output-catalog.ts"
 
 type BundledProviderOutput = Pick<typeof import("../src/build/deployment-output.ts"),
@@ -29,6 +31,16 @@ type BundledProviderOutput = Pick<typeof import("../src/build/deployment-output.
 
 const tempDirs: string[] = []
 const execFileAsync = promisify(execFile)
+
+// Owner packages bundle @vite-hub/internal and keep npm packages external. Since #2567 the provider output sources
+// import `vite`, so test bundles import npm packages from this package's node_modules.
+const externalPackages: Rolldown.Plugin = {
+  name: "external-packages",
+  resolveId(source) {
+    if (/^[./]|^node:|^\0/.test(source)) return
+    return { id: import.meta.resolve(source), external: true }
+  },
+}
 
 async function createTempProject(): Promise<string> {
   const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-output-finalizer-"))
@@ -369,7 +381,6 @@ describe("Provider Output finalizer", () => {
     const agentScheduleRegistry = join(rootDir, ".vitehub/agent/schedule-registry.js")
     const ownershipFile = join(rootDir, ".vitehub/blob/cloudflare-output.json")
     const queueRegistry = join(rootDir, ".vitehub/queue/registry.mjs")
-    const rateLimitManifest = join(rootDir, ".vitehub/rate-limit/manifest.json")
     const scheduleRegistry = join(rootDir, ".vitehub/schedule/registry.mjs")
     const denoCron = join(rootDir, ".vitehub/schedule/deno-cron.mjs")
     await Promise.all([
@@ -378,7 +389,6 @@ describe("Provider Output finalizer", () => {
       mkdir(dirname(agentNetlifyFunction), { recursive: true }),
       mkdir(dirname(ownershipFile), { recursive: true }),
       mkdir(dirname(queueRegistry), { recursive: true }),
-      mkdir(dirname(rateLimitManifest), { recursive: true }),
       mkdir(dirname(scheduleRegistry), { recursive: true }),
     ])
     await Promise.all([
@@ -388,7 +398,6 @@ describe("Provider Output finalizer", () => {
       writeFile(agentScheduleRegistry, "previous\n"),
       writeFile(ownershipFile, "previous\n"),
       writeFile(queueRegistry, "previous\n"),
-      writeFile(rateLimitManifest, "previous\n"),
       writeFile(scheduleRegistry, "previous\n"),
       writeFile(denoCron, "previous\n"),
     ])
@@ -411,7 +420,6 @@ describe("Provider Output finalizer", () => {
           writeFile(agentNetlifyFunction, "replacement\n"),
           writeFile(agentScheduleRegistry, "replacement\n"),
           writeFile(queueRegistry, "replacement\n"),
-          writeFile(rateLimitManifest, "replacement\n"),
           writeFile(scheduleRegistry, "replacement\n"),
           writeFile(denoCron, "replacement\n"),
         ])
@@ -430,7 +438,6 @@ describe("Provider Output finalizer", () => {
     await expect(readFile(agentScheduleRegistry, "utf8")).resolves.toBe("previous\n")
     await expect(readFile(ownershipFile, "utf8")).resolves.toBe("previous\n")
     await expect(readFile(queueRegistry, "utf8")).resolves.toBe("previous\n")
-    await expect(readFile(rateLimitManifest, "utf8")).resolves.toBe("previous\n")
     await expect(readFile(scheduleRegistry, "utf8")).resolves.toBe("previous\n")
     await expect(readFile(denoCron, "utf8")).resolves.toBe("previous\n")
   })
@@ -1061,8 +1068,8 @@ describe("Provider Output finalizer", () => {
       writeFile(kvEntry, entry, "utf8"),
     ])
     await Promise.all([
-      bundleEsmEntry(browserEntry, browserBundle, { format: "esm", platform: "node" }),
-      bundleEsmEntry(kvEntry, kvBundle, { format: "esm", platform: "node" }),
+      bundleEsmEntry(browserEntry, browserBundle, { format: "esm", platform: "node", plugins: [externalPackages] }),
+      bundleEsmEntry(kvEntry, kvBundle, { format: "esm", platform: "node", plugins: [externalPackages] }),
     ])
 
     const browserProvider: BundledProviderOutput = await import(pathToFileURL(browserBundle).href)
@@ -1497,10 +1504,8 @@ describe("Provider Output finalizer", () => {
           bundleOptions: {
             plugins: [{
               name: "reset-finalization",
-              setup(build) {
-                build.onStart(() => {
-                  reset = resetProviderDeploymentOutputs(catalog)
-                })
+              buildStart() {
+                reset = resetProviderDeploymentOutputs(catalog)
               },
             }],
           },
