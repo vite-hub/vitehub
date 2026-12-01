@@ -1,6 +1,6 @@
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
 import { ownModule } from "@vite-hub/internal/build/paths"
-import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
+import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, finalizeCloudflareQueueConsumers, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, hasNitroConfigContext, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit, mergeNitroExternal, ownAccessHandlerMeta } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
@@ -12,7 +12,7 @@ import { collectQueueContributions } from "./contributions.ts"
 import { queueDeploymentEnv } from "./deployment-env.ts"
 import { discoverQueueDefinitions } from "./discovery.ts"
 import { createCloudflareQueueBindings, createVercelQueueConsumerRoutes, generatedQueueNitroMiddleware, generatedQueueNitroPlugin, generatedQueueNitroVercelConsumerDir, generatedQueueTestSetup, queuePackageName, vercelQueueFunctionEnv, writeQueueNitroIntegration } from "./internal/vite-build.ts"
-import type { NormalizedQueueOptions } from "./internal/vite-build.ts"
+import type { CloudflareQueueBindings, NormalizedQueueOptions } from "./internal/vite-build.ts"
 import { inspectQueueDefinitions, inspectQueueResources } from "./inspect.ts"
 import { createQueueProvisionStep } from "./provision.ts"
 
@@ -174,9 +174,26 @@ function addVercelQueueConsumers(kit: ReturnType<typeof createNitroServerKit>, d
   kit.config.vercel = { ...vercel, functionRules }
 }
 
+const queueWranglerModules = new WeakSet<object>()
+
+function queueWranglerModule(consumers: CloudflareQueueBindings["consumers"]) {
+  const module = (nitro: {
+    hooks: { hook: (name: "compiled", callback: () => Promise<void>) => void }
+    options: { cloudflare?: { deployConfig?: boolean }, output: { serverDir: string } }
+  }) => {
+    nitro.hooks.hook("compiled", async () => {
+      if (nitro.options.cloudflare?.deployConfig === false) return
+      await finalizeCloudflareQueueConsumers(nitro.options.output.serverDir, consumers)
+    })
+  }
+  queueWranglerModules.add(module)
+  return module
+}
+
 async function mergeNitroConfig(config: object, value: unknown, queue: QueueOptions | undefined, root: string, definitions: DiscoveredQueueDefinition[]): Promise<Record<string, unknown>> {
   const providerOutput = useProviderOutputCatalog(config)
   const nitro = cloneNitroConfig(value)
+  if (Array.isArray(nitro.modules)) nitro.modules = nitro.modules.filter(module => !queueWranglerModules.has(module))
   const nitroHosting = getHostingProvider(resolveHost({ nitro }))
   const normalizedQueue = normalizeQueueForHosting(queue, nitroHosting)
   const providerMismatch = queue !== false && nitroHosting && queue && normalizedQueue === undefined
@@ -237,7 +254,11 @@ async function mergeNitroConfig(config: object, value: unknown, queue: QueueOpti
       producers: generatedProducers,
     },
   })
-  return composeNitroCloudflareProviderOutput(providerOutput, baseNitro, value)
+  if (cloudflareQueues && generated.consumers.some(consumer => consumer.max_retries !== undefined)) {
+    const modules = Array.isArray(nitro.modules) ? nitro.modules : []
+    nitro.modules = [queueWranglerModule(generated.consumers), ...modules]
+  }
+  return composeNitroCloudflareProviderOutput(providerOutput, { ...baseNitro, modules: nitro.modules }, value)
 }
 
 export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePluginInternalOptions = {}): QueueVitePlugin {

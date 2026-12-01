@@ -11,7 +11,7 @@ import type { BrowserAvailability } from "../src/types.ts"
 
 const runtimeConfig = vi.hoisted(() => ({ binding: "BROWSER", driver: "cloudflare" as string | undefined, engine: "chromium", host: "cloudflare" }))
 const availability = vi.hoisted(() => ({ current: { available: true } as BrowserAvailability }))
-vi.mock("#vitehub/browser/runtime", () => ({ default: runtimeConfig, loadCloudflarePlaywright: undefined }))
+vi.mock("#vitehub/browser/runtime", async () => ({ default: runtimeConfig, loadCloudflarePlaywright: undefined, loadHostDriver: async () => (await import("../src/internal/host-driver.ts")).hostBrowserDriver }))
 vi.mock("#vitehub/browser/availability", () => ({
   get default() {
     return availability.current
@@ -21,12 +21,40 @@ vi.mock("#vitehub/browser/availability", () => ({
 const runtime = globalThis as typeof globalThis & { __env__?: Record<string, unknown> }
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   delete runtime.__env__
   runtimeConfig.driver = "cloudflare"
   availability.current = { available: true }
 })
 
 describe("Browser Run actions", () => {
+  it.each(["local", "cdp"])("rejects Markdown on the %s driver instead of returning HTML", async (driver) => {
+    runtimeConfig.driver = driver
+    await expect(runBrowserContent("https://example.com", { format: "markdown" })).resolves.toEqual([
+      expect.objectContaining({
+        code: "BROWSER_CONTENT_FAILED",
+        cause: expect.objectContaining({ code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN" }),
+      }),
+      undefined,
+    ])
+  })
+
+  it.each(["waitForSelector", "authenticate", "rejectRequestPattern"])("rejects the non-portable %s option rather than ignoring it", async (key) => {
+    runtimeConfig.driver = "local"
+    const [error] = await runBrowserContent({ url: "https://example.com", [key]: {} })
+    expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN", details: { fix: expect.any(String) } } })
+  })
+
+  it("keeps actionable setup diagnostics in action errors", async () => {
+    vi.stubEnv("BROWSER_CDP_URL", "")
+    runtimeConfig.driver = "cdp"
+    const screenshot = await runBrowserAction("screenshot", "https://example.com")
+    await expect(screenshot.json()).resolves.toMatchObject({ error: { code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN", details: { fix: expect.any(String) } } })
+    const content = await runBrowserAction("content", "https://example.com")
+    await expect(content.json()).resolves.toMatchObject({ error: { code: "BROWSER_CDP_URL_REQUIRED", details: { fix: expect.stringContaining("BROWSER_CDP_URL") } } })
+    const [error] = await runBrowserContent("https://example.com")
+    expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_CDP_URL_REQUIRED" } })
+  })
   it("rejects actions when Browser is not configured", async () => {
     runtimeConfig.driver = undefined
     const response = await runBrowserAction("content", "https://example.com")
@@ -36,9 +64,9 @@ describe("Browser Run actions", () => {
   it("names the preset and the fix when the build does not enable Browser", async () => {
     availability.current = {
       available: false,
-      host: "vercel",
-      reason: "Vercel has no built-in Browser Provider.",
-      fix: "Deploy with the Cloudflare host and set `browser: true` in vitehub().",
+      host: "netlify",
+      reason: "Netlify has no built-in Browser Provider.",
+      fix: "Deploy with the Cloudflare, Node, or Vercel host and set `browser: true` in vitehub().",
     }
     expect(isBrowserAvailable()).toBe(false)
 
@@ -47,11 +75,11 @@ describe("Browser Run actions", () => {
     await expect(response.json()).resolves.toEqual({
       error: {
         code: "BROWSER_UNAVAILABLE",
-        message: "[vitehub:browser] Browser is not available on the vercel host. Vercel has no built-in Browser Provider. Deploy with the Cloudflare host and set `browser: true` in vitehub().",
+        message: "[vitehub:browser] Browser is not available on the netlify host. Netlify has no built-in Browser Provider. Deploy with the Cloudflare, Node, or Vercel host and set `browser: true` in vitehub().",
         details: {
-          fix: "Deploy with the Cloudflare host and set `browser: true` in vitehub().",
-          host: "vercel",
-          reason: "Vercel has no built-in Browser Provider.",
+          fix: "Deploy with the Cloudflare, Node, or Vercel host and set `browser: true` in vitehub().",
+          host: "netlify",
+          reason: "Netlify has no built-in Browser Provider.",
         },
       },
     })
