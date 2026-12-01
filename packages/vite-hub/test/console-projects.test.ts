@@ -689,7 +689,7 @@ describe("account Console", () => {
     const prompt = /data-slot="copy-prompt-text">([^<]*)<\/p>/.exec(html)?.[1]
     expect(prompt).toContain(diagnostic)
     expect(prompt).toContain(instruction)
-    expect(prompt).toContain("VITEHUB_CONSOLE_KEY_&lt;NAME&gt;")
+    expect(prompt).toContain(gate.problem?.kind === "missing" ? linked.keyVariable : "VITEHUB_CONSOLE_KEY_&lt;NAME&gt;")
     expect(prompt).not.toContain(linked.publicKey)
     expect(html).toContain("Copy prompt")
     expect(html).toContain('aria-label="Copy the variable"')

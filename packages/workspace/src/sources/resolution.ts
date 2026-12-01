@@ -5,7 +5,7 @@ import { normalizeWorkspacePath } from "../core/path.ts"
 import { createWorkspaceHistory, createWorkspaceHistoryReader, forwardWorkspaceHistoryFiles, forwardWorkspaceHistoryMerge } from "../core/history.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
-import { appendWorkspaceFile, copyWorkspacePath } from "../fs-ops.ts"
+import { appendCondition, appendWorkspaceFile, copyWorkspacePath, type AppendWriteOptions } from "../fs-ops.ts"
 import { createBasicWorkspaceSession } from "../session/basic.ts"
 import { createMemoryWorkspaceStore } from "../storage/memory.ts"
 import { registerWorkspaceStoreAlias } from "../storage/identity.ts"
@@ -663,10 +663,7 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
     // appendFile, copyPath, and movePath write through writeWorkspace, so each write gets its own grant.
     // The early checks below reject Source paths before any partial copy.
     const writeFs: WritableWorkspaceFacade<Name>["fs"] = attachWorkspaceSourceRequestExecution({
-      appendFile: async (path, content) => {
-        await sourceView.assertWritable(path)
-        await appendWorkspaceFile(writeWorkspace, path, content)
-      },
+      appendFile: async (path, content) => await appendWorkspaceFile(writeWorkspace, path, content),
       copyPath: async (from, to, options) => {
         await sourceView.assertWritable(to)
         await copyWorkspacePath(writeWorkspace, from, to, options?.overwrite)
@@ -695,7 +692,7 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
       },
       search: fs.search,
       stat: fs.stat,
-      writeFile: async (path, content, options) => {
+      writeFile: async (path, content, options?: AppendWriteOptions) => {
         const { input, result } = await writeWithPolicy({
           content,
           mediaType: options?.mediaType,
@@ -703,6 +700,14 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
           operation: "writeFile",
           path,
         }, async (next, grant) => {
+          if (options?.[appendCondition]) {
+            if (!selectedScopeCanRead(selectedWorkspaceScope, next.path)) {
+              throw workspaceError(`[vitehub] Cannot append to ${next.path}: this Source scope cannot read the path.`)
+            }
+            if (!canUseBase(next.path) && await workspace.fs.exists(next.path as never)) {
+              throw workspaceError(`[vitehub] Cannot append to ${next.path}: this Source view hides the backing file.`)
+            }
+          }
           const writeOptions = options === undefined && next.mediaType === undefined && next.metadata === undefined
             ? undefined
             : { ...options, mediaType: next.mediaType, metadata: next.metadata }

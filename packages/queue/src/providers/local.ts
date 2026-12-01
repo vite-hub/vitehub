@@ -5,7 +5,7 @@ import { join, resolve } from "pathe"
 
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { cloudflareUnsupportedEnqueueOptions, localUnsupportedEnqueueOptions, postgresUnsupportedEnqueueOptions, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
+import { cloudflareUnsupportedEnqueueOptions, localUnsupportedEnqueueOptions, postgresUnsupportedEnqueueOptions, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError, vercelUnsupportedEnqueueOptions } from "../errors.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
@@ -105,7 +105,7 @@ export const localQueueDeliveryRules: Readonly<Record<LocalQueueRules, LocalQueu
   },
   postgres: {
     rules: "postgres",
-    unsupportedOptions: postgresUnsupportedEnqueueOptions,
+    unsupportedOptions: [...postgresUnsupportedEnqueueOptions, "transaction"],
   },
   vercel: {
     maxBatchJobs: 100,
@@ -113,7 +113,7 @@ export const localQueueDeliveryRules: Readonly<Record<LocalQueueRules, LocalQueu
     maxPayloadBytes: 100 * 1024 * 1024,
     retention: { defaultSeconds: day, maxSeconds: 7 * day, minSeconds: 60 },
     rules: "vercel",
-    unsupportedOptions: ["contentType"],
+    unsupportedOptions: vercelUnsupportedEnqueueOptions,
   },
 }
 
@@ -613,7 +613,7 @@ export function createLocalQueueClient(engine: LocalQueueEngine, queue: string):
       return [undefined, { messageId: ids[0], status: "queued" }]
     },
     async sendBatch(items, options) {
-      const removed = queueRemovedOptionsError(engine.rules.rules, options, items)
+      const removed = queueBatchOptionsError(engine.rules.rules, options, items)
       if (removed) return [removed, undefined]
       const entries: LocalQueueEntry[] = []
       for (const item of items) {

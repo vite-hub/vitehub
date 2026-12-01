@@ -1,11 +1,13 @@
+import { AsyncLocalStorage } from "node:async_hooks"
+import { Buffer } from "node:buffer"
 import { posix } from "node:path"
 
 import { resolveWorkspaceStoreTarget } from "./storage/target.ts"
 import { getWorkspaceReplacement, requireWorkspaceReplacement } from "./storage/replacement.ts"
-import { isWorkspaceError, workspaceError } from "./core/errors.ts"
-import { normalizeSafeWorkspacePath } from "./core/path.ts"
+import { workspaceError } from "./core/errors.ts"
+import { contentToBytes, normalizeSafeWorkspacePath } from "./core/path.ts"
 
-import type { Workspace } from "./core/types.ts"
+import type { Workspace, WorkspaceContent, WriteFileOptions } from "./core/types.ts"
 
 interface CopiedTree {
   directories: string[]
@@ -64,13 +66,58 @@ export async function copyWorkspacePath(workspace: Workspace, from: string, to: 
   await (replace ?? requireWorkspaceReplacement(workspace))({ ...copied, path: to, removeTree })
 }
 
-export async function appendWorkspaceFile(workspace: Workspace, path: string, content: string): Promise<void> {
-  let current = ""
+const appendQueues = new WeakMap<Workspace, Map<string, Promise<void>>>()
+const activeAppends = new AsyncLocalStorage<readonly { name: string, path: string, active: boolean }[]>()
+
+export const appendCondition = Symbol.for("vitehub.workspace.appendCondition")
+export type AppendWriteOptions = WriteFileOptions & {
+  [appendCondition]?: { base: WorkspaceContent | undefined, onConflict: (error: unknown) => void }
+}
+
+async function inAppendQueue(workspace: Workspace, path: string, append: () => Promise<void>): Promise<void> {
+  const parents = activeAppends.getStore() ?? []
+  if (parents.some(parent => parent.active && parent.name === workspace.name && parent.path === path)) {
+    throw workspaceError(`[vitehub] Workspace write hooks cannot reenter appendFile for ${path}.`)
+  }
+  const queues = appendQueues.get(workspace) ?? new Map<string, Promise<void>>()
+  appendQueues.set(workspace, queues)
+  const previous = queues.get(path) ?? Promise.resolve()
+  const entry = { name: workspace.name, path, active: true }
+  const current = previous.then(async () => await activeAppends.run([...parents, entry], append))
+  const settled = current.then(() => undefined, () => undefined)
+  queues.set(path, settled)
   try {
-    current = String(await workspace.readFile(path))
+    await current
   }
-  catch (error) {
-    if (!isWorkspaceError(error)) throw error
+  finally {
+    entry.active = false
+    if (queues.get(path) === settled) queues.delete(path)
   }
-  await workspace.writeFile(path, `${current}${content}`)
+}
+
+function appendContent(base: WorkspaceContent | undefined, suffix: string): WorkspaceContent {
+  if (base === undefined || typeof base === "string") return `${base ?? ""}${suffix}`
+  const bytes = Buffer.from(base)
+  const text = bytes.toString("utf8")
+  return bytes.equals(Buffer.from(text)) ? `${text}${suffix}` : Buffer.concat([bytes, contentToBytes(suffix)])
+}
+
+const appendAttempts = 20
+
+export async function appendWorkspaceFile(workspace: Workspace, path: string, content: string): Promise<void> {
+  path = normalizeSafeWorkspacePath(path, { allowReserved: true })
+  await inAppendQueue(workspace, path, async () => {
+    for (let attempt = 1; ; attempt++) {
+      const base = await workspace.exists(path) ? await workspace.readFile(path, { encoding: "binary" }) : undefined
+      let conflict: { error: unknown } | undefined
+      const options: AppendWriteOptions = { preservePath: true, [appendCondition]: { base, onConflict: error => { conflict = { error } } } }
+      try {
+        await workspace.writeFile(path, appendContent(base, content), options)
+        return
+      }
+      catch (error) {
+        if (!conflict || conflict.error !== error || attempt === appendAttempts) throw error
+      }
+    }
+  })
 }
