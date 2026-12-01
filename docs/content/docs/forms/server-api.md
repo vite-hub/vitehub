@@ -96,7 +96,7 @@ The store reserves the key before running `onSubmit`, even when requests go to d
 
 Pass `idempotencyKey` to `submitForm()` to choose the key, such as one key for each time a dialog opens.
 
-The method, content type, and origin checks run before HTML redirects are enabled. A `Response` that `authorize` or `onSubmit` returns is sent as it is, also to a browser form.
+The method, content type, and origin checks run before HTML redirects are enabled. A `Response` that `authorize` or `onSubmit` returns is sent to the caller. A native browser form follows a redirect. `submitForm()` does not follow it or report the message as sent.
 
 The rate limit counts in each server process, or in Rate Limit when its KV store is shared. See [Limits](/docs/forms/limits-and-errors#limits).
 

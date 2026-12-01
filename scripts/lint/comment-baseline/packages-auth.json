@@ -57,7 +57,7 @@
   "packages/auth/src/stateless-user-id.ts": 3,
   "packages/auth/src/table-specs.ts": 10,
   "packages/auth/src/types.ts": 4,
-  "packages/auth/src/vite.ts": 34,
+  "packages/auth/src/vite.ts": 33,
   "packages/auth/src/vue.ts": 94,
   "packages/auth/test/abilities-client.test.ts": 2,
   "packages/auth/test/abilities-vue.test.ts": 13,

@@ -35,7 +35,7 @@ export interface FormsRuntimeOptions {
   /** `email.send` of ViteHub Email. */
   sendEmail?: (message: FormEmailMessage) => Promise<[unknown, unknown]>
   /** The signed-in user and Auth Session of a request. */
-  session?: (request: Request) => Promise<FormIdentity | null>
+  session?: (request: Request) => Promise<FormIdentity | Response | null>
   /** The Standard Context of a request, from `getStandardContext()`: the client address in `runtime`, and `waitUntil`. */
   context?: (request: Request) => { runtime?: { clientAddress?: string, cloudflare?: object }, waitUntil?: (promise: Promise<unknown>) => void }
   /**
@@ -91,7 +91,7 @@ export function createFormsHandler(options: FormsRuntimeOptions): { fetch: (requ
   const forms = new Map<string, FormDefinition>()
   for (const [name, form] of Object.entries(options.forms)) {
     if (!isFormDefinition(form)) throw formsDiagnostics.FORMS_C0001({ message: `[vitehub] server/forms/${name} must default-export defineForm({ schema }).` })
-    if (form.options.authorize === true && !options.session) throw formsDiagnostics.FORMS_C0001({ message: `[vitehub] server/forms/${name} sets \`authorize: true\`, but the app has no ViteHub Auth, so nobody could sign in to send it. Turn on \`auth\` in \`vitehub()\`, or pass a function to \`authorize\`.` })
+    if (form.options.authorize === true && !options.session) throw formsDiagnostics.FORMS_C0001({ message: `[vitehub] server/forms/${name} sets \`authorize: true\`, but the app has no Auth Definition. Enable ViteHub Auth and add an Auth Definition in \`server/auth.ts\`, or pass a function to \`authorize\`.` })
     forms.set(name, form)
   }
   const { useDatabase } = options
@@ -118,7 +118,7 @@ export function createFormsHandler(options: FormsRuntimeOptions): { fetch: (requ
         const [error] = await sendEmail(message)
         if (error) throw error
       } } : {}),
-      ...(session ? { identify: session } : {}),
+      ...(session ? { identify: () => session(request) } : {}),
       ...(host?.waitUntil ? { waitUntil: host.waitUntil } : {}),
       log: (message, error) => console.error(message, error ?? ""),
     }

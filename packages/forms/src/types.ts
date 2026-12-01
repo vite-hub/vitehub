@@ -159,8 +159,8 @@ export interface FormEmailMessage {
 /** What a submission reads, writes, and sends. A framework integration passes them; tests pass fakes. */
 export interface FormServices {
   store?: FormsStore
-  /** The signed-in caller of a request, or `null`. Its user is checked by `authorize` and stored as `FormUser`. */
-  identify?: (request: Request) => FormIdentity | null | Promise<FormIdentity | null>
+  /** Reads the caller from the bounded request. A `Response` stops the submission. */
+  identify?: (request: Request) => FormIdentity | Response | null | Promise<FormIdentity | Response | null>
   rateLimit?: (request: Request, key: string, policy: FormRateLimit) => Promise<FormRateLimitDecision>
   email?: (message: FormEmailMessage) => Promise<void>
   /** Keeps background work, such as a notification, alive after the response. */
