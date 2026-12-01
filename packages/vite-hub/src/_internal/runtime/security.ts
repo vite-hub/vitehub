@@ -137,7 +137,13 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
           throw error
         }
         const req = bufferedNodeRequest(node.req, body)
-        if (node.res) Object.defineProperty(node.res, "req", { value: req })
+        const res = node.res
+        if (res) {
+          // Node checks on finish that `res.req` is the request its parser made, so give it back first.
+          const parsed = res.req
+          Object.defineProperty(res, "req", { value: req })
+          res.prependOnceListener("finish", () => Object.defineProperty(res, "req", { value: parsed }))
+        }
         input = Object.assign(new Request(source.url, {
           method: source.method,
           headers: source.headers,
