@@ -29,6 +29,7 @@ import ConsoleState from "./console-state.vue";
 import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile, ConsoleMediaReferenceDocument, ConsoleMediaType, ConsoleMediaUploadResult } from "../client/media-library";
 import ConsoleConfirm from "./console-confirm.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * Browses one folder of the media library: breadcrumbs, folders, and files in a grid or a list, search by file name
@@ -700,9 +701,9 @@ defineExpose({
       <span class="h-4 w-px bg-(--border)" aria-hidden="true" />
       <Button v-if="selectionManageable && client.capabilities?.move !== false" data-variant="ghost" data-size="sm" @click="askMove(selectedFiles())"><Icon name="i-lucide-folder-input" data-slot="leadingIcon" /><span data-slot="label">Move…</span></Button>
       <Button v-if="selectionManageable" data-variant="ghost" data-size="sm" @click="askRemove(selectedFiles())"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /><span data-slot="label">Delete</span></Button>
-      <UTooltip text="Clear selection" :kbds="['esc']">
+      <ConsoleTooltip text="Clear selection" :kbds="['esc']">
         <Button aria-label="Clear selection" data-variant="ghost" data-size="sm" data-square @click="selected = []"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
-      </UTooltip>
+      </ConsoleTooltip>
     </div>
 
     <div ref="dropSurface" class="vitehub-media-drop" aria-hidden="true">

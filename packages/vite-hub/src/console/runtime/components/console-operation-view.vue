@@ -18,6 +18,7 @@ import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 // The thread panel brings the comment parts of `@vite-hub/ui`, so it loads when a section asks for it.
 const ConsoleCommentThread = defineAsyncComponent(() => import("./console-comment-thread.vue"));
@@ -184,9 +185,9 @@ onBeforeUnmount(() => controller?.abort());
       <template #header>
         <ConsolePageHeader :title="details.label" :toggle="false">
           <template #right>
-            <UTooltip text="Refresh">
+            <ConsoleTooltip text="Refresh">
               <Button aria-label="Refresh" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-            </UTooltip>
+            </ConsoleTooltip>
             <ConsoleCommentOnSite v-if="detail?.kind === 'comment-thread'" :pages="threadPages" size="xs" />
           </template>
         </ConsolePageHeader>
@@ -290,7 +291,7 @@ onBeforeUnmount(() => controller?.abort());
                   </td>
                   <td v-if="view.link" class="px-2 py-1 text-right align-top">
                     <!-- Above the row button, so the link still opens the page. One icon keeps the row on one line. -->
-                    <UTooltip v-if="operationLink(item, view)" :text="view.link.label ?? 'Open'">
+                    <ConsoleTooltip v-if="operationLink(item, view)" :text="view.link.label ?? 'Open'">
                       <a
                         data-slot="button"
                         class="relative"
@@ -304,7 +305,7 @@ onBeforeUnmount(() => controller?.abort());
                       >
                         <Icon name="i-lucide-external-link" data-slot="leadingIcon" />
                       </a>
-                    </UTooltip>
+                    </ConsoleTooltip>
                   </td>
                 </tr>
               </tbody>

@@ -95,7 +95,7 @@ const stubs = {
   Button: ButtonStub,
   UDropdownMenu,
   UModal: true,
-  UTooltip: { template: "<slot />" },
+  ConsoleTooltip: { template: "<slot />" },
   UFieldGroup: { template: "<slot />" },
   UEmpty: true, UFormField: true, UInputDate: true, UInputTime: true,
 }

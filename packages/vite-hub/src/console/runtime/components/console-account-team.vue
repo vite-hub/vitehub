@@ -8,6 +8,7 @@ import { canManageConsoleProjects, useConsoleProjects } from "../client/project-
 import { useConsoleToast } from "../client/toast";
 import ConsoleSettings from "./console-settings.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -163,9 +164,9 @@ async function copy(link: string): Promise<void> {
             </span>
             <span class="truncate text-xs text-muted"><span class="capitalize">{{ member.role }}</span><template v-if="visibleEmail(member.user.email)"> · {{ visibleEmail(member.user.email) }}</template></span>
           </span>
-          <UTooltip v-if="manage && member.role !== 'owner' && member.user.id !== account?.user.id" text="Remove from team">
+          <ConsoleTooltip v-if="manage && member.role !== 'owner' && member.user.id !== account?.user.id" text="Remove from team">
             <Button class="vitehub-account-row-action" :aria-label="`Remove ${member.user.name}`" data-variant="ghost" data-size="xs" data-square @click="removing = member"><Icon name="i-lucide-user-minus" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </li>
       </ul>
     </section>
@@ -181,12 +182,12 @@ async function copy(link: string): Promise<void> {
             <span class="text-sm break-all text-highlighted">{{ invitation.email }}</span>
             <span class="text-xs text-muted"><span class="capitalize">{{ invitation.role }}</span> · {{ expires(invitation.expiresAt) }}</span>
           </span>
-          <UTooltip text="Copy link">
+          <ConsoleTooltip text="Copy link">
             <Button class="vitehub-account-row-action" :aria-label="`Copy the invite link for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="copy(invitation.link)"><Icon name="i-lucide-copy" data-slot="leadingIcon" /></Button>
-          </UTooltip>
-          <UTooltip v-if="manage" text="Cancel invite">
+          </ConsoleTooltip>
+          <ConsoleTooltip v-if="manage" text="Cancel invite">
             <Button class="vitehub-account-row-action" :aria-label="`Cancel the invite for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="cancel(invitation.id)"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </li>
       </ul>
     </section>

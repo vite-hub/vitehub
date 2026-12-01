@@ -18,6 +18,7 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import ConsolePropertyList from "./console-property-list.vue";
 import ConsoleSection from "./console-section.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{ logsBase: string; sectionsBase: string }>();
 // The rail's Search button and Cmd+K open the search of the page. Its API routes sit next to the sections route.
@@ -212,7 +213,7 @@ onBeforeUnmount(() => {
           <ViewTabs />
         </template>
         <template #right>
-          <UTooltip text="Refresh logs">
+          <ConsoleTooltip text="Refresh logs">
             <Button
               aria-label="Refresh logs"
               data-variant="ghost"
@@ -225,7 +226,7 @@ onBeforeUnmount(() => {
               <Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" />
               <Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" />
             </Button>
-          </UTooltip>
+          </ConsoleTooltip>
           <Button
             data-variant="ghost"
             data-size="sm"

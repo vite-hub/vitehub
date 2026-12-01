@@ -94,7 +94,7 @@ const stubs = {
   StatusLabel: { template: "<span><slot /></span>" },
   Button: ButtonStub,
   UModal,
-  UTooltip: { template: "<slot />" },
+  ConsoleTooltip: { template: "<slot />" },
   UFieldGroup: { template: "<slot />" },
   UDropdownMenu: true, UEmpty: true, UFormField: true, UInputDate: true, UInputTime: true,
 }

@@ -18,6 +18,7 @@ import ConsoleState from "./console-state.vue";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
 import ConsoleConfirm from "./console-confirm.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 interface KVListResponse {
   cursor?: string;
@@ -419,9 +420,9 @@ onBeforeUnmount(() => {
     <UDashboardPanel id="kv-value">
       <ConsolePageHeader title="KV" :description="stores.length > 1 ? undefined : selectedStore" :toggle="false">
         <template #right>
-                    <UTooltip text="Refresh keys">
+                    <ConsoleTooltip text="Refresh keys">
             <Button aria-label="Refresh keys" data-variant="ghost" data-size="sm" data-square :disabled="listLoading || valueLoading" :aria-busy="(listLoading || valueLoading) || undefined" @click="refresh"><Icon v-if="listLoading || valueLoading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </template>
       </ConsolePageHeader>
       <ConsolePageToolbar v-if="stores.length > 1 || keys.length">
@@ -488,12 +489,12 @@ onBeforeUnmount(() => {
               <Status v-if="selectedValue.truncated" tone="warning" :label="`Truncated at ${consoleBytes(valueLimit)}`" />
               <span v-if="valueFormat" class="text-xs text-muted">{{ valueFormat }}</span>
               <template v-if="!editing">
-                <UTooltip :text="editable ? 'Edit value' : readOnly ? 'This access can only read KV' : reserved ? 'ViteHub keeps this key for itself' : 'Bytes and cut values are read only'">
+                <ConsoleTooltip :text="editable ? 'Edit value' : readOnly ? 'This access can only read KV' : reserved ? 'ViteHub keeps this key for itself' : 'Bytes and cut values are read only'">
                   <Button aria-label="Edit value" data-variant="ghost" data-size="sm" data-square :disabled="!editable" @click="startEdit"><Icon name="i-lucide-pencil" data-slot="leadingIcon" /></Button>
-                </UTooltip>
-                <UTooltip text="Delete key">
+                </ConsoleTooltip>
+                <ConsoleTooltip text="Delete key">
                   <Button aria-label="Delete key" data-variant="ghost" data-color="error" data-size="sm" data-square :disabled="reserved || readOnly" @click="removeOpen = true"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /></Button>
-                </UTooltip>
+                </ConsoleTooltip>
               </template>
             </header>
             <div v-if="editing" class="flex min-h-0 flex-1 flex-col gap-2 p-4">

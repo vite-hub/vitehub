@@ -11,6 +11,7 @@ import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -139,9 +140,9 @@ function added(value: string | undefined): string {
             <span class="truncate text-sm font-medium text-highlighted">Passkey</span>
             <span class="text-xs text-muted"><ConsoleRelativeTime v-if="passkey.createdAt" prefix="Added" :value="passkey.createdAt" /><template v-else>Added before dates were kept</template></span>
           </span>
-          <UTooltip v-if="methodCount > 1" text="Remove passkey">
+          <ConsoleTooltip v-if="methodCount > 1" text="Remove passkey">
             <Button class="vitehub-account-row-action" :aria-label="`Remove the passkey ${added(passkey.createdAt).toLowerCase()}`" data-variant="ghost" data-size="xs" data-square :disabled="busy === passkey.id" :aria-busy="(busy === passkey.id) || undefined" @click="removing = passkey"><Icon v-if="busy === passkey.id" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-trash-2" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </li>
       </ul>
       <UModal

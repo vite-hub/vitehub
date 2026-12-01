@@ -151,7 +151,7 @@ describe("Editing a translation", () => {
       setup: (props, { attrs, slots }) => () => h("a", { ...attrs, "data-to": JSON.stringify(props.to) }, slots.default?.()),
     }),
     Button: ButtonStub,
-    UTooltip: { template: "<slot />" },
+    ConsoleTooltip: { template: "<slot />" },
     UFieldGroup: { template: "<slot />" },
     UDropdownMenu: true, UEmpty: true, UIcon: true,
     UModal: { props: ["open"], template: "<div v-if='open' class='modal'><slot name='body' /><slot name='footer' /></div>" },

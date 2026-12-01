@@ -29,6 +29,7 @@ import ConsoleWorkspaceBrowser from "./console-workspace-browser.vue";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
 import ConsoleSection from "./console-section.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   agentsBase: string;
@@ -334,13 +335,13 @@ onBeforeUnmount(() => request?.abort());
       <template #header="{ collapsed }">
         <div v-if="!collapsed" class="vitehub-console__panel-title">
           <span class="min-w-0 flex-1 truncate">{{ sectionDetails.label }}</span>
-          <UTooltip text="Refresh">
+          <ConsoleTooltip text="Refresh">
             <Button aria-label="Refresh definitions" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDefinitions"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </div>
-        <UTooltip v-else text="Refresh" :content="{ side: 'right' }">
+        <ConsoleTooltip v-else text="Refresh" side="right">
           <Button class="mx-auto" aria-label="Refresh definitions" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDefinitions"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-        </UTooltip>
+        </ConsoleTooltip>
       </template>
 
       <template #default="{ collapsed }">
@@ -366,7 +367,7 @@ onBeforeUnmount(() => request?.abort());
               description="Try another name."
               :actions="[{ label: 'Clear filter', variant: 'ghost', onClick: clearSearch }]"
             />
-            <UTooltip v-for="entry in visibleEntries" :key="entry.id" :text="entry.id" :content="{ side: 'right' }" :disabled="!collapsed">
+            <ConsoleTooltip v-for="entry in visibleEntries" :key="entry.id" :text="entry.id" side="right" :disabled="!collapsed">
               <button
                 type="button"
                 class="vitehub-console__section-link text-start"
@@ -381,7 +382,7 @@ onBeforeUnmount(() => request?.abort());
                   <span v-if="entry.detail && showEntryDetail" class="truncate text-xs font-normal text-dimmed">{{ entry.detail }}</span>
                 </span>
               </button>
-            </UTooltip>
+            </ConsoleTooltip>
           </template>
           <UEmpty
             v-else-if="!collapsed && !loading && !error"
@@ -421,9 +422,9 @@ onBeforeUnmount(() => request?.abort());
             <Icon v-else name="i-lucide-play" data-slot="leadingIcon" />
             <span data-slot="label">Run now</span>
           </Button>
-          <UTooltip v-if="!catalogView" text="Refresh">
+          <ConsoleTooltip v-if="!catalogView" text="Refresh">
             <Button aria-label="Refresh records" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDefinitions"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </template>
       </ConsolePageHeader>
 
@@ -518,7 +519,7 @@ onBeforeUnmount(() => request?.abort());
                       <ConsoleValue v-else :value="row.cells[column.key] || ''" />
                     </td>
                     <td v-if="recordLinks" class="px-2 text-end">
-                      <UTooltip v-if="row.link" :text="row.link.label">
+                      <ConsoleTooltip v-if="row.link" :text="row.link.label">
                         <a
                           data-slot="button"
                           class="relative"
@@ -532,7 +533,7 @@ onBeforeUnmount(() => request?.abort());
                         >
                           <Icon name="i-lucide-arrow-up-right" data-slot="leadingIcon" />
                         </a>
-                      </UTooltip>
+                      </ConsoleTooltip>
                     </td>
                   </tr>
                 </tbody>

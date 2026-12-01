@@ -34,6 +34,7 @@ import type { ConsoleDocumentCollection, ConsoleDocumentSetup } from "../definit
 import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * The dashboard of a document editor section: counts by state, the changes that wait for a publish, the scheduled
@@ -298,9 +299,9 @@ async function publishAll(): Promise<void> {
                     <ConsolePresenceAvatars :sessions="sessionsOf(entry.collection.name, entry.change.id)" :user="sessionUser" variant="row" />
                   </span>
                   <span class="vitehub-dashboard-row__meta flex items-center gap-2">
-                    <UTooltip v-if="entry.change.issues" :text="consoleFixFieldsLabel(entry.change.issues)">
+                    <ConsoleTooltip v-if="entry.change.issues" :text="consoleFixFieldsLabel(entry.change.issues)">
                       <Status tone="error" :label="entry.change.issues === 1 ? '1 issue' : `${entry.change.issues} issues`" />
-                    </UTooltip>
+                    </ConsoleTooltip>
                     {{ entry.collection.label }}
                   </span>
                   <span class="vitehub-dashboard-row__time">

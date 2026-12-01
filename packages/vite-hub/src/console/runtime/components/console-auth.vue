@@ -35,6 +35,7 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleSection from "./console-section.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 const props = defineProps<{ sectionsBase: string }>();
 // The rail's Search button and Cmd+K open the search of the page. Its API routes sit next to the sections route.
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
@@ -262,9 +263,9 @@ onBeforeUnmount(() => {
             />
           </template>
           <template #right>
-            <UTooltip text="Refresh">
+            <ConsoleTooltip text="Refresh">
               <Button aria-label="Refresh Auth" data-variant="ghost" data-size="xs" data-square :disabled="loading" @click="refresh"><Icon name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-            </UTooltip>
+            </ConsoleTooltip>
           </template>
         </ConsolePageHeader>
         <div v-if="impersonating" class="border-b border-warning/25 bg-warning/10">

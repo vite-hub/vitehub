@@ -17,6 +17,7 @@ import ConsolePropertyList from "./console-property-list.vue";
 import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * One MCP connection: who it is signed in as, its server and grant, and its tools, resources, prompts, and server
@@ -152,12 +153,12 @@ async function disconnect(): Promise<void> {
           <Icon v-else name="i-lucide-log-in" data-slot="leadingIcon" />
           <span data-slot="label">Sign in again</span>
         </Button>
-        <UTooltip v-else text="Start a new MCP session">
+        <ConsoleTooltip v-else text="Start a new MCP session">
           <Button aria-label="Start a new MCP session" data-variant="ghost" data-size="sm" data-square :disabled="busy === 'reconnect'" :aria-busy="(busy === 'reconnect') || undefined" @click="reconnect()"><Icon v-if="busy === 'reconnect'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-        </UTooltip>
-        <UTooltip text="Disconnect">
+        </ConsoleTooltip>
+        <ConsoleTooltip text="Disconnect">
           <Button aria-label="Disconnect" data-variant="ghost" data-size="sm" data-square :disabled="Boolean(busy)" @click="confirmOpen = true"><Icon name="i-lucide-unplug" data-slot="leadingIcon" /></Button>
-        </UTooltip>
+        </ConsoleTooltip>
       </template>
     </ConsolePageHeader>
 

@@ -3,6 +3,7 @@ import { computed } from "vue";
 
 import { formatConsoleUsageShare, type ConsoleUsageSegment } from "./console-usage-model";
 import ConsoleSection from "./console-section.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   format: (value: number) => string;
@@ -29,12 +30,12 @@ function tooltip(segment: ConsoleUsageSegment): string {
       <slot name="aside" />
     </template>
     <div role="img" :aria-label="description" class="flex h-2 gap-0.5">
-      <UTooltip v-for="segment in visible" :key="segment.key" :text="tooltip(segment)">
+      <ConsoleTooltip v-for="segment in visible" :key="segment.key" :text="tooltip(segment)">
         <div
           class="h-full min-w-1 rounded-xs first:rounded-l-full last:rounded-r-full"
           :style="{ flex: `${segment.value} 1 0`, backgroundColor: segment.color }"
         />
-      </UTooltip>
+      </ConsoleTooltip>
     </div>
     <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs">
       <span v-for="segment in visible" :key="segment.key" class="flex items-center gap-1.5">

@@ -11,6 +11,7 @@ import { useConsoleToast } from "../client/toast";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -134,9 +135,9 @@ function lifetime(key: ConsoleApiKey): string {
             <span class="sm:before:me-1 sm:before:content-['·']">{{ lifetime(key) }}</span>
           </span>
         </span>
-        <UTooltip text="Revoke key">
+        <ConsoleTooltip text="Revoke key">
           <Button class="vitehub-account-row-action" :aria-label="`Revoke the API key ${key.name}`" data-variant="ghost" data-size="xs" data-square @click="revoking = key"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /></Button>
-        </UTooltip>
+        </ConsoleTooltip>
       </li>
     </ul>
     <div v-if="loadProblem" role="alert" class="flex items-center gap-2 text-sm text-error">
