@@ -5,7 +5,7 @@
 [![license](https://img.shields.io/static/v1?label=license&message=Apache-2.0&color=blue)](https://github.com/vite-hub/vitehub/blob/main/LICENSE)
 [![docs](https://img.shields.io/static/v1?label=docs&message=vitehub.dev&color=blue)](https://vitehub.dev/docs)
 
-Vue primitives for AI chat, traces, diffs, and file trees. The styled components compose [Nuxt UI](https://ui.nuxt.com/) and render [AI SDK](https://ai-sdk.dev/) message contracts; the headless entry point provides message-scrolling behavior without the styled component layer.
+Vue primitives for AI chat, traces, diffs, and file trees. The styled components render [ui-sdk](https://ui-sdk.dev) components by default, or the [Nuxt UI](https://ui.nuxt.com/) ones that an app passes, and render [AI SDK](https://ai-sdk.dev/) message contracts; the headless entry point provides message-scrolling behavior without the styled component layer.
 
 `Markdown` accepts a string or a parsed Content page. Comark UI block components and document styles are bundled, so readers do not install Comark packages or assemble a component map. `vite-hub/nuxt` auto-imports the primitive; Vite apps import it from `@vite-hub/ui`.
 
@@ -19,14 +19,15 @@ Markdown images and image attachments use compact thumbnails with an expanded pr
 | `@vite-hub/ui/headless` | Message viewport, live-edge following, prepend preservation, message jumps, `useComments()`, and the Choices input parts | Markup and styles; Nuxt UI is not required                                                     |
 | `@vite-hub/ui/markdown-editor` | `MarkdownEditor`, with Tiptap | Uploads and where the Markdown is saved |
 | `@vite-hub/ui/markdown` | `MarkdownRenderer`, the Comark renderer that the `markdown` item wraps. No Nuxt UI | The component map and the plugins |
+| `@vite-hub/ui/message-parts` | `MessagePartsRenderer`, the comark-chat renderer that the `message-parts` item wraps. No Nuxt UI | The Markdown and file slots |
 | `@vite-hub/ui/editor` | `useMarkdownEditor()`, `blobUpload()`, the editor handlers, and the ui-sdk editor menus that the `markdown-editor` item uses. No Nuxt UI | Uploads and where the Markdown is saved |
 | `@vite-hub/ui/workspace` | A live app in the browser: editor, terminal, preview, boot checklist, Connect, and `Workspace` with the `webContainer()` and `render()` runners, with CodeMirror and xterm | Files, tokens, and the cross-origin isolated route |
 | `@vite-hub/ui/motion` | The motion layer: press, toggle, select, drag, and appear motion by role, the shared spring engine, and reduced motion. No Vue, so a plain TypeScript page or a shadow root can use it | Nothing: `createViteHubUI()` and the Nuxt module install it |
 | `@vite-hub/ui/motion/core` | The same layer, where `installMotion(root, { effects })` runs only the effects that you list, such as `pressEffect`, so a small script bundles only those | Which effects the script runs |
 | `@vite-hub/ui/playground` | Share links and zips for any playground, with no UI. It runs in Node too | Where the links and zips go |
 | `@vite-hub/ui/theme` and `@vite-hub/ui/theme.css` | `vitehubTheme`, the Nuxt UI app config, and the tokens and focus ring. The tokens use shadcn/ui names, such as `--background` and `--radius`, which an app can override. Import the theme in `nuxt.config` or `app.config` | Loading Nuxt UI and Tailwind CSS |
-| `@vite-hub/ui/vite`     | Vue with Vite setup                                                                       | Configures the Nuxt UI and Comark Vite plugins                                                 |
-| `@vite-hub/ui/styles.css` | The styles of every part | Tailwind CSS and the Nuxt UI imports |
+| `@vite-hub/ui/vite`     | Vue with Vite setup                                                                       | Configures the Comark Vite plugin                                                              |
+| `@vite-hub/ui/styles.css` | The styles of every part | The `@vite-hub/kit` style family, or Tailwind CSS and Nuxt UI when the app passes Nuxt UI components |
 | `@vite-hub/ui/comment-marks.css` | Comment pins, areas, and text highlights in plain CSS, for a page or a shadow root without Vue. `styles.css` includes it | Rendering the marks with their data attributes |
 
 Import components from the root. A production build keeps only the components that the app imports. `markdown-editor` and `workspace` have their own entries because their dependencies are large, and a chat page must not load them. The components do not need a ViteHub Agent: `Chat` and `PromptInput` render the messages and status of any AI SDK chat, such as `new Chat()` of `@ai-sdk/vue` on a route that returns `streamText().toUIMessageStreamResponse()`.
@@ -35,13 +36,13 @@ Import components from the root. A production build keeps only the components th
 
 The parts `Message`, `Bubble`, `Marker`, `Trace`, and `Attachment` follow the [shadcn/ui agentic components](https://ui.shadcn.com/docs/changelog/2026-10-ai-elements): the same part names and `data-slot` attributes. `Message`, `Bubble`, `Attachment`, and `PromptInput` are also `@vitehub` registry items, with the props of the ViteHub contract. Their default styles map shadcn/ui tokens to Nuxt UI tokens and live in the `components` layer of `styles.css`, so Tailwind utility classes on a part override them. Import them under another name, for example `import { Message as VhMessage } from "@vite-hub/ui"`, when the application already has a `Message` or `Trace` component.
 
-The package currently declares `vue` and `ai` as required peers. Styled components also require `@nuxt/ui` and Tailwind CSS. The Vite integration requires `vite`; `@nuxt/ui` and `vite` are optional peers only so applications using another entry point do not have to install them.
+The package declares `vue` and `ai` as required peers. The Vite integration requires `vite`, an optional peer. The styled components need no Nuxt UI: they render the ui-sdk components unless the app passes others (see [the ui-sdk set](#the-ui-sdk-set)).
 
 `RelativeTime` shows the full date in a ui-sdk tooltip, the `@vitehub/tooltip` item, once it mounts. Set `plain` to leave it out.
 
 ## Edit Markdown
 
-`MarkdownEditor` from `@vite-hub/ui/markdown-editor` edits Markdown with [comark-ui's editor](https://comark-ui.onmax.me/guide/editor/), a bubble toolbar, a "/" menu, and a drag handle from [the ui-sdk set](#the-ui-sdk-set). Bind the Markdown with `v-model`, or pass `editor` with a Tiptap editor the app made, such as a Realtime room's. A document that the editor can't save unchanged opens read-only.
+`MarkdownEditor` from `@vite-hub/ui/markdown-editor` edits Markdown with [comark-ui's editor](https://comark-ui.onmax.me/guide/editor/), a bubble toolbar, a "/" menu, and a drag handle. The editor uses ui-sdk parts unless the app overrides them. Bind the Markdown with `v-model`, or pass `editor` with a Tiptap editor the app made, such as a Realtime room's. A document that the editor can't save unchanged opens read-only.
 
 Pass `upload` to take pasted and dropped images, video, and audio, and to add Image to the "/" menu, which opens the file picker. Each file shows a placeholder with its percentage only on your screen, so a collaborative room never holds a half-uploaded file. A string is a route that returns `blob.handleUpload()`, and the store must be served (`blob.serve`) so the file has a URL:
 
@@ -205,16 +206,18 @@ Load Tailwind, Nuxt UI, and the package styles in that order:
 @import "@vite-hub/ui/styles.css";
 ```
 
-`vite-hub/nuxt` gives the components Nuxt UI's Nuxt icon and adds the icons that they use to the `@nuxt/icon` client bundle, because `@nuxt/icon` does not scan dependencies. It also registers the `vitehub` collection, so names such as `<UIcon name="i-vitehub-kv" />` keep working. The Lucide collection must be installed in the application. It auto-imports public components such as `Chat`, `Markdown`, and `TraceRun`. No separate Vue plugin registration is needed. The stylesheet stays an explicit import.
+The parts render the ui-sdk components by default. To keep Nuxt UI's look, pass the Nuxt UI components in a plugin, as [Nuxt UI apps](#nuxt-ui-apps) shows.
+
+`vite-hub/nuxt` gives the components their icon names and adds the icons that they use to the `@nuxt/icon` client bundle, because `@nuxt/icon` does not scan dependencies. It also registers the `vitehub` collection, so names such as `<UIcon name="i-vitehub-kv" />` keep working. The Lucide collection must be installed in the application. It auto-imports public components such as `Chat`, `Markdown`, and `TraceRun`. No separate Vue plugin registration is needed. The stylesheet stays an explicit import.
 
 `@vite-hub/ui/nuxt` is internal. `vite-hub/nuxt` and `@vite-hub/docs/nuxt` load it, and it can change in any release. Do not add it to Nuxt `modules`.
 
 ## Vue with Vite
 
-Add the runtime peers to an existing Vue and Vite application:
+Add the runtime peers and the kit style family to an existing Vue and Vite application:
 
 ```bash
-pnpm add @vite-hub/ui @nuxt/ui ai tailwindcss vue
+pnpm add @vite-hub/ui @vite-hub/kit ai vue
 pnpm add -D vite @vitejs/plugin-vue
 ```
 
@@ -231,27 +234,29 @@ export default defineConfig({
 });
 ```
 
-Register the Nuxt UI and ViteHub UI Vue plugins:
+Register the ViteHub UI Vue plugin:
 
 ```ts
 // src/main.ts
-import NuxtUI from "@nuxt/ui/vue-plugin";
 import { createViteHubUI } from "@vite-hub/ui";
 import { createApp } from "vue";
 import App from "./App.vue";
 import "./assets/main.css";
 
-createApp(App).use(NuxtUI).use(createViteHubUI()).mount("#app");
+createApp(App).use(createViteHubUI()).mount("#app");
 ```
 
-Load Tailwind, Nuxt UI, and the package styles in that order:
+Load the kit style family before the package styles:
 
 ```css
 /* src/assets/main.css */
-@import "tailwindcss";
-@import "@nuxt/ui";
+@layer theme, base, kit, comark, components, utilities;
+@import "@vite-hub/kit/styles/tokens.css";
+@import "@vite-hub/kit/styles/default.css" layer(kit);
 @import "@vite-hub/ui/styles.css";
 ```
+
+For Nuxt UI's look, see [Nuxt UI apps](#nuxt-ui-apps).
 
 Unlike `vite-hub/nuxt`, the Vite integration does not auto-register ViteHub UI components. Import them from `@vite-hub/ui` in each component or use the application's component-registration convention.
 
@@ -324,33 +329,50 @@ The entry also has the spring engine (`createSpring`, `springs.snappy`, `springs
 
 ## The ui-sdk set
 
-The styled parts render a few Nuxt UI components by name: `UButton`, `UIcon`, `UInput`, `UModal`, `UTabs`, `UDropdownMenu`, and the editor parts `UEditorToolbar`, `UEditorSuggestionMenu`, and `UEditorDragHandle`. `uiSdkComponents` holds the same names built on [ui-sdk](https://ui-sdk.dev), styled by the `@vite-hub/kit` style family. Give it to `createViteHubUI()`, and a page with these parts loads no Nuxt UI component:
-
-```ts
-// src/main.ts
-import { createViteHubUI, uiSdkComponents } from "@vite-hub/ui";
-import { createApp } from "vue";
-import App from "./App.vue";
-import "./assets/main.css";
-
-createApp(App).use(createViteHubUI({ components: uiSdkComponents })).mount("#app");
-```
+The styled parts render a few components by Nuxt UI's names: `UButton`, `UIcon`, `UInput`, `UModal`, `UTabs`, `UTooltip`, and `UDropdownMenu`. By default they render `uiSdkComponents`, the same names built on [ui-sdk](https://ui-sdk.dev) and styled by the `@vite-hub/kit` style family. The editor's `UEditorToolbar`, `UEditorSuggestionMenu`, and `UEditorDragHandle` defaults live in the editor entry so other parts do not pull in Tiptap. Load the kit styles:
 
 ```css
 /* src/assets/main.css */
-@layer theme, base, comark, ui-sdk, components, utilities;
+@layer theme, base, kit, comark, components, utilities;
 @import "@vite-hub/kit/styles/tokens.css";
-@import "@vite-hub/kit/styles/default.css";
+@import "@vite-hub/kit/styles/default.css" layer(kit);
 @import "@vite-hub/ui/styles.css";
 ```
 
-- `UIcon` draws the Lucide icons that the parts use. To show other names, such as your own in `createViteHubUI({ icons })`, pass your own `UIcon` too: `{ ...uiSdkComponents, UIcon: MyIcon }`.
+- `UIcon` draws the Lucide icons that the parts use. To show other names, such as your own in `createViteHubUI({ icons })`, pass your own: `createViteHubUI({ components: { UIcon: MyIcon } })`.
 - The buttons and fields keep the kit's `data-slot` (`button`, `input`), so a part's own name moves to `data-part`, for example `data-part="copy-button"`.
-- The parts still import Nuxt UI with `import()` for a name that no component replaces, so the build must resolve `@nuxt/ui`. Install it, or resolve `@nuxt/ui/*` to an empty module. The page never loads it.
+- `UTooltip` puts ui-sdk's `Tooltip` on the trigger. The content opens on hover and focus, above the trigger by default.
 - The set also replaces the editor parts of `MarkdownEditor`: `UEditorToolbar` on ui-sdk's `Toolbar` and `Toggle`, which says the pressed state with `aria-pressed`, `UEditorSuggestionMenu` on ui-sdk's `TriggerMenu`, a listbox at the caret while focus stays in the editor, and `UEditorDragHandle` on Tiptap's drag handle. They take the props, slots, and events of Nuxt UI's, and load on first render.
 - In the "/" menu, Escape closes the list until the trigger is typed again or Control+Space reopens it, and a disabled item can be highlighted but not chosen, as the listbox pattern asks.
 
-`pnpm --filter @vite-hub/ui test:ui-sdk` renders every part that uses these names with the set and drives each one with the keyboard. `pnpm --filter @vite-hub/ui test:editor` drives the editor parts with the keyboard and the pointer, with Nuxt UI's parts and with the set.
+A part uses a component given to `createViteHubUI({ components })` first, then a global one with the same name from `app.component()`, then the ui-sdk one.
+
+### Nuxt UI apps
+
+A Nuxt UI app keeps Nuxt UI's look when it passes the Nuxt UI components by name. The ViteHub Console and the docs do this for now. `@nuxt/ui/vue-plugin` registers no components, so pass them:
+
+In Nuxt, [register the overrides globally](https://vitehub.dev/docs/ui/installation#nuxt-ui-components) without reinstalling the ViteHub UI plugin. In Vue with Vite, pass the overrides when you install the plugin in `src/main.ts`:
+
+```ts fragment
+import { createViteHubUI } from "@vite-hub/ui";
+import { defineAsyncComponent } from "vue";
+
+app.use(createViteHubUI({
+  components: {
+    UButton: defineAsyncComponent(() => import("@nuxt/ui/components/Button.vue")),
+    UDropdownMenu: defineAsyncComponent(() => import("@nuxt/ui/components/DropdownMenu.vue")),
+    UIcon: defineAsyncComponent(() => import("@nuxt/ui/components/Icon.vue")),
+    UInput: defineAsyncComponent(() => import("@nuxt/ui/components/Input.vue")),
+    UModal: defineAsyncComponent(() => import("@nuxt/ui/components/Modal.vue")),
+    UTabs: defineAsyncComponent(() => import("@nuxt/ui/components/Tabs.vue")),
+    UTooltip: defineAsyncComponent(() => import("@nuxt/ui/components/Tooltip.vue")),
+  },
+}));
+```
+
+Add `UEditorToolbar`, `UEditorSuggestionMenu`, and `UEditorDragHandle` for `MarkdownEditor`. Load Tailwind CSS and `@nuxt/ui` before `@vite-hub/ui/styles.css`, and do not load the kit's `default.css` next to Nuxt UI. In Vue with Vite, add `@nuxt/ui/vite` to the plugins before `viteHubUI()`.
+
+`pnpm --filter @vite-hub/ui test:ui-sdk` renders every part that uses these names with the default set and drives each one with the keyboard. `pnpm --filter @vite-hub/ui test:editor` drives the editor parts with the keyboard and the pointer, with Nuxt UI's parts and with the set.
 
 ## Registry
 
@@ -361,7 +383,7 @@ The `@vitehub` registry in the shadcn-vue format is built from the same files as
 The builder reads `registry/registry.json`. An item without `files` publishes every file in `registry/<item>/` to `components/vitehub/<item>/`. It derives the rest from the imports:
 
 - `../<name>` becomes the registry dependency `@vitehub/<name>`. An item can depend only on `@vitehub` items, because a stock shadcn-vue item installs Reka UI.
-- A bare import, static or dynamic, becomes an npm dependency. `@ui-sdk/*` is pinned to the exact version in `package.json`. Imports of `@vite-hub/ui/highlight`, `@vite-hub/ui/diffs`, `@vite-hub/ui/file-tree`, `@vite-hub/ui/markdown`, or `@vite-hub/ui/editor` require `@vite-hub/ui` at `>=0.6.2 <1.0.0`. Other `@vite-hub/ui` imports, such as `@vite-hub/ui/motion`, use `^0.6.1`. Inside this package `registrySourceStyles()` resolves those imports to `src/`.
+- A bare import, static or dynamic, becomes an npm dependency. `@ui-sdk/*` is pinned to the exact version in `package.json`. Imports of `@vite-hub/ui/highlight`, `@vite-hub/ui/diffs`, `@vite-hub/ui/file-tree`, `@vite-hub/ui/markdown`, `@vite-hub/ui/message-parts`, or `@vite-hub/ui/editor` require `@vite-hub/ui` at `>=0.6.2 <1.0.0`. Other `@vite-hub/ui` imports, such as `@vite-hub/ui/motion`, use `^0.6.1`. Inside this package `registrySourceStyles()` resolves those imports to `src/`.
 - `registry.json` carries no file content. Each `<item>.json` does.
 
 | Item | Type | What `shadcn-vue add` writes |
@@ -369,8 +391,9 @@ The builder reads `registry/registry.json`. An item without `files` publishes ev
 | `base` | `registry:base` | The preset for `shadcn-vue init --preset https://vitehub.dev/r/base.json`: Lucide icons, the `@vitehub` registry, `theme`, and `core` |
 | `theme` | `registry:theme` | The tokens from `@vite-hub/kit`, light and dark, into the app's CSS |
 | `core` | `registry:file` | `vitehub.css` (ui-sdk's `web.css`, the `--ui-*` and `--vh-*` aliases), the live region helper, and one `@layer components` rule in the app's CSS |
-| `status`, `copy-button`, `motion`, `sync-status`, `connection-status`, `progress`, `drop-field`, `hold-to-delete`, `avatar-stack`, `marker`, `relative-time`, `filter-search`, `device-frame`, `message`, `bubble`, `attachment`, `prompt-input`, `code-block`, `code-view`, `file-tree`, `markdown`, `markdown-editor` | `registry:component` | The component and its CSS in `components/vitehub/<item>/` |
+| `status`, `copy-button`, `motion`, `sync-status`, `connection-status`, `progress`, `drop-field`, `hold-to-delete`, `avatar-stack`, `marker`, `relative-time`, `filter-search`, `device-frame`, `message`, `bubble`, `attachment`, `prompt-input`, `code-block`, `code-view`, `file-tree`, `markdown`, `markdown-editor`, `comments`, `chat`, `chat-message`, `message-parts`, `tool-list`, `chat-session` | `registry:component` | The component and its CSS in `components/vitehub/<item>/` |
 | `example-<item>` | `registry:block` | One page that uses the item |
+| `chat-app` | `registry:block` | A chat page with a session list, `chat-session`, and `prompt-input` |
 | `vitehub-ui-skill` | `registry:item` | `.agents/skills/vitehub-ui/SKILL.md` |
 
 `AppShell` closes its mobile sidebar when `current` changes. When you pass a custom `link` component, set `current` from the committed route, not from the click. `SidebarProvider` handles Ctrl+B or Command+B when focus is inside the provider and outside an editable field.
@@ -379,7 +402,7 @@ An item component follows one contract: compound parts, `data-slot` on the root,
 
 `core` also writes `:where([data-slot]) { box-sizing: border-box }` in `@layer components` into the app's CSS. That rule changes nothing, but it keeps the `components` layer after `base`. Without it, Tailwind 4 emits an empty `components` layer as the statement `@layer components;`, and when the app's CSS keeps an external `@import`, such as the Google Fonts line from `shadcn-vue init`, Vite's postcss-import (16.2.0 in Vite 8.4) moves that statement to the top. Then `components` is the first layer, and Tailwind's Preflight in `base` removes the padding and background of a button.
 
-`node --test test/registry-install/install.mjs` (from the repository root, after `build:registry`) serves `docs/public/r/` on a local port and makes four apps: Vite + Vue + Tailwind 4 from `init --preset`, Nuxt 5, Vite with stock shadcn-vue and Reka UI, and Nuxt 5 with Nuxt UI. It runs `shadcn-vue@2.9.0 add` for every item, installs `@vite-hub/ui` packed from this checkout (build it first), builds each app, and renders every example in Chromium. It fails on a console error, a root without `data-slot`, a copy button that lost its padding or background to Preflight, or Reka UI in the item files of the first two apps. It needs the npm registry. `REGISTRY_APPS=vite-vue,nuxt` runs some apps, `REGISTRY_INSTALL_DIR` keeps them, and `REGISTRY_SCREENSHOTS` saves a screenshot of each.
+`node --test test/registry-install/install.mjs` (from the repository root, after `build:registry`) serves `docs/public/r/` on a local port and makes four apps: Vite + Vue + Tailwind 4 from `init --preset`, Nuxt 5, Vite with stock shadcn-vue and Reka UI, and Nuxt 5 with Nuxt UI. It runs `shadcn-vue@2.9.0 add` for every item, installs `@vite-hub/ui` and `@vite-hub/comments` packed from this checkout, builds each app, and renders every example in Chromium. Build UI and its workspace dependencies first with `corepack pnpm exec vp run --cache -t @vite-hub/ui#build`. The check fails on a console error, a root without `data-slot`, a copy button that lost its padding or background to Preflight, or Reka UI in the item files of the first two apps. It needs the npm registry. `REGISTRY_APPS=vite-vue,nuxt` runs some apps, `REGISTRY_INSTALL_DIR` keeps them, and `REGISTRY_SCREENSHOTS` saves a screenshot of each.
 
 ## Verify the setup
 
@@ -403,7 +426,7 @@ The page displays **ViteHub UI is ready.** in bold. This confirms the public com
 - The components render state supplied by the application. They do not send messages, fetch Agent Invocations, choose routes, persist sessions, or authorize access to instruction and trace data.
 - `PromptInput` submits only in the ready state after attachment conversion finishes. It preserves the draft while blocked; Stop and Retry remain separate actions. The default slot of `PromptInput` receives `canSubmit` and `preparing` for a custom submit button. The application owns draft recovery and clearing after a send; unmount the prompt when switching sessions with pending file reads.
 - Primary chat and trace output supports Vue server rendering. Scrolling observers, clipboard actions, and attachment conversion use browser APIs and become interactive after hydration. Upload and persist raw files yourself when data URLs are not appropriate.
-- The styled components depend on Nuxt UI components and tokens. `@vite-hub/ui/styles.css` adds ViteHub presentation but is not a replacement for the Tailwind and Nuxt UI imports.
+- The styled components depend on the ui-sdk components and the kit tokens, or on the Nuxt UI components and tokens that the app passes. `@vite-hub/ui/styles.css` adds ViteHub presentation but does not replace those styles.
 - The package supplies accessible defaults for its message log, prompt, scroll controls, lists, and built-in actions. The application remains responsible for accessible names on custom controls and slots, meaningful status and error copy, focus behavior around application-owned navigation, and testing the completed interface.
 - `FileTree` names its search input **Search files** by default. Pass `search-label` for a localized or context-specific accessible name.
 - The headless entry point owns scrolling behavior, not appearance. Importing `@vite-hub/ui/headless` does not load the stylesheet or register Nuxt UI components.
@@ -421,4 +444,4 @@ The page displays **ViteHub UI is ready.** in bold. This confirms the public com
 
 ## Console views
 
-The Agent Invocation list, view, inspector, timeline, and Capability inspector render ViteHub runtime records, so they live in the Console in `vite-hub`. Import `AgentInvocationList`, `AgentInvocation`, `AgentInvocationInspector`, and `AgentCapabilityInspector` from `vite-hub/console/ui`. Build an application-owned inspection page from the parts, such as `Trace` and `CodeBlock`, and from `ToolList`, which also documents Capability tool contracts. `ToolList` emits `select` with the tool name when a viewer chooses one. The model maker and provider marks of the Console come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT).
+The Agent Invocation list, view, inspector, timeline, and Capability inspector render ViteHub runtime records, so they live in the Console in `vite-hub`. Import `AgentInvocationList`, `AgentInvocation`, `AgentInvocationInspector`, and `AgentCapabilityInspector` from `vite-hub/console/ui`. Build an application-owned inspection page from the parts, such as `Trace` and `CodeBlock`, and from `ToolList`, which also documents Capability tool contracts. `ToolList` emits `select` with `{ tool }` when a viewer chooses one, and draws icons through its `icon` slot. The model maker and provider marks of the Console come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT).

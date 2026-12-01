@@ -9,6 +9,12 @@
     "src/components/file-tree.ts",
     "src/components/markdown.ts",
     "src/markdown-editor.ts",
+    "registry/chat-session/index.ts",
+    "registry/comments/index.ts",
+    "registry/example-chat/ChatExample.vue",
+    "registry/example-comments/CommentsExample.vue",
+    "registry/tool-list/index.ts",
+    "test/fixtures/ConditionalChatSlots.vue",
     "test/file-tree.test.ts",
     "test/imperative-adapters.test.ts",
     "test/lazy-code-view-real.test.ts"
