@@ -93,7 +93,12 @@ function hasRuntimeName(env: RuntimeEnv, name: string): boolean {
 
 function readRuntimeSource(entry: RuntimeEnvEntry, env: RuntimeEnv): { found: boolean, name?: string, value?: unknown } {
   for (const name of entry.source.names || [entry.source.name]) {
-    if (hasRuntimeName(env, name)) return { found: true, name, value: env[name] }
+    if (!hasRuntimeName(env, name)) continue
+    const value = env[name]
+    const pattern = entry.sourcePatterns?.[name]
+    if (!pattern) return { found: true, name, value }
+    const trimmed = typeof value === "string" ? value.trim() : ""
+    if (new RegExp(pattern, "i").test(trimmed)) return { found: true, name, value: trimmed }
   }
   return { found: false }
 }
