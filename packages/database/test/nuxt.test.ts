@@ -856,6 +856,30 @@ describe("Database Nuxt integration", () => {
     }
   })
 
+  it("fails a drizzle-postgres build on an autodetected Cloudflare preset", async () => {
+    const rootDir = await mkdtemp(join(process.cwd(), ".vitest-nuxt-drizzle-postgres-host-"))
+    try {
+      await writeFile(join(rootDir, "package.json"), '{"private":true,"type":"module"}')
+      await mkdir(join(rootDir, "server/databases"), { recursive: true })
+      await writeFile(join(rootDir, "server/databases/default.ts"), "export default defineDatabase({ dialect: 'postgresql', driver: 'drizzle-postgres', schema: {} })\n")
+      const runModules = async (preset: string) => {
+        const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {} })
+        await hubDatabase()(undefined, nuxt)
+        // No preset yet: Nitro autodetects the host after nitro:config.
+        const nitroConfig: Record<string, unknown> = {}
+        await callHook(hooks, "nitro:config", nitroConfig)
+        for (const module of nitroConfig.modules as Array<(nitro: unknown) => unknown>) {
+          await module({ hooks: { hook: () => {} }, options: { preset, alias: {}, plugins: [], output: { serverDir: join(rootDir, ".output/server") } } })
+        }
+      }
+      await expect(runModules("cloudflare_module")).rejects.toMatchObject({ code: "DATABASE_DRIVER_HOST_UNSUPPORTED" })
+      await expect(runModules("node_server")).resolves.toBeUndefined()
+    }
+    finally {
+      await rm(rootDir, { recursive: true, force: true })
+    }
+  })
+
   it.each([false, true])("keeps inherited and owned D1 migration directories disjoint with parallel=%s", async (parallel) => {
     const rootDir = await mkdtemp(join(process.cwd(), ".vitest-nuxt-inherited-d1-"))
     const names = ["default", "analytics"]
