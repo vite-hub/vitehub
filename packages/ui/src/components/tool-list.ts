@@ -1,11 +1,10 @@
-import { defineComponent, getCurrentInstance, h, type PropType } from "vue";
+import { defineComponent, getCurrentInstance, h, type PropType, type SlotsType } from "vue";
 import { payloadText } from "../internal/payload-text.ts";
 import type { AgentToolInspection } from "../types.ts";
 
 function schemaBlock(label: string, schema: AgentToolInspection["inputSchema"]) {
   if (schema === undefined) return h("p", { class: "vh-agent-tool-list__unavailable" }, `${label} not recorded.`);
   const text = typeof schema === "string" ? JSON.stringify(schema) : payloadText(schema);
-  // Inspect the serialized value so getters and custom conversions cannot escape the display guard.
   let normalized: unknown;
   try { normalized = JSON.parse(text); } catch { normalized = undefined; }
   const object: Record<string, unknown> | undefined = typeof normalized === "object" && normalized !== null && !Array.isArray(normalized) ? Object.fromEntries(Object.entries(normalized)) : undefined;
@@ -32,7 +31,6 @@ function schemaBlock(label: string, schema: AgentToolInspection["inputSchema"]) 
 export const ToolList = defineComponent({
   name: "ToolList",
   emits: {
-    /** Emitted with a used tool's name when the viewer asks to see its calls. */
     select: (name: string) => Boolean(name),
   },
   props: {
@@ -47,12 +45,15 @@ export const ToolList = defineComponent({
       type: Array as PropType<readonly AgentToolInspection[]>,
     },
   },
-  setup(props, { emit }) {
+  slots: Object as SlotsType<{ icon?: { name: string } }>,
+  setup(props, { emit, slots }) {
     const instance = getCurrentInstance();
     const Icon = instance?.appContext.components.UIcon;
-    const toolIcon = (tool: AgentToolInspection) => Icon && tool.icon
-      ? h("span", { "aria-hidden": "true", class: "vh-agent-tool-list__icon" }, [h(Icon, { name: tool.icon })])
-      : null;
+    const toolIcon = ({ icon }: AgentToolInspection) => {
+      if (!icon || (!slots.icon && !Icon)) return null;
+      return h("span", { "aria-hidden": "true", class: "vh-agent-tool-list__icon" },
+        slots.icon?.({ name: icon }) ?? (Icon ? [h(Icon, { name: icon })] : []));
+    };
     return () =>
       h(
         "div",
@@ -67,7 +68,6 @@ export const ToolList = defineComponent({
                   "aria-label": `${calls}, show the first call`,
                   class: "vh-agent-tool-list__count",
                   onClick: (event: MouseEvent) => {
-                    // The button can sit in a disclosure summary; keep the disclosure state.
                     event.preventDefault();
                     event.stopPropagation();
                     emit("select", tool.name);
