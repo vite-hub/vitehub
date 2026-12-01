@@ -9,6 +9,7 @@ import { findPreviousTranslations } from "./lineage.ts"
 import { translationProblem } from "./placeholders.ts"
 import { createLiveTranslations, draftRef, publishedRef, readRevisionRecord, readRevisionRecords, recordChanges } from "./live.ts"
 import { diglotSegment, isVisible, messageSegment, recordPath } from "./record-format.ts"
+import { localeHeader } from "./locales.ts"
 import { configureI18n, resolveRequestLocale, setI18nScope } from "./runtime.ts"
 
 import type { ReviewTransition } from "@diglot/core"
@@ -31,7 +32,10 @@ interface RequestEvent {
 }
 
 interface NitroAppLike {
-  hooks: { hook(name: "request", callback: (event: RequestEvent) => unknown): unknown }
+  hooks: {
+    hook(name: "request", callback: (event: RequestEvent) => unknown): unknown
+    hook(name: "response", callback: (response: Response, event: RequestEvent) => unknown): unknown
+  }
 }
 
 export interface I18nServerWorkspaceOptions {
@@ -76,6 +80,38 @@ function requestHeaders(event: RequestEvent): HeaderBag {
   return headers && typeof (headers as HeaderBag).get === "function" ? headers as HeaderBag : noHeaders
 }
 
+function setLocaleHeader(event: RequestEvent, locale: string): void {
+  const request = event.req
+  if (!(request instanceof Request)) return
+  try {
+    request.headers.set(localeHeader, locale)
+    if (request.headers.get(localeHeader) === locale) return
+  }
+  catch {}
+  if (request.method !== "GET" && request.method !== "HEAD") return
+  const headers = new Headers(request.headers)
+  headers.set(localeHeader, locale)
+  const copy = new Request(request.url, { method: request.method, headers })
+  for (const key of ["context", "runtime", "waitUntil"]) {
+    const value: unknown = Reflect.get(request, key)
+    if (value !== undefined) Reflect.set(copy, key, typeof value === "function" ? value.bind(request) : value)
+  }
+  event.req = copy
+}
+
+const localeVary = ["cookie", "accept-language"]
+
+function varyOnLocale(response: Response): void {
+  const names = (response.headers.get("vary") ?? "").split(",").map(name => name.trim()).filter(Boolean)
+  if (names.includes("*")) return
+  const kept = names.filter(name => name.toLowerCase() !== localeHeader)
+  for (const name of localeVary) if (!kept.some(entry => entry.toLowerCase() === name)) kept.push(name)
+  try {
+    response.headers.set("vary", kept.join(", "))
+  }
+  catch {}
+}
+
 /**
  * Give each request its own i18n instance. Nitro's async context finds the request that runs a message, so
  * server code calls `t` without passing the event.
@@ -99,6 +135,7 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
   const catalogs = Object.fromEntries(options.config.locales.map(locale => [locale, async () => ({ messages: messagesOf(locale) })]))
   configureI18n({ ...options.config, catalogs })
   const byRequest = new WeakMap<object, I18n>()
+  const used = new WeakSet<I18n>()
   const compiled = new Map<string, ReturnType<typeof compileMessage>>()
   const compile = (message: string) => {
     let result = compiled.get(message)
@@ -116,6 +153,8 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
     const instance = create(locale)
     if (event.context) event.context[eventKey] = instance
     if (event.req && typeof event.req === "object") byRequest.set(event.req, instance)
+    setLocaleHeader(event, locale)
+    if (event.req && typeof event.req === "object") byRequest.set(event.req, instance)
     byRequest.set(event, instance)
     if (!live) return
     const revision = live.revision
@@ -124,10 +163,18 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
     })
   })
 
+  nitroApp.hooks.hook("response", (response, event) => {
+    const instance = getRequestI18n(event)
+    const cachedPerLocale = (response.headers.get("vary") ?? "").toLowerCase().split(",").some(name => name.trim() === localeHeader)
+    if (cachedPerLocale || (instance && used.has(instance))) varyOnLocale(response)
+  })
+
   setI18nScope(() => {
     const current = options.current()
     if (!current || typeof current !== "object") return undefined
-    return byRequest.get(current) ?? (current as RequestEvent).context?.[eventKey] as I18n | undefined
+    const instance = byRequest.get(current) ?? (current as RequestEvent).context?.[eventKey] as I18n | undefined
+    if (instance) used.add(instance)
+    return instance
   })
 }
 

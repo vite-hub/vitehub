@@ -70,6 +70,8 @@ export default defineEventHandler(() => ({
 }))
 ```
 
+Cached routes (`swr`, `cache`, and `defineCachedHandler()`) keep one entry for each locale: the server writes the locale to the `x-vitehub-locale` request header, and the caches key on it. Responses that depend on the locale get `Vary: cookie, accept-language`.
+
 ## Translate
 
 ```sh

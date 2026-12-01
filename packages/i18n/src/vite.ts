@@ -12,7 +12,7 @@ import MagicString from "magic-string"
 import { compileMessages } from "./catalogs.ts"
 import { i18nErrorDiagnostics } from "./errors.ts"
 import { createLinguiConfig, recordsRoot } from "./lingui.ts"
-import { resolveI18nLocaleConfig } from "./locales.ts"
+import { localeHeader, resolveI18nLocaleConfig } from "./locales.ts"
 import { transformMacros } from "./macros.ts"
 import { addMessage, allMessages, extractFileMessages, manifestFile, mergeMessages, scanMessages } from "./manifest.ts"
 import { readRecords } from "./records.ts"
@@ -80,6 +80,21 @@ function isVueBuildInventory(value: unknown): value is VueBuildInventory {
       && isStringArray(source.origins)
       && (source.context === undefined || typeof source.context === "string")
       && (source.comments === undefined || isStringArray(source.comments)))
+}
+
+function withLocaleHeader(varies: unknown): string[] {
+  const names = Array.isArray(varies) ? varies.filter((name): name is string => typeof name === "string") : []
+  return names.some(name => name.toLowerCase() === localeHeader) ? names : [...names, localeHeader]
+}
+
+function i18nCacheNitroModule(nitro: { options: { cache?: unknown, routeRules?: unknown } }): void {
+  const cache = isRecord(nitro.options.cache) ? nitro.options.cache : nitro.options.cache = {}
+  const defaults = isRecord(cache.defaults) ? cache.defaults : cache.defaults = {}
+  defaults.varies = withLocaleHeader(defaults.varies)
+  const rules = isRecord(nitro.options.routeRules) ? Object.values(nitro.options.routeRules) : []
+  for (const rule of rules) {
+    if (isRecord(rule) && isRecord(rule.cache) && rule.cache.varies !== undefined) rule.cache.varies = withLocaleHeader(rule.cache.varies)
+  }
 }
 
 function renderNitroPlugin(importBase: string, messagesFile: string, workspace: string | undefined): string {
@@ -278,6 +293,8 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
         if (configured.workspace) kit.addHandler({ route: `${liveRoute}/:file`, method: "GET", handler: resolve(projectRoot!, generatedRoute) })
         const nitro = kit.config as Record<string, unknown> & { experimental?: Record<string, unknown> }
         nitro.experimental = { ...nitro.experimental, asyncContext: true }
+        const modules = Array.isArray(nitro.modules) ? nitro.modules : []
+        if (!modules.includes(i18nCacheNitroModule)) nitro.modules = [...modules, i18nCacheNitroModule]
         viteHubConfig.nitro = nitro
         return {
           optimizeDeps: { exclude: [packageName, "vite-hub/i18n"], include: [`${packageName} > @lingui/core`] },

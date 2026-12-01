@@ -53,7 +53,7 @@ describe("server scope", () => {
   it("gives concurrent requests their own locale", async () => {
     const context = new AsyncLocalStorage<object>()
     const hooks: ((event: { req: Request, context: Record<string, unknown> }) => void)[] = []
-    installI18nServer({ hooks: { hook: (_name, callback) => hooks.push(callback) } }, {
+    installI18nServer({ hooks: { hook: (name: string, callback: (...args: never[]) => unknown) => name === "request" && hooks.push(callback as (event: { req: Request, context: Record<string, unknown> }) => void) } }, {
       config: { ...config, catalogs: {} },
       messages: { en: {}, es: { greeting: "Hola" }, "pt-BR": { greeting: "Olá" } },
       current: () => context.getStore(),
@@ -92,6 +92,34 @@ describe("server scope", () => {
       })
     }
     expect(await Promise.all([switchRequest("es"), switchRequest("pt-BR")])).toEqual(["es:Hola", "pt-BR:Olá"])
+  })
+})
+
+describe("server cache key", () => {
+  it("writes the request locale to x-vitehub-locale and turns that Vary into Cookie and Accept-Language", async () => {
+    const context = new AsyncLocalStorage<object>()
+    const hooks: Record<string, (...args: never[]) => unknown> = {}
+    installI18nServer({ hooks: { hook: (name: string, callback: (...args: never[]) => unknown) => { hooks[name] = callback } } }, {
+      config: { ...config, catalogs: {} },
+      messages: {},
+      current: () => context.getStore(),
+    })
+    const onRequest = hooks.request as (event: object) => unknown
+    const onResponse = hooks.response as (response: Response, event: object) => unknown
+    const vary = async (request: Request, response: Response, translate: boolean) => {
+      const event = { req: request, context: {} }
+      await context.run(event, async () => {
+        await onRequest(event)
+        if (translate) getLocale()
+      })
+      await onResponse(response, event)
+      return [event.req.headers.get("x-vitehub-locale"), response.headers.get("vary")]
+    }
+    const forged = { "accept-language": "pt-BR", "x-vitehub-locale": "es" }
+    expect(await vary(new Request("http://app.test/", { headers: forged }), new Response("cached", { headers: { vary: "X-Vitehub-Locale, Origin" } }), false)).toEqual(["pt-BR", "Origin, cookie, accept-language"])
+    expect(await vary(new Request("http://app.test/", { headers: { cookie: "locale=es" } }), new Response("translated"), true)).toEqual(["es", "cookie, accept-language"])
+    expect(await vary(new Request("http://app.test/"), new Response("plain"), false)).toEqual(["en", null])
+    expect(await vary(new Request("http://app.test/"), new Response("any", { headers: { vary: "*" } }), true)).toEqual(["en", "*"])
   })
 })
 

@@ -301,7 +301,7 @@ describe("forced Workspace refreshes", () => {
 function setup(store = memoryWorkspace()) {
   const context = new AsyncLocalStorage<object>()
   const hooks: ((event: object) => unknown)[] = []
-  installI18nServer({ hooks: { hook: (_name, callback) => hooks.push(callback) } }, {
+  installI18nServer({ hooks: { hook: (name: string, callback: (...args: never[]) => unknown) => name === "request" && hooks.push(callback as (event: object) => unknown) } }, {
     config,
     messages: { en: {}, es: { [deploy.id]: compileMessage("Despliega tu agente"), [note.id]: compileMessage("Nota del servidor") } },
     current: () => context.getStore(),
