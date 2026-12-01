@@ -1223,7 +1223,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     // Cloudflare SQLite Definitions default to D1 unless a driver is explicit.
     const defaultD1 = plan.host === "cloudflare" && !("driver" in databaseOptions) && !definitions.onlyPostgres
     let databaseName: string | undefined
-    if (defaultD1 && !definitions.found && databaseOptions.databaseName === undefined && !hasCompleteNitroD1Binding(nuxt.options.nitro, databaseOptions.binding ?? "DB")) {
+    if (defaultD1 && !definitions.found && databaseOptions.databaseName === undefined && !hasNamedNitroD1Binding(nuxt.options.nitro, databaseOptions.binding ?? "DB")) {
       const workersBuildsName = process.env.WRANGLER_CI_OVERRIDE_NAME
       const identity = resolveDeploymentIdentity(viteRoot, options.name, workersBuildsName)
       databaseName = cloudflareResourceScope(resolveCloudflareNames(identity, rootDir, workersBuildsName).resourceScope)
@@ -1773,12 +1773,11 @@ function resolveNuxtBuildHost(host: ViteHubNuxtOptions["host"], nitro: Record<st
 
 export default viteHubNuxtModule
 
-function hasCompleteNitroD1Binding(nitro: unknown, binding: string) {
+function hasNamedNitroD1Binding(nitro: unknown, binding: string) {
   const cloudflare = isRecord(nitro) && isRecord(nitro.cloudflare) ? nitro.cloudflare : undefined
   const bindings = cloudflare && isRecord(cloudflare.wrangler) ? cloudflare.wrangler.d1_databases : undefined
   return Array.isArray(bindings) && bindings.some(entry => isRecord(entry)
     && entry.binding === binding
-    && typeof entry.database_id === "string" && Boolean(entry.database_id.trim())
     && typeof entry.database_name === "string" && Boolean(entry.database_name.trim()))
 }
 
