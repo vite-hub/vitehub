@@ -19,7 +19,6 @@ const tabs = Object.entries(snippets).map(([value, item]) => ({ label: item.labe
 
 <template>
   <div class="grid gap-2">
-    <!-- Both files sit in one grid cell, so the block keeps the height of the longer one when the tab changes. -->
     <CodeBlock size="sm" class="vitehub-account-snippet">
       <CodeBlockHeader class="vitehub-account-snippet__header">
         <UTabs
@@ -41,13 +40,7 @@ const tabs = Object.entries(snippets).map(([value, item]) => ({ label: item.labe
           />
         </CodeBlockActions>
       </CodeBlockHeader>
-      <CodeBlockContent
-        v-for="(item, key) in snippets"
-        :key="key"
-        class="vitehub-account-snippet__code"
-        :data-active="framework === key ? '' : undefined"
-        :inert="framework !== key"
-      >{{ item.code }}</CodeBlockContent>
+      <CodeBlockContent :key="framework" class="vitehub-account-snippet__code">{{ snippet.code }}</CodeBlockContent>
     </CodeBlock>
     <p class="vitehub-account-snippet__node text-xs text-muted">
       On Node.js, set <code class="font-mono">publicUrl</code> to the app origin (for example, <code class="font-mono">https://app.example.com</code>) and build again.
@@ -57,39 +50,13 @@ const tabs = Object.entries(snippets).map(([value, item]) => ({ label: item.labe
 </template>
 
 <style>
-.vitehub-account-snippet[data-slot="code-block"] {
-  display: grid;
-  grid-template-rows: auto 1fr;
-}
-
-.vitehub-account-snippet > * {
-  grid-column: 1;
-}
-
 .vitehub-account-snippet__header[data-slot="code-block-header"] {
   border-bottom: 0;
   padding-block: 0;
   padding-inline-start: 0.25rem;
 }
 
-/* A short cross-fade, so the change of file reads as one block that changes, not as a jump. */
 .vitehub-account-snippet__code[data-slot="code-block-content"] {
-  grid-row: 2;
-  opacity: 0;
   padding-top: 0.625rem;
-  transition: opacity 150ms ease-out, visibility 0s linear 150ms;
-  visibility: hidden;
-}
-
-.vitehub-account-snippet__code[data-active] {
-  opacity: 1;
-  transition: opacity 150ms ease-out;
-  visibility: visible;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .vitehub-account-snippet__code[data-slot="code-block-content"] {
-    transition: none;
-  }
 }
 </style>
