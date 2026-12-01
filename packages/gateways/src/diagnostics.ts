@@ -27,7 +27,7 @@ export const gatewayDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     GATEWAYS_R0010: { ...dynamicError, fix: "Install the AI SDK provider package that the message names with `pnpm add <package>`." },
     GATEWAYS_R0011: { ...dynamicError, fix: "Install the `ai` package with `pnpm add ai`." },
-    GATEWAYS_R0012: { ...dynamicError, fix: "Ask the question again, or make its prompt and options clearer so that the model picks one of the options. A retry often helps." },
+    GATEWAYS_R0012: { ...dynamicError, fix: "Ask the question again, or make its prompt and options clearer so that the model picks one of the options or gives a probability. A retry often helps." },
     // Named errors.
     GATEWAYS_ASK_EACH_KEY_DUPLICATE: {
       why: ({ key }: { key: string }) => `ask.each produced duplicate key ${key}`,

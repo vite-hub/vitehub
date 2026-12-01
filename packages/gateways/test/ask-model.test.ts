@@ -66,6 +66,19 @@ describe("askWithModel()", () => {
     await expect(askWithModel(mock).ask("Invoice 42", { team: ask.choice("Which team?", ["billing", "support"]) })).rejects.toMatchObject({ code: "GATEWAYS_R0012" })
   })
 
+  it("keeps a valid probability", async () => {
+    const { mock } = model({ spam: { chance: 0.97 } })
+    await expect(askWithModel(mock).ask("WIN A PRIZE", { spam: ask.if("Is it spam?") })).resolves.toEqual([undefined, { spam: true }])
+    await expect(askWithModel(mock).ask("WIN A PRIZE", { spam: ask.chance("Is it spam?") })).resolves.toEqual([undefined, { spam: { chance: 0.97, type: "chance" } }])
+  })
+
+  it.each([{}, { spam: {} }, { spam: 0.97 }, { spam: { chance: "0.97" } }])("rejects a missing or non-number probability in %j", async (answers) => {
+    const { mock } = model(answers)
+    const error = { code: "GATEWAYS_R0012", message: '[vitehub] The model did not give a probability from 0 to 1 for question "spam".' }
+    await expect(askWithModel(mock).ask("WIN A PRIZE", { spam: ask.if("Is it spam?") })).rejects.toMatchObject(error)
+    await expect(askWithModel(mock).ask("WIN A PRIZE", { spam: ask.chance("Is it spam?") })).rejects.toMatchObject(error)
+  })
+
   it("returns GATEWAYS_ASK_MODEL_FAILED when the model request fails", async () => {
     const failure = Object.assign(new Error("Too Many Requests"), { statusCode: 429 })
     const mock = new MockLanguageModelV3({ doGenerate: async () => { throw failure } })
