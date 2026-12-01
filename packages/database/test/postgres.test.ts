@@ -139,14 +139,12 @@ describe("Postgres Database Definitions", () => {
       .toThrow(expect.objectContaining({ code: "DATABASE_UNKNOWN_OPTION", message: expect.stringContaining("driver") }))
   })
 
-  it("accepts `connection.max` as a whole number of 1 or more", () => {
-    expect(defineDatabase({ connection: { max: 3 }, dialect: "postgresql", schema: { notes } })).toMatchObject({ connection: { max: 3 } })
-    for (const max of [0, -1, 2.5, Number.NaN]) {
-      expect(() => defineDatabase({ connection: { max }, dialect: "postgresql", schema: { notes } }))
-        .toThrow(expect.objectContaining({ code: "DATABASE_INVALID_POOL_SIZE" }))
-    }
-    // @ts-expect-error The pool size is a number.
-    expect(() => defineDatabase({ connection: { max: "3" }, dialect: "postgresql", schema: { notes } }))
+  it.each([1, 3, 2 ** 32 - 1])("accepts %s as `connection.max`", (max) => {
+    expect(defineDatabase({ connection: { max }, dialect: "postgresql", schema: { notes } })).toMatchObject({ connection: { max } })
+  })
+
+  it.each([0, -1, 2.5, Number.NaN, 2 ** 32, "3", 3n])("rejects %s as `connection.max` with a diagnostic", (max) => {
+    expect(() => defineDatabase({ connection: { max: max as number }, dialect: "postgresql", schema: { notes } }))
       .toThrow(expect.objectContaining({ code: "DATABASE_INVALID_POOL_SIZE" }))
   })
 

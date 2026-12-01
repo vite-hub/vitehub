@@ -1,17 +1,17 @@
 ---
-description: "Fix DATABASE_INVALID_POOL_SIZE in ViteHub. connection.max of a Postgres Definition is not a whole number of 1 or more."
+description: "Fix DATABASE_INVALID_POOL_SIZE in ViteHub by setting connection.max to a whole number from 1 to 4,294,967,295."
 seo.title: "DATABASE_INVALID_POOL_SIZE: connection.max"
 ---
 
-`defineDatabase()` throws `DATABASE_INVALID_POOL_SIZE` when `connection.max` of a Postgres Definition is not a whole number of 1 or more.
+`defineDatabase()` throws `DATABASE_INVALID_POOL_SIZE` when `connection.max` of a Postgres Definition is not a whole number from 1 to 4,294,967,295.
 
 ## Why it happens
 
-`connection.max` sets the most connections that each client opens in a process. A value such as `0`, `2.5`, or `'3'` cannot be a pool size, so ViteHub throws instead of passing it to the driver.
+`connection.max` caps connections in each query pool. A value such as `0`, `2.5`, `'3'`, or `2 ** 32` is invalid, so ViteHub rejects it before opening the pool. The upper bound comes from the array used by postgres.js.
 
 ## Fix it
 
-Set `connection.max` to a whole number of 1 or more, or remove it to keep the driver default of 10.
+Choose a whole number in range that your database can support, or remove `connection.max` to use the default of 10 connections per query pool. Inside a Cloudflare request the limit remains 5.
 
 ```diff [server/databases/default.ts]
  export default defineDatabase({

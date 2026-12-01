@@ -104,8 +104,8 @@ export function defineDatabase<TSchema extends Record<string, unknown>, TRelatio
       throw databaseErrorDiagnostics.DATABASE_UNKNOWN_OPTION({ dialect: "postgresql", option: unsupported })
     }
     const max: unknown = options.connection?.max
-    if (max !== undefined && (typeof max !== "number" || !Number.isInteger(max) || max < 1)) {
-      throw databaseErrorDiagnostics.DATABASE_INVALID_POOL_SIZE({ max })
+    if (max !== undefined && (typeof max !== "number" || !Number.isInteger(max) || max < 1 || max > 0xffff_ffff)) {
+      throw databaseErrorDiagnostics.DATABASE_INVALID_POOL_SIZE()
     }
     const postgresDefinition: PostgresDatabaseDefinition<TSchema, TRelations> = {
       dialect: "postgresql",

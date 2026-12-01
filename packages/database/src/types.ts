@@ -148,8 +148,9 @@ export interface CloudflareHyperdriveConfig {
 
 export interface PostgresConnectionConfig {
   /**
-   * The most connections that each client opens in this process: the client of `url` and the client of each replica.
-   * Defaults to 10. Works with postgres.js and node-postgres. Inside a Cloudflare request, each client keeps 5.
+   * The connection limit for each Postgres query pool: one for `url` and one per replica.
+   * A whole number from 1 to 4,294,967,295. Defaults to 10, or 5 inside a Cloudflare request regardless of this setting.
+   * Applies to postgres.js and node-postgres. Dedicated listeners and separate service pools do not count toward it.
    */
   max?: number
   url?: DatabaseConfigValue

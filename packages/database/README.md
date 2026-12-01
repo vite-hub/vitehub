@@ -307,7 +307,7 @@ Before changing the ledger schema of an existing database, verify which migratio
 
 `connection.replicas` takes read replica URLs, like `[process.env.DATABASE_REPLICA_URL]`. ViteHub opens one client of the Definition's driver for each one and returns Drizzle's `withReplicas()` database. `db.$replica` reads from one replica, picked at random. Other queries, writes, and transactions use `connection.url`. Empty entries are skipped. A Hyperdrive binding and PGlite ignore the replicas, and then `db.$replica` is `db`. Inspection shows their number, not their URLs.
 
-`connection.max` sets the most connections that each client opens in a process, for postgres.js and node-postgres. It defaults to 10, and each replica client gets the same limit. Inside a Cloudflare request, each client keeps its limit of 5. A value that is not a whole number of 1 or more fails with `DATABASE_INVALID_POOL_SIZE`.
+`connection.max` caps connections in each query pool, for postgres.js and node-postgres. It defaults to 10, and each replica pool gets the same limit. Dedicated listeners and separate service pools do not count toward it. Inside a Cloudflare request, each query pool keeps its limit of 5. A value outside the whole-number range of 1 to 4,294,967,295 fails with `DATABASE_INVALID_POOL_SIZE`.
 
 Outside a Cloudflare request, when `connection.url` is not set or its environment variable is empty, postgres.js reads the standard PG* environment variables: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` (or `PGUSERNAME`), and `PGPASSWORD`. Use them for container deploys that give discrete credentials instead of a URL. A URL always takes precedence. Vercel Functions read them too. Workers ignore PG* variables.
 

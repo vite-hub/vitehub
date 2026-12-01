@@ -388,8 +388,8 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Pass an object literal, for example `defineDatabase({ schema: { notes } })`.",
     },
     DATABASE_INVALID_POOL_SIZE: {
-      why: ({ max }: { max: unknown }) => `\`connection.max\` of a Postgres Definition must be a whole number of 1 or more, not ${JSON.stringify(max) ?? String(max)}.`,
-      fix: "Set `connection.max` to the most connections that each client may open, for example `max: 3`, or remove it to keep 10.",
+      why: "`connection.max` of a Postgres Definition must be a whole number from 1 to 4,294,967,295.",
+      fix: "Set `connection.max` to the limit for each query pool, for example `max: 3`, or leave it unset to use the default.",
     },
     DATABASE_INVALID_REMOTE: {
       why: "`defineDatabase().remote` must be `true` or `false`.",

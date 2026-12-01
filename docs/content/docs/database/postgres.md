@@ -35,7 +35,7 @@ export default defineDatabase({
 | --- | --- | --- |
 | `connection.url` | `DatabaseConfigValue` | Postgres URL for the app and the CLI. |
 | `connection.replicas` | `DatabaseConfigValue[]` | Read replica URLs. |
-| `connection.max` | `number` | Most connections of each client in a process. Defaults to 10. |
+| `connection.max` | `number` | Connection limit for each query pool. Defaults to 10. |
 | `cloudflare.binding` | `string` | Hyperdrive binding. Defaults to `HYPERDRIVE` or `HYPERDRIVE_<NAME>`. |
 | `cloudflare.hyperdriveId` | `DatabaseConfigValue` | Hyperdrive config id. A build-time value adds the Wrangler binding. |
 | `driver` | `'node-postgres' \| 'pglite'` | The client. Defaults to postgres.js. |
@@ -86,7 +86,7 @@ export default defineDatabase({
 
 ### Limit the connections
 
-Each client opens at most 10 connections. Set `connection.max` to change it, for example on a small Postgres plan:
+Each query pool opens at most 10 connections by default. Set `connection.max` to change that limit, for example on a small Postgres plan:
 
 ```ts [server/databases/default.ts] fragment
 export default defineDatabase({
@@ -97,10 +97,10 @@ export default defineDatabase({
 ```
 
 - It works with postgres.js and with `driver: 'node-postgres'`.
-- The limit applies to each process. Five servers with `max: 3` open at most 15 connections to `connection.url`.
-- Each replica in `connection.replicas` gets its own client with the same limit.
-- Inside a Cloudflare request, each client keeps its limit of 5.
-- A value that is not a whole number of 1 or more fails with [`DATABASE_INVALID_POOL_SIZE`](/docs/database/diagnostics/database_invalid_pool_size).
+- Five server processes with `max: 3` can open up to 15 pooled connections to `connection.url`. Dedicated listeners and separate service pools do not count toward that limit.
+- Each replica in `connection.replicas` gets its own query pool with the same limit.
+- Inside a Cloudflare request, each query pool keeps its limit of 5 regardless of this setting. Hyperdrive pools connections to the origin database.
+- A value outside the whole-number range of 1 to 4,294,967,295 fails with [`DATABASE_INVALID_POOL_SIZE`](/docs/database/diagnostics/database_invalid_pool_size). The upper bound comes from the array used by postgres.js, not from your database. Choose a size your database can support.
 
 ### Keep the migrations table in a schema
 
