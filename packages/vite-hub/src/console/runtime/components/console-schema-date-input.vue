@@ -88,7 +88,7 @@ function pick(value: string | string[] | null) {
         <ConsolePopover v-model:open="calendarOpen" align="start">
           <Button :aria-label="`Pick ${label.toLowerCase()} from a calendar`" data-variant="ghost" data-size="xs" data-square :disabled="disabled"><Icon name="i-lucide-calendar" data-slot="leadingIcon" /></Button>
           <template #content>
-            <Calendar :value="date" weekday-format="narrow" class="p-2 tabular-nums" @update:value="pick">
+            <Calendar :value="date" weekday-format="narrow" fixed-weeks class="p-2 tabular-nums" @update:value="pick">
               <div data-console="calendar-header">
                 <CalendarPrevious data-console="calendar-nav"><Icon name="i-lucide-chevron-left" data-console="calendar-nav-icon" /></CalendarPrevious>
                 <CalendarHeading data-console="calendar-heading" />
