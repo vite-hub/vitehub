@@ -138,13 +138,21 @@ function move(index: number, step: number) {
 .agent-file {
   visibility: hidden;
   opacity: 0;
-  transition: opacity 120ms ease-out, visibility 0s linear 120ms;
 }
 
 .agent-file.is-active {
   visibility: visible;
   opacity: 1;
-  transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agent-file {
+    transition: opacity 120ms ease-out, visibility 0s linear 120ms;
+  }
+
+  .agent-file.is-active {
+    transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
 }
 
 .agent-line {
@@ -214,7 +222,6 @@ function move(index: number, step: number) {
 
 @media (prefers-reduced-motion: reduce) {
   .agent-note,
-  .agent-file,
   .agent-line,
   .agent-swap-enter-active,
   .agent-swap-leave-active {
