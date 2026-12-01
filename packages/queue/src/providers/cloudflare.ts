@@ -1,6 +1,6 @@
 import { readQueueTimes } from "../duration.ts"
 import { normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { normalizePublicQueueIdentifier, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
+import { normalizePublicQueueIdentifier, queueBatchOptionsError, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { getCloudflareQueueDefinitionName } from "../integrations/cloudflare.ts"
 import { isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
@@ -162,7 +162,7 @@ export function createCloudflareQueueClient(provider: CloudflareQueueDriverOptio
       return [undefined, { status: "queued" }]
     },
     async sendBatch(items, options) {
-      const removed = queueRemovedOptionsError("cloudflare", options, items)
+      const removed = queueBatchOptionsError("cloudflare", options, items)
       if (removed) return [removed, undefined]
       const messages: ({ body: unknown } & CloudflareSendOptions)[] = []
       for (const item of items) {

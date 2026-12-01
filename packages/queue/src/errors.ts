@@ -25,6 +25,14 @@ export function queueRemovedOptionsError(provider: QueueDriver, options?: object
   if (removed.length) return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: formatQueueOptionNames(removed), provider })
 }
 
+export function queueBatchOptionsError(provider: QueueDriver, options: object | undefined, items: readonly object[]): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
+  const removed = queueRemovedOptionsError(provider, options, items)
+  if (removed) return removed
+  if ((options && Reflect.get(options, "transaction") !== undefined) || items.some(item => Reflect.get(item, "transaction") !== undefined)) {
+    return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: "`transaction`", provider })
+  }
+}
+
 /** Shared pre-dispatch option validation for provider clients and the test backend. */
 export function queueUnsupportedOptionsError(options: QueueEnqueueOptions, provider: QueueDriver, names: readonly (keyof QueueEnqueueOptions)[] = unsupportedEnqueueOptions[provider]): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
   const unsupported = [...removedEnqueueOptions.filter(option => Object.hasOwn(options, option)), ...names.filter(option => options[option] !== undefined)]

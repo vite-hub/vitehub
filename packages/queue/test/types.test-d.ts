@@ -112,6 +112,12 @@ it("checks dispatch against the selected Queue Definition", async () => {
   // @ts-expect-error `deferQueue()` sends after the response, when the transaction has ended.
   deferQueue("welcome", { email: "ada@example.test" }, { transaction: tx })
   const client = useQueue("welcome")
+  const batchOptions = { delay: "1m" as const, transaction: tx }
+  const batchItem = { body: { email: "ada@example.test" }, transaction: tx }
+  // @ts-expect-error Batch options cannot carry a transaction.
+  await client.sendBatch([{ body: batchItem.body }], batchOptions)
+  // @ts-expect-error Batch items cannot carry a transaction.
+  await client.sendBatch([batchItem])
   // @ts-expect-error ViteHub generates the message ID. Use `idempotencyKey` to deduplicate.
   await client.send({ email: "ada@example.test" }, { id: "job-1" })
   // @ts-expect-error Payload belongs to welcome, not audit.

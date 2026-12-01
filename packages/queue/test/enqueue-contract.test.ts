@@ -6,7 +6,7 @@ import { createCloudflareQueueClient } from "../src/providers/cloudflare.ts"
 import { createLocalQueueClient, localQueueDeliveryRules, type LocalQueueEngine } from "../src/providers/local.ts"
 import { createPostgresQueueClient, type PostgresQueueEngine } from "../src/providers/postgres.ts"
 import { createVercelQueueClient } from "../src/providers/vercel.ts"
-import { dynamicQueue, type QueueDeferOptions } from "../src/runtime/client.ts"
+import { dynamicQueue } from "../src/runtime/client.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import type { QueueEnqueueOptions, QueueTransaction } from "../src/types.ts"
 
@@ -31,6 +31,11 @@ it.each(["cloudflare", "local", "postgres", "vercel"] as const)("rejects removed
     for (const result of [await client.sendBatch([{ body: {} }, item]), await client.sendBatch([{ body: {} }], options)]) {
       expect(result).toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION", fix: expect.stringContaining("Rename `delaySeconds` to `delay`"), why: expect.stringContaining(key) }, undefined])
     }
+  }
+  const item = { body: {}, transaction }
+  const options = { delay: "1m", transaction }
+  for (const result of [await Reflect.apply(client.sendBatch, client, [[item]]), await Reflect.apply(client.sendBatch, client, [[{ body: {} }], options])]) {
+    expect(result).toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION", why: expect.stringContaining("`transaction`") }, undefined])
   }
   expect(dispatch).not.toHaveBeenCalled()
 })
@@ -116,14 +121,14 @@ const transaction: QueueTransaction = {
   rollback: () => { throw new Error("rollback") },
 }
 
-it.each(["cloudflare", "local", "vercel"] as const)("rejects a Database transaction on the %s provider and sends nothing", async (provider) => {
+it.each(["cloudflare", "local", "vercel", "postgres"] as const)("rejects a Database transaction without Postgres persistence under %s rules", async (provider) => {
   const send = vi.fn(async () => ({ messageId: "provider-id" }))
   const enqueue = vi.fn()
   const client = provider === "cloudflare"
     ? createCloudflareQueueClient({ driver: provider, binding: { send, sendBatch: vi.fn() } })
     : provider === "vercel"
       ? await createVercelQueueClient({ driver: provider, topic: "audit", client: { send, handleCallback: vi.fn() } })
-      : createLocalQueueClient({ enqueue, rules: localQueueDeliveryRules.local } as unknown as LocalQueueEngine, "audit")
+      : createLocalQueueClient({ enqueue, rules: localQueueDeliveryRules[provider] } as unknown as LocalQueueEngine, "audit")
 
   const [error] = await client.send("event", { transaction })
   expect(error).toMatchObject({ code: "QUEUE_UNSUPPORTED_OPTION", why: expect.stringContaining("`transaction`"), fix: expect.stringContaining("postgres provider") })
@@ -139,7 +144,7 @@ it("reports a deferred send with a transaction to onDispatchError and sends noth
   vi.spyOn(console, "error").mockImplementation(() => {})
 
   // SAFETY: `deferQueue()` has no `transaction` option. A JavaScript caller can still pass it.
-  dynamicQueue.defer("audit", "event", { transaction } as QueueDeferOptions)
+  Reflect.apply(dynamicQueue.defer, dynamicQueue, ["audit", "event", { transaction }])
   await vi.waitFor(() => expect(onDispatchError).toHaveBeenCalledWith(expect.objectContaining({ code: "QUEUE_UNSUPPORTED_OPTION" }), { name: "audit" }))
   expect(send).not.toHaveBeenCalled()
 })

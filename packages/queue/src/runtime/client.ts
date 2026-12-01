@@ -161,7 +161,7 @@ function useDynamicQueue(name: string): NamedQueueClient {
 }
 
 /** Options of `deferQueue()`. A deferred send runs after the response, when a Database transaction has ended. */
-export type QueueDeferOptions = Omit<QueueEnqueueOptions, "transaction">
+export type QueueDeferOptions = Omit<QueueEnqueueOptions, "transaction"> & { transaction?: never }
 
 function deferDynamicQueue(name: string, payload: unknown, options?: QueueDeferOptions): void {
   const request = getQueueRuntimeEvent()

@@ -7,7 +7,7 @@ import { runInRunScopes } from "@vite-hub/runtime/internal/run-scope"
 
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { isQueueError, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
+import { isQueueError, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
@@ -139,6 +139,11 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   const channel = table
   const ownsClient = "url" in options.connection
   const sql = "url" in options.connection ? postgres(options.connection.url, { onnotice: () => {} }) : options.connection.client
+  let control: PostgresQueueSql | undefined
+  function controlClient() {
+    const fromParsedOptions = postgres as unknown as (options: postgres.ParsedOptions) => PostgresQueueSql
+    return ownsClient ? sql : control ??= fromParsedOptions({ ...sql.options, max: 1, idle_timeout: 20 })
+  }
   const base = describePostgresQueueLocation(sql, table)
   const t = sql(table)
   const times = sql`to_json(run_at) #>> '{}' as run_at, to_json(created_at) #>> '{}' as created_at, to_json(failed_at) #>> '{}' as failed_at`
@@ -156,6 +161,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   let closed = false
 
   function ensureTable(): Promise<void> {
+    const sql = controlClient()
     ready ??= (async () => {
       try {
         await sql`select 1 from ${t} limit 0`
@@ -368,35 +374,28 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     await sql`select pg_notify(${channel}, ${queue})`
   }
 
-  const identityQuery = `select current_database() as database, pg_postmaster_start_time()::text as started, to_regclass('${table}')::oid::text as relation`
-  let identity: Promise<Record<string, unknown> | undefined> | undefined
-
-  function tableIdentity() {
-    identity ??= sql.unsafe<Record<string, unknown>[]>(identityQuery).then(([row]) => row).catch((error: unknown) => {
-      identity = undefined
-      throw error
-    })
-    return identity
-  }
+  const identityQuery = `select current_database() as database, extract(epoch from pg_postmaster_start_time())::text as started, to_regclass('${table}')::oid::text as relation`
 
   async function enqueueInTransaction(queue: string, prepared: readonly { delaySeconds: number, entry: LocalQueueEntry, text: string | undefined }[], transaction: QueueTransaction) {
     const query = postgresTransactionQuery(transaction)
-    if (!query) throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
+    await ensureTable()
+    const [ours] = await controlClient().unsafe<Record<string, unknown>[]>(identityQuery)
     const [theirs] = await query(identityQuery, [])
-    const ours = await tableIdentity()
     if (!ours?.relation || !theirs || ["database", "started", "relation"].some(key => theirs[key] !== ours[key])) {
       throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "database" })
     }
     const accepted: string[] = []
     for (const { delaySeconds, entry, text } of prepared) {
-      const [row] = await query(`insert into "${table}" (id, message_id, queue, payload, run_at, idempotency_key)
-        values ($1::uuid, $2::text, $3::text, $4::text::jsonb, now() + make_interval(secs => $5::double precision), $6::text)
+      const [row] = await query(`with inserted as (
+        insert into "${table}" (id, message_id, queue, payload, run_at, idempotency_key)
+        values ($1::uuid, $2::text, $3::text, $4::text::jsonb, statement_timestamp() + make_interval(secs => $5::double precision), $6::text)
         on conflict (queue, idempotency_key) where idempotency_key is not null and status <> 'dead'
         do update set updated_at = "${table}".updated_at
-        returning message_id`, [randomUUID(), entry.id, queue, text ?? null, delaySeconds, entry.idempotencyKey ?? null])
+        returning message_id
+      ) select message_id, pg_notify($7::text, $3::text) from inserted`,
+      [randomUUID(), entry.id, queue, text ?? null, delaySeconds, entry.idempotencyKey ?? null, channel])
       accepted.push(String(row?.message_id))
     }
-    await query("select pg_notify($1::text, $2::text)", [channel, queue])
     return accepted
   }
 
@@ -431,6 +430,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       renewals.clear()
       if (running.size) console.warn(`[vitehub:queue] The postgres provider stopped with ${running.size} running job${running.size === 1 ? "" : "s"}. Another instance runs ${running.size === 1 ? "it" : "them"} again in ${lockSeconds} s.`)
       await unlisten?.().catch(() => {})
+      if (control) await control.end({ timeout: 5 })
       if (ownsClient) await sql.end({ timeout: 5 })
     },
     async enqueue(queue, entries, transaction) {
@@ -438,8 +438,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         const text = JSON.stringify(entry.payload)
         return { delaySeconds: delayMs(entry.delaySeconds, rules) / 1000, entry, text }
       })
+      if (transaction !== undefined) return await enqueueInTransaction(queue, prepared, transaction)
       await ensureTable()
-      if (transaction) return await enqueueInTransaction(queue, prepared, transaction)
       const ids = await sql.begin(async (tx) => {
         const accepted: string[] = []
         for (const { delaySeconds, entry, text } of prepared) {
@@ -557,7 +557,7 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
       return [undefined, { messageId: ids[0], status: "queued" }]
     },
     async sendBatch(items, options) {
-      const removed = queueRemovedOptionsError("postgres", options, items)
+      const removed = queueBatchOptionsError("postgres", options, items)
       if (removed) return [removed, undefined]
       const entries: LocalQueueEntry[] = []
       for (const item of items) {

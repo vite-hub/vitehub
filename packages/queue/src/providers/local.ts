@@ -6,7 +6,7 @@ import { runInRunScopes } from "@vite-hub/runtime/internal/run-scope"
 
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { cloudflareUnsupportedEnqueueOptions, localUnsupportedEnqueueOptions, postgresUnsupportedEnqueueOptions, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError, vercelUnsupportedEnqueueOptions } from "../errors.ts"
+import { cloudflareUnsupportedEnqueueOptions, localUnsupportedEnqueueOptions, postgresUnsupportedEnqueueOptions, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError, vercelUnsupportedEnqueueOptions } from "../errors.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
@@ -112,7 +112,7 @@ export const localQueueDeliveryRules: Readonly<Record<LocalQueueRules, LocalQueu
     maxAttempts: localQueueMaxAttempts,
     retryDelayMs: defaultRetryDelayMs,
     rules: "postgres",
-    unsupportedOptions: postgresUnsupportedEnqueueOptions,
+    unsupportedOptions: [...postgresUnsupportedEnqueueOptions, "transaction"],
   },
   vercel: {
     maxAttempts: Number.POSITIVE_INFINITY,
@@ -539,14 +539,6 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   }
 }
 
-let warnedDevTransaction = false
-
-function warnDevTransaction() {
-  if (warnedDevTransaction) return
-  warnedDevTransaction = true
-  console.warn("[vitehub] `vite dev` saves a Queue job at once and does not tie it to the `transaction` option. A rolled-back transaction still runs the job in dev. Production with the postgres provider ties them.")
-}
-
 function unsupportedOptions(options: QueueEnqueueOptions, rules: LocalQueueDeliveryRules) {
   return queueUnsupportedOptionsError(options, rules.rules, rules.unsupportedOptions)
 }
@@ -561,7 +553,6 @@ export function createLocalQueueClient(engine: LocalQueueEngine, queue: string):
       const normalized = normalizeQueueEnqueueInput(payload, options)
       const optionsError = unsupportedOptions(normalized.options, engine.rules)
       if (optionsError) return [optionsError, undefined]
-      if (normalized.options.transaction) warnDevTransaction()
       const [timeError, times] = readQueueTimes(normalized.options, round)
       if (timeError) return [timeError, undefined]
       const [error, ids] = await queueProviderResult("local", "send", () => engine.enqueue(queue, [{
@@ -574,7 +565,7 @@ export function createLocalQueueClient(engine: LocalQueueEngine, queue: string):
       return [undefined, { messageId: ids[0], status: "queued" }]
     },
     async sendBatch(items, options) {
-      const removed = queueRemovedOptionsError(engine.rules.rules, options, items)
+      const removed = queueBatchOptionsError(engine.rules.rules, options, items)
       if (removed) return [removed, undefined]
       const entries: LocalQueueEntry[] = []
       for (const item of items) {

@@ -17,10 +17,12 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Do not send the job again without an `idempotencyKey`, because the provider can have it. Check the installed `@vercel/queue` version.",
     },
     QUEUE_TRANSACTION_DATABASE_MISMATCH: {
-      why: ({ reason }: { reason: "database" | "driver" }) => reason === "database"
-        ? "The transaction runs on another database than the Queue jobs table, so the job cannot be saved in it. ViteHub sent nothing."
-        : "`transaction` is not a Drizzle transaction on postgres.js or node-postgres, so the job cannot be saved in it. ViteHub sent nothing.",
-      fix: "Pass the `tx` of `db.transaction()` on the Database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. To send a job without a transaction, remove `transaction`.",
+      why: ({ reason }: { reason: "database" | "driver" | "scope" }) => ({
+        database: "The transaction runs on another database or cannot reach the Queue jobs table. ViteHub sent nothing.",
+        driver: "`transaction` is not a Drizzle transaction from a ViteHub Postgres Database on postgres.js or node-postgres. ViteHub sent nothing.",
+        scope: "The transaction callback has already ended. ViteHub sent nothing.",
+      }[reason]),
+      fix: "Await the send inside `db.transaction()` on the ViteHub Database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. Pass the callback's `tx` to the send.",
     },
     QUEUE_UNSUPPORTED_OPTION: {
       why: ({ options, provider }: { options: string, provider: QueueDriver }) => `The ${provider} queue provider does not support the enqueue option ${options}.`,

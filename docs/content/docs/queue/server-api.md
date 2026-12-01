@@ -197,9 +197,9 @@ export default defineEventHandler(async () => {
 
 If the transaction rolls back, the job is gone too. After the commit, a worker runs it. The insert and the `NOTIFY` that wakes the workers run on the connection of `tx`, and Postgres delivers the `NOTIFY` only at the commit.
 
-`tx` must be a Drizzle transaction on postgres.js or node-postgres, on the database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. Else the send returns [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch) and saves nothing. Cloudflare, Vercel, and the local provider return `QUEUE_UNSUPPORTED_OPTION`, because their jobs are not in your database. `deferQueue()` does not accept `transaction`, because it sends after the response, when the transaction has ended. `sendBatch()` does not accept it either.
+Await the send inside `db.transaction()` on a ViteHub Postgres Database. Both postgres.js and node-postgres work. The transaction must reach the database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. An ended transaction or a transaction that does not reach the jobs table returns [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch) and saves nothing. The delay starts at the send, not at the start of the transaction.
 
-In `vite dev`, a postgres app runs jobs with the local provider. It saves the job at once and logs a warning one time, so a rolled-back transaction still runs the job in dev.
+Cloudflare, Vercel, the local provider (including `vite dev`), and the Queue test client return `QUEUE_UNSUPPORTED_OPTION`. `sendBatch()` and `deferQueue()` reject `transaction` on every provider. `deferQueue()` sends after the response, when the transaction has ended.
 
 ## Runtime helpers
 

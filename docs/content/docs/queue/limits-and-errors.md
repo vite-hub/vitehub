@@ -83,7 +83,7 @@ A Vercel response with `messageId: null` means the job is accepted for later pro
 
 ### QUEUE_UNSUPPORTED_OPTION
 
-The provider does not support an option. Cloudflare rejects `idempotencyKey`, `region`, `retention`, and `transaction`. Vercel rejects `contentType` and `transaction`. The local provider rejects `contentType`, `region`, `retention`, and `transaction`. `deferQueue()` rejects `transaction` on every provider and passes the error to `onDispatchError`. Every provider rejects `delaySeconds` and `retentionSeconds`, which are now `delay` and `retention`. See [Queue Enqueue options](/docs/queue/server-api#queue-enqueue-options).
+The provider does not support an option. Cloudflare rejects `idempotencyKey`, `region`, `retention`, and `transaction`. Vercel rejects `contentType` and `transaction`. The local provider rejects `contentType`, `region`, `retention`, and `transaction`. `sendBatch()` and `deferQueue()` reject `transaction` on every provider; deferred sends pass the error to `onDispatchError`. Every provider rejects `delaySeconds` and `retentionSeconds`, which are now `delay` and `retention`. See [Queue Enqueue options](/docs/queue/server-api#queue-enqueue-options).
 
 ## Configuration errors
 

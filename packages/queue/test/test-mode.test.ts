@@ -61,6 +61,16 @@ it("returns a client before the runtime config exists, and reads the config on t
   expect(mode.peek("queue")).toMatchObject([{ id: sent?.messageId, payload: { userId: 1 }, queue: "welcome" }])
 })
 
+it("does not record transactional sends with Postgres rules", async () => {
+  setQueueRuntimeConfig({ driver: "postgres" }, createClient)
+  const transaction = { _: { session: {} }, rollback: () => { throw new Error("rollback") } }
+  const queue = dynamicQueue.use("welcome")
+  await expect(queue.send({}, { transaction })).resolves.toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION" }, undefined])
+  await expect(Reflect.apply(queue.sendBatch, queue, [[{ body: {}, transaction }]])).resolves.toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION" }, undefined])
+  expect(mode.peek("queue")).toBeUndefined()
+  expect(createClient).not.toHaveBeenCalled()
+})
+
 it("rejects disabled Queues and unknown Definitions", async () => {
   setQueueRuntimeConfig(false)
   expect(() => dynamicQueue.use("welcome").provider).toThrow(expect.objectContaining({ code: "QUEUE_DISABLED" }))
@@ -106,7 +116,7 @@ it.each<QueueDriver>(["local", "vercel"])("deduplicates %s sends and batches by 
   expect(mode.peek("queue")).toMatchObject([{ id: afterReset?.messageId, payload: { userId: 8 } }])
 })
 
-it.each<[QueueDriver, QueueEnqueueOptions]>([
+it.each<[QueueDriver, Omit<QueueEnqueueOptions, "transaction">]>([
   ["cloudflare", { idempotencyKey: "key" }],
   ["cloudflare", { region: "iad1" }],
   ["cloudflare", { retention: 60 }],
