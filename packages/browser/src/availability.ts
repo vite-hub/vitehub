@@ -2,14 +2,16 @@ import { ViteHubError } from "@vite-hub/runtime"
 import availability from "#vitehub/browser/availability"
 import runtimeConfig from "#vitehub/browser/runtime"
 
-import { missingProvider, selectBrowserProvider } from "./internal/host-provider.ts"
+import { browserCdpUrlVariable, hasBrowserRunBinding, missingProvider } from "./internal/host-provider.ts"
 
 /**
- * Returns `true` when Browser can run here now: the build enables it, and the server has a provider. That is the
- * Cloudflare Browser binding, the remote Chromium of `BROWSER_CDP_URL`, or the local Chromium of `BROWSER_EXECUTABLE_PATH`.
+ * Returns `true` when Browser is enabled and a driver is configured. Local Chromium discovery runs when opening a session.
  */
 export function isBrowserAvailable(): boolean {
-  return selectBrowserProvider() !== undefined
+  if (!availability.available) return false
+  if (runtimeConfig.driver === "cloudflare") return hasBrowserRunBinding()
+  if (runtimeConfig.driver === "cdp") return Boolean(globalThis.process?.env?.[browserCdpUrlVariable]?.trim())
+  return runtimeConfig.driver === "local"
 }
 
 export function browserUnavailableError(): ViteHubError<"BROWSER_UNAVAILABLE"> {
