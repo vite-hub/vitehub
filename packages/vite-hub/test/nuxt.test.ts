@@ -2267,9 +2267,9 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await application.runCloseHook()
   })
 
-  it("keeps a complete Nitro Wrangler D1 binding instead of naming a new D1", async () => {
+  it.each([undefined, "existing-id"])("keeps a named Nitro Wrangler D1 binding with ID %s instead of naming a new D1", async (databaseId) => {
     const application = createNuxt(false)
-    application.nuxt.options.nitro = { cloudflare: { wrangler: { d1_databases: [{ binding: "DB", database_id: "existing-id", database_name: "existing-db" }] } } }
+    application.nuxt.options.nitro = { cloudflare: { wrangler: { d1_databases: [{ binding: "DB", database_id: databaseId, database_name: "existing-db" }] } } }
     await viteHubNuxtModule({ host: "cloudflare", name: "My App", database: true }, application.nuxt)
 
     expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBeUndefined()
