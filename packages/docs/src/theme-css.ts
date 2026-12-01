@@ -21,22 +21,6 @@ const shadcnTokens = new Set(["--background", "--foreground", "--muted", "--mute
 /** The shared design system on docs pages inside an app, without changing the app's Tailwind font theme or primary. */
 export function docsThemeCss(file: string): string {
   const css = readTheme(file)
-  const kitTokens = new Map<postcss.Rule, postcss.Declaration[]>()
-  css.walkRules((rule) => {
-    const tokens: postcss.Declaration[] = []
-    rule.each((node) => {
-      if (node.type === "decl" && shadcnTokens.has(node.prop)) {
-        tokens.push(node)
-        node.remove()
-      }
-    })
-    if (tokens.length === 0) return
-    kitTokens.set(rule, tokens)
-    const values = new Map(tokens.map(node => [node.prop, node.value]))
-    rule.each((node) => {
-      if (node.type === "decl") node.value = node.value.replace(/var\((--[\w-]+)\)/g, (match, name: string) => values.get(name) ?? match)
-    })
-  })
   css.walkAtRules("theme", (rule) => {
     rule.replaceWith(postcss.rule({ selector: ":root", nodes: rule.nodes }))
   })
@@ -44,10 +28,24 @@ export function docsThemeCss(file: string): string {
     rule.selectors = rule.selectors.map(selector => /^(?:html|:root)\b/.test(selector)
       ? selector.replace(/^(html|:root)/, "$1:where(.vh-docs)")
       : `:where(.vh-docs) ${selector}`)
+
+    const kitTokens: postcss.Declaration[] = []
+    const values = new Map<string, string>()
+    rule.each((node) => {
+      if (node.type === "decl" && shadcnTokens.has(node.prop)) {
+        values.set(node.prop, node.value)
+        kitTokens.push(node)
+        node.remove()
+      }
+    })
+    rule.each((node) => {
+      if (node.type === "decl") node.value = node.value.replace(/var\((--[\w-]+)\)/g, (match, name: string) => values.get(name) ?? match)
+    })
+    if (kitTokens.length) {
+      const selector = rule.selectors.map(root => `${root} :where(.vh-docs-workspace, .vh-example-live).ui-sdk`).join(", ")
+      rule.before(postcss.rule({ selector, nodes: kitTokens }))
+    }
   })
   css.walkDecls(/^--ui-(primary|error)$/, (declaration) => { declaration.remove() })
-  for (const [rule, tokens] of kitTokens) {
-    rule.after(postcss.rule({ selector: rule.selectors.map(selector => `${selector} :where(.ui-sdk)`).join(", "), nodes: tokens }))
-  }
   return css.toString()
 }

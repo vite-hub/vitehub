@@ -41,22 +41,41 @@ describe("the design system inside an app", () => {
 
   it("keeps the app's shadcn/ui tokens, such as --radius, and gives the theme's tokens their values", () => {
     const css = postcss.parse(docsThemeCss(file))
+    const declared = new Set<string>()
     const values = new Map<string, string>()
-    const kitValues = new Map<string, string>()
     css.walkDecls(/^--/, (declaration) => {
       const rule = declaration.parent
+      if (rule?.type !== "rule" || !rule.selector.includes(".ui-sdk")) declared.add(declaration.prop)
       if (rule?.type === "rule" && rule.selector === ":root:where(.vh-docs)") values.set(declaration.prop, declaration.value)
-      if (!/^--(?:ui|vh|trees|tw|font)-/.test(declaration.prop)) {
-        expect(rule?.type === "rule" && rule.selectors.every(selector => selector.endsWith(" :where(.ui-sdk)"))).toBe(true)
-        if (rule?.type === "rule") kitValues.set(`${rule.selector} ${declaration.prop}`, declaration.value)
-      }
     })
 
+    expect([...declared].filter(name => !/^--(?:ui|vh|trees|tw|font)-/.test(name))).toEqual([])
     expect(values.get("--ui-bg")).toBe("oklch(1 0 0)")
     expect(values.get("--ui-radius")).toBe("0.25rem")
     expect(values.get("--vh-focus")).toMatch(/^oklch\(/)
-    expect(kitValues.get(":root:where(.vh-docs) :where(.ui-sdk) --background")).toBe(values.get("--ui-bg"))
-    expect(kitValues.get(":root:where(.vh-docs) :where(.ui-sdk) --radius")).toBe(values.get("--ui-radius"))
-    expect(kitValues.get(":root:where(.vh-docs).dark :where(.ui-sdk) --background")).toMatch(/^oklch\(/)
+  })
+
+  it("sets outline and menu tokens only at docs kit roots in each color mode", () => {
+    const css = postcss.parse(docsThemeCss(file))
+    const tokens: Array<[string, string, string, string]> = []
+    css.walkDecls(/^--(input|popover)$/, declaration => {
+      const rule = declaration.parent
+      if (rule?.type !== "rule") return
+      const condition = rule.parent?.type === "atrule" ? rule.parent.params : ""
+      tokens.push([rule.selector, condition, declaration.prop, declaration.value])
+    })
+
+    const kit = " :where(.vh-docs-workspace, .vh-example-live).ui-sdk"
+    const light = ":root:where(.vh-docs)"
+    const dark = `${light}.dark`
+    const system = `${light}:not(.light):not(.dark)`
+    expect(tokens).toEqual([
+      [light + kit, "", "--input", "oklch(0.87 0 0)"],
+      [light + kit, "", "--popover", "rgb(255 255 255 / 92%)"],
+      [dark + kit, "", "--input", "oklch(1 0 0 / 16%)"],
+      [dark + kit, "", "--popover", "rgb(23 23 23 / 92%)"],
+      [system + kit, "(prefers-color-scheme: dark)", "--input", "oklch(1 0 0 / 16%)"],
+      [system + kit, "(prefers-color-scheme: dark)", "--popover", "rgb(23 23 23 / 92%)"],
+    ])
   })
 })
