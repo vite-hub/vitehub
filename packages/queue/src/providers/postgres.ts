@@ -6,7 +6,7 @@ import postgres from "postgres"
 
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { isQueueError, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
+import { isQueueError, postgresUnsupportedEnqueueOptions, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { postgresTransactionQuery } from "../internal/postgres-transaction.ts"
@@ -131,7 +131,7 @@ function toJobSummary(row: JobRow): LocalQueueJob {
 export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): PostgresQueueEngine {
   const table = options.table ?? postgresQueueTable
   invariant(identifier.test(table), "the Queue table name is a lowercase SQL identifier, because only the Queue runtime and its tests choose it")
-  const rules: LocalQueueDeliveryRules = localQueueDeliveryRules.postgres
+  const rules: LocalQueueDeliveryRules = { ...localQueueDeliveryRules.postgres, unsupportedOptions: postgresUnsupportedEnqueueOptions }
   const lockSeconds = options.lockSeconds ?? postgresQueueLockSeconds
   const pollIntervalMs = options.pollIntervalMs ?? postgresQueuePollIntervalMs
   const drainTimeoutMs = options.drainTimeoutMs ?? postgresQueueDrainTimeoutMs

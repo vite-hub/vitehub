@@ -4,7 +4,7 @@ import { defineQueue } from "../src/definition.ts"
 import { normalizeQueueEnqueueInput } from "../src/enqueue.ts"
 import { createCloudflareQueueClient } from "../src/providers/cloudflare.ts"
 import { createLocalQueueClient, localQueueDeliveryRules, type LocalQueueEngine } from "../src/providers/local.ts"
-import { createPostgresQueueClient, type PostgresQueueEngine } from "../src/providers/postgres.ts"
+import { createPostgresQueueClient, createPostgresQueueEngine, type PostgresQueueEngine } from "../src/providers/postgres.ts"
 import { createVercelQueueClient } from "../src/providers/vercel.ts"
 import { dynamicQueue } from "../src/runtime/client.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
@@ -120,6 +120,26 @@ const transaction: QueueTransaction = {
   _: { session: { client: { unsafe: vi.fn(async () => []) } } },
   rollback: () => { throw new Error("rollback") },
 }
+
+it("forwards a transaction to the Postgres engine without accepting other unsupported options", async () => {
+  const engine = createPostgresQueueEngine({
+    connection: { url: "postgres://localhost/test" },
+    load: async () => undefined,
+    missing: vi.fn(),
+    queues: () => [],
+  })
+  const enqueue = vi.spyOn(engine, "enqueue").mockResolvedValue(["job-id"])
+  const client = createPostgresQueueClient(engine, "audit")
+  try {
+    await expect(client.send("event", { transaction })).resolves.toEqual([undefined, { messageId: "job-id", status: "queued" }])
+    expect(enqueue).toHaveBeenCalledWith("audit", [expect.objectContaining({ payload: "event" })], transaction)
+    await expect(client.send("event", { region: "iad1", transaction })).resolves.toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION" }, undefined])
+    expect(enqueue).toHaveBeenCalledTimes(1)
+  }
+  finally {
+    await engine.close()
+  }
+})
 
 it.each(["cloudflare", "local", "vercel", "postgres"] as const)("rejects a Database transaction without Postgres persistence under %s rules", async (provider) => {
   const send = vi.fn(async () => ({ messageId: "provider-id" }))
