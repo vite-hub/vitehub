@@ -17,6 +17,7 @@ import { createApp, h, ref } from "vue";
 import type { VNode } from "vue";
 
 import { createViteHubUI } from "../../../src/config.ts";
+import { nuxtUIComponents } from "../nuxt-ui-components.ts";
 import { defineMotionEffect, forceReducedMotion, getMotionSlowFactor, prefersReducedMotion, setMotionSlowFactor } from "../../../src/motion.ts";
 import "./styles.css";
 import { textRows } from "./text.ts";
@@ -324,7 +325,7 @@ const app = createApp({
   ]),
 });
 const { default: ui } = await import("@nuxt/ui/vue-plugin");
-app.use(ui).use(createViteHubUI({ motion: today ? false : pressMode === "opt-in" || pressMode === "all" ? { press: pressMode } : true })).mount("#app");
+app.use(ui).use(createViteHubUI({ components: nuxtUIComponents, motion: today ? false : pressMode === "opt-in" || pressMode === "all" ? { press: pressMode } : true })).mount("#app");
 if (new URLSearchParams(location.search).has("secondApp")) {
   const secondApp = createApp({ render: () => null }).use(createViteHubUI());
   secondApp.mount(document.createElement("div"));
