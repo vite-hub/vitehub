@@ -131,6 +131,7 @@ async function migrateKeys(root: string): Promise<string> {
 }
 
 interface LockedTask {
+  mode: "batch" | "single"
   runAndReturnSettle(): Promise<() => void>
   fail(error: unknown): void
 }
@@ -138,9 +139,10 @@ interface LockedTask {
 const maxTasksPerLock = 100
 const folderQueues = new Map<string, LockedTask[]>()
 
-function queueUnderFolderLock<T>(layout: string, operation: () => Promise<T>): Promise<T> {
+function queueUnderFolderLock<T>(layout: string, operation: () => Promise<T>, mode: LockedTask["mode"] = "batch"): Promise<T> {
   return new Promise<T>((resolveTask, rejectTask) => {
     const task: LockedTask = {
+      mode,
       runAndReturnSettle: async () => {
         try {
           const value = await operation()
@@ -165,7 +167,11 @@ function queueUnderFolderLock<T>(layout: string, operation: () => Promise<T>): P
 
 async function drainFolderQueue(layout: string, queue: LockedTask[]): Promise<void> {
   while (queue.length) {
-    const tasks = queue.splice(0, maxTasksPerLock)
+    let count = 1
+    if (queue[0]?.mode === "batch") {
+      while (count < maxTasksPerLock && queue[count]?.mode === "batch") count++
+    }
+    const tasks = queue.splice(0, count)
     let release: () => Promise<void>
     try {
       release = await lock(layout, { lockfilePath: join(layout, "lock"), retries: lockRetries })
@@ -266,7 +272,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     await rm(expiryPath(key), { force: true })
     await removeItem?.(fileName(key), operationOptions)
   }
-  driver.clear = async (base = "") => {
+  driver.clear = (base = "") => queueUnderFolderLock(layout, async () => {
     const entries = await readdir(root).catch((error: unknown) => {
       if (hasCode(error, "ENOENT")) return []
       throw error
@@ -278,7 +284,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
         await rm(expiryPath(key), { force: true })
       }
     }
-  }
+  }, "single")
   const hasLiveItem: typeof driver.hasItem = async (key, operationOptions) => {
     if (!await hasItem(fileName(key), operationOptions)) return false
     if (!await live(key)) return false
@@ -400,7 +406,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     }
     return { keys, cursor: await continuations.retain(iterator) }
   }
-  for (const name of ["getItem", "getItemRaw", "getMeta", "hasItem", "setItem", "setItemRaw", "removeItem", "clear", "setIfAbsentItem", "getAndDeleteItem", "incrementItem", "deleteIfEqualsItem"] as const) {
+  for (const name of ["getItem", "getItemRaw", "getMeta", "hasItem", "setItem", "setItemRaw", "removeItem", "setIfAbsentItem", "getAndDeleteItem", "incrementItem", "deleteIfEqualsItem"] as const) {
     const operation = driver[name]
     if (operation) {
       // SAFETY: Each wrapper preserves the original method's arguments and result.

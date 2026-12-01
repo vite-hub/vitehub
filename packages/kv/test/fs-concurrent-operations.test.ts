@@ -2,9 +2,16 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, beforeEach, expect, it } from "vitest"
+import { lock } from "proper-lockfile"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
+import createFsLiteKVDriver from "../src/runtime/fs-lite.ts"
 import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
+
+vi.mock("proper-lockfile", async (importOriginal) => {
+  const original = await importOriginal<typeof import("proper-lockfile")>()
+  return { ...original, lock: vi.fn(original.lock) }
+})
 
 let base: string
 beforeEach(async () => {
@@ -54,4 +61,23 @@ it("fails each waiting operation on its own when one of them throws", async () =
   finally {
     await storage.dispose()
   }
+})
+
+it("gives each queued clear its own lock hold without splitting adjacent reads", async () => {
+  const driver = await createFsLiteKVDriver({ base, driver: "fs-lite" })
+  await driver.setItem!("first", "value", {})
+  await driver.setItem!("second", "value", {})
+  vi.mocked(lock).mockClear()
+
+  const results = await Promise.all([
+    driver.getItem("first"),
+    driver.getItem("first"),
+    driver.getItem("second"),
+    driver.clear!("first", {}),
+    driver.clear!("second", {}),
+    driver.getItem("second"),
+  ])
+
+  expect(results).toEqual(["value", "value", "value", undefined, undefined, null])
+  expect(lock).toHaveBeenCalledTimes(5)
 })
