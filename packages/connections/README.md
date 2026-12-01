@@ -243,7 +243,7 @@ Connection stores must implement `state.putForToken(state, revision)` as an atom
 
 An approved write that was sent to the provider can have an uncertain outcome after a lost response, a provider server error, or a local persistence failure. The runtime reports `CONNECTIONS_EXECUTION_UNKNOWN` and never replays that approval. Check the provider before requesting another approval. The management HTTP handler returns status 409 for this error.
 
-A revoke that the provider answers with a `400` and `invalid_token` or `invalid_grant` counts as confirmed: the grant is already gone. Another clear answer, such as `400`, `401`, `403`, or `429`, throws `CONNECTIONS_PROVIDER_FAILED`, keeps the Connection as it was, and releases the mutation lease, so you can revoke or connect again. A `408`, a `5xx`, or a timeout leaves the outcome unknown, so the lease stays.
+A `400 invalid_token` from Google's revocation endpoint counts as confirmed revocation. Any other `4xx` except `408` throws `CONNECTIONS_PROVIDER_FAILED`, keeps the stored credential and Connection state unchanged, and releases the mutation lease so you can revoke or connect again. A `408`, a `5xx`, or a timeout leaves the outcome uncertain, so the lease stays.
 
 After confirmed provider revocation, local recovery reads the current token revision. A persisted revoked marker restores `revoked` state. If the original token remains, recovery marks it `reauth_required` and retains its mutation fence. A newer replacement token is not changed.
 

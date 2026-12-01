@@ -1200,12 +1200,15 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
               await response.arrayBuffer()
             }
             else {
-              const body: unknown = await response.json().catch(() => undefined)
-              const tokenAlreadyInvalid = response.status === 400 && v.is(v.object({ error: v.picklist(["invalid_token", "invalid_grant"]) }), body)
-              providerRevoked = tokenAlreadyInvalid
-              if (!tokenAlreadyInvalid) {
-                const providerOutcomeKnown = response.status !== 408 && response.status < 500
-                releaseLease = providerOutcomeKnown
+              if (response.status === 400 && revocationEndpoint === "https://oauth2.googleapis.com/revoke") {
+                const body: unknown = await response.json().catch(() => undefined)
+                providerRevoked = v.is(v.object({ error: v.literal("invalid_token") }), body)
+              }
+              else {
+                await response.body?.cancel().catch(() => undefined)
+              }
+              if (!providerRevoked) {
+                releaseLease = response.status >= 400 && response.status < 500 && response.status !== 408
                 providerFailure = connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: "revoke", status: response.status })
                 throw providerFailure
               }
