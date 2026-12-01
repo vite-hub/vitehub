@@ -67,6 +67,8 @@ export interface ContentSourceHeadDiagnostic {
   code: "CONTENT_R0019" | "CONTENT_R0020" | "CONTENT_R0021" | "CONTENT_R0035"
   message: string
   fix: string
+  /** The docs page of the code. */
+  docs?: string
 }
 
 /** One GitHub push webhook delivery that matched a Source. */
@@ -326,7 +328,7 @@ type KVFailure = ReturnType<typeof contentErrorDiagnostics.CONTENT_R0022>
 /** The fields of a diagnostic that `head()` returns. `warn` also logs it. */
 function diagnosticOf(code: ContentSourceHeadDiagnostic["code"], error: Diagnostic<unknown>, warn = false): ContentSourceHeadDiagnostic {
   if (warn) warnDiagnostic(error)
-  return { code, message: error.message, fix: error.fix ?? "" }
+  return { code, message: error.message, fix: error.fix ?? "", ...(error.docs ? { docs: error.docs } : {}) }
 }
 
 function isKVFailure(error: unknown): error is KVFailure {
