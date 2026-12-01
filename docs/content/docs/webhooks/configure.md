@@ -79,18 +79,56 @@ Webhooks uses the Database named `default`, or the only Database of the app. See
 
 Webhooks deletes finished deliveries after some time, so `vitehub_webhook_deliveries` does not grow forever. By default it keeps `sent` deliveries for 7 days and `dead` deliveries for 30 days. `sent` also covers `cancelled` deliveries and member inbox deliveries. It never deletes a `pending` or `sending` delivery.
 
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    database: true,
+    queue: true,
+    webhooks: { retention: { sent: '7 days', dead: '30 days' } },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Nitro"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { nitro } from 'nitro/vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      database: true,
+      queue: true,
+      webhooks: { retention: { sent: '7 days', dead: '30 days' } },
+    }),
+    nitro(),
+  ],
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
 import { vitehub } from 'vite-hub'
 
 export default defineConfig({
-  plugins: [vitehub({
-    database: true,
-    queue: true,
-    webhooks: { retention: { sent: '7 days', dead: '30 days' } },
-  })],
+  plugins: [
+    vitehub({
+      database: true,
+      queue: true,
+      webhooks: { retention: { sent: '7 days', dead: '30 days' } },
+    }),
+  ],
 })
 ```
+:::
+::
 
 Each value is a duration, such as `'12 hours'` or `'90 days'`, counted from when the delivery finished. Set `false` to keep that kind of delivery. A value that is not valid fails the build with [`WEBHOOKS_RETENTION_INVALID`](/docs/webhooks/diagnostics/webhooks_retention_invalid).
 
