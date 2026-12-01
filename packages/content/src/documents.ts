@@ -934,12 +934,8 @@ export function parseDocumentFile(text: string, format: ContentFormat = "markdow
   return { frontmatter: parsed, body: source.slice(match[0].length).replace(/^\r?\n/, "") }
 }
 
-/**
- * Comark reads an empty frontmatter block (`---` then `---`) as two thematic breaks. Give the block an empty mapping
- * before Comark parses the file, so the page shows only the body.
- */
 export function withComarkFrontmatter(text: string): string {
-  return text.replace(/^\uFEFF?(---)(\r?\n)(---[ \t]*(?:\r?\n|$))/, "$1$2{}$2$3")
+  return text.replace(/^\uFEFF?(---)(\r?\n)(?:[ \t]*\r?\n)*(---[ \t]*(?:\r?\n|$))/, "$1$2{}$2$3")
 }
 
 /**

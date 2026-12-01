@@ -97,7 +97,7 @@ export interface ContentSourceReader {
   items(): Promise<ContentSourceItem[]>
 }
 
-export const parsedContentCacheVersion = 2
+export const parsedContentCacheVersion = 3
 
 function versionedContentCache(driver: CacheDriver): CacheDriver {
   const prefix = `vitehub-content-v${parsedContentCacheVersion}:`
@@ -456,10 +456,12 @@ export function createContentInstance(name: string, input: ContentSourceInput, o
   const source = commits ? getContentSourceFactory(adapted)?.create({ commits }) ?? adapted : adapted
   const cache = options.cache === false ? false : commits ? { ...options.cache, driver: memory() }
     : options.cache?.driver ? { ...options.cache, driver: versionedContentCache(options.cache.driver) } : options.cache
+  const markdown = options.markdown
+  const parsesFrontmatter = markdown?.registerDefaultPlugins !== false || markdown.plugins?.some(plugin => plugin.name === "frontmatter")
   options = {
     ...options,
     cache,
-    plugins: [...options.plugins ?? [], markdownFrontmatter].map(plugin => plugin && ({
+    plugins: [...options.plugins ?? [], ...(parsesFrontmatter ? [markdownFrontmatter] : [])].map(plugin => plugin && ({
       ...plugin,
       setup(context) {
         const methods = plugin.setup?.(context)
