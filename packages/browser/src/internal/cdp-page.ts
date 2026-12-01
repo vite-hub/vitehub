@@ -131,32 +131,25 @@ class CDPBrowserLocator implements BrowserLocator {
   }
 }
 
-export async function attachCDPPage(client: CDPClient, privateContext = false): Promise<AttachedPage> {
+/** Controls the page target that the connection names, else the first page target of the browser, or a new one. */
+export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
   const setupDeadline = Date.now() + DEFAULT_TIMEOUT_MS
   const setup = <TResult>(promise: Promise<TResult>, operation: string) => withBrowserTimeout(
     promise,
     () => browserProviderError("cdp", operation),
     { timeoutMs: Math.max(0, setupDeadline - Date.now()) },
   )
-  let browserContextId: string | undefined
-  let targetId: string | undefined
-  if (privateContext) {
-    const context = await setup(client.send<{ browserContextId?: string }>("Target.createBrowserContext", {
-      disposeOnDetach: true,
-    }), "create a private browser context")
-    browserContextId = context.browserContextId
-    if (!browserContextId) throw browserProviderError("cdp", "create a private browser context")
-  }
-  else {
-    const targets = await setup(client.send<{
-      targetInfos?: Array<{ targetId?: string, type?: string }>
-    }>("Target.getTargets"), "find the browser page target")
-    targetId = targets.targetInfos?.find(target => target.type === "page")?.targetId
-  }
+  const targets = await setup(client.send<{
+    targetInfos?: Array<{ targetId?: string, type?: string }>
+  }>("Target.getTargets"), "find the browser page target")
+  const pages = targets.targetInfos?.filter(target => target.type === "page") ?? []
+  let targetId = client.preferredTargetId
+    ? pages.find(target => target.targetId === client.preferredTargetId)?.targetId
+    : pages[0]?.targetId
+  if (client.preferredTargetId && !targetId) throw browserProviderError("cdp", "find the browser page target")
   if (!targetId) {
     const created = await setup(client.send<{ targetId?: string }>("Target.createTarget", {
       url: "about:blank",
-      ...(browserContextId ? { browserContextId } : {}),
     }), "create the browser page target")
     targetId = created.targetId
   }
@@ -321,7 +314,40 @@ export async function attachCDPPage(client: CDPClient, privateContext = false): 
     )
   }
 
+  const evaluatePageText = async (expression: string, operation: string) => {
+    assertPageUsable()
+    let expired = false
+    let started = false
+    const evaluation = queuePageOperation(async () => {
+      if (expired) throw browserProviderError("cdp", operation)
+      assertPageUsable()
+      started = true
+      return await send<{ exceptionDetails?: unknown, result?: { value?: unknown } }>("Runtime.evaluate", {
+        expression,
+        returnByValue: true,
+      })
+    })
+    const result = await withBrowserTimeout(evaluation.promise, () => browserProviderError("cdp", operation), {
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+      onTimeout: (error) => {
+        expired = true
+        evaluation.release()
+        if (started) invalidatePage(error)
+      },
+    })
+    const value = evaluateResult(result, operation)
+    if (typeof value !== "string") throw browserProviderError("cdp", operation)
+    return value
+  }
+
   const page: BrowserPage = {
+    async content() {
+      const doctype = "document.doctype ? new XMLSerializer().serializeToString(document.doctype) : \"\""
+      return await evaluatePageText(`(${doctype}) + (document.documentElement?.outerHTML ?? "")`, "read the page HTML")
+    },
+    async title() {
+      return await evaluatePageText("document.title", "read the page title")
+    },
     async goto(url, options = {}) {
       assertPageUsable()
       const operation = `navigate to ${JSON.stringify(url)}`
