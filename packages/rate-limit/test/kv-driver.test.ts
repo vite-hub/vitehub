@@ -54,7 +54,7 @@ describe("kvRateLimitDriver", () => {
     await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, remaining: 0, used: 2 })
     await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: false, reason: "limited", remaining: 0, resetAt: windowStart + 60_000, retryAfter: 45, used: 3 })
     expect(limiter.capabilities).toEqual({ enforcement: "strict", rejectedAttempts: "counted", scope: "global" })
-    expect([...kv.ttls]).toEqual([[`rate-limit:uploads:60000:user:${windowStart}`, 60]])
+    expect([...kv.ttls]).toEqual([[`rate-limit:uploads:60000:user:${windowStart}`, 60], [`rate-limit:uploads:60000:user:${windowStart}:rejected`, 60]])
   })
 
   it("starts a new counter in the next window", async () => {
@@ -131,7 +131,7 @@ describe("kvRateLimitDriver", () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it("gives back one request with a second counter, read only past the limit", async () => {
+  it("gives back one request with a second counter", async () => {
     const kv = fakeKV()
     const get = vi.spyOn(kv, "get")
     const limiter = createRateLimiter({ driver: kvRateLimitDriver({ now: () => windowStart, storage: kv }), limit: 2, name: "tutor", window: "1d" })
@@ -139,7 +139,7 @@ describe("kvRateLimitDriver", () => {
 
     await limiter.consume({ key: "user" })
     await limiter.consume({ key: "user" })
-    expect(get.mock.calls).toEqual([[`${key}:generation`], [`${key}:generation`]])
+    expect(get.mock.calls).toEqual([[`${key}:generation`], [`${key}:refunds`], [`${key}:rejected`], [`${key}:generation`], [`${key}:refunds`], [`${key}:rejected`]])
     await expect(limiter.refund({ key: "user" })).resolves.toEqual({ status: "refunded" })
     expect(kv.values.get(`${key}:refunds`)).toBe(1)
     expect(kv.ttls.get(`${key}:refunds`)).toBe(86_400)
@@ -178,6 +178,97 @@ describe("kvRateLimitDriver", () => {
     await expect(pending).resolves.toEqual({ status: "refunded" })
     await expect(second.consume(input)).resolves.toMatchObject({ allowed: true })
     await expect(second.consume(input)).resolves.toMatchObject({ allowed: false })
+  })
+
+  it("frees the slot of a refunded request after rejected requests in the same window", async () => {
+    const kv = fakeKV()
+    const servers = [0, 1].map(() => createRateLimiter({ driver: kvRateLimitDriver({ now: () => windowStart, storage: kv }), limit: 1, name: "tutor", window: "1d" }))
+    const input = { key: "user" }
+
+    await expect(servers[0]!.consume(input)).resolves.toMatchObject({ allowed: true })
+    await expect(servers[1]!.consume(input)).resolves.toMatchObject({ allowed: false })
+    await expect(servers[0]!.consume(input)).resolves.toMatchObject({ allowed: false })
+    await expect(servers[0]!.refund(input)).resolves.toEqual({ status: "refunded" })
+    await expect(servers[1]!.peek(input)).resolves.toMatchObject({ used: 2 })
+    await expect(servers[1]!.consume(input)).resolves.toMatchObject({ allowed: true, remaining: 0 })
+    await expect(servers[0]!.consume(input)).resolves.toMatchObject({ allowed: false })
+  })
+
+  it("gives back only allowed requests, not rejected ones", async () => {
+    const kv = fakeKV()
+    const limiter = createRateLimiter({ driver: kvRateLimitDriver({ now: () => windowStart, storage: kv }), limit: 1, window: "1m" })
+    const input = { key: "user" }
+
+    await limiter.consume(input)
+    await limiter.consume(input)
+    await limiter.consume(input)
+    await limiter.refund(input)
+    await limiter.refund(input)
+    expect(kv.values.get(`rate-limit:default:60000:user:${windowStart}:refunds`)).toBe(1)
+    await expect(limiter.consume(input)).resolves.toMatchObject({ allowed: true })
+    await expect(limiter.consume(input)).resolves.toMatchObject({ allowed: false })
+  })
+
+  it("frees a slot when a rejection lands during the refund's credit read", async () => {
+    const kv = fakeKV()
+    const input = { key: "user" }
+    const limiter = (storage: RateLimitKVStorage) => createRateLimiter({ driver: kvRateLimitDriver({ now: () => windowStart, storage }), limit: 1, window: "1m" })
+    const other = limiter(kv)
+    const refunding = limiter({
+      ...kv,
+      async get(key) {
+        if (key.endsWith(":rejected")) {
+          await expect(other.consume(input)).resolves.toMatchObject({ allowed: false, reason: "limited" })
+        }
+        return kv.get(key)
+      },
+    })
+
+    await expect(other.consume(input)).resolves.toMatchObject({ allowed: true })
+    await expect(refunding.refund(input)).resolves.toEqual({ status: "refunded" })
+    await expect(other.consume(input)).resolves.toMatchObject({ allowed: true })
+  })
+
+  it("keeps the limit when rejected requests run at the same time", async () => {
+    const kv = fakeKV()
+    const limiter = createRateLimiter({ driver: kvRateLimitDriver({ now: () => windowStart, storage: kv }), limit: 2, window: "1m" })
+    const input = { key: "user" }
+
+    const first = await Promise.all(Array.from({ length: 10 }, () => limiter.consume(input)))
+    expect(first.filter(result => result.allowed)).toHaveLength(2)
+    await limiter.refund(input)
+    const second = await Promise.all(Array.from({ length: 10 }, () => limiter.consume(input)))
+    expect(second.filter(result => result.allowed)).toHaveLength(1)
+  })
+
+  it("does not admit a request with the credit of a later rejected request", async () => {
+    const kv = fakeKV()
+    let notifyCounted!: () => void
+    const counted = new Promise<void>(resolve => { notifyCounted = resolve })
+    let resumeFirst!: () => void
+    const resume = new Promise<void>(resolve => { resumeFirst = resolve })
+    let held = false
+    const slowStore: RateLimitKVStorage = {
+      ...kv,
+      async increment(key, ttl) {
+        const result = await kv.increment(key, ttl)
+        if (!held && !key.endsWith(":rejected") && result[1] === 2) {
+          held = true
+          notifyCounted()
+          await resume
+        }
+        return result
+      },
+    }
+    const limiter = (storage: RateLimitKVStorage) => createRateLimiter({ driver: kvRateLimitDriver({ now: () => windowStart, storage }), limit: 1, window: "1m" })
+    const input = { key: "user" }
+
+    await expect(limiter(kv).consume(input)).resolves.toMatchObject({ allowed: true })
+    const first = limiter(slowStore).consume(input)
+    await counted
+    await expect(limiter(kv).consume(input)).resolves.toMatchObject({ allowed: false })
+    resumeFirst()
+    await expect(first).resolves.toMatchObject({ allowed: false })
   })
 
   it("gives back nothing when no request counts in the window", async () => {
@@ -251,7 +342,7 @@ describe("kv provider at runtime", () => {
     expect(info).toHaveBeenCalledWith(expect.stringContaining("KV store \"default\" (redis)"))
     await expect(checkRateLimit(event(), "uploads", { key: "user", limit: 1, window: "1m" })).resolves.toMatchObject([undefined, { allowed: true }])
     await expect(checkRateLimit(event(), "uploads", { key: "user", limit: 1, window: "1m" })).resolves.toMatchObject([undefined, { allowed: false }])
-    expect([...kv.values.values()]).toEqual([2])
+    expect([...kv.values.values()]).toEqual([2, 1])
     await expect(peekRateLimit("uploads", "user")).resolves.toMatchObject({ counters: [{ used: 2 }], provider: "kv", scope: "global", status: "known" })
     await expect(resetRateLimit("uploads", "user")).resolves.toMatchObject({ scope: "global", status: "reset" })
     expect(info).toHaveBeenCalledTimes(1)

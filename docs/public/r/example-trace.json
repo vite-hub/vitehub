@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-trace",
+  "type": "registry:block",
+  "title": "Trace example",
+  "description": "A trace with a done line, a running line that folds, and a failed line.",
+  "registryDependencies": [
+    "@vitehub/trace"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-trace/TraceExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceDescription, TraceLine, TraceTitle } from \"../trace/index.ts\";\n</script>\n\n<template>\n  <div data-slot=\"example-trace\" style=\"max-width: 32rem\">\n    <Trace>\n      <TraceLine>\n        <TraceTitle>Read the schedule</TraceTitle>\n        <TraceDescription>12 ms</TraceDescription>\n      </TraceLine>\n      <TraceCollapsible default-open>\n        <TraceCollapsibleTrigger>\n          <TraceLine status=\"running\">\n            <TraceTitle>Send the digest</TraceTitle>\n            <TraceDescription>Working</TraceDescription>\n          </TraceLine>\n        </TraceCollapsibleTrigger>\n        <TraceCollapsibleContent>\n          <TraceLine status=\"pending\">\n            <TraceTitle>Render the email</TraceTitle>\n          </TraceLine>\n        </TraceCollapsibleContent>\n      </TraceCollapsible>\n      <TraceLine status=\"error\">\n        <TraceTitle>Post to Slack</TraceTitle>\n        <TraceDescription>Failed</TraceDescription>\n      </TraceLine>\n    </Trace>\n  </div>\n</template>\n"
+    }
+  ]
+}
