@@ -490,6 +490,13 @@ export interface LocalQueueClearFilter {
   state?: "dead" | "pending"
 }
 
+/** What `retryDead()` did: how many dead jobs run again, and the message IDs of the dead jobs that it skipped. */
+export interface QueueRetryDeadResult {
+  retried: number
+  /** Dead jobs whose `idempotencyKey` a live job or a newer dead job holds. They stay dead. */
+  skipped: string[]
+}
+
 /**
  * The stored jobs of a provider that ViteHub can read: the local and the postgres provider. The Queue operations,
  * so `vitehub queue jobs` and the Console, read jobs through it.
@@ -510,6 +517,11 @@ export interface QueueJobStore {
    * live job holds the `idempotencyKey` of the dead job.
    */
   retry: (id: string) => Promise<LocalQueueJob | "duplicate" | "missing" | "running">
+  /**
+   * Gives every dead job of the queue a new set of attempts and runs it now, in batches of 500. A dead job is skipped
+   * when a live job or a newer dead job holds its `idempotencyKey`.
+   */
+  retryDead: (queue: string) => Promise<QueueRetryDeadResult>
   readonly rules: LocalQueueDeliveryRules
   status: () => Promise<LocalQueueStatus>
 }

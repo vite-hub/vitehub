@@ -15,12 +15,13 @@ pnpm vitehub queue list
 pnpm vitehub queue jobs list
 pnpm vitehub queue jobs get <message-id>
 pnpm vitehub queue jobs retry <message-id>
+pnpm vitehub queue jobs retry --queue welcome-email --state dead
 pnpm vitehub queue jobs clear --state dead --yes
 ```
 
 - `queue list` shows `provider: "local"`, the job folder, `durability: "single-host"`, `deadLimit` (dead jobs kept per queue), and the pending, running, and dead jobs of each queue. In a Cloudflare or Vercel app, also `rules`, the build's provider.
 - `queue jobs list` shows each stored job with its attempts and last error. `queue jobs get` adds the payload.
-- `queue jobs retry` runs a job now. A dead job gets new attempts.
+- `queue jobs retry` runs a job now. A dead job gets new attempts. With `--queue <name> --state dead`, it retries every dead job of that queue in batches of 500. It skips a dead job when a live job, or a newer dead job, holds its `idempotencyKey`, and prints the skipped message IDs.
 - `queue jobs clear` removes pending and dead jobs. It asks to confirm on a terminal and needs `--yes` elsewhere.
 
 Each command takes `--json`, and `--url` for a deployed app. The Console and agents run the same `queue.jobs-*` operations.

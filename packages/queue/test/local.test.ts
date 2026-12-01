@@ -371,6 +371,33 @@ describe("local queue client", () => {
 })
 
 describe("local queue inspection", () => {
+  it("retries every dead job of a queue and skips a dead job whose idempotency key a live job or a newer dead job holds", async () => {
+    let fail = true
+    const ran: unknown[] = []
+    const handler = (job: QueueJob) => {
+      if (fail) throw new Error("boom")
+      ran.push(job.payload)
+    }
+    const engine = engineFor({ other: { handler }, welcome: { handler } })
+    const dead = async (count: number) => vi.waitFor(async () => expect((await engine.status()).queues.welcome?.dead).toBe(count))
+
+    await engine.enqueue("welcome", [{ id: "plain", payload: "plain" }, { id: "held", idempotencyKey: "held", payload: "held" }, { id: "old", idempotencyKey: "twice", payload: "old" }])
+    await dead(3)
+    await engine.enqueue("welcome", [{ id: "new", idempotencyKey: "twice", payload: "new" }])
+    await dead(4)
+    await engine.enqueue("other", [{ id: "other", payload: "other" }])
+    await vi.waitFor(async () => expect((await engine.status()).queues.other?.dead).toBe(1))
+    await engine.enqueue("welcome", [{ delaySeconds: 3600, id: "live", idempotencyKey: "held", payload: "live" }])
+
+    fail = false
+    const result = await engine.retryDead("welcome")
+    expect({ ...result, skipped: result.skipped.toSorted() }).toEqual({ retried: 2, skipped: ["held", "old"] })
+    await vi.waitFor(() => expect(ran.toSorted()).toEqual(["new", "plain"]))
+    expect((await engine.jobs()).map(job => [job.id, job.state]).toSorted()).toEqual([["held", "dead"], ["live", "pending"], ["old", "dead"], ["other", "dead"]])
+    await expect(engine.retryDead("welcome")).resolves.toEqual({ retried: 1, skipped: ["held"] })
+    await vi.waitFor(() => expect(ran).toContain("old"))
+  })
+
   it("shows a job as running until its dead state is in the job file", async () => {
     let fail = true
     const engine = engineFor({ welcome: { handler: async () => { if (fail) throw new Error("SMTP down") } } })

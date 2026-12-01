@@ -1,4 +1,5 @@
 import { redactInspectionText } from "@vite-hub/internal/inspect"
+import { invariant } from "@vite-hub/internal/invariant"
 import { runtimeErrorDiagnostics } from "@vite-hub/runtime/internal/error-diagnostics"
 
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
@@ -9,7 +10,7 @@ import { dynamicQueue } from "./client.ts"
 import type { LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobStore } from "../providers/local.ts"
 
 import type { Duration } from "@vite-hub/runtime"
-import type { LocalQueueRules, QueueEnqueueOptions, QueueDriver } from "../types.ts"
+import type { LocalQueueRules, QueueEnqueueOptions, QueueDriver, QueueRetryDeadResult } from "../types.ts"
 
 export interface QueueListResult {
   /** `undefined` when the runtime has not installed a Queue configuration. */
@@ -49,7 +50,7 @@ export interface QueueJobsClearInput {
   state?: "dead" | "pending"
 }
 
-export type { LocalQueueJob, LocalQueueJobDetail }
+export type { LocalQueueJob, LocalQueueJobDetail, QueueRetryDeadResult }
 
 export interface QueueSendOperationResult {
   messageId?: string
@@ -169,6 +170,24 @@ export async function retryQueueJob(id: string): Promise<{ job: LocalQueueJob }>
   if (result === "running") throw failure(queueErrorDiagnostics.QUEUE_JOB_RUNNING())
   if (result === "duplicate") throw failure(queueErrorDiagnostics.QUEUE_JOB_DUPLICATE())
   return { job: result }
+}
+
+export interface QueueJobsRetryInput {
+  /** The message ID of one job. */
+  id?: string
+  /** With `state: "dead"` and no `id`: every dead job of this Queue Definition. */
+  queue?: string
+  state?: "dead"
+}
+
+/**
+ * Runs one job now, by message ID, or gives every dead job of `queue` a new set of attempts. `skipped` lists the dead
+ * jobs whose idempotency key a newer job holds.
+ */
+export async function retryQueueJobs(input: QueueJobsRetryInput): Promise<{ job: LocalQueueJob } | QueueRetryDeadResult> {
+  if (input.id !== undefined) return await retryQueueJob(input.id)
+  invariant(input.queue !== undefined && input.state === "dead", "the queue.jobs-retry schema accepts an `id`, or a `queue` with `state: dead`")
+  return await (await localJobs()).retryDead(input.queue)
 }
 
 export async function clearQueueJobs(input: QueueJobsClearInput): Promise<{ cleared: number }> {

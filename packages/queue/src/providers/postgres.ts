@@ -10,9 +10,9 @@ import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
-import { delayMs, localQueueDeadLimit, localQueueDeliveryRules } from "./local.ts"
+import { delayMs, localQueueDeadLimit, localQueueDeliveryRules, retryDeadBatchSize } from "./local.ts"
 
-import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobsFilter, QueueJobStore } from "../types.ts"
+import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobsFilter, QueueJobStore, QueueRetryDeadResult } from "../types.ts"
 import type { LocalQueueEntry } from "./local.ts"
 
 /** The table of the jobs. All Queue Definitions of the app share it. */
@@ -362,6 +362,20 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     await sql`select pg_notify(${channel}, ${queue})`
   }
 
+  function isDuplicateKey(error: unknown): boolean {
+    return error instanceof postgres.PostgresError && error.code === "23505"
+  }
+
+  async function reviveDead(ids: readonly string[]): Promise<string[]> {
+    const rows = await sql<{ id: string }[]>`update ${t} as job set status = 'pending', attempts = 0, last_error = null, failed_at = null,
+        run_at = now(), updated_at = now()
+      where job.id in ${sql(ids)} and job.status = 'dead' and (job.idempotency_key is null or not exists (
+        select 1 from ${t} as other where other.queue = job.queue and other.idempotency_key = job.idempotency_key and other.id <> job.id
+          and (other.status <> 'dead' or (coalesce(other.failed_at, '-infinity'), other.id) > (coalesce(job.failed_at, '-infinity'), job.id))))
+      returning job.id`
+    return rows.map(row => row.id)
+  }
+
   return {
     base,
     async clear(filter: LocalQueueClearFilter = {}) {
@@ -453,12 +467,45 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
               where id = ${row.id} and not (status = 'running' and locked_until >= now()) returning ${columns}`
       }
       catch (error) {
-        if (error instanceof postgres.PostgresError && error.code === "23505") return "duplicate"
+        if (isDuplicateKey(error)) return "duplicate"
         throw error
       }
       if (!updated) return "running"
       await notify(row.queue)
       return toJobSummary(updated)
+    },
+    async retryDead(queue): Promise<QueueRetryDeadResult> {
+      await ensureTable()
+      const result: QueueRetryDeadResult = { retried: 0, skipped: [] }
+      let after: string | undefined
+      for (;;) {
+        const batch = await sql<{ id: string, message_id: string }[]>`select id, message_id from ${t}
+          where queue = ${queue} and status = 'dead'${after === undefined ? sql`` : sql` and id > ${after}`}
+          order by id limit ${retryDeadBatchSize}`
+        if (!batch.length) break
+        after = batch.at(-1)!.id
+        let revived: Set<string>
+        try {
+          revived = new Set(await reviveDead(batch.map(row => row.id)))
+        }
+        catch (error) {
+          if (!isDuplicateKey(error)) throw error
+          revived = new Set()
+          for (const row of batch) {
+            try {
+              for (const id of await reviveDead([row.id])) revived.add(id)
+            }
+            catch (rowError) {
+              if (!isDuplicateKey(rowError)) throw rowError
+            }
+          }
+        }
+        for (const row of batch) if (!revived.has(row.id)) result.skipped.push(row.message_id)
+        result.retried += revived.size
+        if (revived.size) await notify(queue)
+        if (batch.length < retryDeadBatchSize) break
+      }
+      return result
     },
     rules,
     start() {

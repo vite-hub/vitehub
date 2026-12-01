@@ -490,6 +490,34 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     expect(await consumer.retry(dead!.messageId!)).toBe("duplicate")
   })
 
+  it.each([250, 1100])("retries %i dead jobs of a queue in batches and skips a dead job whose idempotency key a live job or a newer dead job holds", async (count) => {
+    const name = table()
+    const ran: unknown[] = []
+    const consumer = engine({ handler: job => void ran.push(job.payload), table: name })
+    await consumer.status()
+    const t = sql!(name)
+    const error = JSON.stringify({ message: "boom", name: "Error" })
+    await sql!`insert into ${t} (id, message_id, queue, payload, status, attempts, failed_at, last_error)
+      select gen_random_uuid(), 'dead-' || n, 'jobs', to_jsonb(n), 'dead', 4, now() - make_interval(secs => n), ${error}::text::jsonb
+      from generate_series(1, ${count}) as n`
+    await sql!`insert into ${t} (id, message_id, queue, payload, status, attempts, failed_at, idempotency_key, run_at) values
+      (gen_random_uuid(), 'held', 'jobs', '"held"', 'dead', 4, now(), 'held', now()),
+      (gen_random_uuid(), 'live', 'jobs', '"live"', 'pending', 0, null, 'held', now() + interval '1 hour'),
+      (gen_random_uuid(), 'old', 'jobs', '"old"', 'dead', 4, now() - interval '1 day', 'twice', now()),
+      (gen_random_uuid(), 'new', 'jobs', '"new"', 'dead', 4, now(), 'twice', now()),
+      (gen_random_uuid(), 'other', 'other', '"other"', 'dead', 4, now(), null, now())`
+    await consumer.start()
+
+    const result = await consumer.retryDead("jobs")
+    expect({ ...result, skipped: result.skipped.toSorted() }).toEqual({ retried: count + 1, skipped: ["held", "old"] })
+    await until(async () => ran.length, length => length === count + 1, 60_000)
+    expect(ran).toContain("new")
+    expect(await consumer.status()).toMatchObject({ queues: { jobs: { dead: 2, pending: 1, running: 0 }, other: { dead: 1 } } })
+    await expect(consumer.retryDead("jobs")).resolves.toEqual({ retried: 1, skipped: ["held"] })
+    await until(async () => ran, values => values.includes("old"))
+    await expect(consumer.retryDead("missing")).resolves.toEqual({ retried: 0, skipped: [] })
+  }, 90_000)
+
   it("clears pending and dead jobs, and keeps running jobs", async () => {
     const name = table()
     const producer = engine({ table: name })

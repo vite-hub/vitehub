@@ -2,7 +2,7 @@ import { defineOperation, table } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
 import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
-import type { LocalQueueJob, LocalQueueJobDetail, QueueJobsClearInput, QueueJobsListInput, QueueJobsListResult, QueueListResult, QueueSendOperationInput, QueueSendOperationResult } from "./runtime/operations.ts"
+import type { LocalQueueJob, LocalQueueJobDetail, QueueJobsClearInput, QueueJobsListInput, QueueJobsListResult, QueueJobsRetryInput, QueueListResult, QueueRetryDeadResult, QueueSendOperationInput, QueueSendOperationResult } from "./runtime/operations.ts"
 
 const runtime = () => import("./runtime/operations.ts")
 
@@ -91,14 +91,28 @@ const jobsShow = defineQueueOperation<{ id: string }, { job: LocalQueueJobDetail
   run: async input => (await runtime()).showQueueJob(input.id),
 })
 
-const jobsRetry = defineQueueOperation<{ id: string }, { job: LocalQueueJob }>({
-  cli: { command: "jobs retry", namespace: "queue", positional: ["id"] },
-  description: "Run a stored Queue job now. A dead job gets a new set of attempts. The call returns before the handler ends.",
-  input: v.strictObject({ id: jobId }),
+function formatRetry(result: { job: LocalQueueJob } | QueueRetryDeadResult): string {
+  if ("job" in result) return `${JSON.stringify(result, null, 2)}\n`
+  const retried = `Retried ${result.retried} dead job${result.retried === 1 ? "" : "s"}.\n`
+  if (!result.skipped.length) return retried
+  return `${retried}Skipped ${result.skipped.length} dead job${result.skipped.length === 1 ? "" : "s"} whose idempotency key a newer job holds:\n${result.skipped.join("\n")}\n`
+}
+
+const jobsRetry = defineQueueOperation<QueueJobsRetryInput, { job: LocalQueueJob } | QueueRetryDeadResult>({
+  cli: { command: "jobs retry", format: formatRetry, namespace: "queue", positional: ["id"] },
+  description: "Run a stored Queue job now, by message ID. A dead job gets a new set of attempts. With `queue` and `state: dead` instead of an ID, every dead job of that queue runs again, in batches of 500, and a dead job whose idempotency key a newer job holds is skipped. The call returns before the handlers end.",
+  input: v.pipe(
+    v.strictObject({
+      id: v.optional(jobId),
+      queue: v.optional(queueName),
+      state: v.optional(v.pipe(v.literal("dead"), v.description("With `queue`: retry every dead job of that queue."))),
+    }),
+    v.check(input => input.id === undefined ? input.queue !== undefined && input.state === "dead" : input.queue === undefined && input.state === undefined, "Pass a job `id`, or `queue` with `state: \"dead\"`."),
+  ),
   invoke: true,
   kind: "write",
   name: "queue.jobs-retry",
-  run: async input => (await runtime()).retryQueueJob(input.id),
+  run: async input => (await runtime()).retryQueueJobs(input),
 })
 
 const jobsClear = defineQueueOperation<QueueJobsClearInput, { cleared: number }>({
@@ -120,4 +134,4 @@ const jobsClear = defineQueueOperation<QueueJobsClearInput, { cleared: number }>
  */
 export const queueOperations: readonly AnyOperation[] = [list, send, jobsList, jobsShow, jobsRetry, jobsClear]
 
-export type { LocalQueueJob, LocalQueueJobDetail, QueueJobsClearInput, QueueJobsListInput, QueueJobsListResult, QueueListResult, QueueSendOperationInput, QueueSendOperationResult }
+export type { LocalQueueJob, LocalQueueJobDetail, QueueJobsClearInput, QueueJobsListInput, QueueJobsListResult, QueueJobsRetryInput, QueueListResult, QueueRetryDeadResult, QueueSendOperationInput, QueueSendOperationResult }

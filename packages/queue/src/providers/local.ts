@@ -12,7 +12,7 @@ import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
 import type { Duration } from "@vite-hub/runtime"
-import type { LocalQueueClient, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueRules, LocalQueueStatus, QueueDefinition, QueueDeliveryErrorDetails, QueueEnqueueOptions, QueueJobStore } from "../types.ts"
+import type { LocalQueueClient, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueRules, LocalQueueStatus, QueueDefinition, QueueDeliveryErrorDetails, QueueEnqueueOptions, QueueJobStore, QueueRetryDeadResult } from "../types.ts"
 
 export type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobsFilter, QueueJobStore } from "../types.ts"
 
@@ -21,6 +21,9 @@ export const localQueueMaxAttempts = 4
 
 /** Dead jobs that the local provider keeps per Queue Definition. It deletes the oldest above this count. */
 export const localQueueDeadLimit = 100
+
+/** Dead jobs that one step of `retryDead()` gives new attempts. */
+export const retryDeadBatchSize = 500
 
 type DeliveryError = QueueDeliveryErrorDetails
 
@@ -394,6 +397,21 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     return found
   }
 
+  async function revive(job: StoredJob, now: number): Promise<StoredJob> {
+    const { payload } = await readPayload(job)
+    const retry: StoredJob = { ...job, attempts: 0, ...(payload === undefined ? {} : { payload }), state: "pending" }
+    delete retry.error
+    delete retry.failedAt
+    if (job.expiresAt !== undefined) {
+      retry.retentionMs = job.retentionMs ?? (job.expiresAt - job.enqueuedAt)
+      retry.expiresAt = now + retry.retentionMs
+    }
+    retry.availableAt = now
+    await persist(retry)
+    jobs.set(job.key, retry)
+    return retry
+  }
+
   async function readPayload(job: StoredJob): Promise<{ payload?: unknown }> {
     if (job.state !== "dead") return Object.hasOwn(job, "payload") ? { payload: job.payload } : {}
     const stored: unknown = JSON.parse(await readFile(file(job), "utf8"))
@@ -497,26 +515,41 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       const job = findJob(id)
       if (!job) return "missing"
       if (attemptInFlight(job)) return "running"
-      const now = Date.now()
       if (job.state === "dead") {
-        const { payload } = await readPayload(job)
-        const retry: StoredJob = { ...job, attempts: 0, ...(payload === undefined ? {} : { payload }), state: "pending" }
-        delete retry.error
-        delete retry.failedAt
-        if (job.expiresAt !== undefined) {
-          retry.retentionMs = job.retentionMs ?? (job.expiresAt - job.enqueuedAt)
-          retry.expiresAt = now + retry.retentionMs
-        }
-        retry.availableAt = now
-        await persist(retry)
-        jobs.set(job.key, retry)
+        const retry = await revive(job, Date.now())
         schedule()
         return toJobSummary(retry, attemptInFlight(retry))
       }
-      job.availableAt = now
+      job.availableAt = Date.now()
       await persist(job)
       schedule()
       return toJobSummary(job, attemptInFlight(job))
+    },
+    async retryDead(queue) {
+      await this.start()
+      const now = Date.now()
+      const held = new Set<string>()
+      for (const job of jobs.values()) {
+        if (job.queue === queue && job.idempotencyKey !== undefined && (job.state === "pending" || attemptInFlight(job))) held.add(job.idempotencyKey)
+      }
+      const dead = [...jobs.values()].filter(job => job.queue === queue && job.state === "dead" && !attemptInFlight(job))
+        .sort((a, b) => (b.failedAt ?? 0) - (a.failedAt ?? 0))
+      const result: QueueRetryDeadResult = { retried: 0, skipped: [] }
+      for (let start = 0; start < dead.length; start += retryDeadBatchSize) {
+        const batch: StoredJob[] = []
+        for (const job of dead.slice(start, start + retryDeadBatchSize)) {
+          if (job.idempotencyKey !== undefined && held.has(job.idempotencyKey)) {
+            result.skipped.push(job.id)
+            continue
+          }
+          if (job.idempotencyKey !== undefined) held.add(job.idempotencyKey)
+          batch.push(job)
+        }
+        await Promise.all(batch.map(job => revive(job, now)))
+        result.retried += batch.length
+      }
+      if (result.retried) schedule()
+      return result
     },
     provider: "local",
     rules,
