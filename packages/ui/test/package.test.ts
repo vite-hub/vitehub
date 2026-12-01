@@ -97,17 +97,17 @@ describe("@vite-hub/ui package contract", () => {
   });
 
   it("ships flat console surfaces that fill their containers", () => {
-    for (const block of ['[data-slot="chat"]', '[data-slot="chat-session"]', ".vh-agent-session"]) {
+    for (const block of ['[data-slot="chat"]', '[data-slot="chat-session"]', '[data-slot="agent-session"]']) {
       expect(stylesheet, block).toMatch(new RegExp(`\\n\\s*${block.replace(/[.[\]]/g, "\\$&")}\\s*\\{[^}]*height: 100%;[^}]*min-height: 0;`));
     }
     // Folded text fades to signal more content; the surrounding surfaces stay flat.
-    const surfaces = stylesheet.replace(/\.vh-agent-session__bubble\[data-folded\] \.vh-agent-session__bubble-text\s*\{[^}]*\}/g, "");
+    const surfaces = stylesheet.replace(/\[data-slot="agent-session-bubble"\]\[data-folded\] \[data-slot="agent-session-bubble-text"\]\s*\{[^}]*\}/g, "");
     expect(surfaces).not.toMatch(/backdrop-filter|mask-image|linear-gradient/);
   });
 
   it("keeps AgentSession as a private component module", () => {
     expect(existsSync(new URL("../dist/parts/components/agent-session.js", import.meta.url))).toBe(true);
-    expect(readFileSync(new URL("../dist/index.js", import.meta.url), "utf8")).toContain("./parts/components/agent-session.js");
+    expect(readFileSync(new URL("../dist/index.js", import.meta.url), "utf8")).toMatch(/from "\.\/(parts\/components\/agent-session|agent-session-[\w-]+)\.js"/);
   });
 
   it("keeps WebContainer, CodeMirror, and xterm out of the root barrel, and loads the editor and terminal on demand", () => {
