@@ -232,12 +232,12 @@ pending migrations run in one transaction, so the database keeps none of them.
 A run with such a file commits each stretch of migrations, and each statement
 of the marked file, on its own. The database then keeps the migrations that ran
 before the failed one, and `error.why` lists them. See
-[Run a Postgres migration outside a transaction](/docs/database/configure#run-a-postgres-migration-outside-a-transaction).
+[Run a Postgres migration outside a transaction](/docs/database/migrations#run-a-postgres-migration-outside-a-transaction).
 A migration that loses data stops the server with
 `DATABASE_MIGRATION_DATA_LOSS`, until you set
 `database: { migrateOnStart: { allowDataLoss: true } }`. Set
 `database: { migrateOnStart: false }` to migrate only from a deploy step. See
-[Migrate when the server starts](/docs/database/configure#migrate-when-the-server-starts).
+[Migrate when the server starts](/docs/database/migrations#migrate-when-the-server-starts).
 
 ## Tables that ViteHub creates
 

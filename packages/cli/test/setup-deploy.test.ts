@@ -30,6 +30,17 @@ async function readLink(root: string): Promise<Record<string, unknown>> {
 }
 
 describe("vitehub deploy on Cloudflare", () => {
+  it("updates an existing .gitignore for an already linked project", async () => {
+    const link = JSON.stringify({ account: { id: "acc-1" }, host: "cloudflare", linkedAt: "", project: { name: "my-app" }, schemaVersion: 1, verified: true })
+    const root = await builtProject("cloudflare", { ".gitignore": ".output\n.vitehub\n", ".vitehub/link.json": link })
+    const hosts = await fakeHosts(cloudflareEnv)
+    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
+    expect(await readFile(join(root, ".gitignore"), "utf8")).toBe(".output\n.vitehub\n.wrangler\n")
+    expect(await readFile(join(root, ".vitehub/link.json"), "utf8")).toBe(link)
+  })
+
   it("runs the deploy that the build wrote, and records the host project", async () => {
     const root = await builtProject("cloudflare")
     const hosts = await fakeHosts(cloudflareEnv)
@@ -354,7 +365,7 @@ describe("vitehub deploy on Vercel", () => {
     expect(result.exitCode, result.stderr).toBe(0)
     const calls = await hosts.calls()
     expect(calls.map(call => call.argv.slice(0, 2))).toEqual([["deploy", "--prebuilt"]])
-    expect(calls[0]!.argv).toEqual(["deploy", "--prebuilt", "--yes", "--json", "--prod", "--project", "prj_1", "--scope", "team_1", "--create-if-missing", "--meta", `vitehubCommit=${sha}`, "--meta", "vitehubDirty=false"])
+    expect(calls[0]!.argv).toEqual(["deploy", "--prebuilt", "--yes", "--json", "--prod", "--project", "prj_1", "--scope", "team_1", "--meta", `vitehubCommit=${sha}`, "--meta", "vitehubDirty=false"])
     expect(result.stderr).toContain("vitehub link --host vercel --project my-app --account team_1 --create")
     expectNoLeak(calls, result.stdout + result.stderr, tokens)
   })

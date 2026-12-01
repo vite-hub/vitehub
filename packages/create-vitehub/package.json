@@ -1,0 +1,49 @@
+{
+  "name": "create-vitehub",
+  "version": "0.6.1",
+  "description": "Create a ViteHub app with npm create vitehub. It runs vitehub init.",
+  "keywords": [
+    "agent",
+    "cli",
+    "create",
+    "nuxt",
+    "scaffold",
+    "vite",
+    "vitehub"
+  ],
+  "homepage": "https://vitehub.dev",
+  "bugs": "https://github.com/vite-hub/vitehub/issues",
+  "license": "Apache-2.0",
+  "author": "onmax <maximogarciamtnez@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vite-hub/vitehub.git",
+    "directory": "packages/create-vitehub"
+  },
+  "bin": {
+    "create-vitehub": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "package.json"
+  ],
+  "type": "module",
+  "sideEffects": ["./dist/index.js"],
+  "scripts": {
+    "build": "vp pack",
+    "typecheck": "vp run --cache -t create-vitehub#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json"
+  },
+  "dependencies": {
+    "@vite-hub/cli": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:tooling",
+    "@vite-hub/internal": "workspace:*",
+    "publint": "catalog:tooling",
+    "typescript": "catalog:tooling",
+    "vite-plus": "catalog:tooling"
+  },
+  "engines": {
+    "node": ">=24.15.0"
+  }
+}

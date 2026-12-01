@@ -10,14 +10,29 @@ Project commands work on the files of your app. They read `vite.config.*` or `nu
 
 ## Create a project
 
-`vitehub init` creates a ViteHub app in a folder, or sets up the Vite or Nuxt app that is already there. It runs from the `vite-hub` package, so it needs no install first.
+`vitehub init` creates a ViteHub app in a folder, or sets up the Vite or Nuxt app that is already there. `pnpm create vitehub` and `npm create vitehub` run the same command from the `create-vitehub` package, with the same flags. Both need no install first.
 
 ```bash [Terminal]
-pnpm dlx vite-hub init my-app --host cloudflare --features kv,queue --yes
+pnpm create vitehub@latest
+pnpm create vitehub@latest my-app --host cloudflare --features kv,queue --yes
+npm create vitehub@latest -- my-app --host cloudflare --features kv,queue --yes
 pnpm dlx vite-hub init my-app --host vercel --features email --option email.driver=resend --yes --json
 ```
 
-- `<dir>`: the app folder. A new or empty folder gets the app from [Installation](/docs/getting-started/installation): `package.json`, `vite.config.ts` with `vitehub({ host })`, `tsconfig.json`, `server/api/health.get.ts`, and a `.gitignore` that ignores every `.env*` file except `.env.example`. A folder with a Vite or Nuxt app keeps its files; `init` registers `vitehub()` or the Nuxt module in the config. Any other folder that is not empty exits with `3`.
+`npm create` needs `--` before the flags. Without it, npm reads the flags itself.
+
+In a terminal, `init` asks for each input that the flags do not give, in this order:
+
+1. The folder. The default is `vitehub-app`. A folder that has files but no app shows the error and asks again.
+2. The framework, Vite or Nuxt. An existing app keeps its framework, so `init` does not ask.
+3. The host. An existing app with features already set up keeps its host.
+4. The features. The list shows only the features that the host supports and that are not always on. Select none to start without features.
+5. Required options, such as `email.driver` on Vercel or `i18n.locales`. For signed MCP access, `init` offers to enable Auth if it is off. If a feature needs an option that the wizard cannot collect, change your selection or pass that option with `--option`.
+6. The plan. `init` shows the files and asks to confirm. The default answer is yes for a new app and no for changes to an existing app.
+
+At the end, `init` prints the `Stack:` command, which creates the same app without questions. `--json` never asks.
+
+- `<dir>`: the app folder. A new or empty folder gets the app from [Installation](/docs/getting-started/installation): `package.json`, `vite.config.ts` with `vitehub({ host })`, `tsconfig.json`, `server/api/health.get.ts`, and a `.gitignore` that ignores `node_modules`, the `.output` build, `.vitehub`, the host CLI folder, and every `.env*` file except `.env.example`. A folder with a Vite or Nuxt app keeps its files; `init` registers `vitehub()` or the Nuxt module in the config, and adds each of these lines that its `.gitignore` does not cover yet. The host CLI folder is `.wrangler` on Cloudflare, `.vercel` on Vercel, and `.netlify` on Netlify. Any other folder that is not empty exits with `3`.
 - `--host`: `cloudflare`, `vercel`, `netlify`, `deno`, or `node`. It becomes `host`. An existing ViteHub stack with enabled features keeps its host; migrate its providers and Definitions by hand before changing the host.
 - `--features`: feature ids separated by commas, as `vitehub catalog` lists them. `init` plans them in one step with `vitehub add`, so a feature that the host does not support exits with `3` before any file is written.
 - `--option feature.key=value`: an option of a feature, such as `email.driver=resend`. Repeat it for more options.
@@ -25,7 +40,7 @@ pnpm dlx vite-hub init my-app --host vercel --features email --option email.driv
 - `--nuxt-nightly`: a new Nuxt app gets the latest Nuxt 5 nightly instead of Nuxt 4.7, and no `nitro` package. nuxi writes it as `npm:nuxt-nightly@<version>`. It implies `--framework nuxt`. An existing app keeps its Nuxt version. `stack.command` includes the flag when the app allows only Nuxt 5.
 - `--pm pnpm|npm|yarn|bun`: the package manager. The default is the one that the folder uses, else the one that runs the command, else pnpm.
 - `--no-install` skips the install. `nextSteps` gives the install command. `--dry-run` prints the plan and writes nothing.
-- `--yes` applies the plan. Without a terminal, a missing input fails and names the flag, for example `Pass --host (cloudflare, vercel, netlify, deno, node) when running without an interactive terminal.` The command exits with `2` and gives `missing` and `rerun`.
+- `--yes` applies the plan without the confirm question. Without a terminal, a missing input fails and names the flag, for example `Pass --host (cloudflare, vercel, netlify, deno, node) when running without an interactive terminal.` The command exits with `2` and gives `missing` and `rerun`.
 
 Run `vitehub status --json` for the current `stack.command`. Before replaying it, read `stack.omits` for settings the command cannot reproduce, such as credentials or config expressions. Restore those settings separately. If `stack.command` is `null`, the CLI could not plan a fresh setup; use the reported omissions to see what needs attention.
 
@@ -265,7 +280,7 @@ The command looks up the project through the host API: a Worker on Cloudflare, a
 
 Resources such as D1 databases, KV namespaces, R2 buckets, and libSQL databases are separate on each host. A second host starts with its own empty data. `link` and `deploy` print this once, when they add a second host.
 
-The file holds no secret, but it is local to your machine. `link` adds `.vitehub` to the project `.gitignore` when it is not there. `vitehub status` shows the targets in `targets`, the default host in `default`, the target that deploy uses in `link`, and where its credentials come from in `credentials`. `vitehub unlink` removes the file, and `vitehub unlink --host <host>` removes one target. Neither changes the project on the host. When the default target goes and one target stays, that one becomes the default.
+The file holds no secret, but it is local to your machine. `link` and successful non-temporary deploys add missing ignore rules for `.vitehub` and the host CLI folder, such as `.wrangler` or `.vercel`. They update an existing `.gitignore` but do not create one. `vitehub status` shows the targets in `targets`, the default host in `default`, the target that deploy uses in `link`, and where its credentials come from in `credentials`. `vitehub unlink` removes the file, and `vitehub unlink --host <host>` removes one target. Neither changes the project on the host. When the default target goes and one target stays, that one becomes the default.
 
 ### `SETUP_LINK_HOST_UNSUPPORTED`
 
@@ -349,7 +364,7 @@ Provisioned 1 resource on cloudflare. Ids are in .vitehub/provision.json.
 ```
 
 - Provision uses the credentials of the deploy: environment variables first, then a `wrangler login`. A Cloudflare login with several accounts needs `CLOUDFLARE_ACCOUNT_ID`, or the account of the link.
-- Vercel Blob needs `VERCEL_TOKEN` and the project id of the link, or `VERCEL_PROJECT_ID`. A saved `vercel login` can deploy but cannot create resources.
+- Vercel deploy uses the same project for provisioning, Env checks, and upload. It uses the `vitehub link` for Vercel, then `VERCEL_PROJECT_ID`, then the `.vercel/project.json` of `vercel link`. If the ViteHub link has only a name and the folder link matches the name and any specified team, ViteHub uses the folder link's project id. Vercel Blob needs a project id and `VERCEL_TOKEN`. If the id is still missing, run `vitehub link --host vercel` with the token to store it. A saved `vercel login` can deploy but cannot create resources.
 - When a step cannot check its resources, the deploy stops before it builds or deploys, with `SETUP_DEPLOY_PROVISION_UNCHECKED`.
 - The deploy asks before it creates or changes a resource. `--yes` skips the question. A preview deploy also provisions, because it binds the same resources. A temporary deploy does not.
 - `--json` returns the result in `provision`: `changed` lists what the deploy created or changed, and `ids` the ids of the host resources. It is missing when the app declares no host resource, or with `--no-provision`.
