@@ -312,10 +312,10 @@ const runs = computed(() => deriveTraceRuns(events.value));
 </template>
 ```
 
-::example{name="TraceExample" height=18}
+::example{name="TraceExample" kit height=18}
 ::
 
-::example{name="TraceFailedExample" height=18}
+::example{name="TraceFailedExample" kit height=18}
 ::
 
 The status shows as text beside the title, such as `Failed · 2.8 s`. A failed line uses the error color. Durations under one second show in milliseconds. An unknown status from a newer runtime shows as its own text. ViteHub Runtime derives the `TraceRunView` records. Your app handles loading, filtering, authorization, and retention.

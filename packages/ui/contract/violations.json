@@ -141,39 +141,7 @@
   },
   {
     "component": "Chat",
-    "rule": "props-type"
-  },
-  {
-    "component": "Chat",
     "rule": "root-data-slot"
-  },
-  {
-    "component": "Chat",
-    "rule": "slots-type"
-  },
-  {
-    "component": "ChatMessage",
-    "rule": "props-type"
-  },
-  {
-    "component": "ChatMessage",
-    "rule": "root-data-slot"
-  },
-  {
-    "component": "ChatMessage",
-    "rule": "slots-type"
-  },
-  {
-    "component": "ChatSession",
-    "rule": "props-type"
-  },
-  {
-    "component": "ChatSession",
-    "rule": "root-data-slot"
-  },
-  {
-    "component": "ChatSession",
-    "rule": "slots-type"
   },
   {
     "component": "ChoicesInput",
@@ -470,79 +438,12 @@
     "rule": "slots-type"
   },
   {
-    "component": "MessageParts",
-    "rule": "props-type"
-  },
-  {
-    "component": "MessageParts",
-    "rule": "slots-type"
-  },
-  {
-    "component": "MessageScroller",
-    "rule": "as-prop",
-    "prop": "as"
-  },
-  {
-    "component": "MessageScroller",
-    "rule": "boolean-default-true",
-    "prop": "autoScroll"
-  },
-  {
-    "component": "MessageScroller",
-    "rule": "props-type"
-  },
-  {
-    "component": "MessageScroller",
-    "rule": "slots-type"
-  },
-  {
-    "component": "MessageScrollerButton",
-    "rule": "as-prop",
-    "prop": "as"
-  },
-  {
-    "component": "MessageScrollerButton",
-    "rule": "props-type"
-  },
-  {
-    "component": "MessageScrollerButton",
-    "rule": "slots-type"
-  },
-  {
-    "component": "MessageScrollerContent",
-    "rule": "as-prop",
-    "prop": "as"
-  },
-  {
-    "component": "MessageScrollerContent",
-    "rule": "boolean-default-true",
-    "prop": "preserveScrollOnPrepend"
-  },
-  {
-    "component": "MessageScrollerContent",
-    "rule": "props-type"
-  },
-  {
     "component": "MessageScrollerContent",
     "rule": "slots-type"
   },
   {
     "component": "MessageScrollerItem",
-    "rule": "as-prop",
-    "prop": "as"
-  },
-  {
-    "component": "MessageScrollerItem",
-    "rule": "props-type"
-  },
-  {
-    "component": "MessageScrollerItem",
     "rule": "slots-type"
-  },
-  {
-    "component": "MessageScrollerViewport",
-    "rule": "as-prop",
-    "prop": "as"
   },
   {
     "component": "MessageScrollerViewport",
@@ -571,18 +472,6 @@
   {
     "component": "SyncStatusLabel",
     "rule": "props-type"
-  },
-  {
-    "component": "ToolList",
-    "rule": "emits-type"
-  },
-  {
-    "component": "ToolList",
-    "rule": "props-type"
-  },
-  {
-    "component": "ToolList",
-    "rule": "root-data-slot"
   },
   {
     "component": "Trace",

@@ -138,12 +138,12 @@ test("AttachmentAction runs with Space", async () => {
 
 test("the image preview opens a dialog with Enter, traps Tab, and closes with Escape and with its button", async () => {
   const trigger = part("MessageParts").getByRole("button", { name: "Preview pixel.png" })
-  assert.equal(await trigger.getAttribute("data-slot"), null)
+  assert.equal(await trigger.getAttribute("data-markdown-image"), "")
   await trigger.focus()
   await page.keyboard.press("Enter")
   const dialog = page.getByRole("dialog", { name: "pixel.png" })
   await dialog.waitFor()
-  assert.equal(await dialog.getAttribute("class"), "vh-image-dialog")
+  assert.equal(await dialog.getAttribute("data-markdown-image"), "")
   const inside = await page.evaluate(() => !!document.activeElement?.closest("[role=dialog]"))
   assert.ok(inside, `focus is on ${await focused()}, outside the dialog`)
   for (let step = 0; step < 4; step++) {
@@ -168,6 +168,17 @@ test("CommentThread resolves with Enter", async () => {
   await part("CommentThread").getByRole("button", { name: "Resolve" }).focus()
   await page.keyboard.press("Enter")
   await page.waitForFunction(() => window.events.includes("thread:resolve"))
+})
+
+test("CommentSelectionBar shows each hint in a ui-sdk tooltip on focus and comments with Enter", async () => {
+  const comment = part("CommentSelectionBar").getByRole("button", { name: "Comment" })
+  assert.equal(await comment.getAttribute("title"), null)
+  await comment.focus()
+  const tooltip = page.locator("[data-slot=tooltip-content]:popover-open")
+  await tooltip.waitFor()
+  assert.match(await tooltip.innerText(), /Comment on the selected text\s*C/)
+  await page.keyboard.press("Enter")
+  await page.waitForFunction(() => window.events.includes("selection:comment"))
 })
 
 test("CommentPanel filters are a radio group that arrow keys move", async () => {
@@ -198,12 +209,12 @@ test("CommentToolbar and CommentList toggle their buttons", async () => {
 })
 
 test("the Chat scroll button shows above the end and scrolls back with Enter", async () => {
-  const button = part("Chat").locator(".vh-chat__scroll-button")
-  await part("Chat").locator("[data-slot=message-scroller-viewport], .vh-chat [data-slot*=scroller]").first().evaluate(element => element.scrollTo({ top: 0 }))
-  await page.waitForFunction(() => !document.querySelector("[data-part-name=Chat] .vh-chat__scroll-button")?.hidden)
+  const button = part("Chat").locator("[data-slot=message-scroller-button]")
+  await part("Chat").locator("[data-slot=message-scroller-viewport]").first().evaluate(element => element.scrollTo({ top: 0 }))
+  await page.waitForFunction(() => !document.querySelector("[data-part-name=Chat] [data-slot=message-scroller-button]")?.hidden)
   await button.focus()
   await page.keyboard.press("Enter")
-  await page.waitForFunction(() => document.querySelector("[data-part-name=Chat] .vh-chat__scroll-button")?.hidden)
+  await page.waitForFunction(() => document.querySelector("[data-part-name=Chat] [data-slot=message-scroller-button]")?.hidden)
 })
 
 test("ConnectPanel focuses its token field, which types and closes with Escape", async () => {

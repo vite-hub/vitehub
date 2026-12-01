@@ -126,6 +126,7 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/ui/highlight",
   "@vite-hub/ui/editor",
   "@vite-hub/ui/markdown",
+  "@vite-hub/ui/message-parts",
   "@vite-hub/web-container/vue",
   "@vite-hub/workspace/source-metadata",
 ]);

@@ -27,6 +27,8 @@
     "@comark/vue": "0.9.2",
     "@nuxt/icon": "^2.6.3",
     "@nuxt/ui": "catalog:nuxt",
+    "@ui-sdk/core": "0.1.0-beta.20",
+    "@ui-sdk/vue": "0.1.0-beta.20",
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/auth": "workspace:*",
     "@vite-hub/comments": "workspace:*",

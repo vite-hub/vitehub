@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Avatar, AvatarFallback } from "@ui-sdk/vue/avatar";
 import type { UIMessage } from "ai";
 
 const message: UIMessage = {
@@ -14,7 +15,7 @@ const message: UIMessage = {
 <template>
   <ChatMessage :message="message" streaming>
     <template #leading>
-      <UAvatar icon="i-lucide-bot" alt="Agent" size="sm" />
+      <Avatar><AvatarFallback><Icon name="i-lucide-bot" aria-label="Agent" /></AvatarFallback></Avatar>
     </template>
   </ChatMessage>
 </template>

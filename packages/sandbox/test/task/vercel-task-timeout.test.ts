@@ -48,11 +48,24 @@ vi.mock("#vitehub-sandbox-task-provider-loader", async () => {
 import { runSandboxTaskRuntime } from "../../src/task/runtime/runtime.ts"
 import { resetSandboxTaskRuntimeState, setSandboxTaskRuntimeConfig, setSandboxTaskRuntimeRegistry } from "../../src/task/runtime/state.ts"
 
-function registerTask(options: { timeout?: number }) {
+function registerTask(options: { timeout?: number }, installs = false) {
   setSandboxTaskRuntimeConfig({ driver: "vercel", token: "token", teamId: "team", projectId: "project" })
   setSandboxTaskRuntimeRegistry({
     slow: {
-      bundle: { entry: "index.mjs", modules: { "index.mjs": "export default () => new Promise(() => {})" } },
+      bundle: {
+        entry: "index.mjs",
+        modules: { "index.mjs": "export default () => new Promise(() => {})" },
+        ...(installs
+          ? {
+              project: {
+                digest: "d".repeat(64),
+                files: { "package.json": { contents: Buffer.from("{\"type\":\"module\"}").toString("base64"), encoding: "base64" as const } },
+                install: { args: ["install"], command: "npm" as const, cwd: "." },
+                packagePath: ".",
+              },
+            }
+          : {}),
+      },
       options,
     },
   })
@@ -76,6 +89,26 @@ describe("Vercel Sandbox Task timeout", () => {
     expect(response[0]?.status).toBe(504)
     expect(response[0]?.cause).toMatchObject({ code: "SANDBOX_TASK_TIMEOUT" })
     expect(vercel.createOptions[0]?.timeout).toBe(31_000)
+  })
+
+  it("gives a task that installs packages 5 more minutes of Sandbox session", async () => {
+    registerTask({ timeout: 1_000 }, true)
+
+    const response = await runSandboxTaskRuntime("slow")
+
+    expect(response[0]?.cause).toMatchObject({ code: "SANDBOX_TASK_TIMEOUT" })
+    expect(vercel.createOptions[0]?.timeout).toBe(331_000)
+  })
+
+  it.each([2_400_000, 2_670_000])("keeps package tasks with timeout %i runnable on Hobby", async (timeout) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    registerTask({ timeout }, true)
+
+    const response = runSandboxTaskRuntime("slow")
+    await vi.waitFor(() => expect(vercel.handlerStarted).toBe(true))
+    expect(vercel.createOptions.map(options => options.timeout)).toEqual([timeout + 330_000, 2_700_000])
+    await vi.advanceTimersByTimeAsync(timeout)
+    await expect(response).resolves.toMatchObject([{ cause: { code: "SANDBOX_TASK_TIMEOUT" } }, undefined])
   })
 
   it("ends a task with no timeout at the 5 minute default with SANDBOX_TASK_TIMEOUT", async () => {

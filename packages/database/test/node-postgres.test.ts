@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineDatabase } from "../src/definition.ts"
 
+import type { Pool } from "pg"
 import type { ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
 const fake = vi.hoisted(() => ({ enabled: true, pools: [] as Array<{ end: ReturnType<typeof vi.fn>, listeners: Record<string, (...args: unknown[]) => void>, options: Record<string, unknown> }> }))
@@ -186,7 +187,7 @@ describe.skipIf(!adminUrl)("driver: \"node-postgres\" on Postgres", () => {
     const { migrateOnStart } = await import("../src/runtime/migrate-on-start.ts")
     const { runWithDatabaseRequestStats } = await import("../src/runtime/request-stats.ts")
     const db = createNodePostgresDatabase({ ...definition, connection: { url } }, { binding: "HYPERDRIVE" })
-    cleanups.push(() => Reflect.get(db, "$client").end())
+    cleanups.push(() => (db.$client as Pool).end())
 
     const migration = { dataLoss: [], hash: "h1", name: "20260101000000_init", statements: ["CREATE TABLE \"notes\" (\"id\" integer PRIMARY KEY, \"title\" text NOT NULL);"], when: 1_767_225_600_000 }
     const log = vi.fn()

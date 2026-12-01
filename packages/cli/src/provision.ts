@@ -5,6 +5,9 @@ import { relative } from "pathe"
 import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { planProvisionSteps, resolveCloudflareProvisionConfig, resolveVercelProvisionConfig } from "@vite-hub/internal/provision"
 
+import { readSetupLinks } from "./setup/link.ts"
+import { resolveVercelTarget } from "./setup/deploy/vercel.ts"
+
 import type { ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliProvision } from "@vite-hub/internal/cli"
 import type { HostCredentials } from "@vite-hub/internal/host-credentials"
 import type {
@@ -83,6 +86,14 @@ export function provisionEnv(env: NodeJS.ProcessEnv, credentials: HostCredential
     }
   }
   return env
+}
+
+export function provisionHostEnv(env: NodeJS.ProcessEnv, credentials: HostCredentials, link?: SetupLink): NodeJS.ProcessEnv {
+  const targetEnv = link?.host === "vercel" && !link.project.id ? { ...env, VERCEL_PROJECT_ID: undefined } : env
+  return provisionEnv(targetEnv, credentials, {
+    ...(link?.account?.id ? { accountId: link.account.id } : {}),
+    ...(link?.project.id ? { projectId: link.project.id } : {}),
+  })
 }
 
 function parseArgs(command: ProvisionCommand, args: string[]): ParsedProvisionArgs {
@@ -179,6 +190,7 @@ async function resolveHost(command: ProvisionCommand, parsed: ParsedProvisionArg
     writeUsage(command, context.stderr)
     return { exitCode: 1 }
   }
+  if (parsed.host === "vercel") link = (await readSetupLinks(context.rootDir)).targets.find(target => target.host === "vercel")
   return { host, ...(link ? { link } : {}) }
 }
 
@@ -186,12 +198,10 @@ function hasHostCredentials(host: ProvisionProvider, env: ProvisionFeatureContex
   return Boolean(host === "cloudflare" ? resolveCloudflareProvisionConfig(env) : resolveVercelProvisionConfig(env))
 }
 
-async function withHostCredentials(host: ProvisionProvider, context: ProvisionFeatureContext, link?: SetupLink): Promise<ProvisionFeatureContext> {
-  const credentials = await resolveHostCredentials(host, { cwd: context.rootDir, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
-  return { ...context, env: provisionEnv(context.env, credentials, {
-    ...(link?.account?.id ? { accountId: link.account.id } : {}),
-    ...(link?.project.id ? { projectId: link.project.id } : {}),
-  }) }
+async function withHostCredentials(host: ProvisionProvider, context: ProvisionFeatureContext, projectRoot: string, link?: SetupLink): Promise<ProvisionFeatureContext> {
+  const credentials = await resolveHostCredentials(host, { cwd: host === "vercel" ? projectRoot : context.rootDir, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
+  const target = host === "vercel" ? await resolveVercelTarget(projectRoot, context.env, link) : link
+  return { ...context, env: provisionHostEnv(context.env, credentials, target) }
 }
 
 async function planProvision(provider: ProvisionProvider, context: ProvisionFeatureContext, steps: readonly ProvisionStep[], json: boolean): Promise<ProvisionPlan> {
@@ -314,7 +324,7 @@ async function runProvision(args: string[], cliContext: ProvisionFeatureContext,
   if ("exitCode" in resolved) return resolved.exitCode
   const { host: provider } = resolved
   const { env = cliContext.env, rootDir, steps } = await load(provider)
-  const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, resolved.link)
+  const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, cliContext.rootDir, resolved.link)
 
   if (!parsed.dryRun && !hasHostCredentials(provider, context.env)) {
     context.stderr.write(`Provision requires ${HOST_CREDENTIALS[provider]}. Dry-run preview does not require credentials (--dry-run).\n`)
@@ -373,7 +383,7 @@ async function runProvisionStatus(args: string[], cliContext: ProvisionFeatureCo
   if ("exitCode" in resolved) return resolved.exitCode
   const { host: provider } = resolved
   const { env = cliContext.env, rootDir, steps } = await load(provider)
-  const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, resolved.link)
+  const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, cliContext.rootDir, resolved.link)
 
   const recorded = (await readProvisionState(context.rootDir))[provider] ?? {}
   const stateFile = provisionStateFile(context.rootDir, context.cwd)

@@ -13,6 +13,7 @@
       "@vite-hub/ui/file-tree": ["./src/file-tree.ts"],
       "@vite-hub/ui/highlight": ["./src/highlight.ts"],
       "@vite-hub/ui/markdown": ["./src/markdown.ts"],
+      "@vite-hub/ui/message-parts": ["./src/message-parts.ts"],
       "@vite-hub/ui/motion": ["./src/motion.ts"]
     }
   },

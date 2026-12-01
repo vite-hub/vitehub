@@ -150,7 +150,7 @@
         },
         {
           "name": "tone",
-          "type": "\"default\" | \"error\" | \"success\" | \"info\" | \"muted\" | undefined",
+          "type": "\"default\" | \"error\" | \"muted\" | \"success\" | \"info\" | undefined",
           "required": false,
           "values": [
             "default",
@@ -815,23 +815,25 @@
       "entries": [
         "."
       ],
-      "source": "src/components/chat.ts",
+      "source": "registry/chat/Chat.vue",
       "props": [
         {
           "name": "edgeThreshold",
           "type": "number | undefined",
-          "required": false
+          "required": false,
+          "default": "8"
         },
         {
           "name": "messages",
-          "type": "readonly UIMessage<unknown, UIDataTypes, UITools>[] | undefined",
+          "type": "readonly xs<unknown, bs, Ts>[] | undefined",
           "required": false,
           "default": "[]"
         },
         {
           "name": "previousItemPeek",
           "type": "number | undefined",
-          "required": false
+          "required": false,
+          "default": "64"
         },
         {
           "name": "scrollButtonLabel",
@@ -841,7 +843,7 @@
         },
         {
           "name": "status",
-          "type": "ChatStatus | undefined",
+          "type": "ta | undefined",
           "required": false,
           "values": [
             "error",
@@ -867,6 +869,7 @@
         "part",
         "reasoning",
         "scroll-button",
+        "scroll-button-icon",
         "source",
         "status",
         "step",
@@ -874,23 +877,29 @@
         "tool"
       ],
       "dataSlots": [
+        "chat",
         "chat-composer",
-        "chat-status"
+        "chat-status",
+        "chat-status-dot",
+        "chat-status-label"
       ],
       "rootDataSlots": [],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "ChatProps",
+        "ChatSlots"
+      ]
     },
     {
       "name": "ChatMessage",
       "entries": [
         "."
       ],
-      "source": "src/components/chat-message.ts",
+      "source": "registry/chat-message/ChatMessage.vue",
       "props": [
         {
           "name": "message",
-          "type": "UIMessage<unknown, UIDataTypes, UITools>",
+          "type": "xs<unknown, bs, Ts>",
           "required": true
         },
         {
@@ -917,28 +926,35 @@
         "text",
         "tool"
       ],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "chat-message"
+      ],
+      "rootDataSlots": [
+        "chat-message"
+      ],
       "dataAttributes": [
         "data-role"
       ],
-      "types": []
+      "types": [
+        "ChatMessageProps",
+        "ChatMessageSlots"
+      ]
     },
     {
       "name": "ChatSession",
       "entries": [
         "."
       ],
-      "source": "src/components/chat-session.ts",
+      "source": "registry/chat-session/ChatSession.vue",
       "props": [
         {
           "name": "session",
-          "type": "ViteHubUISession<UIMessage<unknown, UIDataTypes, UITools>>",
+          "type": "ChatSessionValue",
           "required": true
         },
         {
           "name": "status",
-          "type": "ChatStatus | undefined",
+          "type": "ta | undefined",
           "required": false,
           "values": [
             "error",
@@ -965,18 +981,28 @@
         "part",
         "reasoning",
         "scroll-button",
+        "scroll-button-icon",
         "source",
         "status",
         "step",
         "text",
         "tool"
       ],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "chat-session",
+        "chat-session-header",
+        "chat-session-title"
+      ],
+      "rootDataSlots": [
+        "chat-session"
+      ],
       "dataAttributes": [
         "data-session-id"
       ],
-      "types": []
+      "types": [
+        "ChatSessionProps",
+        "ChatSessionSlots"
+      ]
     },
     {
       "name": "ChoicesInput",
@@ -2271,7 +2297,7 @@
       "entries": [
         "."
       ],
-      "source": "registry/comments/CommentSelectionBar.vue",
+      "source": "src/components/comment-selection-bar.ts",
       "props": [
         {
           "name": "side",
@@ -2306,18 +2332,12 @@
         "suggest-icon"
       ],
       "dataSlots": [
-        "comment-icon",
-        "comment-selection-bar",
-        "comment-selection-bar-action"
+        "comment-selection-bar"
       ],
       "rootDataSlots": [
         "comment-selection-bar"
       ],
-      "dataAttributes": [
-        "data-action",
-        "data-motion-appear",
-        "data-side"
-      ],
+      "dataAttributes": [],
       "types": [
         "CommentSelectionBarProps",
         "CommentSelectionBarEmits",
@@ -3999,11 +4019,11 @@
       "entries": [
         "."
       ],
-      "source": "src/components/message-parts.ts",
+      "source": "registry/message-parts/MessageParts.vue",
       "props": [
         {
           "name": "parts",
-          "type": "UIMessagePart<UIDataTypes, UITools>[]",
+          "type": "Ss<bs, Ts>[]",
           "required": true
         },
         {
@@ -4015,6 +4035,7 @@
       ],
       "events": [],
       "slots": [
+        "*",
         "fallback",
         "file",
         "markdown",
@@ -4032,7 +4053,10 @@
         "message-parts"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "MessagePartsProps",
+        "MessagePartsSlots"
+      ]
     },
     {
       "name": "MessageScroller",
@@ -4040,20 +4064,8 @@
         ".",
         "./headless"
       ],
-      "source": "src/headless/message-scroller.ts",
+      "source": "registry/chat/MessageScroller.vue",
       "props": [
-        {
-          "name": "as",
-          "type": "string | undefined",
-          "required": false,
-          "default": "\"div\""
-        },
-        {
-          "name": "autoScroll",
-          "type": "boolean | undefined",
-          "required": false,
-          "default": "true"
-        },
         {
           "name": "defaultScrollPosition",
           "type": "MessageScrollPosition | undefined",
@@ -4071,6 +4083,12 @@
           "default": "8"
         },
         {
+          "name": "manualScroll",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
           "name": "previousItemPeek",
           "type": "number | undefined",
           "required": false,
@@ -4079,7 +4097,8 @@
       ],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "message-scroller"
@@ -4088,7 +4107,10 @@
         "message-scroller"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "MessageScrollerProps",
+        "MessageScrollerSlots"
+      ]
     },
     {
       "name": "MessageScrollerButton",
@@ -4096,14 +4118,8 @@
         ".",
         "./headless"
       ],
-      "source": "src/headless/message-scroller.ts",
+      "source": "registry/chat/MessageScrollerButton.vue",
       "props": [
-        {
-          "name": "as",
-          "type": "string | Component | undefined",
-          "required": false,
-          "default": "\"button\""
-        },
         {
           "name": "behavior",
           "type": "MessageScrollBehavior | undefined",
@@ -4118,7 +4134,8 @@
       ],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "message-scroller-button"
@@ -4126,10 +4143,11 @@
       "rootDataSlots": [
         "message-scroller-button"
       ],
-      "dataAttributes": [
-        "data-active"
-      ],
-      "types": []
+      "dataAttributes": [],
+      "types": [
+        "MessageScrollerButtonProps",
+        "MessageScrollerButtonSlots"
+      ]
     },
     {
       "name": "MessageScrollerContent",
@@ -4137,14 +4155,8 @@
         ".",
         "./headless"
       ],
-      "source": "src/headless/message-scroller.ts",
+      "source": "registry/chat/MessageScrollerContent.vue",
       "props": [
-        {
-          "name": "as",
-          "type": "string | undefined",
-          "required": false,
-          "default": "\"div\""
-        },
         {
           "name": "items",
           "type": "readonly string[] | undefined",
@@ -4152,15 +4164,16 @@
           "default": "[]"
         },
         {
-          "name": "preserveScrollOnPrepend",
+          "name": "jumpOnPrepend",
           "type": "boolean | undefined",
           "required": false,
-          "default": "true"
+          "default": "false"
         }
       ],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "message-scroller-content"
@@ -4169,7 +4182,9 @@
         "message-scroller-content"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "MessageScrollerContentProps"
+      ]
     },
     {
       "name": "MessageScrollerItem",
@@ -4177,14 +4192,8 @@
         ".",
         "./headless"
       ],
-      "source": "src/headless/message-scroller.ts",
+      "source": "registry/chat/MessageScrollerItem.vue",
       "props": [
-        {
-          "name": "as",
-          "type": "string | undefined",
-          "required": false,
-          "default": "\"div\""
-        },
         {
           "name": "messageId",
           "type": "string",
@@ -4199,7 +4208,8 @@
       ],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "message-scroller-item"
@@ -4207,10 +4217,10 @@
       "rootDataSlots": [
         "message-scroller-item"
       ],
-      "dataAttributes": [
-        "data-message-id"
-      ],
-      "types": []
+      "dataAttributes": [],
+      "types": [
+        "MessageScrollerItemProps"
+      ]
     },
     {
       "name": "MessageScrollerViewport",
@@ -4218,18 +4228,12 @@
         ".",
         "./headless"
       ],
-      "source": "src/headless/message-scroller.ts",
-      "props": [
-        {
-          "name": "as",
-          "type": "string | undefined",
-          "required": false,
-          "default": "\"div\""
-        }
-      ],
+      "source": "registry/chat/MessageScrollerViewport.vue",
+      "props": [],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "message-scroller-viewport"
@@ -4237,9 +4241,7 @@
       "rootDataSlots": [
         "message-scroller-viewport"
       ],
-      "dataAttributes": [
-        "data-at-end"
-      ],
+      "dataAttributes": [],
       "types": []
     },
     {
@@ -4838,7 +4840,7 @@
         },
         {
           "name": "variant",
-          "type": "\"outline\" | \"ghost\" | undefined",
+          "type": "\"ghost\" | \"outline\" | undefined",
           "required": false,
           "values": [
             "ghost",
@@ -5320,7 +5322,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/tool-list.ts",
+      "source": "registry/tool-list/ToolList.vue",
       "props": [
         {
           "name": "calls",
@@ -5329,23 +5331,39 @@
         },
         {
           "name": "tools",
-          "type": "readonly AgentToolInspection[]",
+          "type": "readonly ToolListTool[]",
           "required": true
         }
       ],
       "events": [
         {
           "name": "select",
-          "type": "[name: string]"
+          "type": "[{ tool: ToolListTool; }]"
         }
       ],
-      "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "slots": [
+        "chevron",
+        "icon"
+      ],
+      "dataSlots": [
+        "tool-list",
+        "tool-list-body",
+        "tool-list-chevron",
+        "tool-list-count",
+        "tool-list-icon",
+        "tool-list-row"
+      ],
+      "rootDataSlots": [
+        "tool-list"
+      ],
       "dataAttributes": [
         "data-used"
       ],
-      "types": []
+      "types": [
+        "ToolListProps",
+        "ToolListEmits",
+        "ToolListSlots"
+      ]
     },
     {
       "name": "Trace",

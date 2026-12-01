@@ -4,7 +4,9 @@ import { createInterface } from "node:readline/promises"
 import { appUrlError, findViteHubDevServerUrl } from "@vite-hub/internal/cli"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
-import { callOperation, collectOperationContributions, createOperationRegistry, operationCall, operationCliOptions, operationCliPath, operationInputJsonSchema, operationsOf, parseOperationInput } from "@vite-hub/internal/operations"
+import { loadOperationContributions } from "@vite-hub/internal/operations-vite"
+import { callOperation, collectOperationContributions, createOperationRegistry, operationCall, operationCliOptions, operationCliPath, operationInputJsonSchema, parseOperationInput } from "@vite-hub/internal/operations"
+import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { resolve } from "pathe"
 
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
@@ -13,6 +15,7 @@ import { readConsoleCredential } from "./setup/console-auth.ts"
 
 import type { ViteHubCliCommandNamespace, ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
 import type { AnyOperation, OperationFailure } from "@vite-hub/internal/operations"
+import type { OperationModuleResolution } from "@vite-hub/internal/operations-vite"
 
 type JsonSchema = Record<string, unknown>
 
@@ -28,17 +31,23 @@ interface Flag {
   type: FlagType
 }
 
-/** Reads every contributed operation of the resolved plugins. A module that fails to load is reported on stderr. */
-export async function loadCliOperations(plugins: readonly unknown[], stderr: ViteHubCliContext["stderr"]): Promise<AnyOperation[]> {
+/**
+ * Reads every contributed operation of the resolved plugins. Node imports each module first. When Node cannot load it,
+ * Vite loads it with the resolution of the app, so relative imports without an extension, the aliases, and the tsconfig
+ * paths of the Vite config work. A module that fails to load is reported on stderr.
+ */
+export async function loadCliOperations(plugins: readonly unknown[], resolution: OperationModuleResolution, stderr: ViteHubCliContext["stderr"]): Promise<AnyOperation[]> {
+  const contributions = await collectOperationContributions(await flattenPluginOptions(plugins))
+  const loaded = await loadOperationContributions(contributions, resolution)
   const sources: Array<{ operations: AnyOperation[], plugin: string }> = []
-  for (const contribution of await collectOperationContributions(await flattenPluginOptions(plugins))) {
-    try {
-      const exported = contribution.load ? await contribution.load() : Reflect.get(Object(await import(/* @vite-ignore */ contribution.module)), contribution.export)
-      sources.push({ operations: operationsOf(exported), plugin: contribution.plugin })
+  for (const [index, contribution] of contributions.entries()) {
+    const result = loaded[index]!
+    if (result.status === "fulfilled") {
+      sources.push({ operations: result.value, plugin: contribution.plugin })
+      continue
     }
-    catch (error) {
-      stderr.write(`Could not load the operations of ${contribution.plugin} from ${contribution.module}: ${error instanceof Error ? error.message : String(error)}\n`)
-    }
+    const reason = result.reason instanceof Error ? result.reason.message : String(result.reason)
+    stderr.write(`${formatRuntimeDiagnosticError(cliErrorDiagnostics.CLI_OPERATIONS_LOAD_FAILED({ export: contribution.export, module: contribution.module, plugin: contribution.plugin, reason }))}\n`)
   }
   return createOperationRegistry(sources).list()
 }

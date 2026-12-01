@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { ref } from "vue";
 import { WorkspaceBar, WorkspaceExamples, WorkspaceSidebar, type WorkspaceExample } from "@vite-hub/ui/workspace";
 
@@ -18,7 +19,7 @@ const sidebar = ref(false);
         <WorkspaceExamples v-model="example" :examples />
       </template>
       <template #actions>
-        <UButton color="neutral" variant="outline" size="sm" icon="i-lucide-link" label="Copy link" />
+        <Button data-variant="outline" data-size="sm"><Icon name="i-lucide-link" data-slot="leadingIcon" /><span data-slot="label">Copy link</span></Button>
       </template>
     </WorkspaceBar>
     <WorkspaceSidebar id="bar-example-sidebar" v-model:open="sidebar">

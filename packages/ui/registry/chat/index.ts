@@ -1,0 +1,10 @@
+export { default as Chat } from "./Chat.vue";
+export { default as MessageScroller } from "./MessageScroller.vue";
+export { default as MessageScrollerButton } from "./MessageScrollerButton.vue";
+export { default as MessageScrollerContent } from "./MessageScrollerContent.vue";
+export { default as MessageScrollerItem } from "./MessageScrollerItem.vue";
+export { default as MessageScrollerViewport } from "./MessageScrollerViewport.vue";
+export { chatActivity } from "./activity.ts";
+export { calculatePrependScrollTop, useMessageScroller } from "../../src/headless/message-scroller.ts";
+export type { MessageScrollerContext } from "../../src/headless/message-scroller.ts";
+export type * from "./types.ts";

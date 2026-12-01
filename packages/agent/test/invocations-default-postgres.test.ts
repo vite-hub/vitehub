@@ -113,7 +113,7 @@ describe("default Agent journal on a Postgres default Database", () => {
     try {
       const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
       const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
-      const client: { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> } = Reflect.get(db, "$client")
+      const client = db.$client as { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> }
       for (const statement of await journalMigration()) await client.exec(statement)
       try {
         await nodeServer(db, projectRoot)
@@ -146,7 +146,7 @@ describe("default Agent journal on a Postgres default Database", () => {
     try {
       const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
       const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
-      const client: { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> } = Reflect.get(db, "$client")
+      const client = db.$client as { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> }
       for (const statement of await journalMigration()) await client.exec(statement)
       try {
         const upgradedWithoutPin = await nodeServer(db, projectRoot)
@@ -214,7 +214,7 @@ describe("default Agent journal on a Postgres default Database", () => {
           const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_AGENT_DATABASE_URL" } } }, dialect: "postgresql", driver: "node-postgres", schema: {} })
           const a = createNodePostgresDatabase(definition, { binding: "DB" })
           const b = createNodePostgresDatabase(definition, { binding: "DB" })
-          const pools: Array<{ end: () => Promise<void> }> = [Reflect.get(a, "$client"), Reflect.get(b, "$client")]
+          const pools = [a.$client, b.$client] as Array<{ end: () => Promise<void> }>
           try {
             for (const statement of await journalMigration()) await a.execute(statement.replaceAll('"public".', ""))
             await shareDefaultJournal({ a, b }, projectRoot)

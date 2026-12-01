@@ -6,7 +6,7 @@ import { type DefineComponent, defineComponent, effectScope, h } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import { PromptInput as PromptInputSFC, PromptInputSubmit, PromptInputTextarea, PromptInputToolbar } from "../src/components/prompt-input.ts";
 import type { PromptInputProps } from "../registry/prompt-input/types.ts";
-import { ChatSession } from "../src/components/chat-session.ts";
+import { ChatSession, type ChatSessionValue } from "../src/components/chat-session.ts";
 import { nextPromptFiles } from "../src/internal/prompt-files.ts";
 import { useAgentAttachments } from "../src/composables/attachments.ts";
 
@@ -23,7 +23,7 @@ describe("ChatSession", () => {
       global,
       props: { session },
       slots: {
-        header: ({ session: value }: { session: typeof session }) => h("div", { class: "session-header" }, value.title),
+        header: ({ session: value }: { session: ChatSessionValue }) => h("div", { class: "session-header" }, value.title),
       },
     });
 
