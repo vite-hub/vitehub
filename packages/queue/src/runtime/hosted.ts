@@ -2,9 +2,8 @@ import { waitUntil as vercelWaitUntil } from "@vercel/functions"
 
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
-import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
-import { runQueueHandler } from "../internal/run-handler.ts"
+import { runQueueJob } from "../internal/run-handler.ts"
 
 import { loadQueueClient } from "./client.ts"
 
@@ -16,12 +15,12 @@ function createVercelJobHandler(name: string, definition: QueueDefinition) {
   return async (payload: unknown, metadata?: unknown) => {
     // SAFETY: Vercel supplies this optional delivery metadata shape to queue callbacks.
     const meta = metadata as { deliveryCount?: number, messageId?: string } | undefined
-    checkQueueHandlerResponse(await runQueueHandler(definition, {
+    await runQueueJob(definition, {
       attempts: typeof meta?.deliveryCount === "number" ? meta.deliveryCount : 1,
       id: typeof meta?.messageId === "string" ? meta.messageId : "vercel-message",
       metadata,
       payload,
-    }, name))
+    }, name)
   }
 }
 

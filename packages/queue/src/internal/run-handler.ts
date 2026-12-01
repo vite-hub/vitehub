@@ -2,6 +2,7 @@ import { parseDuration } from "@vite-hub/runtime"
 import { runInRunScopes } from "@vite-hub/runtime/internal/run-scope"
 
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
+import { checkQueueHandlerResponse } from "./handler-response.ts"
 
 import type { QueueDefinition, QueueJob } from "../types.ts"
 
@@ -9,11 +10,23 @@ const defaultQueueTimeout = "15 minutes"
 const maxTimerDelay = 2_147_483_647
 
 /**
- * Runs one attempt of a Queue handler. When the Definition's `timeout` passes, `job.signal` aborts and the attempt
- * fails with `QUEUE_JOB_TIMEOUT`, so the provider frees the slot and retries the job. A handler that ignores the
- * signal keeps running in the background. Returns what the handler returned.
+ * Runs one attempt of a Queue handler inside the run scopes and checks its HTTP response there, so a failed status or a
+ * timeout drops the writes that the attempt staged, such as Workspace writes. When the Definition's `timeout` passes,
+ * `job.signal` aborts and the attempt fails with `QUEUE_JOB_TIMEOUT`, so the provider frees the slot and retries the
+ * job. A handler that ignores the signal keeps running in the background.
  */
-export async function runQueueHandler(definition: QueueDefinition, job: Omit<QueueJob, "signal">, queue: string): Promise<unknown> {
+export async function runQueueJob(definition: QueueDefinition, job: Omit<QueueJob, "signal">, queue: string): Promise<void> {
+  await runInRunScopes(async () => {
+    checkQueueHandlerResponse(await runWithTimeout(definition, job, queue))
+  })
+}
+
+/** Runs one attempt of a Queue handler inside the run scopes, with its timeout. Returns what the handler returned. */
+export function runQueueHandler(definition: QueueDefinition, job: Omit<QueueJob, "signal">, queue: string): Promise<unknown> {
+  return runInRunScopes(() => runWithTimeout(definition, job, queue))
+}
+
+async function runWithTimeout(definition: QueueDefinition, job: Omit<QueueJob, "signal">, queue: string): Promise<unknown> {
   const timeout = definition.timeout ?? defaultQueueTimeout
   const deadline = Date.now() + parseDuration(timeout, "timeout")
   const controller = new AbortController()
@@ -29,7 +42,7 @@ export async function runQueueHandler(definition: QueueDefinition, job: Omit<Que
     }
     arm()
   })
-  const run = runInRunScopes(() => definition.handler({ ...job, signal: controller.signal }))
+  const run = (async () => definition.handler({ ...job, signal: controller.signal }))()
   try {
     return await Promise.race([run, expired])
   }
