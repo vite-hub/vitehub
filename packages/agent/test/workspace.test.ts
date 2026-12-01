@@ -2095,7 +2095,7 @@ describe("defineAgent workspace option", () => {
     expect(events).toEqual([
       { error: undefined, id: "call-1", name: "tool", output: { stdout: "client.py:7: posthog_client = Posthog()" }, type: "tool-result" },
       { id: "workspace-fallback", text: "fallback answer", type: "text-delta" },
-      { reason: "workspace-fallback", type: "finish" },
+      { reason: "stop", type: "finish" },
     ])
     expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
       prompt: expect.stringContaining("User message:\nWhere is Posthog initialized?\n\n"),
@@ -2130,7 +2130,7 @@ describe("defineAgent workspace option", () => {
     expect(events).toEqual([
       { error: undefined, id: "call-1", name: "tool", output: { stdout: "client.py:7: posthog_client = Posthog()" }, type: "tool-result" },
       { id: "workspace-fallback", text: "fallback answer", type: "text-delta" },
-      { reason: "workspace-fallback", type: "finish" },
+      { reason: "stop", type: "finish" },
     ])
   })
 
@@ -2160,7 +2160,7 @@ describe("defineAgent workspace option", () => {
     }
 
     expect(events).toContainEqual({ id: "workspace-fallback", text: "fallback answer", type: "text-delta" })
-    expect(events).toContainEqual({ reason: "workspace-fallback", type: "finish" })
+    expect(events).toContainEqual({ reason: "stop", type: "finish" })
     expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
       prompt: expect.stringContaining("screenshots/login-version-badge-desktop.png"),
     }))
@@ -2190,7 +2190,7 @@ describe("defineAgent workspace option", () => {
     }
 
     expect(events).toContainEqual({ id: "workspace-fallback", text: "fallback answer", type: "text-delta" })
-    expect(events).toContainEqual({ finishReason: "workspace-fallback", type: "finish" })
+    expect(events).toContainEqual({ finishReason: "stop", type: "finish" })
     expect(generateText).toHaveBeenCalledWith(expect.objectContaining({
       prompt: expect.stringContaining("screenshots/login-version-badge-desktop.png"),
     }))
