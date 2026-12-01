@@ -8,6 +8,12 @@ import { useAgent, useChat } from "../src/vue.ts"
 import type { ChatTransport, UIMessage } from "ai"
 import type { AgentChatInit } from "../src/vue.ts"
 
+function deferred<T = void>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 afterEach(() => vi.unstubAllGlobals())
 
 describe("Agent Vue clients", () => {
@@ -480,7 +486,7 @@ describe("Agent Vue clients", () => {
 
   it("stops the submission selected by the pending replay, not the latest submission", async () => {
     vi.stubGlobal("window", {})
-    const replay = Promise.withResolvers<Response>()
+    const replay = deferred<Response>()
     const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
       if (init?.method === "DELETE") return new Response(null, { status: 204 })
       const response = await replay.promise

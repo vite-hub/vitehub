@@ -62,7 +62,9 @@ function isBrowserRuntime(): boolean {
 }
 
 function createReplayTarget() {
-  return { ...Promise.withResolvers<string | undefined>(), stopRequested: false }
+  let resolve!: (value: string | undefined) => void
+  const promise = new Promise<string | undefined>((done) => { resolve = done })
+  return { promise, resolve, stopRequested: false }
 }
 
 export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
