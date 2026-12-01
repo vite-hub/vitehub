@@ -19,7 +19,7 @@ import { promisify } from "node:util"
 import { gunzipSync } from "node:zlib"
 
 const execFileAsync = promisify(execFile)
-const packageNamePattern = /^(?:vite-hub|@vite-hub\/[a-z0-9][a-z0-9._-]*)$/
+const packageNamePattern = /^(?:vite-hub|create-vitehub|@vite-hub\/[a-z0-9][a-z0-9._-]*)$/
 const shaPattern = /^[0-9a-f]{40}$/
 const repository = "https://github.com/vite-hub/vitehub"
 const workflowPath = ".github/workflows/release.yml"
