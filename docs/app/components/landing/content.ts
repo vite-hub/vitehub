@@ -44,7 +44,7 @@ export const heroJobs: readonly {
   path: string;
   code: readonly string[];
   hot: number;
-  providers: Partial<Record<HeroHost, string>>;
+  providers: Partial<Record<HeroHost, { default?: string; configure?: string }>>;
 }[] = [
   {
     id: "kv",
@@ -62,11 +62,11 @@ export const heroJobs: readonly {
     ],
     hot: 4,
     providers: {
-      Cloudflare: "Workers KV",
-      Vercel: "Upstash",
-      Node: "fs-lite, Redis, or Postgres",
-      Netlify: "Upstash or Redis",
-      Deno: "Deno KV",
+      Cloudflare: { default: "Workers KV" },
+      Vercel: { default: "Upstash (with credentials)" },
+      Node: { default: "fs-lite or an existing Postgres Database", configure: "Redis or Upstash" },
+      Netlify: { default: "fs-lite or an existing Postgres Database", configure: "Redis or Upstash" },
+      Deno: { default: "Deno KV" },
     },
   },
   {
@@ -84,11 +84,11 @@ export const heroJobs: readonly {
     ],
     hot: 5,
     providers: {
-      Cloudflare: "D1",
-      Vercel: "libSQL, D1, or Postgres",
-      Node: "SQLite, libSQL, or Postgres",
-      Netlify: "libSQL, D1, or Postgres",
-      Deno: "libSQL, D1, or Postgres",
+      Cloudflare: { default: "D1" },
+      Vercel: { configure: "Hosted libSQL, D1, or Postgres" },
+      Node: { default: "SQLite", configure: "libSQL or Postgres" },
+      Netlify: { configure: "Hosted libSQL, D1, or Postgres" },
+      Deno: { configure: "Hosted libSQL, D1, or Postgres" },
     },
   },
   {
@@ -109,11 +109,11 @@ export const heroJobs: readonly {
     ],
     hot: 4,
     providers: {
-      Cloudflare: "R2",
-      Vercel: "Vercel Blob",
-      Node: "fs or S3",
-      Netlify: "Netlify Blobs",
-      Deno: "S3",
+      Cloudflare: { default: "R2" },
+      Vercel: { default: "Vercel Blob" },
+      Node: { default: "fs", configure: "S3" },
+      Netlify: { default: "Netlify Blobs" },
+      Deno: { configure: "S3" },
     },
   },
   {
@@ -133,15 +133,16 @@ export const heroJobs: readonly {
     ],
     hot: 5,
     providers: {
-      Cloudflare: "Queues",
-      Vercel: "Vercel Queues",
-      Node: "local driver or Postgres",
+      Cloudflare: { default: "Queues" },
+      Vercel: { default: "Vercel Queues" },
+      Node: { default: "Local driver or an existing Postgres Database" },
     },
   },
 ];
 
 export const heroPaneText = {
-  provider: "provider",
+  default: "Default:",
+  configure: "Configure:",
   unsupported: "Not supported",
   experimental: "experimental",
 } as const;

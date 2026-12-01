@@ -45,6 +45,21 @@ describe("landing page", () => {
     expect(heroJobs.find((job) => job.id === "queue")?.providers).not.toHaveProperty("Deno");
   });
 
+  it("labels providers that need app configuration separately from defaults", () => {
+    const [kv, database, blob] = heroJobs;
+    for (const host of ["Node", "Netlify"] as const) {
+      expect(kv?.providers[host]?.default).toBe("fs-lite or an existing Postgres Database");
+      expect(kv?.providers[host]?.configure).toBe("Redis or Upstash");
+    }
+    for (const host of ["Vercel", "Netlify", "Deno"] as const) {
+      expect(database?.providers[host]).toEqual({ configure: "Hosted libSQL, D1, or Postgres" });
+    }
+    expect(blob?.providers.Node).toEqual({ default: "fs", configure: "S3" });
+    expect(blob?.providers.Deno).toEqual({ configure: "S3" });
+    expect(homeMarkdown).toContain("configure hosted libSQL, D1, or Postgres");
+    expect(homeMarkdown).toContain("To use S3 on Node or Deno, configure an S3 store");
+  });
+
   it("lights the Agent lines that each note explains", () => {
     const paths = agentStory.files.map((file) => file.path);
     expect(paths).toEqual(["server/agents/review.ts", "server/api/reviews.get.ts"]);
