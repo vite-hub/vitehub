@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
 import { comarkContent, memory } from "comark-content"
-import type { CacheDriver, ContentGetOptions, ContentOptions, JsonSchema, ParsedSource, Source as ComarkContentSource } from "comark-content"
+import type { CacheDriver, ContentFile, ContentGetOptions, ContentOptions, ContentPlugin, JsonSchema, ParsedSource, Source as ComarkContentSource } from "comark-content"
 import { useSource } from "@vite-hub/source"
 import type { Source, SourceItem, SourceName, SourceRevision } from "@vite-hub/source"
 
@@ -429,6 +429,58 @@ export function contentSource(input: ContentSourceInput, options: ContentSourceO
     Object.defineProperty(source, contentSourceRouteKey, { value: route })
   }
   return source
+}
+
+const versionPart = /^\d+(?:\.\d+)*(?:\.x)?$/
+const droppedPathCharacters = /[^\p{L}\p{N}\p{M}\s$*_+~.()'"!\-:@]+/gu
+
+function withoutComarkPathKeywords(name: string): string {
+  const last = name.split(/[/:]/).pop() ?? ""
+  if (versionPart.test(last)) return last
+  return last.replace(/^\d+\./, "").replace(/^index(\.draft)?$/, "").replace(/\.draft$/, "")
+}
+
+function pathSegmentInAnyScript(name: string): string {
+  return name.normalize().replace(droppedPathCharacters, "").replace(/^[\s-]+|[\s-]+$/g, "").replace(/[\s-]+/g, "-")
+}
+
+function restoreDroppedSegments(file: ContentFile, prefix: string | undefined): void {
+  const name = file.meta.kind === "media" ? `${file.meta.stem}${file.meta.extension}` : file.meta.stem
+  const names = name.split("/").map(withoutComarkPathKeywords).filter(Boolean)
+  const prefixParts = (prefix ?? "").split("/").filter(Boolean)
+  if (file.path.split("/").filter(Boolean).length >= prefixParts.length + names.length) return
+  file.path = `/${[...prefixParts, ...names.map(pathSegmentInAnyScript)].filter(Boolean).join("/")}`.toLowerCase()
+}
+
+function rejectSharedPaths(sourceName: string, files: readonly ContentFile[]): void {
+  const owners = new Map<string, string>()
+  for (const file of files) {
+    const key = `${file.meta.stem}${file.meta.extension}`
+    const owner = owners.get(file.path)
+    if (owner !== undefined) {
+      throw contentErrorDiagnostics.CONTENT_R0003({ message: `[vitehub] Content Source ${JSON.stringify(sourceName)} has two files with the public path ${JSON.stringify(file.path)}: ${JSON.stringify(owner)} and ${JSON.stringify(key)}.` })
+    }
+    owners.set(file.path, key)
+  }
+}
+
+const sourcePathRules: ContentPlugin = {
+  name: "vitehub:source-paths",
+  setup({ hooks }) {
+    hooks.hook("file:parsed", ({ file, source }) => {
+      if (file) restoreDroppedSegments(file, source?.prefix)
+    })
+    hooks.hook("file:bulk:load", rejectSharedPaths)
+  },
+}
+
+/**
+ * Options for the Comark instances of Sources. comark-content 0.5 makes path segments with `slugify`, which removes
+ * names in scripts such as Chinese and Japanese. A path that lost a name keeps it, and two files with one public path
+ * fail the load with `CONTENT_R0003`.
+ */
+export function withSourcePathRules(options: ContentOptions): ContentOptions {
+  return { ...options, plugins: [sourcePathRules, ...options.plugins ?? []] }
 }
 
 /**

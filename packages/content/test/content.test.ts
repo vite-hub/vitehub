@@ -980,6 +980,33 @@ describe("contentSource", () => {
     await expect(contentSource(useSource("duplicate" as any)).keys()).rejects.toThrow("duplicate content path")
   })
 
+  it("fails the load when two files get one public path, and keeps non-Latin file names", async () => {
+    const pages = (...keys: string[]) => ({ keys: () => keys, getItem: (key: string) => `# ${key}\n`, getItemRaw: (key: string) => `# ${key}\n` })
+    const paths = async (...keys: string[]) => {
+      const content = defineContent({ sources: { docs: pages(...keys) } })
+      try {
+        return (await content.list("docs")).map(item => item.path).sort()
+      }
+      finally {
+        await content.dispose()
+      }
+    }
+    await expect(paths("guide.md", "guide/index.md")).rejects.toMatchObject({ code: "CONTENT_R0003", message: expect.stringContaining('"/guide"') })
+    await expect(paths("1.intro.md", "2.intro.md")).rejects.toMatchObject({ code: "CONTENT_R0003", message: expect.stringContaining("2.intro.md") })
+    await expect(paths("Guide.md", "guide.md")).rejects.toMatchObject({ code: "CONTENT_R0003" })
+    await expect(paths("日本語.md", "中文.md")).resolves.toEqual(["/中文", "/日本語"])
+    await expect(paths("guide/index.md", "guide/日本語.md", "guide/中文.md", "guide/привет.md")).resolves.toEqual(["/guide", "/guide/privet", "/guide/中文", "/guide/日本語"])
+    await expect(paths("guide.md", "guide/setup.md")).resolves.toEqual(["/guide", "/guide/setup"])
+    await expect(paths("docs/1.日本語/index.md", "docs/1.日本語/2.設定.md")).resolves.toEqual(["/docs/日本語", "/docs/日本語/設定"])
+    const content = defineContent({ sources: { docs: pages("日本語.md") } })
+    try {
+      expect((await content.get("/日本語"))?.nodes).toEqual(expect.arrayContaining([expect.arrayContaining(["h1"])]))
+    }
+    finally {
+      await content.dispose()
+    }
+  })
+
   it("rejects unsafe public paths", async () => {
     registerSources({
       unsafe: {
