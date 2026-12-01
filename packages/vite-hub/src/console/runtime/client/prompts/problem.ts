@@ -5,8 +5,8 @@ import type { ConsoleDiagnosticCode } from "../../diagnostics"
 import { consoleDiagnostic, isConsoleDiagnosticCode } from "../../diagnostics"
 import type { ConsoleProblem } from "../problem"
 import type { ConsoleProjectProblem } from "../project-link"
+import { consoleKeyPrompt, consoleLinkDocs } from "./connect"
 
-const linkDocs = "https://vitehub.dev/docs/console/get-started#link-a-deployed-app"
 const loopbackDocs = "https://vitehub.dev/docs/console/development#share-a-development-server"
 const keyTask = (code: string, operation: "set" | "replace") => `Fix \`${code}\` in this app: ${operation} the \`VITEHUB_CONSOLE_KEY_<NAME>\` value on its host with the public key shown in its Console link, then restart or redeploy the app.`
 
@@ -30,7 +30,6 @@ function checked(prompt: string): string | undefined {
   return agentPromptProblems(prompt).length ? undefined : prompt
 }
 
-/** A diagnostic that names its fix, such as a server problem, a Setup failure, or a log event. */
 export interface ConsoleFix {
   code?: unknown
   fix?: unknown
@@ -39,9 +38,6 @@ export interface ConsoleFix {
 
 const text = (value: unknown): string | undefined => typeof value === "string" && value.trim() ? value.trim() : undefined
 
-/**
- * Build a Copy prompt with the full diagnostic fix. If it does not pass the prompt rules, show the fix by itself.
- */
 export function consoleFixPrompt(diagnostic: ConsoleFix): string | undefined {
   const code = text(diagnostic.code)
   const fix = text(diagnostic.fix)
@@ -53,15 +49,14 @@ export function consoleFixPrompt(diagnostic: ConsoleFix): string | undefined {
 export function consoleProblemPrompt(problem: Pick<ConsoleProblem, "code" | "docs"> & ConsoleFix): string | undefined {
   const task = (appTasks as Partial<Record<string, string>>)[problem.code]
   if (!task) return isConsoleDiagnosticCode(problem.code) ? undefined : consoleFixPrompt(problem)
-  const docs = linkCodes.has(problem.code) ? linkDocs : problem.code === "CONSOLE_LOOPBACK_ONLY" ? loopbackDocs : problem.docs
+  const docs = linkCodes.has(problem.code) ? consoleLinkDocs : problem.code === "CONSOLE_LOOPBACK_ONLY" ? loopbackDocs : problem.docs
   if (!docs?.startsWith(agentPromptDocsBase)) return undefined
   return checked(agentPrompt({ task, docs }))
 }
 
-export function consoleProjectProblemPrompt(problem: Pick<ConsoleProjectProblem, "code" | "docs" | "fix" | "kind">, linked = false): string | undefined {
-  if (problem.kind === "missing") return agentPrompt({ task: linked
-    ? "Set `console: true` in this app's ViteHub config and set `VITEHUB_CONSOLE_KEY_<NAME>` on its host to the public key shown in its Console link, then redeploy the app."
-    : "Set `console: true` in the ViteHub config of this app and redeploy it.", docs: problem.docs })
+export function consoleProjectProblemPrompt(problem: Pick<ConsoleProjectProblem, "code" | "docs" | "fix" | "kind">, keyVariable?: string | null): string | undefined {
+  if (problem.kind === "missing") return keyVariable !== undefined ? consoleKeyPrompt(keyVariable)
+    : agentPrompt({ task: "Set `console: true` in the ViteHub config of this app and redeploy it.", docs: problem.docs })
   if (problem.kind === "protocol") return agentPrompt({ task: "Update the ViteHub packages of this app with `vitehub update`, then deploy it.", docs: problem.docs })
   if ((problem.kind === "signed" || problem.kind === "failed") && problem.code) return consoleProblemPrompt({ code: problem.code, docs: problem.docs, fix: problem.fix })
   return undefined
@@ -74,9 +69,9 @@ export function consoleHintPrompt(hint: ConsoleDocumentHint): string | undefined
 
 export const promptSamples: Record<string, readonly (readonly unknown[])[]> = {
   consoleProjectProblemPrompt: [
-    [{ kind: "signed", code: "CONSOLE_KEY_UNKNOWN", docs: linkDocs }],
-    [{ kind: "missing", docs: linkDocs }],
-    [{ kind: "missing", docs: linkDocs }, true],
+    [{ kind: "signed", code: "CONSOLE_KEY_UNKNOWN", docs: consoleLinkDocs }],
+    [{ kind: "missing", docs: consoleLinkDocs }],
+    [{ kind: "missing", docs: consoleLinkDocs }, "VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC"],
     [{ kind: "protocol", docs: "https://vitehub.dev/docs/cli/project#update-vitehub-packages" }],
     [{ kind: "failed", code: "CONSOLE_KEY_NOT_CONFIGURED", docs: "https://vitehub.dev/docs/console/signed-requests" }],
   ] satisfies Parameters<typeof consoleProjectProblemPrompt>[],
