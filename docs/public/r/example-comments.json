@@ -1,0 +1,21 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-comments",
+  "type": "registry:block",
+  "title": "Comments example",
+  "description": "A pin, the selection bar, and the toolbar and list of one thread in memory.",
+  "dependencies": [
+    "@vite-hub/comments",
+    "@vite-hub/ui@^0.6.1"
+  ],
+  "registryDependencies": [
+    "@vitehub/comments"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-comments/CommentsExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { createCommentsClient, type CommentThread, type CommentUser } from \"@vite-hub/comments/client\";\nimport { createMemoryTransport } from \"@vite-hub/comments/testing\";\nimport { provideComments, useComments } from \"@vite-hub/ui/headless\";\nimport { ref } from \"vue\";\nimport { CommentList, CommentPin, CommentSelectionBar, CommentToolbar } from \"../comments/index.ts\";\n\nconst ana: CommentUser = { id: \"ana\", name: \"Ana Ruiz\" };\nconst subject = { kind: \"page\", id: \"/\" } as const;\nconst thread: CommentThread = {\n  anchor: { kind: \"page\" },\n  author: ana,\n  createdAt: 1_000,\n  id: \"thread-1\",\n  messages: [{ attachments: [], author: ana, body: \"Check the price on this page.\", createdAt: 1_000, id: \"message-1\", mentions: [], threadId: \"thread-1\" }],\n  n: 1,\n  scope: \"page\",\n  status: \"open\",\n  subject,\n  updatedAt: 1_000,\n};\nconst client = createCommentsClient({ transport: createMemoryTransport({ threads: [thread], user: ana, users: [ana] }), user: ana });\nprovideComments(useComments({ client, hotkey: false, subject }));\n\nconst active = ref(false);\nconst last = ref(\"Nothing yet\");\n</script>\n\n<template>\n  <div data-slot=\"example-comments\" style=\"display: flex; flex-direction: column; gap: 1rem\">\n    <div data-slot=\"example-comments-row\" style=\"display: flex; align-items: center; gap: 1rem; padding-top: 2rem\">\n      <CommentPin :number=\"1\" :author=\"ana\" status=\"open\" excerpt=\"Check the price on this page.\" :active=\"active\" @select=\"active = !active\" />\n      <CommentSelectionBar suggest @comment=\"last = 'Comment'\" @suggest=\"last = 'Suggest'\" />\n    </div>\n    <p data-slot=\"example-comments-last\">{{ last }}</p>\n    <div data-slot=\"example-comments-frame\" style=\"height: 360px; overflow: hidden; position: relative; transform: translateZ(0)\">\n      <CommentToolbar />\n      <CommentList />\n    </div>\n  </div>\n</template>\n"
+    }
+  ]
+}
