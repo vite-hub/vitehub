@@ -242,6 +242,12 @@ describe("labeller preset", () => {
     expect(() => configured({ relabel: "yes" })).toThrow(/relabel must be a boolean/)
   })
 
+  it("passes the Gmail Connection to its Gmail Channel", () => {
+    expect(configured({ connection: "google" }).options.connection).toBe("google")
+    expect(() => configured({ client: async () => ({}), connection: "google" })).toThrow(/takes client or connection, not both/)
+    expect(() => configured({ connection: " " })).toThrow(/connection must be the non-empty name of a Connection/)
+  })
+
   it("keeps cleanup off until rules, apply, live mode, and trashEnabled are all set", async () => {
     const requests: string[] = []
     const client = async (request: { method: string, path: string }) => {
