@@ -12,7 +12,7 @@ import { pathToFileURL } from "node:url"
 import { format } from "node:util"
 
 import { envKey, envOffChecks, envOnChecks, envOtherKeyChecks, seedOwner } from "./env-smoke.mjs"
-import { runChecks, smoke } from "./smoke.mjs"
+import { check, json, request, runChecks, smoke } from "./smoke.mjs"
 
 const root = resolve(import.meta.dirname, "..")
 const wrangler = resolve(root, "../../node_modules/.bin/wrangler")
@@ -26,6 +26,15 @@ const children = []
 const output = []
 const print = text => process.stdout.write(`${text}\n`)
 const printError = text => process.stderr.write(`${text}\n`)
+const signInMethodsPath = "/api/sign-in-methods"
+
+function githubSignIn(expected) {
+  return [`reports GitHub sign-in ${expected ? "on" : "off"}`, async (base) => {
+    const { response, text } = await request(base, signInMethodsPath)
+    check(response.status === 200, `GET ${signInMethodsPath} answered ${response.status}`)
+    check(json(text, signInMethodsPath).github === expected, `GET ${signInMethodsPath} expected github: ${expected}, got ${text}`)
+  }]
+}
 
 function run(command, args, env = {}) {
   const child = spawn(command, args, { cwd: root, detached: true, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] })
@@ -237,18 +246,19 @@ try {
   const server = await hosts[host]()
   let stopServer = await server.start({})
   failures = await smoke(base, print)
+  failures.push(...await runChecks([githubSignIn(false)], [base], print))
   failures.push(...await runChecks(server.extra, [], print))
   const ctx = await seedOwner(server.sql)
   print("\nEnv values off")
   failures.push(...await runChecks(envOffChecks, [base, ctx], print))
   await stopServer()
-  print("\nEnv values on")
-  stopServer = await server.start({ VITEHUB_CONSOLE_ENV_KEY: envKey(), VITEHUB_CONSOLE_ENV_VALUES: "1" })
-  failures.push(...await runChecks(envOnChecks, [base, ctx, server.sql], print))
+  print("\nEnv values on, with canonical GitHub credentials")
+  stopServer = await server.start({ VITEHUB_CONSOLE_ENV_KEY: envKey(), VITEHUB_CONSOLE_ENV_VALUES: "1", VITEHUB_AUTH_GITHUB_CLIENT_ID: "smoke-client", VITEHUB_AUTH_GITHUB_CLIENT_SECRET: "smoke-secret" })
+  failures.push(...await runChecks([githubSignIn(true), ...envOnChecks], [base, ctx, server.sql], print))
   await stopServer()
-  print("\nEnv values on, with another key")
-  stopServer = await server.start({ VITEHUB_CONSOLE_ENV_KEY: envKey(), VITEHUB_CONSOLE_ENV_VALUES: "1" })
-  failures.push(...await runChecks(envOtherKeyChecks, [base, ctx], print))
+  print("\nEnv values on, with another key and conventional GitHub credentials")
+  stopServer = await server.start({ VITEHUB_CONSOLE_ENV_KEY: envKey(), VITEHUB_CONSOLE_ENV_VALUES: "1", GITHUB_CLIENT_ID: "smoke-client", GITHUB_CLIENT_SECRET: "smoke-secret" })
+  failures.push(...await runChecks([githubSignIn(true), ...envOtherKeyChecks], [base, ctx], print))
   await stopServer()
 }
 catch (error) {
