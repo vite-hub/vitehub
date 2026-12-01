@@ -19,7 +19,7 @@ import { invariant, invariantError } from "../invariant.ts"
 
 export { createDefaultCloudflareOutputRoot } from "./cloudflare.ts"
 export { createDefaultVercelOutputRoot } from "./vercel-config.ts"
-export { composeNitroCloudflareProviderOutput } from "./cloudflare-provider-output.ts"
+export { composeNitroCloudflareProviderOutput, finalizeCloudflareQueueConsumers } from "./cloudflare-provider-output.ts"
 export {
   contributeCloudflareProviderOutput,
   contributeProviderRuntime,
@@ -368,8 +368,6 @@ async function appendNetlifyFunctionConfig(outfile: string, config: object | und
   if (!config) return
   const bundled = await readFile(outfile, "utf8")
   const literal = stringifyProviderOutputConfig(config)
-  // Minification keeps the names of functions and classes, so the bundle can declare its own `config`. Netlify also
-  // reads a config that an export list names.
   let exported = `export const config = ${literal}`
   if (await declaresTopLevelBinding(bundled, "config")) {
     const baseName = "vitehubNetlifyFunctionConfig"

@@ -11,45 +11,63 @@ import type { QueueDefinition, VercelQueueCallbackOptions } from "../types.ts"
 
 export const hostedVercelWaitUntil: (promise: Promise<unknown>) => void | undefined = vercelWaitUntil
 
-function createVercelJobHandler(name: string, definition: QueueDefinition) {
+interface VercelDeliveryMetadata {
+  deliveryCount?: number
+  expiresAt?: Date
+  messageId?: string
+}
+
+const vercelMaxRetryDelaySeconds = 3600
+
+function vercelDeliveryMetadata(metadata: unknown): VercelDeliveryMetadata | undefined {
+  // SAFETY: The Vercel SDK supplies this delivery metadata to both callbacks.
+  return metadata as VercelDeliveryMetadata | undefined
+}
+
+function createVercelJobHandler(name: string, definition: QueueDefinition, limit: number) {
   return async (payload: unknown, metadata?: unknown) => {
-    // SAFETY: Vercel supplies this optional delivery metadata shape to queue callbacks.
-    const meta = metadata as { deliveryCount?: number, messageId?: string } | undefined
+    const meta = vercelDeliveryMetadata(metadata)
+    const attempts = meta?.deliveryCount ?? 1
+    if (attempts > limit + 1) return
     await runQueueJob(definition, {
-      attempts: typeof meta?.deliveryCount === "number" ? meta.deliveryCount : 1,
-      id: typeof meta?.messageId === "string" ? meta.messageId : "vercel-message",
+      attempts,
+      id: meta?.messageId ?? "vercel-message",
       metadata,
       payload,
     }, name)
   }
 }
 
-function createVercelCallbackOptions(name: string, definition: QueueDefinition): VercelQueueCallbackOptions {
+function createVercelCallbackOptions(name: string, definition: QueueDefinition, retries: ReturnType<typeof queueRetryPolicy>): VercelQueueCallbackOptions {
   const options = definition.callbackOptions
   const retry = options?.retry
-  const retries = queueRetryPolicy(definition.retries)
   return {
     ...options,
     retry(error, metadata) {
-      // SAFETY: Vercel supplies this optional delivery metadata shape to retry callbacks.
-      const meta = metadata as { deliveryCount?: number, messageId?: string } | undefined
-      const attempts = typeof meta?.deliveryCount === "number" ? Math.max(1, meta.deliveryCount) : 1
+      const meta = vercelDeliveryMetadata(metadata)
+      const attempts = Math.max(1, meta?.deliveryCount ?? 1)
       reportQueueDeliveryError(error, {
         attempts,
-        id: typeof meta?.messageId === "string" ? meta.messageId : "vercel-message",
+        id: meta?.messageId ?? "vercel-message",
         provider: "vercel",
         queue: name,
       })
+
+      if (attempts > retries.limit) return { acknowledge: true }
 
       const directive = retry?.(error, metadata)
       if (directive !== undefined) {
         return directive
       }
 
-      if (isNonRetryableQueueError(error) || attempts > retries.limit) {
+      if (isNonRetryableQueueError(error)) {
         return { acknowledge: true }
       }
-      return { afterSeconds: Math.ceil(retries.delayMs(attempts) / 1000) }
+      const remainingSeconds = meta?.expiresAt
+        ? Math.floor((meta.expiresAt.getTime() - Date.now()) / 1000) - 1
+        : vercelMaxRetryDelaySeconds
+      if (remainingSeconds < 0) return { acknowledge: true }
+      return { afterSeconds: Math.min(Math.ceil(retries.delayMs(attempts) / 1000), vercelMaxRetryDelaySeconds, remainingSeconds) }
     },
   }
 }
@@ -61,7 +79,8 @@ export async function handleHostedVercelQueueCallback(request: Request, name: st
     throw queueErrorDiagnostics.QUEUE_DRIVER_MISMATCH({ driver: queue.provider, expected: "vercel" })
   }
 
-  const result = await queue.callback(createVercelJobHandler(name, definition), createVercelCallbackOptions(name, definition))(request)
+  const retries = queueRetryPolicy(definition.retries)
+  const result = await queue.callback(createVercelJobHandler(name, definition, retries.limit), createVercelCallbackOptions(name, definition, retries))(request)
   if (result instanceof Response) return result
   return result === undefined ? new Response(null, { status: 204 }) : Response.json(result)
 }

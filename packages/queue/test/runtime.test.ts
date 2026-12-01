@@ -20,7 +20,7 @@ import { createVercelQueueRuntimeClient } from "../src/internal/runtime/vercel-c
 import { resolveVercelQueueRegion } from "../src/internal/vercel-region.ts"
 import { enterQueueRuntimeEvent, getQueueRuntimeClientFactory, getQueueRuntimeEvent, loadQueueDefinition, missingQueueDefinitionError, runWithQueueRuntimeEvent, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 
-import type { VercelQueueCallbackOptions, VercelQueueSDK } from "../src/types.ts"
+import type { QueueDefinition, VercelQueueCallbackOptions, VercelQueueSDK } from "../src/types.ts"
 
 const { send: sendQueue, defer: deferQueue } = dynamicQueue
 
@@ -1407,6 +1407,7 @@ describe("vercel provider", () => {
     [{ limit: 3 }, 4, { acknowledge: true }],
     [{ limit: 3 }, 3, { afterSeconds: 40 }],
     [{ backoff: "constant", delay: "1m", limit: 10 }, 5, { afterSeconds: 60 }],
+    [{ delay: "2h", limit: 1 }, 1, { afterSeconds: 3600 }],
   ] as const)("follows retries %j on Vercel after delivery %s", async (retries, deliveryCount, directive) => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const definition = { handler: async () => { throw new Error("SMTP down") }, retries }
@@ -1423,6 +1424,49 @@ describe("vercel provider", () => {
     const result = await handleHostedVercelQueueCallback(new Request("https://example.com"), "welcome", definition)
 
     expect(await result.json()).toEqual(directive)
+  })
+
+  it.each([
+    { deliveryCount: 1, expiresIn: 7200, limit: 1, retrySeconds: 3600 },
+    { deliveryCount: 1, expiresIn: 60, limit: 1, retrySeconds: 59 },
+    { deliveryCount: 1, expiresIn: 0, limit: 1, retrySeconds: undefined },
+    { deliveryCount: 2, expiresIn: 7200, limit: 0, retrySeconds: undefined },
+  ])("bounds Vercel SDK leases and redeliveries (%j)", async ({ deliveryCount, expiresIn, limit, retrySeconds }) => {
+    const now = new Date("2026-01-01T00:00:00Z")
+    vi.spyOn(Date, "now").mockReturnValue(now.getTime())
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }))
+    const sdk = await vi.importActual<typeof import("@vercel/queue")>("@vercel/queue")
+    Object.defineProperty(globalThis, "__vitehubVercelQueue", { configurable: true, value: sdk })
+    process.env.VERCEL_QUEUE_BASE_URL = "https://broker.example.com"
+    process.env.VERCEL_QUEUE_TOKEN = "test-token"
+    const handler = vi.fn(async () => { throw new Error("SMTP down") })
+    const definition = { handler, retries: { delay: "2h", limit } } satisfies QueueDefinition
+    setQueueRuntimeConfig({ driver: "vercel", region: "iad1" }, createVercelQueueRuntimeClient)
+    setQueueRuntimeRegistry({ welcome: async () => ({ default: definition }) })
+
+    const request = new Request("https://example.com", {
+      body: "{}",
+      headers: {
+        "ce-type": "com.vercel.queue.v2beta",
+        "ce-vqsconsumergroup": "welcome",
+        "ce-vqsdeliverycount": String(deliveryCount),
+        "ce-vqsexpiresat": new Date(now.getTime() + expiresIn * 1000).toISOString(),
+        "ce-vqsmessageid": "message-1",
+        "ce-vqsqueuename": "welcome",
+        "ce-vqsreceipthandle": "receipt-1",
+        "content-type": "application/json",
+      },
+      method: "POST",
+    })
+    const result = await handleHostedVercelQueueCallback(request, "welcome", definition)
+
+    expect(result.status).toBe(200)
+    expect(handler).toHaveBeenCalledTimes(deliveryCount > limit + 1 ? 0 : 1)
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(fetch.mock.calls[0]?.[1]).toMatchObject(retrySeconds === undefined
+      ? { method: "DELETE" }
+      : { body: JSON.stringify({ visibilityTimeoutSeconds: retrySeconds }), method: "PATCH" })
   })
 
   it("preserves an explicit Vercel retry directive", async () => {

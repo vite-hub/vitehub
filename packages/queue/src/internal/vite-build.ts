@@ -121,7 +121,7 @@ function isQueueRetriesLimit(value: unknown): value is number {
 }
 
 /**
- * Reads `maxBatchSize` and `retries.limit` from `export default defineQueue({ ... })`. The Cloudflare consumer is
+ * Reads `maxBatchSize` and `retries.limit` from a default-exported Queue Definition. The Cloudflare consumer is
  * configured at build time, so the build fails when it cannot prove a value: a spread or computed key in those options,
  * a value that is not a number literal, or the option on a `defineQueue()` call that is not the default export.
  */
@@ -134,22 +134,35 @@ export function readQueueConsumerOptions(file: string, { argumentExpression, def
     throw queueErrorDiagnostics.QUEUE_RETRIES_LIMIT_INVALID({ where: file })
   }
   const exported = defaultExportExpression(module)
+  const names = new Set(["defineQueue"])
+  for (const statement of module.program.body) {
+    if (statement.type !== "ImportDeclaration") continue
+    for (const specifier of statement.specifiers) {
+      if (specifier.type === "ImportSpecifier" && specifier.imported.type === "Identifier" && specifier.imported.name === "defineQueue") {
+        names.add(specifier.local.name)
+      }
+    }
+  }
   const consumer: CloudflareQueueConsumerOptions = {}
-  for (const call of findCalls(module, ["defineQueue"])) {
-    const options = argumentExpression(call.arguments[0])
+  const calls = findCalls(module, names)
+  const definitions = calls.map(call => ({ options: argumentExpression(call.arguments[0]), exported: call === exported }))
+  if (exported?.type === "ObjectExpression") definitions.push({ options: exported, exported: true })
+  for (const definition of definitions) {
+    const { options } = definition
     if (options?.type !== "ObjectExpression") return invalidBatchSize()
     const properties = objectProperties(options)
     if (properties.some(property => property.key === undefined || property.computed)) return invalidBatchSize()
-    const maxBatchSize = readLiteral(properties, "maxBatchSize", isQueueMaxBatchSize, call === exported, invalidBatchSize)
+    const maxBatchSize = readLiteral(properties, "maxBatchSize", isQueueMaxBatchSize, definition.exported, invalidBatchSize)
     if (maxBatchSize !== undefined) consumer.max_batch_size = maxBatchSize
     const retries = properties.findLast(candidate => candidate.key === "retries")
     if (!retries) continue
     if (retries.node.type !== "Property" || retries.node.kind !== "init" || retries.node.method || retries.value?.type !== "ObjectExpression") return invalidRetries()
     const retryProperties = objectProperties(retries.value)
     if (retryProperties.some(property => property.key === undefined || property.computed)) return invalidRetries()
-    const limit = readLiteral(retryProperties, "limit", isQueueRetriesLimit, call === exported, invalidRetries)
+    const limit = readLiteral(retryProperties, "limit", isQueueRetriesLimit, definition.exported, invalidRetries)
     if (limit !== undefined) consumer.max_retries = limit
   }
+  if (!definitions.some(definition => definition.exported)) return invalidRetries()
   return consumer
 }
 

@@ -765,9 +765,9 @@ describe("local queue delivery with hosted provider rules", () => {
     }
   })
 
-  it("waits longer after each failed write of the job file, also with a retry delay of 0", async () => {
+  it.each(["0s", "12h"] as const)("retries job file writes independently of the handler delay %s", async (delay) => {
     const handler = vi.fn(async () => {})
-    const engine = rulesEngine("cloudflare", { welcome: { handler, retries: { delay: "0s" } } })
+    const engine = rulesEngine("cloudflare", { welcome: { handler, retries: { delay } } })
     const actual = (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).writeFile
     let failures = 0
     vi.mocked(writeFile).mockImplementation(async (path, data, options) => {
@@ -780,7 +780,7 @@ describe("local queue delivery with hosted provider rules", () => {
     try {
       await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
       await new Promise(resolve => setTimeout(resolve, 300))
-      expect(failures).toBeGreaterThan(0)
+      expect(failures).toBeGreaterThan(1)
       expect(failures).toBeLessThan(10)
       expect(handler).not.toHaveBeenCalled()
     }

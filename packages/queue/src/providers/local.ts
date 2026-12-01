@@ -333,7 +333,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       if (job.state === "pending") {
         const failures = (storeFailures.get(job) ?? 0) + 1
         storeFailures.set(job, failures)
-        job.availableAt = Date.now() + Math.max(retries.delayMs(Math.max(1, job.attempts)), storeRetryDelayMs(failures))
+        job.availableAt = Math.max(job.availableAt, Date.now() + storeRetryDelayMs(failures))
       }
       console.error(`[vitehub:queue] The local provider cannot update the job file in ${base}.`, storeError)
     }

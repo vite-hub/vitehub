@@ -1,4 +1,5 @@
 import { mergeProviderOutputConfig } from "./provider-output-config.ts"
+import { collapseWranglerConfigFile, wranglerEntrySpecs } from "./wrangler-bindings.ts"
 import type { CloudflareProviderOutputValue, ProviderOutputCatalog } from "./provider-output-catalog.ts"
 import { internalErrorDiagnostics } from "../error-diagnostics.ts"
 import { cloneRecord } from "../object.ts"
@@ -37,10 +38,6 @@ function cloneProviderValue(value: unknown): unknown {
   return value
 }
 
-/**
- * The incoming entries that the app config does not have yet. An entry that the app already has must agree on
- * `conflictKeys`, and on each of `setKeys` that the incoming entry sets, because the app's entry is the one that stays.
- */
 function compatibleEntries<T extends Record<string, unknown>>(existing: unknown, incoming: T[] | undefined, identityKey: keyof T & string, conflictKeys: Array<keyof T & string>, owner: string, setKeys: Array<keyof T & string> = []): T[] {
   const current = Array.isArray(existing) ? existing.map(cloneProviderRecord) : []
   return (incoming ?? []).filter((entry) => {
@@ -58,6 +55,25 @@ function compatibleEntries<T extends Record<string, unknown>>(existing: unknown,
       throw internalErrorDiagnostics.INTERNAL_B0001({ message: `[vitehub] The Cloudflare ${identityKey} ${JSON.stringify(identity)} in the app's Wrangler config has ${differentKey} ${JSON.stringify(match[differentKey]) ?? "unset"}, but ${owner} sets ${JSON.stringify(entry[differentKey])}. Remove the entry from the Wrangler config, because ViteHub writes it, or give it the same value.` })
     }
     return false
+  })
+}
+
+export async function finalizeCloudflareQueueConsumers(serverDir: string, consumers: NonNullable<NonNullable<CloudflareProviderOutputValue["queues"]>["consumers"]>): Promise<void> {
+  const expected = new Map(consumers.filter(consumer => consumer.max_retries !== undefined).map(consumer => [consumer.queue, consumer]))
+  await collapseWranglerConfigFile(serverDir, {
+    specs: wranglerEntrySpecs.filter(spec => spec.path[0] === "queues" && spec.path[1] === "consumers"),
+    validate(wrangler) {
+      const environments = cloneRecord(wrangler.env)
+      for (const config of [wrangler, ...Object.values(environments).map(cloneRecord)]) {
+        const queues = cloneRecord(config.queues)
+        if (!Array.isArray(queues.consumers)) continue
+        for (const entry of queues.consumers) {
+          const consumer = cloneRecord(entry)
+          const definition = typeof consumer.queue === "string" ? expected.get(consumer.queue) : undefined
+          if (definition) compatibleEntries([consumer], [definition], "queue", [], "queue", ["max_retries"])
+        }
+      }
+    },
   })
 }
 
