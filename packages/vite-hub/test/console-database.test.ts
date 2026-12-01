@@ -66,6 +66,38 @@ beforeEach(async () => {
 });
 
 describe("Console database inspection", () => {
+  it.each(["sqlite", "d1"])("orders tied rows by an unshadowed rowid on %s", async (driver) => {
+    const worker = driver === "d1" ? new Miniflare({ d1Databases: ["DB"], modules: true, script: "export default {}" }) : undefined;
+    try {
+      const client = worker ? undefined : createClient({ url: "file::memory:" });
+      if (client) clients.push(client);
+      const db = worker ? drizzleD1(await worker.getD1Database("DB")) : drizzle({ client: client! });
+      const tickets = sqliteTable("tickets", { rowid: text("ROWID"), id: integer("id"), key: text("key").primaryKey() });
+      await db.run(sql`create table tickets (ROWID text, id integer, key text primary key)`);
+      await db.run(sql`insert into tickets (ROWID, id) values ('same', 3), ('same', 1), ('same', 2)`);
+      installConsoleDatabase("/project", { default: { db, schema: { tickets } } }, ["default"]);
+      const ids = [];
+      for (let offset = 0; offset < 3; offset++) {
+        const page = await browseConsoleDatabase({ direction: "desc", limit: 1, offset, sort: "rowid", table: "tickets" });
+        ids.push(page.rows[0]?.id?.value);
+      }
+      expect(ids).toEqual(["2", "1", "3"]);
+    } finally {
+      await worker?.dispose();
+    }
+  });
+
+  it("keeps primary key order on a SQLite table without rowid", async () => {
+    const client = createClient({ url: "file::memory:" });
+    clients.push(client);
+    const tickets = sqliteTable("tickets", { status: text("status"), id: integer("id").primaryKey() });
+    await client.execute("create table tickets (status text, id integer primary key) without rowid");
+    await client.execute("insert into tickets values ('open', 3), ('open', 1), ('open', 2)");
+    installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema: { tickets } } }, ["default"]);
+    const page = await browseConsoleDatabase({ limit: 2, sort: "status", table: "tickets" });
+    expect(page.rows.map(row => row.id?.value)).toEqual(["1", "2"]);
+  });
+
   it("serves local table and row operations with Setup-only navigation", async () => {
     installConsoleSections("/project", ["setup", "databases"], ["setup"]);
     installConsoleDatabase("/project", { default: await database() }, ["default"]);

@@ -143,27 +143,60 @@ describe("Console database inspection on Postgres", () => {
   });
 
   it.each([
-    ["a primary key", "id serial primary key", pgTable("tickets", { id: serial("id").primaryKey(), status: text("status").notNull() })],
-    ["no primary key", "id integer not null", pgTable("tickets", { id: integer("id").notNull(), status: text("status").notNull() })],
-  ])("shows every row once across sorted pages of a table with %s", async (_name, idColumn, tickets) => {
+    ["a primary key", "id serial primary key", pgTable("tickets", { id: serial("id").primaryKey(), status: text("status").notNull() }), ""],
+    ["no primary key", "id integer not null", pgTable("tickets", { id: integer("id").notNull(), status: text("status").notNull() }), ""],
+    ["partitions", "id integer not null", pgTable("tickets", { id: integer("id").notNull(), status: text("status").notNull() }), `
+      partition by range (id);
+      create table tickets_first partition of tickets for values from (1) to (151);
+      create table tickets_last partition of tickets for values from (151) to (301)
+    `],
+    ["inherited rows", "id integer primary key, source text", pgTable("tickets", { id: integer("id").primaryKey(), source: text("source"), status: text("status").notNull() }), `
+      ; create table tickets_child () inherits (tickets)
+    `],
+  ])("shows every row once across sorted pages with %s", async (name, idColumn, tickets, setup) => {
     const client = new PGlite();
     clients.push(client);
     await client.exec(`
-      create table tickets (${idColumn}, status text not null);
+      create table tickets (${idColumn}, status text not null) ${setup};
+      ${name === "inherited rows" ? `
+        insert into tickets_child (id, status, source) select n, (array['open', 'pending', 'closed'])[n % 3 + 1], 'child' from generate_series(1, 150) as n;
+        insert into tickets (id, status, source) select n, (array['open', 'pending', 'closed'])[n % 3 + 1], 'parent' from generate_series(1, 150) as n;
+      ` : `
       insert into tickets (id, status) select n, (array['open', 'pending', 'closed'])[n % 3 + 1] from generate_series(1, 300) as n;
+      `}
     `);
     installConsoleSections("/project", ["databases"], ["databases"]);
     installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema: { tickets } } }, ["default"]);
 
     for (const direction of ["asc", "desc"] as const) {
       const ids: string[] = [];
-      for (let offset = 0; offset < 300; offset += 50) {
-        const page = await browseConsoleDatabase({ direction, limit: 50, offset, sort: "status", table: "tickets" });
+      const limit = setup ? 11 : 50;
+      for (let offset = 0; offset < 300; offset += limit) {
+        const page = await browseConsoleDatabase({ direction, limit, offset, sort: "status", table: "tickets" });
         expect(page.total).toBe(300);
-        ids.push(...page.rows.map(row => row.id!.value));
+        ids.push(...page.rows.map(row => `${row.id!.value}:${row.source?.value ?? ""}`));
       }
       expect(ids).toHaveLength(300);
       expect(new Set(ids).size).toBe(300);
     }
+  });
+
+  it.each([false, true])("browses with column-only grants (unique constraint: %s)", async (unique) => {
+    const client = new PGlite();
+    clients.push(client);
+    const tickets = pgTable("tickets", { status: text("status").notNull(), id: integer("id").notNull() });
+    await client.exec(`
+      create table tickets (status text not null, id integer not null ${unique ? "unique" : ""});
+      insert into tickets values ('pending', 1), ('open', 3), ('open', 2);
+      create role reader;
+      grant select (status, id) on tickets to reader;
+      set role reader;
+    `);
+    installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema: { tickets } } }, ["default"]);
+    const page = await browseConsoleDatabase({ table: "tickets" });
+    expect(page.rows.map(row => row.status!.value)).toEqual(unique ? ["pending", "open", "open"] : ["open", "open", "pending"]);
+    const sorted = await browseConsoleDatabase({ sort: "status", table: "tickets" });
+    expect(sorted.rows.map(row => row.status!.value)).toEqual(["open", "open", "pending"]);
+    if (unique) expect(sorted.rows.map(row => row.id!.value)).toEqual(["2", "3", "1"]);
   });
 });

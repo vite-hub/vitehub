@@ -28,7 +28,7 @@ describe("console database cross-realm values", () => {
       // eslint-disable-next-line unicorn/no-thenable -- Drizzle query builders are thenable and this fixture exercises that contract.
       then(resolve: (value: unknown) => unknown) { return resolve([{ value: 1 }]) },
     }
-    const db = { select: () => query } as unknown as RuntimeDatabaseEntry<Record<string, unknown>>["db"]
+    const db = { all: async () => [], select: () => query } as unknown as RuntimeDatabaseEntry<Record<string, unknown>>["db"]
     installConsoleDatabase("/project", { default: { db, schema: { items } } }, ["default"])
     const result = await browseConsoleDatabase({ table: "items" })
     expect(result.rows[0]).toMatchObject({

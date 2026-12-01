@@ -87,6 +87,52 @@ function tableConfig(table: PgTable | SQLiteTable): DatabaseTableConfig {
   return is(table, PgTable) ? getPgTableConfig(table) : getSQLiteTableConfig(table)
 }
 
+type SQLiteDatabase = Extract<ConsoleDatabaseEntry["db"], { run: unknown }>
+type PostgresDatabase = Extract<ConsoleDatabaseEntry, { db: { execute: unknown } }>["db"]
+
+async function postgresTieBreakers(db: PostgresDatabase, table: PgTable, config: DatabaseTableConfig, primary: Column[]) {
+  const qualifiedName = [config.schema, config.name].filter(name => name !== undefined)
+    .map(name => `"${name.replaceAll('"', '""')}"`).join(".")
+  const [relation] = await db.select({
+    localKeys: sql<boolean>`relation.relkind <> 'r' or not exists (
+      select 1 from pg_catalog.pg_inherits where inhparent = relation.oid
+    )`,
+    physicalKey: sql<boolean>`relation.relkind in ('r', 'p', 'm')
+      and has_column_privilege(relation.oid, 'tableoid', 'SELECT')
+      and has_column_privilege(relation.oid, 'ctid', 'SELECT')`,
+  }).from(sql`pg_catalog.pg_class as relation where relation.oid = to_regclass(${qualifiedName})`)
+
+  if (!relation || (relation.localKeys && primary.length)) return primary
+  if (relation.physicalKey) return [...primary, sql`tableoid`, sql`ctid`]
+  if (!relation.localKeys) return primary
+
+  const [key] = await db.select({ columns: sql<string[]>`array_agg(attribute.attname::text order by key_column.position)` })
+    .from(sql`pg_catalog.pg_index as key_index
+      cross join lateral unnest(key_index.indkey) with ordinality as key_column(number, position)
+      left join pg_catalog.pg_attribute as attribute
+        on attribute.attrelid = key_index.indrelid and attribute.attnum = key_column.number
+      where key_index.indrelid = to_regclass(${qualifiedName})
+        and key_index.indisunique and key_index.indisvalid and key_index.indpred is null
+        and key_column.position <= key_index.indnkeyatts
+      group by key_index.indexrelid
+      having bool_and(coalesce(attribute.attnotnull and has_column_privilege(attribute.attrelid, attribute.attnum, 'SELECT'), false))
+      order by key_index.indexrelid limit 1`)
+  return key?.columns.map(name => config.columns.find(column => column.name === name) ?? sql`${table}.${sql.identifier(name)}`) ?? primary
+}
+
+async function sqliteTieBreakers(db: SQLiteDatabase, config: DatabaseTableConfig, primary: Column[]) {
+  const tables = await db.all<{ schema: string, type: string, wr: number }>(sql`pragma table_list(${sql.identifier(config.name)})`)
+  const table = tables.find(candidate => candidate.schema === "temp")
+    ?? tables.find(candidate => candidate.schema === "main")
+    ?? tables[0]
+  if (!table || table.type !== "table" || table.wr) return primary
+
+  const columns = await db.all<{ name: string }>(sql`pragma ${sql.identifier(table.schema)}.table_xinfo(${sql.identifier(config.name)})`)
+  const names = new Set(columns.map(column => column.name.toLowerCase()))
+  const rowid = ["rowid", "_rowid_", "oid"].find(name => !names.has(name))
+  return rowid ? [...primary, sql.identifier(rowid)] : primary
+}
+
 function indexColumnName(column: object | undefined): string | undefined {
   return column && "name" in column && typeof column.name === "string" ? column.name : undefined
 }
@@ -299,15 +345,11 @@ export async function browseConsoleDatabase(query: ConsoleDatabaseQuery): Promis
     const config = tableConfig(entry.table)
     const primaryColumns = [...new Set([...config.columns.filter(column => column.primary), ...config.primaryKeys.flatMap(key => key.columns)])]
     const sortColumn = entry.columns.find(([key]) => key === sort)?.[1]
-    const tieBreakers: Array<Column | SQL> = primaryColumns.length
-      ? primaryColumns.filter(column => column !== sortColumn)
-      : [postgres ? sql`ctid` : sql`rowid`]
     const order = direction === "desc" ? desc : asc
-    const orderBy = [...(sortColumn ? [sortColumn] : []), ...tieBreakers].map(column => order(column))
     // SAFETY: A Definition has one dialect, so a Postgres table comes with a Postgres database. The Postgres and SQLite
     // query builders take the same select, where, orderBy, limit, and offset calls, so the SQLite types describe both.
     const databaseDriver = database.db
-    const db = databaseDriver as Extract<ConsoleDatabaseEntry["db"], { run: unknown }>
+    const db = databaseDriver as SQLiteDatabase
     const table = entry.table as SQLiteTable
     let rowsQuery = db.select().from(table).$dynamic()
     let countQuery = db.select({ value: count() }).from(table).$dynamic()
@@ -315,12 +357,19 @@ export async function browseConsoleDatabase(query: ConsoleDatabaseQuery): Promis
       rowsQuery = rowsQuery.where(conditions)
       countQuery = countQuery.where(conditions)
     }
-    rowsQuery = rowsQuery.orderBy(...orderBy)
     const tableName = entry.name
-    const [selectedRows, totals] = await Promise.all([
-      rowsQuery.limit(limit).offset(offset),
-      countQuery,
-    ]).catch((error: unknown) => {
+    const readPage = async () => {
+      const tieBreakers = is(entry.table, PgTable)
+        ? await postgresTieBreakers(databaseDriver as PostgresDatabase, entry.table, config, primaryColumns)
+        : await sqliteTieBreakers(db, config, primaryColumns)
+      const orderColumns = [...new Set([sortColumn, ...tieBreakers].filter(column => column !== undefined))]
+      if (!orderColumns.length && entry.columns[0]) orderColumns.push(entry.columns[0][1])
+      return await Promise.all([
+        rowsQuery.orderBy(...orderColumns.map(column => order(column))).limit(limit).offset(offset),
+        countQuery,
+      ])
+    }
+    const [selectedRows, totals] = await readPage().catch((error: unknown) => {
       if (isMissingTableError(error, postgres)) {
         throw consoleHttpError(409, viteHubErrorDiagnostics.DATABASE_TABLE_MISSING({
           database: requestedDatabase,
