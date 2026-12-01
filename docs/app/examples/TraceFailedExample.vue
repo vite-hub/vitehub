@@ -40,7 +40,7 @@ const run: TraceRunView = {
     <template #step="{ step }">
       <div class="flex items-center justify-between gap-3 text-sm">
         <span class="flex items-center gap-2">
-          <UIcon
+          <Icon
             :name="step.status === 'failed' ? 'i-lucide-circle-x' : 'i-lucide-circle-check'"
             class="size-4 text-muted"
             aria-hidden="true"
