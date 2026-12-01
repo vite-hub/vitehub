@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button"
 import { webContainer, Workspace, type WorkspaceExample, type WorkspaceSlotProps, type WorkspaceStep } from "@vite-hub/ui/workspace"
 import { fetchSnapshot } from "@vite-hub/web-container"
 import { docsAppPath } from "#docs/navigation"
@@ -133,7 +134,7 @@ const guideComponents = { pre: DocsLearnCodePre, DocsLearnFile }
 </script>
 
 <template>
-  <div class="vh-docs-workspace" :data-path="response.page.path">
+  <div class="vh-docs-workspace ui-sdk" :data-path="response.page.path">
     <Workspace
       v-model:open="open"
       v-model:selected="selected"
@@ -151,20 +152,20 @@ const guideComponents = { pre: DocsLearnCodePre, DocsLearnFile }
         <p v-if="tutorial.page !== response.page.path" class="mb-4 text-sm text-muted">
           <NuxtLink :to="tutorial.page" class="hover:text-highlighted">Read in the docs</NuxtLink>
         </p>
-        <UPageBody prose class="docs-content docs-tutorial-content !my-0 !px-0 !pb-0">
+        <div class="docs-content docs-tutorial-content">
           <DocsMarkdown :key="step" :document="{ nodes: guideNodes, toc: [] }" :components="guideComponents" />
-        </UPageBody>
+        </div>
       </template>
 
       <template #bar-actions="{ guard }">
-        <UButton color="neutral" variant="outline" label="Solve" icon="i-lucide-wand-sparkles" @click="solve(guard)" />
+        <Button data-variant="outline" data-size="sm" @click="solve(guard)"><Icon name="i-lucide-wand-sparkles" data-slot="leadingIcon" /><span data-slot="label">Solve</span></Button>
       </template>
 
       <template v-if="pendingStep !== undefined" #banner>
         <div class="vh-docs-learn-bar" role="status">
           <span class="min-w-0 flex-1">You changed {{ edited.length === 1 ? "1 file" : `${edited.length} files` }}. Step {{ pendingStep + 1 }} has its own version.</span>
-          <UButton size="xs" color="neutral" variant="outline" :label="`Load step ${pendingStep + 1}`" @click="loadPending" />
-          <UButton size="xs" color="neutral" variant="ghost" label="Keep mine" @click="keepMine" />
+          <Button data-variant="outline" data-size="xs" @click="loadPending"><span data-slot="label">Load step {{ pendingStep + 1 }}</span></Button>
+          <Button data-variant="ghost" data-size="xs" @click="keepMine"><span data-slot="label">Keep mine</span></Button>
         </div>
       </template>
 
@@ -175,9 +176,9 @@ const guideComponents = { pre: DocsLearnCodePre, DocsLearnFile }
 
       <!-- Without the workspace, such as on a phone, the page is the whole lesson. -->
       <template #fallback>
-        <UPageBody prose class="docs-content docs-tutorial-content !px-0 !pb-0">
+        <div class="docs-content docs-tutorial-content mt-8">
           <DocsMarkdown :document="lessonDocument" />
-        </UPageBody>
+        </div>
       </template>
     </Workspace>
   </div>
