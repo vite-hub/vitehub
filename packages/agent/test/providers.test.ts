@@ -22752,9 +22752,8 @@ describe("server helpers", () => {
     const { telegram } = await import("../src/channels.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const adapter = createTestChatAdapter()
-    adapter.deleteMessage.mockImplementation(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 30_000))
-    })
+    const cleanup = Promise.withResolvers<void>()
+    adapter.deleteMessage.mockReturnValue(cleanup.promise)
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
@@ -22781,18 +22780,21 @@ describe("server helpers", () => {
         cloudflare: { env: {} },
         waitUntil: () => undefined,
       }).catch((error) => error)
-      await vi.waitFor(() => expect(adapter.postMessage).toHaveBeenCalledOnce(), { interval: 0 })
+      await vi.waitFor(() => expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "sent-1"), { interval: 0 })
       await vi.advanceTimersByTimeAsync(29_000)
 
       await expect(responseError).resolves.toMatchObject({
         message: "Chat invocation timed out after 28000ms.",
       })
-      expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "sent-1")
+      await vi.waitFor(() => {
+        expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", timeoutFallbackText)
+      }, { interval: 1, timeout: 999 })
       expect(adapter.editMessage).not.toHaveBeenCalled()
-      expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", timeoutFallbackText)
-      await vi.advanceTimersByTimeAsync(1_000)
+      cleanup.resolve()
+      await Promise.resolve(adapter.handleWebhook.mock.results[0]?.value).catch(() => undefined)
       expect(adapter.postMessage).toHaveBeenCalledTimes(2)
     } finally {
+      cleanup.resolve()
       consoleError.mockRestore()
       vi.useRealTimers()
     }
