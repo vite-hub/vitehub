@@ -68,10 +68,10 @@ export async function sendComments(userId: string, threads: Array<{ id: string, 
 ```
 
 - The receiver gets the same headers and signature as a [webhook delivery](/docs/webhooks/server-api#the-request): `x-hub-signature-256`, `x-vitehub-delivery`, and `x-vitehub-event`.
-- `key` makes the send idempotent. A send with the key of a pending, sending, or sent delivery returns that delivery and posts nothing. After a delivery goes dead, the same key posts again. If the Queue rejects the retry, the call returns `WEBHOOKS_WAKE_FAILED` and marks the delivery dead.
+- `key` makes the send idempotent. A send with the key of a pending, sending, or sent delivery returns that delivery and posts nothing. After a delivery goes dead, the same key posts again. A delivery that a stopped server left in `sending` for more than 70 seconds is posted again by the next send with its key. If the Queue rejects the wake and the post fails, the call returns `WEBHOOKS_WAKE_FAILED` and marks the delivery dead.
 - `status` is `'sent'` for a 2xx answer, `'inbox'` for an inbox, `'failed'` when the post failed, and `'pending'` when the Queue tries again.
 
-The post runs in the request, so the app needs no Queue. When the app has `queue` on, a failed post goes to the `vitehub-webhooks` Queue, which tries it again as it does for a [webhook delivery](/docs/webhooks/limits-and-errors#delivery). Without Queue, a failed post is `failed` at once, and the delivery is `dead`.
+The post runs in the request, so the app needs no Queue. When the app has `queue` on, each send also adds a wake to the `vitehub-webhooks` Queue before the post, 10 seconds ahead. The wake does nothing after a `sent` post. It tries a failed post again as it does for a [webhook delivery](/docs/webhooks/limits-and-errors#delivery), and it takes over a post that a stopped server left. Without Queue, a failed post is `failed` at once, and the delivery is `dead`.
 
 Each send is a delivery in `vitehub_webhook_deliveries`, with `webhook` set to `@<endpoint id>`, so `listWebhookDeliveries()` shows it.
 
