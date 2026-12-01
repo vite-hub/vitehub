@@ -199,7 +199,10 @@ export function formFields(source: FormSource): FormField[] {
   return fields
 }
 
-/** The value of a control, which is text, as the type of its field. `undefined` leaves the field out. */
+/**
+ * The value of a control, which is text, as the type of its field. `undefined` leaves the field out: an empty number,
+ * choice, or optional text. An empty required text stays `""`, so the schema checks it.
+ */
 export function decodeFieldValue(field: FormField, value: unknown): unknown {
   if (field.type === "boolean") {
     if (value === undefined || value === "" || value === "false") return false
@@ -211,7 +214,7 @@ export function decodeFieldValue(field: FormField, value: unknown): unknown {
     return option === undefined && value === "" ? undefined : option ?? value
   }
   if (field.type === "number" || field.type === "integer") return value === "" ? undefined : Number(value)
-  return value
+  return value === "" && !field.required ? undefined : value
 }
 
 /**
