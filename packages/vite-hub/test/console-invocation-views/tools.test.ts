@@ -104,9 +104,9 @@ describe("Agent Invocation tool steps", () => {
       expect(withIcons.findAll('.vh-invocation-event__icon[data-icon="i-lucide-utensils"] svg[data-name="i-lucide-utensils"]')).toHaveLength(2);
       expect(show(value).find('.vh-invocation-event__icon[data-icon="i-lucide-utensils"]').exists()).toBe(false);
 
-      const row = mount(AgentInvocationInspector, { global: { components: { UIcon } }, props: { invocation: value } }).get('.vh-agent-tool-list [data-used="true"]');
+      const row = mount(AgentInvocationInspector, { global: { components: { UIcon } }, props: { invocation: value } }).get('[data-slot="tool-list"] [data-used="true"]');
       expect(row.get("small").text()).toBe("Searched meals");
-      expect(row.get(".vh-agent-tool-list__icon svg").attributes("data-name")).toBe("i-lucide-utensils");
+      expect(row.get("[data-slot=tool-list-icon] svg").attributes("data-name")).toBe("i-lucide-utensils");
     });
 
     it("presents image-view tools as one readable disclosure", () => {

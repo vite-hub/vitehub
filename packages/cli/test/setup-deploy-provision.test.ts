@@ -5,8 +5,10 @@ import process from "node:process"
 
 import { describe, expect, it, vi } from "vitest"
 
+import { createBlobVercelProvisionStep } from "../../blob/src/provision.ts"
 import { runViteHubCli } from "../src/index.ts"
 import { provisionEnv } from "../src/provision.ts"
+import * as deployHost from "../src/setup/deploy/host.ts"
 import { buildOutput, builtProject, expectNoLeak, fakeHosts } from "./setup-deploy-helpers.ts"
 import { runSetup } from "./setup-helpers.ts"
 
@@ -214,6 +216,57 @@ describe("vitehub deploy provisions the host", () => {
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_PROVISION_UNCHECKED")
     expect(result.json.error?.why).toContain("A saved `vercel login` cannot create Vercel resources. Set VERCEL_TOKEN")
     expect(await hosts.calls()).toEqual([])
+  })
+
+  it.each([
+    ["folder link", "folder", false],
+    ["environment", "env", false],
+    ["ViteHub link", "link", true],
+    ["name-only ViteHub link matching the folder", "folder", true],
+  ])("uses the %s Vercel target for Blob, Env, and upload", async (target, source, hasViteHubLink) => {
+    const root = await builtProject("vercel", {
+      ".vercel/project.json": JSON.stringify({ orgId: "team_folder", projectId: "prj_folder", projectName: "storefront" }),
+      ".vercel/output/deployment.json": JSON.stringify({ host: "vercel", identity: { name: "my-app", source: "package" }, env: [{ names: ["API_KEY"], required: true, secret: true }] }),
+      "client/index.html": "<h1>app</h1>",
+      ...(source === "link" ? { ".vitehub/link.json": JSON.stringify({ schemaVersion: 1, host: "vercel", account: { id: "team_link" }, project: { id: "prj_link", name: "shop" }, verified: true, linkedAt: "" }) } : {}),
+      ...(target.startsWith("name-only") ? { ".vitehub/link.json": JSON.stringify({ schemaVersion: 1, host: "vercel", project: { name: "storefront" }, verified: false, linkedAt: "" }) } : {}),
+    })
+    const hosts = await fakeHosts({ VERCEL_TOKEN: "vercel-token-1", API_KEY: "test-key", ...(source === "folder" ? {} : { VERCEL_PROJECT_ID: "prj_env", VERCEL_TEAM_ID: "team_env" }) })
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input))
+      expect(url.searchParams.get("teamId")).toBe(`team_${source}`)
+      if (url.pathname === "/v1/storage/stores/store_1/connections") {
+        expect(init?.method).toBe("POST")
+        expect(JSON.parse(String(init?.body))).toMatchObject({ projectId: `prj_${source}` })
+        return Response.json({}, { status: 201 })
+      }
+      if (url.pathname === "/storage/stores/store_1") return Response.json({ store: { projectsMetadata: [] } })
+      expect(url.pathname).toBe("/v1/storage/stores")
+      return Response.json({ stores: [{ id: "store_1", type: "blob" }] })
+    }
+    const calls: (readonly string[])[] = []
+    const runner = vi.spyOn(deployHost, "createDeployRun").mockReturnValue(async (command, args, options) => {
+      if (command === "git") return { exitCode: 1, stdout: "", stderr: "" }
+      expect(options.cwd).toBe(root)
+      expect(options.env.VERCEL_PROJECT_ID).toBeUndefined()
+      calls.push(args)
+      const stdout = args[1] === "ls" ? JSON.stringify({ envs: [] }) : JSON.stringify({ url: "https://storefront.example" })
+      return { exitCode: 0, stdout, stderr: "" }
+    })
+    const result = await runSetup<DeployJson>(["deploy", "--host", "vercel", "--yes", "--json"], root, hosts.env, {
+      fetch,
+      provisionRoot: join(root, "client"),
+      provisionSteps: () => [createBlobVercelProvisionStep(() => ({ driver: "vercel", access: "public" }))],
+      spawn: fakeBuild(root, []),
+    }).finally(() => runner.mockRestore())
+    expect(result.exitCode, JSON.stringify(result.json) + result.stderr).toBe(0)
+    expect(result.stderr.includes("the link wins")).toBe(hasViteHubLink)
+    expect(result.json.provision?.changed).toEqual([expect.objectContaining({ kind: "vercel-blob-store" })])
+    expect(calls.map(call => call.slice(0, 2))).toEqual([["env", "ls"], ["env", "add"], ["deploy", "--prebuilt"]])
+    for (const call of calls) {
+      expect(call).toEqual(expect.arrayContaining(["--project", `prj_${source}`, "--scope", `team_${source}`]))
+      expect(call).not.toContain("--create-if-missing")
+    }
   })
 
   it("does not create resources for an output built without their ids", async () => {
