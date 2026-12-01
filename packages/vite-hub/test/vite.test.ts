@@ -2608,12 +2608,14 @@ describe("vitehub", () => {
     const plugins = vitehub({ browser: { binding: "AUTOMATION_BROWSER" }, host: "cloudflare" })
     expect(pluginNames(plugins)).toContain("@vite-hub/browser/vite")
     expect(integrationMocks.hubBrowser).toHaveBeenLastCalledWith({ binding: "AUTOMATION_BROWSER" })
+    expect(pluginNames(vitehub({ browser: true, host: "node" }))).toContain("@vite-hub/browser/vite")
+    expect(pluginNames(vitehub({ browser: true, host: "vercel" }))).toContain("@vite-hub/browser/vite")
 
     vi.stubEnv("BROWSER_CDP_URL", "")
     vi.stubEnv("BROWSER_EXECUTABLE_PATH", "")
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     try {
-      expect(pluginNames(vitehub({ browser: true, host: "node" }))).toContain("@vite-hub/browser/vite")
+      expect(pluginNames(vitehub({ browser: true, host: "netlify" }))).toContain("@vite-hub/browser/vite")
       expect(integrationMocks.hubBrowser).toHaveBeenLastCalledWith(undefined)
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("VITE_HUB_BROWSER_PROVIDER_FROM_ENV"))
     }
