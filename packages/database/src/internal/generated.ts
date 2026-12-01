@@ -259,7 +259,9 @@ function pgliteFallbackType(file: string) {
 
 function postgresClientType(database: ResolvedDrizzleDatabaseConfig, definition: DiscoveredDatabaseDefinition, fallback: string | undefined) {
   if (database.driver === "pglite") return pgliteClient
-  const client = database.driver === "node-postgres" ? 'import("pg").Pool' : 'import("postgres").Sql'
+  const client = database.driver === "node-postgres"
+    ? 'import("pg").Pool'
+    : database.driver === "drizzle-postgres" ? 'import("drizzle-orm/postgres/client").Pool' : 'import("postgres").Sql'
   if (!fallback) return client
   const url = database.connection?.url
   const fixedUrl = typeof url === "string" && url.trim() && readDatabaseDefinitionConnectionIsStatic(definition.handler)
