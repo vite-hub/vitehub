@@ -1,4 +1,5 @@
 import { mkdir, rm } from "node:fs/promises"
+import { createRequire } from "node:module"
 
 import { computePackageDir, createImportPath, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
@@ -6,6 +7,7 @@ import { createPathsMatcher, getTsconfig } from "get-tsconfig"
 import { dirname, isAbsolute, join, relative } from "pathe"
 
 import { renderConfigValueExpression } from "../config-value.ts"
+import { readDatabaseDefinitionConnectionIsStatic } from "../config.ts"
 import { localPgliteDir } from "../runtime/local-path.ts"
 import { postgresEnvNames } from "../runtime/postgres-env.ts"
 import { describeDatabaseContribution } from "../contributions.ts"
@@ -243,7 +245,28 @@ function renderSchemaType(variables: string[]) {
   return rest.reduce((merged, next) => `Omit<${merged}, keyof ${next}> & ${next}`, first)
 }
 
-function renderGeneratedDatabaseTypes(file: string, config: ResolvedDBViteConfig, loadedContributions: ReadonlyMap<string, readonly ResolvedDatabaseContribution[]>) {
+const pgliteClient = 'import("@electric-sql/pglite").PGlite'
+
+function pgliteFallbackType(file: string) {
+  try {
+    createRequire(file).resolve("@electric-sql/pglite")
+    return pgliteClient
+  }
+  catch {
+    return "object"
+  }
+}
+
+function postgresClientType(database: ResolvedDrizzleDatabaseConfig, definition: DiscoveredDatabaseDefinition, fallback: string | undefined) {
+  if (database.driver === "pglite") return pgliteClient
+  const client = database.driver === "node-postgres" ? 'import("pg").Pool' : 'import("postgres").Sql'
+  if (!fallback) return client
+  const url = database.connection?.url
+  const fixedUrl = typeof url === "string" && url.trim() && readDatabaseDefinitionConnectionIsStatic(definition.handler)
+  return fixedUrl ? client : `${client} | ${fallback}`
+}
+
+function renderGeneratedDatabaseTypes(file: string, config: ResolvedDBViteConfig, loadedContributions: ReadonlyMap<string, readonly ResolvedDatabaseContribution[]>, dev: boolean) {
   const { definitions } = config
   const variables = definitions.map((definition, index) => schemaSourceVariables(definition, `database_${index}`, `database_${index}_`))
   const imports = definitions.flatMap((definition, index) => [
@@ -267,13 +290,19 @@ function renderGeneratedDatabaseTypes(file: string, config: ResolvedDBViteConfig
     variables[index]!,
   )
   const schemaDefinitionIndex = Math.max(0, definitions.findIndex(definition => definition.name === "default"))
-  const registryEntries = definitions.flatMap((definition, index) => [
-    `    ${JSON.stringify(definition.name)}: {`,
-    ...(config.databases[definition.name]?.dialect === "postgresql" ? ["      dialect: \"postgresql\""] : []),
-    `      relations: ${relationsType(definition, index)}`,
-    `      schema: ${schemaType(definition, index)}`,
-    "    },",
-  ])
+  const fallback = dev ? pgliteFallbackType(file) : undefined
+  const registryEntries = definitions.flatMap((definition, index) => {
+    const database = config.databases[definition.name]
+    return [
+      `    ${JSON.stringify(definition.name)}: {`,
+      ...(database?.dialect === "postgresql"
+        ? [`      client: ${postgresClientType(database, definition, fallback)}`, "      dialect: \"postgresql\""]
+        : []),
+      `      relations: ${relationsType(definition, index)}`,
+      `      schema: ${schemaType(definition, index)}`,
+      "    },",
+    ]
+  })
   const registryDeclarations = ["@vite-hub/database", "vite-hub/database"].flatMap(moduleName => [
     `declare module ${JSON.stringify(moduleName)} {`,
     "  interface DatabaseRegistry {",
@@ -362,7 +391,7 @@ async function finishArtifactWrites(writes: Promise<void>[]) {
  * Writes generated schemas, Drizzle configs, and types. Each Database Definition and each contribution is loaded to
  * list its tables. Contributed tables join the schema of their target Database.
  */
-export async function writeGeneratedDatabaseArtifacts(config: ResolvedDBViteConfig, options: DatabaseTableNameOptions = {}) {
+export async function writeGeneratedDatabaseArtifacts(config: ResolvedDBViteConfig, options: DatabaseTableNameOptions & { dev?: boolean } = {}) {
   const generatedTypesFile = join(config.rootDir, generatedDatabaseTypesFile)
   await finishArtifactWrites(config.definitions.map(definition => writeGeneratedDrizzleSchema(config, definition, options)))
   const loadedContributions = new Map<string, readonly ResolvedDatabaseContribution[]>()
@@ -377,7 +406,7 @@ export async function writeGeneratedDatabaseArtifacts(config: ResolvedDBViteConf
   await writeFileIfChanged(config.generatedDrizzleConfigFile, renderGeneratedDrizzleConfig(config.generatedDrizzleConfigFile, config, options.alias))
   await writeGeneratedAliasTsconfig(dirname(config.generatedDrizzleConfigFile), options.alias)
   await mkdir(dirname(generatedTypesFile), { recursive: true })
-  await writeFileIfChanged(generatedTypesFile, renderGeneratedDatabaseTypes(generatedTypesFile, config, loadedContributions))
+  await writeFileIfChanged(generatedTypesFile, renderGeneratedDatabaseTypes(generatedTypesFile, config, loadedContributions, options.dev === true))
   await finishArtifactWrites(config.databaseNames.map(async (name) => {
     const file = config.generatedDrizzleConfigFilesByDatabase[name]!
     await mkdir(dirname(file), { recursive: true })
