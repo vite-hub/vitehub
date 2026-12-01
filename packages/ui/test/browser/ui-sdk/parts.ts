@@ -115,6 +115,11 @@ export const Parts: Component = defineComponent({
     const connect = defineConnect({ vercel: true });
     return () => h("main", [
       section("CopyButton", () => h(CopyButton, { label: "Copy", value: "vitehub", onCopy: () => record("copy") })),
+      section("CopyButton in a field group", () => ["horizontal", "vertical"].map(orientation => h("div", { "data-orientation": orientation, style: { display: "inline-flex", flexDirection: orientation === "vertical" ? "column" : "row" } }, [
+        h(CopyButton, { label: "Copy page", value: "page", variant: "outline" }),
+        h(CopyButton, { label: "Copy link", value: "link", variant: "outline" }),
+        h(CopyButton, { label: "Copy code", value: "code", variant: "outline" }),
+      ]))),
       section("FilterSearch", () => [h(FilterSearch, { choices, label: "Filter sessions" }), h("output", { "data-filter": "" }, filter.value)]),
       section("PromptInput", () => h(PromptInput, {
         modelValue: prompt.value,

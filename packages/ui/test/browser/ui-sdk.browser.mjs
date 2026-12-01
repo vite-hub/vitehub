@@ -100,6 +100,17 @@ test("CopyButton copies with Enter", async () => {
   assert.equal(await part("CopyButton").locator("[data-copied]").count(), 1)
 })
 
+test("CopyButton joins a field group: the corners that touch another control are square", async () => {
+  const corners = await part("CopyButton in a field group").locator("[data-orientation]").evaluateAll(groups => groups.map(group => [...group.children].map((button) => {
+    const style = getComputedStyle(button)
+    return [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius].map(radius => radius !== "0px")
+  })))
+  assert.deepEqual(corners, [
+    [[true, false, false, true], [false, false, false, false], [false, true, true, false]],
+    [[true, true, false, false], [false, false, false, false], [false, false, true, true]],
+  ])
+})
+
 test("FilterSearch types, submits with Enter, and clears with Escape and with its clear button", async () => {
   const input = part("FilterSearch").getByRole("textbox", { name: "Filter sessions" })
   assert.equal(await input.getAttribute("data-slot"), "filter-search-input")
