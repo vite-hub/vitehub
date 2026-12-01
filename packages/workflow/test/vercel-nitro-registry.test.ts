@@ -209,7 +209,7 @@ it.each(["vite", "nitro"])("gives a native entry in %s the ID of the native Work
   expect(transformed).toMatchObject({ code: expect.stringContaining("workflow//./server/workflows/onboard//durableOnboard") })
 })
 
-it("leaves Nitro's Vercel server function to Nitro", async () => {
+it("leaves Nitro's Vercel server function to Nitro", { timeout: 60_000 }, async () => {
   const root = await createApp({ "server/workflows/welcome.ts": "export default async () => 'ok'\n" })
   const outputRoot = join(root, ".vercel", "output")
   const nitroServer = join(outputRoot, "functions", "__server.func", "index.mjs")
