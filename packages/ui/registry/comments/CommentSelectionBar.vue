@@ -2,13 +2,14 @@
 import "../core/vitehub.css";
 import "./comments.css";
 import { MessageCircle, Pencil } from "@lucide/vue";
-import { computed } from "vue";
+import { type Component, computed, type FunctionalComponent } from "vue";
 import type { CommentSelectionBarEmits, CommentSelectionBarProps, CommentSelectionBarSlots } from "./types.ts";
 
 defineOptions({ name: "CommentSelectionBar" });
-const { suggest = false, side = "top" } = defineProps<CommentSelectionBarProps>();
+const { suggest = false, side = "top", tooltip } = defineProps<CommentSelectionBarProps & { tooltip?: Component }>();
 const emit = defineEmits<CommentSelectionBarEmits>();
 defineSlots<CommentSelectionBarSlots>();
+const NativeHint: FunctionalComponent = (_props, { slots }) => slots.default?.();
 
 const actions = computed(() => [
   { name: "comment" as const, label: "Comment", hint: "Comment on the selected text", key: "C", icon: MessageCircle },
@@ -30,17 +31,22 @@ function run(name: "comment" | "suggest") {
     aria-label="Selected text"
     @mousedown.prevent
   >
-    <button
+    <component
       v-for="action in actions"
       :key="action.name"
-      type="button"
-      data-slot="comment-selection-bar-action"
-      :data-action="action.name"
-      :aria-keyshortcuts="action.key"
-      :title="`${action.hint} (${action.key})`"
-      @click="run(action.name)"
+      :is="tooltip || NativeHint"
+      v-bind="tooltip ? { side, hint: action.hint, shortcut: action.key } : {}"
     >
-      <slot :name="`${action.name}-icon`"><component :is="action.icon" data-slot="comment-icon" aria-hidden="true" /></slot>{{ action.label }}
-    </button>
+      <button
+        type="button"
+        data-slot="comment-selection-bar-action"
+        :data-action="action.name"
+        :aria-keyshortcuts="action.key"
+        :title="tooltip ? undefined : `${action.hint} (${action.key})`"
+        @click="run(action.name)"
+      >
+        <slot :name="`${action.name}-icon`"><component :is="action.icon" data-slot="comment-icon" aria-hidden="true" /></slot>{{ action.label }}
+      </button>
+    </component>
   </div>
 </template>
