@@ -4,7 +4,6 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { expect } from "vitest"
 
-import { rules } from "../../../templates/nuxt/agent/emulator.ts"
 import type { Flow, TemplateApp } from "../flows.ts"
 import { selectedMode, selectedTemplates, templateEnv } from "../templates.ts"
 
@@ -22,6 +21,8 @@ if (selectedTemplates.some(template => template.name === "agent") && selectedMod
   }
   if (selectedMode !== "dev") {
     const { emulateModels } = await import("@vite-hub/agent/test/emulate-models")
+    const rulesUrl = new URL("../../../templates/nuxt/agent/emulator.ts", import.meta.url).href
+    const { rules } = await import(rulesUrl) as typeof import("../../../templates/nuxt/agent/emulator.ts")
     const emulator = await emulateModels({ rules, strict: false })
     delete process.env.VITEHUB_MODELS
     templateEnv.agent.VITEHUB_EMULATE_URL = emulator.url
