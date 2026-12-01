@@ -78,7 +78,23 @@ describe("@vitehub registry", () => {
     expect(item("code-view")?.dependencies).toEqual([ui]);
     expect(item("file-tree")?.dependencies).toEqual([ui]);
     expect(item("example-code-block")?.dependencies).toEqual([ui]);
+    expect(item("comments")?.registryDependencies).toEqual(["@vitehub/avatar-stack", "@vitehub/copy-button", "@vitehub/core", "@vitehub/motion", "@vitehub/relative-time"]);
+    expect(item("comments")?.dependencies).toEqual(["@lucide/vue", "@vite-hub/comments", "@vite-hub/ui@^0.6.1"]);
     expect(dependenciesOf("mixed", ['import "@vite-hub/ui/motion"; import("@vite-hub/ui/diffs");'], {}).packages).toEqual([ui]);
+    expect(item("markdown")?.registryDependencies).toEqual(["@vitehub/code-block", "@vitehub/core"]);
+    expect(item("markdown")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`, ui]);
+    expect(item("markdown-editor")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/markdown"]);
+    expect(item("markdown-editor")?.dependencies).toEqual(expect.arrayContaining(["@tiptap/vue-3", "@floating-ui/dom", ui]));
+  });
+
+  it("ships the Send stylesheet next to the installed component", () => {
+    const files = item("comments")?.files;
+    const send = files?.find((file) => file.path === "components/vitehub/comments/CommentSend.vue");
+    expect(importsOf(send?.content ?? "")).toContain("./comment-send.css");
+    expect(files).toContainEqual(expect.objectContaining({
+      path: "components/vitehub/comments/comment-send.css",
+      content: source.read("comment-send.css"),
+    }));
   });
 
   it("reads import statements and CSS imports, and pins ui-sdk to the npm package's release", () => {
@@ -149,6 +165,6 @@ import { ref } from "vue";
 
   it("inlines every item stylesheet that styles.css imports, and the core stylesheet is not one of them", () => {
     const imports = [...read("styles.css").matchAll(/^@import "\.\/registry\/([\w-]+)\/[\w-]+\.css";$/gm)].map(([, name]) => name);
-    expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "avatar-stack", "marker", "tooltip", "relative-time", "filter-search", "device-frame", "code-block", "code-view", "file-tree"]);
+    expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "avatar-stack", "marker", "tooltip", "relative-time", "filter-search", "device-frame", "code-block", "code-view", "file-tree", "markdown", "markdown-editor", "comments"]);
   });
 });

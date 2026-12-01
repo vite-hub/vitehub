@@ -10,20 +10,21 @@ import { resolve } from "node:path"
 import { encodeProviderOutputAliases, resolveViteHubBundleDefines } from "@vite-hub/internal/build/bundle-options"
 import { contributeProviderDeploymentOutput, createDefaultCloudflareOutputRoot, createDefaultVercelOutputRoot, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, getProviderOutputCatalog, getProviderRuntimeModule, getVercelRuntimePackages, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { providerOutputAliasSources, removeProviderOutputArtifactDir, retainProviderOutputAliases, retainProviderOutputSources } from "@vite-hub/internal/build/provider-output-sources"
-import { collectViteHubProviderImportAliases, createNoExternalAddition, createProviderOutputEnvironmentOwner, isServerEnvironment, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { collectViteHubProviderImportAliases, contributeServerEnv, createNoExternalAddition, createProviderOutputEnvironmentOwner, isServerEnvironment, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { normalizeHosting } from "@vite-hub/internal/hosting"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { errorCode } from "@vite-hub/internal/runtime/request-log"
 
 import { normalizeWorkflowOptions } from "./config.ts"
 import { workflowDeploymentEnv } from "./deployment-env.ts"
+import { workflowServerEnv } from "./server-env.ts"
 import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { OperationContributionEntry } from "@vite-hub/internal/operations"
 import { inspectWorkflowDefinitions, inspectWorkflowResources } from "./inspect.ts"
 import { discoverWorkflowDevDefinitions, registersAgentWorkflows, workflowDevGeneratedDir, workflowTestSetupFile, writeWorkflowDevRegistryFiles } from "./internal/dev-registry.ts"
 import { writeWorkflowTypes } from "./internal/registry-types.ts"
-import { addVercelWorkflowNitroRoutes, assertVercelWorkflowsRunNatively, createCloudflareWorkflowNitroConfig, createOptionalPackagesPlugin, createVercelWorkflowModuleTransform, createVercelWorkflowTransformPlugin, discoverWorkflowProviderSources, generateWorkflowProviderOutputs, hasVercelNativeWorkflowEntry, resolveVercelWorkflowWorld, resolveWorkflowProviderOutputs, workflowPackageName, writeNitroVercelNativeWorkflowOutput, writeProviderEntries } from "./internal/vite-build.ts"
+import { addVercelWorkflowNitroRoutes, assertVercelWorkflowsRunNatively, createCloudflareWorkflowNitroConfig, createOptionalPackagesPlugin, createVercelWorkflowModuleTransform, createVercelWorkflowTransformPlugin, discoverWorkflowProviderSources, generateWorkflowProviderOutputs, hasVercelNativeWorkflowEntry, resolveVercelNativeWorkflowAliases, resolveVercelWorkflowWorld, resolveWorkflowProviderOutputs, workflowPackageName, writeNitroVercelNativeWorkflowOutput, writeProviderEntries } from "./internal/vite-build.ts"
 
 import type { WorkflowVercelNitroRegistry } from "./internal/dev-registry.ts"
 import type { AgentWorkflowModules, VercelWorkflowModuleTransform } from "./internal/vite-build.ts"
@@ -309,7 +310,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
   }
 
   let devRootDir: string | undefined
-  let nitroOptions: object | undefined
+  let nitroOptions: WorkflowNitro["options"] | undefined
   let vercelNativeEntry = false
   let separateNitroConfig: ResolvedConfig | undefined
 
@@ -412,6 +413,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         configPlugins = config.plugins
         if (startupBuild && internalOptions.hosting) resolveWorkflow(workflow)
         devWorkflow = resolveDevWorkflow()
+        contributeServerEnv(config, "workflow", workflowServerEnv(devWorkflow))
         if (startupBuild && !internalOptions.hosting && !resolveNitroVercelFunctionName(config, "workflow")) return
         const projectRoot = Reflect.get(config, VITEHUB_PROJECT_ROOT)
         devRootDir = resolveViteHubProjectRoot(resolve(config.root || process.cwd()), { projectRoot: typeof projectRoot === "string" ? projectRoot : undefined })
@@ -637,11 +639,10 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
             workspaceRuntime: internalOptions.workspaceRuntimeModule,
             workspaceDependencies: internalOptions.workspaceDependencyRuntimeImports,
           }, nitroServerDirs, internalOptions.includeUserAppEntry, agentWorkflowRegistryTransform(config.plugins), config.root, undefined, undefined, true)
-          const aliases = {
-            ...nitro.options.alias,
+          const aliases = resolveVercelNativeWorkflowAliases({
             ...await providerImportAliases(config),
             ...providerRuntimeImportAliases("vercel", undefined, getProviderOutputCatalog(config)),
-          }
+          }, nitro.options.alias)
           await writeNitroVercelNativeWorkflowOutput(rootDir, artifacts, aliases, resolveViteHubBundleDefines(config))
         })
       },
@@ -779,6 +780,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
               definitionRootDir: retainedDefinitionRoot,
               serverDirs: retainedServerDirs,
               nitroServer,
+              nitroAliases: nitroServer ? nitroOptions?.alias : undefined,
               nativeOutputInNitro,
               sourceRootDir: retainedSources.resolve(rootDir),
               includeUserAppEntry: internalOptions?.includeUserAppEntry,

@@ -10,11 +10,13 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineDatabase } from "../../database/src/definition.ts"
 import { createNodePostgresDatabase } from "../../database/src/runtime/node-postgres.ts"
-import { createDevPostgresDatabase } from "../../database/src/runtime/pglite.ts"
+import { withDevPglite } from "../../database/src/runtime/pglite.ts"
+import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
 import { postgresAgentInvocationTables } from "../src/invocations/postgres.ts"
 
 import type { AgentInvocationStoreCreateInput } from "../src/invocations.ts"
 
+const createDevPostgresDatabase = withDevPglite(createPostgresDatabase)
 const useDatabase = vi.fn()
 vi.mock("@vite-hub/database", () => ({ useDatabase }))
 
@@ -64,8 +66,8 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-pglite-"))
     try {
       const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
-      const db = await createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
-      const client: { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> } = Reflect.get(db, "$client")
+      const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+      const client = db.$client as { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> }
       for (const statement of await journalMigration(prefix)) await client.exec(statement)
       try {
         await shareInvocationBetweenTwoProcesses({ a: db, b: db }, prefix)
@@ -132,7 +134,7 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
       vi.stubEnv("VITEHUB_TEST_AGENT_DATABASE_URL", url!)
       const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_AGENT_DATABASE_URL" } } }, dialect: "postgresql", driver: "node-postgres", schema: {} })
       const db = createNodePostgresDatabase(definition, { binding: "DB" })
-      pools.push(Reflect.get(db, "$client"))
+      pools.push(db.$client as { end: () => Promise<void> })
       return db
     }
     afterAll(async () => {

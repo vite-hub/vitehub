@@ -291,6 +291,12 @@
       "description": "A file tree with search and a selected path, on the Pierre tree engine of @vite-hub/ui/file-tree."
     },
     {
+      "name": "comments",
+      "type": "registry:component",
+      "title": "Comments",
+      "description": "The comment parts: a pin, the selection bar, the agent send panel, the filters, the list of threads, and the toolbar. They read the state of useComments() from @vite-hub/ui/headless."
+    },
+    {
       "name": "example-status",
       "type": "registry:block",
       "title": "Status example",
@@ -547,6 +553,48 @@
       "type": "registry:block",
       "title": "File tree example",
       "description": "A file tree with a selected file and the path it selects."
+    },
+    {
+      "name": "markdown",
+      "type": "registry:component",
+      "title": "Markdown",
+      "description": "Renders Markdown or a Comark tree with the comark-ui preset, KaTeX math, and streaming. Code fences use the code-block item, and an image opens in a dialog. The parser loads from @vite-hub/ui/markdown with the first Markdown that renders."
+    },
+    {
+      "name": "markdown-editor",
+      "type": "registry:component",
+      "title": "Markdown editor",
+      "description": "A Markdown editor on comark-ui's Tiptap editor, with a bubble toolbar, a \"/\" menu, a drag handle, and uploads. Bind it with v-model. The editor logic is useMarkdownEditor of @vite-hub/ui/editor.",
+      "dependencies": [
+        "@tiptap/core",
+        "@tiptap/pm",
+        "@tiptap/starter-kit",
+        "@tiptap/extension-image",
+        "@tiptap/extension-list",
+        "@tiptap/extension-table",
+        "@tiptap/extension-drag-handle",
+        "@tiptap/extension-drag-handle-vue-3",
+        "@tiptap/vue-3",
+        "@floating-ui/dom"
+      ]
+    },
+    {
+      "name": "example-markdown",
+      "type": "registry:block",
+      "title": "Markdown example",
+      "description": "Markdown with a heading, inline math, a code fence with a file name, an image, and a list."
+    },
+    {
+      "name": "example-markdown-editor",
+      "type": "registry:block",
+      "title": "Markdown editor example",
+      "description": "A Markdown editor bound with v-model, and the Markdown it writes."
+    },
+    {
+      "name": "example-comments",
+      "type": "registry:block",
+      "title": "Comments example",
+      "description": "A pin, the selection bar, and the toolbar and list of one thread in memory."
     },
     {
       "name": "vitehub-ui-skill",

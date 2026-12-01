@@ -299,14 +299,6 @@
     "prop": "variant"
   },
   {
-    "component": "CommentFilters",
-    "rule": "data-state"
-  },
-  {
-    "component": "CommentFilters",
-    "rule": "props-type"
-  },
-  {
     "component": "CommentLayer",
     "rule": "boolean-default-true",
     "prop": "canComment"
@@ -317,18 +309,6 @@
   },
   {
     "component": "CommentLayer",
-    "rule": "slots-type"
-  },
-  {
-    "component": "CommentList",
-    "rule": "emits-type"
-  },
-  {
-    "component": "CommentList",
-    "rule": "props-type"
-  },
-  {
-    "component": "CommentList",
     "rule": "slots-type"
   },
   {
@@ -369,31 +349,7 @@
     "prop": "variant"
   },
   {
-    "component": "CommentPin",
-    "rule": "emits-type"
-  },
-  {
-    "component": "CommentPin",
-    "rule": "props-type"
-  },
-  {
     "component": "CommentReply",
-    "rule": "props-type"
-  },
-  {
-    "component": "CommentSelectionBar",
-    "rule": "emits-type"
-  },
-  {
-    "component": "CommentSelectionBar",
-    "rule": "props-type"
-  },
-  {
-    "component": "CommentSend",
-    "rule": "data-state"
-  },
-  {
-    "component": "CommentSend",
     "rule": "props-type"
   },
   {
@@ -413,14 +369,6 @@
   {
     "component": "CommentThread",
     "rule": "props-type"
-  },
-  {
-    "component": "CommentToolbar",
-    "rule": "props-type"
-  },
-  {
-    "component": "CommentToolbar",
-    "rule": "slots-type"
   },
   {
     "component": "ConnectPanel",
@@ -461,11 +409,6 @@
   {
     "component": "Markdown",
     "rule": "any-type",
-    "prop": "components"
-  },
-  {
-    "component": "Markdown",
-    "rule": "any-type",
     "prop": "options"
   },
   {
@@ -474,38 +417,9 @@
     "prop": "plugins"
   },
   {
-    "component": "Markdown",
-    "rule": "props-type"
-  },
-  {
-    "component": "Markdown",
-    "rule": "root-data-slot"
-  },
-  {
     "component": "MarkdownEditor",
     "rule": "any-type",
     "prop": "plugins"
-  },
-  {
-    "component": "MarkdownEditor",
-    "rule": "emits-type"
-  },
-  {
-    "component": "MarkdownEditor",
-    "rule": "model-without-default",
-    "prop": "modelValue"
-  },
-  {
-    "component": "MarkdownEditor",
-    "rule": "props-type"
-  },
-  {
-    "component": "MarkdownEditor",
-    "rule": "root-data-slot"
-  },
-  {
-    "component": "MarkdownEditor",
-    "rule": "slots-type"
   },
   {
     "component": "MarkerContent",

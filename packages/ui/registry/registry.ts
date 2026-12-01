@@ -52,6 +52,7 @@ const componentRoot = "components/vitehub";
 const implicitPackages = new Set(["vue"]);
 
 const companionFiles: Record<string, string[]> = {
+  "comments": ["comment-send.css"],
   "filter-search": ["src/headless/choices-input.ts", "src/error-diagnostics.ts"],
   "hold-to-delete": ["src/motion/hold-to-delete.ts", "src/motion/helpers/tween.ts", "src/motion/helpers/visual-copy.ts"],
   "relative-time": ["src/headless/relative-time.ts", "src/internal/describe-time.ts", "src/internal/relative-now.ts", "src/error-diagnostics.ts"],
@@ -95,7 +96,7 @@ export function importsOf(content: string): string[] {
 }
 
 const selfName = "@vite-hub/ui";
-const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`]);
+const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`, `${selfName}/markdown`, `${selfName}/editor`]);
 
 export function dependenciesOf(item: string, contents: string[], versions: Record<string, string>): { registry: string[]; packages: string[] } {
   const registry = new Set<string>();

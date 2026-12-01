@@ -94,7 +94,7 @@ function canRerunCloudflareTask(error: unknown, commandMayHaveRun: boolean) {
   const provider = metadata?.provider
   if (provider && provider !== 'cloudflare')
     return false
-  if (metadata?.code === 'SANDBOX_TASK_TIMEOUT' || metadata?.code === 'SANDBOX_TASK_HANDLER_ERROR')
+  if (metadata?.code === 'SANDBOX_TASK_TIMEOUT' || metadata?.code === 'SANDBOX_TASK_PREPARATION_TIMEOUT' || metadata?.code === 'SANDBOX_TASK_HANDLER_ERROR')
     return false
 
   const failure = readCloudflareFailure(error)
@@ -203,6 +203,7 @@ async function createSandboxTaskRunner(
               onCommandStart() {
                 commandMayHaveRun = true
               },
+              onOutput: options.onOutput,
             }
             const result = options.signal
               ? await executeSandboxTaskDefinition<TPayload>(taskSandbox, name, definition.options, definition.bundle, payload, options.context, lifecycle, options.signal)

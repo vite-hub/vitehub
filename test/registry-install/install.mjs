@@ -30,8 +30,8 @@ const index = JSON.parse(readFileSync(join(published, "registry.json"), "utf8"))
 const publishedOnly = process.env.REGISTRY_PUBLISHED === "1";
 const stableOnly = process.env.REGISTRY_PUBLISHED === "stable";
 const npmOnly = publishedOnly || stableOnly;
-const engineExamples = ["example-code-block", "example-code-view", "example-file-tree"];
-const engineItems = new Set([...engineExamples, "code-view", "file-tree"]);
+const engineExamples = ["example-code-block", "example-code-view", "example-file-tree", "example-markdown", "example-markdown-editor"];
+const engineItems = new Set([...engineExamples, "code-view", "file-tree", "markdown", "markdown-editor"]);
 const items = publishedOnly ? engineExamples : index.items.map((item) => item.name).filter((name) => !stableOnly || !engineItems.has(name));
 const examples = items.filter((name) => name.startsWith("example-"));
 
@@ -210,25 +210,28 @@ async function exec(command, args, cwd, env = {}) {
   }
 }
 
-async function packUI(directory) {
-  const ui = join(root, "packages/ui");
-  assert.ok(existsSync(join(ui, "dist/diffs.js")), "build @vite-hub/ui first: the items install it from this checkout");
-  await exec("pnpm", ["pack", "--pack-destination", directory], ui);
+async function packPackage(name, directory, entry) {
+  const packageDir = join(root, "packages", name);
+  assert.ok(existsSync(join(packageDir, "dist", entry)), `build @vite-hub/${name} first: the items install it from this checkout`);
+  await mkdir(directory, { recursive: true });
+  await exec("pnpm", ["pack", "--pack-destination", directory], packageDir);
   const tarball = readdirSync(directory).find((file) => file.endsWith(".tgz"));
   assert.ok(tarball, "pnpm pack wrote a tarball");
   return join(directory, tarball);
 }
 
-function serveRegistry(tarball) {
+function serveRegistry(tarballs = {}) {
   return new Promise((done) => {
     const server = createServer((request, response) => {
       const { port } = server.address();
-      if (tarball && request.url === "/ui.tgz") {
+      const requestURL = new URL(request.url ?? "/", "http://localhost");
+      const tarball = Object.entries(tarballs).find(([name]) => requestURL.pathname === `/${name}.tgz`)?.[1];
+      if (tarball) {
         response.writeHead(200, { "content-type": "application/gzip" });
         createReadStream(tarball).pipe(response);
         return;
       }
-      const name = decodeURIComponent(new URL(request.url ?? "/", "http://localhost").pathname.replace(/^\/r\//, ""));
+      const name = decodeURIComponent(requestURL.pathname.replace(/^\/r\//, ""));
       const file = join(published, name);
       if (!file.startsWith(published) || !existsSync(file)) {
         response.writeHead(404).end();
@@ -236,13 +239,17 @@ function serveRegistry(tarball) {
       }
       response.writeHead(200, { "content-type": "application/json" });
       const manifest = readFileSync(file, "utf8").replaceAll("https://vitehub.dev/r/", `http://127.0.0.1:${port}/r/`);
-      if (!tarball) {
+      const packed = Object.keys(tarballs);
+      if (!packed.length) {
         response.end(manifest);
         return;
       }
       const item = JSON.parse(manifest);
       if (item.dependencies) {
-        item.dependencies = item.dependencies.map((dependency) => dependency.startsWith("@vite-hub/ui@") ? `@vite-hub/ui@http://127.0.0.1:${port}/ui.tgz` : dependency);
+        item.dependencies = item.dependencies.map((dependency) => {
+          const name = packed.find((name) => dependency === `@vite-hub/${name}` || dependency.startsWith(`@vite-hub/${name}@`));
+          return name ? `@vite-hub/${name}@http://127.0.0.1:${port}/${name}.tgz` : dependency;
+        });
       }
       response.end(JSON.stringify(item));
     });
@@ -480,8 +487,10 @@ describe("@vitehub registry install", { concurrency: false }, () => {
     else {
       const pack = join(base, "pack");
       await rm(pack, { force: true, recursive: true });
-      await mkdir(pack, { recursive: true });
-      registry = await serveRegistry(await packUI(pack));
+      registry = await serveRegistry({
+        ui: await packPackage("ui", join(pack, "ui"), "diffs.js"),
+        comments: await packPackage("comments", join(pack, "comments"), "client.js"),
+      });
       browser = await chromium.launch();
     }
   });
@@ -556,7 +565,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
           assert.deepEqual(roots.filter((slot) => !slot), [], `every root in ${example} has a data-slot: ${roots.join(", ")}`);
         }
         assert.equal(await page.locator("[data-slot=status]").count(), 6);
-        assert.equal(await page.locator("[data-slot=copy-button]").count(), 4);
+        assert.equal(await page.locator("[data-slot=copy-button]:not([data-slot=example-markdown] *)").count(), 4);
         assert.ok((await page.locator("[data-slot=status-indicator]").first().boundingBox())?.width > 0, "the status dot has a size");
         assert.match(await page.locator("[data-slot=copy-button]").first().evaluate((element) => getComputedStyle(element).display), /^(?:inline-)?flex$/);
         const solid = await page.locator("[data-slot=copy-button][data-variant=solid]").evaluate((element) => {
@@ -593,7 +602,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         assert.equal(await page.locator("[data-slot=progress]").count(), 3);
         assert.equal(await page.locator("[data-slot=hold-to-delete]").count(), 2);
         assert.equal(await page.locator("[data-slot=drop-field]").count(), 1);
-        assert.equal(await page.locator("[data-slot=avatar-stack]").count(), 3);
+        assert.equal(await page.locator("[data-slot=avatar-stack]").evaluateAll((stacks) => stacks.filter((stack) => !stack.closest("[data-slot=example-comments]")).length), 3);
         assert.equal(await page.locator("[data-slot=marker]").count(), 4);
         assert.equal(await page.locator("[data-slot=marker-separator]").count(), 1);
         assert.equal(await page.locator("a[data-slot=marker]").count(), 1, "the render slot sets the element of a marker");
@@ -627,13 +636,48 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await tree.locator("[data-item-path='package.json']").click();
         await page.locator("[data-slot=example-file-tree-selection]", { hasText: "package.json" }).waitFor();
 
+        const markdown = page.locator("[data-slot=example-markdown] [data-slot=markdown]");
+        await markdown.locator("h2", { hasText: "Deploy notes" }).waitFor();
+        await markdown.locator(".katex").first().waitFor({ timeout: 15_000 });
+        const fence = markdown.locator("[data-slot=code-block]");
+        assert.equal(await fence.locator("[data-slot=code-block-title]").textContent(), "server/api/chat.post.ts");
+        assert.equal(await fence.locator("[data-slot=code-block-line]").count(), 4);
+        await fence.locator("[data-slot=copy-button]").click();
+        assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^export default defineEventHandler/);
+        await markdown.getByRole("button", { name: "Preview Preview of the deploy" }).click();
+        const preview = page.locator("[data-slot=dialog-content][data-markdown-image]");
+        await preview.waitFor();
+        assert.equal(await preview.evaluate((element) => getComputedStyle(element).position), "fixed");
+        await preview.getByRole("button", { name: "Close image preview" }).click();
+        await preview.waitFor({ state: "detached" });
+
+        const editor = page.locator("[data-slot=example-markdown-editor]");
+        const prose = editor.locator("[data-slot=markdown-editor-content] .ProseMirror");
+        await prose.waitFor();
+        await prose.click();
+        await page.keyboard.press("Control+End");
+        await page.keyboard.type(" Saved.");
+        await editor.locator("[data-slot=example-markdown-editor-output]", { hasText: "Saved." }).waitFor();
+
+        const comments = page.locator("[data-slot=example-comments]");
+        const pin = comments.locator("[data-slot=comment-pin]");
+        assert.ok((await pin.boundingBox())?.width > 0, "the comment pin has a size");
+        await pin.click();
+        await comments.locator("[data-slot=comment-pin][data-active]").waitFor();
+        await comments.getByRole("button", { name: "Suggest" }).click();
+        await comments.locator("[data-slot=example-comments-last]", { hasText: "Suggest" }).waitFor();
+        await comments.locator("[data-slot=comment-list-item]", { hasText: "Check the price" }).waitFor();
+        assert.notEqual(await comments.locator("[data-slot=comment-filter]").first().evaluate((element) => getComputedStyle(element).paddingLeft), "0px", "the comment filter has its padding");
+        assert.equal(await comments.locator("[data-slot=comment-toolbar] [data-slot=comment-icon]").count(), 3);
+
         await page.locator("[data-slot=example-motion-toggle]").click();
         await page.locator("[data-slot=motion-list] li", { hasText: "saved.md" }).waitFor();
 
-        const time = page.locator("time[data-slot=relative-time]");
+        const times = page.locator("[data-slot=example-relative-time]");
+        const time = times.locator("time[data-slot=relative-time]");
         assert.equal(await time.count(), 4);
-        await page.locator("time[data-slot=relative-time][data-mode=relative]").nth(2).waitFor();
-        assert.equal(await page.locator("time[data-slot=relative-time][data-mode=relative]").count(), 3);
+        await times.locator("time[data-slot=relative-time][data-mode=relative]").nth(2).waitFor();
+        assert.equal(await times.locator("time[data-slot=relative-time][data-mode=relative]").count(), 3);
         await time.first().hover();
         await page.getByRole("tooltip").filter({ hasText: /\d{4}/ }).waitFor();
         await page.mouse.move(0, 0);
