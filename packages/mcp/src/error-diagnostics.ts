@@ -30,5 +30,9 @@ export const mcpErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ host, tool }: { host: string, tool: string }) => `The MCP tool ${tool} asks the person for input, but the app runs on ${host}. There, the answer of the client can reach another server instance than the waiting tool call.`,
       fix: "Deploy the MCP server as one Node, Bun, or Deno server process. Or take the values as tool arguments.",
     },
+    MCP_EVAL_RUN_INVALID: {
+      ...dynamicError,
+      fix: "Pass `readMcpEvalRun()` the `--out` folder of a model run, with the `run.json` and `results.jsonl` that `runMcpEval()` wrote. Run the eval again when a file is missing or was changed.",
+    },
   },
 })

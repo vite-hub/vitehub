@@ -75,6 +75,7 @@ The model sees all tools. The eval runs only tools with `readOnlyHint: true`. Fo
 | `--max-tokens <n>` | Stop before the next model step or sample when the run used more than `n` tokens. |
 | `--out <dir>` | The output folder. The default is `.data/mcp-eval/<time>`. |
 | `--baseline <file>` | Compare with the `run.json` of an earlier run. See [Compare with a baseline](#compare-with-a-baseline). |
+| `--traces` | Also write the result text of each executed call to `results.jsonl`. The text can hold private data, so keep the folder out of Git. |
 
 ## Read the result
 
@@ -82,10 +83,12 @@ Without `--samples`, each case runs 2 samples, and a 3rd sample when the first t
 
 The output folder has four files:
 
-- `results.jsonl`: one line for each sample, with each tool call, its arguments, the size of its result in characters, the checks, the final text, and the token usage with cache tokens.
+- `results.jsonl`: one line for each sample, with each tool call, its arguments, the size of its result in characters, the checks, the final text, and the token usage with cache tokens. An executed call also has `ms`, the time the server took to answer, and `isError`. Each sample has `ms`, from the prompt to the final text, and `mcpMs`, the time in which at least one call waited for the server.
 - `tools.json`: the raw `tools/list` result.
 - `run.json`: the run in one small file, to commit as the baseline.
-- `summary.md`: the commit, the model, the tool count, the surface hash, the pass rate of each case, totals for each kind, and the tokens and tool calls.
+- `summary.md`: the commit, the model, the tool count, the surface hash, the pass rate of each case, totals for each kind, and the tokens, tool calls, and time.
+
+`readMcpEvalRun(dir)` reads `run.json` and `results.jsonl` back from an output folder, for a report of your own.
 
 The summary flags each tool result of more than 50,000 characters. Claude Code moves a result of that size to a file, so the model does not read it in full.
 
@@ -106,13 +109,15 @@ The summary flags each tool result of more than 50,000 characters. Claude Code m
     { "id": "queue-get-started", "kind": "bad", "hash": "8e1d…", "samples": 2, "passed": 2, "passRate": 1, "status": "pass" }
   ],
   "usage": { "input": 412000, "output": 3100, "cacheRead": 0 },
-  "toolCalls": 21
+  "toolCalls": 21,
+  "fixedTokens": 9800
 }
 ```
 
 - `surface` is the sha256 of the `tools` of `tools/list` and the server instructions. It changes when a tool name, description, schema, or annotation changes.
 - `hash` is the sha256 of the case's `id`, `kind`, `prompt`, `expect`, and `maxSteps`. `origin` and `notes` do not count.
 - `samples` counts the samples without an error, and `passed` counts the samples that passed.
+- `fixedTokens` is the fewest input tokens of a first model step: the system prompt, the tool list, and the shortest case prompt. It shows what the tool list costs each turn.
 
 Copy `run.json` from a full run, without `--case`, to the file you commit. Then give that file to `--baseline`.
 

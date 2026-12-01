@@ -6,7 +6,7 @@ import { MockLanguageModelV4 } from "ai/test"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { runMcpEval } from "../src/eval.ts"
+import { readMcpEvalRun, runMcpEval } from "../src/eval.ts"
 import { defineMcpTool } from "../src/index.ts"
 import { createMcpHandler } from "../src/runtime.ts"
 
@@ -164,6 +164,9 @@ describe("runMcpEval", () => {
       ],
     })
     expect(rows[0].steps).toHaveLength(2)
+    expect(rows[0].calls[0]).toEqual({ tool: "search-docs", args: { query: "queue retries" }, executed: true, resultChars: searchText.length, ms: expect.any(Number), isError: false })
+    expect(rows[0].calls[1]).not.toHaveProperty("ms")
+    expect(rows[0].mcpMs).toBeLessThanOrEqual(rows[0].ms)
     expect(rows[2].checks).toEqual([{ name: "maxCalls", pass: false, reason: "2 call(s), the limit is 0." }])
 
     const tools = JSON.parse(await readFile(join(out, "tools.json"), "utf8"))
@@ -193,6 +196,18 @@ describe("runMcpEval", () => {
       "queue-retries: expect.notCalls names \"remove-page\", which is not in tools/list.",
     ])
     expect(report.exitCode).toBe(1)
+  })
+
+  it("keeps the result text only with --traces, and reads the run back", async () => {
+    await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: docsModel() }, argv: ["--out", out, "--case", "queue-retries", "--samples", "1"] })
+    const plain = await readMcpEvalRun(out)
+    expect(plain.samples[0]?.calls[0]).not.toHaveProperty("result")
+
+    await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: docsModel() }, argv: ["--out", out, "--case", "queue-retries", "--samples", "1", "--traces"] })
+    const { run, samples } = await readMcpEvalRun(out)
+
+    expect(run).toMatchObject({ model: "mock", toolCalls: 2, fixedTokens: 100 })
+    expect(samples.map(sample => sample.calls.map(call => call.result))).toEqual([[searchText, undefined]])
   })
 
   it("runs the chosen case with a fixed number of samples", async () => {

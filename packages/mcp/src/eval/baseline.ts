@@ -32,9 +32,11 @@ export interface McpEvalRun {
   cases: McpEvalRunCase[]
   usage: McpEvalRunUsage
   toolCalls: number
+  /** The fewest input tokens of a first model step: the system prompt, the tool list, and the shortest case prompt. */
+  fixedTokens?: number
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 

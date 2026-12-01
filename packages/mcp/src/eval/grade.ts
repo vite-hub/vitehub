@@ -28,6 +28,12 @@ export interface McpEvalCall {
   args: unknown
   executed: boolean
   resultChars?: number
+  /** The milliseconds the server took to answer an executed call. */
+  ms?: number
+  /** `true` when the server answered an executed call with `isError: true`, or the call threw. */
+  isError?: boolean
+  /** The result text of an executed call. Only with `--traces`, since it can hold private data. */
+  result?: string
 }
 
 export interface McpEvalCheck {
