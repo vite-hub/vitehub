@@ -43,6 +43,10 @@ describe("api.json", () => {
     expect(component("MessageContent").slots).toContain("default")
     expect(component("ChatSession").slots).toContain("markdown")
     expect(component("AgentSession").slots).toContain("surface-*")
+    expect(component("AgentSessionTimeline").slots).toContain("item-*")
+    expect(component("TraceCollapsible").rootDataSlots).toEqual(["trace-collapsible"])
+    expect(component("TraceRun").props.find((prop) => prop.name === "run")?.required).toBe(true)
+    expect(component("TraceRun").slots).toEqual(["step", "title"])
   })
 
   it("reports public registry components from their Vue sources", () => {
@@ -181,10 +185,9 @@ describe("migrations.ts", () => {
   })
 
   it("does not let a prop migration cover a same-name slot", () => {
-    const before = component("AgentSessionDetailsRow")
-    expect(before.props.some((prop) => prop.name === "icon")).toBe(true)
-    expect(before.slots).toContain("icon")
-    const after = { ...before, props: before.props.filter((prop) => prop.name !== "icon"), slots: before.slots.filter((slot) => slot !== "icon") }
+    const current = component("AgentSessionDetailsRow")
+    const before = { ...current, props: [...current.props, { name: "icon", type: "string", required: false }] }
+    const after = { ...current, slots: current.slots.filter((slot) => slot !== "icon") }
     expect(missingMigrations([before], [after])).toEqual(["AgentSessionDetailsRow icon (slot)"])
   })
 
