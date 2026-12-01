@@ -167,6 +167,10 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "`unsafeHostProcess: true` requires a POSIX shell and does not run on native Windows.",
       fix: "Remove `unsafeHostProcess` so that `vite dev` uses a Docker container, run the dev server in WSL, or set `remote: true` to use the host's Sandbox.",
     },
+    SANDBOX_TASK_OUTPUT_LISTENER_FAILED: {
+      why: "[vitehub] Sandbox Task output delivery failed. The `onOutput` callback threw, or an output stream of the command failed, so ViteHub stopped the command.",
+      fix: "Read `error.cause`. Catch errors inside the `onOutput` callback of `runSandboxTask()` if a failed line must not stop the run.",
+    },
     SANDBOX_TASK_RENAMED_PROVIDER_KEY: {
       why: ({ value }: { value: string }) => `\`sandboxTask.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so the Sandbox Task would not use the driver you chose.`,
       fix: ({ value }: { value: string }) => `Set \`sandboxTask: { driver: ${value} }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`,
