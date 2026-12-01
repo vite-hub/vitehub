@@ -1,6 +1,6 @@
 import "#vitehub/console/app"
 import { readConsolePublicKeys } from "@vite-hub/internal/console-signature"
-import { matchesPublicOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { isSecureOrigin, matchesPublicOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { viteHubPageToolsQuery, viteHubPageToolsResetCookie, viteHubSessionMarkerCookie } from "@vite-hub/internal/runtime/page-tools-shared"
 import { createSiteState, isSiteIntent, isSitePath, siteRoute, siteStateHash, siteVisitUrl, verifySiteHandoff, verifySiteToken } from "@vite-hub/internal/site-token"
 import { configuredConsoleOrigin } from "@vite-hub/runtime/internal/console"
@@ -123,6 +123,7 @@ function siteRouteOf(siteAccess: boolean): ConsoleRoute {
     }
     if (request.method !== "GET" && request.method !== "HEAD") throw consoleRequestError(405, `Open ${siteRoute} in the browser.`)
     const app = siteApp(request, base)
+    if (!isSecureOrigin(app)) return siteProblemPage(403, "CONSOLE_SITE_ORIGIN_INSECURE")
     const token = url.searchParams.get("token")
     const intent = url.searchParams.get("intent")
     if (intent !== null && !isSiteIntent(intent)) throw consoleRequestError(400, "Start the impersonation or the preview again from the Console.")
