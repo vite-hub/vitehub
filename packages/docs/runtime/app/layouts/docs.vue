@@ -114,6 +114,13 @@ const docsShellUi = {
     border-right: 1px solid var(--ui-border);
   }
 
+  /* The collapsed sidebar is the rail alone. On hover the rail expands over the page, so the aside does not clip it and
+     stays above the page. */
+  .vh-docs-shell.is-collapsed .vh-docs-aside {
+    z-index: 10;
+    overflow: visible;
+  }
+
   /* The aside container is a flex column. Without a flex basis the sidebars shrink to the rail header and the panel loses its page list. */
   .vh-docs-aside-sidebars {
     min-height: 0;
