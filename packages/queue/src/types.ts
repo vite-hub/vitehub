@@ -277,6 +277,22 @@ export interface QueueEnqueueOptions {
   region?: string
   /** How long the provider keeps the job: a duration such as `"1h"`, or a number of seconds. */
   retention?: Duration | number
+  /**
+   * The postgres provider only: a Drizzle transaction of a Postgres Database, the `tx` of `db.transaction(async tx => ...)`.
+   * The job is saved in that transaction, so it exists only when the transaction commits, and it runs after the commit.
+   * The jobs table must be in the same database as the transaction, else `send()` returns
+   * `QUEUE_TRANSACTION_DATABASE_MISMATCH`. Other providers return `QUEUE_UNSUPPORTED_OPTION`.
+   */
+  transaction?: QueueTransaction
+}
+
+/**
+ * A Drizzle transaction of a Postgres Database, on postgres.js or node-postgres. A Drizzle Database is not a
+ * transaction: it has no `rollback()`.
+ */
+export interface QueueTransaction {
+  readonly _: { readonly session: object }
+  rollback: () => never
 }
 
 export type QueueSendResult = {
@@ -294,6 +310,7 @@ export interface NormalizedQueueEnqueueInput<TPayload = unknown> {
 export type QueueErrorCode =
   | "QUEUE_PROVIDER_FAILED"
   | "QUEUE_PROVIDER_INVALID_RESPONSE"
+  | "QUEUE_TRANSACTION_DATABASE_MISMATCH"
   | "QUEUE_UNSUPPORTED_OPTION"
   | "RUNTIME_DURATION_INVALID"
 
@@ -304,7 +321,7 @@ export type CloudflareQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPOR
 export type LocalQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a postgres QueueClient return. */
-export type PostgresQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
+export type PostgresQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
 
 /** One job in `sendBatch()` of a local or postgres QueueClient. */
 export interface LocalQueueSendBatchMessage<T = unknown> {
@@ -315,7 +332,7 @@ export interface LocalQueueSendBatchMessage<T = unknown> {
 }
 
 /** Codes that `send()` and `sendBatch()` of a Vercel QueueClient return. */
-export type VercelQueueErrorCode = QueueErrorCode
+export type VercelQueueErrorCode = Exclude<QueueErrorCode, "QUEUE_TRANSACTION_DATABASE_MISMATCH">
 
 interface QueueClientBase<P extends QueueDriver = QueueDriver> {
   readonly native: unknown
@@ -436,7 +453,7 @@ export interface LocalQueueDeliveryRules {
   /** The provider whose documented rules these are. */
   rules: LocalQueueRules
   /** Enqueue options that fail with `QUEUE_UNSUPPORTED_OPTION`. */
-  unsupportedOptions: readonly ("contentType" | "idempotencyKey" | "region" | "retention")[]
+  unsupportedOptions: readonly ("contentType" | "idempotencyKey" | "region" | "retention" | "transaction")[]
 }
 
 export interface LocalQueueStatus {

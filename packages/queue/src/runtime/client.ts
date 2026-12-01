@@ -2,7 +2,7 @@ import { getCloudflareEnv, resolveWaitUntil } from "@vite-hub/internal/runtime/c
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { normalizeQueueOptions } from "../config.ts"
-import { isQueueError, normalizePublicQueueIdentifier } from "../errors.ts"
+import { formatQueueOptionNames, isQueueError, normalizePublicQueueIdentifier } from "../errors.ts"
 import { resolveVercelQueueRegion } from "../internal/vercel-region.ts"
 import { getCloudflareQueueBindingName } from "../integrations/cloudflare.ts"
 import { getVercelQueueTopicName } from "../integrations/vercel.ts"
@@ -160,9 +160,15 @@ function useDynamicQueue(name: string): NamedQueueClient {
   return client as NamedQueueClient
 }
 
-function deferDynamicQueue(name: string, payload: unknown, options?: QueueEnqueueOptions): void {
+/** Options of `deferQueue()`. A deferred send runs after the response, when a Database transaction has ended. */
+export type QueueDeferOptions = Omit<QueueEnqueueOptions, "transaction">
+
+function deferDynamicQueue(name: string, payload: unknown, options?: QueueDeferOptions): void {
   const request = getQueueRuntimeEvent()
   const task = async () => {
+    if (options && "transaction" in options && options.transaction !== undefined) {
+      throw queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: formatQueueOptionNames(["transaction"]), provider: namedQueueProvider() })
+    }
     const [error] = await runWithQueueRuntimeEvent(request, () => sendDynamicQueue(name, payload, options))
     if (error) throw error
   }
@@ -214,6 +220,6 @@ export function sendQueue<TName extends QueueName>(name: TName, payload: NoInfer
  * Sends one job after the response, through `waitUntil`. It returns nothing: a failure goes to the log and to the
  * `onDispatchError` option of the Queue Definition. Call `sendQueue()` when the caller needs the message ID.
  */
-export function deferQueue<TName extends QueueName>(name: TName, payload: NoInfer<QueuePayload<TName>>, options?: QueueEnqueueOptions): void {
+export function deferQueue<TName extends QueueName>(name: TName, payload: NoInfer<QueuePayload<TName>>, options?: QueueDeferOptions): void {
   deferDynamicQueue(name, payload, options)
 }

@@ -168,6 +168,39 @@ The local provider also accepts `idempotencyKey`. While a pending or running job
 
 Cloudflare rejects `idempotencyKey`, `region`, and `retention`. Vercel deduplication still does not make a handler run exactly once, so keep handlers safe to retry.
 
+### Postgres options
+
+Postgres only. The app needs `driver: 'postgres'`. See [Postgres delivery](/docs/queue/limits-and-errors#postgres-delivery).
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `idempotencyKey` | `string` | A send with the key of a pending or running job returns that job's message ID and adds no job. |
+| `transaction` | `QueueTransaction` | The `tx` of a Drizzle `db.transaction()`. The job is saved in that transaction, so it exists only when the transaction commits. |
+
+Pass `transaction` when a job must exist only if your own rows are saved:
+
+```ts [server/api/orders.post.ts] fragment
+import { defineEventHandler } from 'h3'
+import { useDatabase } from 'vite-hub/database'
+import { sendQueue } from 'vite-hub/queue'
+
+export default defineEventHandler(async () => {
+  const { db, schema } = useDatabase('default')
+  return await db.transaction(async (tx) => {
+    const [order] = await tx.insert(schema.orders).values({ status: 'paid' }).returning()
+    const [error] = await sendQueue('send-receipt', { orderId: order.id }, { transaction: tx })
+    if (error) throw error
+    return order
+  })
+})
+```
+
+If the transaction rolls back, the job is gone too. After the commit, a worker runs it. The insert and the `NOTIFY` that wakes the workers run on the connection of `tx`, and Postgres delivers the `NOTIFY` only at the commit.
+
+`tx` must be a Drizzle transaction on postgres.js or node-postgres, on the database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. Else the send returns [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch) and saves nothing. Cloudflare, Vercel, and the local provider return `QUEUE_UNSUPPORTED_OPTION`, because their jobs are not in your database. `deferQueue()` does not accept `transaction`, because it sends after the response, when the transaction has ended. `sendBatch()` does not accept it either.
+
+In `vite dev`, a postgres app runs jobs with the local provider. It saves the job at once and logs a warning one time, so a rolled-back transaction still runs the job in dev.
+
 ## Runtime helpers
 
 ### `sendQueue(name, payload, options?)`
@@ -179,7 +212,7 @@ import { sendQueue } from 'vite-hub/queue'
 
 const [error, result] = await sendQueue('welcome-email', { email: 'ava@example.com' }, { delay: '1m' })
 if (error) {
-  error.code // 'QUEUE_PROVIDER_FAILED' | 'QUEUE_PROVIDER_INVALID_RESPONSE' | 'QUEUE_UNSUPPORTED_OPTION' | 'RUNTIME_DURATION_INVALID'
+  error.code // 'QUEUE_PROVIDER_FAILED' | 'QUEUE_PROVIDER_INVALID_RESPONSE' | 'QUEUE_TRANSACTION_DATABASE_MISMATCH' | 'QUEUE_UNSUPPORTED_OPTION' | 'RUNTIME_DURATION_INVALID'
 }
 ```
 
@@ -206,7 +239,7 @@ import { deferQueue } from 'vite-hub/queue'
 deferQueue('welcome-email', { email: 'ava@example.com' })
 ```
 
-Use it when the host has `waitUntil` and the response must not wait for the provider. A return does not mean the provider accepted the job. ViteHub logs send failures and passes them to the queue's `onDispatchError`, if set.
+Use it when the host has `waitUntil` and the response must not wait for the provider. A return does not mean the provider accepted the job. ViteHub logs send failures and passes them to the queue's `onDispatchError`, if set. Its options are `QueueDeferOptions`, which has no `transaction`. Call `sendQueue()` to send in a transaction.
 
 ### `useQueue(name)`
 

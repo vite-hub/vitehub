@@ -42,7 +42,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-`error.code` is typed as the codes that the method can return. `sendQueue()` can return `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, `QUEUE_UNSUPPORTED_OPTION`, or [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`.
+`error.code` is typed as the codes that the method can return. `sendQueue()` can return `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch), `QUEUE_UNSUPPORTED_OPTION`, or [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`, and only the postgres provider returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`.
 
 An invalid `delay` or an invalid value for supported `retention` returns `RUNTIME_DURATION_INVALID`. If the provider does not support `retention`, it returns `QUEUE_UNSUPPORTED_OPTION` instead. See [Queue enqueue options](/docs/queue/server-api#queue-enqueue-options) for accepted values.
 
@@ -83,7 +83,7 @@ A Vercel response with `messageId: null` means the job is accepted for later pro
 
 ### QUEUE_UNSUPPORTED_OPTION
 
-The provider does not support an option. Cloudflare rejects `idempotencyKey`, `region`, and `retention`. Vercel rejects `contentType`. The local provider rejects `contentType`, `region`, and `retention`. Every provider rejects `delaySeconds` and `retentionSeconds`, which are now `delay` and `retention`. See [Queue Enqueue options](/docs/queue/server-api#queue-enqueue-options).
+The provider does not support an option. Cloudflare rejects `idempotencyKey`, `region`, `retention`, and `transaction`. Vercel rejects `contentType` and `transaction`. The local provider rejects `contentType`, `region`, `retention`, and `transaction`. `deferQueue()` rejects `transaction` on every provider and passes the error to `onDispatchError`. Every provider rejects `delaySeconds` and `retentionSeconds`, which are now `delay` and `retention`. See [Queue Enqueue options](/docs/queue/server-api#queue-enqueue-options).
 
 ## Configuration errors
 
@@ -223,6 +223,7 @@ The postgres provider keeps jobs in the `vitehub_queue_jobs` table of a Postgres
 - `concurrency` applies per process. With three instances and the default of 1, three jobs of one queue can run at once.
 - When Nitro closes, for example on `SIGTERM`, workers stop taking jobs and wait up to 10 seconds for running jobs. A job that does not end in time runs again on another instance when its claim ends.
 - Completed jobs are deleted. Dead jobs stay in the table, up to 100 per queue. `vitehub queue jobs list` shows at most 1,000 jobs.
+- `sendQueue(name, payload, { transaction: tx })` saves the job in your Drizzle transaction, so a rollback removes it. See [Postgres options](/docs/queue/server-api#postgres-options).
 - Delivery is at least once. Make side effects safe to repeat.
 
 ## Dev delivery
@@ -237,7 +238,7 @@ In `vite dev` and `nuxt dev`, every app runs its jobs in the dev server with the
 | Retention | None | `retention` from `'1m'` to `'7d'`, default `'1d'` | None |
 | Largest payload | 128 KB of JSON | 100 MB of JSON | No limit |
 | Largest `sendBatch()` | 100 jobs, 256 KB | 100 jobs | No limit |
-| Rejected options | `idempotencyKey`, `region`, `retention` | `contentType` | `contentType`, `region`, `retention` |
+| Rejected options | `idempotencyKey`, `region`, `retention`, `transaction` | `contentType`, `transaction` | `contentType`, `region`, `retention`, and `transaction` on local |
 
 The rules come from the [Cloudflare Queues limits](https://developers.cloudflare.com/queues/platform/limits/), [Cloudflare batching and retries](https://developers.cloudflare.com/queues/configuration/batching-retries/), the [Vercel Queues concepts](https://vercel.com/docs/queues/concepts), and the [Vercel Queues limits](https://vercel.com/docs/queues/pricing#limits). A broken limit fails the send with [`QUEUE_PROVIDER_FAILED`](#queue_provider_failed), and `error.cause` names the limit. A rejected option fails with [`QUEUE_UNSUPPORTED_OPTION`](#queue_unsupported_option) and names the build's provider, as on the host.
 

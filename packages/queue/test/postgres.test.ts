@@ -19,7 +19,7 @@ import { createPostgresQueueClient, createPostgresQueueEngine } from "../src/pro
 
 import type { ChildProcess } from "node:child_process"
 import type { PostgresQueueEngine, PostgresQueueEngineOptions } from "../src/providers/postgres.ts"
-import type { QueueDefinition, QueueJob } from "../src/types.ts"
+import type { QueueDefinition, QueueJob, QueueTransaction } from "../src/types.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const workerFile = resolve(import.meta.dirname, "fixtures/postgres-queue-worker.ts")
@@ -611,4 +611,93 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       { attempts: 2, phase: "done", worker: "second" },
     ])
   }, 60_000)
+})
+
+describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
+  const otherDatabase = `queue_other_${randomUUID().replaceAll("-", "").slice(0, 8)}`
+  const otherUrl = () => {
+    const other = new URL(url!)
+    other.pathname = `/${otherDatabase}`
+    return other.href
+  }
+
+  afterAll(async () => {
+    if (sql) await sql.unsafe(`drop database if exists ${otherDatabase} with (force)`)
+  })
+
+  async function withRuntime(driver: "node-postgres" | "postgres-js", run: (db: { execute: (query: string) => Promise<unknown>, transaction: <T>(callback: (tx: QueueTransaction & { execute: (query: string) => Promise<unknown> }) => Promise<T>) => Promise<T> }, queue: string, ran: unknown[]) => Promise<void>) {
+    tables.push("vitehub_queue_jobs")
+    vi.stubEnv("VITEHUB_TEST_QUEUE_DATABASE_URL", url!)
+    const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_QUEUE_DATABASE_URL" } } }, dialect: "postgresql", ...(driver === "node-postgres" ? { driver } : {}), schema: {} })
+    const db = driver === "node-postgres" ? createNodePostgresDatabase(definition, { binding: "DB" }) : createPostgresDatabase(definition, { binding: "DB" })
+    const queue = `tx_${randomUUID()}`
+    const ran: unknown[] = []
+    const config = { database: "default", driver: "postgres" } as const
+    setQueueRuntimeRegistry({ [queue]: async () => ({ handler: (job: QueueJob) => void ran.push(job.payload) }) })
+    setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
+    try {
+      startPostgresQueue(config, async () => ({ default: { db } }))
+      // SAFETY: both Drizzle Databases have `execute()` and `transaction()`. The test calls them with SQL text only.
+      await run(db as unknown as Parameters<typeof run>[0], queue, ran)
+    }
+    finally {
+      await closePostgresQueues()
+      setQueueRuntimeConfig(undefined)
+      setQueueRuntimeRegistry(undefined)
+      await Reflect.get(db, "$client").end()
+      vi.unstubAllEnvs()
+    }
+  }
+
+  const jobsOf = (queue: string) => sql!<{ status: string }[]>`select status from vitehub_queue_jobs where queue = ${queue}`
+
+  it.each(["postgres-js", "node-postgres"] as const)("adds no job when the %s transaction rolls back, and runs it after a commit", async (driver) => {
+    vi.stubEnv("QUEUE_POSTGRES_URL", undefined)
+    await withRuntime(driver, async (db, queue, ran) => {
+      const orders = `orders_${randomUUID().replaceAll("-", "").slice(0, 8)}`
+      tables.push(orders)
+      await db.execute(`create table ${orders} (id text primary key)`)
+
+      await expect(db.transaction(async (tx) => {
+        await tx.execute(`insert into ${orders} values ('rolled-back')`)
+        expect((await dynamicQueue.send(queue, "rolled-back", { transaction: tx }))[0]).toBeUndefined()
+        throw new Error("rollback")
+      })).rejects.toThrow("rollback")
+      expect(await sql!`select id from ${sql!(orders)}`).toEqual([])
+      expect(await jobsOf(queue)).toEqual([])
+
+      await db.transaction(async (tx) => {
+        await tx.execute(`insert into ${orders} values ('committed')`)
+        expect((await dynamicQueue.send(queue, "committed", { transaction: tx }))[0]).toBeUndefined()
+        expect(await jobsOf(queue)).toEqual([])
+      })
+      await until(async () => ran, values => values.includes("committed"), 8000)
+      expect(ran).toEqual(["committed"])
+    })
+  }, 20_000)
+
+  it("fails with QUEUE_TRANSACTION_DATABASE_MISMATCH and adds no job when the jobs are in another database", async () => {
+    await sql!.unsafe(`create database ${otherDatabase}`)
+    vi.stubEnv("QUEUE_POSTGRES_URL", otherUrl())
+    await withRuntime("postgres-js", async (db, queue) => {
+      await db.transaction(async (tx) => {
+        const [error] = await dynamicQueue.send(queue, "lost", { transaction: tx })
+        expect(error).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("another database") })
+        await expect(tx.execute("select 1")).resolves.toBeDefined()
+      })
+      // SAFETY: a JavaScript caller can pass the Database, which is not a transaction, in place of `tx`.
+      const [driverError] = await dynamicQueue.send(queue, "no-transaction", { transaction: db as unknown as QueueTransaction })
+      expect(driverError).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("not a Drizzle transaction") })
+      await expect(dynamicQueue.send(queue, "outside", { delay: "1h" })).resolves.toMatchObject([undefined, { status: "queued" }])
+      const other = postgres(otherUrl(), { onnotice: () => {} })
+      try {
+        expect(await other`select payload from vitehub_queue_jobs where queue = ${queue}`).toEqual([{ payload: "outside" }])
+      }
+      finally {
+        await other.end()
+      }
+      const mainTable = await sql!`select 1 from pg_tables where tablename = 'vitehub_queue_jobs'`
+      expect(mainTable.length ? [...await jobsOf(queue)] : []).toEqual([])
+    })
+  }, 20_000)
 })

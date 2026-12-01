@@ -7,12 +7,14 @@ import { runInRunScopes } from "@vite-hub/runtime/internal/run-scope"
 
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
+import { isQueueError, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
+import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
+import { postgresTransactionQuery } from "../internal/postgres-transaction.ts"
 import { delayMs, localQueueDeadLimit, localQueueDeliveryRules } from "./local.ts"
 
-import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobsFilter, QueueJobStore } from "../types.ts"
+import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobsFilter, QueueJobStore, QueueTransaction } from "../types.ts"
 import type { LocalQueueEntry } from "./local.ts"
 
 /** The table of the jobs. All Queue Definitions of the app share it. */
@@ -68,8 +70,12 @@ export interface PostgresQueueEngine extends QueueJobStore {
   readonly provider: "postgres"
   /** Stops taking jobs, waits up to `drainTimeoutMs` for the running jobs, and closes the connections it opened. */
   close: () => Promise<void>
-  /** Inserts the jobs in one transaction and returns their message IDs. A job with the key of a live job returns its ID. */
-  enqueue: (queue: string, entries: readonly LocalQueueEntry[]) => Promise<string[]>
+  /**
+   * Inserts the jobs in one transaction and returns their message IDs. A job with the key of a live job returns its ID.
+   * With `transaction`, the jobs and the `NOTIFY` go into that Drizzle transaction, which must be on the database of the
+   * jobs table, else it throws `QUEUE_TRANSACTION_DATABASE_MISMATCH` and inserts nothing.
+   */
+  enqueue: (queue: string, entries: readonly LocalQueueEntry[], transaction?: QueueTransaction) => Promise<string[]>
   /** Creates the table and starts to take jobs. Later calls return the same promise. */
   start: () => Promise<void>
   readonly workerId: string
@@ -362,6 +368,38 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     await sql`select pg_notify(${channel}, ${queue})`
   }
 
+  const identityQuery = `select current_database() as database, pg_postmaster_start_time()::text as started, to_regclass('${table}')::oid::text as relation`
+  let identity: Promise<Record<string, unknown> | undefined> | undefined
+
+  function tableIdentity() {
+    identity ??= sql.unsafe<Record<string, unknown>[]>(identityQuery).then(([row]) => row).catch((error: unknown) => {
+      identity = undefined
+      throw error
+    })
+    return identity
+  }
+
+  async function enqueueInTransaction(queue: string, prepared: readonly { delaySeconds: number, entry: LocalQueueEntry, text: string | undefined }[], transaction: QueueTransaction) {
+    const query = postgresTransactionQuery(transaction)
+    if (!query) throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
+    const [theirs] = await query(identityQuery, [])
+    const ours = await tableIdentity()
+    if (!ours?.relation || !theirs || ["database", "started", "relation"].some(key => theirs[key] !== ours[key])) {
+      throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "database" })
+    }
+    const accepted: string[] = []
+    for (const { delaySeconds, entry, text } of prepared) {
+      const [row] = await query(`insert into "${table}" (id, message_id, queue, payload, run_at, idempotency_key)
+        values ($1::uuid, $2::text, $3::text, $4::text::jsonb, now() + make_interval(secs => $5::double precision), $6::text)
+        on conflict (queue, idempotency_key) where idempotency_key is not null and status <> 'dead'
+        do update set updated_at = "${table}".updated_at
+        returning message_id`, [randomUUID(), entry.id, queue, text ?? null, delaySeconds, entry.idempotencyKey ?? null])
+      accepted.push(String(row?.message_id))
+    }
+    await query("select pg_notify($1::text, $2::text)", [channel, queue])
+    return accepted
+  }
+
   return {
     base,
     async clear(filter: LocalQueueClearFilter = {}) {
@@ -395,12 +433,13 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       await unlisten?.().catch(() => {})
       if (ownsClient) await sql.end({ timeout: 5 })
     },
-    async enqueue(queue, entries) {
+    async enqueue(queue, entries, transaction) {
       const prepared = entries.map((entry) => {
         const text = JSON.stringify(entry.payload)
         return { delaySeconds: delayMs(entry.delaySeconds, rules) / 1000, entry, text }
       })
       await ensureTable()
+      if (transaction) return await enqueueInTransaction(queue, prepared, transaction)
       const ids = await sql.begin(async (tx) => {
         const accepted: string[] = []
         for (const { delaySeconds, entry, text } of prepared) {
@@ -492,10 +531,10 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
 
 export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: string, resolveEngine?: () => Promise<PostgresQueueEngine>): PostgresQueueClient {
   let activeEngine = engine
-  async function enqueue(entries: readonly LocalQueueEntry[]) {
+  async function enqueue(entries: readonly LocalQueueEntry[], transaction?: QueueTransaction) {
     const current = resolveEngine ? await resolveEngine() : engine
     activeEngine = current
-    return await current.enqueue(queue, entries)
+    return await current.enqueue(queue, entries, transaction)
   }
   return {
     provider: "postgres",
@@ -512,7 +551,8 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
         id: normalized.id,
         idempotencyKey: normalized.options.idempotencyKey,
         payload: normalized.payload,
-      }]))
+      }], normalized.options.transaction))
+      if (isQueueError(error?.cause, ["QUEUE_TRANSACTION_DATABASE_MISMATCH"])) return [error.cause, undefined]
       if (error) return [error, undefined]
       return [undefined, { messageId: ids[0], status: "queued" }]
     },

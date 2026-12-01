@@ -16,13 +16,21 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "The Vercel queue provider accepted the job, but returned an invalid `messageId`.",
       fix: "Do not send the job again without an `idempotencyKey`, because the provider can have it. Check the installed `@vercel/queue` version.",
     },
+    QUEUE_TRANSACTION_DATABASE_MISMATCH: {
+      why: ({ reason }: { reason: "database" | "driver" }) => reason === "database"
+        ? "The transaction runs on another database than the Queue jobs table, so the job cannot be saved in it. ViteHub sent nothing."
+        : "`transaction` is not a Drizzle transaction on postgres.js or node-postgres, so the job cannot be saved in it. ViteHub sent nothing.",
+      fix: "Pass the `tx` of `db.transaction()` on the Database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. To send a job without a transaction, remove `transaction`.",
+    },
     QUEUE_UNSUPPORTED_OPTION: {
       why: ({ options, provider }: { options: string, provider: QueueDriver }) => `The ${provider} queue provider does not support the enqueue option ${options}.`,
       fix: ({ options }: { options: string, provider: QueueDriver }) => options.includes("Seconds`")
         ? "Rename `delaySeconds` to `delay` and `retentionSeconds` to `retention`, and write the time as a duration: `{ delay: \"60s\" }` in place of `{ delaySeconds: 60 }`. `vitehub migrate` renames them."
         : options.includes("`id`")
           ? "Remove `id`. ViteHub generates the message ID. To deduplicate sends, pass `idempotencyKey` on a provider that supports it."
-          : "Remove the option for this provider. The enqueue options table on the Queue Server API page shows which provider supports each option.",
+          : options.includes("`transaction`")
+            ? "Remove `transaction`. Only `sendQueue()` and `send()` on the postgres provider accept it, because they save the job in the same Postgres database. `deferQueue()` sends after the response, when the transaction has ended."
+            : "Remove the option for this provider. The enqueue options table on the Queue Server API page shows which provider supports each option.",
     },
 
     // Provider cause errors.

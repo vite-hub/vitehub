@@ -6,15 +6,16 @@ import { queueErrorDiagnostics, type QueueProviderOperation } from "./error-diag
 
 export type { QueueProviderOperation }
 
-export const cloudflareUnsupportedEnqueueOptions = ["idempotencyKey", "region", "retention"] as const
-export const localUnsupportedEnqueueOptions = ["contentType", "region", "retention"] as const
-export const postgresUnsupportedEnqueueOptions = localUnsupportedEnqueueOptions
+export const cloudflareUnsupportedEnqueueOptions = ["idempotencyKey", "region", "retention", "transaction"] as const
+export const localUnsupportedEnqueueOptions = ["contentType", "region", "retention", "transaction"] as const
+export const postgresUnsupportedEnqueueOptions = ["contentType", "region", "retention"] as const
+export const vercelUnsupportedEnqueueOptions = ["contentType", "transaction"] as const
 
 const unsupportedEnqueueOptions = {
   cloudflare: cloudflareUnsupportedEnqueueOptions,
   local: localUnsupportedEnqueueOptions,
   postgres: postgresUnsupportedEnqueueOptions,
-  vercel: ["contentType"],
+  vercel: vercelUnsupportedEnqueueOptions,
 } as const
 
 const removedEnqueueOptions = ["delaySeconds", "id", "retentionSeconds"] as const
