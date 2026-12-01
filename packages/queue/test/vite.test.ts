@@ -466,6 +466,77 @@ describe("hubQueue", () => {
     expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.queues.consumers", [{ queue: "queue--73796e63", ...consumer }])
   })
 
+  it("sets max_retries on the Cloudflare consumer from retries.limit", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-retries-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ handler: async () => undefined, retries: { limit: 10, delay: '1 minute' } })\n")
+    await writeFile(join(root, "server", "queues", "mail.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ handler: async () => undefined, retries: { backoff: 'constant' } })\n")
+    await writeFile(join(root, "server", "queues", "alias.ts"), "import { defineQueue as queue } from 'vite-hub/queue'\nexport default queue({ handler() {}, retries: { limit: 1 } })\n")
+    await writeFile(join(root, "server", "queues", "plain.ts"), "export default { handler() {}, retries: { limit: 0 } }\n")
+
+    const userConfig = { nitro: { preset: "cloudflare_module" }, root }
+    await (hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)
+    expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.queues.consumers", expect.arrayContaining([
+      { queue: "queue--6d61696c" },
+      { max_retries: 10, queue: "queue--73796e63" },
+      { max_retries: 1, queue: "queue--616c696173" },
+      { max_retries: 0, queue: "queue--706c61696e" },
+    ]))
+  })
+
+  it.each([
+    ["a variable", "const retries = { limit: 5 }\nexport default defineQueue({ handler: async () => undefined, retries })"],
+    ["a spread", "const retry = { limit: 5 }\nexport default defineQueue({ handler: async () => undefined, retries: { ...retry } })"],
+    ["a limit variable", "const limit = 5\nexport default defineQueue({ handler: async () => undefined, retries: { limit } })"],
+    ["a call that is not the default export", "const queue = defineQueue({ handler: async () => undefined, retries: { limit: 5 } })\nexport default queue"],
+    ["a limit above 100", "export default defineQueue({ handler: async () => undefined, retries: { limit: 101 } })"],
+  ])("fails the Cloudflare build when it cannot read retries.limit from %s", async (_, source) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-retries-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "queues", "sync.ts"), `import { defineQueue } from 'vite-hub/queue'\n${source}\n`)
+
+    const config = hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
+    await expect(config({ nitro: { preset: "cloudflare_module" }, root })).rejects.toMatchObject({ code: "QUEUE_RETRIES_LIMIT_INVALID" })
+  })
+
+  it("checks the app's own Wrangler consumer against retries.limit", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-retries-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ handler: async () => undefined, retries: { limit: 5 } })\n")
+    const userConfig = { nitro: { cloudflare: { wrangler: { queues: { consumers: [{ max_retries: 3, queue: "queue--73796e63" }] } } }, preset: "cloudflare_module" }, root }
+
+    const config = hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
+    await expect(config(userConfig)).rejects.toThrow("has max_retries 3, but queue sets 5")
+  })
+
+  it.each(["root", "environment", "matching"])("checks generated Wrangler output with a %s consumer", async (location) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-wrangler-output-"))
+    roots.push(root)
+    await symlink(join(workspaceRoot, "node_modules"), join(root, "node_modules"), "dir")
+    await writeFile(join(root, "package.json"), '{"type":"module"}\n')
+    await writeFile(join(root, "sync.queue.ts"), "export default { handler() {}, retries: { limit: 5 } }\n")
+    const section = location === "environment" ? "env.production.queues.consumers" : "queues.consumers"
+    await writeFile(join(root, "wrangler.toml"), `[[${section}]]\nqueue = "queue--73796e63"\nmax_retries = ${location === "matching" ? 5 : 1}\ndead_letter_queue = "dead"\n`)
+    const config = await createQueueNitroConfig(hubQueue({ driver: "cloudflare" }), { nitro: { preset: "cloudflare_module" }, projectRoot: root, root })
+    const nitro = await createNitro({ ...config, rootDir: root, logLevel: 0 })
+    try {
+      await prepare(nitro)
+      if (location !== "matching") {
+        await expect(build(nitro)).rejects.toThrow("has max_retries 1, but queue sets 5")
+        return
+      }
+      await build(nitro)
+      const wrangler = JSON.parse(await readFile(join(nitro.options.output.serverDir, "wrangler.json"), "utf8"))
+      expect(wrangler).toHaveProperty("queues.consumers", [{ dead_letter_queue: "dead", max_retries: 5, queue: "queue--73796e63" }])
+    }
+    finally {
+      await nitro.close()
+    }
+  }, 45_000)
+
   it("maps the long Drop deployment to its existing legacy Queue", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-legacy-"))
     roots.push(root)
