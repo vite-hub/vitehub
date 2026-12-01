@@ -2382,7 +2382,7 @@
       "entries": [
         "."
       ],
-      "source": "registry/comments/CommentSelectionBar.vue",
+      "source": "src/components/comment-selection-bar.ts",
       "props": [
         {
           "name": "side",
@@ -2417,18 +2417,12 @@
         "suggest-icon"
       ],
       "dataSlots": [
-        "comment-icon",
-        "comment-selection-bar",
-        "comment-selection-bar-action"
+        "comment-selection-bar"
       ],
       "rootDataSlots": [
         "comment-selection-bar"
       ],
-      "dataAttributes": [
-        "data-action",
-        "data-motion-appear",
-        "data-side"
-      ],
+      "dataAttributes": [],
       "types": [
         "CommentSelectionBarProps",
         "CommentSelectionBarEmits",
