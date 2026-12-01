@@ -25,7 +25,7 @@ type ProvisionCommand = "run" | "status"
  * Loads the project config for a build on `host`, as `vitehub deploy --host` does, so a config that reads `detectHost()`
  * declares the resources of that host. Returns the Provision Steps, config root, and any environment loaded by discovery.
  */
-export type LoadProvision = (host: ProvisionProvider) => Promise<ViteHubCliProvision & { env?: NodeJS.ProcessEnv }>
+export type LoadProvision = (host: ProvisionProvider) => Promise<ViteHubCliProvision>
 
 interface ParsedProvisionArgs {
   dryRun: boolean

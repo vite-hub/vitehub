@@ -228,13 +228,16 @@ describe("vitehub deploy provisions the host", () => {
     expect(await hosts.calls()).toEqual([])
   })
 
-  it("loads the Provision Steps of a build for the deploy host", async () => {
-    const root = await builtProject("cloudflare")
+  it("loads the Provision Steps and project env without replacing deploy credentials", async () => {
+    const root = await builtProject("cloudflare", { ".env": "TEST_PROJECT_D1_ID=preview-id\n" })
     const hosts = await fakeHosts(cloudflareEnv)
     const d1 = fakeD1()
     const hostsSeen: Array<[string | undefined, string | undefined, string]> = []
     const loadConfig = vi.fn(async (_root: string, command: "build" | "serve") => {
       hostsSeen.push([process.env.VITEHUB_HOST, process.env.VITEHUB_HOST_SOURCE, command])
+      process.loadEnvFile(join(root, ".env"))
+      process.env.CLOUDFLARE_ACCOUNT_ID = "discovery-account"
+      process.env.CLOUDFLARE_API_TOKEN = "discovery-token"
       return { plugins: [{ vitehub: { cli: { namespaces: [], provision: [d1.step] } } }], root, vitehubConfigResolved: true as const }
     })
     let stdout = ""
@@ -250,6 +253,7 @@ describe("vitehub deploy provisions the host", () => {
 
     expect(exitCode, stdout).toBe(0)
     expect(hostsSeen).toEqual([["cloudflare", "cli", "build"]])
+    expect(d1.contexts[0]?.env).toMatchObject({ ...cloudflareEnv, TEST_PROJECT_D1_ID: "preview-id" })
     expect((JSON.parse(stdout) as DeployJson).provision?.ids).toEqual({ d1: { DB: "d1-1" } })
   })
 })

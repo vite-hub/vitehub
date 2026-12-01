@@ -70,11 +70,12 @@ async function confirmProvision(count: number, host: DeployHost): Promise<boolea
 export async function provisionForDeploy(input: DeployProvisionInput, context: ViteHubCliContext): Promise<DeployProvisionOutput | undefined> {
   const { host } = input
   if (!isProvisionHost(host) || !context.loadProvision) return
-  const env = provisionEnv(context.env, input.credentials, {
+  const loaded = await context.loadProvision(host)
+  const credentialEnv = provisionEnv(context.env, input.credentials, {
     ...(input.link?.account?.id ? { accountId: input.link.account.id } : {}),
     ...(input.link?.project.id ? { projectId: input.link.project.id } : {}),
   })
-  const loaded = await context.loadProvision(host)
+  const env = { ...loaded.env, ...credentialEnv }
   const steps = loaded.steps.filter(step => step.provider === host && declaresResources(step, env))
   if (!steps.length) return
   const root = loaded.rootDir

@@ -101,6 +101,7 @@ export interface ViteHubCliContext extends ViteHubCliStreams {
 }
 
 export interface ViteHubCliProvision {
+  env?: NodeJS.ProcessEnv
   rootDir: string
   steps: readonly ProvisionStep[]
 }
@@ -196,8 +197,6 @@ const stdoutRedirectGlobal = globalThis as StdoutRedirectGlobal
  */
 // SAFETY: The default Node stream is adapted to the narrower ViteHub stream contract.
 export async function withStdoutOnStderr<T>(run: () => Promise<T>, stderr: ViteHubCliStreams["stderr"] = process.stderr as ViteHubCliStreams["stderr"]): Promise<T> {
-  // Capture a newly installed process writer before the redirect is active.
-  // This keeps first-use payload writes on the invocation's real stdout.
   getStableStdoutWrite()
   const previous = stdoutRedirectGlobal[stdoutRedirectQueueKey] ?? Promise.resolve()
   let release!: () => void
@@ -221,9 +220,6 @@ export async function withStdoutOnStderr<T>(run: () => Promise<T>, stderr: ViteH
     const result = typeof encoding === "function"
       ? stderr.write(chunk, onComplete)
       : stderr.write(chunk, encoding, onComplete)
-    // Lightweight test and adapter streams may not implement Node's callback contract.
-    // Promise-like writers need to complete the callback when their write settles. Do
-    // not complete it synchronously: a writer may also invoke the callback itself.
     if (done && !called) {
       if (result && typeof (result as PromiseLike<unknown>).then === "function") {
         void Promise.resolve(result).then(
@@ -569,9 +565,7 @@ function redactInspectionUrlPart(value: string): string {
       const entry = new URLSearchParams(pair).entries().next().value as [string, string] | undefined
       if (entry && redactInspectionValue(entry[1], entry[0]) !== entry[1]) return `${rawKey}=[redacted]`
     }
-    catch {
-      // Keep malformed components for the text redactor below.
-    }
+    catch {}
     return pair
   }).join("&")
   return `${separator}${redactInspectionText(redacted)}`
@@ -639,7 +633,6 @@ export async function discoverViteHubDevServer<TDiscovery extends { root?: unkno
     return
   }
   if (!response.ok) {
-    // A server error carries its cause, such as an Agent module that does not load.
     const message = response.status >= 500 ? redactInspectionText((await response.text().catch(() => "")).trim()) : ""
     options.stderr.write(message
       ? `The Vite Development Server at ${devServerDisplayUrl(options.serverUrl)} failed with HTTP ${response.status}: ${message}\n`

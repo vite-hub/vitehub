@@ -32,7 +32,6 @@
   "packages/database/src/internal/vite-build.ts": 5,
   "packages/database/src/internal/wrangler-output.ts": 2,
   "packages/database/src/nuxt.ts": 51,
-  "packages/database/src/provision.ts": 5,
   "packages/database/src/runtime/agent.ts": 1,
   "packages/database/src/runtime/d1-limits.ts": 5,
   "packages/database/src/runtime/d1-sessions.ts": 4,

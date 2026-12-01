@@ -319,13 +319,37 @@ describe("database provision step", () => {
 
       const actions = await createDatabaseProvisionStep(() => rootDir).plan(provisionContext(fetchImpl))
       expect(actions.map(({ exists, name, pending, update }) => ({ exists, name, pending, update }))).toEqual([
-        { exists: true, name: "prod-db", pending: true, update: "read replication: disabled -> auto" },
+        { exists: true, name: "preview-db", pending: true, update: "read replication: disabled -> auto" },
       ])
       await expect(actions[0]!.apply()).resolves.toEqual({})
 
       expect(databases.get("preview-id")!.read_replication.mode).toBe("auto")
       expect(databases.get("prod-id")!.read_replication.mode).toBe("disabled")
       expect(requests).toEqual(["GET /d1/database/preview-id", "PATCH /d1/database/preview-id"])
+    })
+
+    it("uses the Definition id from the project environment without writing state", async () => {
+      const rootDir = await createApp()
+      await writeDefinition(rootDir, "{ binding: 'DB', databaseId: env({ source: env.source('TEST_PROJECT_D1_ID') }), databaseName: 'prod-db', readReplication: true }")
+      const { fetchImpl, requests } = fakeD1ApiWithProdAndPreview()
+      const context = provisionContext(fetchImpl)
+      context.env.TEST_PROJECT_D1_ID = "preview-id"
+
+      const actions = await createDatabaseProvisionStep(() => rootDir).plan(context)
+      await expect(actions[0]!.apply()).resolves.toEqual({})
+      expect(requests).toEqual(["GET /d1/database/preview-id", "PATCH /d1/database/preview-id"])
+    })
+
+    it("looks up the current name even when the Definition has a saved id", async () => {
+      const rootDir = await createApp()
+      await writeDefinition(rootDir, "{ binding: 'DB', databaseName: 'preview-db', readReplication: true }")
+      await mkdir(join(rootDir, ".vitehub"))
+      await writeFile(join(rootDir, ".vitehub", "provision.json"), JSON.stringify({ cloudflare: { d1: { primary: "prod-id" } } }))
+      const { fetchImpl, requests } = fakeD1ApiWithProdAndPreview()
+
+      const actions = await createDatabaseProvisionStep(() => rootDir).plan(provisionContext(fetchImpl))
+      await expect(actions[0]!.apply()).resolves.toEqual({ ids: { cloudflare: { d1: { primary: "preview-id" } } } })
+      expect(requests).toEqual(["GET /d1/database", "GET /d1/database/preview-id", "PATCH /d1/database/preview-id"])
     })
 
     it("does not create a database or save an id when no database has the name", async () => {
@@ -368,5 +392,21 @@ describe("database provision step", () => {
 
       expect(requests).toEqual(["GET /d1/database/preview-id", "PATCH /d1/database/preview-id"])
     })
+  })
+
+  it("uses the Nuxt D1 name from the project environment in status and planning", async () => {
+    const rootDir = await createDefaultApp()
+    const step = createDatabaseProvisionStep(() => rootDir, {
+      databaseName: { kind: "env-variable", source: { kind: "env", name: "TEST_PROJECT_D1_NAME" } },
+      driver: "cloudflare",
+      nuxtHostResource: true,
+    })
+    const fetchImpl = vi.fn(async () => jsonResponse({ success: true, result: [{ name: "preview-db", uuid: "preview-id" }] }))
+    const context = provisionContext(fetchImpl)
+    context.env.TEST_PROJECT_D1_NAME = "preview-db"
+
+    expect(step.recordedState?.(context)?.find(category => category.category === "d1Nuxt")?.declared).toEqual(["preview-db"])
+    const actions = await step.plan(context)
+    await expect(actions[0]!.apply()).resolves.toEqual({ ids: { cloudflare: { d1Nuxt: { "preview-db": "preview-id" } } } })
   })
 })

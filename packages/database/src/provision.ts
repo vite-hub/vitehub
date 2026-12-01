@@ -41,7 +41,6 @@ export function getDatabaseNuxtProvisionStateKey(databaseName: string) {
   return encodeURIComponent(databaseName.trim())
 }
 
-// Provision State is a file that developers can edit, so a key may not decode.
 function decodeStateKey(key: string): string {
   try {
     return decodeURIComponent(key)
@@ -57,15 +56,13 @@ export interface DatabaseProvisionContext {
   serverDirs?: string[]
 }
 
-// Resolves discovered Cloudflare D1 databases keyed by Database Definition name.
-function planDatabases(rootDir: string, options: DatabaseProvisionOptions | undefined, context?: DatabaseProvisionContext): PlannedDatabase[] {
+function planDatabases(rootDir: string, options: DatabaseProvisionOptions | undefined, env: NodeJS.ProcessEnv, context?: DatabaseProvisionContext): PlannedDatabase[] {
   const nuxtHostResource = Boolean(options && "nuxtHostResource" in options && options.nuxtHostResource === true)
-  // An enabled Vite database always has a default Database. The Nuxt host resource is the Nuxt default Database.
-  const config = resolveDBViteConfig(options, rootDir, { implicitDefault: !nuxtHostResource, contributions: context?.contributions, serverDirs: context?.serverDirs })
+  const config = resolveDBViteConfig(options, rootDir, { implicitDefault: !nuxtHostResource, contributions: context?.contributions, provisionState: {}, serverDirs: context?.serverDirs })
   const planned = new Map<string, PlannedDatabase>()
   function add(resource: { databaseId?: DatabaseConfigValue, databaseName?: DatabaseConfigValue, readReplication?: boolean }, definition?: string) {
-    const databaseId = resolveConfigValue(resource.databaseId)?.trim() || undefined
-    const databaseName = resolveConfigValue(resource.databaseName)
+    const databaseId = resolveConfigValue(resource.databaseId, env)?.trim() || undefined
+    const databaseName = resolveConfigValue(resource.databaseName, env)
     if (!databaseId && !databaseName) return
     const key = databaseId ? `id:${databaseId}` : `name:${databaseName}`
     const readReplication = resource.readReplication === true
@@ -92,8 +89,8 @@ export function createDatabaseProvisionStep(
   return {
     id: "database:cloudflare-d1",
     provider: "cloudflare",
-    recordedState() {
-      const planned = planDatabases(resolveRootDir(), options, resolveContext?.())
+    recordedState({ env }) {
+      const planned = planDatabases(resolveRootDir(), options, env, resolveContext?.())
       return [{
         category: "d1",
         declared: planned.flatMap(database => database.definitions),
@@ -115,7 +112,7 @@ export function createDatabaseProvisionStep(
         return []
       }
 
-      const planned = planDatabases(resolveRootDir(), options, resolveContext?.())
+      const planned = planDatabases(resolveRootDir(), options, context.env, resolveContext?.())
       if (!planned.length) return []
 
       const request = createCloudflareProvisionClient(config, context.fetch)
@@ -125,13 +122,12 @@ export function createDatabaseProvisionStep(
         .filter((database): database is { name: string, uuid: string } => Boolean(database.name && database.uuid))
         .map(database => [database.name, database.uuid]))
 
-      const replicationOfSetIds = await Promise.all(planned.flatMap(({ databaseId, databaseName, readReplication }) => databaseId && readReplication
-        ? [setIdReplicationAction(request, databaseId, databaseName ?? databaseId)]
+      const replicationOfSetIds = await Promise.all(planned.flatMap(({ databaseId, readReplication }) => databaseId && readReplication
+        ? [setIdReplicationAction(request, databaseId)]
         : []))
 
       return [...replicationOfSetIds, ...await Promise.all(named.map(async ({ databaseName, definitions, nuxt, readReplication }): Promise<ProvisionAction> => {
         const existingId = idByName.get(databaseName)
-        // The list response has no replication mode, so read it from the database itself.
         const replicationMode = existingId && readReplication
           ? (await request(`/d1/database/${encodeURIComponent(existingId)}`, { parse: parseDatabase })).result?.read_replication?.mode
           : undefined
@@ -145,7 +141,6 @@ export function createDatabaseProvisionStep(
           ...(update ? { pending: true, update } : {}),
           apply: async () => {
             let id = existingId
-            // D1 places replicas itself. Reads use them only when the Definition sets `readReplication`.
             const replication = readReplication ? { read_replication: { mode: "auto" } } : {}
             if (!id) {
               const created = await request("/d1/database", { method: "POST", body: { name: databaseName, ...replication }, parse: parseDatabase })
@@ -167,13 +162,14 @@ export function createDatabaseProvisionStep(
   }
 }
 
-async function setIdReplicationAction(request: CloudflareProvisionRequest, databaseId: string, name: string): Promise<ProvisionAction> {
+async function setIdReplicationAction(request: CloudflareProvisionRequest, databaseId: string): Promise<ProvisionAction> {
   const path = `/d1/database/${encodeURIComponent(databaseId)}`
-  const mode = (await request(path, { parse: parseDatabase })).result?.read_replication?.mode
+  const database = (await request(path, { parse: parseDatabase })).result
+  const mode = database?.read_replication?.mode
   const update = mode === "auto" ? undefined : `read replication: ${typeof mode === "string" ? mode : "unknown"} -> auto`
   return {
     kind: "cloudflare-d1",
-    name,
+    name: database?.name || databaseId,
     exists: true,
     ...(update ? { pending: true, update } : {}),
     apply: async () => {
