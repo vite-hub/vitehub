@@ -249,7 +249,7 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
                   400,
                   `Agent chat approval ${JSON.stringify(id)} was not issued by this session.`,
                 )
-              if (messageIndex < messages.length - 1 && submittedPart.record.state === "approval-requested") {
+              if (messageIndex < messages.length - 1) {
                 const open = pending.get(id)
                 if (newMessageDeniesPendingApprovals && open) denied.set(id, open)
                 const refusal = denied.has(id)
@@ -305,6 +305,7 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
         const request = pending.get(id)
         return part.record.state === "approval-responded" &&
           part.approval.approved === true &&
+          !denied.has(id) &&
           request
           ? [request.name]
           : []
