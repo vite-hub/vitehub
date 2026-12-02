@@ -3,7 +3,7 @@ import { MockLanguageModelV3 } from "ai/test"
 import { describe, expect, expectTypeOf, it } from "vitest"
 
 import { languageModel } from "../src/ai-sdk.ts"
-import { ask, openrouter } from "../src/index.ts"
+import { ask, litellm, openai, openrouter } from "../src/index.ts"
 
 interface Receipt {
   merchant: string
@@ -69,6 +69,49 @@ describe("ask(prompt, { model, schema? })", () => {
       { content: [{ text: "MERCADONA 23.10 -34.90 EUR", type: "text" }], role: "user" },
     ])
     expect(usage).toEqual([{ model: "mock-model-id", provider: "mock-provider", usage: { inputTokens: 20, outputTokens: 5, totalTokens: 25 } }])
+  })
+
+  describe.each([
+    ["openai()", () => openai({ apiKey: "oa-key" })],
+    ["openrouter()", () => openrouter({ apiKey: "or-key" })],
+    ["litellm()", () => litellm({ apiKey: "ll-key", url: "http://litellm.test" })],
+  ])("sends the schema fields to %s in JSON mode", (_name, gateway) => {
+    it.each([
+      { instructions: undefined, roles: ["user"] },
+      { instructions: "Read the bank transaction.", roles: ["system", "user"] },
+    ])("preserves message roles $roles", async ({ instructions, roles }) => {
+      const prompt = "MERCADONA 23.10 -34.90 EUR"
+      const bodies: { messages: { content: string, role: string }[], response_format: unknown }[] = []
+      const fetch: typeof globalThis.fetch = async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as typeof bodies[number]
+        bodies.push(body)
+        if (!instructions && body.messages.some(message => message.role === "system")) {
+          return Response.json({ error: { message: "System role not supported" } }, { status: 400 })
+        }
+        const content = JSON.stringify(body).includes("merchant") ? { amount: -34.9, merchant: "Mercadona" } : { store: "Mercadona", total: -34.9 }
+        return Response.json({
+          choices: [{ finish_reason: "stop", index: 0, message: { content: JSON.stringify(content), role: "assistant" } }],
+          created: 1,
+          id: "chatcmpl-1",
+          model: "m",
+          object: "chat.completion",
+          usage: { completion_tokens: 1, prompt_tokens: 2, total_tokens: 3 },
+        })
+      }
+      const model = languageModel(gateway(), "m", { fetch })
+
+      await expect(ask(prompt, { ...(instructions ? { instructions } : {}), model, schema: receipt })).resolves.toEqual([undefined, { amount: -34.9, merchant: "MERCADONA" }])
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0]!.response_format).toEqual({ type: "json_object" })
+      const messages = bodies[0]!.messages
+      expect(messages.map(message => message.role)).toEqual(roles)
+      if (instructions) expect(messages.at(-1)!.content).toBe(prompt)
+      const schemaMessage = messages[0]!.content
+      expect(schemaMessage).toMatch(/^.+\n\nAnswer with a JSON object/)
+      expect(schemaMessage).toContain(instructions ?? prompt)
+      expect(schemaMessage).toContain('"merchant"')
+      expect(schemaMessage).toContain('"amount"')
+    })
   })
 
   it("returns GATEWAYS_ASK_OUTPUT_INVALID when the answer does not match the schema", async () => {

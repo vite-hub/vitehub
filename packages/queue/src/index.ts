@@ -1,6 +1,7 @@
 export { defineQueue } from "./definition.ts"
 export { createQueueMessageId } from "./enqueue.ts"
 export { deferQueue, dynamicQueue, sendQueue, useQueue } from "./runtime/client.ts"
+export type { QueueDeferOptions } from "./runtime/client.ts"
 export { createQueueClient } from "./runtime/create-client.ts"
 
 export type {
@@ -41,6 +42,7 @@ export type {
   QueueDriver,
   QueueDriverOptions,
   QueueSendResult,
+  QueueTransaction,
   ResolvedLocalQueueOptions,
   ResolvedQueueOptions,
   VercelQueueCallbackOptions,

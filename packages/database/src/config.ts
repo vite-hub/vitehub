@@ -15,7 +15,8 @@ import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
 import { computePackageDir, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 
 import { createRuntimeEnvConfigValue, resolveConfigValue, withConfigValueFallback } from "./config-value.ts"
-import { cloudflareOptions, mergeCloudflareConfig, resolveCloudflareD1Binding, resolveCloudflareD1BindingName, resolveCloudflareHyperdriveBindingName } from "./internal/cloudflare.ts"
+import { cloudflareOptions, resolveCloudflareD1Binding } from "./internal/cloudflare.ts"
+import { mergeCloudflareConfig, resolveCloudflareD1BindingName, resolveCloudflareHyperdriveBindingName } from "./internal/cloudflare-config.ts"
 
 import type {
   CloudflareD1BindingConfig,
@@ -1033,6 +1034,7 @@ export function resolveDBViteConfig(
       ...(definitionCloudflare.readReplication ? { readReplication: definitionCloudflare.readReplication } : {}),
     }
     cloudflareProjections[definition.name] = projection
+    const connection = resolveDefinitionConnection(definition.handler, definition.name, options?.connection)
     const cloudflare = normalizeCloudflareConfig(mergeCloudflareConfig(cloudflareOptions(options), definitionCloudflare.value), definition.name, migrationsDir)
     if (cloudflare) {
       if (definitionCloudflare.resource !== "opaque" && definition.name !== "default" && !definitionCloudflare.value?.binding) {
@@ -1044,13 +1046,13 @@ export function resolveDBViteConfig(
       // native projection so their binding names may be reused safely.
       if (definitionCloudflare.resource !== "opaque" && !cloudflare.http) {
         cloudflare.databaseId = withConfigValueFallback(cloudflare.databaseId, projection.provisionedId)
-        const native = resolveCloudflareD1Binding({ ...cloudflare, database: definition.name }, { provisionState })
+        const native = resolveCloudflareD1Binding({ ...cloudflare, connectionUrl: connection?.url, database: definition.name }, { provisionState })
         if (native.d1Database) projection.binding = native.bindingName
       }
     }
     databases[definition.name] = {
       cloudflare,
-      connection: resolveDefinitionConnection(definition.handler, definition.name, options?.connection),
+      connection,
       dialect: "sqlite",
       generatedSchemaFile,
       migrationsDir,

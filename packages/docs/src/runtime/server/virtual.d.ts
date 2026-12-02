@@ -28,9 +28,9 @@ declare module "#docs/image-sizes" {
   export default sizes
 }
 
-/** The `llms` option of the docs module. */
+/** The `llms` option of the docs module, and the issue tracker that agents report problems to. */
 declare module "#docs/agent" {
-  const agent: { llms: import("../../nuxt.ts").DocsLlmsOptions }
+  const agent: { llms: Omit<import("../../nuxt.ts").DocsLlmsOptions, "report">, report?: string | null }
   export default agent
 }
 
