@@ -49,10 +49,20 @@ docker run -d --name vitehub-console --restart unless-stopped \
 
 ### With Compose
 
-Download [`compose.yaml`](https://github.com/vite-hub/vitehub/blob/main/packages/console/compose.yaml) from the `packages/console` folder. Add this line to the `.env` file beside it:
+Save this `compose.yaml` beside your `.env` file:
 
-```sh [.env]
-VITEHUB_CONSOLE_IMAGE=ghcr.io/vite-hub/console:main
+```yaml [compose.yaml]
+services:
+  console:
+    image: ghcr.io/vite-hub/console:main
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${VITEHUB_CONSOLE_PORT:-3000}:3000"
+    env_file: .env
+    volumes:
+      - console-data:/data
+volumes:
+  console-data:
 ```
 
 Then start it:
@@ -62,11 +72,11 @@ docker compose pull
 docker compose up -d --no-build
 ```
 
-Compose publishes the Console on `127.0.0.1:3000`. Set `VITEHUB_CONSOLE_PORT` to use another port. Compose requires `VITEHUB_PUBLIC_URL` and both secrets.
+Compose publishes the Console on `127.0.0.1:3000`. Set `VITEHUB_CONSOLE_PORT` in `.env` to use another port.
 
 ## Put it behind TLS
 
-Send your domain to `127.0.0.1:3000` through a TLS proxy, such as Caddy or nginx. The examples set `VITEHUB_TRUST_PROXY=1`, so the Console trusts `X-Forwarded-Proto` and `X-Forwarded-Host` from the proxy. Configure the proxy to set these headers and keep the Console port private.
+Send your domain to `127.0.0.1:3000` (or the port you set) through a TLS proxy, such as Caddy or nginx. The examples set `VITEHUB_TRUST_PROXY=1`, so the Console trusts `X-Forwarded-Proto` and `X-Forwarded-Host` from the proxy. Configure the proxy to set these headers and keep the Console port private.
 
 Open `GET /api/health` to check the server. It answers `200` with `{ "ok": true, "commit": ... }` while the server runs. The image runs the same check as its Docker `HEALTHCHECK`.
 
