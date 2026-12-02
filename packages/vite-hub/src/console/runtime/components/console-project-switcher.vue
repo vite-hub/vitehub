@@ -210,7 +210,7 @@ const label = computed(() => props.app
     <!-- A ui-sdk scope root. The dialog renders here, in the top layer, so the kit styles reach it. -->
     <div class="ui-sdk contents">
       <Dialog v-model:open="open">
-        <DialogBackdrop class="vitehub-switcher__backdrop" />
+        <DialogBackdrop class="fixed inset-0 bg-black/40 dark:bg-black/60" />
         <DialogContent class="vitehub-switcher" initial-focus="#vitehub-switcher-search" :final-focus="() => tile">
           <DialogTitle class="sr-only">Switch app or team</DialogTitle>
           <DialogDescription class="sr-only">The apps of {{ teamIdentity.name }}, its pages, and your other teams.</DialogDescription>
@@ -434,14 +434,6 @@ button.vitehub-app-tile:hover,
 }
 
 /* The switcher is read, so it and its backdrop open and close at once (docs/design/motion.md). */
-.vitehub-switcher__backdrop {
-  background: rgb(0 0 0 / 40%);
-}
-
-:root.dark .vitehub-switcher__backdrop {
-  background: rgb(0 0 0 / 60%);
-}
-
 .vitehub-switcher.vitehub-switcher {
   background: var(--ui-bg);
   border-radius: 0.75rem;
