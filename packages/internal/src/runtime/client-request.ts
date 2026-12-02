@@ -13,7 +13,7 @@ function isRelativeInProcessRequest(request: ClientRequest, client: ClientReques
   if (url.host === "localhost") return true
   const clientUrl = new URL(client.url)
   url.protocol = clientUrl.protocol
-  return url.host === clientUrl.host
+  return url.host === clientUrl.host || url.host === client.headers.get("host")
 }
 
 /** Runs `next` with `request` as the client request, unless `request` is a relative request inside a client request. */
