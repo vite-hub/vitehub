@@ -8,14 +8,15 @@ import type { AgentPresetConfig, AgentPresetOptions, ConfiguredAgentDefinition }
 export type { AgentPresetConfig, AgentPresetOptions, ConfiguredAgentDefinition } from "./agent-presets.ts"
 import { invocationUsageWithAuxiliaryCalls } from "./internal/auxiliary-usage.ts"
 import { hasChatMessageHeaders, stripEchoedChatMessageMetadata } from "./internal/chat-message-header.ts"
-import { agentLayerMetadata, createConfiguredAgentDefinition, rememberAgentLayerOptions, resolveAgentLayerOptions } from "./agent-layers.ts"
+import { agentLayerMetadata, createConfiguredAgentDefinition, mergeAgentChannelDriver, rememberAgentLayerOptions, resolveAgentLayerOptions } from "./agent-layers.ts"
 import { readDiscoveredAgentIdentity, readDiscoveredAgentName } from "./internal/discovered-agent-name.ts"
 import { agentParentNames } from "./internal/agent-definition-identity.ts"
 import { agentHostCapabilities } from "./internal/host-capabilities.ts"
 import { agentDefinitionSourceSymbol } from "./internal/agent-definition-source.ts"
 import { asUnknownBoundary, isRuntimeObject, isRuntimeRecord } from "./internal/runtime-type.ts"
 import agentRegistry, { loadAgentHost } from "#vitehub/agent/registry"
-import { acquireAgentCapacity, configureAgentCapacity, inspectAgentCapacity } from "./internal/agent-capacity.ts"
+import { acquireAgentCapacity, agentCapacityScope, configureAgentCapacity, inspectAgentCapacity } from "./internal/agent-capacity.ts"
+import { channelDriverSourceSymbol, setChannelDriverAgentDeriver } from "./internal/channel-driver.ts"
 import { assertProviderExecutionOptions, normalizeAgentDriver, normalizeAgentDriverCapacity } from "./internal/agent-driver.ts"
 import { providerAgentRuntime } from "./internal/provider-driver-runtime.ts"
 import type { ProviderAgentRuntimeLoader } from "./internal/provider-driver-runtime.ts"
@@ -1262,6 +1263,7 @@ async function runAgentAsWorkflow<
   input: AgentRunInput<CALL_OPTIONS>,
   options: { fresh?: boolean, onInputHandoff?: () => void } = {},
 ): Promise<StartedAgentWorkflow<CALL_OPTIONS, AgentWorkflowOutput<TOutput>> | undefined> {
+  agent = agentForInvocationChannel(agent, context, input)
   assertAgentRunsInApp(agent, context)
   const binding = resolveAgentWorkflowRuntimeBinding<TRuntimeConfig>(agent)
   const cloudflareEnv = context.cloudflare?.env || getActiveCloudflareEnv()
@@ -2303,6 +2305,12 @@ function defineBaseAgent<
   if (driver.kind === "external" && options.runtime) throw agentDiagnostics.AGENT_EXTERNAL_DRIVER_RUNTIME()
   const runtime = options.runtime ?? (driver.kind === "external" ? false : defaultAgentWorkflowRuntime())
   const channels = normalizeAgentChannels(options.channels)
+  for (const [channelId, channel] of Object.entries(channels ?? {})) {
+    if (!channel.driver) continue
+    const channelDriver = normalizeAgentDriver({ driver: mergeAgentChannelDriver(options.driver, channel.driver) } as never)
+    if (channelDriver.kind === "external") throw agentDiagnostics.AGENT_CHANNEL_DRIVER_EXTERNAL({ channel: channelId })
+    if (channelDriver.kind === "provider") assertProviderExecutionOptions(channelDriver.provider, { ...channelDriver, sandbox })
+  }
   const run = driver.kind === "run" || driver.kind === "ask" ? driver.run : undefined
   const capabilitiesResolver = typeof capabilities === "function"
     // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
@@ -3419,6 +3427,10 @@ export function agentWithColocatedInstructions<Agent>(agent: Agent, instructions
     name: settings.name,
     driver: { instructions: resolvedInstructions },
   } as never) as Agent
+  return withAgentDefinitionDecorations(agent, definition)
+}
+
+function withAgentDefinitionDecorations<Agent>(agent: Agent, definition: Agent, options: { ownDriver?: boolean } = {}): Agent {
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
   const decorations = Object.getOwnPropertyDescriptors(agent as object)
   Reflect.deleteProperty(decorations, agentLayerMetadata)
@@ -3437,9 +3449,14 @@ export function agentWithColocatedInstructions<Agent>(agent: Agent, instructions
   }
   delete decorations.options
   Reflect.deleteProperty(decorations, baseAgentResolve)
+  if (options.ownDriver) {
+    delete decorations.run
+    Reflect.deleteProperty(decorations, agentCapacityScope)
+  }
   Reflect.deleteProperty(decorations, baseAgentModel)
   Reflect.deleteProperty(decorations, baseAgentDriverKind)
   Reflect.deleteProperty(decorations, baseAgentDriver)
+  Reflect.deleteProperty(decorations, channelDriverSourceSymbol)
   Reflect.deleteProperty(decorations, baseAgentDefinitionResolve)
   if (
     // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
@@ -3455,6 +3472,41 @@ export function agentWithColocatedInstructions<Agent>(agent: Agent, instructions
   Object.defineProperties(definition as object, decorations)
   Object.defineProperty(definition, agentDefinitionSourceSymbol, { configurable: true, value: agent })
   return definition
+}
+
+function agentForInvocationChannel<Agent extends { channels?: unknown }>(
+  agent: Agent,
+  context: Pick<AgentRuntimeContext, "run">,
+  input: Pick<AgentRunInput, "context">,
+): Agent {
+  if (!agent.channels) return agent
+  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  const channelDriver = activeAgentChannel(agent.channels as AgentChannels<AgentRuntimeConfig>, createAgentInvocationContextStore(input.context), context.run)?.channel.driver
+  return channelDriver ? agentForChannelDriver(agent, channelDriver) : agent
+}
+
+const channelDriverAgents = new WeakMap<object, WeakMap<object, unknown>>()
+setChannelDriverAgentDeriver(agentForChannelDriver)
+
+function agentForChannelDriver<Agent>(agent: Agent, channelDriver: AgentDriver): Agent {
+  const source = agent as object
+  let derivedByDriver = channelDriverAgents.get(source)
+  if (!derivedByDriver) channelDriverAgents.set(source, derivedByDriver = new WeakMap())
+  const cached = derivedByDriver.get(channelDriver)
+  if (cached) return cached as Agent
+  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  const workspaceOptions = (agent as { __vitehubWorkspaceAgentOptions?: AgentSettings }).__vitehubWorkspaceAgentOptions
+  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  const settings = workspaceOptions ?? (agent as { __vitehubAgentSettings?: AgentSettings }).__vitehubAgentSettings
+  if (!settings) return agent
+  const driver = mergeAgentChannelDriver(settings.driver, channelDriver)
+  const options = { ...settings, driver }
+  // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
+  const definition = (workspaceOptions ? createWorkspaceAgentDefinition(options as never) : defineBaseAgent(options as never)) as Agent
+  const derived = withAgentDefinitionDecorations(agent, definition, { ownDriver: true })
+  Object.defineProperty(derived, channelDriverSourceSymbol, { value: agent })
+  derivedByDriver.set(channelDriver, derived)
+  return derived
 }
 
 async function resolveAgent<TContext extends AgentRuntimeContext>(
@@ -4855,6 +4907,8 @@ async function createAgentInvocationContext<
     // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
     const agentModel = internalDefinition?.[baseAgentModel] as AgentModelResolver<TRuntimeConfig> | undefined
     const agentDriver = internalDefinition?.[baseAgentDriver]
+    // SAFETY: agentForChannelDriver stores the Agent Definition that a Channel Driver copy derives from.
+    const channelSource = definition ? Reflect.get(definition, channelDriverSourceSymbol) as { [baseAgentDriver]?: unknown } | undefined : undefined
     const resolveCapabilityCli = resolveCapabilityCliRunSurface(definition)
     if (!telemetryTraceLogWrapped && runtimeContext.traceLog && failureTelemetry.length) {
       runtimeContext = { ...runtimeContext, traceLog: agentInvocationTraceLog(runtimeContext.traceLog, telemetryInvocationId, context.run?.runId, runtimeContext.trace, telemetryChanged) }
@@ -4911,6 +4965,7 @@ async function createAgentInvocationContext<
       deferPreparation: Boolean(internalDefinition?.[baseAgentIntercept]),
       driverKind,
       driver: agentDriver,
+      ...(channelSource ? { definitionDriver: channelSource[baseAgentDriver] } : {}),
       invocationKind,
       invoker,
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
@@ -8598,6 +8653,7 @@ async function executeAgentInvocation<
   input: AgentRunInput<CALL_OPTIONS>,
   options: AgentInvocationExecutionOptions,
 ): Promise<Response | AsyncIterable<StreamEvent> | unknown> {
+  agent = agentForInvocationChannel(agent, context, input)
   assertAgentRunsInApp(agent, context)
   await loadAgentHost()
   // Streamed runs do not pass through withAgentIdentityOwner(), so attach the forge access here.

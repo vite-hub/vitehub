@@ -275,6 +275,11 @@ function merge(parent: unknown, child: unknown, path: string): unknown {
   return merged
 }
 
+/** The Driver an Invocation runs when a Channel sets `driver`: the `extends` rule for the Agent Driver and the Channel Driver. */
+export function mergeAgentChannelDriver(agentDriver: unknown, channelDriver: unknown): unknown {
+  return merge(agentDriver, channelDriver, "driver")
+}
+
 /** Rebuild a definition from configuration. Never copy a parent's bound runtime or invocation state. */
 export function resolveAgentLayerOptions(input: unknown, ownsWorkspace: (settings: AgentSettings) => boolean, resolvePreset: (name: string) => unknown): unknown {
   input = resolveAgentPresetExtension(input, resolvePreset, mergePresetOptions)

@@ -274,8 +274,8 @@ interface ProviderResumeState {
   instructions?: string
 }
 
-function providerSessionCursorRecord(state: ProviderResumeState): ProviderSessionCursorRecord {
-  return { [providerSessionCursorRecordKey]: "ready", ...(state.instructions === undefined ? {} : { instructions: state.instructions }), value: state.cursor }
+function providerSessionCursorRecord(state: ProviderResumeState, provider: string): ProviderSessionCursorRecord {
+  return { [providerSessionCursorRecordKey]: "ready", provider, ...(state.instructions === undefined ? {} : { instructions: state.instructions }), value: state.cursor }
 }
 
 
@@ -305,6 +305,7 @@ interface PartitionedProviderSessionStore {
 function partitionProviderSessionStore(
   store: ProviderRuntimeSessionStore,
   sessionKey: string,
+  provider: string,
 ): PartitionedProviderSessionStore {
   // SAFETY: The provider runtime treats thread IDs as opaque non-empty storage keys.
   const persistedThreadId = sessionKey as ThreadId
@@ -332,12 +333,13 @@ function partitionProviderSessionStore(
     const resumeCursor = isProviderSessionCursorRecord(storedCursor) ? storedCursor.value : storedCursor
     if (resumeCursor === undefined) return undefined
     await invalidate()
+    if (isProviderSessionCursorRecord(storedCursor) && storedCursor.provider !== undefined && storedCursor.provider !== provider) return undefined
     const instructions = isProviderSessionCursorRecord(storedCursor) && typeof storedCursor.instructions === "string" ? storedCursor.instructions : undefined
     return { cursor: resumeCursor, ...(instructions === undefined ? {} : { instructions }) }
   }
   return {
     async commit(state) {
-      await store.set(persistedThreadId, providerSessionCursorRecord(state))
+      await store.set(persistedThreadId, providerSessionCursorRecord(state, provider))
       invalidatedSessions.delete(persistedThreadId)
     },
     consume,
@@ -3308,6 +3310,7 @@ async function* runProvider<
             effectiveSignal,
           ),
           sessionKey,
+          options.provider,
         )
       : undefined
     const durableResumeState = sessionStore

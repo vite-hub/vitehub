@@ -1589,6 +1589,7 @@ describe("Provider Agent Driver", () => {
     const durableStore = await lastDurableProviderSessionStore()
     expect(await durableStore.get(persistedThreadId)).toEqual({
       __vitehubProviderSessionCursor: "ready",
+      provider: "codex",
       // #2636 records the digest of the Codex developer instructions that started the session.
       instructions: expect.stringMatching(/^[0-9a-f]{64}$/),
       value: "durable-cursor",
@@ -1609,10 +1610,27 @@ describe("Provider Agent Driver", () => {
 
     expect(await durableStore.get(persistedThreadId)).toEqual({
       __vitehubProviderSessionCursor: "ready",
+      provider: "codex",
       // #2636 records the digest of the Codex developer instructions that started the session.
       instructions: expect.stringMatching(/^[0-9a-f]{64}$/),
       value: "durable-cursor",
     })
+  })
+
+  it("starts a new session when another provider started the durable one", async () => {
+    const threadId = `thread-durable-switch-${crypto.randomUUID()}`
+    const path = `.vitehub/${threadId}.sqlite`
+    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      turnResumeCursor: "durable-cursor",
+    })
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context(threadId) as never)
+    const switched = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await createProviderAgentAdapter({ provider: "claude-code", sessionStorePath: path }).generate(context(threadId) as never)
+
+    expect(switched.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
   })
 
   it("keeps an aborted durable cursor consumption behind the session lock", async () => {
@@ -1656,6 +1674,7 @@ describe("Provider Agent Driver", () => {
     await recovery
     expect(await durableStore.get(persistedThreadId)).toEqual({
       __vitehubProviderSessionCursor: "ready",
+      provider: "codex",
       // #2636 records the digest of the Codex developer instructions that started the session.
       instructions: expect.stringMatching(/^[0-9a-f]{64}$/),
       value: "recovered-cursor",
@@ -6174,6 +6193,7 @@ cli_auth_credentials_store = "keyring"
     const durableStore = await lastDurableProviderSessionStore()
     expect(await durableStore.get(persistedThreadId)).toEqual({
       __vitehubProviderSessionCursor: "ready",
+      provider: "codex",
       instructions: createHash("sha256").update("first instructions").digest("hex"),
       value: "cursor-1",
     })

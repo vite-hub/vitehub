@@ -185,6 +185,8 @@ export interface AgentCapabilityInvocationOptions<
   context?: AgentInvocationContextStore
   driverKind?: AgentDriverKind
   driver?: unknown
+  /** The Driver of the Agent Definition when a Channel Driver runs the Invocation. */
+  definitionDriver?: unknown
   deferPreparation?: boolean
   invocationKind?: "run" | "stream"
   invoker?: AgentInvoker
@@ -1663,6 +1665,7 @@ export async function resolveAgentCapabilities<
         capabilityContext = {
           ...metadataContext,
           ...(invocationOptions.driver ? { agentDriver: invocationOptions.driver } : {}),
+          ...(invocationOptions.definitionDriver ? { definitionDriver: invocationOptions.definitionDriver } : {}),
           capability,
           mode: capability.mode,
           input,

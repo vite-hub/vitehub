@@ -1476,6 +1476,8 @@ export interface AgentCapabilityContext<
   runtimeContext?: ResolvedAgentRuntimeContext
   /** The enclosing normalized driver, available to capabilities for inheritance. */
   agentDriver?: unknown
+  /** The Driver of the Agent Definition, set only when a Channel Driver runs the Invocation. Capabilities that start their own Driver call, such as `title()`, inherit this one. */
+  definitionDriver?: unknown
   workspaceDefinition?: WorkspaceDefinition
 }
 
@@ -3104,6 +3106,11 @@ export interface AgentChannelDefinition<TRuntimeConfig extends AgentRuntimeConfi
   activity?: AgentChannelActivityDefinition<TRuntimeConfig>
   adapter?: AgentChatPlatformResolver<TRuntimeConfig>
   capabilities?: readonly AgentCapabilityDefinition<TRuntimeConfig>[]
+  /**
+   * The Driver that runs the Invocations this Channel starts, such as `claudeCodeDriver({ model })`.
+   * It replaces the Agent Driver for those Invocations as a whole: no field is merged. When it sets no `instructions`, it uses the Agent's.
+   */
+  driver?: AgentDriver<TRuntimeConfig>
   /** Past messages that `replayChannel()` and `vitehub channels replay` send through a trigger. */
   history?: AgentChannelHistory
   identity?: IdentityResolver
@@ -3307,6 +3314,8 @@ export interface AgentInspectionDriverMetadata {
 }
 
 export interface AgentInspectionConfigMetadata {
+  /** The Drivers of the Channels that set their own, by Channel id. Their Invocations do not use `driver`. */
+  channelDrivers?: Record<string, AgentInspectionDriverMetadata>
   driver: AgentInspectionDriverMetadata
   uiMessageStream?: AgentUIMessageStreamProjection
 }
