@@ -5,7 +5,7 @@ import { commentsUnansweredError } from "../src/client-diagnostics.ts"
 import { createCommentsClient, createMemoryOutboxStore } from "../src/client.ts"
 import { mountHostedComments } from "../src/embed/tools.ts"
 import { createMemoryTransport } from "../src/operations-core/testing.ts"
-import { createOverlayTransport, overlayOutboxNamespace } from "../src/overlay/api.ts"
+import { apiError, createOverlayTransport, overlayOutboxNamespace } from "../src/overlay/api.ts"
 
 import type { CommentsOutboxStore } from "../src/client.ts"
 import type { EmbedFrame, EmbedMethod } from "../src/embed/protocol.ts"
@@ -69,5 +69,14 @@ describe("the hosted overlay outbox", () => {
     await vi.waitFor(() => expect(third.client.outbox!.entries).toEqual([]))
     third.stop()
     expect(b.creates).toEqual([])
+  })
+})
+
+describe("errors between the hosted entry and the tools bundle", () => {
+  it("reads a frame error that another copy of the diagnostics class built", async () => {
+    const { Diagnostic: HostDiagnostic } = await import(/* @vite-ignore */ `${import.meta.resolve("nostics")}?bundle=host`) as typeof import("nostics")
+    const refused = new HostDiagnostic({ code: "CONSOLE_HOSTED_COMMENTS_ACCESS_ENDED", why: "The access ended.", fix: "Sign in to the comments again." })
+    expect(apiError(refused)).toEqual({ code: "CONSOLE_HOSTED_COMMENTS_ACCESS_ENDED", why: "The access ended.", fix: "Sign in to the comments again." })
+    expect(() => apiError(new TypeError("Failed to fetch"))).toThrow("Failed to fetch")
   })
 })

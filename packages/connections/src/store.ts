@@ -32,6 +32,8 @@ export interface ConnectionAuthorization {
   name: string
   redirectUri: string
   state: string
+  /** The provider URL that the sign-in returned. A repeated Console connect returns it again until it expires. */
+  url?: string
   verifier: string
 }
 
@@ -53,6 +55,8 @@ export interface ConnectionStore {
   }
   authorizations: {
     put: (authorization: ConnectionAuthorization) => Promise<void>
+    /** Read the newest unexpired Console sign-in of one Connection, actor, and callback. Does not delete it. */
+    pending: (input: { actor: string, name: string, now: number, redirectUri: string }) => Promise<ConnectionAuthorization | undefined>
     /** Read and delete one pending authorization. */
     take: (state: string) => Promise<ConnectionAuthorization | undefined>
   }
@@ -97,6 +101,7 @@ const authorizationRow = v.object({
   name: identifier,
   redirect_uri: v.string(),
   state: identifier,
+  url: v.nullable(v.string()),
   verifier: identifier,
 })
 const approvalRow = v.object({
@@ -121,6 +126,11 @@ function parseJson(value: string): unknown {
   catch {
     throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_STORED_DATA({ problem: "data" })
   }
+}
+
+function authorizationFromRow(row: unknown): ConnectionAuthorization {
+  const stored = v.parse(authorizationRow, row)
+  return { ...(stored.chatgpt ? { chatgpt: v.parse(chatgptAuthorizationSchema, parseJson(stored.chatgpt)) } : {}), ...(stored.client ? { client: v.parse(authorizationClientSchema, parseJson(stored.client)) } : {}), ...(stored.url ? { url: stored.url } : {}), actor: stored.actor, expiresAt: stored.expires_at, name: stored.name, redirectUri: stored.redirect_uri, state: stored.state, verifier: stored.verifier }
 }
 
 function stringArray(value: string): string[] {
@@ -203,7 +213,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         sql`CREATE TABLE IF NOT EXISTS vitehub_connection_approvals (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, input TEXT NOT NULL, status TEXT NOT NULL, trace_id TEXT, invocation_id TEXT, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, error TEXT, execution_expires_at TEXT)`,
       )
       await db.run(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_refresh_leases (name TEXT PRIMARY KEY, owner TEXT NOT NULL, revision TEXT NOT NULL, expires_at INTEGER NOT NULL)`)
-      for (const [table, name] of [["vitehub_connection_state", "chatgpt"], ["vitehub_connection_authorizations", "chatgpt"], ["vitehub_connection_authorizations", "client"]]) {
+      for (const [table, name] of [["vitehub_connection_state", "chatgpt"], ["vitehub_connection_authorizations", "chatgpt"], ["vitehub_connection_authorizations", "client"], ["vitehub_connection_authorizations", "url"]]) {
         const hasMetadata = async () => (await db.all(sql.raw(`PRAGMA table_info(${table})`)))
           .some(column => v.parse(v.object({ name: v.string() }), column).name === name)
         if (!await hasMetadata()) {
@@ -312,14 +322,18 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       async put(authorization) {
         await initialize()
         await db.run(sql`DELETE FROM vitehub_connection_authorizations WHERE expires_at <= ${Date.now()}`)
-        await db.run(sql`INSERT INTO vitehub_connection_authorizations (state, name, actor, verifier, redirect_uri, expires_at, chatgpt, client) VALUES (${authorization.state}, ${authorization.name}, ${authorization.actor}, ${authorization.verifier}, ${authorization.redirectUri}, ${authorization.expiresAt}, ${authorization.chatgpt ? JSON.stringify(authorization.chatgpt) : null}, ${authorization.client ? JSON.stringify(authorization.client) : null})`)
+        await db.run(sql`INSERT INTO vitehub_connection_authorizations (state, name, actor, verifier, redirect_uri, expires_at, chatgpt, client, url) VALUES (${authorization.state}, ${authorization.name}, ${authorization.actor}, ${authorization.verifier}, ${authorization.redirectUri}, ${authorization.expiresAt}, ${authorization.chatgpt ? JSON.stringify(authorization.chatgpt) : null}, ${authorization.client ? JSON.stringify(authorization.client) : null}, ${authorization.url ?? null})`)
+      },
+      async pending(input) {
+        await initialize()
+        const row = (await db.all(sql`SELECT state, name, actor, verifier, redirect_uri, expires_at, chatgpt, client, url FROM vitehub_connection_authorizations WHERE name = ${input.name} AND actor = ${input.actor} AND redirect_uri = ${input.redirectUri} AND expires_at > ${input.now} AND url IS NOT NULL AND state LIKE 'console\\_%' ESCAPE '\\' ORDER BY expires_at DESC LIMIT 1`))[0]
+        return row === undefined ? undefined : authorizationFromRow(row)
       },
       async take(state) {
         await initialize()
-        const row = (await db.all(sql`DELETE FROM vitehub_connection_authorizations WHERE state = ${state} RETURNING state, name, actor, verifier, redirect_uri, expires_at, chatgpt, client`))[0]
+        const row = (await db.all(sql`DELETE FROM vitehub_connection_authorizations WHERE state = ${state} RETURNING state, name, actor, verifier, redirect_uri, expires_at, chatgpt, client, url`))[0]
         if (row === undefined) return undefined
-        const stored = v.parse(authorizationRow, row)
-        return { ...(stored.chatgpt ? { chatgpt: v.parse(chatgptAuthorizationSchema, parseJson(stored.chatgpt)) } : {}), ...(stored.client ? { client: v.parse(authorizationClientSchema, parseJson(stored.client)) } : {}), actor: stored.actor, expiresAt: stored.expires_at, name: stored.name, redirectUri: stored.redirect_uri, state: stored.state, verifier: stored.verifier }
+        return authorizationFromRow(row)
       },
     },
     approvals: {
