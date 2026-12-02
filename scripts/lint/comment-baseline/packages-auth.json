@@ -92,7 +92,6 @@
   "packages/auth/test/mcp.test.ts": 13,
   "packages/auth/test/members.test.ts": 3,
   "packages/auth/test/nuxt.test.ts": 23,
-  "packages/auth/test/package.test.ts": 1,
   "packages/auth/test/page-guard-cache.test.ts": 25,
   "packages/auth/test/password.test.ts": 1,
   "packages/auth/test/presets.test.ts": 11,
