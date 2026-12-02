@@ -169,7 +169,7 @@ describe.skipIf(process.env.VITEHUB_CONSUMER_CONTRACT !== "1")("published vite-h
       await installApp(appDir, "--strict-peer-dependencies")
       const vite = join(appDir, "node_modules/vite/bin/vite.js")
       const env = { PATH: process.env.PATH, HOME: process.env.HOME, CI: "1", NO_COLOR: "1" }
-      await withDevServer(process.execPath, [vite, "--strictPort"], appDir, /Local:/, async (origin) => {
+      await withDevServer(process.execPath, [vite], appDir, /Local:\s+(?<origin>http:\/\/127\.0\.0\.1:\d+)\//, async (origin) => {
         const response = await fetch(`${origin}/api/settings`, {
           body: JSON.stringify({ theme: "system" }),
           headers: { "content-type": "application/json" },
@@ -393,10 +393,12 @@ export default {
       await Promise.all([
         writeFile(join(appDir, "app/app.vue"), "<template><main>Markdown files</main></template>"),
         writeFile(join(appDir, "nuxt.config.ts"), `
+          import { env } from "vite-hub/env"
+
           export default {
             modules: ["vite-hub/nuxt"],
             nitro: { preset: "node-server" },
-            vitehub: { agent: false, host: "node" },
+            vitehub: { agent: false, host: "node", env: { server: { startupCheck: env() } } },
           }
         `),
         writeFile(join(appDir, "server/api/markdown.get.ts"), `
@@ -435,11 +437,13 @@ export default {
       await run("pnpm", ["run", "build"], appDir)
       await mkdir(join(appDir, ".output/server/templates"), { recursive: true })
       await writeFile(join(appDir, ".output/server/templates/prompt.md"), "Hello {{ data.name }}.")
-      await withNodeServer(join(appDir, ".output/server/index.mjs"), appDir, async (origin) => {
+      const { logs } = await withNodeServer(join(appDir, ".output/server/index.mjs"), appDir, async (origin) => {
         const response = await fetch(`${origin}/api/markdown`)
         expect(response.status).toBe(200)
         expect(await response.text()).toBe("Hello Nitro.")
       })
+      expect(logs().stderr.match(/ENV_SERVER_VALUES_MISSING/g)).toHaveLength(1)
+      expect(logs().stderr).toContain("env.server.startupCheck")
     }
     finally {
       await rm(root, { recursive: true, force: true })
@@ -915,8 +919,7 @@ export default {
 
       expect(server.value.sections.status, server.value.sections.body).toBe(200)
       const sections = JSON.parse(server.value.sections.body)
-      expect(sections).toMatchObject({ i: "sections", r: { sections: expect.arrayContaining(["kv"]) }, t: "s" })
-      expect(sections.r.sections).not.toContain("env")
+      expect(sections).toMatchObject({ i: "sections", r: { sections: expect.arrayContaining(["kv", "env"]) }, t: "s" })
     }
     finally {
       await rm(root, { recursive: true, force: true })

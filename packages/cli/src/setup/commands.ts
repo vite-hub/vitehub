@@ -84,7 +84,9 @@ function linkLabel(status: SetupLinkStatus): string {
 
 function credentialsLabel(credentials: SetupLinkStatus["credentials"]): string {
   if (!credentials) return "not needed"
-  return credentials.ok ? `${credentials.host} (${credentials.source})` : `missing: ${credentials.fix}`
+  if (credentials.ok && credentials.host === "vercel" && credentials.source === "host-cli") return "vercel (vercel login; deploy uses it. Set VERCEL_TOKEN for link checks, provision, and live status)"
+  if (credentials.ok) return `${credentials.host} (${credentials.source})`
+  return "unknown" in credentials ? `unknown: ${credentials.fix}` : `missing: ${credentials.fix}`
 }
 
 function writeStatus(status: SetupStatus & SetupLinkStatus & SetupLiveStatus & { stack: SetupStack | null }, context: ViteHubCliContext): void {

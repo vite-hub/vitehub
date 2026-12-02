@@ -16,6 +16,7 @@ const props = defineProps<{
   flush?: boolean
   /** Show a Reset control that mounts a Vue example again with its first state. */
   reset?: boolean
+  kit?: boolean
 }>()
 
 // `::examples` passes its view in, so the next tab opens in the view the reader picked.
@@ -60,7 +61,7 @@ function onKeydown(event: KeyboardEvent) {
       <div
         v-if="live"
         class="docs-example-preview vh-example-live"
-        :class="{ 'is-flush': flush }"
+        :class="{ 'is-flush': flush, 'ui-sdk': kit }"
         :style="height ? { '--vh-example-height': `${height}rem` } : undefined"
       >
         <Suspense>

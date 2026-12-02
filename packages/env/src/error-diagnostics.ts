@@ -13,7 +13,7 @@ export const envErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     ENV_R0002: withFix("Pass one or more variable names, for example `env.source('DATABASE_URL')`."),
     ENV_R0003: withFix("Use a key of `vitehub({ env: { providers } })` or `hubEnv({ providers })` as the provider name, for example `env.provider('vault', 'db/password')`."),
     ENV_R0004: withFix("Pass the key that the provider reads as the second argument, for example `env.provider('vault', 'db/password')`."),
-    ENV_R0005: withFix("Pass one plain options object with only `default`, `optional`, `schema`, `secret`, `source`, or `type`, for example `env({ secret: true })`."),
+    ENV_R0005: withFix("Pass one plain options object with only `default`, `description`, `optional`, `schema`, `secret`, `source`, or `type`. If you set `description`, use a non-empty string."),
     ENV_R0006: withFix("Remove `required`: a value is required by default. Set `optional: true` for a value that can be missing, or a `default` for a fallback value, not both."),
     ENV_R0008: withFix("Change the Env declaration at the path in the error details, as the message says."),
     ENV_R0009: withFix("Load Server Env with `await loadServerEnv()`, or run the code in `runWithServerEnv()`. A provider value cannot be read without `await`."),
@@ -49,6 +49,10 @@ export const envErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     ENV_NOT_GENERATED: {
       why: ({ accessor }: { accessor: string }) => `\`${accessor}()\` ran outside a Vite build, so ViteHub did not generate the Env registry that it reads.`,
       fix: "Run the code through `vite dev`, `vite build`, or a framework that uses them, with `vitehub()` and Env on. A test that calls it needs the Vite plugin too.",
+    },
+    ENV_SERVER_VALUES_MISSING: {
+      why: ({ values }: { values: string }) => `The server started without these required Server Env values: ${values}. Every \`useServerEnv()\` and \`loadServerEnv()\` call fails with ENV_REQUIRED_MISSING until they are set, also when the code reads another value.`,
+      fix: "Set each variable that the message names where the server runs: in the host environment for `node .output/server/index.mjs` (or with `node --env-file=.env`), with `wrangler secret put <NAME>` on Cloudflare, or with `vitehub env push`. For `wrangler dev`, put `.dev.vars` in the app root, or beside the config file if you pass `--config`. Or declare the value with `optional: true`. `vitehub env check` lists the missing values.",
     },
   },
 })

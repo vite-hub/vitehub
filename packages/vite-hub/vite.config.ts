@@ -1,5 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { resolve } from "node:path";
 
 import { defineConfig } from "vite-plus";
 import * as v from "valibot";
@@ -100,6 +99,7 @@ const runtimeEntries = [
   "src/console/runtime/client/account.ts",
   "src/console/runtime/client/account-views.ts",
   "src/console/runtime/client/appearance.ts",
+  "src/console/runtime/client/chunk-recovery.ts",
   "src/console/runtime/client/comment-thread.ts",
   "src/console/runtime/client/comment-on-site.ts",
   "src/console/runtime/client/invocation.ts",
@@ -180,9 +180,6 @@ const runtimeEntries = [
   "src/console/runtime/server/site.ts",
 ];
 
-const skillsSource = resolve(import.meta.dirname, "../../docs/skills");
-// The Console publishes the skills for apps that use ViteHub. The other skills in docs/skills are for ViteHub contributors.
-const consoleSkills = ["vitehub"];
 // Optional owner packages. The root declarations inline their option types, so an app without the package still type-checks.
 const configurationOwners = /^@vite-hub\/(?:agent|auth|blob|browser|channels|comments|connections|database|email|i18n|kv|mcp|queue|rate-limit|realtime|sandbox|schedule|web-container|workflow|workspace)(?:\/|$)/;
 const agentDeclarationRoot = `${resolve(import.meta.dirname, "../agent/dist").replaceAll("\\", "/")}/`;
@@ -276,7 +273,15 @@ export default defineConfig({
           to: "dist/console/runtime/components",
         },
         {
+          from: "src/console/runtime/components/console-account-link-kind.vue",
+          to: "dist/console/runtime/components",
+        },
+        {
           from: "src/console/runtime/components/console-account-menu.vue",
+          to: "dist/console/runtime/components",
+        },
+        {
+          from: "src/console/runtime/components/console-team-create.vue",
           to: "dist/console/runtime/components",
         },
         {
@@ -477,8 +482,11 @@ export default defineConfig({
         { from: "src/console/runtime/components/console-settings-value.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/client/auth-management.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/client/add-primitive.ts", to: "dist/console/runtime/client" },
+        { from: "src/console/runtime/client/prompts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/client/command-search.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/components/console-add-primitive.vue", to: "dist/console/runtime/components" },
+        { from: "src/console/runtime/components/console-copy-prompt.vue", to: "dist/console/runtime/components" },
+        { from: "src/console/runtime/components/console-docs-button.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/client/app-identity.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/client/sidebar.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/components/console-user-menu.vue", to: "dist/console/runtime/components" },
@@ -561,26 +569,6 @@ export default defineConfig({
       dts: { entry: runtimeEntries.filter(entry => !["src/index.ts", "src/nuxt.ts"].includes(entry)) },
       plugins: [
         {
-          // Emit the skills and the well-known index that the Console serves to `npx skills add <console>`. The pack task
-          // owns dist, so the task cache can replay it. A write to a folder outside dist made the build uncacheable.
-          name: "vite-hub-console-skills",
-          generateBundle() {
-            const skills = consoleSkills.map((name) => {
-              const root = resolve(skillsSource, name);
-              const frontmatter = /^---\n([\s\S]*?)\n---/.exec(readFileSync(resolve(root, "SKILL.md"), "utf8"))?.[1] ?? "";
-              const field = (key: string) => new RegExp(`^${key}: (.+)$`, "m").exec(frontmatter)?.[1];
-              const description = field("description");
-              if (field("name") !== name || !description) throw new TypeError(`docs/skills/${name}/SKILL.md needs the name "${name}" and a description.`);
-              const files = readdirSync(root, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => relative(root, resolve(entry.parentPath, entry.name))).sort();
-              for (const file of files) {
-                this.emitFile({ type: "asset", fileName: `console-skills/${name}/${file}`, source: readFileSync(resolve(root, file)) });
-              }
-              return { name, description, files };
-            });
-            this.emitFile({ type: "asset", fileName: "console-skills/index.json", source: `${JSON.stringify({ skills }, null, 2)}\n` });
-          },
-        },
-        {
           name: "vite-hub-env-config-declarations",
           generateBundle(_options, bundle) {
             for (const file of ["index.d.ts", "env.d.ts"]) {
@@ -601,6 +589,7 @@ export default defineConfig({
           delete exports["./console/runtime/client/account"];
           delete exports["./console/runtime/client/account-views"];
           delete exports["./console/runtime/client/appearance"];
+          delete exports["./console/runtime/client/chunk-recovery"];
           delete exports["./console/runtime/client/comment-thread"];
           delete exports["./console/runtime/client/comment-on-site"];
           delete exports["./console/runtime/client/invocation"];

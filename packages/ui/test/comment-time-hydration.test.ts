@@ -58,7 +58,7 @@ it("hydrates the time of a reply that a server in another time zone rendered", a
 
   expect(mismatches).toEqual([]);
   expect(time.textContent).toBe("15 minutes ago");
-  expect(time.getAttribute("title")).toBe("Mon, Nov 16, 2026, 3:14 AM EST");
+  expect(document.getElementById(time.getAttribute("aria-describedby") ?? "")?.textContent).toBe("Mon, Nov 16, 2026, 3:14 AM EST");
 });
 
 it("hydrates the time of a reply from HTML that was rendered earlier", async () => {

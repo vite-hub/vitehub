@@ -62,8 +62,14 @@ describe("the kit tokens", () => {
     for (const [key, color] of Object.entries(themeColors)) {
       const text = /var\(--ui-color-\w+-(\d+)\)/.exec(theme.get(`--vh-text-${key}`)!)![1]!;
       expect(kit.get(`--vh-text-${key}`), key).toBe(shade(color, Number(text)));
-      expect(kit.get(`--ui-${key}`), key).toBe(shade(color, mode === "light" ? 500 : 400));
+      expect(kit.get(`--ui-${key}`), key).toBe(shade(color, mode !== "light" ? 400 : key === "error" ? 600 : 500));
     }
+  });
+
+  it.each(modes)("use the configured error palette with a matching kit fallback in $mode", ({ mode, kit, theme }) => {
+    const step = mode === "light" ? 600 : 400;
+    expect(theme.get("--ui-error")).toBe(`var(--ui-color-error-${step}, var(--destructive))`);
+    expect(kit.get("--ui-error")).toBe(theme.get("--destructive"));
   });
 
   it("have the fonts of theme.css", () => {

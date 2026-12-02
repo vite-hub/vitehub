@@ -81,6 +81,10 @@ Do not add the `comments()` plugin next to `vitehub()`. The dev server and the b
 
 ### Add Hosted Comments
 
+::copy-prompt
+Add ViteHub Hosted Comments to this site, and ask me for the project ID from the Console when you need it. Follow https://vitehub.dev/docs/comments/configure#add-hosted-comments
+::
+
 Hosted Comments works on any site that can load a script. The Console signs reviewers in and stores threads in its database. The embed runs entirely in the browser.
 
 Use Hosted Comments or the app's own Comments on a page, not both. When the app's Comments start, Hosted Comments stay off or stop after you send or discard any draft and pending sends finish. The browser console shows `COMMENTS_HOSTED_CONFLICT`. To use the Hosted Comments script on a connected app with its own Comments API, set `comments: { overlay: false }`. This turns off the app's overlay but keeps its Comments API. Add the script tag manually as shown below.
@@ -466,7 +470,7 @@ export default defineConfig({
 })
 ```
 
-Build for Workers and deploy:
+Build for Workers and deploy. With pnpm 11 or later, first [set the Wrangler builds in `allowBuilds`](/docs/frameworks-hosts/cloudflare#install-wrangler).
 
 ```bash [commands/deploy]
 pnpm add -D wrangler
@@ -509,7 +513,7 @@ export const comments = defineComments({
 
 ViteHub reads the name without running the file, so write it as a string literal. The build fails with `DATABASE_INVALID_CONTRIBUTION_TARGET` when the named Database does not exist, or when there are several Databases and none is named `default`. The tables use SQLite, so the Database must be SQLite, libSQL, or D1.
 
-`vitehub({ comments: { database: 'team' } })` names it without the file. Run `vitehub database generate` and `vitehub database migrate` after you add `server/comments.ts`, turn on the `comments` option, or change `database`. See [Apply migrations](/docs/database/configure#apply-migrations).
+`vitehub({ comments: { database: 'team' } })` names it without the file. Run `vitehub database generate` and `vitehub database migrate` after you add `server/comments.ts`, turn on the `comments` option, or change `database`. See [Apply migrations](/docs/database/migrations#apply-migrations).
 
 ## Upgrade to one model
 
@@ -746,6 +750,8 @@ export default defineConfig({
 | <kbd>Esc</kbd> | Close the open thread, or turn comment mode, **Highlight**, and **Edit** off. In a label, put the label down. |
 | <kbd>Enter</kbd> | Send the comment. <kbd>Shift</kbd> <kbd>Enter</kbd> starts a new line. With **Highlight** on, comment on the ink. In a label, put the label down. |
 
+With the pill open, letter shortcuts that Comments handles do not reach the page's `window` bubble listeners. When you fold the pill to its mark, the letter keys such as <kbd>C</kbd>, <kbd>B</kbd>, and <kbd>E</kbd> go to the page, also while a mode is on, so a page with its own <kbd>C</kbd> keeps it. <kbd>Esc</kbd> still turns the mode off, and <kbd>Shift</kbd> <kbd>C</kbd> works in both states.
+
 **Highlight** draws on the page. Pick a tip and one of four colors, draw on the page, and select **Done**. A comment opens at once on the area that the ink covers, and the overlay takes a picture of the screen with the ink on it in the background. The picture goes with the comment: one sent before the picture is ready shows as sending and goes out with it. The ink stays on the page while you write. The page does not scroll while you draw, and <kbd>Cmd</kbd> <kbd>Z</kbd> or <kbd>Ctrl</kbd> <kbd>Z</kbd> takes back the last stroke or label. The picture uploads like any attachment, so it needs attachments: the Blob store of the app or a [`storeAttachment`](#attach-files) hook. When the page cannot be drawn as a picture, for example because an image from another origin blocks it, the comment marks the area without one.
 
 | Tip | What a drag or a click does |
@@ -755,7 +761,7 @@ export default defineConfig({
 | Arrow | An arrow from where the drag starts to where it ends. Its shaft bows a little, and <kbd>Shift</kbd> draws it straight. |
 | Text | A click types a label there. A click on a label edits it, a drag moves it, and a label with no words goes. <kbd>Cmd</kbd> <kbd>Enter</kbd> or <kbd>Ctrl</kbd> <kbd>Enter</kbd> puts the label down and comments on the ink. |
 
-When Comments is on, every HTML page gets the page tools bootstrap, a short inline script before `</body>`. It is the same for every visitor, so the page keeps its cache headers. It loads the loader only with a hint: the `?vitehub` query, `vitehub-tools=1`, or the [Auth session marker](/docs/auth/configure#session-marker-cookie) of someone who just signed in. Without a hint, the page makes no request. With the hint, the server instead adds `<script type="module" src="/_vitehub/page/assets/loader.js?v=24">` and sends `cache-control: private, no-store`. The loader imports the overlay only for people the session route allows. With an application base such as `/portal/`, the loader and session URLs start with `/portal/_vitehub/page/`. Paths under `/_vitehub` and `/api` never get the page tools.
+When Comments is on, every HTML page gets the page tools bootstrap, a short inline script before `</body>`. It is the same for every visitor, so the page keeps its cache headers. It loads the loader only with a hint: the `?vitehub` query, `vitehub-tools=1`, or the [Auth session marker](/docs/auth/configure#session-marker-cookie) of someone who just signed in. Without a hint, the page makes no request. With the hint, the server instead adds `<script type="module" src="/_vitehub/page/assets/loader.js?v=25">` and sends `cache-control: private, no-store`. The loader imports the overlay only for people the session route allows. With an application base such as `/portal/`, the loader and session URLs start with `/portal/_vitehub/page/`. Paths under `/_vitehub` and `/api` never get the page tools.
 
 - Nitro 3 apps, including Nuxt 5, get the script from the server response.
 - A single-page app whose `index.html` Vite serves or builds gets the bootstrap in `index.html`.

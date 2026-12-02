@@ -1,9 +1,10 @@
 import { runInNewContext } from "node:vm"
+import { H3 } from "h3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Response as ForeignResponse } from "undici"
 
 import { defineAuth } from "../src/index.ts"
-import { createAuthAccessHandler, requireAuthAccessRoutes, setAuthAccessIdentityResolver } from "../src/internal/server.ts"
+import { createAuthAccessHandler, requireAuthAccessRoutes, setAuthAccessIdentityResolver, withAuthorization } from "../src/internal/server.ts"
 import { requestEvent } from "./request-event.ts"
 import { returnHeaders } from "./session-result.ts"
 
@@ -145,6 +146,74 @@ describe("Auth access handlers", () => {
     await expect(handler(new Request("https://app.example/private"))).resolves.toBeUndefined()
   })
 
+  it("refuses a signed-in user without the role of a route, before authorize runs", async () => {
+    const authorize = vi.fn(() => true)
+    const handler = createAuthAccessHandler([{ route: "/api/**", authorize: true }], defineAuth({ access: { routes: [{ route: "/api/**", role: ["team", "admin"], authorize }] } }))
+    provider.getSession.mockResolvedValue({ ...session, user: { id: "user", role: "user" } })
+    expect((await handler(new Request("https://app.example/api/feedback")))?.status).toBe(403)
+    expect(authorize).not.toHaveBeenCalled()
+    provider.getSession.mockResolvedValue({ ...session, user: { id: "user", role: "user, team" } })
+    await expect(handler(new Request("https://app.example/api/feedback"))).resolves.toBeUndefined()
+    expect(authorize).toHaveBeenCalledOnce()
+    provider.getSession.mockResolvedValue(null)
+    expect((await handler(new Request("https://app.example/api/feedback")))?.status).toBe(401)
+  })
+
+  it("refuses a route whose build-time role is missing from the runtime Definition", async () => {
+    const handler = createAuthAccessHandler([{ route: "/api/**", role: true }], defineAuth(() => ({ access: { routes: [{ route: "/api/**" }] } })))
+    expect((await handler(new Request("https://app.example/api/feedback")))?.status).toBe(403)
+  })
+
+  it("refuses a route whose runtime role is missing its build-time authorize", async () => {
+    const handler = createAuthAccessHandler([{ route: "/api/**", authorize: true, role: true }], defineAuth(() => ({ access: { routes: [{ route: "/api/**", role: "user" }] } })))
+    provider.getSession.mockResolvedValue({ ...session, user: { id: "user", role: "user" } })
+    expect((await handler(new Request("https://app.example/api/feedback")))?.status).toBe(403)
+  })
+
+  it("rejects an invalid role that a Definition callback returns", async () => {
+    const handler = createAuthAccessHandler([{ route: "/api/**", role: true }], defineAuth(() => ({ access: { routes: [{ route: "/api/**", role: [] as never }] } })))
+    await expect(handler(new Request("https://app.example/api/feedback"))).rejects.toThrow("access.routes[0].role must be a role name")
+  })
+
+  it("checks a role on the stored session when the cookie cache is on", async () => {
+    const handler = createAuthAccessHandler([{ route: "/admin/**", role: true }], defineAuth({
+      session: { cookieCache: { enabled: true } },
+      access: { routes: [{ route: "/admin/**", role: "admin" }] },
+    }))
+    provider.getSession.mockImplementation(async (input: { query?: { disableCookieCache?: boolean } }) => ({
+      ...session,
+      user: { id: "user", role: input.query?.disableCookieCache ? "user" : "admin" },
+    }))
+    expect((await handler(new Request("https://app.example/admin/users")))?.status).toBe(403)
+    expect(provider.getSession).toHaveBeenLastCalledWith(expect.objectContaining({ query: { disableCookieCache: true } }))
+    provider.getSession.mockImplementation(async (input: { query?: { disableCookieCache?: boolean } }) => input.query?.disableCookieCache ? null : session)
+    expect((await handler(new Request("https://app.example/admin/users")))?.status).toBe(401)
+  })
+
+  it("passes the stored session to every authorize callback on a role-guarded request", async () => {
+    const first = vi.fn(() => true)
+    const second = vi.fn(() => true)
+    const handler = createAuthAccessHandler([
+      { route: "/api/**", authorize: true },
+      { route: "/api/team", authorize: true, role: true },
+    ], defineAuth({
+      session: { cookieCache: { enabled: true } },
+      access: { routes: [
+        { route: "/api/**", authorize: first },
+        { route: "/api/team", authorize: second, role: "team" },
+      ] },
+    }))
+    const stored = { session: { id: "session", updatedAt: new Date(1) }, user: { id: "user", name: "Current name", role: "team" } }
+    provider.getSession.mockImplementation(async (input: { query?: { disableCookieCache?: boolean } }) => input.query?.disableCookieCache
+      ? stored
+      : { ...session, user: { id: "user", name: "Previous name", role: "team" } })
+
+    const request = new Request("https://app.example/api/team")
+    await expect(handler(request)).resolves.toBeUndefined()
+    expect(first).toHaveBeenCalledWith(expect.objectContaining(stored))
+    expect(second).toHaveBeenCalledWith(expect.objectContaining(stored))
+  })
+
   it("does not resolve Auth for unmatched requests", async () => {
     const handler = createAuthAccessHandler([{ route: "/private/**" }])
     await expect(handler(new Request("https://app.example/public"))).resolves.toBeUndefined()
@@ -267,8 +336,6 @@ describe("Auth access handlers", () => {
       return handler(new Request("https://app.example/"))
     }
 
-    // A Response of this runtime passes the native `status` getter of `Response.prototype`.
-    // ViteHub sends it as the rejection and does not copy or inspect it.
     it.each([
       ["a Response with separate Set-Cookie headers", () => new Response("Policy rejected", {
         status: 409,
@@ -298,7 +365,6 @@ describe("Auth access handlers", () => {
       await expect(result?.text()).resolves.toBe("Policy rejected")
     })
 
-    // Only `true` grants access. Every value that is not a Response of this runtime gets the default 403.
     it.each([
       ["false", () => false],
       ["undefined", () => undefined],
@@ -344,6 +410,49 @@ describe("Auth access handlers", () => {
       await expect(run(Object.create(prototype))).resolves.toMatchObject({ status: 403 })
       expect(status).not.toHaveBeenCalled()
       expect(headers).not.toHaveBeenCalled()
+    })
+  })
+
+  describe.each(["access.routes", "withAuthorization"] as const)("%s refusals over H3", (guard) => {
+    function serve(authorize: () => Response) {
+      const protectedHandler = vi.fn(() => "Allowed")
+      const app = new H3()
+      const route = "/private"
+      if (guard === "access.routes") {
+        const definition = defineAuth({ access: { routes: [{ route, authorize }] } })
+        app.use(createAuthAccessHandler([{ route, authorize: true }], definition))
+        app.get(route, protectedHandler)
+      }
+      else {
+        app.get(route, withAuthorization(authorize, protectedHandler, defineAuth({})))
+      }
+      return { protectedHandler, response: app.fetch(new Request(`https://app.example${route}`)) }
+    }
+
+    it("sends the status, Location, and body of a runtime Response", async () => {
+      const { protectedHandler, response } = serve(() => new Response("Choose an account.", {
+        status: 302,
+        headers: { location: "/choose-account" },
+      }))
+
+      const result = await response
+      expect(result.status).toBe(302)
+      expect(result.headers.get("location")).toBe("/choose-account")
+      await expect(result.text()).resolves.toBe("Choose an account.")
+      expect(protectedHandler).not.toHaveBeenCalled()
+    })
+
+    it("sends the default 403 for a Response from another Fetch implementation", async () => {
+      const { protectedHandler, response } = serve(() => new ForeignResponse("Choose an account.", {
+        status: 302,
+        headers: { location: "/choose-account" },
+      }) as unknown as Response)
+
+      const result = await response
+      expect(result.status).toBe(403)
+      expect(result.headers.get("location")).toBeNull()
+      await expect(result.json()).resolves.toMatchObject({ data: { code: "FORBIDDEN" } })
+      expect(protectedHandler).not.toHaveBeenCalled()
     })
   })
 

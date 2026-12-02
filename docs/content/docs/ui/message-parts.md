@@ -10,7 +10,7 @@ icon: i-lucide-blocks
 
 The parts come from [comark-chat](https://comark-ui.onmax.me/chat), which renders the same message in Vue, React, and Svelte. ViteHub adds its `Markdown` (with math and typeset styles), its image preview, and its colors.
 
-::example{name="MessagePartsExample" height=18}
+::example{name="MessagePartsExample" kit height=18}
 ::
 
 ## Installation
@@ -36,17 +36,17 @@ import { MessageParts } from "vite-hub/ui";
 The root is a `div` with `data-slot="message-parts"`. A part from the `part` slot ends the current trace list.
 
 ```text
-MessageParts (data-slot="message-parts", class="vh-message-parts cht")
+MessageParts (data-slot="message-parts", class="cht")
 ├── Markdown, for each text part
 ├── ul.cht-trace, for each run of reasoning, tool, and source parts
 │   ├── li.cht-step, a details element for reasoning, with its Markdown
 │   ├── li.cht-step, a details element for a tool call, with its input, output, and error
 │   └── li.cht-step, a link for a source
-├── Image preview or file link, for each file part
+├── MarkdownImage or file link, for each file part
 └── step and fallback slots
 ```
 
-Each step has `data-kind` (`reasoning`, `tool`, or `source`) and `data-status` (`running`, `waiting`, `error`, or `done`). Colors come from the `--comark-*` tokens, which ViteHub sets from its own tokens on `.vh-message-parts`.
+Each step has `data-kind` (`reasoning`, `tool`, or `source`) and `data-status` (`running`, `waiting`, `error`, or `done`). Colors come from the `--comark-*` tokens, which ViteHub sets from its own tokens on `[data-slot="message-parts"]`.
 
 ## Features
 
@@ -80,21 +80,21 @@ File and source links open only `http:` and `https:` URLs. A `data:` file URL is
 
 The body shows the input, output, and error text that exist.
 
-::example{name="MessagePartsToolStatesExample" height=16}
+::example{name="MessagePartsToolStatesExample" kit height=16}
 ::
 
 ## Typed Data Parts
 
 Render your app's data parts, such as `data-deploy`, with the `fallback` slot.
 
-::example{name="MessagePartsDataExample" height=8}
+::example{name="MessagePartsDataExample" kit height=8}
 ::
 
 ## Files and Sources
 
 Images open a large preview. Other files are links, and a named `data:` file downloads. Source URLs open in a new tab.
 
-::example{name="MessagePartsFilesExample" height=18}
+::example{name="MessagePartsFilesExample" kit height=18}
 ::
 
 ## Accessibility

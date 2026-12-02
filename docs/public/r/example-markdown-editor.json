@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-markdown-editor",
+  "type": "registry:block",
+  "title": "Markdown editor example",
+  "description": "A Markdown editor bound with v-model, and the Markdown it writes.",
+  "registryDependencies": [
+    "@vitehub/markdown-editor"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-markdown-editor/MarkdownEditorExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { ref } from \"vue\";\nimport { MarkdownEditor } from \"../markdown-editor/index.ts\";\n\nconst markdown = ref(\"# Release notes\\n\\nSelect text to format it, or type **/** on an empty line to add a block.\\n\");\n</script>\n\n<template>\n  <div data-slot=\"example-markdown-editor\" style=\"display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; max-width: 36rem\">\n    <MarkdownEditor v-model=\"markdown\" style=\"border: 1px solid var(--vh-border); border-radius: var(--vh-radius); padding: 0.75rem 1rem 0.75rem 2rem; min-height: 8rem\" />\n    <pre data-slot=\"example-markdown-editor-output\" style=\"font-size: 0.75rem; margin: 0; white-space: pre-wrap\">{{ markdown }}</pre>\n  </div>\n</template>\n"
+    }
+  ]
+}

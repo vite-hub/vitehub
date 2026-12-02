@@ -103,6 +103,13 @@ function spread(labels: readonly string[], chosen: string, sure: number): { conf
   return { confidence: top - rest, probabilities: Object.fromEntries(labels.map(label => [label, label === chosen ? top : rest])) }
 }
 
+function probability(name: string, reply: ModelReply | undefined): number {
+  if (typeof reply?.chance !== "number" || !Number.isFinite(reply.chance)) {
+    throw gatewayDiagnostics.GATEWAYS_R0012({ message: `[vitehub] The model did not give a probability from 0 to 1 for question "${name}".` })
+  }
+  return clamp(reply.chance)
+}
+
 function toAnswer(name: string, question: AskQuestion, reply: ModelReply | undefined): unknown {
   const invalid = () => gatewayDiagnostics.GATEWAYS_R0012({ message: `[vitehub] The model did not answer question "${name}" with one of its options.` })
   switch (question.type) {
@@ -121,9 +128,9 @@ function toAnswer(name: string, question: AskQuestion, reply: ModelReply | undef
       return { confidence, legend: { ...question.criteria }, probabilities, ratio: score / (levels.length - 1), score, type: "score" }
     }
     case "chance":
-      return { chance: clamp(reply?.chance), type: "chance" }
+      return { chance: probability(name, reply), type: "chance" }
     case "if":
-      return clamp(reply?.chance) > question.threshold
+      return probability(name, reply) > question.threshold
   }
 }
 

@@ -29,6 +29,7 @@ await github.request("POST", "/repos/acme/web/issues", { body: { title: "Nightly
 | Call | Returns |
 | --- | --- |
 | `useForge({ forge, baseUrl, env, fetch, userAgent, conditionalRequests })` | The Forge of this deployment. `conditionalRequests: false` stops GitHub providers from revalidating repeated GETs with ETags. `forge` defaults to `"github"`. `env` defaults to the active Cloudflare bindings, then `process.env`. Throws `FORGE_MISSING_ENV` or `FORGE_INVALID_ENV` when the env cannot work. |
+| `checkForge(options)` | Checks the same env with no request, for a Setup page. Returns `[undefined, { kind, auth }]`, or `[error, undefined]` with `FORGE_MISSING_ENV` or `FORGE_INVALID_ENV`. It checks the base URL and verifies that the inline or file-based GitHub App private key can sign. It does not test whether the forge accepts the credentials. |
 | `forge.kind`, `forge.auth`, `forge.baseUrl` | The Forge, `"app"` or `"token"`, and the API base. |
 | `forge.token({ repository, installation, refresh, minLifetime, signal })` | `[error, { token, expiresAt }]`. With a GitHub App, an installation token for `installation`, such as `installation.id` of a webhook delivery, else for the owner of `repository` (see [Installations](https://vitehub.dev/docs/forge/configure#installations)), or for `VITEHUB_GITHUB_INSTALLATION_ID` without `repository`. Cached until `minLifetime` milliseconds (default one minute) before it expires. |
 | `forge.provider({ repository, installation, refresh, minLifetime, signal })` | `[error, provider]`, a `forges` provider that sends `token()`. A GitHub provider has `graphql()`. |
@@ -64,11 +65,12 @@ For Gitea, `useForge()` uses `VITEHUB_GITEA_WEBHOOK_SECRET` (or `FORGES_GITEA_WE
 
 ## Public imports
 
-`useForge()` is the app API. The other exports are the building blocks that ViteHub packages use.
+`useForge()` and `checkForge()` are the app API. The other exports are the building blocks that ViteHub packages use.
 
 | Import | Use |
 | --- | --- |
 | `useForge(options)` | The Forge identity of the app, as above. |
+| `checkForge(options)` | Checks the Forge env without a request, as above. |
 | `forgeEnv` | The Server Env table above. |
 | `readForgeEnv(field, env)` | The first value set for one `forgeEnv` field, from an env record or a lookup function. |
 | `forgeProvider(connection)` | A `forges` provider for one Forge. Return it from a public API only where that API owns the Forge credentials. A GitHub provider has `graphql()`. GitHub providers revalidate repeated GETs with `If-None-Match`, so unchanged responses come back as `304`s that GitHub doesn't charge; `conditionalRequests: false` turns it off, and `{ identity, cache }` sets who shares entries and where they live. |
@@ -82,6 +84,8 @@ For Gitea, `useForge()` uses `VITEHUB_GITEA_WEBHOOK_SECRET` (or `FORGES_GITEA_WE
 | `readGitHubAppPrivateKey(inline, path)` | Read a PEM key from a value or a file. |
 | `githubInstallationRouting({ installationId, appOwner, appInstallations })` | Read the [installation routing](https://vitehub.dev/docs/forge/configure#installations) from Server Env values. Throws `FORGE_INVALID_ENV`. |
 | `githubInstallationFor(routing, repository)` | The configured installation for `repository`, or `undefined` when GitHub must find it. |
+| `provider.contents.resolveRef(repo, ref)` | The full commit sha of a branch, tag or sha. Part of `forges`; use it to turn a branch into a commit. |
+| `readForgeArchive(provider, repo, { ref, maxBytes, signal })` | `{ commit, bytes }`: the `tar.gz` of the repository tree at `ref` and the commit it came from. A branch or tag resolves to its commit first. Pass a non-negative safe integer for `maxBytes` (default 64 MiB). A larger archive rejects with `FORGE_ARCHIVE_TOO_LARGE`. GitHub only. |
 | `forgeArchive(provider, repo, { ref, signal })` | The repository tree at `ref` as a `tar.gz` stream. GitHub only. Anonymous github.com reads go to `codeload.github.com` and do not use the API limit. |
 | `forgeGitCredentials({ forge, baseUrl, token, repository })` | The Git smart HTTP remote and the basic auth pair for one repository. |
 | `forgeGitAuthHeader(credentials)` | The `http.<remote>.extraheader` entry for `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`. It keeps the token out of process arguments. |
@@ -103,6 +107,7 @@ For Gitea, `useForge()` uses `VITEHUB_GITEA_WEBHOOK_SECRET` (or `FORGES_GITEA_WE
 | `FORGE_R0006` | A GitHub-only helper got a provider for another Forge. |
 | `FORGE_R0007` | `githubBranchRuleDetails()` got branch rules that are not complete GitHub rulesets or classic protection. |
 | `FORGE_R0009` | A GitHub-only helper got a reference that is not a numbered pull request, or an empty input. |
+| `FORGE_ARCHIVE_TOO_LARGE` | `readForgeArchive()` read more than `maxBytes`. It stops the download at the limit. |
 | `FORGE_RESPONSE_INVALID` | A Forge request returned missing or invalid data. Read the error message for the specific problem. |
 | `FORGE_UNSUPPORTED` | The `forge` value of a Forge connection is not `github`, `gitlab`, `forgejo`, or `gitea`. |
 

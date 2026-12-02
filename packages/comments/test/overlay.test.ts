@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineCommentSubject } from "../src/operations-core/define.ts"
-import { api, readGuest, saveGuest } from "../src/overlay/api.ts"
+import { readCommentsGuest, saveCommentsGuest } from "../src/client.ts"
+import { api } from "../src/overlay/api.ts"
 import { clickPage, commentsButton, openList, pageTools, press, serveComments, startOverlay, tool, type, wholePage } from "./overlay-harness.ts"
 
 import type { CommentsUser, ElementAnchor } from "../src/types.ts"
@@ -353,20 +354,20 @@ describe("the Comments overlay on the comment parts", () => {
     await type(name, "  Ana García ")
     name.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
     await vi.waitFor(() => expect(shadow.querySelector("[data-slot='comment-layer-overlay']")).not.toBeNull())
-    expect(readGuest()?.name).toBe("Ana García")
+    expect(readCommentsGuest()?.name).toBe("Ana García")
     await clickPage(shadow, 60, 20)
     await vi.waitFor(() => expect(composer(shadow, "Comment")).not.toBeNull())
     await type(composer(shadow, "Comment")!, "From a guest")
     press(composer(shadow, "Comment")!, "Enter")
     await vi.waitFor(async () => expect((await comments.list())[1]).toHaveLength(1))
     const sent = requests.find(request => request.method === "POST" && request.path.endsWith("/threads"))!
-    expect(sent.headers.get("x-vitehub-comments-guest-id")).toBe(readGuest()!.id)
+    expect(sent.headers.get("x-vitehub-comments-guest-id")).toBe(readCommentsGuest()!.id)
     expect(decodeURIComponent(sent.headers.get("x-vitehub-comments-guest-name")!)).toBe("Ana García")
-    expect((await comments.list())[1]![0]!.author).toEqual({ id: `guest:${readGuest()!.id}`, name: "Ana García", guest: true })
+    expect((await comments.list())[1]![0]!.author).toEqual({ id: `guest:${readCommentsGuest()!.id}`, name: "Ana García", guest: true })
   })
 
   it("keeps a signed-in person on their account, without guest headers", async () => {
-    saveGuest("Old guest name")
+    saveCommentsGuest("Old guest name")
     const { shadow, comments, requests } = await site()
     press(document.body, "c")
     await clickPage(shadow, 60, 20)
@@ -377,7 +378,7 @@ describe("the Comments overlay on the comment parts", () => {
     await vi.waitFor(async () => expect((await comments.list())[1]).toHaveLength(1))
     expect((await comments.list())[1]![0]!.author).toEqual(ada)
     const sent = requests.find(request => request.method === "POST" && request.path.endsWith("/threads"))!
-    expect(sent.headers.get("x-vitehub-comments-guest-id")).toBe(readGuest()!.id)
+    expect(sent.headers.get("x-vitehub-comments-guest-id")).toBe(readCommentsGuest()!.id)
   })
 
   it("opens the thread of a ?comment=<n> link, also a resolved one", async () => {
@@ -799,7 +800,7 @@ describe("the Comments segment, as in Drop", () => {
     await vi.waitFor(async () => expect((await comments.list())[1]).toHaveLength(1))
     const thread = (await comments.list())[1]![0]!
     expect(thread.anchor.kind).toBe("page")
-    expect(thread.author).toEqual({ id: `guest:${readGuest()!.id}`, name: "Ana García", guest: true })
+    expect(thread.author).toEqual({ id: `guest:${readCommentsGuest()!.id}`, name: "Ana García", guest: true })
   })
 
   it("turns comment mode on, shows All comments beside the eye, shows the whole-page island, and leaves it from Click anywhere", async () => {

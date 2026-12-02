@@ -4,8 +4,8 @@ import { computePackageDir, createImportPath, resolveRuntimeModule as resolveRun
 import { readProvisionedId } from "@vite-hub/internal/provision-state"
 import { resolve } from "pathe"
 
-import { isUnsetRuntimeEnvValue, resolveConfigValue } from "../config-value.ts"
-import { isImplicitDefaultDatabase, isStaticD1HttpDefinition, mayUseRemoteLibsql, readDatabaseDefinitionConnectionIsStatic, serializeGeneratedRegistry } from "../config.ts"
+import { isUnsetRuntimeEnvValue, resolveConfigValue, unsetConfigValueEnvNames, withConfigValueFallback } from "../config-value.ts"
+import { definitionMayUseUnreadD1Http, isImplicitDefaultDatabase, isStaticD1HttpDefinition, mayUseRemoteLibsql, readDatabaseDefinitionConnectionIsStatic, serializeGeneratedRegistry } from "../config.ts"
 import { implicitDefaultDatabaseContributions } from "../contributions.ts"
 import { resolveCloudflareD1Bindings } from "./cloudflare.ts"
 import { renderDatabaseRuntimeModule } from "./runtime-module.ts"
@@ -83,12 +83,8 @@ function renderRuntimeModule(file: string, runtimeConfig: ResolvedDBViteConfig, 
   })
 }
 
-/** Fails when a hosted runtime module would hold a Database that the host cannot reach: local SQLite on Vercel, or native D1 without a resolved resource. */
-export function assertHostedDatabaseRuntimeResources(runtimeConfig: ResolvedDBViteConfig, providers: readonly DBProvider[] = ["cloudflare", "vercel"]) {
-  if (providers.includes("vercel")) {
-    const localDatabases = getVercelUnsupportedDatabases(runtimeConfig)
-    if (localDatabases.length) throw databaseErrorDiagnostics.DATABASE_MISSING_HOSTED_CONNECTION({ databases: localDatabases })
-  }
+/** Fails when a Cloudflare runtime module would hold a native D1 Database without a resolved resource. Vercel uses `assertVercelDatabaseConnections`. */
+export function assertHostedDatabaseRuntimeResources(runtimeConfig: ResolvedDBViteConfig, providers: readonly DBProvider[] = ["cloudflare"]) {
   if (!providers.includes("cloudflare")) return
   const unprojectedNativeDatabases = runtimeConfig.databaseNames.filter((name) => {
     const database = runtimeConfig.databases[name]
@@ -103,7 +99,7 @@ export function assertHostedDatabaseRuntimeResources(runtimeConfig: ResolvedDBVi
     if (opaqueNativeDatabases.length) {
       throw databaseErrorDiagnostics.DATABASE_OPAQUE_CLOUDFLARE_CONFIG({ databases: opaqueNativeDatabases })
     }
-    throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases: unprojectedNativeDatabases, missing: "resolved `cloudflare.databaseId` and `cloudflare.databaseName` values" })
+    throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases: unprojectedNativeDatabases, unsetUrlEnv: unsetConnectionUrlEnv(runtimeConfig, unprojectedNativeDatabases) })
   }
   resolveCloudflareD1Bindings(runtimeConfig)
 }
@@ -162,7 +158,8 @@ function getCloudflareUnsupportedDatabases(runtimeConfig: ResolvedDBViteConfig, 
   return runtimeConfig.databaseNames.filter((name) => {
     const database = runtimeConfig.databases[name]
     if (database?.dialect === "postgresql") return !hasCloudflarePostgresConnection(database)
-    const hasD1Binding = hasConfigValue(resolveDatabaseId(runtimeConfig, name, provisionState))
+    if (runtimeConfig.definitionDefaults.cloudflareProjections[name]?.externalBinding) return false
+    const hasD1Binding = hasConfigValue(resolveDatabaseId(runtimeConfig, name, provisionState)) || hasConfigValue(database?.cloudflare?.databaseName)
     return !hasD1Binding && !isRemoteLibsqlConnectionUrl(database?.connection?.url)
   })
 }
@@ -171,6 +168,7 @@ function getCloudflareDatabasesMissingNames(runtimeConfig: ResolvedDBViteConfig,
   return runtimeConfig.databaseNames.filter((name) => {
     const database = runtimeConfig.databases[name]
     if (database?.dialect === "postgresql") return false
+    if (runtimeConfig.definitionDefaults.cloudflareProjections[name]?.externalBinding) return false
     const cloudflare = runtimeConfig.databases[name]?.cloudflare
     return hasConfigValue(resolveDatabaseId(runtimeConfig, name, provisionState))
       && !hasConfigValue(resolveConfigValue(cloudflare?.databaseName))
@@ -184,12 +182,14 @@ function getVercelUnsupportedDatabases(runtimeConfig: ResolvedDBViteConfig) {
     const database = runtimeConfig.databases[name]
     // A Vercel Function runs on Node, so postgres.js reads the PG* variables when the Definition has no `connection.url`.
     if (database?.dialect === "postgresql") return false
+    const projection = runtimeConfig.definitionDefaults.cloudflareProjections[name]
+    const provisionedId = projection?.resource === "opaque" ? undefined : projection?.provisionedId
     const hasD1Http = Boolean(database?.cloudflare?.http)
-      && hasConfigValue(database.cloudflare?.databaseId)
+      && hasConfigValue(withConfigValueFallback(database.cloudflare?.databaseId, provisionedId))
     if (hasD1Http || isRemoteLibsqlConnectionUrl(database?.connection?.url)) return false
     if (isUnsetRuntimeEnvValue(database?.connection?.url)) return false
     const definition = runtimeConfig.definitions.find(item => item.name === name)
-    return !definition || readDatabaseDefinitionConnectionIsStatic(definition.handler)
+    return !definition || (readDatabaseDefinitionConnectionIsStatic(definition.handler) && !definitionMayUseUnreadD1Http(definition.handler))
   })
 }
 
@@ -207,7 +207,23 @@ export function assertDefinitionD1Resources(runtimeConfig: ResolvedDBViteConfig,
   if (!databases.length) return
   // The implicit default Database has no Definition file, so it takes its D1 resource from the module options.
   const options = runtimeConfig.definitions.some(isImplicitDefaultDatabase) ? "database" : "cloudflare"
-  throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases, missing: `\`${options}.databaseName\`, and \`${options}.databaseId\` or provision state,` })
+  throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases, options, unsetUrlEnv: unsetConnectionUrlEnv(runtimeConfig, databases) })
+}
+
+export function unsetConnectionUrlEnv(runtimeConfig: ResolvedDBViteConfig, databases: readonly string[]) {
+  return databases.flatMap((database) => {
+    const names = [...new Set(unsetConfigValueEnvNames(runtimeConfig.databases[database]?.connection?.url))]
+    return names.length ? [{ database, names }] : []
+  })
+}
+
+export function assertVercelDatabaseConnections(runtimeConfig: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions) {
+  const implicitDefaultUsed = implicitDefaultDatabaseContributions(contributions).length > 0
+  const unsupported = new Set(getVercelUnsupportedDatabases(runtimeConfig))
+  const databases = runtimeConfig.definitions
+    .filter(definition => unsupported.has(definition.name) && (implicitDefaultUsed || !isImplicitDefaultDatabase(definition)))
+    .map(definition => definition.name)
+  if (databases.length) throw databaseErrorDiagnostics.DATABASE_MISSING_HOSTED_CONNECTION({ databases })
 }
 
 /** Reports whether a Definition reaches its database over the network: D1 HTTP or a remote libSQL URL. */
@@ -215,6 +231,11 @@ export function hasRemoteDefinitionRuntime(database: ResolvedDrizzleDatabaseConf
   if (database.cloudflare?.http) return true
   const url = resolveConfigValue(database.connection?.url)
   return typeof url === "string" && /^(?:libsql:|https?:\/\/|wss?:\/\/)/i.test(url)
+}
+
+export function usesLongRunningServerEntry(options: { dev?: boolean, entry?: string, preset?: string }) {
+  if (options.dev || options.preset === "nitro-prerender" || !options.entry) return false
+  return /\/presets\/(?:node\/runtime\/node-(?:server|cluster)|bun\/runtime\/bun)(?:\.mjs)?$/.test(options.entry.replaceAll("\\", "/"))
 }
 
 /** Reports whether the hosted runtime module can serve every configured database on the provider. */

@@ -3,7 +3,7 @@ description: "Fix QUEUE_DEFINITION_NOT_FOUND in ViteHub. The queue name has no d
 seo.title: "QUEUE_DEFINITION_NOT_FOUND: unknown Queue name"
 ---
 
-`sendQueue()`, `useQueue()`, or `dynamicQueue` throws `QUEUE_DEFINITION_NOT_FOUND` when the runtime has no Queue Definition with the name that you passed. `error.why` shows the name only when it is a safe identifier.
+`sendQueue()`, `dynamicQueue`, or the first `send()` or `sendBatch()` of a `useQueue()` client throws `QUEUE_DEFINITION_NOT_FOUND` when the runtime has no Queue Definition with the name that you passed. `error.why` shows the name only when it is a safe identifier.
 
 ## Why it happens
 

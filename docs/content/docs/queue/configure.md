@@ -154,6 +154,10 @@ Vercel topic names are `topic--<hex-name>`. Do not depend on them. Call `sendQue
 
 ## Define a queue
 
+::copy-prompt
+Add a Queue Definition to this app in `server/queues/`, and turn on Queue if it is off. Follow https://vitehub.dev/docs/queue/configure#define-a-queue
+::
+
 Create a Queue Definition (the file that handles one queue's jobs) in `server/queues/<name>.ts` or `src/<name>.queue.ts`.
 
 ```ts [server/queues/welcome-email.ts] fragment
@@ -191,8 +195,10 @@ export default defineQueue<{ reportId: string }>({
 | `onError` | `(error, message, batch) => 'ack' \| 'retry' \| { retry: { delay?: Duration } } \| void` | Cloudflare | Handles delivery errors. See [Handle failures](/docs/queue/server-api#handle-failures). |
 | `callbackOptions` | `{ retry?: VercelQueueRetryHandler, visibilityTimeoutSeconds?: number }` | Vercel | Callback options for `@vercel/queue` for this queue. |
 | `onDispatchError` | `(error, context) => unknown \| Promise<unknown>` | All | Handles dispatch errors from `deferQueue()`, not delivery errors. |
+| `retries` | `{ limit?: number, delay?: Duration, backoff?: 'constant' \| 'exponential' }` | All | How a failed job retries. `limit` is the number of retries after the first attempt, from 0 to 100. Default `3`. `delay` is the wait before the first retry. Default `'10 seconds'`. `backoff: 'exponential'`, the default, doubles the wait after each retry. `'constant'` keeps it. A wait is at most 12 hours, or 1 hour on Vercel, where message expiry can shorten it further. See [Retry a failed job](/docs/queue/server-api#retry-a-failed-job). |
+| `timeout` | `Duration` | All | ViteHub's time limit for one attempt, such as `'30s'` or `'5 minutes'`. Default `'15 minutes'`. A host can stop the attempt before ViteHub reaches this limit. See [Time out a job](/docs/queue/server-api#time-out-a-job). |
 
-On Cloudflare, write Queue options in an object literal without spreads or computed keys. If you keep a Wrangler consumer for the same queue, its `max_batch_size` must match `maxBatchSize` when you set that option. The build rejects a missing or different value and leaves the consumer's other settings, such as `max_retries`, alone.
+On Cloudflare, default-export the Queue options as an object literal or pass the literal directly to a default-exported `defineQueue` call. Do not use spreads or computed keys. The build reads `maxBatchSize` and `retries.limit` and writes them on the consumer as `max_batch_size` and `max_retries`. A value that the build cannot read fails it with `QUEUE_MAX_BATCH_SIZE_INVALID` or `QUEUE_RETRIES_LIMIT_INVALID`. If you keep a Wrangler consumer for the same queue, match the options that you set. This includes `max_retries` on matching consumers in named environments. Other consumer settings, such as `dead_letter_queue`, are kept.
 
 ## Contribute Queues from a package
 

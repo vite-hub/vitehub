@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-radio
 ---
 
-::product-hero{tagline="Let several people edit one document at the same time, with live changes and automatic saves to a file." hosts="Cloudflare, Node, Docker"}
-  :hero-figure{name="realtime"}
+::product-hero{headline="Edit one document together with live cursors." tagline="Define rooms in `server/realtime` and connect TipTap with `useRealtimeTiptap()`." hosts="Cloudflare, Node, Docker"}
+  :landing-demo{name="realtime"}
 ::
 
 ::code-tree{feature="realtime"}
@@ -150,46 +150,40 @@ checkpoint.snapshot
 ```
 ::
 
+## Pick it when
+
+Pick Realtime for live multi-user documents and presence. Pick Sync for offline SQLite rows. Not a general WebSocket server.
+
 ::product-features
-  :::product-feature-item{title="One file defines a room" icon="i-lucide-file-code-2" to="/docs/realtime/get-started#define-realtime"}
-  Create a file in `server/realtime`. Your editor connects by file name.
+  :::product-feature-item{title="Connect TipTap and live carets" icon="i-lucide-code-2" to="/docs/realtime/get-started#connect-a-tiptap-editor"}
+  Add a file in `server/realtime`. `useRealtimeTiptap()` syncs Yjs edits and shows named cursors.
   :::
 
-  :::product-feature-item{title="Works with your TipTap editor" icon="i-lucide-code-2" to="/docs/realtime/get-started#connect-a-tiptap-editor"}
-  `useRealtimeTiptap()` gives your TipTap editor live sync and its connection state.
+  :::product-feature-item{title="Save to Workspace automatically" icon="i-lucide-save" to="/docs/realtime/configure#control-saves"}
+  Rooms save to Workspace 2 seconds after typing stops, or after 10 seconds of edits. Production needs a durable Store.
   :::
 
-  :::product-feature-item{title="See who is editing" icon="i-lucide-users" to="/docs/realtime/server-api#carets"}
-  Each person gets a name and a color. Everyone else sees their cursor.
+  :::product-feature-item{title="Require explicit room access" icon="i-lucide-lock" to="/docs/realtime/server-api#identity-and-authorization"}
+  Set `authorize: true`, `authorize()`, or `access: 'public'`. Missing rules fail. Denied writes stay read-only.
   :::
 
-  :::product-feature-item{title="Presence parts in @vite-hub/ui" icon="i-lucide-users" to="/docs/ui/blocks/collaborative-editor"}
-  Pass `people`, `status`, and save state straight into the avatar stack and status UI parts.
-  :::
-
-  :::product-feature-item{title="Saves on its own" icon="i-lucide-save" to="/docs/realtime/configure#control-saves"}
-  Edits save 2 seconds after typing stops and when the last person leaves.
-  :::
-
-  :::product-feature-item{title="Decide who can join" icon="i-lucide-lock" to="/docs/realtime/server-api#identity-and-authorization"}
-  `authorize: true` allows only signed-in people. `authorize()` decides who reads or edits each document.
-  :::
-
-  :::product-feature-item{title="Runs on Node or Cloudflare" icon="i-lucide-server" to="/docs/realtime/configure#host-support"}
-  Node instances share rooms over Postgres or Redis. Cloudflare runs rooms in a SQLite-backed Durable Object.
-  :::
-
-  :::product-feature-item{title="Content documents edit live" icon="i-lucide-file-pen-line" to="/docs/content/editing-together#live-editing"}
-  With Realtime on, Content adds a `content` definition for your own live editor: carets, field focus, and drafts that save themselves.
+  :::product-feature-item{title="Cloudflare, Node, Docker, or Vercel" icon="i-lucide-server" to="/docs/realtime/configure#host-support"}
+  Cloudflare uses Durable Objects. Node shares rooms via Redis or Postgres, else memory; Vercel needs one. No Netlify or Deno.
   :::
 ::
 
-::agent-only{skill="realtime"}
+## Next
+
+- [Connect your first room](/docs/realtime/get-started)
+- [Configure Realtime saves](/docs/realtime/configure)
+- [Read the Realtime server API](/docs/realtime/server-api)
+
+::agent-only
 Use Realtime for collaborative state that changes while clients are connected. Realtime keeps the driver, document format, and durable checkpoints explicit.
 
 The Configure page describes the driver of each host and persistence.
 
-On Cloudflare, rooms use Durable Objects. On Node, the `auto` driver shares rooms across instances through Redis (`REDIS_URL`) or Postgres (the client of a Postgres Default Database, or `REALTIME_POSTGRES_URL`) when the server starts, else keeps them in one process. The `memory` driver is single-process. Vercel, Netlify, and Deno have no Realtime driver.
+On Cloudflare, rooms use Durable Objects. On Node and Vercel, `auto` shares rooms through Redis (`REDIS_URL` or a Redis `KV_URL`) or Postgres (`REALTIME_POSTGRES_URL` or a Default Database that uses postgres.js). Without a bus, Node keeps rooms in one process and Vercel reports an error. Vercel rejects `memory` in production. Netlify and Deno do not support Realtime.
 
 Rooms save through a document adapter: `document: { workspace }` writes Markdown files, or pass `{ load, save }` for your own storage and throw `RealtimeDocumentConflict` on a stale `ifDigest`. A presence-only definition sets `document: false` and clients join with `connectRealtimeRoom()`. The Yjs state is the source of truth while a room is open; an external write re-seeds the room and resets clients. Use `editor` for a custom schema and async Markdown codec, `fields` for structured values, `identify()` and `authorize()` for identity and access. Inspect definitions with `vitehub inspect definitions`.
 

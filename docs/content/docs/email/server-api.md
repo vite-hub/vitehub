@@ -8,7 +8,7 @@ icon: i-lucide-code-2
 
 ## Public imports
 
-Import framework APIs from `vite-hub` paths. Pick `resend`, `cloudflare`, or `log` in the Vite config. `email.canSend` is `false` with `log` or without Email. See [Run without a provider](/docs/email/configure#run-without-a-provider).
+Import framework APIs from `vite-hub` paths. Pick `resend`, `cloudflare`, or `log` in the Vite config. `email.canSend` is `false` with `log` or without Email. With a provider it checks the runtime options unless the message is only captured in the development outbox or test mailbox. See [Run without a provider](/docs/email/configure#run-without-a-provider).
 
 | Import | Runtime values | Public types |
 | --- | --- | --- |
@@ -223,7 +223,9 @@ const [error] = await email.send({
 - Import each component and function that the template uses. Email templates
   compile apart from the app, so Nuxt auto-imports do not apply to them.
 - ViteHub removes the Vue comment markers from `html`, and makes `text` from
-  the HTML: headings, bold text, links, and lists keep their Markdown markers.
+  the HTML: headings, bold (`b`, `strong`), italic (`i`, `em`), struck (`s`,
+  `del`) text, links, and lists keep their Markdown markers. Tags that Markdown
+  has no syntax for, such as `u`, `small`, or `sup`, keep only their text.
 
 The build stops with `EMAIL_VUE_MISSING` when the app cannot import `vue`, and
 with `EMAIL_VUE_PLUGIN_MISSING` when the Vite config has no

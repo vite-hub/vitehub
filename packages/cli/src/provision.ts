@@ -1,8 +1,12 @@
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { resolveHostCredentials } from "@vite-hub/internal/host-credentials"
-import { mergeProvisionState, PROVISION_STATE_FILE, readProvisionState, writeProvisionState } from "@vite-hub/internal/provision-state"
+import { getProvisionStatePath, mergeProvisionState, readProvisionState, writeProvisionState } from "@vite-hub/internal/provision-state"
+import { relative } from "pathe"
 import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { planProvisionSteps, resolveCloudflareProvisionConfig, resolveVercelProvisionConfig } from "@vite-hub/internal/provision"
+
+import { readSetupLinks } from "./setup/link.ts"
+import { resolveVercelTarget } from "./setup/deploy/vercel.ts"
 
 import type { ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliProvision } from "@vite-hub/internal/cli"
 import type { HostCredentials } from "@vite-hub/internal/host-credentials"
@@ -17,14 +21,14 @@ import type {
 
 import type { SetupLink } from "./setup/link.ts"
 
-type ProvisionFeatureContext = Pick<ViteHubCliContext, "env" | "rootDir" | "runHostCli" | "stderr" | "stdout">
+type ProvisionFeatureContext = Pick<ViteHubCliContext, "cwd" | "env" | "rootDir" | "runHostCli" | "stderr" | "stdout">
 type ProvisionCommand = "run" | "status"
 
 /**
  * Loads the project config for a build on `host`, as `vitehub deploy --host` does, so a config that reads `detectHost()`
  * declares the resources of that host. Returns the Provision Steps, config root, and any environment loaded by discovery.
  */
-export type LoadProvision = (host: ProvisionProvider) => Promise<ViteHubCliProvision & { env?: NodeJS.ProcessEnv }>
+export type LoadProvision = (host: ProvisionProvider) => Promise<ViteHubCliProvision>
 
 interface ParsedProvisionArgs {
   dryRun: boolean
@@ -82,6 +86,14 @@ export function provisionEnv(env: NodeJS.ProcessEnv, credentials: HostCredential
     }
   }
   return env
+}
+
+export function provisionHostEnv(env: NodeJS.ProcessEnv, credentials: HostCredentials, link?: SetupLink): NodeJS.ProcessEnv {
+  const targetEnv = link?.host === "vercel" && !link.project.id ? { ...env, VERCEL_PROJECT_ID: undefined } : env
+  return provisionEnv(targetEnv, credentials, {
+    ...(link?.account?.id ? { accountId: link.account.id } : {}),
+    ...(link?.project.id ? { projectId: link.project.id } : {}),
+  })
 }
 
 function parseArgs(command: ProvisionCommand, args: string[]): ParsedProvisionArgs {
@@ -178,6 +190,7 @@ async function resolveHost(command: ProvisionCommand, parsed: ParsedProvisionArg
     writeUsage(command, context.stderr)
     return { exitCode: 1 }
   }
+  if (parsed.host === "vercel") link = (await readSetupLinks(context.rootDir)).targets.find(target => target.host === "vercel")
   return { host, ...(link ? { link } : {}) }
 }
 
@@ -185,12 +198,10 @@ function hasHostCredentials(host: ProvisionProvider, env: ProvisionFeatureContex
   return Boolean(host === "cloudflare" ? resolveCloudflareProvisionConfig(env) : resolveVercelProvisionConfig(env))
 }
 
-async function withHostCredentials(host: ProvisionProvider, context: ProvisionFeatureContext, link?: SetupLink): Promise<ProvisionFeatureContext> {
-  const credentials = await resolveHostCredentials(host, { cwd: context.rootDir, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
-  return { ...context, env: provisionEnv(context.env, credentials, {
-    ...(link?.account?.id ? { accountId: link.account.id } : {}),
-    ...(link?.project.id ? { projectId: link.project.id } : {}),
-  }) }
+async function withHostCredentials(host: ProvisionProvider, context: ProvisionFeatureContext, projectRoot: string, link?: SetupLink): Promise<ProvisionFeatureContext> {
+  const credentials = await resolveHostCredentials(host, { cwd: host === "vercel" ? projectRoot : context.rootDir, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
+  const target = host === "vercel" ? await resolveVercelTarget(projectRoot, context.env, link) : link
+  return { ...context, env: provisionHostEnv(context.env, credentials, target) }
 }
 
 async function planProvision(provider: ProvisionProvider, context: ProvisionFeatureContext, steps: readonly ProvisionStep[], json: boolean): Promise<ProvisionPlan> {
@@ -211,11 +222,17 @@ interface UndeclaredProvisionEntry {
   key: string
 }
 
+/** The path of the Provision State file of `rootDir` as the user sees it from `cwd`, such as `app/.vitehub/provision.json` in a Nuxt app. */
+export function provisionStateFile(rootDir: string, cwd: string): string {
+  return relative(cwd, getProvisionStatePath(rootDir))
+}
+
 function findUndeclaredEntries(
   provider: ProvisionProvider,
   recorded: Record<string, Record<string, string>>,
   steps: readonly ProvisionStep[],
   env: ProvisionFeatureContext["env"],
+  stateFile: string,
 ): UndeclaredProvisionEntry[] {
   const categories = new Map<string, ProvisionStateCategory>()
   const unverifiedDeclarations = new Set<string>()
@@ -255,7 +272,7 @@ function findUndeclaredEntries(
       if (identity !== undefined && isDeclared(category, key, id) && !declaredById.has(identity)) declaredById.set(identity, `${category} ${JSON.stringify(key)}`)
     }
   }
-  const stateEdit = `remove the entry from ${PROVISION_STATE_FILE}`
+  const stateEdit = `remove the entry from ${stateFile}`
   const entries: UndeclaredProvisionEntry[] = []
   for (const [category, ids] of Object.entries(recorded)) {
     for (const [key, id] of Object.entries(ids)) {
@@ -307,7 +324,7 @@ async function runProvision(args: string[], cliContext: ProvisionFeatureContext,
   if ("exitCode" in resolved) return resolved.exitCode
   const { host: provider } = resolved
   const { env = cliContext.env, rootDir, steps } = await load(provider)
-  const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, resolved.link)
+  const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, cliContext.rootDir, resolved.link)
 
   if (!parsed.dryRun && !hasHostCredentials(provider, context.env)) {
     context.stderr.write(`Provision requires ${HOST_CREDENTIALS[provider]}. Dry-run preview does not require credentials (--dry-run).\n`)
@@ -350,12 +367,12 @@ async function runProvision(args: string[], cliContext: ProvisionFeatureContext,
       mode: parsed.dryRun ? "dry-run" : "apply",
       provider,
       schemaVersion: 1,
-      stateFile: wroteState ? PROVISION_STATE_FILE : null,
+      stateFile: wroteState ? provisionStateFile(context.rootDir, context.cwd) : null,
       warnings,
     })}\n`)
   }
   else if (wroteState) {
-    context.stdout.write(`provision: wrote ids to ${PROVISION_STATE_FILE}\n`)
+    context.stdout.write(`provision: wrote ids to ${provisionStateFile(context.rootDir, context.cwd)}\n`)
   }
   return blocked ? 1 : 0
 }
@@ -366,10 +383,11 @@ async function runProvisionStatus(args: string[], cliContext: ProvisionFeatureCo
   if ("exitCode" in resolved) return resolved.exitCode
   const { host: provider } = resolved
   const { env = cliContext.env, rootDir, steps } = await load(provider)
-  const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, resolved.link)
+  const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, cliContext.rootDir, resolved.link)
 
   const recorded = (await readProvisionState(context.rootDir))[provider] ?? {}
-  const undeclared = findUndeclaredEntries(provider, recorded, steps, context.env)
+  const stateFile = provisionStateFile(context.rootDir, context.cwd)
+  const undeclared = findUndeclaredEntries(provider, recorded, steps, context.env, stateFile)
   const hasCredentials = hasHostCredentials(provider, context.env)
   const { actions, checked, warnings } = hasCredentials
     ? await planProvision(provider, context, steps, parsed.json)
@@ -386,7 +404,7 @@ async function runProvisionStatus(args: string[], cliContext: ProvisionFeatureCo
       provider,
       recorded,
       schemaVersion: 1,
-      stateFile: PROVISION_STATE_FILE,
+      stateFile,
       undeclared,
       warnings,
     })}\n`)
@@ -397,12 +415,12 @@ async function runProvisionStatus(args: string[], cliContext: ProvisionFeatureCo
   const recordedEntries = Object.entries(recorded)
     .flatMap(([category, ids]) => Object.entries(ids).map(([key, id]) => `${category}\t${key}\t${id}${isUndeclared(category, key) ? "\tnot declared" : ""}\n`))
   if (recordedEntries.length) {
-    context.stdout.write(`recorded ${provider} ids (${PROVISION_STATE_FILE}):\n`)
+    context.stdout.write(`recorded ${provider} ids (${stateFile}):\n`)
     for (const entry of recordedEntries) context.stdout.write(entry)
     for (const entry of undeclared) context.stdout.write(`fix: ${entry.category} ${JSON.stringify(entry.key)}: ${entry.fix}\n`)
   }
   else {
-    context.stdout.write(`recorded ${provider} ids: none in ${PROVISION_STATE_FILE}\n`)
+    context.stdout.write(`recorded ${provider} ids: none in ${stateFile}\n`)
   }
 
   if (!checked) {

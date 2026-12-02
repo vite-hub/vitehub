@@ -34,6 +34,7 @@ const codes = [
   "AGENT_CONNECTOR_THREAD_RECIPIENT_INVALID",
   "AGENT_CONNECTOR_THREAD_UNSUPPORTED",
   "AGENT_GITHUB_ACTIVITY_AGENT_MISSING",
+  "AGENT_GMAIL_CONNECTION_FAILED",
   "AGENT_GMAIL_DISPATCH_FAILED",
   "AGENT_GMAIL_LOCK_LOST",
   "AGENT_GMAIL_MAILBOX_MISMATCH",
@@ -43,7 +44,7 @@ const codes = [
   "AGENT_SLACK_CONNECTOR_ADAPTER_MISSING",
 ] as const
 
-const params = { action: "delete messages", allowZero: false, count: 1, cursor: 1, cursorType: "number", key: "k", kind: "gap", label: "Slack", lock: "mailbox", name: "ttlMs", need: "a callback", next: 2, request: "Gmail GET labels", root: true, status: 500, triggerId: "t", waitMs: 1 } as const
+const params = { action: "delete messages", allowZero: false, connection: "google", count: 1, detail: "d", cursor: 1, cursorType: "number", key: "k", kind: "gap", label: "Slack", lock: "mailbox", name: "ttlMs", need: "a callback", next: 2, request: "Gmail GET labels", root: true, status: 500, triggerId: "t", waitMs: 1 } as const
 
 it("gives each Channel code a fix and its own docs page", () => {
   for (const code of codes) {

@@ -33,7 +33,7 @@ const methodLabel = (method: string) =>
 <template>
   <div class="min-h-0 flex-1 overflow-y-auto">
     <div class="w-full max-w-[78rem] sm:p-2">
-    <ConsoleStatGrid :items="metrics" size="lg" :columns="5" label="Auth totals" class="border-b border-default p-4" />
+    <ConsoleStatGrid :items="metrics" size="lg" :columns="5" label="Auth totals" class="p-4" />
     <p v-if="!description.storage.enabled" class="px-4 pt-3 text-xs text-muted">
       {{ description.storage.reason }}
     </p>
@@ -69,7 +69,7 @@ const methodLabel = (method: string) =>
           </ul>
         </ConsoleSection>
       </div>
-      <ConsoleSection title="Recent activity" class="border-t border-default px-4 pt-3">
+      <ConsoleSection title="Recent activity" class="px-4 pt-4">
         <template #actions>
           <UButton
             :to="{ name: 'vitehub-console-auth', params: { page: 'activity' } }"

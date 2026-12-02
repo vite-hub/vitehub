@@ -18,8 +18,8 @@ With `console.authorize`, a member needs the `site` section. The result’s `gra
 | Action | What it does |
 | --- | --- |
 | **Open site** | Opens the app in a new tab, signed in as you. |
-| **Link a phone** | Shows a QR code, valid for 10 minutes, that signs the phone in as you. |
-| **Invite someone** | Makes a link for a guest with the name that their comments show and the roles that you pick, such as **Write comments**. It works once, in one browser, for 1, 7 or 30 days. |
+| **Link phone** | Shows a QR code, valid for 10 minutes, that signs the phone in as you. |
+| **Invite** | Makes a link for a guest with the name that their comments show and the roles that you pick, such as **Write comments**. It works once, in one browser, for 1, 7 or 30 days. |
 
 A member gets the `console` role, which shows the **Console** segment of the Comments pill, and the page tool roles allowed by `grants` (every page tool when `grants` is omitted). Without `console.authorize`, a member keeps the roles in their token and gets any new roles from the app's current page tools on the next request. Turning off the Comments overlay does not remove signed Comments API permissions. With `authorize`, only the roles in the token apply until the Console signs the next one. A guest gets the roles that you picked, such as the `comments-read`, `comments-write`, `comments-resolve` and `comments-delete` roles that [Comments checks](/docs/comments/configure#roles-from-site-access). A guest never gets the **Console** segment or into the Console.
 
@@ -40,6 +40,12 @@ The app refuses a token for another app, for another browser, an expired token, 
 | --- | --- |
 | `site.access` | Returns the Site access of the caller: `write`, which follows write access to the `site` section, and `roles`, the page tool roles that the caller gets and may give guests. The Console calls it before it signs a token. |
 
+### Use HTTPS or a localhost name
+
+Site access needs HTTPS or a localhost name. The browser keeps the `Secure` cookies only on an `https://` origin, or on `http://localhost`, `http://<name>.localhost`, `http://127.0.0.1`, and `http://[::1]`. On another plain `http://` origin, such as `http://192.168.0.43:3000` on a LAN, `/_vitehub/site` refuses the visit with `403` and `CONSOLE_SITE_ORIGIN_INSECURE` and sets no cookie. To open the app from a phone or another computer, serve it over HTTPS, for example through a tunnel, and set `vitehub({ publicUrl })` to that URL.
+
+The Console does not create guest invites or phone codes for a LAN HTTP app. It refuses existing links without using them. Signed Console operations and Hosted Comments invites do not use this Site access flow.
+
 ## Impersonation and Content preview
 
 A draft preview needs your app's origin to render, and impersonation needs it to set the session cookie, but the Console runs on another origin. So they use the route and the token of [Site access](#how-the-app-checks-a-visit), with the kind `preview` or `impersonate`. The app keeps no state and needs no store for them, and an app without Comments takes them too.
@@ -58,6 +64,10 @@ A draft preview needs your app's origin to render, and impersonation needs it to
 The app refuses a token for another app, for another browser, of another kind, and an expired token with `401` and `CONSOLE_SITE_TOKEN_REFUSED`. A `site` token cannot run an action, and an action token cannot sign a browser in to Site access. In a browser signed in to the app as another person, an impersonation gets `403` with `CONSOLE_SITE_ACCOUNT_MISMATCH`. When the app runs an action, its response clears the state cookie of the browser. After the browser applies that response, the app refuses the same token.
 
 ## Link to the Console
+
+::copy-prompt
+Use `hostedConsoleUrl()` from `vite-hub/runtime` where this app links to one of its Console pages. Follow https://vitehub.dev/docs/console/site-access#link-to-the-console
+::
 
 ```ts
 import { hostedConsoleUrl } from 'vite-hub/runtime'
@@ -94,6 +104,10 @@ The pill shows only when the page has a hint: `?vitehub` in the URL, the `vitehu
 When you set `vitehub({ publicUrl })`, a build shows the pill only on that origin. Another hostname of the same deployment, such as a domain that serves user uploads, gets no pill, and `/_vitehub` and the page tools route answer `404` there. Other ViteHub routes, such as `/_vitehub/rpc`, Realtime, Channels, and webhooks, answer on every hostname. A `localhost` or `127.0.0.1` host and a development server always get the pill.
 
 ### Content Security Policy
+
+::copy-prompt
+Add the Console origin from `console.url` to the `script-src` of this app's Content Security Policy, unless the policy uses a nonce. Follow https://vitehub.dev/docs/console/site-access#content-security-policy
+::
 
 The configured Console serves the segment script at `/page/<version>/page-tool.js`. The app serves no Console file. If your Content Security Policy uses an origin list, add the origin from `console.url` to `script-src`. For the default Console:
 

@@ -19,7 +19,7 @@ import { defineContent } from "../src/index.ts"
 import { contentDocument, contentLiveSession, contentLiveTarget, contentRealtime, installContentLive } from "../src/realtime.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
 
-import type { RealtimeAuthorizeContext, RealtimeDefinition, RealtimeDocumentContext } from "@vite-hub/realtime"
+import type { RealtimeAuthorizeContext, RealtimeDocumentContext } from "@vite-hub/realtime"
 
 const history = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
 const sessionsTable = await readFile(new URL("./fixtures/sessions.sql", import.meta.url), "utf8")
@@ -179,10 +179,8 @@ describe("contentDocument", { timeout: 30_000 }, () => {
 })
 
 describe("contentRealtime", { timeout: 30_000 }, () => {
-  function authorizer(definition: RealtimeDefinition) {
-    const { authorize } = definition
-    if (typeof authorize !== "function") throw new Error("Expected an authorize() callback.")
-    return authorize
+  function authorizer(definition: ReturnType<typeof contentRealtime>) {
+    return definition.authorize
   }
 
   function authorizeContext(documentId: string | null, mode: "read" | "write", user: { id: string, name?: string } | null): RealtimeAuthorizeContext {

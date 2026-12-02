@@ -7,6 +7,7 @@ import { h, ref } from "vue";
 import type { VNode } from "vue";
 
 import { MotionList } from "../../../src/components/motion-list.ts";
+import type { MotionRenderProps } from "../../../src/components/motion.ts";
 
 const tabs = [
   { label: "Preview", value: "preview", tooltip: "Show the page" },
@@ -38,7 +39,7 @@ export function togetherRows(row: (title: string, children: VNode[]) => VNode): 
         h(UButton, { "data-test": "together-bold", "variant": "ghost", "icon": "i-lucide-bold", "aria-label": "Bold", "aria-pressed": bold.value, "onClick": () => (bold.value = !bold.value) }),
         h(USwitch, { "data-test": "together-switch", "modelValue": live.value, "onUpdate:modelValue": (value: boolean) => (live.value = value), "label": "Live" }),
       ]),
-      h(MotionList, { "tag": "ul", "class": "together-list", "data-test": "together-list" }, () => files.value.map(file => h("li", { "key": file.id, "class": "together-row", "data-test": `together-row-${file.id}` }, [
+      h(MotionList, { "class": "together-list", "data-test": "together-list" }, { render: ({ props, children }: MotionRenderProps) => h("ul", props, [children]), default: () => files.value.map(file => h("li", { "key": file.id, "class": "together-row", "data-test": `together-row-${file.id}` }, [
         h("span", file.name),
         h(UButton, {
           "data-test": `together-publish-${file.id}`,
@@ -48,7 +49,7 @@ export function togetherRows(row: (title: string, children: VNode[]) => VNode): 
           "icon": "i-lucide-arrow-right",
           "onClick": () => publish(file.id),
         }),
-      ]))),
+      ])) }),
     ]),
   ];
 }

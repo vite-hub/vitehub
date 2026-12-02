@@ -45,7 +45,7 @@ function resolveMigrationBackup(value: boolean | MigrationBackupOptions | undefi
  * Returns the databases that the server migrates when it starts. An explicit `migrateOnStart` takes every database and
  * fails the build when one cannot migrate in the server process. The default takes the Postgres databases and the SQLite
  * databases with a literal `file:` URL of a build whose host is known to be Node, and nothing when the host is another
- * one or unknown.
+ * one or unknown. `selectLocalStartDatabases()` returns the SQLite databases whose URL is known only at runtime.
  */
 export function selectMigrateOnStartDatabases(config: ResolvedDBViteConfig | undefined, settings: MigrateOnStartSettings, host: string | undefined): string[] {
   if (settings.explicit) {
@@ -56,8 +56,27 @@ export function selectMigrateOnStartDatabases(config: ResolvedDBViteConfig | und
   if (!config || host !== "node") return []
   return config.databaseNames.filter((name) => {
     const database = config.databases[name]!
-    return database.dialect === "postgresql" || (isLocalSqliteFile(database) && (config.definitions ?? []).every(definition => definition.name !== name || readDatabaseDefinitionConnectionIsStatic(definition.handler)))
+    return database.dialect === "postgresql" || (isLocalSqliteFile(database) && hasStaticConnection(config, name))
   })
+}
+
+/**
+ * Returns the SQLite databases that the default migrates on a Node start only when their client opens a file on this
+ * machine. Their URL is known only at runtime, such as `env({ default: "file:..." })`, so the build cannot tell a local
+ * file from remote libSQL. The server checks the client when it starts and skips remote libSQL. An explicit
+ * `migrateOnStart` returns nothing here, because `selectMigrateOnStartDatabases()` already takes every database.
+ */
+export function selectLocalStartDatabases(config: ResolvedDBViteConfig | undefined, settings: MigrateOnStartSettings, host: string | undefined): string[] {
+  if (settings.explicit || !config || host !== "node") return []
+  return config.databaseNames.filter((name) => {
+    const database = config.databases[name]!
+    if (database.dialect !== "sqlite" || database.cloudflare?.http) return false
+    return typeof database.connection?.url !== "string" || !hasStaticConnection(config, name)
+  })
+}
+
+function hasStaticConnection(config: ResolvedDBViteConfig, name: string) {
+  return (config.definitions ?? []).every(definition => definition.name !== name || readDatabaseDefinitionConnectionIsStatic(definition.handler))
 }
 
 /**
@@ -75,8 +94,9 @@ function isLocalSqliteFile(database: ResolvedDBViteConfig["databases"][string]) 
 }
 
 interface RenderMigrateOnStartOptions {
-  /** The names that `selectMigrateOnStartDatabases()` or `selectDevMigrateOnStartDatabases()` returned. */
+  /** The names that `selectMigrateOnStartDatabases()` or `selectDevMigrateOnStartDatabases()` returned. `localDatabases` are the names of `selectLocalStartDatabases()`, which the server migrates only when they are local. */
   databases: string[]
+  localDatabases?: string[]
   dev?: boolean
   /** Module that exports `databases` in the server build. */
   registryImport: string
@@ -107,7 +127,8 @@ export function renderShippedMigrationsModule(config: ResolvedDBViteConfig | und
  */
 export function renderMigrateOnStartPlugin(config: ResolvedDBViteConfig, options: RenderMigrateOnStartOptions): string | undefined {
   const databases = options.databases.filter(name => readShippedDatabaseMigrations(config, name, !options.dev))
-  if (!databases.length) return
+  const localDatabases = options.dev ? [] : (options.localDatabases ?? []).filter(name => !databases.includes(name) && readShippedDatabaseMigrations(config, name, false))
+  if (!databases.length && !localDatabases.length) return
   if (options.dev) {
     return [
       `import { databases } from ${JSON.stringify(options.registryImport)}`,
@@ -120,13 +141,13 @@ export function renderMigrateOnStartPlugin(config: ResolvedDBViteConfig, options
   }
   return [
     `import { databases } from ${JSON.stringify(options.registryImport)}`,
-    `import { ensureDatabaseMigrations } from ${JSON.stringify(options.runtimeImport)}`,
+    `import { ensureStartDatabaseMigrations } from ${JSON.stringify(options.runtimeImport)}`,
     `import migrations from ${JSON.stringify(options.migrationsImport)}`,
     "",
     "// Nitro imports plugins before it listens, so the server handles requests only after this finishes.",
     "// A failed migration rejects this import, and the server stops before it listens.",
     "// The prerender server runs during the build and must not migrate the runtime database.",
-    `if (!import.meta.prerender) await ensureDatabaseMigrations({ databases, load: async () => migrations }, ${JSON.stringify(databases)})`,
+    `if (!import.meta.prerender) await ensureStartDatabaseMigrations({ databases, load: async () => migrations }, ${JSON.stringify(databases)}, ${JSON.stringify(localDatabases)})`,
     "",
     "export default () => {}",
     "",

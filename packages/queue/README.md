@@ -90,7 +90,7 @@ That build proves discovery and generated output only. In the built Worker, `sen
 | Cloudflare | The deployed runtime supplies request-scoped Cloudflare Queue bindings                                | Worker bundle and `wrangler.json` producer and consumer entries     | `contentType`, `delay`                                         |
 | Vercel     | The deployment runs Vercel Queue callbacks and has a Queue region when the installed SDK requires one | One Nitro route per Queue Definition, with a Vercel queue trigger | `delay`, `idempotencyKey`, `region`, `retention`               |
 | Local      | One Node server runs the jobs: `node .output/server/index.mjs`, Docker, or a WebContainer               | A Nitro plugin that runs stored jobs in the server process         | `delay`, `idempotencyKey`                                      |
-| Postgres   | One or more Node servers share a Postgres database                                                    | A Nitro plugin that starts workers in each server process           | `delay`, `idempotencyKey`                                      |
+| Postgres   | One or more Node servers share a Postgres database                                                    | A Nitro plugin that starts workers in each server process           | `delay`, `idempotencyKey`, `transaction`                       |
 
 The ViteHub framework host selects Cloudflare for `host: "cloudflare"` and Vercel for `host: "vercel"`. For `host: "node"` and a Nitro `node-server` preset, it selects the postgres driver when the app has a Postgres Default Database, else the local driver. `vitehub({ queue: { driver: "postgres" } })` or `{ driver: "local" }` picks one on Node. Set `driver` explicitly when host inference would be ambiguous. Netlify cannot infer one. ViteHub provides no Queue driver for Deno. Check the [runtime and host support matrix](https://vitehub.dev/docs/frameworks-hosts/support-matrix) before choosing a deployment target.
 
@@ -120,8 +120,8 @@ Direct clients from `createQueueClient()` always redact plain handler errors. Th
 
 When a production server reopens a dev store, it redacts stored errors without a code before it exposes the jobs. Queue errors and `ViteHubError` keep their code and message.
 
-- A failed job runs again after 1, 2, and 4 seconds. After 4 attempts, or after a Queue error that a retry cannot fix, it becomes a dead job. A dead job stays in its file with the last error. The provider keeps the 100 newest dead jobs of each Queue Definition.
-- The server writes the attempt count before the handler runs. A job whose handler was running when the process stopped runs again after the restart. If that was the fourth attempt, the job becomes a dead job instead.
+- A failed job runs again after the `retries` delay of its Queue Definition: 10, 20, then 40 seconds by default. After `retries.limit` retries (3 by default), or after a Queue error that a retry cannot fix, it becomes a dead job. A dead job stays in its file with the last error. The provider keeps the 100 newest dead jobs of each Queue Definition.
+- The server writes the attempt count before the handler runs. A job whose handler was running when the process stopped runs again after the restart. If that was the last attempt, the job becomes a dead job instead.
 - Delivery is at least once. A successful handler can run again after a restart if the process stops before completion is saved, or if both deleting the job and saving its completed state fail. Make handler side effects idempotent.
 - `delay` survives a restart. `idempotencyKey` returns the message ID of a pending or running job with the same key. A dead job does not hold its key. `sendBatch()` stores all jobs or none.
 - The jobs survive a restart on the same disk. Another host, a new container, or an ephemeral filesystem does not have them. Run one server process per directory: there is no lock between processes, so two processes can run the same job.
@@ -148,7 +148,9 @@ export default defineConfig({
 - The first server creates the table and its indexes under `pg_advisory_xact_lock`, so servers that start at the same time do not race.
 - Workers claim jobs with `UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED)`. A send wakes the workers with `NOTIFY`. Without it, each worker checks every second.
 - A claim holds a job for 30 seconds, and a running handler renews it. When a process stops during a handler, another instance runs the job again with the next attempt number after the claim ends.
+- Set `QUEUE_WORKERS=false` on a server process that must send jobs but not run them, such as a web server. The same build then runs as a web server or as a worker. Workers run by default. The startup log and `vitehub queue list` show `workers: false`. Another value than `true` or `false` stops the server with `QUEUE_WORKERS_INVALID`.
 - Retries, dead jobs, `delay`, `idempotencyKey`, `sendBatch()`, and `concurrency` follow the local rules above. `concurrency` applies per process.
+- Await `sendQueue(name, payload, { transaction: tx })` inside a ViteHub Postgres Database transaction on postgres.js or node-postgres. The job rolls back with your changes and runs only after a commit. An ended transaction or one that reaches a different jobs table returns `QUEUE_TRANSACTION_DATABASE_MISMATCH` and saves nothing. Other providers, `vite dev`, the Queue test client, `sendBatch()`, and `deferQueue()` reject `transaction` with `QUEUE_UNSUPPORTED_OPTION`.
 - When Nitro closes, the workers stop taking jobs and wait up to 10 seconds for the running jobs.
 - `vitehub queue list` shows the table and its database without the password, and `durability: "shared"`. `vitehub queue jobs` and the Console read the table, so any instance shows the jobs of all instances.
 - `vite dev` runs the jobs of a postgres app with the local provider and the same rules, so development needs no Postgres.
@@ -157,17 +159,15 @@ export default defineConfig({
 
 In `vite dev` and `nuxt dev`, `sendQueue()` stores the job in `.vitehub/data/queue` of the project and the dev server runs the Queue Definition, whatever the provider of the build. A Cloudflare or Vercel app needs no binding, credentials, or `wrangler dev`. The build output does not change: `vite build` still writes the Cloudflare or Vercel runtime.
 
-The dev server follows the documented defaults of the provider of the build, so a handler fails and retries in dev as it does on the host:
+The dev server follows the limits of the provider of the build and the `retries` of each Queue Definition, so a handler fails and retries in dev as it does on the host:
 
 | Rule | Cloudflare | Vercel | Local |
 | --- | --- | --- | --- |
-| Attempts | 4 (`max_retries` 3) | No limit until the job expires | 4 |
-| Retry delay | None | 60 seconds (`retryAfterSeconds`) | 1, 2, then 4 seconds |
 | Largest `delay` | `"24h"` (86400 seconds) | `"7d"` (604800 seconds) | No limit |
 | Retention | None | `retention` from `"1m"` to `"7d"`, default `"1d"` | None |
 | Largest payload | 128 KB of JSON | 100 MB of JSON | No limit |
 | Largest `sendBatch()` | 100 jobs, 256 KB | 100 jobs | No limit |
-| Rejected options | `idempotencyKey`, `region`, `retention` | `contentType` | `contentType`, `region`, `retention` |
+| Rejected options | `idempotencyKey`, `region`, `retention`, `transaction` | `contentType`, `transaction` | `contentType`, `region`, `retention`, and `transaction` on local |
 
 The sources are the [Cloudflare Queues limits](https://developers.cloudflare.com/queues/platform/limits/), [Cloudflare batching and retries](https://developers.cloudflare.com/queues/configuration/batching-retries/), the [Vercel Queues concepts](https://vercel.com/docs/queues/concepts), and the [Vercel Queues limits](https://vercel.com/docs/queues/pricing#limits). A broken limit fails `sendQueue()` with `QUEUE_PROVIDER_FAILED`, and `error.cause` names the limit. A rejected option fails with `QUEUE_UNSUPPORTED_OPTION` and names the provider of the build.
 
@@ -177,7 +177,7 @@ Dev does not emulate these parts of the host:
 - It does not call `onError` or `callbackOptions`. A failed handler retries by the rules above, and a Queue error that a retry cannot fix makes the job dead at once.
 - It keeps a dead job for inspection. Cloudflare deletes it, or moves it to a dead-letter queue, and Vercel deletes an expired job.
 - The payload is a JSON copy. Cloudflare `contentType: "v8"` can send values that JSON cannot, such as a `Map`. The payload size is the JSON size, not the provider encoding.
-- `idempotencyKey` deduplicates only while a job is pending or running. Vercel deduplicates for the retention, up to 24 hours. `useQueue()` returns the local client.
+- `idempotencyKey` deduplicates only while a job is pending or running. Vercel deduplicates for the retention, up to 24 hours. A `useQueue()` client has `provider: "local"`.
 
 List, inspect, run again, and remove the stored jobs with the CLI. The commands call the `queue.jobs-list`, `queue.jobs-show`, `queue.jobs-retry`, and `queue.jobs-clear` operations of the running dev server, or of a deployed app with `--url`. The Console and agents run the same operations.
 
@@ -185,10 +185,11 @@ List, inspect, run again, and remove the stored jobs with the CLI. The commands 
 pnpm vitehub queue jobs list --state dead
 pnpm vitehub queue jobs get <message-id>
 pnpm vitehub queue jobs retry <message-id>
+pnpm vitehub queue jobs retry --queue emails --state dead
 pnpm vitehub queue jobs clear --state dead --yes
 ```
 
-`--json` prints JSON. `jobs list` takes `--queue` and `--state`. `jobs retry` runs the job now: a dead job gets a new set of attempts, and a delayed job does not wait. `jobs clear` removes pending and dead jobs, not running ones. It asks for confirmation on a terminal and needs `--yes` elsewhere. The handler of a successful job deletes it, so the list shows pending, running, and dead jobs. In `vite dev`, a plain `Error` from a handler shows its message and stack. A production server shows `Queue Delivery failed.` instead, because a message can hold private data; throw a `ViteHubError` to keep a code and message. The same commands work on a Node server with the local or postgres provider. Cloudflare and Vercel do not let the app read their queue, so the commands fail there with `QUEUE_JOBS_UNAVAILABLE`.
+`--json` prints JSON. `jobs list` takes `--queue` and `--state`. `jobs retry` runs the job now: a dead job gets a new set of attempts, and a delayed job does not wait. `jobs retry --queue <name> --state dead` does this for every dead job of the queue, in batches of 500, and returns `{ retried, skipped }`. It skips a dead job when a live job, or a newer dead job, holds its `idempotencyKey`, and `skipped` lists the message IDs of those jobs. `jobs clear` removes pending and dead jobs, not running ones. It asks for confirmation on a terminal and needs `--yes` elsewhere. The handler of a successful job deletes it, so the list shows pending, running, and dead jobs. In `vite dev`, a plain `Error` from a handler shows its message and stack. A production server shows `Queue Delivery failed.` instead, because a message can hold private data; throw a `ViteHubError` to keep a code and message. The same commands work on a Node server with the local or postgres provider. Cloudflare and Vercel do not let the app read their queue, so the commands fail there with `QUEUE_JOBS_UNAVAILABLE`.
 
 ## Treat acceptance and delivery separately
 
@@ -205,11 +206,15 @@ ViteHub generates the message ID; an `id` option returns `QUEUE_UNSUPPORTED_OPTI
 
 `deferQueue()` does not wait for provider acceptance. It schedules enqueue work through the current request's `waitUntil`, logs dispatch failures, and calls the Queue Definition's `onDispatchError` hook when present.
 
+Set ViteHub's limit for one attempt with `defineQueue({ timeout: "30s", handler })` (default `"15 minutes"`). When ViteHub enforces the limit, `job.signal` aborts and the attempt fails with `QUEUE_JOB_TIMEOUT`, freeing its slot and applying the provider's retry policy. A Vercel function or Cloudflare batch can reach its host limit first, with no abort notification or `QUEUE_JOB_TIMEOUT`. Choose a shorter timeout that leaves time for setup, other messages in the batch, and retry handling. A handler that ignores the signal keeps running and can overlap its retry. Pass `signal` to `fetch()` and other calls.
+
+A failed job retries `retries.limit` times (default `3`) after `retries.delay` (default `"10 seconds"`), which doubles after each retry with the default `backoff: "exponential"` and stays the same with `"constant"`. A wait is at most 12 hours. Every provider follows it: Cloudflare through `message.retry({ delaySeconds })` and the consumer's `max_retries`, which the build reads from a number literal in `export default defineQueue({ retries: { limit } })`, Vercel through the retry directive, and local and postgres through the next run time. `defineQueue({ retries: { limit: 10, delay: "30s" }, handler })` keeps a job through an outage of hours.
+
 Providers, the local one included, can retry failed delivery, so handlers must tolerate another invocation after a partial side effect. ViteHub does not expose an exactly-once delivery guarantee. Vercel sends an idempotency key, using the generated message ID by default; pass a stable application key when repeated enqueue attempts should share one key. Cloudflare does not accept `idempotencyKey`, so protect non-repeatable side effects inside the handler.
 
-On Cloudflare, successful handlers acknowledge the message. Failed handlers retry by default unless the error is a Queue error that a retry cannot fix or `onError` returns an explicit acknowledge or retry action. On Vercel, `callbackOptions.retry` can return an explicit directive; returning nothing preserves provider behavior. Application error codes do not choose retry policy.
+On Cloudflare, successful handlers acknowledge the message. Failed handlers retry by default unless the error is a Queue error that a retry cannot fix or `onError` returns an explicit acknowledge or retry action. On Vercel, `callbackOptions.retry` can return an explicit directive while retries remain. Returning nothing uses the Queue Definition's delay, capped at 1 hour and shortened if the message expires sooner. ViteHub acknowledges deliveries beyond the attempt limit without calling the handler. Application error codes do not choose retry policy.
 
-`sendQueue()`, `dynamicQueue.send()`, `send()`, and `sendBatch()` return `[error, data]`. `error.code` is `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, `QUEUE_UNSUPPORTED_OPTION`, or `RUNTIME_DURATION_INVALID`, and each error has `why`, `fix`, `docs`, and `cause`. Configuration errors, for example an unknown Queue name or a missing Cloudflare binding, throw. `JSON.stringify(error)` and Queue delivery reports omit `cause`, so keep credentials and provider responses there. Throw `ViteHubError` from a handler for an application code. See the [Queue error reference](https://vitehub.dev/docs/queue/limits-and-errors) for each code and the retry policy.
+`sendQueue()`, `dynamicQueue.send()`, `send()`, and `sendBatch()` return `[error, data]`. `error.code` is `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, `QUEUE_TRANSACTION_DATABASE_MISMATCH`, `QUEUE_UNSUPPORTED_OPTION`, or `RUNTIME_DURATION_INVALID`, and each error has `why`, `fix`, `docs`, and `cause`. Configuration errors, for example an unknown Queue name or a missing Cloudflare binding, throw. `JSON.stringify(error)` and Queue delivery reports omit `cause`, so keep credentials and provider responses there. Throw `ViteHubError` from a handler for an application code. See the [Queue error reference](https://vitehub.dev/docs/queue/limits-and-errors) for each code and the retry policy.
 
 ## Add a Queue from another plugin
 
@@ -263,7 +268,7 @@ The Vite Integration writes `.vitehub/queue.d.ts`. Include that file in your Typ
 import { sendQueue, useQueue } from "@vite-hub/queue"
 
 const [error] = await sendQueue("welcome-email", { email: "ada@example.com" }, { delay: "1m" })
-const queue = await useQueue("welcome-email")
+const queue = useQueue("welcome-email")
 const [sendError] = await queue.send({ email: "ada@example.com" })
 ```
 

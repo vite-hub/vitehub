@@ -131,7 +131,7 @@ After you turn on Database, generate the first migration with
 | Migrations | Applied when each server starts, under a Postgres advisory lock | None |
 | KV and cache | The `vitehub_kv` table, or Redis when you configure `kv: { driver: 'redis' }` | `REDIS_URL` for the Redis driver |
 | Rate Limit | One atomic KV increment per request, so it follows KV | None |
-| Queue | The `vitehub_queue_jobs` table. Every instance claims jobs with `FOR UPDATE SKIP LOCKED` | `QUEUE_POSTGRES_URL` overrides the Database |
+| Queue | The `vitehub_queue_jobs` table. Every instance claims jobs with `FOR UPDATE SKIP LOCKED` | `QUEUE_POSTGRES_URL` overrides the Database. `QUEUE_WORKERS=false` makes an instance send jobs without running them |
 | Schedule | A lease in the `vitehub_leases` table lets one instance run an occurrence at a time. Keep handlers idempotent in case a lease expires. | None |
 | Workflow | OpenWorkflow in the `openworkflow` schema. Each server with discovered Workflows or Agents starts a worker | `OPENWORKFLOW_POSTGRES_URL` comes before the Database |
 | Realtime | Each instance keeps its rooms in memory and shares them through Redis pub/sub with `REDIS_URL`, else Postgres `LISTEN`/`NOTIFY` | `REDIS_URL`, `REALTIME_POSTGRES_URL` |
@@ -172,7 +172,7 @@ does not store local Workspace files.
 | Invocation journal | The [default journal](/docs/agents/invocation-storage#use-the-default-journal) uses the shared Postgres tables `vitehub_default_agent_invocations` and `vitehub_default_agent_invocations_observations` unless overridden. | Keep the Postgres default, or set `agent.invocations.databaseUrl` to a remote libSQL URL. `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` takes precedence over both. A `file:` URL stays on one host. `dataDir` supplies a default file URL but does not replace an explicit URL. |
 | Recovery | One server at a time [sweeps the journal](/docs/agents/invocation-storage#recover-interrupted-invocations) on a 15-second timer, under the Lease `agent-recovery:<agent>`. | Keep the journal shared so that the sweep can see records from other servers. |
 | Process hosts | Shared. One server at a time [runs the host](/docs/agents/process-hosts#run-one-host-across-servers) of each Agent, under the Lease `agent-process-host:<agent>`. Another server takes over in about 30 seconds. | Nothing to set. The files that a host writes below `dataDir`, such as provider sessions, stay on the server that ran it. |
-| Resumable web chat streams | With `resumable.scope: 'process'`, streams stay in the memory of one process. | Set [`resumable.scope: 'shared'`](/docs/agents/channels#resume-a-web-chat) on the route and use a shared SQL journal. Streams use the database of the selected journal: Postgres with the Postgres default, or remote libSQL if the journal uses that override. |
+| Resumable web chat streams | With `resumable.scope: 'process'`, streams stay in the memory of one process. | Set [`resumable.scope: 'shared'`](/docs/agents/web-chat#resume-a-web-chat) on the route and use a shared SQL journal. Streams use the database of the selected journal: Postgres with the Postgres default, or remote libSQL if the journal uses that override. |
 | Agent State | Shared in the `vitehub_agent_state_*` tables by default. An explicit State URL, a non-`auto` State driver, or `dataDir` can override the Postgres default. A `file:` URL keeps State on one host. | Keep the Postgres default, or set `VITEHUB_AGENT_STATE_URL` to the same remote libSQL server on every instance. If the server requires authentication, also set `VITEHUB_AGENT_STATE_AUTH_TOKEN`. See [History and sessions](/docs/agents/chat-history-sessions). |
 | Workspaces | Local is the fallback, with files under `.vitehub/workspaces/<name>` by default. A Workspace Definition without a `store` or `root` can infer Vercel Blob from credentials. | Use the [Blob + Database Store](/docs/workspace/configure#share-one-workspace-across-instances) with a shared Blob store such as S3 and the Postgres history schema. GitHub and Vercel Blob are also available as direct [Workspace Store drivers](/docs/workspace/configure#store-drivers). |
 
@@ -197,6 +197,14 @@ expire. A claim lasts 30 seconds from its last renewal; the record is updated
 on a later sweep, not at expiry. The sweep does not retry turns or handle
 Invocations that a persisted delivery will retry. A Node server at startup can
 retry an interrupted inline Channel chat as a new run.
+
+The [multi-instance harness](https://github.com/vite-hub/vitehub/tree/main/test/multi-instance)
+checks this setup on three Node instances with one Postgres. It checks that the
+journal is shared and claims each Invocation once, that a repeated chat message
+calls the model once, that another server fails an Invocation of a killed
+server, that one server runs a process host and another takes over, that a
+shared chat stream resumes on another server, and that a Blob + Database
+Workspace is shared and detects conflicts.
 
 The Workflow and its recovery run own the outcome of a Workflow-backed
 Invocation. A Workflow-backed turn runs its Driver at most once. See
@@ -224,12 +232,12 @@ pending migrations run in one transaction, so the database keeps none of them.
 A run with such a file commits each stretch of migrations, and each statement
 of the marked file, on its own. The database then keeps the migrations that ran
 before the failed one, and `error.why` lists them. See
-[Run a Postgres migration outside a transaction](/docs/database/configure#run-a-postgres-migration-outside-a-transaction).
+[Run a Postgres migration outside a transaction](/docs/database/migrations#run-a-postgres-migration-outside-a-transaction).
 A migration that loses data stops the server with
 `DATABASE_MIGRATION_DATA_LOSS`, until you set
 `database: { migrateOnStart: { allowDataLoss: true } }`. Set
 `database: { migrateOnStart: false }` to migrate only from a deploy step. See
-[Migrate when the server starts](/docs/database/configure#migrate-when-the-server-starts).
+[Migrate when the server starts](/docs/database/migrations#migrate-when-the-server-starts).
 
 ## Tables that ViteHub creates
 

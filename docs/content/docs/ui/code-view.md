@@ -94,7 +94,7 @@ The components do not read the URL. The same props work with a route query, a ha
 
 ### CodeView
 
-Renders a virtualized list of files and diffs.
+Renders a virtualized list of files and diffs, with `data-slot="code-view"` on the root.
 
 #### Props
 
@@ -107,7 +107,7 @@ Renders a virtualized list of files and diffs.
 
 ### FileView
 
-Renders one syntax-highlighted file.
+Renders one syntax-highlighted file, with `data-slot="file-view"` on the root.
 
 #### Props
 

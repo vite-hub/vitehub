@@ -9,15 +9,19 @@ import {
   useProviderOutputCatalog,
 } from "@vite-hub/internal/build/deployment-output"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
+import { ownModule } from "@vite-hub/internal/build/paths"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
 import { cloneRecord } from "@vite-hub/internal/object"
 import {
   createNoExternalAddition,
+  getDeploymentHost,
+  isProductionBuild,
   isServerEnvironment,
   resolveViteHubProjectRoot,
   shouldSkipViteProviderBuild,
   VITEHUB_SERVER_DIRS,
 } from "@vite-hub/internal/build/vite"
+import { resolveHost } from "@vite-hub/internal/hosting"
 import { mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
 
 import { discoverBrowserDefinitions } from "./discovery.ts"
@@ -25,20 +29,34 @@ export { discoverBrowserDefinitions } from "./discovery.ts"
 
 import type { ViteHubDefinitionSummary, ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
 import type { Plugin, ResolvedConfig } from "vite"
-import type { BrowserEngine } from "./types.ts"
+import type { BrowserEngine, BrowserHostDriver } from "./types.ts"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 
 export interface BrowserOptions {
+  /** The Cloudflare Browser Run binding. */
   binding?: string
+  /** The Browser Run engine. */
   engine?: BrowserEngine
+  /** Use the Cloudflare Browser Run binding in dev, not a local Chromium. */
   remote?: boolean
 }
 
 export type BrowserVitePlugin = Plugin & {
   api: {
     getConfig(): Required<BrowserOptions>
+    /** The driver that this build gives Browser Definitions. */
+    getDriver(): BrowserHostDriver
   }
   vitehub: ViteHubInspectionPluginMetadata
+  nitro: { name: string, setup(nitro: { options: BrowserNitroOptions }): void }
+}
+
+interface BrowserNitroOptions {
+  preset?: string
+  dev?: boolean
+  devServer?: { runner?: string }
+  cloudflare?: unknown
+  rollupConfig?: unknown
 }
 
 export interface BrowserInspectionOptions {
@@ -84,6 +102,18 @@ function resolveOptions(options: BrowserOptions | false | undefined): Required<B
   }
   return { binding, engine, remote: Boolean(options && options.remote) }
 }
+
+/**
+ * Browser Run on a Cloudflare build, and in Cloudflare dev with `remote: true`. A remote Chromium at `BROWSER_CDP_URL`
+ * on a Vercel, Deno, or Netlify build, where a function cannot start Chromium. A local Chromium in every other case.
+ */
+export function selectBrowserDriver(host: string | undefined, build: boolean, remote: boolean): BrowserHostDriver {
+  if (host === "cloudflare") return build || remote ? "cloudflare" : "local"
+  if (build && (host === "vercel" || host === "deno" || host === "netlify")) return "cdp"
+  return "local"
+}
+
+const hostDriverModule = ownModule(import.meta.url, "internal/host-driver")
 
 function browserBinding(options: Required<BrowserOptions>) {
   return {
@@ -142,11 +172,15 @@ function renderBrowserRegistryTypes(definitions: ReturnType<typeof discoverBrows
 export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin {
   let enabled = options !== false
   let resolvedOptions = resolveOptions(options)
+  let building = false
   let resolved: ResolvedConfig | undefined
   let providerOutput: ReturnType<typeof useProviderOutputCatalog> | undefined
   const providerOutputGenerations = createProviderDeploymentOutputGenerationState()
   let projectRoot = process.cwd()
   let serverDirs: string[] | undefined
+  let host: string | undefined
+  let driver: BrowserHostDriver = "local"
+  let hasResolvedNitro = false
 
   function discoverDefinitions(root: string) {
     return discoverBrowserDefinitions({
@@ -173,14 +207,23 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
   function runtimeContents() {
     const config = enabled ? {
       binding: resolvedOptions.binding,
-      driver: "cloudflare",
+      driver,
       engine: resolvedOptions.engine,
+      ...(host ? { host } : {}),
     } : {}
+    const cloudflare = enabled && driver === "cloudflare"
+    const workerBuild = cloudflare && building
     return [
-      ...(enabled && resolvedOptions.engine === "chromium"
-        ? ["export const loadCloudflarePlaywright = () => import(\"@cloudflare/playwright\")"]
-        : ["export const loadCloudflarePlaywright = undefined"]),
-      `export default ${JSON.stringify(config, null, 2)}`,
+      ...(workerBuild ? ['import { env } from "cloudflare:workers"'] : []),
+      cloudflare && resolvedOptions.engine === "chromium"
+        ? "export const loadCloudflarePlaywright = () => import(\"@cloudflare/playwright\")"
+        : "export const loadCloudflarePlaywright = undefined",
+      enabled && !cloudflare
+        ? `export const loadHostDriver = async () => (await import(${JSON.stringify(hostDriverModule)})).hostBrowserDriver`
+        : "export const loadHostDriver = undefined",
+      workerBuild
+        ? `export default { ...${JSON.stringify(config, null, 2)}, getWorkerEnv: () => env }`
+        : `export default ${JSON.stringify(config, null, 2)}`,
       "",
     ].join("\n")
   }
@@ -200,19 +243,39 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
     )
   }
 
-  const applyConfig = (config: { nitro?: unknown, root?: string }) => {
+  const applyConfig = (config: { nitro?: unknown, root?: string }, command: string | undefined) => {
     enabled = options !== false
     resolvedOptions = resolveOptions(options)
+    if (!hasResolvedNitro) {
+      host = resolveHost({ hosting: getDeploymentHost(config), nitro: config.nitro })
+      driver = selectBrowserDriver(host, isProductionBuild(config, command ? { command } : undefined), resolvedOptions.remote)
+      config.nitro = configureNitroBrowser(config.nitro, resolvedOptions, enabled && host === "cloudflare")
+    }
     projectRoot = resolveViteHubProjectRoot(config.root || process.cwd())
     // SAFETY: ViteHub decorates resolved config with this symbol and only stores server-directory strings.
     serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
-    config.nitro = configureNitroBrowser(config.nitro, resolvedOptions, enabled)
   }
 
   return {
     name: "@vite-hub/browser/vite",
     enforce: "pre",
-    api: { getConfig: () => resolvedOptions },
+    nitro: {
+      name: "@vite-hub/browser/vite",
+      setup({ options: nitro }) {
+        if (nitro.preset === "nitro-prerender") return
+        hasResolvedNitro = true
+        const workerd = nitro.dev && (nitro.devServer?.runner || process.env.NITRO_DEV_RUNNER) === "miniflare"
+        host = workerd ? "cloudflare" : nitro.preset === "nitro-dev" ? host : resolveHost({ nitro, env: {} })
+        if (enabled && workerd && !resolvedOptions.remote) {
+          throw browserErrorDiagnostics.BROWSER_MINIFLARE_REQUIRES_REMOTE()
+        }
+        driver = selectBrowserDriver(host, !nitro.dev, resolvedOptions.remote)
+        if (enabled && driver === "cloudflare") {
+          Object.assign(nitro, configureNitroBrowser(nitro, resolvedOptions, true))
+        }
+      },
+    },
+    api: { getConfig: () => resolvedOptions, getDriver: () => driver },
     vitehub: {
       inspect: () => {
         if (!enabled) return
@@ -222,21 +285,25 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
             label: "Browsers",
             list: () => inspectBrowserDefinitions({ projectRoot, rootDir: resolved?.root ?? projectRoot, serverDirs }),
           }],
-          providerOutput: [{
-            description: "Generated Cloudflare Browser worker config",
-            owner: "browser",
-            path: resolve(createDefaultCloudflareOutputRoot(resolved?.root ?? projectRoot), "wrangler.json"),
-          }],
+          providerOutput: driver === "cloudflare"
+            ? [{
+                description: "Generated Cloudflare Browser worker config",
+                owner: "browser",
+                path: resolve(createDefaultCloudflareOutputRoot(resolved?.root ?? projectRoot), "wrangler.json"),
+              }]
+            : [],
         }
       },
     },
-    config(config) {
-      applyConfig(config)
+    config(config, environment) {
+      building = environment?.command === "build"
+      applyConfig(config, environment?.command)
     },
     async configResolved(config) {
+      building = config.command === "build"
       resolved = config
       providerOutput = useProviderOutputCatalog(config)
-      applyConfig(config)
+      applyConfig(config, config.command)
       await refreshRegistryTypes(config.root)
     },
     configEnvironment(name, config) {
@@ -278,7 +345,7 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
       if (!resolved || shouldSkipViteProviderBuild(resolved.command)) return
       const rootDir = resolved.root
       const clientOutDir = resolved.build.outDir
-      const cloudflare = enabled
+      const cloudflare = enabled && driver === "cloudflare"
         ? {
             wranglerConfig: {
               browser: browserBinding(resolvedOptions),
@@ -318,4 +385,3 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
     },
   }
 }
-

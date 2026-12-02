@@ -92,7 +92,9 @@ afterEach(() => {
 const stubs = {
   ConsolePageHeader: { template: "<header><slot name='right' /></header>" },
   UAlert: { props: ["title", "description"], template: "<div>{{ title }}<slot name='description'>{{ description }}</slot><slot name='actions' /></div>" },
-  Status: { props: ["label"], template: "<span>{{ label }}</span>" },
+  Status: { props: ["label"], template: "<span><slot>{{ label }}</slot></span>" },
+  StatusIndicator: { template: "<span />" },
+  StatusLabel: { template: "<span><slot /></span>" },
   UButton,
   UModal,
   UTooltip: { template: "<slot />" },
@@ -776,7 +778,9 @@ describe("Local only edits on the third review", () => {
     // The recovery actions show for a singleton too.
     expect(wrapper.text()).toContain("The shared draft was deleted after your local edits started")
     expect(wrapper.get('[data-label="Apply to shared draft"]').attributes("disabled")).toBeUndefined()
-    expect(wrapper.getComponent({ name: "CopyButton" }).props()).toMatchObject({ ariaLabel: "Copy your local edits", label: "Copy" })
+    const copy = wrapper.getComponent({ name: "CopyButton" })
+    expect(copy.props()).toMatchObject({ label: "Copy" })
+    expect(copy.attributes("aria-label")).toBe("Copy your local edits")
   })
 
   for (const [name, listed] of [["deleted from the draft", "deleted"], ["gone from the draft and the site", undefined]] as const) {

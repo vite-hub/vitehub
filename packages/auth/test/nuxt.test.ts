@@ -146,6 +146,19 @@ describe("Auth Nuxt integration", () => {
     })
   })
 
+  it("attaches one role guard for each distinct role of access.pages", () => {
+    const options = runModule("export default defineAuth({ access: { pages: { '/dashboard/**': { role: ['team', 'admin'] }, '/dashboard/billing': { role: 'admin' }, '/team/**': { role: ['team', 'admin'] }, '/dashboard/help': false } } })")
+    const roles = { "vitehub-auth-user": false, "vitehub-auth-guest": false }
+
+    expect(options.runtimeConfig?.public).toMatchObject({ vitehubAuth: { pageRoles: [["team", "admin"], "admin"] } })
+    expect(options.routeRules).toEqual({
+      "/dashboard/**": { appMiddleware: { ...roles, "vitehub-auth-role-0": true, "vitehub-auth-role-1": false } },
+      "/dashboard/billing": { appMiddleware: { ...roles, "vitehub-auth-role-0": false, "vitehub-auth-role-1": true } },
+      "/dashboard/help": { appMiddleware: { ...roles, "vitehub-auth-role-0": false, "vitehub-auth-role-1": false } },
+      "/team/**": { appMiddleware: { ...roles, "vitehub-auth-role-0": true, "vitehub-auth-role-1": false } },
+    })
+  })
+
   /** Runs the module twice, as Nuxt does with layers, on an app with this `server/auth.ts`, and returns its Nuxt options. */
   function runModule(source: string) {
     const rootDir = mkdtempSync(join(tmpdir(), "vitehub-auth-nuxt-pages-"))

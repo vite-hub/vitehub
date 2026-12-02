@@ -67,17 +67,17 @@ Parts have no styles until you load a style family. Load the tokens, then the `d
 :::tabs{sync="vue-app"}
 ::::tabs-item{label="Nuxt"}
 ```css [app/assets/css/main.css]
-@layer ui-sdk;
+@layer theme, base, kit, components, utilities;
 @import "@vite-hub/kit/styles/tokens.css";
-@import "@vite-hub/kit/styles/default.css";
+@import "@vite-hub/kit/styles/default.css" layer(kit);
 ```
 ::::
 
 ::::tabs-item{label="Vue"}
 ```css [src/style.css]
-@layer ui-sdk;
+@layer theme, base, kit, components, utilities;
 @import "@vite-hub/kit/styles/tokens.css";
-@import "@vite-hub/kit/styles/default.css";
+@import "@vite-hub/kit/styles/default.css" layer(kit);
 ```
 ::::
 :::

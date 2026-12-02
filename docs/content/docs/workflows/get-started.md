@@ -18,6 +18,10 @@ In this tutorial, you build a two-step user onboarding Workflow. Step one create
 ::tutorial-step{title="Install"}
 ## Install
 
+:::copy-prompt
+Add a ViteHub Workflow to this app with its steps and a route that starts it. Follow https://vitehub.dev/docs/workflows/get-started#install
+:::
+
 Install the Workflow package:
 
 ```bash pm [commands/install]

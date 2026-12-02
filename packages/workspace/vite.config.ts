@@ -6,7 +6,10 @@ export default defineConfig({
     ...packDefaults,
     outputOptions: {
       codeSplitting: {
-        groups: [{ name: "vitehub-grants", test: /[/\\]storage[/\\](?:target|materialization)\.ts$/ }],
+        groups: [
+          { name: "vitehub-grants", test: /[/\\]storage[/\\](?:target|materialization)\.ts$/ },
+          { name: "workspace-inspection-scanner", test: /[/\\]internal[/\\]src[/\\]build[/\\]scan-module\.ts$/, includeDependenciesRecursively: false },
+        ],
       },
     },
     deps: {

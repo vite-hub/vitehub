@@ -109,4 +109,6 @@ export interface DocsSearchSection {
   keywords?: string[]
   /** `false` on the one record of a page that search engines skip, such as a generated error code page. */
   indexed?: false
+  /** `true` on the records of a panel's Overview and the pages inside the panel, such as the diagnostics of a section. */
+  panel?: true
 }

@@ -7,14 +7,17 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
 import { access } from "../src/capabilities/access.ts"
-import { telegram } from "../src/channels.ts"
+import { mcp } from "../src/capabilities/mcp.ts"
+import { transcribe } from "../src/capabilities/transcribe.ts"
+import { telegram, webChat } from "../src/channels.ts"
+import { defineCapability } from "../src/capability-runtime.ts"
 import { defineChatCapability } from "../src/chat-trigger.ts"
 import { defineAgent } from "../src/index.ts"
 import { channelConversationArchive } from "../src/internal/channel-conversation.ts"
 import { interruptedChatRetrySuffix } from "../src/internal/chat-reply.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/invocations.ts"
 import { agentChannelOperations } from "../src/operations.ts"
-import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
+import { createChannelChatRouteHandler, createChannelWebhookRouteHandler } from "../src/server/internal.ts"
 import { createCloudflareAgentState } from "../src/state/providers/cloudflare.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import { createFakeCloudflareStateNamespace } from "./support/cloudflare-state-namespace.ts"
@@ -140,6 +143,12 @@ interface FixtureOptions {
   cache?: boolean
   content?: boolean
   rejection?: "access" | "filter"
+  chatAccess?: true
+  authority?: "connection" | "write" | "workspace-write"
+  baseCapabilities?: AgentCapabilityDefinition[]
+  channelCapabilities?: AgentCapabilityDefinition[]
+  otherChannelCapabilities?: AgentCapabilityDefinition[]
+  resolveCapabilities?: () => AgentCapabilityDefinition[]
   identity?: AgentChatOptions["identity"]
   concurrency?: AgentChatOptions["concurrency"]
   run?: () => Promise<{ text: string }>
@@ -180,13 +189,23 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
     }),
   ]
   if (options.rejection === "access") capabilities.push(access({ chat: { resolve: () => false } }))
+  if (options.chatAccess) capabilities.unshift(access({ chat: { resolve: () => true } }))
+  if (options.authority === "connection") capabilities.push(defineCapability({ id: "mail", requires: [{ primitive: "connections" }] }))
+  if (options.authority === "write") capabilities.push(defineCapability({ id: "send", mode: "write" }))
+  if (options.authority === "workspace-write") capabilities.push(defineCapability({ id: "files", requires: [{ primitive: "workspace", workspace: { mode: "write" } }] }))
   const agent = defineAgent({
-    ...(options.webhookIds ? { channels: { [channel]: telegram({
+    ...(options.webhookIds ? { capabilities: options.resolveCapabilities ?? options.baseCapabilities, channels: { [channel]: telegram({
       // SAFETY: The fake implements the Adapter methods that the chat route calls.
       adapter: () => adapter as unknown as Adapter,
+      capabilities: options.channelCapabilities,
       messages: { stream: false },
       webhooks: options.webhookIds.map(id => ({ ...webhook, id, provider: `custom-${id}`, stateScope: id })),
-    }) } } : { capabilities }),
+    }), ...(options.otherChannelCapabilities ? { other: telegram({
+      // SAFETY: The inactive Channel uses the same fake Adapter contract.
+      adapter: () => telegramAdapter({ name: "other" }) as unknown as Adapter,
+      capabilities: options.otherChannelCapabilities,
+      webhooks: false,
+    }) } : {}) } } : { capabilities: [...capabilities, ...(options.baseCapabilities ?? [])] }),
     driver: { run: options.run ?? (() => ({ text: `reply ${++turn}` })) },
     invocations,
     name: "support",
@@ -280,6 +299,7 @@ const operations = {
   "channels.threads": agentChannelOperations[1],
   "channels.conversation": agentChannelOperations[2],
   "conversations.export": agentChannelOperations[3],
+  "channels.status": agentChannelOperations[4],
   "channels.deliveries": agentChannelOperations[5],
 }
 type Operations = typeof operations
@@ -330,6 +350,70 @@ describe("Channel conversation operations", () => {
       .rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN" })
   })
 
+  it.each(["connection", "write", "workspace-write"] as const)("refuses Channel authors when the Agent holds a %s Capability and declares no access({ chat })", async (authority) => {
+    const run = vi.fn(async () => ({ text: "owner data" }))
+    const chat = await fixture({ authority, run })
+    await chat.say(1, "read me the owner's mail")
+    expect(run).not.toHaveBeenCalled()
+    const { deliveries } = await operation("channels.deliveries")({ agent: "support", channel: "telegram" })
+    expect(deliveries).toEqual([expect.objectContaining({ reason: "unauthorized", sourceId: "1", status: "rejected" })])
+  })
+
+  it("admits Channel authors that access({ chat }) accepts, and every author when the Agent holds no authority", async () => {
+    const run = vi.fn(async () => ({ text: "ok" }))
+    const allowed = await fixture({ authority: "connection", chatAccess: true, run })
+    await allowed.say(1, "hello")
+    expect(run).toHaveBeenCalledTimes(1)
+    const open = await fixture({ run })
+    await open.say(2, "hello")
+    expect(run).toHaveBeenCalledTimes(2)
+  })
+
+  it("uses only the normalized Capabilities of the active Channel", async () => {
+    const writer = defineCapability({ id: "files", mode: "write" })
+    const bundle = defineCapability({ id: "bundle", capabilities: [writer] })
+    const reader = defineCapability({ id: "files", mode: "read" })
+    const run = vi.fn(async () => ({ text: "ok" }))
+    const blocked = await fixture({ webhookIds: ["telegram"], channelCapabilities: [bundle], run })
+    await blocked.say(1, "hello")
+    expect(run).not.toHaveBeenCalled()
+    const otherWriter = defineCapability({ id: "other-files", mode: "write" })
+    const open = await fixture({ webhookIds: ["telegram"], baseCapabilities: [reader], channelCapabilities: [bundle], otherChannelCapabilities: [otherWriter], run })
+    await open.say(2, "hello")
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it("requires admission without evaluating the per-Invocation Capability resolver", async () => {
+    const resolveCapabilities = vi.fn(() => [defineCapability({ id: "files", mode: "write" })])
+    const run = vi.fn(async () => ({ text: "ok" }))
+    const chat = await fixture({ webhookIds: ["telegram"], resolveCapabilities, run })
+    await chat.say(1, "hello")
+    expect(resolveCapabilities).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it("runs the Capability resolver once after explicit Channel admission", async () => {
+    const resolveCapabilities = vi.fn(() => [defineCapability({ id: "files", mode: "write" })])
+    const resolve = vi.fn(() => true)
+    const run = vi.fn(async () => ({ text: "ok" }))
+    const chat = await fixture({ webhookIds: ["telegram"], channelCapabilities: [access({ chat: { resolve } })], resolveCapabilities, run })
+    await chat.say(1, "hello")
+    expect(resolve).toHaveBeenCalledBefore(resolveCapabilities)
+    expect(resolveCapabilities).toHaveBeenCalledOnce()
+    expect(run).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    mcp({ servers: { mail: () => ({ connection: "mail" }) } }),
+    transcribe(() => ({ execute: () => "transcript", artifacts: { audio: true } })),
+  ])("requires admission for $id when its resolver could select authority", async (capability) => {
+    expect(capability.requires).toBeUndefined()
+    const run = vi.fn(async () => ({ text: "ok" }))
+    const chat = await fixture({ baseCapabilities: [capability], run })
+    await chat.say(1, "hello")
+    expect(run).not.toHaveBeenCalled()
+  })
+
   it("lists the Channels with the provider and whether ViteHub keeps their transcripts", async () => {
     await fixture({ state: "memory" })
     await expect(operation("channels.list")({})).resolves.toMatchObject({
@@ -351,6 +435,7 @@ describe("Channel conversation operations", () => {
     const input = { agent: "support", channel: "helpdesk" }
     expect((await list(input)).deliveries.map(delivery => delivery.sourceId)).toEqual(["2", "1"])
     expect((await list({ ...input, limit: 1 })).deliveries.map(delivery => delivery.sourceId)).toEqual(["2"])
+    await expect(list({ channel: "helpdesk" })).resolves.toMatchObject({ agent: "support", channel: "helpdesk", deliveries: [{ sourceId: "2" }, { sourceId: "1" }] })
   })
 
   it("lists the threads from the journal, with a cursor that survives new threads", async () => {
@@ -365,6 +450,18 @@ describe("Channel conversation operations", () => {
     const first = await operation("channels.threads")({ agent: "support", channel: "telegram", limit: 1 })
     expect(first.threads).toHaveLength(1)
     expect(first.nextCursor).toMatch(/^[\w-]+$/)
+    const { cli } = agentChannelOperations[1]
+    const format = cli ? cli.format : undefined
+    const printed = format?.(first) ?? ""
+    expect(printed.split("\n")[0]).toMatch(/^LAST ACTIVITY\s+THREAD\s+TITLE\s+INVOCATIONS\s+PARTICIPANTS$/)
+    expect(printed).toMatch(/\btelegram:\d+\s+-\s+1\s+Maxi\n/)
+    expect(printed).toContain(`More threads: add --cursor ${first.nextCursor}\n`)
+    const multiline = format?.({ ...first, nextCursor: undefined, threads: [{ ...first.threads[0], title: "First\r\nthread", participants: ["Maxi\nSupport"] }] }) ?? ""
+    expect(multiline.split("\n")).toEqual([
+      expect.stringMatching(/^LAST ACTIVITY\s+THREAD\s+TITLE\s+INVOCATIONS\s+PARTICIPANTS$/),
+      expect.stringMatching(/\btelegram:\d+\s+First thread\s+1\s+Maxi Support$/),
+      "",
+    ])
     // A thread that starts between two pages is not a repeat and does not shift the next page.
     await chat.say(5, "new chat", {}, 1000)
     const second = await operation("channels.threads")({ agent: "support", channel: "telegram", cursor: first.nextCursor, limit: 1 })
@@ -906,5 +1003,94 @@ describe("operation failures", () => {
   it("answers AGENT_CHANNELS_HOST_UNAVAILABLE, naming the State options, until the webhook routes have started", async () => {
     Reflect.deleteProperty(globalThis, Symbol.for("vitehub.agent.channels-console"))
     await expect(operation("channels.list")({})).rejects.toMatchObject({ code: "AGENT_CHANNELS_HOST_UNAVAILABLE", fix: expect.stringContaining("Durable Object") })
+  })
+})
+
+describe("Channel addresses", () => {
+  const info = (id: string, provider: string) => ({ conversations: false, id, origin: provider, provider, retention: { durable: false, maxMessages: 100, transcripts: false, ttlMs: 1 }, simulated: false })
+  const handler = (channels: ReturnType<typeof info>[]) => ({
+    channelIds: async () => channels.map(channel => channel.id),
+    channelStatus: async () => undefined,
+    channels: async () => channels,
+    deliveries: async (_request: Request, _webhook: undefined, options: { channelId?: string }) => [{ events: [], id: `${options.channelId}-1`, receivedAt: "2026-06-10T12:00:00.000Z", sourceId: "1", status: "completed" }],
+  })
+  function install(extra: Record<string, unknown> = {}) {
+    const support = defineAgent({ channels: { portal: webChat(), slack: telegram({ webhooks: { secret: false } }) }, driver: { run: () => "reply" }, name: "support", runtime: false })
+    const chat = createChannelChatRouteHandler(support)
+    const options = (name: string) => ({ agentIdentity: { name } })
+    installChannelsConsoleHost({
+      agents: { support, ...extra },
+      // SAFETY: The stubs implement the handler methods that these operations call.
+      handlers: { "channel-builds": handler([info("builds", "webhook")]), "support": handler([info("slack", "telegram")]), ...Object.fromEntries(Object.keys(extra).map(name => [name, handler([info("slack", "telegram")])])) } as never,
+      chatHandlers: { support: chat },
+      options,
+      outbound: { alerts: async () => ({ default: { adapter: { kind: "log" } } }), portal: async () => ({ default: { adapter: { kind: "web-chat" } } }) },
+    })
+    return { chat, options }
+  }
+
+  it("lists every Channel, with no Agent for one that runs without an Agent", async () => {
+    install()
+    const listed = await operation("channels.list")({})
+    expect(listed.channels.map(entry => [entry.agent ?? "-", entry.channel, entry.provider, entry.retention?.mode ?? "-"])).toEqual([
+      ["-", "builds", "webhook", "provider-window"],
+      ["support", "slack", "telegram", "provider-window"],
+      ["support", "portal", "web-chat", "-"],
+      ["-", "alerts", "log", "-"],
+      ["-", "portal", "web-chat", "-"],
+    ])
+    expect(agentChannelOperations[0].cli).toMatchObject({ format: expect.any(Function) })
+    const format = (agentChannelOperations[0].cli as { format: (value: typeof listed) => string }).format
+    expect(format(listed)).not.toContain("channel-builds")
+  })
+
+  it("finds the Agent of a Channel when the input leaves it out", async () => {
+    install()
+    await expect(operation("channels.deliveries")({ channel: "builds" })).resolves.toEqual({ channel: "builds", deliveries: [expect.objectContaining({ id: "builds-1" })] })
+    await expect(operation("channels.deliveries")({ agent: "support", channel: "slack" })).resolves.toMatchObject({ agent: "support" })
+    await expect(operation("channels.status")({ channel: "builds" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_NO_STATUS" })
+    await expect(operation("channels.threads")({ channel: "builds" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_NO_CONVERSATIONS" })
+    await expect(operation("channels.deliveries")({ channel: "alerts" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_NOT_FOUND", message: expect.stringContaining("only sends messages"), status: 404 })
+    await expect(operation("channels.deliveries")({ channel: "ghost" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_NOT_FOUND", status: 404 })
+    await expect(operation("channels.deliveries")({ agent: "channel-builds", channel: "builds" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_NOT_FOUND", status: 404 })
+  })
+
+  it("reads the deliveries that the Web Chat route recorded", async () => {
+    const { chat, options } = install()
+    const response = await chat(new Request("https://example.com/_vitehub/agents/support/chat", {
+      body: JSON.stringify({ id: "portal-thread", messages: [{ id: "portal-message", parts: [{ text: "hello", type: "text" }], role: "user" }] }),
+      headers: { "content-type": "application/json" },
+      method: "POST",
+    }), options("support"))
+    const body = await response.text()
+    expect(response.status, body).toBe(200)
+    await expect(operation("channels.deliveries")({ channel: "portal" })).resolves.toMatchObject({
+      agent: "support", channel: "portal", deliveries: [{ status: "completed" }],
+    })
+  })
+
+  it("keeps a standalone webhook reachable next to an inline Channel with the same name", async () => {
+    install({ sales: defineAgent({ channels: { builds: telegram() }, driver: { run: () => "unused" }, runtime: false }) })
+    await expect(operation("channels.deliveries")({ channel: "builds" })).resolves.not.toHaveProperty("agent")
+    await expect(operation("channels.deliveries")({ agent: "sales", channel: "builds" })).resolves.toMatchObject({ agent: "sales" })
+  })
+
+  it("does not read retention for unrelated Channels during name lookup", async () => {
+    const support = defineAgent({ channels: { telegram: telegram() }, driver: { run: () => "unused" }, runtime: false })
+    const sales = defineAgent({ channels: { inbox: telegram() }, driver: { run: () => "unused" }, runtime: false })
+    const readUnrelated = vi.fn(() => { throw new Error("Sales State is unavailable") })
+    installChannelsConsoleHost({
+      agents: { sales, support },
+      handlers: { sales: Object.assign(createChannelWebhookRouteHandler(sales), { channels: readUnrelated }), support: createChannelWebhookRouteHandler(support) },
+      options: name => ({ agentIdentity: { name } }),
+    })
+    await expect(operation("channels.deliveries")({ channel: "telegram" })).resolves.toMatchObject({ agent: "support" })
+    expect(readUnrelated).not.toHaveBeenCalled()
+  })
+
+  it("asks for the Agent when more than one Agent hosts the Channel", async () => {
+    install({ sales: defineAgent({ channels: { slack: telegram() }, driver: { run: () => "unused" }, name: "sales", runtime: false }) })
+    await expect(operation("channels.deliveries")({ channel: "slack" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_AGENT_REQUIRED", fix: expect.stringContaining("<agent> <channel>"), status: 400 })
+    await expect(operation("channels.deliveries")({ agent: "sales", channel: "slack" })).resolves.toMatchObject({ agent: "sales" })
   })
 })

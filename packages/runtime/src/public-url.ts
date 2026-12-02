@@ -1,7 +1,12 @@
+import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env-lookup"
+
+import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
 import { configuredConsoleOrigin } from "./hosted-console-origin.ts"
 import { encodeRouteSegment } from "./route-segment.ts"
 
-/** Public origins resolved from `vitehub({ publicUrl })` at build time. */
+const publicUrlEnv = "VITEHUB_PUBLIC_URL"
+
+/** Public origins resolved from `vitehub({ publicUrl })` at build time, or from `VITEHUB_PUBLIC_URL` at runtime. */
 export interface PublicUrlConfig {
   /** One origin for the whole deployment. */
   url?: string
@@ -25,8 +30,29 @@ export function registerPublicUrlAgentName(name: string, discoveredName: string)
   publicUrlAgentNames.set(name, previous === undefined || previous === discoveredName ? discoveredName : null)
 }
 
-function publicUrlConfig(): PublicUrlConfig {
-  return typeof __VITEHUB_PUBLIC_URL__ === "undefined" ? {} : __VITEHUB_PUBLIC_URL__
+/**
+ * The origin of an `http(s)` URL written as only a scheme and host, with an optional port and trailing `/`, such as
+ * `https://shop.example.com/`, or `undefined` for any other value.
+ */
+export function parsePublicOrigin(value: string): string | undefined {
+  const url = URL.canParse(value) ? new URL(value) : undefined
+  if (!url || !/^https?:\/\/[^/?#@\\]+\/?$/i.test(value.trim()) || url.pathname !== "/") return undefined
+  return url.origin
+}
+
+function runtimePublicUrl(request?: Pick<Request, "url">): string | undefined {
+  const cloudflareValue = getCloudflareEnv({ req: request })?.[publicUrlEnv]
+  const value = typeof cloudflareValue === "string" ? cloudflareValue : globalThis.process?.env?.[publicUrlEnv]
+  if (!value) return undefined
+  const origin = parsePublicOrigin(value)
+  if (!origin) throw runtimeErrorDiagnostics.RUNTIME_PUBLIC_URL_INVALID()
+  return origin
+}
+
+function publicUrlConfig(request?: Pick<Request, "url">): PublicUrlConfig {
+  if (typeof __VITEHUB_PUBLIC_URL__ !== "undefined") return __VITEHUB_PUBLIC_URL__
+  const url = runtimePublicUrl(request)
+  return url ? { url } : {}
 }
 
 function applicationBasePath(): string {
@@ -35,13 +61,23 @@ function applicationBasePath(): string {
   return segments.length ? `/${segments.join("/")}` : ""
 }
 
-/**
- * The origins of `vitehub({ publicUrl })`: the one origin, or the origin of each Agent of the function form. Empty when
- * `publicUrl` is not set, such as in `vite dev` without a signed Console.
- */
-export function configuredPublicOrigins(): string[] {
-  const config = publicUrlConfig()
+function originsOf(config: PublicUrlConfig): string[] {
   return config.url ? [config.url] : [...new Set(Object.values(config.agents ?? {}))]
+}
+
+export function configuredPublicOrigins(): string[] {
+  return originsOf(publicUrlConfig())
+}
+
+export function configuredAppOrigin(request?: Pick<Request, "url">): string | undefined {
+  const origins = originsOf(publicUrlConfig(request))
+  return origins.length === 1 ? origins[0] : undefined
+}
+
+function vercelDeploymentUrl(): string | undefined {
+  const env = globalThis.process?.env ?? {}
+  if (env.VERCEL_ENV !== "production" && env.VERCEL_ENV !== "preview") return undefined
+  return env.VERCEL_URL ? new URL(`https://${env.VERCEL_URL}`).origin : undefined
 }
 
 function configuredAgentUrl(config: PublicUrlConfig, name: string): string | undefined {
@@ -54,17 +90,20 @@ function configuredAgentUrl(config: PublicUrlConfig, name: string): string | und
  * A configured origin always wins over the request: the single `vitehub({ publicUrl })` origin, then the origin of
  * the Agent, then, for a request, the configured origin with the same host as the request or the only configured origin. When
  * `publicUrl` configures several origins and none of them fits, the result is `undefined`: the request Host cannot
- * name a new origin. Only when nothing is configured, such as in `vite dev`, the request origin is the result.
- * Set `configuredOnly` when the request must not supply it in that case either.
+ * name a new origin. When the build sets no `publicUrl`, the `VITEHUB_PUBLIC_URL` variable of the server sets the
+ * single origin, except in `vite dev`. Only when nothing is configured, such as in `vite dev`, the request origin is
+ * the result. When nothing is configured and there is no request, the result is the `VERCEL_URL` deployment origin
+ * if Vercel exposes it in production or preview. Set `configuredOnly` when the request or the host must not supply it.
  */
 export function resolvePublicUrl(options: { agentName?: string, request?: Pick<Request, "url">, configuredOnly?: boolean } = {}): string | undefined {
-  const config = publicUrlConfig()
+  const config = publicUrlConfig(options.request)
   if (config.url) return config.url
   const discoveredName = options.agentName ? publicUrlAgentNames.get(options.agentName) : undefined
   const agentUrl = options.agentName
     ? configuredAgentUrl(config, options.agentName) ?? (discoveredName ? configuredAgentUrl(config, discoveredName) : undefined)
     : undefined
-  if (agentUrl || !options.request) return agentUrl
+  if (agentUrl) return agentUrl
+  if (!options.request) return options.configuredOnly || configuredPublicOrigins().length ? undefined : vercelDeploymentUrl()
   const request = new URL(options.request.url)
   const configured = [...new Set(Object.values(config.agents ?? {}))]
   if (configured.length) return configured.find(url => new URL(url).host === request.host) ?? (configured.length === 1 ? configured[0] : undefined)

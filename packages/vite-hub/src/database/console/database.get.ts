@@ -1,6 +1,7 @@
 import type { ConsoleDatabaseEntry, ConsoleDatabaseInspection } from "../../console/internal.ts"
 import { asc, count, desc, getTableColumns, is, or, sql } from "drizzle-orm"
-import { getTableConfig as getPgTableConfig, PgTable } from "drizzle-orm/pg-core"
+import { DrizzleD1Database } from "drizzle-orm/d1"
+import { getTableConfig as getPgTableConfig, PgDate, PgTable, PgTimestamp } from "drizzle-orm/pg-core"
 import { getTableConfig as getSQLiteTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core"
 
 import { consoleHttpError } from "../../console/runtime/server/http-error.ts"
@@ -41,7 +42,6 @@ interface ConsoleDatabaseRelationship {
   to: { column: string; table: string }
 }
 
-/** What a `databases.browse` call reads. Without a table, it reads only the tables. */
 interface ConsoleDatabaseQuery {
   database?: string
   direction?: "asc" | "desc"
@@ -73,7 +73,6 @@ interface DatabaseTableEntry {
   table: PgTable | SQLiteTable
 }
 
-/** The parts of the table config that the Console reads. SQLite and Postgres tables give the same shape. */
 interface DatabaseTableConfig {
   columns: readonly Column[]
   foreignKeys: ReadonlyArray<{ reference(): { columns: readonly Column[], foreignColumns: readonly Column[], foreignTable: PgTable | SQLiteTable } }>
@@ -88,13 +87,80 @@ function tableConfig(table: PgTable | SQLiteTable): DatabaseTableConfig {
   return is(table, PgTable) ? getPgTableConfig(table) : getSQLiteTableConfig(table)
 }
 
-/** The name of an index column. SQLite indexes hold the column, Postgres indexes an indexed column, and both can hold SQL. */
+type SQLiteDatabase = Extract<ConsoleDatabaseEntry["db"], { run: unknown }>
+type PostgresDatabase = Extract<ConsoleDatabaseEntry, { db: { execute: unknown } }>["db"]
+
+async function postgresTieBreakers(db: PostgresDatabase, table: PgTable, config: DatabaseTableConfig, primary: Column[]) {
+  const qualifiedName = [config.schema, config.name].filter(name => name !== undefined)
+    .map(name => `"${name.replaceAll('"', '""')}"`).join(".")
+  const [relation] = await db.select({
+    localKeys: sql<boolean>`relation.relkind <> 'r' or not exists (
+      select 1 from pg_catalog.pg_inherits where inhparent = relation.oid
+    )`,
+    physicalKey: sql<boolean>`relation.relkind in ('r', 'p', 'm')
+      and has_column_privilege(relation.oid, 'tableoid', 'SELECT')
+      and has_column_privilege(relation.oid, 'ctid', 'SELECT')`,
+  }).from(sql`pg_catalog.pg_class as relation where relation.oid = to_regclass(${qualifiedName})`)
+
+  if (!relation || (relation.localKeys && primary.length)) return primary
+  if (relation.physicalKey) return [...primary, sql`tableoid`, sql`ctid`]
+  if (!relation.localKeys) return primary
+
+  const [key] = await db.select({ columns: sql<string[]>`array_agg(attribute.attname::text order by key_column.position)` })
+    .from(sql`pg_catalog.pg_index as key_index
+      cross join lateral unnest(key_index.indkey) with ordinality as key_column(number, position)
+      left join pg_catalog.pg_attribute as attribute
+        on attribute.attrelid = key_index.indrelid and attribute.attnum = key_column.number
+      where key_index.indrelid = to_regclass(${qualifiedName})
+        and key_index.indisunique and key_index.indisvalid and key_index.indpred is null
+        and key_column.position <= key_index.indnkeyatts
+      group by key_index.indexrelid
+      having bool_and(coalesce(attribute.attnotnull and has_column_privilege(attribute.attrelid, attribute.attnum, 'SELECT'), false))
+      order by key_index.indexrelid limit 1`)
+  return key?.columns.map(name => config.columns.find(column => column.name === name) ?? sql`${table}.${sql.identifier(name)}`) ?? primary
+}
+
+async function sqliteTieBreakers(db: SQLiteDatabase, config: DatabaseTableConfig, primary: Column[]) {
+  const tables = await db.all<{ schema: string, type: string, wr: number }>(sql`pragma table_list(${sql.identifier(config.name)})`)
+  const table = tables.find(candidate => candidate.schema === "temp")
+    ?? tables.find(candidate => candidate.schema === "main")
+    ?? tables[0]
+  if (!table || table.type !== "table" || table.wr) return primary
+
+  const columns = await db.all<{ name: string }>(sql`pragma ${sql.identifier(table.schema)}.table_xinfo(${sql.identifier(config.name)})`)
+  const names = new Set(columns.map(column => column.name.toLowerCase()))
+  const rowid = ["rowid", "_rowid_", "oid"].find(name => !names.has(name))
+  return rowid ? [...primary, sql.identifier(rowid)] : primary
+}
+
 function indexColumnName(column: object | undefined): string | undefined {
   return column && "name" in column && typeof column.name === "string" ? column.name : undefined
 }
 
 function requestError(statusCode: number, statusMessage: string): Error {
   return consoleHttpError(statusCode, viteHubErrorDiagnostics.VITE_HUB_R0050({ message: statusMessage }))
+}
+
+const postgresUndefinedTable = "42P01"
+const sqliteMissingTable = /^(?:(?:SQLITE_ERROR|D1_ERROR)\s*:\s*)?no such table:/iu
+const d1HttpErrorPrefix = /^Cloudflare D1 (?:request|query \d+) failed with HTTP \d+: /u
+
+function isMissingTableError(error: unknown, postgres: boolean): boolean {
+  const seen = new Set<unknown>()
+  for (let current = error; current instanceof Error && !seen.has(current); current = current.cause) {
+    seen.add(current)
+    const code = Reflect.get(current, "code")
+    if (postgres) {
+      if (code === postgresUndefinedTable) return true
+    }
+    else {
+      const reason = code === "DATABASE_D1_REQUEST_FAILED"
+        ? current.message.replace(d1HttpErrorPrefix, "")
+        : current.message
+      if (sqliteMissingTable.test(reason)) return true
+    }
+  }
+  return false
 }
 
 function integerParameter(value: number | undefined, name: string, fallback: number, maximum: number): number {
@@ -126,7 +192,6 @@ function isUint8ArrayValue(value: unknown): value is Uint8Array {
   return ArrayBuffer.isView(value) && typedArrayTag !== undefined && typedArrayTag.call(value) === "Uint8Array"
 }
 
-// The intrinsic getter reads the typed array kind without trusting Symbol.toStringTag.
 const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get
 
 function cell(value: unknown): ConsoleDatabaseCell {
@@ -135,7 +200,11 @@ function cell(value: unknown): ConsoleDatabaseCell {
   if (typeof value === "number") return { kind: "number", value: String(value) }
   if (typeof value === "boolean") return { kind: "boolean", value: value ? "true" : "false" }
   if (typeof value === "bigint") return { kind: "bigint", value: String(value) }
-  if (isDateValue(value)) return { kind: "date", value: Date.prototype.toISOString.call(value) }
+  if (isDateValue(value)) {
+    return Number.isNaN(Date.prototype.getTime.call(value))
+      ? { kind: "text", value: "Invalid Date" }
+      : { kind: "date", value: Date.prototype.toISOString.call(value) }
+  }
   if (isUint8ArrayValue(value)) {
     const byteLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "byteLength")!.get!.call(value) as number
     const bytes = Uint8Array.prototype.subarray.call(value, 0, maximumBlobBytes)
@@ -163,7 +232,6 @@ function databaseTables(schema: Record<string, unknown>): DatabaseTableEntry[] {
       // SAFETY: Drizzle's table column map contains Column values, while Object.entries only erases that value type.
       const columns = Object.entries(getTableColumns(table)) as Array<[string, Column]>
       const config = tableConfig(table)
-      // Quote separators so a literal dot in an identifier cannot collide with schema qualification.
       const identifier = (name: string) => /[."]/.test(name) ? `"${name.replaceAll('"', '""')}"` : name
       const name = is(table, PgTable)
         ? [config.schema, config.name].filter((part): part is string => part !== undefined).map(identifier).join(".")
@@ -273,31 +341,63 @@ export async function browseConsoleDatabase(query: ConsoleDatabaseQuery): Promis
   let total = 0
   if (entry) {
     const postgres = is(entry.table, PgTable)
-    // SQLite has `instr` and Postgres has `strpos`. Both find the text without LIKE wildcards.
     const conditions = search
       ? or(...entry.columns.map(([, column]) => postgres
           ? sql`strpos(lower(cast(${column} as text)), lower(${search})) > 0`
           : sql`instr(lower(cast(${column} as text)), lower(${search})) > 0`))
       : undefined
-    const orderColumn = entry.columns.find(([key]) => key === sort)?.[1]
-      ?? entry.columns.find(([, column]) => column.primary)?.[1]
-      ?? entry.columns[0]?.[1]
+    const config = tableConfig(entry.table)
+    const primaryColumns = [...new Set([...config.columns.filter(column => column.primary), ...config.primaryKeys.flatMap(key => key.columns)])]
+    const sortColumn = entry.columns.find(([key]) => key === sort)?.[1]
+    const order = direction === "desc" ? desc : asc
     // SAFETY: A Definition has one dialect, so a Postgres table comes with a Postgres database. The Postgres and SQLite
     // query builders take the same select, where, orderBy, limit, and offset calls, so the SQLite types describe both.
-    const db = database.db as Extract<ConsoleDatabaseEntry["db"], { run: unknown }>
+    const databaseDriver = database.db
+    const db = databaseDriver as SQLiteDatabase
     const table = entry.table as SQLiteTable
-    let rowsQuery = db.select().from(table).$dynamic()
+    const dateText = new Map(entry.columns
+      .filter(([, column]) => postgres && (is(column, PgTimestamp) || is(column, PgDate)))
+      .map(([key, column]) => [key, { alias: `${key}\u0000text`, field: sql<string | null>`cast(${column} as text)` }]))
+    let rowsQuery = db.select({
+      ...getTableColumns(table),
+      ...Object.fromEntries(Array.from(dateText.values(), ({ alias, field }) => [alias, field])),
+    }).from(table).$dynamic()
     let countQuery = db.select({ value: count() }).from(table).$dynamic()
     if (conditions) {
       rowsQuery = rowsQuery.where(conditions)
       countQuery = countQuery.where(conditions)
     }
-    if (orderColumn) rowsQuery = rowsQuery.orderBy(direction === "desc" ? desc(orderColumn) : asc(orderColumn))
-    const [selectedRows, totals] = await Promise.all([
-      rowsQuery.limit(limit).offset(offset),
-      countQuery,
-    ])
-    rows = selectedRows
+    const tableName = entry.name
+    const readPage = async () => {
+      const tieBreakers = is(entry.table, PgTable)
+        ? await postgresTieBreakers(databaseDriver as PostgresDatabase, entry.table, config, primaryColumns)
+        : await sqliteTieBreakers(db, config, primaryColumns)
+      const orderColumns = [...new Set([sortColumn, ...tieBreakers].filter(column => column !== undefined))]
+      if (!orderColumns.length && entry.columns[0]) orderColumns.push(entry.columns[0][1])
+      return await Promise.all([
+        rowsQuery.orderBy(...orderColumns.map(column => order(column))).limit(limit).offset(offset),
+        countQuery,
+      ])
+    }
+    const [selectedRows, totals] = await readPage().catch((error: unknown) => {
+      if (isMissingTableError(error, postgres)) {
+        throw consoleHttpError(409, viteHubErrorDiagnostics.DATABASE_TABLE_MISSING({
+          database: requestedDatabase,
+          nativeD1: is(databaseDriver, DrizzleD1Database),
+          table: tableName,
+        }))
+      }
+      throw error
+    })
+    rows = selectedRows.map((row: Record<string, unknown>) => {
+      const result = { ...row }
+      for (const [key, { alias }] of dateText) {
+        const value = result[key]
+        if (isDateValue(value) && Number.isNaN(Date.prototype.getTime.call(value))) result[key] = result[alias]
+        delete result[alias]
+      }
+      return result
+    })
     total = totals[0]?.value ?? 0
   }
 

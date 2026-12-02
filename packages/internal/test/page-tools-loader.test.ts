@@ -222,7 +222,7 @@ describe("loadViteHubPageTools", () => {
     expect([element.hasAttribute("collapsed"), element.getAttribute("edge"), element.style.getPropertyValue("--at")]).toEqual([true, "bottom", "100"])
 
     mark.click()
-    expect([element.hasAttribute("collapsed"), element.style.getPropertyValue("--at")]).toEqual([false, "100"])
+    expect([element.hasAttribute("collapsed"), element.getAttribute("edge"), element.style.getPropertyValue("--at")]).toEqual([false, "right", "100"])
     expect([localStorage.getItem("vitehub-tools-collapsed"), localStorage.getItem("vitehub-tools-dock")]).toEqual([null, null])
 
     document.documentElement.removeAttribute("data-vitehub-pill")
@@ -668,18 +668,26 @@ describe("loadViteHubPageTools", () => {
     const draft = editor.contentDocument!.querySelector("textarea")!
     draft.value = "Unsaved editor draft"
     const before = document.body
+    const dialog = document.createElement("dialog")
     try {
+      const matches = dialog.matches.bind(dialog)
+      dialog.matches = selector => selector === ":modal" ? dialog.open : matches(selector)
+      before.append(dialog)
+      dialog.showModal()
+      await vi.waitFor(() => expect(element.parentElement).toBe(dialog))
+      expect(host.parentElement).toBe(document.documentElement)
       before.replaceWith(document.createElement("body"))
-      // An observer that restores detached hosts is too late: disconnecting reloads iframe editors.
       expect(editor.isConnected).toBe(true)
-      expect(element.isConnected).toBe(true)
-      await new Promise(resolve => setTimeout(resolve, 0))
+      await vi.waitFor(() => expect(element.parentElement).toBe(document.documentElement))
       expect(editor.contentWindow).toBe(browsingContext)
       expect(editor.contentDocument!.querySelector("textarea")).toBe(draft)
       expect(draft.value).toBe("Unsaved editor draft")
       expect(element.style.viewTransitionName).toBe("vitehub-pill")
     }
-    finally { document.body.replaceWith(before) }
+    finally {
+      dialog.remove()
+      if (document.body !== before) document.body.replaceWith(before)
+    }
     expect(editor.isConnected).toBe(true)
     pill().exit.click()
     await exited()

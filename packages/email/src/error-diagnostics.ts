@@ -60,6 +60,10 @@ export const emailErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "The Email development outbox is disabled.",
       fix: "Remove `email.outbox: false` to capture messages in `vite dev`.",
     },
+    EMAIL_OUTBOX_IN_BUILD: {
+      why: "The Email outbox exists only in `vite dev`. Build output has no outbox.",
+      fix: "Run the command against the `vite dev` server. With `driver: 'log'`, check the server log. If you use a provider, check its delivery logs.",
+    },
     EMAIL_OUTBOX_MESSAGE_NOT_FOUND: {
       why: "Outbox message was not found. The outbox keeps only recent messages and a restart clears it.",
       fix: "Run `vitehub email outbox list` for the ids that the outbox holds.",
@@ -79,10 +83,10 @@ export const emailErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Pass a driver from `@vite-hub/email/drivers/*`, or an object with a `name` and a `send()` function.",
     },
     EMAIL_NOT_CONFIGURED: {
-      why: ({ driver }: { driver?: string }) => driver === undefined
+      why: ({ detail, driver }: { detail?: string, driver?: string }) => driver === undefined
         ? "No Email provider is configured."
-        : `The options of the ${driver} Email driver are not valid.`,
-      fix: "Set `vitehub({ email: { driver, options } })`, and check the driver options. `error.cause` tells which option is not valid.",
+        : `The options of the ${driver} Email driver are not valid.${detail ? ` ${detail}` : ""}`,
+      fix: "Set `vitehub({ email: { driver, options } })`, and check the driver options. Set a missing value, such as the API key, on the host. Read `email.canSend` to skip the send while it is not set.",
     },
 
     // Build errors.

@@ -84,6 +84,15 @@ sandboxTask: { driver: 'vercel', remote: true }
 
 With `remote: true`, the Vercel provider needs Vercel credentials. The Cloudflare provider still cannot run in the dev server, because the dev server cannot host a Container. The `cloudflare` host writes the Durable Object and Container only to `.output/server/wrangler.json`. Build, then run `npx wrangler dev --config .output/server/wrangler.json`. Wrangler needs Docker.
 
+When the Cloudflare Sandbox cannot run a Container, the run fails fast with its own code, so check `error.code` and do not match the message:
+
+| Code | Cause |
+| --- | --- |
+| `SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING` | The Durable Object has no Container, such as with `wrangler dev --enable-containers=false` or a Worker deployed without the `containers` entry. |
+| `SANDBOX_TASK_CLOUDFLARE_CONTAINER_START_FAILED` | The Container stopped before it ran a command. The message ends with the host message. `wrangler dev` on rootless Docker fails this way after about 20 seconds: use rootful Docker. Calls to the same Sandbox then fail at once for 30 seconds. |
+
+A Container that is still provisioning or waiting for capacity can retry without the 30-second wait.
+
 When you cannot run Docker and you trust every task, `unsafeHostProcess: true` runs each task as a Node process on your computer, in a temporary folder that the run removes. The process is not isolated: it can read your files and use your network, and `executionAuthority` reports `isolation: 'none'`. It works on macOS, Linux, and WSL, and it rejects every `networkPolicy` other than `'allow-all'`. Builds ignore it.
 
 ```ts fragment
@@ -140,6 +149,10 @@ On Cloudflare, `vitehub inspect resources` shows the instance type and the insta
 | `source` | - | Source to load. |
 | `networkPolicy` | `'allow-all'` | Outbound traffic. See [Network policy](#network-policy). Vercel also takes `subnets`. |
 | `token`, `teamId`, `projectId` | - | Credentials. Or set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID`, or use the project environment. |
+
+On Vercel, the Sandbox signs in with the OIDC token of the deployment. Anywhere else, such as `vite preview` or a Node server, a Sandbox Task needs `token`, `teamId`, and `projectId`, their env variables, or an OIDC token. Run `npx vercel link` and `npx vercel env pull` and load `.env.local` into the server env to set `VERCEL_OIDC_TOKEN`. With `@vercel/sandbox` 4, you can also point `VERCEL_OIDC_TOKEN_FILE` to a readable token file. A build that finds no credentials prints `SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD`. A run without credentials fails with `SANDBOX_TASK_RUN_FAILED`, and `error.data.code` is `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`.
+
+The low-level `vercel` runtime of `@vite-hub/sandbox` throws `SANDBOX_VERCEL_CREDENTIALS_MISSING` when it cannot sign in. Use OIDC or pass `token`, `teamId`, and `projectId` in `runtime: { kind: "vercel", token, teamId, projectId }`. Unlike Sandbox Tasks, the low-level runtime does not read `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, or `VERCEL_PROJECT_ID`.
 
 ### Container options
 

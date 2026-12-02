@@ -1,4 +1,6 @@
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts";
+import { readCloudflareFailure } from "./cloudflare-failure.ts";
+import { writeCommandInput } from "./command-input.ts";
 
 export interface CloudflareContainerExecProcess {
   readonly exitCode: Promise<number>;
@@ -25,6 +27,7 @@ export interface CloudflareContainer {
   interceptOutboundHttp?(target: string, handler: unknown): Promise<void>;
   /** Decrypts HTTPS requests on port 443 to `target` and sends them through `handler`. */
   interceptOutboundHttps?(target: string, handler: unknown): Promise<void>;
+  monitor?(): Promise<void>;
   setInactivityTimeout(durationMs: number | bigint): Promise<void>;
   start(options?: { enableInternet?: boolean; labels?: Record<string, string> }): void;
 }
@@ -71,6 +74,9 @@ const keepAliveTimeout = 6 * 60 * 60_000;
 const fileOptions = { cwd: "/workspace" };
 const maxBufferedOutput = 8 * 1024 * 1024;
 const maxCancelledExecs = 1024;
+const failedStartBlocksCallsFor = 30_000;
+const coldStartReplyAfter = 10_000;
+const startupStatusInterval = 250;
 const signals: Record<string, number> = { ALRM: 14, HUP: 1, INT: 2, KILL: 9, QUIT: 3, TERM: 15, USR1: 10, USR2: 12 };
 
 const timedExecShell = `
@@ -189,6 +195,7 @@ class SandboxProcessRecord {
 
 /** The RPC methods of the generated Sandbox Durable Object, matching `CloudflareSandboxStub`. */
 export interface CloudflareSandboxDurableObject {
+  check(includeStartFailure?: boolean): Promise<void>;
   configure(configuration: CloudflareSandboxConfiguration): Promise<void>;
   deleteFile(path: string): Promise<{ success: boolean }>;
   destroy(): Promise<void>;
@@ -220,6 +227,7 @@ export interface CloudflareExecOptions {
   env?: Record<string, string | undefined>;
   /** Names the command for `cancelExec`. */
   id?: string;
+  stdin?: Uint8Array;
   timeout?: number;
 }
 
@@ -278,6 +286,8 @@ export function createCloudflareSandboxDurableObject(
     #configuration: Promise<CloudflareSandboxConfiguration> | undefined;
     #files: CloudflareSandboxFiles | undefined;
     #starting: Promise<void> | undefined;
+    #startFailure: { error: Error; until: number } | undefined;
+    #destroyCount = 0;
 
     constructor(ctx: CloudflareDurableObjectState, env: unknown) {
       super(ctx, env);
@@ -301,8 +311,13 @@ export function createCloudflareSandboxDurableObject(
     async destroy() {
       for (const record of this.#processes.values()) record.process.kill(signals.KILL);
       this.#processes.clear();
-      const container = this.#container();
-      if (container.running) await container.destroy();
+      this.#destroyCount++;
+      if (this.#ctx.container?.running) await this.#ctx.container.destroy();
+    }
+
+    async check(includeStartFailure = true) {
+      this.#container();
+      if (includeStartFailure && this.#startFailure && Date.now() < this.#startFailure.until) throw this.#startFailure.error;
     }
 
     async cancelExec(id: string) {
@@ -324,12 +339,25 @@ export function createCloudflareSandboxDurableObject(
         const commandLine = ["/bin/bash", "-c", command];
         const process = await container.exec(options.timeout
           ? ["timeout", "--signal=KILL", `${options.timeout / 1000}s`, "/bin/bash", "-c", timedExecShell, "--", command]
-          : commandLine, execOptions(options));
+          : commandLine, {
+          ...execOptions(options),
+          ...(options.stdin === undefined ? {} : { stdin: "pipe" as const }),
+        });
         if (options.id) {
           this.#execs.set(options.id, { process, timed: Boolean(options.timeout) });
           if (this.#cancelled.delete(options.id)) await this.cancelExec(options.id);
         }
-        const output = await process.output();
+        let output: Awaited<ReturnType<CloudflareContainerExecProcess["output"]>>;
+        try {
+          if (options.stdin !== undefined && !process.stdin) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+          [output] = await Promise.all([
+            process.output(),
+            options.stdin === undefined ? undefined : writeCommandInput(process.stdin!, options.stdin),
+          ]);
+        } catch (error) {
+          if (options.stdin !== undefined) process.kill(options.timeout ? signals.ALRM : signals.KILL);
+          throw error;
+        }
         if (timedOut) throw sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_COMMAND_TIMED_OUT({ timeout: options.timeout ?? 0 });
         const decoder = new TextDecoder();
         return {
@@ -435,29 +463,54 @@ export function createCloudflareSandboxDurableObject(
 
     async #running() {
       const container = this.#container();
-      if (!this.#starting && !container.running)
+      if (this.#startFailure && Date.now() < this.#startFailure.until) throw this.#startFailure.error;
+      if (!this.#starting && !container.running) {
         this.#starting = this.#start(container).finally(() => { this.#starting = undefined; });
-      if (this.#starting) await this.#starting;
+        this.#starting.catch(() => undefined);
+      }
+      if (this.#starting) await waitForStart(this.#starting);
       return container;
     }
 
     async #start(container: CloudflareContainer) {
+      const destroyCount = this.#destroyCount;
+      const checkNotDestroyed = () => {
+        if (destroyCount !== this.#destroyCount) throw new DOMException("The Sandbox Container was destroyed during startup.", "AbortError");
+      };
       const configuration = await this.#readConfiguration();
+      checkNotDestroyed();
       const network = configuration.networkPolicy ?? "allow-all";
       const outbound = typeof network === "object" ? this.#outboundHandler(container, network.allow) : undefined;
       container.start({ enableInternet: network === "allow-all" });
+      let startupError: unknown;
       try {
         if (typeof network === "object") {
           for (const host of network.allow) {
             await container.interceptOutboundHttp!(host, outbound);
+            checkNotDestroyed();
             await container.interceptOutboundHttps!(host, outbound);
+            checkNotDestroyed();
           }
         }
         await this.#applyIdlePolicy(configuration);
+        if (await waitForContainerCommand(container, checkNotDestroyed)) return;
       } catch (error) {
-        if (typeof network === "object") await container.destroy().catch(() => undefined);
-        throw error;
+        checkNotDestroyed();
+        if (container.running) {
+          if (typeof network === "object") await container.destroy().catch(() => undefined);
+          throw error;
+        }
+        if (readCloudflareFailure(error).coldStart) throw error;
+        startupError = error;
       }
+      const cause = await stoppedContainerCause(container, startupError);
+      checkNotDestroyed();
+      const failure = readCloudflareFailure(cause);
+      if (failure.coldStart) throw cause;
+      const detail = cause === undefined ? "The Sandbox Container stopped before it ran a command." : failure.message;
+      const diagnostic = sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED({ cause, detail });
+      this.#startFailure = { error: diagnostic, until: Date.now() + failedStartBlocksCallsFor };
+      throw diagnostic;
     }
 
     #outboundHandler(container: CloudflareContainer, allow: readonly string[]) {
@@ -540,4 +593,55 @@ function encodeBase64(value: Uint8Array) {
   for (let offset = 0; offset < value.length; offset += 8192)
     binary += String.fromCharCode(...value.subarray(offset, offset + 8192));
   return btoa(binary);
+}
+
+async function waitForStart(starting: Promise<void>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      starting,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("[vitehub] The Sandbox Container is starting. Retry in a moment.")), coldStartReplyAfter);
+      }),
+    ]);
+  }
+  finally {
+    clearTimeout(timer);
+  }
+}
+
+async function waitForContainerCommand(container: CloudflareContainer, checkNotDestroyed: () => void) {
+  checkNotDestroyed();
+  if (!container.running) return false;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  try {
+    await Promise.race([
+      (async () => {
+        const process = await container.exec(["/bin/bash", "-c", "true"], { stderr: "ignore", stdout: "ignore" });
+        await process.exitCode;
+      })(),
+      new Promise<void>((resolve, reject) => {
+        timer = setInterval(() => {
+          try {
+            checkNotDestroyed();
+            if (!container.running) resolve();
+          } catch (error) {
+            reject(error);
+          }
+        }, startupStatusInterval);
+      }),
+    ]);
+    checkNotDestroyed();
+    return container.running;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+async function stoppedContainerCause(container: CloudflareContainer, fallback: unknown) {
+  try {
+    return await container.monitor?.().catch((cause: unknown) => cause) ?? fallback;
+  } catch {
+    return fallback;
+  }
 }

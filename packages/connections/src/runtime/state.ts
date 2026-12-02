@@ -59,8 +59,11 @@ function readEncryptionKeys(): Uint8Array[] {
     .map(value => value.trim())
     .filter(Boolean)
   const keys = [...new Set(values)].map(decodeKey)
-  if (!keys.length || keys.some(key => key.byteLength !== 32)) {
+  if (!keys.length) {
     throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "key" })
+  }
+  if (keys.some(key => key.byteLength !== 32)) {
+    throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "invalid-key" })
   }
   return keys
 }

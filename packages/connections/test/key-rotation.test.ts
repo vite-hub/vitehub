@@ -53,13 +53,37 @@ it("rotates stored tokens to the first key of VITEHUB_CONNECTIONS_KEYS with the 
   }
 })
 
-it("rejects a keyring entry that is not 32 bytes", async () => {
-  vi.stubEnv("VITEHUB_CONNECTIONS_KEY", "")
+it("tells users to correct an invalid keyring entry even if the single key is valid", async () => {
+  vi.stubEnv("VITEHUB_CONNECTIONS_KEY", keyA.toString("base64"))
   vi.stubEnv("VITEHUB_CONNECTIONS_KEYS", `${keyB.toString("base64")},short`)
   const client = createClient({ url: ":memory:" })
   try {
+    const db = drizzle({ client })
+    useDatabase(db)
+    await expect(getConnectionsRuntime().rotateKey()).rejects.toMatchObject({
+      code: "CONNECTIONS_NOT_CONFIGURED",
+      fix: expect.stringContaining("Keep the keys that decrypt stored tokens"),
+    })
+
+    vi.stubEnv("VITEHUB_CONNECTIONS_KEYS", keyB.toString("base64"))
+    useDatabase(db)
+    expect(await getConnectionsRuntime().rotateKey()).toEqual({ rotated: 0, skipped: 0 })
+  }
+  finally {
+    client.close()
+  }
+})
+
+it("tells users how to add a missing encryption key", async () => {
+  vi.stubEnv("VITEHUB_CONNECTIONS_KEY", "")
+  vi.stubEnv("VITEHUB_CONNECTIONS_KEYS", "")
+  const client = createClient({ url: ":memory:" })
+  try {
     useDatabase(drizzle({ client }))
-    await expect(getConnectionsRuntime().rotateKey()).rejects.toMatchObject({ code: "CONNECTIONS_NOT_CONFIGURED" })
+    await expect(getConnectionsRuntime().rotateKey()).rejects.toMatchObject({
+      code: "CONNECTIONS_NOT_CONFIGURED",
+      fix: expect.stringContaining("openssl rand -base64 32"),
+    })
   }
   finally {
     client.close()

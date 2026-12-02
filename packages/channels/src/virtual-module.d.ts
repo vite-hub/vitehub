@@ -1,4 +1,5 @@
 declare module "#vitehub/channels/registry" {
   const registry: import("./types.js").ChannelDefinitionRegistry
+  export const loadAgentChannel: import("./types.js").AgentChannelLoader | undefined
   export default registry
 }

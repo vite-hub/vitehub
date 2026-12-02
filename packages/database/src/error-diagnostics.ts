@@ -12,6 +12,27 @@ interface MisplacedLedger {
   unverified: readonly string[]
 }
 
+interface MissingD1Resource {
+  binding?: string
+  databases: readonly string[]
+  missingId?: boolean
+  options?: "cloudflare" | "database"
+  unsetUrlEnv?: readonly { database: string, names: readonly string[] }[]
+}
+
+function missingD1Name({ options = "cloudflare" }: MissingD1Resource) {
+  return `\`${options}.databaseName\``
+}
+
+function describeMissingD1Resource(problem: MissingD1Resource) {
+  if (problem.missingId) return `\`migrateOnDeploy\` needs a D1 database ID for ${quoteList(problem.databases)}.`
+  if (problem.binding) return `The Nuxt D1 binding ${JSON.stringify(problem.binding)} needs ${missingD1Name(problem)}.`
+  const details = (problem.unsetUrlEnv ?? []).map(({ database, names }) =>
+    `For ${JSON.stringify(database)}, set ${names.map(name => `\`${name}\``).join(" or ")} for \`connection.url\` in the shell that runs the build to use libSQL instead of D1.`,
+  )
+  return [`Cloudflare D1 output needs ${missingD1Name(problem)} for ${quoteList(problem.databases)}.`, ...details].join(" ")
+}
+
 function quoteList(values: readonly string[]): string {
   return values.map(value => JSON.stringify(value)).join(", ")
 }
@@ -134,6 +155,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ bytes, limit }: { bytes: number, limit: number }) => `A bound value is ${bytes} bytes. Cloudflare D1 accepts strings and BLOBs of at most ${limit} bytes.`,
       fix: "Store large files in Blob, and keep the Blob pathname in the row.",
     },
+    DATABASE_WRITE_INSIDE_TRANSACTION: {
+      why: ({ file }: { file: string }) => `A write on \`db\` runs inside a transaction on the same local SQLite file (${file}). Writes to the file take turns, so it would wait for the transaction, which waits for it.`,
+      fix: "Run the write on `tx`, the argument of the `db.transaction()` callback, or move it after the transaction ends.",
+    },
 
     // Idempotency errors. `withIdempotency()` returns them as `[error, undefined]`.
     DATABASE_IDEMPOTENCY_INVALID_OPTIONS: {
@@ -205,6 +230,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
           : `Copy the answers that Drizzle Kit printed into ${retry.command} --hints '[...]'.`,
         "In a terminal without CI, the command asks instead.",
       ].join("\n"),
+    },
+    DATABASE_GENERATE_SNAPSHOT_FAILED: {
+      why: ({ problem }: { problem: string }) => `ViteHub could not prepare the schema snapshot. ${problem}`,
+      fix: "Check the Drizzle Kit output, the Database Definitions, and the migration snapshots against version control. Use a supported Drizzle Kit version, fix the problem, and run `vitehub database generate` again.",
     },
 
     // Migration errors. `vitehub database migrate` prints them and exits with code 1. `migrateOnStart` throws them at boot.
@@ -354,9 +383,9 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_INVALID_DRIVER: {
       why: ({ file }: { file?: string }) => file
-        ? `The Database Definition "${file}" must set \`driver\` to the string literal "node-postgres" or "pglite".`
-        : "`defineDatabase().driver` must be `node-postgres` or `pglite`.",
-      fix: "Set `driver: 'node-postgres'` or `driver: 'pglite'` as a string literal, or remove `driver` to connect with postgres.js.",
+        ? `The Database Definition "${file}" must set \`driver\` to the string literal "drizzle-postgres", "node-postgres", or "pglite".`
+        : "`defineDatabase().driver` must be `drizzle-postgres`, `node-postgres`, or `pglite`.",
+      fix: "Set `driver: 'drizzle-postgres'`, `driver: 'node-postgres'`, or `driver: 'pglite'` as a string literal, or remove `driver` to connect with postgres.js.",
     },
     DATABASE_INVALID_MIGRATIONS_SCHEMA: {
       why: ({ file }: { file?: string }) => file
@@ -371,6 +400,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     DATABASE_INVALID_OPTIONS: {
       why: ({ path }: { path: string }) => `\`${path}\` must be a plain object.`,
       fix: "Pass an object literal, for example `defineDatabase({ schema: { notes } })`.",
+    },
+    DATABASE_INVALID_POOL_SIZE: {
+      why: "`connection.max` of a Postgres Definition must be a whole number from 1 to 4,294,967,295.",
+      fix: "Set `connection.max` to the limit for each query pool, for example `max: 3`, or leave it unset to use the default.",
     },
     DATABASE_INVALID_REMOTE: {
       why: "`defineDatabase().remote` must be `true` or `false`.",
@@ -399,6 +432,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
         missing.length ? "Run `vitehub database generate`, commit the new migration folders, and apply them with `vitehub database migrate` or your deploy." : "",
         "Then build again.",
       ].filter(Boolean).join(" "),
+    },
+    DATABASE_DRIVER_HOST_UNSUPPORTED: {
+      why: ({ databases }: { databases: readonly string[] }) => `These Postgres Databases set \`driver: "drizzle-postgres"\`: ${quoteList(databases)}. The build targets Cloudflare, and Drizzle's Postgres driver cannot connect from Cloudflare Workers yet (https://github.com/drizzle-team/drizzle-orm/issues/6735).`,
+      fix: "Remove `driver: \"drizzle-postgres\"` to use postgres.js, which works on Cloudflare, or deploy to a Node host.",
     },
     DATABASE_DUPLICATE_DEFINITION: {
       why: ({ database, files }: { database: string, files: readonly string[] }) => `${database === "default" ? "Only one default Database Definition is allowed." : `Only one definition is allowed for the database "${database}".`}${fileList(files)}`,
@@ -435,8 +472,12 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Run `npx @vite-hub/codemods define-forms`. It moves `config.ts` to `<name>/index.ts`, moves the migrations of the default Database, and updates the imports.",
     },
     DATABASE_MISSING_D1_RESOURCE: {
-      why: ({ databases, missing }: { databases: readonly string[], missing: string }) => `Cloudflare D1 output needs ${missing} for ${quoteList(databases)}.`,
-      fix: "Set `cloudflare.databaseId` and `cloudflare.databaseName` at build time, or run `vitehub provision run --host cloudflare`. For values that resolve at runtime, use D1 HTTP or a remote libSQL connection.",
+      why: describeMissingD1Resource,
+      fix: (problem: MissingD1Resource) => {
+        if (problem.missingId) return "Run `vitehub deploy` or `vitehub provision run --host cloudflare` to provision the database, or set `cloudflare.databaseId` for an existing database."
+        if (problem.binding) return "Set `database.databaseName` at build time. If you do not need this binding, remove the module's D1 settings and configure the connection in a Database Definition."
+        return `Set ${missingD1Name(problem)} at build time. The build writes the D1 binding without \`database_id\` until \`vitehub provision run --host cloudflare\` or \`vitehub deploy\` creates the database. To use libSQL, the Cloudflare build must see a remote URL in place of a D1 resource. Set the URL variable in the shell that runs the build. For values that resolve only at runtime, use D1 HTTP.`
+      },
     },
     DATABASE_MISSING_HOSTED_CONNECTION: {
       why: ({ databases }: { databases: readonly string[] }) => `Vercel output needs a hosted connection for ${quoteList(databases)}. A Vercel Function keeps no local SQLite file.`,
@@ -509,11 +550,11 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_NUXT_CONTENT_D1_MISSING: {
       why: "Nuxt Content on Cloudflare requires an explicit content.database configuration or a complete Wrangler D1 binding named DB.",
-      fix: "Set `content: { database: { type: \"d1\", bindingName: \"DB\" } }` in nuxt.config.ts and declare that D1 binding with its `database_id` in the Wrangler config, or add a Database Definition in `server/databases/`.",
+      fix: "Set `content: { database: { type: \"d1\", bindingName: \"DB\" } }` in nuxt.config.ts and declare that D1 binding with its `database_name` in the Wrangler config, or add a Database Definition in `server/databases/`.",
     },
     DATABASE_POSTGRES_DRIVER_MISSING: {
-      why: ({ name }: { name: "pg" | "postgres" }) => `Cannot load the \`${name}\` package from the project. Install it, for example with \`pnpm add ${name}\`.`,
-      fix: "Install the Postgres driver that the message names in the project: `pnpm add postgres`, or `pnpm add pg` for a Database with `driver: \"node-postgres\"`.",
+      why: ({ name }: { name: "drizzle-orm" | "pg" | "postgres" }) => `Cannot load the \`${name}\` package from the project. Install it, for example with \`pnpm add ${name}\`.`,
+      fix: "Install the Postgres driver that the message names in the project: `pnpm add postgres`, or `pnpm add pg` for a Database with `driver: \"node-postgres\"`, or `pnpm add drizzle-orm` for `driver: \"drizzle-postgres\"`.",
     },
   },
 })

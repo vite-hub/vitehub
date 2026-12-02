@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto"
 import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 
 const failedGateRemovals = new Map<string, number>()
 const gateAttempts = new Map<string, number>()
+const occupiedGateProbes = new Map<string, number>()
 const pausedProbes = new Map<string, { entered: () => void, resume: Promise<void> }>()
 const pausedReads = new Map<string, { entered: () => void, resume: Promise<void> }>()
 const pausedGateRemovals = new Map<string, { entered: () => void, resume: Promise<void> }>()
@@ -16,13 +17,19 @@ const failedStats = new Set<string>()
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
+  const gateForPrivatePath = (path: string) => {
+    const match = /^\.recovery-([a-f0-9]{64}\.gate)-/.exec(basename(path))
+    return match ? join(dirname(path), match[1]!) : undefined
+  }
   const mkdir = async (...args: Parameters<typeof actual.mkdir>) => {
-    const path = String(args[0])
-    if (path.endsWith(".gate")) gateAttempts.set(path, (gateAttempts.get(path) ?? 0) + 1)
+    const gate = gateForPrivatePath(String(args[0]))
+    if (gate) gateAttempts.set(gate, (gateAttempts.get(gate) ?? 0) + 1)
     return await actual.mkdir(...args)
   }
   const lstat = async (...args: Parameters<typeof actual.lstat>) => {
+    const path = String(args[0])
     const result = await actual.lstat(...args).catch((error) => error as NodeJS.ErrnoException)
+    if (path.endsWith(".gate") && !("code" in result)) occupiedGateProbes.set(path, (occupiedGateProbes.get(path) ?? 0) + 1)
     const paused = pausedProbes.get(String(args[0]))
     if (paused) {
       pausedProbes.delete(String(args[0]))
@@ -34,16 +41,17 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   }
   const rm = async (...args: Parameters<typeof actual.rm>) => {
     const path = String(args[0])
-    const paused = pausedGateRemovals.get(path)
+    const gate = gateForPrivatePath(path) ?? path
+    const paused = pausedGateRemovals.get(gate)
     if (paused) {
-      pausedGateRemovals.delete(path)
+      pausedGateRemovals.delete(gate)
       paused.entered()
       await paused.resume
     }
-    const failures = failedGateRemovals.get(path) ?? 0
+    const failures = failedGateRemovals.get(gate) ?? 0
     if (failures) {
-      if (failures === 1) failedGateRemovals.delete(path)
-      else failedGateRemovals.set(path, failures - 1)
+      if (failures === 1) failedGateRemovals.delete(gate)
+      else failedGateRemovals.set(gate, failures - 1)
       throw Object.assign(new Error("Admission gate removal failed"), { code: "EACCES" })
     }
     return await actual.rm(...args)
@@ -262,15 +270,15 @@ it.each(["alone", "younger succeeds", "younger expires"])("preserves each reader
     let youngerSettled = false
     void younger?.result.then(() => { youngerSettled = true })
     await mkdir(writerGate)
-    gateAttempts.clear()
+    occupiedGateProbes.clear()
     younger?.resume()
     if (younger) {
       await new Promise(resolve => setTimeout(resolve, 50))
-      expect(gateAttempts.get(writerGate)).toBeGreaterThan(0)
+      expect(occupiedGateProbes.get(writerGate)).toBeGreaterThan(0)
     }
     older.resume()
     await new Promise(resolve => setTimeout(resolve, 50))
-    expect(gateAttempts.get(writerGate)).toBeGreaterThan(0)
+    expect(occupiedGateProbes.get(writerGate)).toBeGreaterThan(0)
     clock.mockReturnValue(started + 10_001)
     const result = await Promise.race([
       older.result,
@@ -408,7 +416,7 @@ it("rolls back shared reader admission when gate cleanup fails", async () => {
     await expect(store.readFile(paths[1]!)).rejects.toThrow("Admission gate removal failed")
     resume()
     await first
-    expect(await readdir(admissionGate.replace(/\.gate$/, ".readers"))).toEqual([])
+    await expect(readdir(admissionGate.replace(/\.gate$/, ".readers"))).rejects.toMatchObject({ code: "ENOENT" })
   }
   finally {
     resume()

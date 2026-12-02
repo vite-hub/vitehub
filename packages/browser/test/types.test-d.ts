@@ -36,6 +36,9 @@ describe("published Browser types", () => {
 
   it("types Browser actions", () => {
     expectTypeOf(runBrowserContent("https://example.com")).resolves.toEqualTypeOf<Result<string, "BROWSER_CONTENT_FAILED">>()
+    expectTypeOf(runBrowserContent("https://example.com", { format: "markdown" })).resolves.toEqualTypeOf<Result<string, "BROWSER_CONTENT_FAILED">>()
+    // @ts-expect-error The formats are "html" and "markdown".
+    void runBrowserContent("https://example.com", { format: "pdf" })
   })
 
   it("types Browser Definition responses", () => {

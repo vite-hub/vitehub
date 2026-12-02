@@ -68,6 +68,8 @@ Bad `basePath`, `activityRetention`, or `database`. The fix names the option and
 
 The Connection Definition is invalid.
 
+`google()` throws this code when `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` has no value. The message names the variable.
+
 ### CONNECTIONS_INVALID_INPUT
 
 A parameter is missing, or a body is not a string.
@@ -166,7 +168,7 @@ The grant lacks plan scopes. Connect again and allow plan usage. ViteHub does no
 
 ### CONNECTIONS_CHATGPT_CLIENT
 
-App code cannot use a ChatGPT grant with `useConnection().fetch()` or `.call()`. Set the Codex Driver gateway to `chatgpt()` from `vite-hub/gateways`.
+App code cannot use a ChatGPT grant with `useConnection().fetch()` or a Connection method. Set the Codex Driver gateway to `chatgpt()` from `vite-hub/gateways`.
 
 ### CONNECTIONS_CHATGPT_TRANSFER
 

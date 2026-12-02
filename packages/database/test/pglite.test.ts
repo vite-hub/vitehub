@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 
+import type { PGlite } from "@electric-sql/pglite"
 import { defineRelations, sql } from "drizzle-orm"
 import { integer, pgSchema, pgTable, serial, text } from "drizzle-orm/pg-core"
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -15,11 +16,13 @@ import { readMigrationPlan } from "../src/internal/migration-plan.ts"
 import { migrateOnStart, migratePostgres, toPgliteMigrationClient } from "../src/runtime/migrate-on-start.ts"
 import { defineDatabase } from "../src/definition.ts"
 import { hubDatabase as hubDatabaseNuxt } from "../src/nuxt.ts"
-import { createDevPostgresDatabase } from "../src/runtime/pglite.ts"
+import { withDevPglite } from "../src/runtime/pglite.ts"
+import { createPostgresDatabase } from "../src/runtime/postgres.ts"
 import { postgresEnvNames } from "../src/runtime/postgres-env.ts"
 import { runWithDatabaseRequestStats } from "../src/runtime/request-stats.ts"
 import { hubDatabase } from "../src/vite.ts"
 
+const createDevPostgresDatabase = withDevPglite(createPostgresDatabase)
 const notes = pgTable("notes", {
   id: serial("id").primaryKey(),
   title: text("title").notNull(),
@@ -143,7 +146,8 @@ describe("a Postgres Database without a server in development", () => {
 
     const info = vi.spyOn(console, "info").mockImplementation(() => {})
     const { code, db } = await importDevDatabases(plugin, root)
-    expect(code).toContain("await createDevPostgresDatabase(")
+    expect(code).toContain("const createDevPostgresDatabase = withDevPglite(createPostgresDatabase,")
+    expect(code).toContain("db: createDevPostgresDatabase(")
     // The module loads PGlite, but opens the folder only on the first query.
     expect(info).not.toHaveBeenCalled()
     const database = db as unknown as ReturnType<typeof import("drizzle-orm/pglite").drizzle>
@@ -164,7 +168,7 @@ describe("a Postgres Database without a server in development", () => {
     for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
     const root = await mkdtemp(join(import.meta.dirname, ".pglite-"))
     roots.push(root)
-    const db = await createDevPostgresDatabase({ connection, dialect: "postgresql", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
+    const db = createDevPostgresDatabase({ connection, dialect: "postgresql", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
       dataDir: join(root, "pglite"),
       migrationsDir: join(root, "migrations"),
     })
@@ -177,20 +181,20 @@ describe("a Postgres Database without a server in development", () => {
     const root = await mkdtemp(join(import.meta.dirname, ".pglite-"))
     roots.push(root)
     vi.spyOn(console, "info").mockImplementation(() => {})
-    const db = await createDevPostgresDatabase({ connection: { url: "postgres://localhost:5432/app" }, dialect: "postgresql", driver: "pglite", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
+    const db = createDevPostgresDatabase({ connection: { url: "postgres://localhost:5432/app" }, dialect: "postgresql", driver: "pglite", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
       dataDir: join(root, "pglite"),
       migrationsDir: join(root, "migrations"),
     })
     expect(await db.execute(sql`select 1 as one`)).toMatchObject({ rows: [{ one: 1 }] })
     expect(existsSync(join(root, "pglite/PG_VERSION"))).toBe(true)
-    await Reflect.get(db, "$client").close()
+    await (db.$client as PGlite).close()
   }, 60_000)
 
   it("counts the Drizzle queries on PGlite in the request stats, also in transactions and when they fail", async () => {
     const root = await mkdtemp(join(import.meta.dirname, ".pglite-"))
     roots.push(root)
     vi.spyOn(console, "info").mockImplementation(() => {})
-    const db = await createDevPostgresDatabase({ dialect: "postgresql", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
+    const db = createDevPostgresDatabase({ dialect: "postgresql", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
       dataDir: join(root, "pglite"),
       migrationsDir: join(root, "migrations"),
     })
@@ -219,15 +223,15 @@ describe("a Postgres Database without a server in development", () => {
     const options = { dataDir: join(root, "pglite"), migrationsDir: join(root, "migrations") }
     const definition = { dialect: "postgresql" as const, name: "default", relations: defineRelations({ notes }), schema: { notes } }
     // A Definition change gives a new module, and so a new database, in the same process.
-    const before = await createDevPostgresDatabase(definition, { binding: "HYPERDRIVE" }, options)
+    const before = createDevPostgresDatabase(definition, { binding: "HYPERDRIVE" }, options)
     await before.execute(sql`create table notes (id serial primary key, title text not null)`)
     await before.insert(notes).values({ title: "before the change" })
-    const after = await createDevPostgresDatabase(definition, { binding: "HYPERDRIVE" }, options)
+    const after = createDevPostgresDatabase(definition, { binding: "HYPERDRIVE" }, options)
 
     expect(await after.select().from(notes)).toEqual([{ id: 1, title: "before the change" }])
     expect(Reflect.get(after, "$client")).toBe(Reflect.get(before, "$client"))
     expect(info).toHaveBeenCalledTimes(1)
-    await Reflect.get(after, "$client").close()
+    await (after.$client as PGlite).close()
   }, 60_000)
 
   it.each([false, true])("queries Definition relations on PGlite (app test mode: %s)", async (inMemory) => {
@@ -243,7 +247,7 @@ describe("a Postgres Database without a server in development", () => {
       schema,
     })
     const mode = inMemory ? enableViteHubTestMode({ root }) : undefined
-    const db = await createDevPostgresDatabase(definition, { binding: "HYPERDRIVE" }, {
+    const db = createDevPostgresDatabase(definition, { binding: "HYPERDRIVE" }, {
       dataDir: join(root, "pglite"),
       migrationsDir: join(root, "migrations"),
     })
@@ -263,7 +267,7 @@ describe("a Postgres Database without a server in development", () => {
         await mode.reset()
         Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
       }
-      else await Reflect.get(db, "$client").close()
+      else await (db.$client as PGlite).close()
     }
   }, 60_000)
 
@@ -288,29 +292,18 @@ describe("a Postgres Database without a server in development", () => {
   })
 
   it("names the fix on the first query when `vite dev` cannot load PGlite", async () => {
-    vi.resetModules()
-    vi.doMock("@electric-sql/pglite", () => {
-      throw new Error("Cannot find package '@electric-sql/pglite'")
-    })
-    try {
-      const { createDevPostgresDatabase: createDatabase } = await import("../src/runtime/pglite.ts")
-      const root = await mkdtemp(join(import.meta.dirname, ".pglite-"))
-      roots.push(root)
-      const options = { dataDir: join(root, "pglite"), migrationsDir: join(root, "migrations") }
-      // The module still loads, so an app that does not query this Database keeps working.
-      const db = await createDatabase({ dialect: "postgresql", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, options)
+    const root = await mkdtemp(join(tmpdir(), "vitehub-no-pglite-"))
+    roots.push(root)
+    const createDatabase = withDevPglite(createPostgresDatabase, join(root, "runtime.js"))
+    const options = { dataDir: join(root, "pglite"), migrationsDir: join(root, "migrations") }
+    const db = createDatabase({ dialect: "postgresql", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, options)
 
-      expect(() => db.select().from(notes)).toThrow(expect.objectContaining({
-        code: "DATABASE_PGLITE_NOT_INSTALLED",
-        fix: expect.stringContaining("pnpm add -D @electric-sql/pglite"),
-        message: expect.stringContaining("has no `connection.url` or PG* variables, so development runs it on PGlite"),
-      }))
-      expect(existsSync(join(root, "pglite"))).toBe(false)
-    }
-    finally {
-      vi.doUnmock("@electric-sql/pglite")
-      vi.resetModules()
-    }
+    expect(() => db.select().from(notes)).toThrow(expect.objectContaining({
+      code: "DATABASE_PGLITE_NOT_INSTALLED",
+      fix: expect.stringContaining("pnpm add -D @electric-sql/pglite"),
+      message: expect.stringContaining("has no `connection.url` or PG* variables, so development runs it on PGlite"),
+    }))
+    expect(existsSync(join(root, "pglite"))).toBe(false)
   })
 })
 
@@ -743,7 +736,7 @@ describe("a Postgres Database on PGlite in app tests", () => {
     const migrations = join(root, "server/databases/default/migrations")
     await mkdir(join(migrations, "20260101000000_notes"), { recursive: true })
     await writeFile(join(migrations, "20260101000000_notes/migration.sql"), "CREATE TABLE \"notes\" (\n\t\"id\" serial PRIMARY KEY NOT NULL,\n\t\"title\" text NOT NULL\n);\n")
-    const db = await createDevPostgresDatabase({ dialect: "postgresql", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
+    const db = createDevPostgresDatabase({ dialect: "postgresql", name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
       dataDir: join(root, ".vitehub/data/database/pglite"),
       migrationsDir: migrations,
     })
@@ -763,7 +756,7 @@ describe("a Postgres Database on PGlite in app tests", () => {
     const name = `ledger${index}`
     const dir = join(root, `server/databases/${name}/migrations`)
     await writeMigrationFolders(dir, migrations)
-    const db = await createDevPostgresDatabase({ dialect: "postgresql", migrationsSchema: "app", name, relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
+    const db = createDevPostgresDatabase({ dialect: "postgresql", migrationsSchema: "app", name, relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, {
       dataDir: join(root, `.vitehub/data/database/${name}`),
       migrationsDir: dir,
     })
@@ -813,7 +806,7 @@ describe("PGlite in a production build", () => {
     expect(() => callHook(plugin.buildStart)).not.toThrow()
     const code = await callHook<string>(plugin.load, await callHook<string>(plugin.resolveId, "#vitehub/database/databases"))
     expect(code).toContain("createPostgresDatabase(")
-    expect(code).not.toContain("createDevPostgresDatabase")
+    expect(code).not.toContain("DevPostgresDatabase")
     expect(code).not.toContain("runtime/pglite")
   })
 })

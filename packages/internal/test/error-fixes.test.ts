@@ -74,9 +74,9 @@ it("tells the developer to rename one of two files that two discovery sources na
 })
 
 it("names the hosts that provide a service when the host cannot provide it", () => {
-  expect(() => assertDeploymentService(resolveDeploymentPlan("vercel"), "realtime")).toThrow(expect.objectContaining({
+  expect(() => assertDeploymentService(resolveDeploymentPlan("netlify"), "realtime")).toThrow(expect.objectContaining({
     code: "INTERNAL_R0002",
-    fix: "Build for \"cloudflare\" or \"node\", or set `realtime: false`.",
+    fix: "Build for \"cloudflare\", \"node\", or \"vercel\", or set `realtime: false`.",
   }))
   expect(() => assertDeploymentService(resolveDeploymentPlan("netlify"), "sandbox", { driverFix: "Set `sandboxTask: { driver: \"vercel\" }`." })).toThrow(expect.objectContaining({
     code: "INTERNAL_R0002",

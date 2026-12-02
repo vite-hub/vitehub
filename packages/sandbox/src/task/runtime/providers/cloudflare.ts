@@ -1,4 +1,5 @@
 import type { CloudflareSandboxOptions } from '../../../index.ts'
+import { checkCloudflareSandbox } from '../../../cloudflare.ts'
 import { resolveCloudflareSandbox } from '../../../internal/cloudflare.ts'
 import { getActiveCloudflareEnv } from '@vite-hub/internal/runtime/cloudflare-env'
 import type { CloudflareSandboxTaskDefinitionDriverOptions, SandboxTaskDefinitionOptions } from '../../module-types'
@@ -24,6 +25,11 @@ export async function resolveCloudflareTaskSandbox(options: SandboxTaskOptions) 
   }
 
   return {
+    check: async (signal?: AbortSignal) => await checkCloudflareSandbox(namespace as CloudflareSandboxOptions['namespace'], {
+      sandboxId: options.provider.sandboxId,
+      normalizeId: options.provider.normalizeId,
+      signal,
+    }),
     provider: 'cloudflare' as const,
     sandboxId: options.provider.sandboxId,
     resolveSandbox: async (requirements: readonly string[]) => await resolveCloudflareSandbox(

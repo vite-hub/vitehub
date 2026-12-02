@@ -36,6 +36,9 @@ function handleKind(r: Resolver, node: unknown, seen = new Set<unknown>()): Hand
   if (isNodeType(target, "MemberExpression") && target.computed !== true && isIdentifier(target.property, "media")) {
     return handleKind(r, target.object, seen) === "blob" ? "media" : undefined
   }
+  if (isNodeType(target, "AwaitExpression")) {
+    return handleKind(r, target.argument, seen) === "queueClient" ? "queueClient" : undefined
+  }
   if (isNodeType(target, "CallExpression")) {
     const callee = unwrap(target.callee)
     if (isNodeType(callee, "MemberExpression") && callee.computed !== true && isIdentifier(callee.property, "store")) {
@@ -46,9 +49,6 @@ function handleKind(r: Resolver, node: unknown, seen = new Set<unknown>()): Hand
     if (called && ["channels", "channels/server"].includes(called.module) && called.path.length === 0 && ["useChannel", "createChannel"].includes(called.name)) return "channel"
     if (called?.module === "gateways" && called.path.length === 0 && gatewayFactories.has(called.name)) return "gateway"
     if (called?.module === "i18n/server" && called.path.length === 0 && called.name === "useTranslations") return "translations"
-  }
-  if (isNodeType(target, "AwaitExpression")) {
-    const called = r.callee(target.argument)
     if (called?.module === "queue" && (called.name === "useQueue" && called.path.length === 0 || called.name === "dynamicQueue" && called.path.join(".") === "use")) return "queueClient"
   }
   // Follow `const store = kv.store("cache")` to its initializer.

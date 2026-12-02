@@ -141,7 +141,7 @@ A warning, printed once per database when it opens. The Database Definition has 
 
 ### DATABASE_PGLITE_NOT_INSTALLED
 
-A Postgres Database runs on PGlite in development, and the app cannot load `@electric-sql/pglite`. It runs on PGlite when the Definition sets `driver: "pglite"`, or when it has no `connection.url` and no PG* variables. Install PGlite with `pnpm add -D @electric-sql/pglite`, or set `connection.url` to a Postgres server. See [Run Postgres locally with PGlite](/docs/database/configure#run-postgres-locally-with-pglite).
+A Postgres Database runs on PGlite in development, and the app cannot load `@electric-sql/pglite`. It runs on PGlite when the Definition sets `driver: "pglite"`, or when it has no `connection.url` and no PG* variables. Install PGlite with `pnpm add -D @electric-sql/pglite`, or set `connection.url` to a Postgres server. See [Run Postgres locally with PGlite](/docs/database/postgres#run-postgres-locally-with-pglite).
 
 ### DATABASE_NOT_FOUND
 
@@ -165,7 +165,7 @@ ViteHub cannot read which migrations the database has applied. `error.why` has t
 
 ### DATABASE_MIGRATIONS_OLD_LAYOUT
 
-A migrations folder has the layout of Drizzle Kit 0.x, flat `.sql` files and `meta/_journal.json`, or holds only flat `.sql` files, such as files from `wrangler d1 migrations create` or NuxtHub. Drizzle Kit 1.0 and ViteHub read one `<YYYYMMDDHHmmss>_<name>/migration.sql` folder per migration. Run `vitehub database up` once, and commit the new folders. Migrations that the database applied stay applied, and D1 keeps the file names that Wrangler applied. See [Upgrade to Drizzle 1.0](/docs/database/configure#upgrade-to-drizzle-10).
+A migrations folder has the layout of Drizzle Kit 0.x, flat `.sql` files and `meta/_journal.json`, or holds only flat `.sql` files, such as files from `wrangler d1 migrations create` or NuxtHub. Drizzle Kit 1.0 and ViteHub read one `<YYYYMMDDHHmmss>_<name>/migration.sql` folder per migration. Run `vitehub database up` once, and commit the new folders. Migrations that the database applied stay applied, and D1 keeps the file names that Wrangler applied. See [Upgrade to Drizzle 1.0](/docs/database/migrations#upgrade-to-drizzle-10).
 
 ### DATABASE_MIGRATION_DATA_LOSS
 
@@ -177,7 +177,7 @@ Run `vitehub database migrate --dry-run` to read the SQL. To keep the data, chan
 
 A statement of a pending Postgres migration failed. `error.why` names the migration and has the Postgres message, and `error.cause` is the Postgres error. All pending migrations of the run share one transaction, so the database keeps none of them, and the ledger is as it was before. A server that migrates on start stops before it listens. Fix the SQL of the migration, or the data that it conflicts with, then run `vitehub database migrate` or start the server again.
 
-When a pending file starts with `-- vitehub:no-transaction`, the run commits the files before it, and that file, on their own. Then the database keeps the migrations that the run applied before the failed one, and `error.why` lists them. When Postgres refuses a statement in a transaction (`25001`), such as `CREATE INDEX CONCURRENTLY`, the fix tells you to move it to a file with that marker. Read [Run a Postgres migration outside a transaction](/docs/database/configure#run-a-postgres-migration-outside-a-transaction).
+When a pending file starts with `-- vitehub:no-transaction`, the run commits the files before it, and that file, on their own. Then the database keeps the migrations that the run applied before the failed one, and `error.why` lists them. When Postgres refuses a statement in a transaction (`25001`), such as `CREATE INDEX CONCURRENTLY`, the fix tells you to move it to a file with that marker. Read [Run a Postgres migration outside a transaction](/docs/database/migrations#run-a-postgres-migration-outside-a-transaction).
 
 ### DATABASE_MIGRATE_ON_START_UNSUPPORTED
 
@@ -185,7 +185,7 @@ When a pending file starts with `-- vitehub:no-transaction`, the run commits the
 
 ### DATABASE_MIGRATION_BACKUP_FAILED
 
-`migrateOnStart: { backup }` could not copy a SQLite file before its pending migrations. `error.why` names the database, the copy path, and the reason, such as a folder that is not writable or a full disk. `error.cause` is the file system or SQLite error. The server applied no migration and stops before it listens. Make the folder writable and free space, or set `backup.dir` to another folder, then start the server again. See [Back up SQLite before migrations](/docs/database/configure#back-up-sqlite-before-migrations).
+`migrateOnStart: { backup }` could not copy a SQLite file before its pending migrations. `error.why` names the database, the copy path, and the reason, such as a folder that is not writable or a full disk. `error.cause` is the file system or SQLite error. The server applied no migration and stops before it listens. Make the folder writable and free space, or set `backup.dir` to another folder, then start the server again. See [Back up SQLite before migrations](/docs/database/migrations#back-up-sqlite-before-migrations).
 
 ### DATABASE_MIGRATION_BACKUP_UNSUPPORTED
 
@@ -193,19 +193,19 @@ When a pending file starts with `-- vitehub:no-transaction`, the run commits the
 
 ### DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED
 
-`migrateOnDeploy` puts `wrangler d1 migrations apply` before `wrangler deploy`, so it works only for a Cloudflare build where each Database has a D1 binding. The build fails for another host, a Database on D1 over HTTP or Postgres, a Nitro deploy command that is not a shell command, or a Nuxt build that learns its Cloudflare preset after the Database module configures Nitro. Build with the Cloudflare host and a D1 binding for each Database, or remove `migrateOnDeploy` and run `vitehub database migrate` before you deploy. See [Migrate when you deploy](/docs/database/configure#migrate-when-you-deploy).
+`migrateOnDeploy` puts `wrangler d1 migrations apply` before `wrangler deploy`, so it works only for a Cloudflare build where each Database has a D1 binding. The build fails for another host, a Database on D1 over HTTP or Postgres, a Nitro deploy command that is not a shell command, or a Nuxt build that learns its Cloudflare preset after the Database module configures Nitro. Build with the Cloudflare host and a D1 binding for each Database, or remove `migrateOnDeploy` and run `vitehub database migrate` before you deploy. See [Migrate when you deploy](/docs/database/migrations#migrate-when-you-deploy).
 
 ## Export errors
 
 ### DATABASE_EXPORT_FAILED
 
-`vitehub database export` cannot write the dump. `error.why` has the reason, such as a missing SQLite file, a remote database without `--remote`, missing `CLOUDFLARE_ACCOUNT_ID` or `CLOUDFLARE_API_TOKEN`, a Cloudflare API error, a missing `pg_dump`, or an output file that exists. It writes no file on failure. See [Export a database](/docs/database/configure#export-a-database).
+`vitehub database export` cannot write the dump. `error.why` has the reason, such as a missing SQLite file, a remote database without `--remote`, missing `CLOUDFLARE_ACCOUNT_ID` or `CLOUDFLARE_API_TOKEN`, a Cloudflare API error, a missing `pg_dump`, or an output file that exists. It writes no file on failure. See [Export a database](/docs/database/manage-data#export-a-database).
 
 ## Seed errors
 
 ### DATABASE_SEED_NOT_FOUND
 
-`vitehub seed` found no seed file. `error.why` names the path that ViteHub looks for: `seed.ts` beside the migrations folder, such as `server/databases/default/seed.ts`. Without `--database`, the command fails only when no database has a seed file. See [Seed data](/docs/database/configure#seed-data).
+`vitehub seed` found no seed file. `error.why` names the path that ViteHub looks for: `seed.ts` beside the migrations folder, such as `server/databases/default/seed.ts`. Without `--database`, the command fails only when no database has a seed file. See [Seed data](/docs/database/manage-data#seed-data).
 
 ### DATABASE_SEED_PENDING_MIGRATIONS
 
@@ -251,7 +251,7 @@ A Definition sets `remote: false`, but its `cloudflare.http`, or the `cloudflare
 
 ### DATABASE_UNKNOWN_OPTION
 
-`defineDatabase()` got an option it does not support. In those objects, a PostgreSQL Definition supports only `cloudflare.binding`, `cloudflare.hyperdriveId`, `connection.url`, and `connection.replicas`.
+`defineDatabase()` got an option it does not support. In those objects, a PostgreSQL Definition supports only `cloudflare.binding`, `cloudflare.hyperdriveId`, `connection.url`, `connection.replicas`, and `connection.max`.
 
 ## Build errors
 
@@ -293,7 +293,11 @@ A Database Definition still uses `config.ts`. The Database `<name>` is now `serv
 
 ### DATABASE_MISSING_D1_RESOURCE
 
-D1 output needs the database id and name at build time, so create the database before the first production build. Set `cloudflare.databaseId` and `cloudflare.databaseName`, or run `vitehub provision run --host cloudflare`. In the Nuxt module options, the names are `database.databaseId` and `database.databaseName`. A Nuxt app with no Database Definition names the D1 after the deployment, so `vitehub provision run` creates it without a name. To create the database, read [Create the D1 database](/docs/guides/cloudflare-d1#create-the-d1-database). For values known only at runtime, use D1 HTTP or a remote libSQL connection.
+D1 output needs the database name at build time. To set the name explicitly, use `cloudflare.databaseName`, or `database.databaseName` in the Nuxt module options. The database ID is optional: without an ID or provision state, the build writes the binding without `database_id`, and `vitehub deploy` or `vitehub provision run --host cloudflare` creates the database. To create it yourself, read [Create the D1 database](/docs/guides/cloudflare-d1#create-the-d1-database).
+
+To use libSQL instead of a D1 resource, the Cloudflare build must see a remote `connection.url`. Set its variable, such as `TURSO_DATABASE_URL`, in the shell that runs the build. The error names the unset URL variables for each affected Database. This validation does not decide whether the build includes the libSQL client. The build does not copy the env URL into the output. For values known only at runtime, use D1 HTTP.
+
+A separate Nuxt module D1 binding still needs a database name even if a Database has a remote URL. A Nuxt app with no Database Definition defaults to `<deployment>-db` when it selects D1 without a name, ID, or existing binding. If you do not need the separate binding, remove the module's D1 settings and configure the connection in a Database Definition.
 
 ### DATABASE_MIXED_DEFINITIONS
 

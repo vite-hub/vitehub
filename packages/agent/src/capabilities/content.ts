@@ -64,6 +64,7 @@ interface ContentDocumentRecord {
   id: string
   issues?: unknown[]
   locale?: string
+  nodes?: unknown[]
   path: string
   revision: string
   /** The source locale version on the same revision, in a collection with locales. */
@@ -703,7 +704,8 @@ function contentTools(
           if (!document) {
             return { error: { code: "CONTENT_NOT_FOUND", message: `No document ${JSON.stringify(id)} on the ${ref} ref of ${target.name}.` }, ok: false as const }
           }
-          return { document, ok: true as const, ref, ...(document.issues?.length ? { hint: hints.draftIssues } : {}) }
+          const { nodes: _nodes, ...visible } = document
+          return { document: visible, ok: true as const, ref, ...(document.issues?.length ? { hint: hints.draftIssues } : {}) }
         }
         catch (error) {
           const result = recoverable(error, "get")

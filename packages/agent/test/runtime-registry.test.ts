@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { H3 } from 'h3'
-import { createServer, mergeConfig } from 'vite'
+import { createServer, mergeConfig, normalizePath } from 'vite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { VITEHUB_NITRO_CONFIG_CONTEXT } from '@vite-hub/internal/build/vite'
 import { hubAgent } from '../src/vite.ts'
@@ -103,7 +103,6 @@ it('lets an undeclared path leave the declared webhook middleware without buildi
     expect(await (await app.request('/unrelated', { method: 'POST', body: 'second' })).text()).toBe('second')
     expect((await app.request('/missing')).status).toBe(404)
     expect(built).toBe(0)
-    // Once the declared paths are known, an undeclared path passes on without a Promise.
     expect(returned).toEqual([undefined, undefined])
     expect((await app.request('/api/productlane/webhook/', { method: 'HEAD' })).status).toBe(204)
     expect(built).toBeGreaterThan(0)
@@ -162,7 +161,6 @@ export default defineAgent({ driver: codexDriver({ instructions: { template: 'Be
   if (typeof hook !== 'function') throw new Error('Expected config hook')
   const userConfig = { root, nitro: {} }
   const result = await hook.call({} as never, userConfig, { command: 'build', mode: 'production' })
-  // Vite merges the returned config into the config it passed to the hook.
   const configured = result ? mergeConfig(userConfig, result) : userConfig
   await (plugin.configResolved as (config: unknown) => Promise<void>)(config)
   return { root, configured, plugin, config }
@@ -172,7 +170,10 @@ it('generates a Vite alias and an empty registry without agents', async () => {
   const { root, configured } = await fixture(false)
   const target = join(root, '.vitehub/agent/registry.mjs')
   expect(configured).toMatchObject({ resolve: { alias: { '#vitehub/agent/registry': target } } })
-  expect(await readFile(target, 'utf8')).toContain('export default {}')
+  const registry = await readFile(target, 'utf8')
+  expect(registry).toContain('const agents = {}')
+  expect(registry).toContain('export default agents')
+  expect(registry).toContain('export function loadAgentChannel(name) { return loadInlineAgentChannel(agents, name) }')
 })
 
 it.each(['review', '__proto__'])('bundles the published runtime lookup for %s with lazy decorated definitions and embedded Markdown', async (name) => {
@@ -206,9 +207,7 @@ export async function inspect() {
       builder.onResolve({ filter: /^@vite-hub\/agent(?:\/|$)/ }, args => ({ path: join(packageRoot, manifest.exports[args.path === '@vite-hub/agent' ? '.' : `.${args.path.slice('@vite-hub/agent'.length)}`].import) }))
     } }],
   })
-  // Runtime execution must not read source files or depend on a preceding webhook import.
   await rm(join(root, 'server'), { recursive: true })
-  // Dependencies of the generated standalone bundle resolve beside the installed package.
   const artifact = join(join(packageRoot, 'dist'), `registry-test-${Date.now()}.mjs`)
   try {
     await writeFile(artifact, await readFile(output))
@@ -225,13 +224,10 @@ export async function inspect() {
 }, 30_000)
 
 
-// Nuxt with `experimental.nitroViteEnvironment: false` builds the server without the Vite transform of the Agent files.
 it('checks the workspace key of folder Agents that the registry loads without the Vite transform', async () => {
   const { root, plugin, config } = await fixture(false)
   const sources = {
-    // A github() pull request Channel adds a Workspace without the workspace key.
     review: "import { defineAgent } from '@vite-hub/agent'\nimport { github } from '@vite-hub/agent/channels'\nexport default defineAgent({ channels: { github: github({ pullRequest: true }) }, driver: { run: () => 'ok' }, runtime: false })",
-    // Discovery cannot read options that a function returns, but the options have the key.
     docs: "import { defineAgent } from '@vite-hub/agent'\nconst options = () => ({ driver: { run: () => 'ok' }, runtime: false, workspace: {} })\nexport default defineAgent(options())",
     plain: "import { defineAgent } from '@vite-hub/agent'\nexport default defineAgent({ driver: { run: () => 'ok' }, runtime: false })",
   }
@@ -283,7 +279,6 @@ export async function inspect() {
   for (const name of ${JSON.stringify(order)}) result[name] = skillFiles(await loadAgent(name))
   return result
 }`
-// Skills extend by name: a same-name child folder replaces the whole inherited folder, including its references.
 const inheritedSkillsResult = {
   'bot': {
     '.agents/skills/support-reply/SKILL.md': 'Reply to support.',
@@ -365,7 +360,6 @@ it('updates the generated helper local Skills without wrapping its inherited get
   expect(Reflect.get(agent, symbol)).toEqual(inherited)
 })
 
-// Without the Vite transform, the registry decorates the parent only when it loads the parent.
 it('keeps the inherited Skills that a child Agent with its own Skills does not replace, in a bundled registry', async () => {
   const { root } = await inheritedSkillsFixture()
   const entry = join(root, 'entry.ts')
@@ -450,7 +444,6 @@ it('replaces owned Workspaces after route reloads without removing application W
   const server = await createServer({ root, configFile: false, appType: 'custom', logLevel: 'silent', plugins: [hubAgent()], server: { middlewareMode: true, watch: null } })
   try {
     expect(server.config.server.watch).toBeNull()
-    // This test regenerates routes itself. Stop discovery before it can race those writes.
     await server.watcher.close()
     const runtime = await server.ssrLoadModule(probe)
     runtime.setWorkspaceRuntimeRegistry({ content: async () => ({ default: { store: { driver: 'memory' } } }) })
@@ -548,28 +541,43 @@ it('refreshes discovered agents and their first instructions when files are adde
   await mkdir(join(root, 'node_modules/@vite-hub'), { recursive: true })
   await symlink(packageRoot, join(root, 'node_modules/@vite-hub/agent'), 'dir')
   await symlink(join(packageRoot, '../workspace'), join(root, 'node_modules/@vite-hub/workspace'), 'dir')
-  const server = await createServer({ root, configFile: false, appType: 'custom', logLevel: 'silent', plugins: [hubAgent()], server: { middlewareMode: true, watch: null } })
+  const server = await createServer({ root, configFile: false, appType: 'custom', logLevel: 'silent', plugins: [hubAgent({ models: { emulate: false } })], server: { middlewareMode: true, watch: null, hmr: false } })
   const registryPath = join(root, '.vitehub/agent/registry.mjs')
   const catalogPath = join(root, '.vitehub/agent/registry-agents.mjs')
+  const registryId = normalizePath(registryPath)
+  const graph = server.environments.ssr.moduleGraph
+  const invalidateModule = graph.invalidateModule.bind(graph)
+  async function refresh(event: 'add' | 'unlink', path: string) {
+    let resolveRefresh!: () => void
+    const refreshed = new Promise<void>(resolve => { resolveRefresh = resolve })
+    const spy = vi.spyOn(graph, 'invalidateModule').mockImplementation((module, ...args) => {
+      invalidateModule(module, ...args)
+      if (module.id === registryId) resolveRefresh()
+    })
+    try {
+      server.watcher.emit(event, path)
+      await refreshed
+    } finally { spy.mockRestore() }
+  }
   try {
     expect((await server.ssrLoadModule(registryPath)).default).toEqual({})
     const folder = join(root, 'server/agents/new-agent')
     await mkdir(folder, { recursive: true })
     const definition = join(folder, 'agent.ts')
     await writeFile(definition, "import { codexDriver, defineAgent } from '@vite-hub/agent'; export default defineAgent({ driver: codexDriver(), runtime: false })")
-    server.watcher.emit('add', definition)
-    await expect.poll(async () => Object.keys((await server.ssrLoadModule(registryPath)).default)).toEqual(['new-agent'])
+    await refresh('add', definition)
+    expect(Object.keys((await server.ssrLoadModule(registryPath)).default)).toEqual(['new-agent'])
     const instructions = join(folder, 'instructions.md')
     await writeFile(instructions, 'Added after server startup.')
-    server.watcher.emit('add', instructions)
-    await expect.poll(async () => (await readFile(catalogPath, 'utf8')).includes('Added after server startup.')).toBe(true)
-    await expect.poll(async () => (await (await server.ssrLoadModule(registryPath)).default['new-agent']()).__vitehubAgentSettings.driver.instructions).toBe('Added after server startup.')
+    await refresh('add', instructions)
+    expect(await readFile(catalogPath, 'utf8')).toContain('Added after server startup.')
+    expect((await (await server.ssrLoadModule(registryPath)).default['new-agent']()).__vitehubAgentSettings.driver.instructions).toBe('Added after server startup.')
     await rm(instructions)
-    server.watcher.emit('unlink', instructions)
-    await expect.poll(async () => (await readFile(catalogPath, 'utf8')).includes('Added after server startup.')).toBe(false)
+    await refresh('unlink', instructions)
+    expect(await readFile(catalogPath, 'utf8')).not.toContain('Added after server startup.')
     await rm(definition)
-    server.watcher.emit('unlink', definition)
-    await expect.poll(async () => Object.keys((await server.ssrLoadModule(registryPath)).default)).toEqual([])
+    await refresh('unlink', definition)
+    expect((await server.ssrLoadModule(registryPath)).default).toEqual({})
   } finally { await server.close() }
 }, 30_000)
 

@@ -23,7 +23,13 @@ describe("vitehub({ publicUrl })", () => {
     expect(define(publicUrlPlugin("http://localhost:3000", {}), process.cwd(), "serve")).toEqual({
       __VITEHUB_PUBLIC_URL__: JSON.stringify({ url: "http://localhost:3000" }),
     })
-    expect(define(publicUrlPlugin("https://production.example.com", { auth: false }), process.cwd(), "serve")).toBeUndefined()
+    expect(define(publicUrlPlugin("https://production.example.com", { auth: false }), process.cwd(), "serve")).toEqual({ __VITEHUB_PUBLIC_URL__: "{}" })
+  })
+
+  it("leaves a build without publicUrl to VITEHUB_PUBLIC_URL, and keeps a development server on the request origin", () => {
+    expect(define(publicUrlPlugin(undefined), process.cwd(), "build")).toBeUndefined()
+    expect(define(publicUrlPlugin(undefined), process.cwd(), "serve")).toEqual({ __VITEHUB_PUBLIC_URL__: "{}" })
+    expect(define(publicUrlPlugin(undefined, {}), process.cwd(), "serve")).toEqual({ __VITEHUB_PUBLIC_URL__: "{}" })
   })
 
   it("defines one origin, or one origin per discovered Agent, for builds only", async () => {
@@ -40,8 +46,9 @@ describe("vitehub({ publicUrl })", () => {
       expect(define(byAgent, root, "build")).toEqual({
         __VITEHUB_PUBLIC_URL__: JSON.stringify({ agents: { bot: "https://agent.example.com", "bot-dev": "https://agent-dev.example.com" } }),
       })
-      expect(define(byAgent, root, "serve")).toBeUndefined()
+      expect(define(byAgent, root, "serve")).toEqual({ __VITEHUB_PUBLIC_URL__: "{}" })
       expect(() => define(publicUrlPlugin("https://agents.example.com/app"), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
+      expect(() => define(publicUrlPlugin("https://agents.example.com/?"), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
       expect(() => define(publicUrlPlugin(""), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
       expect(() => define(publicUrlPlugin("https://user:secret@agents.example.com"), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))
       expect(() => define(publicUrlPlugin("https://@agents.example.com"), root, "build")).toThrow(expect.objectContaining({ code: "VITE_HUB_PUBLIC_URL_INVALID" }))

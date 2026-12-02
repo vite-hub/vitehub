@@ -1,6 +1,7 @@
 import { commentsApiRoute, commentsRoute } from "../page.ts"
 import { Diagnostic } from "nostics"
 
+import { readCommentsGuest } from "../guest.ts"
 import { createCommentsRestRequest, createRestTransport } from "../rest-transport.ts"
 import { createCommentSendTransport } from "../send-transport.ts"
 
@@ -57,7 +58,6 @@ export interface CommentsApiError {
 
 export type ApiResult<T> = [CommentsApiError, undefined] | [undefined, T]
 
-const guestKey = "vitehub-comments-guest"
 const route = commentsApiRoute(import.meta.url)
 
 /**
@@ -68,27 +68,21 @@ export function overlayOutboxNamespace(): string {
   return backend ? backend.namespace : new URL(route, location.href).href
 }
 
-/** The guest name and id this browser chose, when the site lets guests comment. */
-export function readGuest(): { id: string, name: string } | undefined {
-  try {
-    const value: unknown = JSON.parse(localStorage.getItem(guestKey) ?? "null")
-    if (value && typeof value === "object" && "id" in value && "name" in value && typeof value.id === "string" && typeof value.name === "string") return { id: value.id, name: value.name }
-  }
-  catch {}
-}
+const send = createCommentsRestRequest({ route, guest: readCommentsGuest })
 
-export function saveGuest(name: string): { id: string, name: string } {
-  const guest = { id: readGuest()?.id ?? crypto.randomUUID(), name }
-  localStorage.setItem(guestKey, JSON.stringify(guest))
-  return guest
-}
-
-const send = createCommentsRestRequest({ route, guest: readGuest })
-
-/** The error part of an API answer, from the diagnostic that a failed request throws. */
+/**
+ * The error part of an API answer, from the diagnostic that a failed request throws.
+ * It reads the diagnostic by its shape, because the hosted entry and the tools bundle each have their own copy of the class.
+ */
 export function apiError(error: unknown): CommentsApiError {
-  if (error instanceof Diagnostic) return { code: error.code, why: error.message, ...(error.fix ? { fix: error.fix } : {}) }
-  throw error
+  if (!isDiagnostic(error)) throw error
+  return { code: error.code, why: error.message, ...(error.fix ? { fix: error.fix } : {}) }
+}
+
+function isDiagnostic(error: unknown): error is Pick<Diagnostic, "code" | "message" | "fix"> {
+  if (error instanceof Diagnostic) return true
+  if (!(error instanceof Error) || !("code" in error) || typeof error.code !== "string" || error.name !== error.code) return false
+  return !("fix" in error) || error.fix === undefined || typeof error.fix === "string"
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<ApiResult<T>> {
@@ -141,7 +135,7 @@ export interface OverlayTransportOptions {
  */
 export function createOverlayTransport(options: OverlayTransportOptions): RestTransport {
   const onAnswer = (answer: CommentsRestAnswer<unknown>) => answer.people.length && options.onPeople(answer.people)
-  const rest = backend ? backend.transport(onAnswer) : createRestTransport({ base: route.slice(0, -commentsRoute.length), guest: readGuest, onAnswer })
+  const rest = backend ? backend.transport(onAnswer) : createRestTransport({ base: route.slice(0, -commentsRoute.length), guest: readCommentsGuest, onAnswer })
   const changed = <A extends unknown[], T>(run: (...input: A) => Promise<T>) => async (...input: A): Promise<T> => {
     const value = await run(...input)
     options.onChange()

@@ -45,7 +45,7 @@ function output(part: DynamicToolUIPart) {
   <div class="flex w-full max-w-sm flex-col gap-4 text-sm">
     <Message align="end">
       <MessageContent>
-        <Bubble align="end" variant="muted">
+        <Bubble align="end" variant="soft">
           <BubbleContent>Which package managers are installed?</BubbleContent>
         </Bubble>
       </MessageContent>
@@ -61,7 +61,7 @@ function output(part: DynamicToolUIPart) {
               </TraceLine>
             </TraceCollapsibleTrigger>
             <TraceCollapsibleContent>
-              <CodeBlock size="sm" :variant="part.state === 'output-error' ? 'destructive' : 'default'">
+              <CodeBlock size="sm" :tone="part.state === 'output-error' ? 'error' : 'neutral'">
                 <CodeBlockContent wrap class="max-h-64">{{ output(part) }}</CodeBlockContent>
               </CodeBlock>
             </TraceCollapsibleContent>

@@ -1,0 +1,1823 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "4abd4e01-a904-4254-96bb-19f80000e3b7",
+  "prevIds": [
+    "665cf0a9-8fdc-4aeb-9358-096432fccdce"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "vitehub_agent_chat_stream_chunks"
+      ],
+      "writes": [
+        "s|tbl|public.vitehub_agent_chat_stream_chunks",
+        "n|tbl|public.vitehub_agent_chat_stream_chunks",
+        "e|tbl|public.vitehub_agent_chat_stream_chunks",
+        "n|rel|public.vitehub_agent_chat_stream_chunks",
+        "n|type|public.vitehub_agent_chat_stream_chunks",
+        "n|rel|public.vitehub_agent_chat_stream_chunks_pk"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "vitehub_agent_chat_streams"
+      ],
+      "writes": [
+        "s|tbl|public.vitehub_agent_chat_streams",
+        "n|tbl|public.vitehub_agent_chat_streams",
+        "e|tbl|public.vitehub_agent_chat_streams",
+        "n|rel|public.vitehub_agent_chat_streams",
+        "n|type|public.vitehub_agent_chat_streams",
+        "n|rel|public.vitehub_agent_chat_streams_pkey",
+        "n|rel|public.vitehub_agent_chat_streams_id_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "vitehub_agent_invocations_observations"
+      ],
+      "writes": [
+        "s|tbl|public.vitehub_agent_invocations_observations",
+        "n|tbl|public.vitehub_agent_invocations_observations",
+        "e|tbl|public.vitehub_agent_invocations_observations",
+        "n|rel|public.vitehub_agent_invocations_observations",
+        "n|type|public.vitehub_agent_invocations_observations",
+        "n|rel|public.vitehub_agent_invocations_observations_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "vitehub_agent_invocations"
+      ],
+      "writes": [
+        "s|tbl|public.vitehub_agent_invocations",
+        "n|tbl|public.vitehub_agent_invocations",
+        "e|tbl|public.vitehub_agent_invocations",
+        "n|rel|public.vitehub_agent_invocations",
+        "n|type|public.vitehub_agent_invocations",
+        "n|rel|public.vitehub_agent_invocations_pkey",
+        "n|rel|public.vitehub_agent_invocations_id_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "workspace_history_metadata"
+      ],
+      "writes": [
+        "s|tbl|public.workspace_history_metadata",
+        "n|tbl|public.workspace_history_metadata",
+        "e|tbl|public.workspace_history_metadata",
+        "n|rel|public.workspace_history_metadata",
+        "n|type|public.workspace_history_metadata",
+        "n|rel|public.workspace_history_metadata_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "workspace_history_objects"
+      ],
+      "writes": [
+        "s|tbl|public.workspace_history_objects",
+        "n|tbl|public.workspace_history_objects",
+        "e|tbl|public.workspace_history_objects",
+        "n|rel|public.workspace_history_objects",
+        "n|type|public.workspace_history_objects",
+        "n|rel|public.workspace_history_objects_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "workspace_history_refs"
+      ],
+      "writes": [
+        "s|tbl|public.workspace_history_refs",
+        "n|tbl|public.workspace_history_refs",
+        "e|tbl|public.workspace_history_refs",
+        "n|rel|public.workspace_history_refs",
+        "n|type|public.workspace_history_refs",
+        "n|rel|public.workspace_history_refs_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "workspace_history_revisions"
+      ],
+      "writes": [
+        "s|tbl|public.workspace_history_revisions",
+        "n|tbl|public.workspace_history_revisions",
+        "e|tbl|public.workspace_history_revisions",
+        "n|rel|public.workspace_history_revisions",
+        "n|type|public.workspace_history_revisions",
+        "n|rel|public.workspace_history_revisions_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "workspace_history_workspaces"
+      ],
+      "writes": [
+        "s|tbl|public.workspace_history_workspaces",
+        "n|tbl|public.workspace_history_workspaces",
+        "e|tbl|public.workspace_history_workspaces",
+        "n|rel|public.workspace_history_workspaces",
+        "n|type|public.workspace_history_workspaces",
+        "n|rel|public.workspace_history_workspaces_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "vitehub_agent_chat_streams",
+        "vitehub_agent_chat_streams_latest"
+      ],
+      "writes": [
+        "s|idx|public.vitehub_agent_chat_streams_latest",
+        "n|idx|public.vitehub_agent_chat_streams_latest",
+        "e|idx|public.vitehub_agent_chat_streams_latest",
+        "n|rel|public.vitehub_agent_chat_streams_latest"
+      ],
+      "reads": [
+        "n|tbl|public.vitehub_agent_chat_streams",
+        "n|sch|public",
+        "n|col|public.vitehub_agent_chat_streams.latest",
+        "n|col|public.vitehub_agent_chat_streams.sequence"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "vitehub_agent_chat_streams",
+        "vitehub_agent_chat_streams_expires_at"
+      ],
+      "writes": [
+        "s|idx|public.vitehub_agent_chat_streams_expires_at",
+        "n|idx|public.vitehub_agent_chat_streams_expires_at",
+        "e|idx|public.vitehub_agent_chat_streams_expires_at",
+        "n|rel|public.vitehub_agent_chat_streams_expires_at"
+      ],
+      "reads": [
+        "n|tbl|public.vitehub_agent_chat_streams",
+        "n|sch|public",
+        "n|col|public.vitehub_agent_chat_streams.expires_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "vitehub_agent_invocations_observations",
+        "vitehub_agent_invocations_observations_invocation"
+      ],
+      "writes": [
+        "s|idx|public.vitehub_agent_invocations_observations_invocation",
+        "n|idx|public.vitehub_agent_invocations_observations_invocation",
+        "e|idx|public.vitehub_agent_invocations_observations_invocation",
+        "n|rel|public.vitehub_agent_invocations_observations_invocation"
+      ],
+      "reads": [
+        "n|tbl|public.vitehub_agent_invocations_observations",
+        "n|sch|public",
+        "n|col|public.vitehub_agent_invocations_observations.invocation_sequence",
+        "n|col|public.vitehub_agent_invocations_observations.position"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "vitehub_agent_invocations",
+        "vitehub_agent_invocations_status_sequence"
+      ],
+      "writes": [
+        "s|idx|public.vitehub_agent_invocations_status_sequence",
+        "n|idx|public.vitehub_agent_invocations_status_sequence",
+        "e|idx|public.vitehub_agent_invocations_status_sequence",
+        "n|rel|public.vitehub_agent_invocations_status_sequence"
+      ],
+      "reads": [
+        "n|tbl|public.vitehub_agent_invocations",
+        "n|sch|public",
+        "n|col|public.vitehub_agent_invocations.status",
+        "n|col|public.vitehub_agent_invocations.sequence"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "vitehub_agent_invocations",
+        "vitehub_agent_invocations_status_updated_at"
+      ],
+      "writes": [
+        "s|idx|public.vitehub_agent_invocations_status_updated_at",
+        "n|idx|public.vitehub_agent_invocations_status_updated_at",
+        "e|idx|public.vitehub_agent_invocations_status_updated_at",
+        "n|rel|public.vitehub_agent_invocations_status_updated_at"
+      ],
+      "reads": [
+        "n|tbl|public.vitehub_agent_invocations",
+        "n|sch|public",
+        "n|col|public.vitehub_agent_invocations.status",
+        "n|col|public.vitehub_agent_invocations.updated_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "vitehub_agent_invocations",
+        "vitehub_agent_invocations_agent_name_sequence"
+      ],
+      "writes": [
+        "s|idx|public.vitehub_agent_invocations_agent_name_sequence",
+        "n|idx|public.vitehub_agent_invocations_agent_name_sequence",
+        "e|idx|public.vitehub_agent_invocations_agent_name_sequence",
+        "n|rel|public.vitehub_agent_invocations_agent_name_sequence"
+      ],
+      "reads": [
+        "n|tbl|public.vitehub_agent_invocations",
+        "n|sch|public",
+        "n|col|public.vitehub_agent_invocations.agent_name",
+        "n|col|public.vitehub_agent_invocations.sequence"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "workspace_history_revisions",
+        "workspace_history_timeline"
+      ],
+      "writes": [
+        "s|idx|public.workspace_history_timeline",
+        "n|idx|public.workspace_history_timeline",
+        "e|idx|public.workspace_history_timeline",
+        "n|rel|public.workspace_history_timeline"
+      ],
+      "reads": [
+        "n|tbl|public.workspace_history_revisions",
+        "n|sch|public",
+        "n|col|public.workspace_history_revisions.workspace",
+        "n|col|public.workspace_history_revisions.ref",
+        "n|col|public.workspace_history_revisions.committed",
+        "n|col|public.workspace_history_revisions.sequence"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "vitehub_agent_chat_stream_chunks"
+      ],
+      "writes": [
+        "s|fk|public.vitehub_agent_chat_stream_chunks.vitehub_agent_chat_stream_chunks_stream_fk",
+        "n|fk|public.vitehub_agent_chat_stream_chunks.vitehub_agent_chat_stream_chunks_stream_fk",
+        "e|fk|public.vitehub_agent_chat_stream_chunks.vitehub_agent_chat_stream_chunks_stream_fk",
+        "n|con|public.vitehub_agent_chat_stream_chunks.vitehub_agent_chat_stream_chunks_stream_fk"
+      ],
+      "reads": [
+        "n|tbl|public.vitehub_agent_chat_stream_chunks",
+        "n|sch|public",
+        "n|tbl|public.vitehub_agent_chat_streams",
+        "n|sch|public",
+        "n|col|public.vitehub_agent_chat_stream_chunks.stream",
+        "n|col|public.vitehub_agent_chat_streams.sequence",
+        "e|uniqueness|public.vitehub_agent_chat_streams.sequence"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "vitehub_agent_invocations_observations"
+      ],
+      "writes": [
+        "s|fk|public.vitehub_agent_invocations_observations.vitehub_agent_invocations_observations_invocation_fk",
+        "n|fk|public.vitehub_agent_invocations_observations.vitehub_agent_invocations_observations_invocation_fk",
+        "e|fk|public.vitehub_agent_invocations_observations.vitehub_agent_invocations_observations_invocation_fk",
+        "n|con|public.vitehub_agent_invocations_observations.vitehub_agent_invocations_observations_invocation_fk"
+      ],
+      "reads": [
+        "n|tbl|public.vitehub_agent_invocations_observations",
+        "n|sch|public",
+        "n|tbl|public.vitehub_agent_invocations",
+        "n|sch|public",
+        "n|col|public.vitehub_agent_invocations_observations.invocation_sequence",
+        "n|col|public.vitehub_agent_invocations.sequence",
+        "e|uniqueness|public.vitehub_agent_invocations.sequence"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "vitehub_agent_chat_stream_chunks",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "vitehub_agent_chat_streams",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "vitehub_agent_invocations_observations",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "vitehub_agent_invocations",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "workspace_history_metadata",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "workspace_history_objects",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "workspace_history_refs",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "workspace_history_revisions",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "workspace_history_workspaces",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_stream_chunks",
+        "name": "stream",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_stream_chunks",
+        "name": "position",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_stream_chunks",
+        "name": "data",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_streams",
+        "name": "sequence",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": {
+          "type": "always",
+          "name": "vitehub_agent_chat_streams_sequence_seq",
+          "increment": "1",
+          "startWith": "1",
+          "minValue": "1",
+          "maxValue": "9223372036854775807",
+          "cache": 1,
+          "cycle": false
+        },
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_streams",
+        "name": "id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_streams",
+        "name": "latest",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_streams",
+        "name": "state",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_streams",
+        "name": "status",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "200",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_streams",
+        "name": "status_text",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "''",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_streams",
+        "name": "headers",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_streams",
+        "name": "has_body",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_streams",
+        "name": "error",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_streams",
+        "name": "alive_at",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_streams",
+        "name": "expires_at",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations_observations",
+        "name": "position",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": {
+          "type": "always",
+          "name": "vitehub_agent_invocations_observations_position_seq",
+          "increment": "1",
+          "startWith": "1",
+          "minValue": "1",
+          "maxValue": "9223372036854775807",
+          "cache": 1,
+          "cycle": false
+        },
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations_observations",
+        "name": "invocation_sequence",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations_observations",
+        "name": "name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations_observations",
+        "name": "observation",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "sequence",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": {
+          "type": "always",
+          "name": "vitehub_agent_invocations_sequence_seq",
+          "increment": "1",
+          "startWith": "1",
+          "minValue": "1",
+          "maxValue": "9223372036854775807",
+          "cache": 1,
+          "cycle": false
+        },
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "status",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "agent_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "trace_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "search",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "summary",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "capability_ids",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "triggered_by",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "updated_at",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "record",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "revision",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "claim_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "claim_token",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "claim_expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_metadata",
+        "name": "workspace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_metadata",
+        "name": "key",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_metadata",
+        "name": "value",
+        "type": "json",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_objects",
+        "name": "workspace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_objects",
+        "name": "digest",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_objects",
+        "name": "size",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_refs",
+        "name": "workspace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_refs",
+        "name": "ref",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_refs",
+        "name": "head",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_refs",
+        "name": "sequence",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_revisions",
+        "name": "workspace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_revisions",
+        "name": "id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_revisions",
+        "name": "ref",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_revisions",
+        "name": "parent_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_revisions",
+        "name": "sequence",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_revisions",
+        "name": "created_at",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_revisions",
+        "name": "message",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_revisions",
+        "name": "metadata",
+        "type": "json",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_revisions",
+        "name": "files",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_revisions",
+        "name": "bytes",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_revisions",
+        "name": "entries",
+        "type": "json",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_revisions",
+        "name": "file_index",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_revisions",
+        "name": "committed",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_workspaces",
+        "name": "workspace",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_workspaces",
+        "name": "deleted",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_streams",
+        "name": "vitehub_agent_chat_streams_latest",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "latest",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "sequence",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_streams",
+        "name": "vitehub_agent_chat_streams_expires_at",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "expires_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations_observations",
+        "name": "vitehub_agent_invocations_observations_invocation",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "invocation_sequence",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "position",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "vitehub_agent_invocations_status_sequence",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "status",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "sequence",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "vitehub_agent_invocations_status_updated_at",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "status",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "updated_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "vitehub_agent_invocations_agent_name_sequence",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "agent_name",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "sequence",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_revisions",
+        "name": "workspace_history_timeline",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "workspace",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "ref",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "committed",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "sequence",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_stream_chunks",
+        "name": "vitehub_agent_chat_stream_chunks_stream_fk",
+        "nameExplicit": true,
+        "columns": [
+          "stream"
+        ],
+        "schemaTo": "public",
+        "tableTo": "vitehub_agent_chat_streams",
+        "columnsTo": [
+          "sequence"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations_observations",
+        "name": "vitehub_agent_invocations_observations_invocation_fk",
+        "nameExplicit": true,
+        "columns": [
+          "invocation_sequence"
+        ],
+        "schemaTo": "public",
+        "tableTo": "vitehub_agent_invocations",
+        "columnsTo": [
+          "sequence"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_stream_chunks",
+        "name": "vitehub_agent_chat_stream_chunks_pk",
+        "columns": [
+          "stream",
+          "position"
+        ],
+        "nameExplicit": true,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_metadata",
+        "name": "workspace_history_metadata_pkey",
+        "columns": [
+          "workspace",
+          "key"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_objects",
+        "name": "workspace_history_objects_pkey",
+        "columns": [
+          "workspace",
+          "digest"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_refs",
+        "name": "workspace_history_refs_pkey",
+        "columns": [
+          "workspace",
+          "ref"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_revisions",
+        "name": "workspace_history_revisions_pkey",
+        "columns": [
+          "workspace",
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_streams",
+        "name": "vitehub_agent_chat_streams_pkey",
+        "columns": [
+          "sequence"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations_observations",
+        "name": "vitehub_agent_invocations_observations_pkey",
+        "columns": [
+          "position"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "vitehub_agent_invocations_pkey",
+        "columns": [
+          "sequence"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "workspace_history_workspaces",
+        "name": "workspace_history_workspaces_pkey",
+        "columns": [
+          "workspace"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_chat_streams",
+        "name": "vitehub_agent_chat_streams_id_key",
+        "nameExplicit": false,
+        "columns": [
+          "id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "vitehub_agent_invocations_id_key",
+        "nameExplicit": false,
+        "columns": [
+          "id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    }
+  ]
+}

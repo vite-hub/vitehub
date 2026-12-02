@@ -21,7 +21,7 @@ async function projectWithDeclaration(policy: RateLimitPolicy = { limit: 10, win
   const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-bindings-"))
   roots.push(root)
   return {
-    declarations: [{ name: "upload", policy, source: { column: 1, file: join(root, "src", "upload.ts"), line: 1 } }],
+    declarations: [{ guard: "requireRateLimit" as const, name: "upload", policy, source: { column: 1, file: join(root, "src", "upload.ts"), line: 1 } }],
     root,
   }
 }
@@ -85,8 +85,8 @@ describe("Cloudflare Rate Limit bindings", () => {
     roots.push(root)
     const source = { column: 1, file: join(root, "tutor.ts"), line: 1 }
     await writeRateLimitManifest(root, [
-      { name: "tutor", policy: { limit: 5, window: "1d" }, source },
-      { name: "upload", policy: { limit: 10, window: "1m" }, source },
+      { guard: "requireRateLimit", name: "tutor", policy: { limit: 5, window: "1d" }, source },
+      { guard: "requireRateLimit", name: "upload", policy: { limit: 10, window: "1m" }, source },
     ], "cloudflare")
 
     const manifest = JSON.parse(await readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8"))

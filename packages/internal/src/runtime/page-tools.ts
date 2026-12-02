@@ -1,6 +1,6 @@
 import { pageToolsHtmlTransform, scriptPolicyNonce } from "./page-tools-html.ts"
 import { readViteHubPageAccount, viteHubBasePath, viteHubPageSessionPath, viteHubPageToolsAssets, viteHubPageToolsCookie, viteHubPageToolsHintCookie, viteHubPageToolsInlineScript, viteHubPageToolsLoader, viteHubPageToolsMarker, viteHubPageToolsQuery, viteHubPageToolsWanted, withViteHubBase } from "./page-tools-shared.ts"
-import { forwardedRequestOrigin, matchesPublicOrigin } from "./request-origin.ts"
+import { applicationRequestOrigin, matchesPublicOrigin } from "./request-origin.ts"
 
 import type { ViteHubPageAccount, ViteHubPageSession, ViteHubPageToolInfo } from "./page-tools-shared.ts"
 
@@ -47,7 +47,7 @@ interface PageToolsState {
   installed: WeakSet<object>
   bases: WeakMap<object, string>
   // Optional: a copy of this module from an older release may have made the slot without it.
-  origins?: WeakMap<object, readonly string[]>
+  origins?: WeakMap<object, readonly string[] | (() => readonly string[])>
   grants?: Map<string, ViteHubPageGrant>
   siteVisitor?: ViteHubSiteVisitorReader
   // Optional: a copy of this module from an older release may have made the slot without it.
@@ -164,7 +164,8 @@ export function viteHubSiteVisitorReader(): ViteHubSiteVisitorReader | undefined
 
 /** Whether the app serves its page tools on the origin of the request. Every origin counts for an app without `origins`. */
 function servesOrigin(nitroApp: object, request: Request): boolean {
-  return matchesPublicOrigin(request, state().origins?.get(nitroApp) ?? [])
+  const origins = state().origins?.get(nitroApp) ?? []
+  return matchesPublicOrigin(request, typeof origins === "function" ? origins() : origins)
 }
 
 /** The path of a URL below the app base. A path outside the base stays as it is. */
@@ -226,7 +227,7 @@ export async function respondViteHubPageSession(nitroApp: object, request: Reque
     return sessionResponse({ error: { code: "VITEHUB_PAGE_TOOLS_METHOD", why: "The page tools session accepts GET only." } }, { status: 405 })
   }
   const origin = request.headers.get("origin")
-  if ((origin && origin !== forwardedRequestOrigin(request)) || request.headers.get("sec-fetch-site") === "cross-site") {
+  if ((origin && origin !== applicationRequestOrigin(request)) || request.headers.get("sec-fetch-site") === "cross-site") {
     return sessionResponse({ error: { code: "VITEHUB_PAGE_TOOLS_CROSS_ORIGIN", why: "The page tools session answers the site's own pages only." } }, { status: 403 })
   }
   if (!servesOrigin(nitroApp, request)) {
@@ -390,10 +391,10 @@ export interface ViteHubPageToolsInstallOptions {
   base?: string
   /**
    * The origins that serve the page tools, such as `["https://shop.example.com"]` from `vitehub({ publicUrl })`. Pages
-   * on another hostname of the same deployment get no pill, and the page tools route answers 404 there. Default: every
-   * origin.
+   * on another hostname of the same deployment get no pill, and the page tools route answers 404 there. A function is
+   * called for each request, so it can read the bindings of a Cloudflare Worker. Default: every origin.
    */
-  origins?: readonly string[]
+  origins?: readonly string[] | (() => readonly string[])
 }
 
 /**

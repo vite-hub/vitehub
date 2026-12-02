@@ -3,9 +3,10 @@ import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { applyD1MigrationFiles, readD1LedgerOf } from "../internal/d1-ledger.ts"
 import { hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchHubMigrations, matchLedger, matchRenamedRows, numberMigrationFolders, toLedgerRow } from "../internal/migration-ledger.ts"
-import { withoutNewTableDataLoss } from "../internal/migration-sql.ts"
+import { splitSqlStatements, withoutNewTableDataLoss } from "../internal/migration-sql.ts"
 import { createPostgresLedger, defaultLedgerSchema, postgresLedgerTable, quotePostgresName, sqlString } from "../internal/postgres-ledger.ts"
 import { matchSqliteRecordedHistory, quoteSqliteIdentifier, recordedLedgerTables, sqliteMigrationsTable as migrationsTable } from "../internal/sqlite-ledger.ts"
+import { isFileBackedWasmSqliteClient } from "./wasm-sqlite-files.ts"
 
 import type { D1Ledger } from "../internal/d1-ledger.ts"
 import type { LedgerMatch, LedgerMigration, LedgerRow, NamedMigration } from "../internal/migration-ledger.ts"
@@ -246,9 +247,10 @@ export async function migrateOnStart(databases: StartMigrationDatabase[], option
   const postgres = databases.filter(database => database.dialect === "postgresql").map((database): PostgresTarget => {
     const value: unknown = Reflect.get(Object(database.db), "$client")
     if (isPostgresClient(value)) return { client: value, database }
+    if (isDrizzlePostgresPool(value)) return { client: toDrizzlePostgresMigrationClient(value), database }
     if (isNodePostgresPool(value)) return { client: toPostgresMigrationClient(value), database }
     if (isPgliteClient(value)) return { client: toPgliteMigrationClient(value), createSchema: true, database, key: pgliteKey(value) }
-    throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "Its client is not postgres.js, a node-postgres Pool, or PGlite." })
+    throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "Its client is not postgres.js, a node-postgres Pool, a Drizzle Postgres Pool, or PGlite." })
   })
   // The SQLite files change only after every Postgres database passed its check under the lock.
   await migratePostgres(postgres, {
@@ -383,6 +385,26 @@ export function ensureDatabaseMigrations(context: EnsureMigrationsContext, names
   return Promise.all(selected.map(name => runs.get(name))).then(() => undefined)
 }
 
+/**
+ * Applies the pending migrations when the server starts. It migrates `names`, and each of `localNames` whose client is a
+ * SQLite file on this machine. Remote libSQL, in-memory databases, and clients that cannot open are skipped.
+ */
+export async function ensureStartDatabaseMigrations(context: EnsureMigrationsContext, names: readonly string[], localNames: readonly string[] = []): Promise<void> {
+  const selected = [...names]
+  for (const name of localNames) {
+    if (!Object.hasOwn(context.databases, name)) continue
+    try {
+      const client: unknown = Reflect.get(Object(context.databases[name]!.db), "$client")
+      if (!isLibsqlClient(client) || client.protocol !== "file") continue
+      if (await readMainSqliteFile(client) || isFileBackedWasmSqliteClient(client)) selected.push(name)
+    }
+    catch {
+      // The first query reports the missing or invalid connection, as it does without migrate on start.
+    }
+  }
+  return ensureDatabaseMigrations(context, selected)
+}
+
 function isLocalClient(client: unknown) {
   return (isLibsqlClient(client) && client.protocol === "file") || (!isPostgresClient(client) && !isNodePostgresPool(client) && isPgliteClient(client))
 }
@@ -422,6 +444,12 @@ export async function ensureLocalDatabaseMigrations(context: EnsureMigrationsCon
   }
 }
 
+async function readMainSqliteFile(client: LibsqlMigrationClient): Promise<string> {
+  const files = await client.execute("PRAGMA database_list")
+  const file = Array.from(files.rows).find(row => row[1] === "main")?.[2]
+  return typeof file === "string" ? file : ""
+}
+
 async function planSqlite(databases: StartMigrationDatabase[], options: MigrateOnStartOptions): Promise<StartMigrationPlan[]> {
   const plans = new Map<string | LibsqlMigrationClient, StartMigrationPlan>()
   for (const database of databases) {
@@ -431,14 +459,13 @@ async function planSqlite(databases: StartMigrationDatabase[], options: MigrateO
       throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: `It uses ${target}.` })
     }
     // Separate clients and URL spellings can open the same file. SQLite reports the actual main database path.
-    const files = await client.execute("PRAGMA database_list")
-    const file = Array.from(files.rows).find(row => row[1] === "main")?.[2]
-    if (options.backup && (typeof file !== "string" || !file)) {
+    const file = await readMainSqliteFile(client)
+    if (options.backup && !file) {
       throw databaseErrorDiagnostics.DATABASE_MIGRATION_BACKUP_UNSUPPORTED({ database: database.name, problem: "It is in memory." })
     }
     // In-memory databases have no file path and belong only to their client.
-    const target = typeof file === "string" && file ? file : client
-    const plan = plans.get(target) ?? { client, databases: [], file: typeof file === "string" ? file : "", pending: [], upgrade: [] }
+    const target = file || client
+    const plan = plans.get(target) ?? { client, databases: [], file, pending: [], upgrade: [] }
     plan.databases.push(database)
     plans.set(target, plan)
   }
@@ -581,6 +608,54 @@ export function toPostgresMigrationClient(pool: NodePostgresPool): PostgresMigra
     reserve: async () => {
       const client = await pool.connect()
       return { ...nodePostgresSql(client), release: error => client.release(error) }
+    },
+  }
+}
+
+interface DrizzlePostgresQueryable {
+  query: (query: string, parameters: Array<number | string>, options: { mode: "object" }) => PromiseLike<{ rows: Array<Record<string, unknown>> }>
+}
+
+export interface DrizzlePostgresPool extends DrizzlePostgresQueryable {
+  begin: <T>(run: (connection: DrizzlePostgresQueryable) => Promise<T>) => Promise<T>
+  connect: () => Promise<{ client: DrizzlePostgresQueryable, release: () => void }>
+  execute: (query: string) => Promise<unknown>
+}
+
+function isDrizzlePostgresPool(value: unknown): value is DrizzlePostgresPool {
+  return typeof value === "object" && value !== null
+    && typeof Reflect.get(value, "begin") === "function"
+    && typeof Reflect.get(value, "connect") === "function"
+    && typeof Reflect.get(value, "execute") === "function"
+    && typeof Reflect.get(value, "query") === "function"
+}
+
+/**
+ * Drizzle's driver sends each query as a prepared statement, which holds one SQL statement. A migration part without
+ * `--> statement-breakpoint` can hold several, like with postgres.js, so a query without parameters runs its
+ * statements one by one, on the same connection and in the same transaction. It returns the rows of the last one.
+ */
+function drizzlePostgresSql(queryable: DrizzlePostgresQueryable): PostgresMigrationSql {
+  const run = async (query: string, parameters: Array<number | string>) => (await queryable.query(query, parameters, { mode: "object" })).rows
+  return {
+    unsafe: async (query, parameters = []) => {
+      const statements = parameters.length ? [] : splitSqlStatements(query, "postgresql")
+      if (statements.length < 2) return run(query, parameters)
+      let rows: Array<Record<string, unknown>> = []
+      for (const statement of statements) rows = await run(statement, [])
+      return rows
+    },
+  }
+}
+
+/** Runs migrations on a Pool of Drizzle's Postgres driver. */
+export function toDrizzlePostgresMigrationClient(pool: DrizzlePostgresPool): PostgresMigrationClient {
+  return {
+    ...drizzlePostgresSql(pool),
+    begin: run => pool.begin(connection => run(drizzlePostgresSql(connection))),
+    reserve: async () => {
+      const { client, release } = await pool.connect()
+      return { ...drizzlePostgresSql(client), release: () => release() }
     },
   }
 }

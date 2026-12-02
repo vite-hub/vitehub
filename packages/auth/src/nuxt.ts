@@ -12,6 +12,7 @@ import { AUTH_VITE_PLUGIN_NAME, createAuthNitroConfig, hubAuth, resolveAuthViteC
 import { authAbilitiesCandidates } from "./discovery.ts"
 
 import type { AuthPageGuardConfig, AuthPages } from "./nuxt-types.ts"
+import type { AuthRole } from "./roles.ts"
 import type { AuthOptions } from "./types.ts"
 import type { EnvVitePlugin } from "@vite-hub/env/vite"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
@@ -108,15 +109,34 @@ function resolveBetterAuthVueClient(): string | undefined {
 /**
  * Attaches the page guard to the pages of `access.pages` with the `appMiddleware` route rule. Nuxt runs it on the server
  * render and on navigation in the browser. Nuxt merges the rules of all matching patterns and the most specific pattern
- * wins, so each rule sets both modes: `false` and a narrower other mode remove the mode of a wider pattern.
- * `assertAuthPages()` accepts only the patterns that keep this order.
+ * wins, so each rule sets every mode: `false` and a narrower other mode remove the mode of a wider pattern.
+ * `assertAuthPages()` accepts only the patterns that keep this order. A `{ role }` value gets the middleware
+ * `vitehub-auth-role-<i>`, where `i` is the index of its role in `pageRoles`.
  */
-function guardPages(routeRules: NonNullable<NuxtLike["options"]["routeRules"]>, pages: AuthPages): void {
+function guardPages(routeRules: NonNullable<NuxtLike["options"]["routeRules"]>, pages: AuthPages, pageRoles: readonly AuthRole[]): void {
   for (const [path, mode] of Object.entries(pages)) {
     const rule = routeRules[path] ??= {}
+    const role = typeof mode === "object" ? pageRoleIndex(pageRoles, mode.role) : -1
     // Keep the middleware that the app attaches to the same pattern.
-    rule.appMiddleware = { ...appMiddlewareRecord(rule.appMiddleware), "vitehub-auth-user": mode === "user", "vitehub-auth-guest": mode === "guest" }
+    rule.appMiddleware = {
+      ...appMiddlewareRecord(rule.appMiddleware),
+      "vitehub-auth-user": mode === "user",
+      "vitehub-auth-guest": mode === "guest",
+      ...Object.fromEntries(pageRoles.map((_, index) => [`vitehub-auth-role-${index}`, index === role])),
+    }
   }
+}
+
+function pageRoleIndex(pageRoles: readonly AuthRole[], role: AuthRole): number {
+  return pageRoles.findIndex(other => JSON.stringify(other) === JSON.stringify(role))
+}
+
+function pageRolesOf(pages: AuthPages | undefined): AuthRole[] {
+  const roles: AuthRole[] = []
+  for (const mode of Object.values(pages ?? {})) {
+    if (typeof mode === "object" && pageRoleIndex(roles, mode.role) < 0) roles.push(mode.role)
+  }
+  return roles
 }
 
 /** `appMiddleware` as a record. Nuxt reads a name or a list as `{ [name]: true }`. */
@@ -232,14 +252,16 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
   const signInPage = signIn && "provider" in signIn ? null : signIn?.page ?? "/login"
   nuxt.options.runtimeConfig ??= {}
   nuxt.options.runtimeConfig.public ??= {}
+  const accessPages = authConfig?.access.pages
+  const pageRoles = pageRolesOf(accessPages)
   nuxt.options.runtimeConfig.public.vitehubAuth = resolveAuthOptions() === false ? false : {
     basePath: authConfig?.basePath ?? "/api/auth",
     signInPage,
     afterSignIn: authConfig?.access.afterSignIn ?? "/",
+    ...pageRoles.length ? { pageRoles } : {},
   } satisfies AuthPageGuardConfig
-  const accessPages = authConfig?.access.pages
   if (accessPages) {
-    guardPages(nuxt.options.routeRules ??= {}, accessPages)
+    guardPages(nuxt.options.routeRules ??= {}, accessPages, pageRoles)
     // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- `NuxtLike` types only the hook that every caller passes; Nuxt calls `pages:resolved` before it merges the rules of the pages, and nuxt.test.ts checks it.
     if (nuxt.hook) (nuxt.hook as unknown as (name: "pages:resolved", handler: (pages: PageWithRules[]) => Promise<void>) => void)("pages:resolved", async (pages) => {
       const { vueRouterToRou3 } = await import("unrouting")

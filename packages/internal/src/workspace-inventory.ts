@@ -18,7 +18,7 @@ function readPackageManifest(path: string): PackageManifest {
 }
 
 function isViteHubPackageName(name: string | undefined): name is string {
-  return name === "vite-hub" || Boolean(name?.startsWith("@vite-hub/"))
+  return name === "vite-hub" || name === "create-vitehub" || Boolean(name?.startsWith("@vite-hub/"))
 }
 
 export function listWorkspacePackageInfos(workspaceRoot: string): WorkspacePackageInfo[] {

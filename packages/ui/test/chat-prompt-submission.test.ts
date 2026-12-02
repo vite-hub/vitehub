@@ -4,9 +4,12 @@ import type { ChatStatus, FileUIPart } from "ai";
 import UButton from "@nuxt/ui/components/Button.vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { h } from "vue";
-import { PromptInput } from "../src/components/prompt-input.ts";
-import * as attachments from "../src/composables/attachments.ts";
+import { type DefineComponent, h } from "vue";
+import * as attachments from "../registry/prompt-input/files.ts";
+import { PromptInput as PromptInputSFC, PromptInputAttach, PromptInputSubmit, PromptInputTextarea } from "../src/components/prompt-input.ts";
+import type { PromptInputProps } from "../registry/prompt-input/types.ts";
+
+const PromptInput = PromptInputSFC as DefineComponent<PromptInputProps>;
 
 const filePart: FileUIPart = {
   filename: "notes.txt",
@@ -38,11 +41,13 @@ afterEach(() => vi.restoreAllMocks());
 describe("PromptInput submission with Nuxt UI", () => {
   it("blocks custom submit buttons and form submission while read-only, then resumes", async () => {
     const wrapper = mount(PromptInput, {
-      // Native submit-button clicks only submit forms connected to the document.
       attachTo: document.body,
-      props: { attachments: false, modelValue: "Sending", readonly: true },
+      props: { modelValue: "Sending", readonly: true },
       slots: {
-        submit: ({ canSubmit }) => h("button", { disabled: !canSubmit, type: "submit" }, "Publish"),
+        default: ({ canSubmit }: { canSubmit: boolean }) => [
+          h(PromptInputTextarea),
+          h("button", { disabled: !canSubmit, type: "submit" }, "Publish"),
+        ],
       },
     });
 
@@ -96,7 +101,7 @@ describe("PromptInput submission with Nuxt UI", () => {
       expect(wrapper.emitted("submit")).toBeUndefined();
       expect(wrapper.get("textarea").element.value).toBe("Read these notes");
 
-      const event = status === "error" ? "reload" : "stop";
+      const event = status === "error" ? "retry" : "stop";
       const label = status === "error" ? "Retry prompt" : "Stop response";
       await wrapper.get(`button[aria-label="${label}"]`).trigger("click");
       expect(wrapper.emitted(event)).toHaveLength(1);
@@ -205,11 +210,37 @@ describe("PromptInput submission with Nuxt UI", () => {
     pending.reject(error);
     await flushPromises();
 
-    expect(wrapper.emitted("error")).toEqual([[error]]);
+    expect(wrapper.emitted("error")).toEqual([[{ error }]]);
     expect(wrapper.emitted("update:files")).toBeUndefined();
     expect(wrapper.get('button[aria-label="Send prompt"]').attributes("disabled")).toBeUndefined();
     await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
     expect(wrapper.emitted("submit")).toEqual([[{ text: "Read these notes", files: [filePart] }]]);
+    wrapper.unmount();
+  });
+
+  it("keeps the custom submit icon mounted while a file is preparing", async () => {
+    const pending = Promise.withResolvers<FileUIPart>();
+    vi.spyOn(attachments, "fileToUIPart").mockReturnValue(pending.promise);
+    const wrapper = mount(PromptInput, {
+      props: { modelValue: "Read these notes" },
+      slots: {
+        default: () => [
+          h(PromptInputAttach),
+          h(PromptInputSubmit, {}, { default: ({ preparing }: { preparing: boolean }) => h("span", preparing ? "Preparing" : "Send") }),
+        ],
+      },
+    });
+    const button = wrapper.get('button[aria-label="Send prompt"]');
+    expect(button.text()).toBe("Send");
+
+    await pickFile(wrapper);
+    expect(button.text()).toBe("Preparing");
+    expect(button.element).toHaveProperty("disabled", true);
+
+    pending.resolve(filePart);
+    await flushPromises();
+    expect(button.text()).toBe("Send");
+    expect(button.element).toHaveProperty("disabled", false);
     wrapper.unmount();
   });
 
@@ -224,7 +255,7 @@ describe("PromptInput submission with Nuxt UI", () => {
       const button = wrapper.get(`button[aria-label="${label}"]`);
       expect(button.attributes("disabled")).toBeUndefined();
       await button.trigger("click");
-      expect(wrapper.emitted(status === "error" ? "reload" : "stop")).toHaveLength(1);
+      expect(wrapper.emitted(status === "error" ? "retry" : "stop")).toHaveLength(1);
       pending.resolve(filePart);
       await flushPromises();
       wrapper.unmount();

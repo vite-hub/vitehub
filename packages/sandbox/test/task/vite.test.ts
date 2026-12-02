@@ -1785,7 +1785,7 @@ describe("hubSandboxTask", () => {
         write: false,
       },
       configFile: false,
-      resolve: { alias: providerImportAliases, preserveSymlinks: true },
+      resolve: { alias: providerImportAliases, preserveSymlinks: provider === "cloudflare" },
       root: rootDir,
     })
 

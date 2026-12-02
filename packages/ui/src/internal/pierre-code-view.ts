@@ -15,6 +15,7 @@ import {
 import {
   computed,
   defineComponent,
+  type ExtractPublicPropTypes,
   h,
   onBeforeUnmount,
   shallowRef,
@@ -31,14 +32,18 @@ const selectedLinesProp = {
 
 const scrollToSelectedLinesProp = { default: false, type: Boolean };
 
-// Pierre can keep the previous source rendered while a replacement's highlighter loads.
 class SelectionFileModel extends PierreFileModel<unknown> {
   isSourceRendered() {
     const file = this.getWorkingFile();
     const rendered = this.getRenderedFile();
     if (!file || !rendered) return false;
-    if (file.cacheKey != null || rendered.cacheKey != null) return file.cacheKey === rendered.cacheKey;
-    return file.name === rendered.name && file.contents === rendered.contents && file.lang === rendered.lang;
+    if (file.cacheKey != null || rendered.cacheKey != null)
+      return file.cacheKey === rendered.cacheKey;
+    return (
+      file.name === rendered.name &&
+      file.contents === rendered.contents &&
+      file.lang === rendered.lang
+    );
   }
 }
 
@@ -64,19 +69,21 @@ function useOwnerRender() {
   };
 }
 
-function sameDiffSource(diff: FileDiffMetadata | undefined, rendered: FileDiffMetadata | undefined) {
+function sameDiffSource(
+  diff: FileDiffMetadata | undefined,
+  rendered: FileDiffMetadata | undefined,
+) {
   return diff === rendered || (diff?.cacheKey != null && diff.cacheKey === rendered?.cacheKey);
 }
 
-/**
- * Centers `row` in the nearest ancestor of the view that scrolls, else in the page. `scrollIntoView` alone also moves
- * each `overflow: hidden` ancestor, such as an app shell.
- */
 function scrollToRow(host: HTMLElement, row: HTMLElement) {
   let scroller: HTMLElement | null = host;
   while (
     scroller &&
-    !(/auto|scroll|overlay/.test(getComputedStyle(scroller).overflowY) && scroller.scrollHeight > scroller.clientHeight)
+    !(
+      /auto|scroll|overlay/.test(getComputedStyle(scroller).overflowY) &&
+      scroller.scrollHeight > scroller.clientHeight
+    )
   )
     scroller = scroller.parentElement;
   if (!scroller || scroller === document.body || scroller === document.documentElement) {
@@ -84,13 +91,10 @@ function scrollToRow(host: HTMLElement, row: HTMLElement) {
     return;
   }
   const rect = row.getBoundingClientRect();
-  scroller.scrollTop += rect.top - scroller.getBoundingClientRect().top - (scroller.clientHeight - rect.height) / 2;
+  scroller.scrollTop +=
+    rect.top - scroller.getBoundingClientRect().top - (scroller.clientHeight - rect.height) / 2;
 }
 
-/**
- * Scrolls the first selected line into view, once for each new range or `source`. Pierre marks the selected rows in a
- * later frame and renders the file after its highlighter loads, so this waits for the row of the new selection.
- */
 function createSelectionScroll(getHost: () => HTMLElement | null, isSourceRendered: () => boolean) {
   let key: readonly unknown[] | undefined;
   let observer: MutationObserver | undefined;
@@ -104,7 +108,11 @@ function createSelectionScroll(getHost: () => HTMLElement | null, isSourceRender
     const host = getHost();
     const root = host?.shadowRoot;
     key = root ? next : undefined;
-    if (next && previous?.length === next.length && next.every((value, index) => Object.is(value, previous[index])))
+    if (
+      next &&
+      previous?.length === next.length &&
+      next.every((value, index) => Object.is(value, previous[index]))
+    )
       return;
     stop();
     if (!range || !host || !root) return;
@@ -115,10 +123,16 @@ function createSelectionScroll(getHost: () => HTMLElement | null, isSourceRender
       );
       const row = Array.from(rows).find((row) => {
         const line = Number(row.dataset.line);
-        const side = row.closest("[data-deletions]") || row.dataset.lineType === "change-deletion" ? "deletions"
-          : row.closest("[data-additions]") || row.dataset.lineType === "change-addition" ? "additions" : undefined;
-        return (line === range.start && (!side || side === (range.side ?? "additions")))
-          || (line === range.end && (!side || side === (range.endSide ?? range.side ?? "additions")));
+        const side =
+          row.closest("[data-deletions]") || row.dataset.lineType === "change-deletion"
+            ? "deletions"
+            : row.closest("[data-additions]") || row.dataset.lineType === "change-addition"
+              ? "additions"
+              : undefined;
+        return (
+          (line === range.start && (!side || side === (range.side ?? "additions"))) ||
+          (line === range.end && (!side || side === (range.endSide ?? range.side ?? "additions")))
+        );
       });
       if (!row) return;
       stop();
@@ -187,10 +201,6 @@ function trackArrayItems<T extends readonly unknown[] | undefined>(values: T): T
   return toRaw(values);
 }
 
-/**
- * The annotations to pass to Pierre. Pierre compares annotation lists by reference, so the list is a new array only
- * when the prop or one of its items changes, and the same array when the view renders for another reason.
- */
 function useLineAnnotations<T>(read: () => readonly T[] | undefined) {
   return computed(() => [...(trackArrayItems(read()) ?? [])]);
 }
@@ -207,23 +217,29 @@ function copyParseDiffOptions(options: FileDiffOptions<unknown, unknown>["parseD
   };
 }
 
+const pierreDiffProps = {
+  fileDiff: { type: pierrePropTypes.fileDiff },
+  lineAnnotations: { type: pierrePropTypes.diffLineAnnotations },
+  newFile: { type: pierrePropTypes.nullableFileContents },
+  oldFile: { type: pierrePropTypes.nullableFileContents },
+  options: { type: pierrePropTypes.fileDiffOptions },
+  patch: { type: String },
+  scrollToSelectedLines: scrollToSelectedLinesProp,
+  selectedLines: selectedLinesProp,
+};
+export type PierreDiffProps = ExtractPublicPropTypes<typeof pierreDiffProps>;
+
 export const PierreDiff = defineComponent({
   name: "ViteHubPierreDiff",
   inheritAttrs: false,
-  props: {
-    fileDiff: { type: pierrePropTypes.fileDiff },
-    lineAnnotations: { type: pierrePropTypes.diffLineAnnotations },
-    newFile: { type: pierrePropTypes.nullableFileContents },
-    oldFile: { type: pierrePropTypes.nullableFileContents },
-    options: { type: pierrePropTypes.fileDiffOptions },
-    patch: { type: String },
-    scrollToSelectedLines: scrollToSelectedLinesProp,
-    selectedLines: selectedLinesProp,
-  },
+  props: pierreDiffProps,
   setup(props, { attrs, expose }) {
     let host: HTMLElement | null = null;
     let instance: SelectionDiffModel | undefined;
-    const selectionScroll = createSelectionScroll(() => host, () => instance?.isSourceRendered() ?? false);
+    const selectionScroll = createSelectionScroll(
+      () => host,
+      () => instance?.isSourceRendered() ?? false,
+    );
     const lineAnnotations = useLineAnnotations(() => props.lineAnnotations);
     const diffInput = computed(() => {
       if (props.fileDiff) return { diff: trackShallow(props.fileDiff) };
@@ -282,24 +298,30 @@ export const PierreDiff = defineComponent({
       instance?.cleanUp();
     });
     expose({ getInstance: () => instance });
-    return () => h(DIFFS_TAG_NAME, { ...attrs, ref: setHost });
+    return () => h(DIFFS_TAG_NAME, { "data-slot": "pierre-diff", ...attrs, ref: setHost });
   },
 });
+
+const pierreFileProps = {
+  file: { type: pierrePropTypes.fileContents },
+  lineAnnotations: { type: pierrePropTypes.lineAnnotations },
+  options: { type: pierrePropTypes.fileOptions },
+  scrollToSelectedLines: scrollToSelectedLinesProp,
+  selectedLines: selectedLinesProp,
+};
+export type PierreFileProps = ExtractPublicPropTypes<typeof pierreFileProps>;
 
 export const PierreFile = defineComponent({
   name: "ViteHubPierreFile",
   inheritAttrs: false,
-  props: {
-    file: { type: pierrePropTypes.fileContents },
-    lineAnnotations: { type: pierrePropTypes.lineAnnotations },
-    options: { type: pierrePropTypes.fileOptions },
-    scrollToSelectedLines: scrollToSelectedLinesProp,
-    selectedLines: selectedLinesProp,
-  },
+  props: pierreFileProps,
   setup(props, { attrs, expose }) {
     let host: HTMLElement | null = null;
     let instance: SelectionFileModel | undefined;
-    const selectionScroll = createSelectionScroll(() => host, () => instance?.isSourceRendered() ?? false);
+    const selectionScroll = createSelectionScroll(
+      () => host,
+      () => instance?.isSourceRendered() ?? false,
+    );
     const lineAnnotations = useLineAnnotations(() => props.lineAnnotations);
     const file = computed(() => (props.file ? copyFile(props.file) : undefined));
     const ownerRender = useOwnerRender();
@@ -313,7 +335,6 @@ export const PierreFile = defineComponent({
       }
       const options = accessibleOptions(props.options, props.selectedLines);
       if (!instance) instance = new SelectionFileModel(options, undefined, ownerRender.request);
-      // Pierre skips an unchanged file, diff, annotation list, or theme by itself, but it cannot see changed options.
       const forceRender = !areOptionsEqual(instance.options, options);
       instance.setOptions(options);
       instance.render({
@@ -338,24 +359,30 @@ export const PierreFile = defineComponent({
       instance?.cleanUp();
     });
     expose({ getInstance: () => instance });
-    return () => h(DIFFS_TAG_NAME, { ...attrs, ref: setHost });
+    return () => h(DIFFS_TAG_NAME, { "data-slot": "pierre-file", ...attrs, ref: setHost });
   },
 });
+
+const pierreUnresolvedFileProps = {
+  file: { type: pierrePropTypes.fileContents },
+  lineAnnotations: { type: pierrePropTypes.diffLineAnnotations },
+  options: { type: pierrePropTypes.unresolvedFileOptions },
+  scrollToSelectedLines: scrollToSelectedLinesProp,
+  selectedLines: selectedLinesProp,
+};
+export type PierreUnresolvedFileProps = ExtractPublicPropTypes<typeof pierreUnresolvedFileProps>;
 
 export const PierreUnresolvedFile = defineComponent({
   name: "ViteHubPierreUnresolvedFile",
   inheritAttrs: false,
-  props: {
-    file: { type: pierrePropTypes.fileContents },
-    lineAnnotations: { type: pierrePropTypes.diffLineAnnotations },
-    options: { type: pierrePropTypes.unresolvedFileOptions },
-    scrollToSelectedLines: scrollToSelectedLinesProp,
-    selectedLines: selectedLinesProp,
-  },
+  props: pierreUnresolvedFileProps,
   setup(props, { attrs, expose }) {
     let host: HTMLElement | null = null;
     let instance: SelectionUnresolvedFileModel | undefined;
-    const selectionScroll = createSelectionScroll(() => host, () => instance?.isSourceRendered() ?? false);
+    const selectionScroll = createSelectionScroll(
+      () => host,
+      () => instance?.isSourceRendered() ?? false,
+    );
     let renderedFile: FileContents | undefined;
     const lineAnnotations = useLineAnnotations(() => props.lineAnnotations);
     const file = computed(() => (props.file ? copyFile(props.file) : undefined));
@@ -374,8 +401,8 @@ export const PierreUnresolvedFile = defineComponent({
         instance = undefined;
       }
       const options = accessibleOptions(props.options, props.selectedLines);
-      if (!instance) instance = new SelectionUnresolvedFileModel(options, undefined, ownerRender.request);
-      // Pierre skips an unchanged file, diff, annotation list, or theme by itself, but it cannot see changed options.
+      if (!instance)
+        instance = new SelectionUnresolvedFileModel(options, undefined, ownerRender.request);
       const forceRender = !areOptionsEqual(instance.options, options);
       instance.setOptions(options);
       instance.render({
@@ -401,22 +428,26 @@ export const PierreUnresolvedFile = defineComponent({
       instance?.cleanUp();
     });
     expose({ getInstance: () => instance });
-    return () => h(DIFFS_TAG_NAME, { ...attrs, ref: setHost });
+    return () =>
+      h(DIFFS_TAG_NAME, { "data-slot": "pierre-unresolved-file", ...attrs, ref: setHost });
   },
 });
+
+const pierreCodeViewProps = {
+  items: { required: true as const, type: pierrePropTypes.codeViewItems },
+  options: { type: pierrePropTypes.codeViewOptions },
+  scrollToSelectedLines: scrollToSelectedLinesProp,
+  selectedLines: {
+    default: undefined,
+    type: pierrePropTypes.codeViewSelection,
+  },
+};
+export type PierreCodeViewProps = ExtractPublicPropTypes<typeof pierreCodeViewProps>;
 
 export const PierreCodeView = defineComponent({
   name: "ViteHubPierreCodeView",
   inheritAttrs: false,
-  props: {
-    items: { required: true, type: pierrePropTypes.codeViewItems },
-    options: { type: pierrePropTypes.codeViewOptions },
-    scrollToSelectedLines: scrollToSelectedLinesProp,
-    selectedLines: {
-      default: undefined,
-      type: pierrePropTypes.codeViewSelection,
-    },
-  },
+  props: pierreCodeViewProps,
   setup(props, { attrs, expose }) {
     let host: HTMLElement | null = null;
     let instance: PierreCodeViewModel<unknown> | undefined;
@@ -438,9 +469,13 @@ export const PierreCodeView = defineComponent({
       const key = selection ? [selection.id, ...rangeKey(selection.range)] : undefined;
       const changed = key?.some((value, index) => value !== scrolledTo?.[index]);
       scrolledTo = key;
-      // The list renders only the rows in view, so Pierre finds the place of the lines.
       if (selection && changed)
-        instance.scrollTo({ align: "center", id: selection.id, range: selection.range, type: "range" });
+        instance.scrollTo({
+          align: "center",
+          id: selection.id,
+          range: selection.range,
+          type: "range",
+        });
     };
     const setHost: VNodeRef = (node) => {
       host = node instanceof HTMLElement ? node : null;
@@ -448,6 +483,6 @@ export const PierreCodeView = defineComponent({
     watchEffect(render, { flush: "post" });
     onBeforeUnmount(() => instance?.cleanUp());
     expose({ getInstance: () => instance });
-    return () => h("div", { ...attrs, ref: setHost });
+    return () => h("div", { "data-slot": "pierre-code-view", ...attrs, ref: setHost });
   },
 });

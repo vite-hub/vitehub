@@ -115,7 +115,7 @@ describe("types", () => {
     }
     // @ts-expect-error A lock needs a ttl.
     void kv.lock("cron:daily", {})
-    expectTypeOf<KVDriversWith<"deleteIfEquals">>().toEqualTypeOf<"database" | "redis" | "upstash">()
+    expectTypeOf<KVDriversWith<"deleteIfEquals">>().toEqualTypeOf<"database" | "fs-lite" | "redis" | "upstash">()
   })
 
   it("returns a vite plugin with runtime config access", () => {

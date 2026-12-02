@@ -121,7 +121,7 @@ async function resume(): Promise<void> {
     </ConsoleSection>
 
     <ConsoleSection v-if="workflowRuns.length" :level="3" title="Runs started here">
-      <ul class="divide-y divide-default border-y border-default">
+      <ul class="divide-y divide-default">
         <li v-for="run in workflowRuns" :key="run.id" class="grid gap-2 py-2.5">
           <div class="flex min-w-0 items-center gap-2">
             <span class="min-w-0 truncate font-mono text-xs text-highlighted" :title="run.id">{{ run.id }}</span>

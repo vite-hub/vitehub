@@ -3,7 +3,7 @@ import { createReusableTemplate, useEventListener, usePreferredReducedMotion } f
 import { CopyButton } from "@vite-hub/ui"
 import { computed, nextTick, onScopeDispose, ref, useId, watch, watchEffect } from "vue"
 
-import { useAgent, useChat } from "vite-hub/agent/vue"
+import { useChat } from "vite-hub/agent/vue"
 
 import { useCookie, useRoute } from "#imports"
 
@@ -18,7 +18,7 @@ const props = defineProps<{ agent: string }>()
 const { open, toggle } = useDocsAssistant()
 const { appBase } = useDocsConfig()
 const route = useRoute()
-const chat = useChat(useAgent(props.agent))
+const chat = useChat({ name: props.agent })
 const draft = ref("")
 const problem = computed(() => chat.error.value ? docsAssistantProblem(chat.error.value, window.location.origin) : undefined)
 // The server reads the page path from the request body and adds it to the Agent instructions.
@@ -215,12 +215,16 @@ async function restart() {
         v-model="draft"
         class="shrink-0 border-t border-default p-2"
         placeholder="Ask a question"
-        :attachments="false"
         :status="chat.status.value"
         @submit="submit"
         @stop="chat.stop()"
-        @reload="chat.regenerate(requestBody())"
-      />
+        @retry="chat.regenerate(requestBody())"
+      >
+        <PromptInputTextarea />
+        <PromptInputToolbar>
+          <PromptInputSubmit />
+        </PromptInputToolbar>
+      </PromptInput>
     </div>
   </DefineBody>
 

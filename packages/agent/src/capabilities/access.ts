@@ -219,6 +219,12 @@ export interface AccessChatContext<TRuntimeConfig extends AgentRuntimeConfig = A
   input?: unknown
   provider: string
   request: Request
+  /**
+   * True when the message comes from the dev Channel simulator (`channels: { simulate: true }`). The simulator is a
+   * Chat SDK adapter that ViteHub creates only in `vite dev`, so no request can set this, and it is always false in a
+   * production build. Admit the simulated user with `simulated || <your rule>`.
+   */
+  simulated: boolean
   webhook: AgentWebhookRegistrationDefinition
 }
 
@@ -350,6 +356,15 @@ export function getAccessCapabilityOptions(
   return capabilities
     .map(capability => capability.id === "access" && isAccessMetadata(capability.metadata) ? capability.metadata.access : undefined)
     .filter((options): options is AccessCapabilityOptions => !!options)
+}
+
+/**
+ * Checks normalized Capabilities for write or Connection authority, including authority selected at Invocation time.
+ */
+export function holdsChannelAuthority(capabilities: readonly AgentCapabilityDefinition[]): boolean {
+  return capabilities.some(capability => capability.mode === "write"
+    || capability.requires?.some(requirement => requirement.primitive === "connections" || requirement.workspace?.mode === "write") === true
+    || capability.metadata?.mayHoldChannelAuthority === true)
 }
 
 export function access<

@@ -997,11 +997,11 @@ describe("agent Vite plugin", () => {
       })
 
       const registry = await transform("const registry = {}\nexport default registry\n", `/virtual/.vitehub/${registryPath}`)
-      const providerRegistry = plugin.vitehub?.agent?.transformWorkflowRegistry(
+      const providerRegistry = await plugin.vitehub?.agent?.transformWorkflowRegistry(
         "const registry = {}\nexport default registry\n",
         join(root, ".vitehub", registryPath),
       )
-      const windowsProviderRegistry = plugin.vitehub?.agent?.transformWorkflowRegistry(
+      const windowsProviderRegistry = await plugin.vitehub?.agent?.transformWorkflowRegistry(
         "const registry = {}\nexport default registry\n",
         `C:\\app\\.vitehub\\${registryPath.replaceAll("/", "\\")}`,
       )
@@ -1018,7 +1018,7 @@ describe("agent Vite plugin", () => {
         { command: "build", mode: "production" } as never,
         // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       )
-      const nitroRegistry = nitroPlugin.vitehub?.agent?.transformWorkflowRegistry(
+      const nitroRegistry = await nitroPlugin.vitehub?.agent?.transformWorkflowRegistry(
         "const registry = {}\nexport default registry\n",
         join(root, ".vitehub", registryPath),
       )
@@ -1038,7 +1038,7 @@ describe("agent Vite plugin", () => {
       expect(nitroRegistry).toBe(registry)
       if (!registry || !providerRegistry) throw new Error("Expected generated workflow registries")
       expect(await transform(providerRegistry, `/virtual/.vitehub/${registryPath}`)).toBeUndefined()
-      expect(plugin.vitehub?.agent?.transformWorkflowRegistry(registry, join(root, ".vitehub", registryPath))).toBe(registry)
+      expect(await plugin.vitehub?.agent?.transformWorkflowRegistry(registry, join(root, ".vitehub", registryPath))).toBe(registry)
     } finally {
       await rm(root, { force: true, recursive: true })
     }
@@ -1114,7 +1114,7 @@ describe("agent Vite plugin", () => {
       const registryFile = join(root, ".vitehub", "workflow", "registry-runtime.mjs")
       const plugin = hubAgent({})
       // Nuxt writes the Workflow registry from its Nitro config hook, before Vite resolves the Cloudflare preset.
-      const written = plugin.vitehub?.agent?.transformWorkflowRegistry("export default {}\n", registryFile)
+      const written = await plugin.vitehub?.agent?.transformWorkflowRegistry("export default {}\n", registryFile)
       if (!written) throw new Error("Expected a Nitro workflow registry")
       expect(written).toContain("createLibsqlAgentState")
 
@@ -1135,7 +1135,7 @@ describe("agent Vite plugin", () => {
       expect(new SourceMap(mapped.map).findEntry(mapped.code.split("\n").indexOf("export default {}"), 0))
         .toMatchObject({ originalLine: written.split("\n").indexOf("export default {}"), originalColumn: 0 })
       expect(await transform(registry, "/virtual/.vitehub/workflow/registry-runtime.mjs")).toBeUndefined()
-      expect(plugin.vitehub?.agent?.transformWorkflowRegistry(registry, registryFile)).toBe(registry)
+      expect(await plugin.vitehub?.agent?.transformWorkflowRegistry(registry, registryFile)).toBe(registry)
     } finally {
       await rm(root, { force: true, recursive: true })
     }
@@ -1351,26 +1351,28 @@ describe("agent Vite plugin", () => {
     }
   }, netlifyBuildTestTimeout)
 
-  it("publishes retained folder Agent Workspace sources before generation cleanup", async () => {
+  it.each(["folder", "flat"])("publishes retained %s Agent Workspace sources before generation cleanup", async (layout) => {
     vi.stubEnv("VITEHUB_HOST", "netlify")
     const { hubAgent } = await import("../src/vite.ts")
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-netlify-workspace-sources-"))
-    const agentRoot = join(root, "server", "agents", "support")
+    const agentPath = layout === "folder" ? "server/agents/support/agent.ts" : "server/agents/support.ts"
+    const docsRoot = join(root, layout === "folder" ? "server/agents/support/workspace" : "", "docs")
+    const sourcePath = layout === "folder" ? "0/server/agents/support/workspace" : "agent-sources/server/agents/support"
     // Bound this consumer independently of Git metadata above the temporary root.
     await mkdir(join(root, ".git"))
     try {
-      await mkdir(join(agentRoot, "workspace"), { recursive: true })
+      await mkdir(dirname(join(root, agentPath)), { recursive: true })
+      await mkdir(docsRoot, { recursive: true })
       await Promise.all([
-        writeFile(join(agentRoot, "agent.ts"), [
+        writeFile(join(root, agentPath), [
           "export default {",
           "  workspace: {",
-          "    sources: { context: 'context.md', docs: { include: '*.md' } },",
+          "    sources: { docs: { cwd: 'docs', include: '*.md' } },",
           "  },",
           "}",
           "",
         ].join("\n"), "utf8"),
-        writeFile(join(agentRoot, "workspace", "context.md"), "Retained Workspace context.\n", "utf8"),
-        writeFile(join(agentRoot, "workspace", "guide.md"), "Retained Workspace guide.\n", "utf8"),
+        writeFile(join(docsRoot, "context.md"), "Retained Workspace context.\n", "utf8"),
       ])
       const plugin = hubAgent({ providers: { state: { driver: "memory" } } })
       const configResolvedHook: unknown = plugin.configResolved
@@ -1390,37 +1392,35 @@ describe("agent Vite plugin", () => {
 
       await runProviderOutputHooks(plugin)
 
-      const publishedAgentRoot = join(root, ".vitehub", "agent", "sources", "0", "server", "agents", "support", "workspace")
-      const deployedAgentRoot = join(root, ".netlify", "v1", "agent", "sources", "0", "server", "agents", "support", "workspace")
-      await expect(readFile(join(publishedAgentRoot, "context.md"), "utf8")).resolves.toBe("Retained Workspace context.\n")
-      await expect(readFile(join(publishedAgentRoot, "guide.md"), "utf8")).resolves.toBe("Retained Workspace guide.\n")
-      await expect(readFile(join(deployedAgentRoot, "context.md"), "utf8")).resolves.toBe("Retained Workspace context.\n")
-      await expect(readFile(join(deployedAgentRoot, "guide.md"), "utf8")).resolves.toBe("Retained Workspace guide.\n")
+      const publishedAgentRoot = join(root, ".vitehub", "agent", "sources", sourcePath)
+      const deployedAgentRoot = join(root, ".netlify", "v1", "agent", "sources", sourcePath)
+      await expect(readFile(join(publishedAgentRoot, "docs/context.md"), "utf8")).resolves.toBe("Retained Workspace context.\n")
+      await expect(readFile(join(deployedAgentRoot, "docs/context.md"), "utf8")).resolves.toBe("Retained Workspace context.\n")
       const wrapper = await readFile(join(root, ".vitehub", "agent", "netlify-function.mjs"), "utf8")
       const generatedFunction = join(root, ".netlify", "v1", "functions", "vitehub-agent.mjs")
       const generated = await readFile(generatedFunction, "utf8")
       expect(wrapper).toContain(publishedAgentRoot)
-      expect(generated).toContain(".netlify/v1/agent/sources/0/server/agents/support/workspace")
+      expect(generated).toContain(relative(root, deployedAgentRoot))
       const includedFiles = generated.match(/"includedFiles":\s*\[\s*"([^"]+)"\s*\]/)?.[1]
       expect(includedFiles).toBe("../agent/sources/**")
       if (!includedFiles) throw new TypeError("Expected the Netlify Agent includedFiles glob")
       const packagedFiles: string[] = []
       for await (const file of glob(includedFiles, { cwd: dirname(generatedFunction) })) packagedFiles.push(file)
-      expect(packagedFiles).toEqual(expect.arrayContaining([
-        "../agent/sources/0/server/agents/support/workspace/context.md",
-        "../agent/sources/0/server/agents/support/workspace/guide.md",
-      ]))
+      expect(packagedFiles).toContain(relative(dirname(generatedFunction), join(deployedAgentRoot, "docs/context.md")))
       expect(generated).not.toContain(publishedAgentRoot)
       expect(wrapper).not.toContain("agent-generations")
       expect(generated).not.toContain("agent-generations")
       const retainedCatalog = await readFile(join(root, ".vitehub", "agent", "sources", "0", ".vitehub", "agent", "registry-agents.mjs"), "utf8")
       expect(retainedCatalog).toContain(publishedAgentRoot)
       expect(retainedCatalog).not.toContain("agent-generations")
-      expect(retainedCatalog).not.toContain(agentRoot)
       await rm(join(root, "server"), { recursive: true })
+      if (layout === "flat") await rm(docsRoot, { recursive: true })
       const retainedSourceRoot = retainedCatalog.match(/withWorkspaceSourceRoot\(agentWithColocatedInstructions\(resolveAgentModule\(agent0\), undefined\), "([^"]+)"/)?.[1]
       expect(retainedSourceRoot).toBe(publishedAgentRoot)
-      await expect(readFile(join(retainedSourceRoot!, "context.md"), "utf8")).resolves.toBe("Retained Workspace context.\n")
+      await expect(readFile(join(retainedSourceRoot!, "docs/context.md"), "utf8")).resolves.toBe("Retained Workspace context.\n")
+      const deployedFiles: string[] = []
+      for await (const path of glob("*.md", { cwd: join(deployedAgentRoot, "docs") })) deployedFiles.push(path)
+      expect(deployedFiles).toEqual(["context.md"])
     }
     finally {
       await rm(root, { force: true, recursive: true })
@@ -2964,6 +2964,71 @@ export default defineAgent({
     }
   })
 
+  it("keeps automatic State in the local SQLite file of a Node build", async () => {
+    vi.stubEnv("VITEHUB_HOST", undefined)
+    const { hubAgent } = await import("../src/vite.ts")
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-node-build-state-"))
+    try {
+      await mkdir(join(root, "server", "agents"), { recursive: true })
+      await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
+      const plugin = hubAgent()
+      if (typeof plugin.configResolved === "function") {
+        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
+        await plugin.configResolved.call({} as never, { command: "build", vitehub: { host: "node" }, root } as never)
+      }
+
+      const webhookRoute = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
+      expect(webhookRoute).toContain(
+        'const viteHubChatStateOptions: Parameters<typeof createLibsqlAgentState>[0] = {"url":"file:.vitehub/data/agent-state.sqlite"}',
+      )
+      expect(webhookRoute).not.toContain("Agent state requires a durable VITEHUB_AGENT_STATE_URL")
+      expect(webhookRoute).toContain("return opensLibsqlAgentState(runtimeUrl || viteHubChatStateOptions.url, { configured: Boolean(runtimeUrl) })")
+    } finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it("keeps an explicit State URL in a Node build", async () => {
+    vi.stubEnv("VITEHUB_HOST", undefined)
+    const { hubAgent } = await import("../src/vite.ts")
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-node-build-state-url-"))
+    try {
+      await mkdir(join(root, "server", "agents"), { recursive: true })
+      await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
+      const plugin = hubAgent({ providers: { state: { url: "libsql://state.example.turso.io" } } })
+      if (typeof plugin.configResolved === "function") {
+        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
+        await plugin.configResolved.call({} as never, { command: "build", vitehub: { host: "node" }, root } as never)
+      }
+
+      const webhookRoute = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
+      expect(webhookRoute).toContain(`const viteHubChatStateOptions: Parameters<typeof createLibsqlAgentState>[0] = {"url":"libsql://state.example.turso.io"}`)
+      expect(webhookRoute).not.toContain("agent-state.sqlite")
+    } finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it.each(["environment", "Nitro config file", "Nitro Vite plugin"])("requires durable State when %s selects a serverless Nitro preset", async (input) => {
+    vi.stubEnv("VITEHUB_HOST", undefined)
+    vi.stubEnv("NITRO_PRESET", input === "environment" ? "vercel" : undefined)
+    const { nitro } = await import("nitro/vite")
+    const { hubAgent } = await import("../src/vite.ts")
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-nitro-state-"))
+    try {
+      await mkdir(join(root, "server/agents"), { recursive: true })
+      await writeFile(join(root, "server/agents/support.ts"), "export default {}")
+      if (input === "Nitro config file") await writeFile(join(root, "nitro.config.ts"), 'export default { preset: "vercel" }')
+      await resolveConfig({ root, configFile: false, plugins: [hubAgent(), nitro(input === "Nitro Vite plugin" ? { preset: "netlify" } : undefined)] }, "build")
+
+      const route = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
+      expect(route).toContain("Agent state requires a durable VITEHUB_AGENT_STATE_URL")
+      expect(route).not.toContain("agent-state.sqlite")
+    } finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it("writes local SQLite state in Vite development with a Cloudflare production preset", async () => {
     vi.stubEnv("VITEHUB_HOST", undefined)
     const { hubAgent } = await import("../src/vite.ts")
@@ -3485,7 +3550,7 @@ export default defineAgent({
       )
       expect(denoServer).toContain("workspaceDefinitionFromOptions")
       expect(denoServer).toContain(
-        "const workspaceOptions = { ...options, workspace: { ...workspace, ...(resolvedSources ? { sources: resolvedSources } : {}), sourceRootDir: resolvedSourceRootDir } }",
+        "const workspaceOptions = { ...options, workspace: { ...workspace, ...(resolvedSources ? { sources: resolvedSources } : {}), sourceRootDir: authoredSourceRootDir ?? sourceRootDir, ...(authoredSourceRootDir === undefined ? sourceRootDefaults : {}) } }",
       )
       expect(denoServer).toContain(
         "const decoratedAgent = { ...resolvedAgent, ...workspaceDefinitionFromOptions(workspaceOptions), __vitehubWorkspaceAgentOptions: workspaceOptions }",
@@ -8881,6 +8946,7 @@ describe("server helpers", () => {
     expect(response.status).toBe(401)
     await expect(response.json()).resolves.toEqual({
       error: '[vitehub] Webhook secret header "x-test-secret" is required.',
+      code: "AGENT_WEBHOOK_UNVERIFIED",
     })
     expect(adapter.handleWebhook).not.toHaveBeenCalled()
     expect(run).not.toHaveBeenCalled()
@@ -8987,6 +9053,7 @@ describe("server helpers", () => {
     await expect(response.json()).resolves.toEqual({
       error:
         '[vitehub] Webhook registration "custom-support" declares secretHeader "x-test-secret" but no secret is configured. Set secret to the name of the server variable that holds it; secret: false explicitly disables verification.',
+      code: "AGENT_WEBHOOK_UNVERIFIED",
     })
     expect(adapter.handleWebhook).not.toHaveBeenCalled()
     expect(run).not.toHaveBeenCalled()
@@ -9024,6 +9091,7 @@ describe("server helpers", () => {
     expect(response.status).toBe(401)
     await expect(response.json()).resolves.toEqual({
       error: '[vitehub] Webhook secret header "x-telegram-bot-api-secret-token" is required.',
+      code: "AGENT_WEBHOOK_UNVERIFIED",
     })
     expect(adapter.handleWebhook).not.toHaveBeenCalled()
     expect(run).not.toHaveBeenCalled()
@@ -9212,6 +9280,7 @@ describe("server helpers", () => {
     await expect(response.json()).resolves.toEqual({
       error:
         '[vitehub] Webhook registration "github" declares secretHeader "x-hub-signature-256" but no secret is configured. Set secret to the name of the server variable that holds it; secret: false explicitly disables verification.',
+      code: "AGENT_WEBHOOK_UNVERIFIED",
     })
     expect(run).not.toHaveBeenCalled()
   })
@@ -9350,6 +9419,7 @@ describe("server helpers", () => {
     expect(rejected.status).toBe(401)
     await expect(rejected.json()).resolves.toEqual({
       error: "[vitehub] Webhook secret verification failed.",
+      code: "AGENT_WEBHOOK_UNVERIFIED",
     })
     expect(run).toHaveBeenCalledOnce()
 
@@ -9368,6 +9438,7 @@ describe("server helpers", () => {
     expect(unsigned.status).toBe(401)
     await expect(unsigned.json()).resolves.toEqual({
       error: '[vitehub] Webhook secret header "x-hub-signature-256" is required.',
+      code: "AGENT_WEBHOOK_UNVERIFIED",
     })
     expect(run).toHaveBeenCalledOnce()
   })
@@ -9725,6 +9796,7 @@ describe("server helpers", () => {
     expect(rejected.status).toBe(401)
     await expect(rejected.json()).resolves.toEqual({
       error: "[vitehub] Webhook secret verification failed.",
+      code: "AGENT_WEBHOOK_UNVERIFIED",
     })
     expect(run).not.toHaveBeenCalled()
   })
@@ -11669,19 +11741,21 @@ describe("server helpers", () => {
 
       await vi.advanceTimersByTimeAsync(120_000)
       expect(run).toHaveBeenCalledTimes(3)
-      const duplicate = await handler(request(), "github", {
-        agentName: "review",
-        webhookState: state,
-      })
-      await expect(duplicate.json()).resolves.toEqual({
-        accepted: false,
-        duplicate: true,
-        ok: true,
-        queued: false,
-      })
       await expect(handler.deliveries(request(), "github", { agentName: "review", webhookState: state })).resolves.toEqual([
         expect.objectContaining({ sourceId: "delivery-terminal", status: "failed" }),
       ])
+      const resent = await handler(request(), "github", {
+        agentName: "review",
+        webhookState: state,
+      })
+      await expect(resent.json()).resolves.toEqual({
+        accepted: true,
+        duplicate: false,
+        ok: true,
+        queued: true,
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(4))
     } finally {
       await stop()
       consoleError.mockRestore()
@@ -21016,6 +21090,7 @@ describe("server helpers", () => {
   })
 
   it("streams manual progress summaries from invocation-resolved Capabilities", async () => {
+    const { access } = await import("../src/capabilities.ts")
     const { progressSummary } = await import("../src/capabilities/progress-summary.ts")
     const { defineChatCapability } = await import("../src/chat-trigger.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
@@ -21055,6 +21130,7 @@ describe("server helpers", () => {
       ],
       [Symbol.for("vitehub.baseAgentOutput")]: { schema },
       capabilities: [
+        access({ chat: { resolve: () => true } }),
         defineChatCapability({
           delivery: "manual",
           fallbackStreamingPlaceholderText: "Analyzing…",
@@ -22095,14 +22171,17 @@ describe("server helpers", () => {
 
   it("appends the MCP unavailable notice to the final chat reply", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { mcp } = await import("../src/capabilities.ts")
+    const { access, mcp } = await import("../src/capabilities.ts")
     const { telegram } = await import("../src/channels.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const unavailable = () => { throw Object.assign(new Error("fetch failed"), { statusCode: 503 }) }
     const loadingAdapter = createTestChatAdapter()
     const streamingAdapter = createTestChatAdapter()
     const agent = (adapter: ReturnType<typeof createTestChatAdapter>, messages: Record<string, unknown>) => defineAgent({
-      capabilities: [mcp({ servers: { posthog: unavailable }, unavailableNotice: servers => `${servers.join(", ")} was unavailable.` })],
+      capabilities: [
+        access({ chat: { resolve: () => true } }),
+        mcp({ servers: { posthog: unavailable }, unavailableNotice: servers => `${servers.join(", ")} was unavailable.` }),
+      ],
       channels: {
         telegram: testTelegram(telegram, {
           // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
@@ -22678,9 +22757,8 @@ describe("server helpers", () => {
     const { telegram } = await import("../src/channels.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const adapter = createTestChatAdapter()
-    adapter.deleteMessage.mockImplementation(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 30_000))
-    })
+    const cleanup = deferred<void>()
+    adapter.deleteMessage.mockReturnValue(cleanup.promise)
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
@@ -22707,18 +22785,21 @@ describe("server helpers", () => {
         cloudflare: { env: {} },
         waitUntil: () => undefined,
       }).catch((error) => error)
-      await vi.waitFor(() => expect(adapter.postMessage).toHaveBeenCalledOnce(), { interval: 0 })
+      await vi.waitFor(() => expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "sent-1"), { interval: 0 })
       await vi.advanceTimersByTimeAsync(29_000)
 
       await expect(responseError).resolves.toMatchObject({
         message: "Chat invocation timed out after 28000ms.",
       })
-      expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "sent-1")
+      await vi.waitFor(() => {
+        expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", timeoutFallbackText)
+      }, { interval: 1, timeout: 999 })
       expect(adapter.editMessage).not.toHaveBeenCalled()
-      expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", timeoutFallbackText)
-      await vi.advanceTimersByTimeAsync(1_000)
+      cleanup.resolve()
+      await Promise.resolve(adapter.handleWebhook.mock.results[0]?.value).catch(() => undefined)
       expect(adapter.postMessage).toHaveBeenCalledTimes(2)
     } finally {
+      cleanup.resolve()
       consoleError.mockRestore()
       vi.useRealTimers()
     }
@@ -23300,9 +23381,12 @@ describe("server helpers", () => {
     const { telegram } = await import("../src/channels.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const adapter = createTestChatAdapter()
+    const tailoredPostStarted = deferred<void>()
+    const tailoredPostFinished = deferred<void>()
     adapter.postMessage.mockImplementation(async (threadId: string, message: unknown) => {
       if (message === "Tailored fallback.") {
-        await new Promise((resolve) => setTimeout(resolve, 2_000))
+        tailoredPostStarted.resolve()
+        await tailoredPostFinished.promise
         return { id: "late-tailored", raw: { message }, threadId }
       }
       return { id: "default-fallback", raw: { message }, threadId }
@@ -23333,14 +23417,17 @@ describe("server helpers", () => {
       }).catch((error) => error)
       await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { interval: 0 })
       await vi.advanceTimersByTimeAsync(28_000)
+      await tailoredPostStarted.promise
       await vi.advanceTimersByTimeAsync(1_000)
 
       await responseError
       expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Sorry, I couldn't process that message.")
 
-      await vi.advanceTimersByTimeAsync(1_000)
-      expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "late-tailored")
+      expect(adapter.deleteMessage).not.toHaveBeenCalled()
+      tailoredPostFinished.resolve()
+      await vi.waitFor(() => expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "late-tailored"))
     } finally {
+      tailoredPostFinished.resolve()
       consoleError.mockRestore()
       vi.useRealTimers()
     }

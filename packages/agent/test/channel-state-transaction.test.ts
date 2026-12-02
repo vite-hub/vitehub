@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { channelAdapter, defineChannelTrigger, ignored } from "../src/channels.ts"
 import type { AgentChannelDispatchItem, AgentChannelPullPage, AgentChannelTriggerContext, AgentTriggerFailedEvent } from "../src/channels.ts"
 import { defineAgent } from "../src/index.ts"
+import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/invocations.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import type { ViteHubSqliteAgentStateAdapter } from "../src/state/sqlite.ts"
@@ -408,5 +409,77 @@ describe("context.pull()", () => {
 
     const result = await json(await post({ kind: "pull" }))
     expect(result).toEqual({ cursor: 3, pages: 1, queued: 1, skipped: 1 })
+  })
+})
+
+describe("inline webhook delivery claims", () => {
+  async function inline(run: () => string) {
+    const directory = await mkdtemp(join(tmpdir(), "vitehub-inline-claim-"))
+    const state = createLibsqlAgentState({ url: `file:${join(directory, "state.sqlite")}` })
+    const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
+    const driver = vi.fn(run)
+    const channel = channelAdapter("t", {
+      messages: false,
+      triggers: {
+        webhook: defineChannelTrigger({
+          invoke: async (context, { payload }: { payload: { id: string } }) =>
+            await context.channelState!.transaction<{ n: number }>("counter", (counter) => {
+              counter.set({ n: (counter.value?.n ?? 0) + 1 })
+              return { input: { prompt: "count" }, run: { runId: payload.id }, webhook: { deliveryId: payload.id } }
+            }),
+        }),
+      },
+      webhooks: { secret: false },
+    })
+    const handler = createChannelWebhookRouteHandler(defineAgent({ channels: { t: channel }, driver: { run: driver }, invocations }) as never)
+    const tasks: Promise<unknown>[] = []
+    const post = async (id: string) => await json(await handler(new Request("https://example.com/api/t", {
+      body: JSON.stringify({ id }),
+      headers: { "content-type": "application/json" },
+      method: "POST",
+    }), "t", { agentName: "agent", waitUntil: task => tasks.push(task), webhookState: state }))
+    const settle = async () => await Promise.allSettled(tasks.splice(0))
+    cleanups.push(async () => {
+      await settle()
+      await state.disconnect()
+      await rm(directory, { force: true, recursive: true })
+    })
+    return { driver, invocations, post, settle, state }
+  }
+
+  it("keeps the claim of a delivery whose run succeeded when a later State write fails", async () => {
+    const { driver, post, settle, state } = await inline(() => "ok")
+    const commit = state.commitWebhookState.bind(state)
+    vi.spyOn(state, "commitWebhookState").mockImplementationOnce(async (writes) => {
+      for (const lock of writes.locks) await state.forceReleaseLock(lock.threadId)
+      return await commit(writes)
+    })
+
+    await expect(post("d1")).resolves.toEqual({ accepted: true, ok: true })
+    const [settled] = await settle()
+    expect(settled).toMatchObject({ reason: expect.objectContaining({ message: expect.stringContaining("expired before its writes were committed") }), status: "rejected" })
+
+    await expect(post("d1")).resolves.toEqual({ accepted: false, duplicate: true, ok: true })
+    expect(driver).toHaveBeenCalledOnce()
+  })
+
+  it("runs a resent delivery again after its run failed, under the same Invocation", async () => {
+    let calls = 0
+    const { driver, invocations, post, settle } = await inline(() => {
+      calls++
+      if (calls === 1) throw new Error("Driver failed")
+      return "ok"
+    })
+
+    await expect(post("d1")).resolves.toEqual({ accepted: true, ok: true })
+    await settle()
+    const failed = (await invocations.list()).invocations
+    expect(failed).toEqual([expect.objectContaining({ status: "failed" })])
+
+    await expect(post("d1")).resolves.toEqual({ accepted: true, ok: true })
+    await settle()
+    expect(driver).toHaveBeenCalledTimes(2)
+    await expect(post("d1")).resolves.toEqual({ accepted: false, duplicate: true, ok: true })
+    expect((await invocations.list()).invocations).toEqual([expect.objectContaining({ id: failed[0]!.id, status: "completed" })])
   })
 })

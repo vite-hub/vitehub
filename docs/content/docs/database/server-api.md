@@ -39,7 +39,7 @@ Both errors list the Database names. The generated types reject the same calls b
 
 This route reads the `notes` table of the Default Database. The `files` table is for [the parameter limit](#stay-under-the-bound-parameter-limit) below:
 
-```ts [src/database.ts]
+```ts [server/databases/default.ts]
 import { defineDatabase } from 'vite-hub/database'
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
@@ -72,11 +72,9 @@ export default defineEventHandler(() => {
 
 ### Use Named Databases
 
-Use named databases when the app needs more than one separate database. Split for a real data or deployment reason, not to mirror a source folder.
+Use named databases when the app needs more than one separate database. Split for a real data or deployment reason, not to mirror a source folder. This Definition sits beside the Default Database above. Read [Named databases](/docs/database/configure#named-databases) for the file paths, bindings, and migrations of each name.
 
-The following Named Database example is an alternative to the Default Database above. Remove `src/database.ts`, `server/api/notes.get.ts`, and `server/utils/files.ts` (shown below) before using it. An app cannot combine `src/database.ts` with Named Database Definitions. To keep a Default Database beside Named Databases, define it in `server/databases/default.ts` and move any existing `src/migrations/` files to `server/databases/default/migrations/`.
-
-```ts [src/analytics.database.ts]
+```ts [server/databases/analytics.ts]
 import { defineDatabase } from 'vite-hub/database'
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
@@ -233,7 +231,7 @@ The leases live in the table `vitehub_leases` of the default or only Database, w
 
 ## Apply migrations from server code
 
-`ensureMigrations(name?)` applies the pending migrations of the Database `name`, or of every Database without a name. It uses the same code as [migrate on start](/docs/database/configure#migrate-when-the-server-starts): the same migrations table, the same data loss check, and the Postgres advisory lock. Use it where the start plugin does not run first: a Nitro task, a Nitro plugin, an app test, or a build with `migrateOnStart: false`.
+`ensureMigrations(name?)` applies the pending migrations of the Database `name`, or of every Database without a name. It uses the same code as [migrate on start](/docs/database/migrations#migrate-when-the-server-starts): the same migrations table, the same data loss check, and the Postgres advisory lock. Use it where the start plugin does not run first: a Nitro task, a Nitro plugin, an app test, or a build with `migrateOnStart: false`.
 
 ```ts [server/tasks/db/migrate.ts]
 import { ensureMigrations } from 'vite-hub/database'

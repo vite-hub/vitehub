@@ -38,10 +38,12 @@ type RuntimeErrorCode =
   | "RUNTIME_CONSOLE_PATH_INVALID"
   | "RUNTIME_CONSOLE_PROJECT_URL_INVALID"
   | "RUNTIME_DURATION_INVALID"
+  | "RUNTIME_EVENT_LOOP_WARNING_INVALID"
   | "RUNTIME_EXECUTION_BUDGET_AMOUNT_INVALID"
   | "RUNTIME_EXECUTION_BUDGET_EXCEEDED"
   | "RUNTIME_EXECUTION_BUDGET_LIMIT_INVALID"
   | "RUNTIME_HIDDEN_ERROR"
+  | "RUNTIME_PUBLIC_URL_INVALID"
   | "RUNTIME_SERIALIZED_RESPONSE_INVALID"
 
 const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
@@ -74,6 +76,10 @@ const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
       ? `Write the time as a string with a unit: ${value} ${unit} is ${suggestion}.`
       : "Write a number of 0 or more and one unit: `ms`, `s`, `m`, `h`, `d`, or `w`, or a long name such as `minutes` or `days`. For example `\"30s\"`, `\"5m\"`, or `\"1 day\"`.",
   },
+  RUNTIME_EVENT_LOOP_WARNING_INVALID: {
+    why: ({ value }) => `\`watchEventLoop()\` received \`afterMs: ${value}\`. The threshold must be a whole number of milliseconds of 100 or more.`,
+    fix: "Pass a whole number of milliseconds of 100 or more, or omit `afterMs` to use the default of 10 000 ms.",
+  },
   RUNTIME_EXECUTION_BUDGET_AMOUNT_INVALID: {
     why: ({ counter }) => `[vitehub] Execution budget ${counter} amount must be a finite non-negative number.`,
     fix: "Pass `consume()` and the `record*()` methods of the execution budget a finite number of 0 or more.",
@@ -89,6 +95,10 @@ const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
   RUNTIME_HIDDEN_ERROR: {
     why: () => "The server failed. The error is not a ViteHub error, so its message and stack stay on the server.",
     fix: "Read the server logs for the error. To send a code, a why, and a fix to the client, return a `ResultError` from `defineErrors()` and pass it to `toResponse()`.",
+  },
+  RUNTIME_PUBLIC_URL_INVALID: {
+    why: () => "`VITEHUB_PUBLIC_URL` must be an http or https origin without a path.",
+    fix: "Set `VITEHUB_PUBLIC_URL` on the server to the origin that serves the app, such as `https://shop.example.com`, with no path, query, or user name. Then restart or deploy the server.",
   },
   RUNTIME_SERIALIZED_RESPONSE_INVALID: {
     why: () => "Invalid serialized Response",

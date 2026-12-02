@@ -238,7 +238,7 @@ describe("inspection under VITEHUB_MODELS=emulate", () => {
     }))
     const stdout = stream()
     expect(await runAgentInfoCli(["--dev", "--url", "http://127.0.0.1:4799"], { env: {}, rootDir, stderr: stream(), stdout }, { fetch: fetchImpl })).toBe(0)
-    expect(stdout.output).toContain(`AI emulator: ${url} (the dev server sets VITEHUB_MODELS=emulate)`)
+    expect(stdout.output).toContain(`AI emulator: ${url}\n`)
 
     const json = stream()
     expect(await runAgentInfoCli(["--dev", "--url", "http://127.0.0.1:4799", "--json"], { env: {}, rootDir, stderr: stream(), stdout: json }, { fetch: fetchImpl })).toBe(0)

@@ -79,6 +79,10 @@ The schedule file that you create next turns Schedule on. You can also set `sche
 ::tutorial-step{title="Write the schedule"}
 ## Write the schedule
 
+:::copy-prompt
+Add a cron schedule to this app in `server/schedules/`, and install Schedule and KV first if they are missing. Follow https://vitehub.dev/docs/schedule/get-started#write-the-schedule
+:::
+
 Create `server/schedules/daily-report.ts`. The file name is the schedule name: `daily-report`.
 
 ```ts [server/schedules/daily-report.ts]

@@ -181,6 +181,23 @@ describe("VITEHUB_MEMBERS", () => {
     expect(db.user).toHaveLength(1)
   })
 
+  it("refuses an organization sign-up before Better Auth stores the GitHub account", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
+    const db: Record<string, Row[]> = { account: [], session: [], user: [], verification: [] }
+    const storedAccounts = vi.fn()
+    const definition = defineFixedAuth({
+      database: memoryAdapter(db),
+      socialProviders: { github },
+      databaseHooks: { account: { create: { after: async (account) => { storedAccounts(account.accountId) } } } },
+    })
+    stubGitHub({ id: 8, email: "eve@example.com", orgs: { other: 200 } })
+
+    expect((await githubSignIn(createAuthForRequest(definition, new Request(origin)))).error).toBe("AUTH_NOT_MEMBER")
+    expect(storedAccounts).not.toHaveBeenCalled()
+    expect(db.user).toHaveLength(0)
+    expect(db.account).toHaveLength(0)
+  })
+
   it("refuses an organization sign-up while GitHub is down, and keeps no user", async () => {
     vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
     const { db, auth } = createMembersAuth()
@@ -224,6 +241,15 @@ describe("VITEHUB_MEMBERS", () => {
     vi.stubEnv("VITEHUB_MEMBERS", "ada@example.com")
     vi.stubEnv("VITEHUB_ADMINS", "github:22072217")
     stubGitHub({ id: 22072217, email: "owner@example.com" })
+    const { auth } = createMembersAuth({ plugins: [admin()] })
+
+    expect((await githubSignIn(auth())).error).toBeNull()
+  })
+
+  it("lets in the verified emails of VITEHUB_ADMINS", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", "ada@example.com")
+    vi.stubEnv("VITEHUB_ADMINS", "owner@example.com")
+    stubGitHub({ id: 5, email: "owner@example.com" })
     const { auth } = createMembersAuth({ plugins: [admin()] })
 
     expect((await githubSignIn(auth())).error).toBeNull()

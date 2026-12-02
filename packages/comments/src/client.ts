@@ -1,5 +1,8 @@
 import { commentsClientDiagnostics } from "./client-diagnostics.ts"
 import { createOutbox } from "./client-outbox.ts"
+import { appCommentsBase } from "./api-can.ts"
+import { readCommentsGuest } from "./guest.ts"
+import { createRestTransport } from "./rest-transport.ts"
 
 import type {
   CommentCreateInput,
@@ -50,6 +53,9 @@ export type {
 export { createCommentSendTransport } from "./send-transport.ts"
 export type { CommentSendTransportOptions } from "./send-transport.ts"
 export { foldName } from "./fold-name.ts"
+export { appCommentsBase, commentsApiCan } from "./api-can.ts"
+export type { CommentsPageCan } from "./api-can.ts"
+export { commentsGuestUser, onCommentsGuestSaved, readCommentsGuest, saveCommentsGuest } from "./guest.ts"
 export { replyMessageId } from "./reply-id.ts"
 export { commentAttachmentUrl, createCommentsRestRequest, createRestTransport } from "./rest-transport.ts"
 export type { CommentsGuest, CommentsRestAnswer, CommentsRestRequest, RestCommentThread, RestTransport, RestTransportOptions } from "./rest-transport.ts"
@@ -58,7 +64,8 @@ export type * from "./client-types.ts"
 export type CommentsClientStatus = "idle" | "loading" | "ready" | "error"
 
 export interface CommentsClientOptions {
-  transport: CommentsTransport
+  /** Default: the Comments API of this app, as the signed-in user, or as the guest that `saveCommentsGuest()` saved. */
+  transport?: CommentsTransport
   /** The signed-in user. The UI uses it for the "mine" filter and to know which messages the user may edit. */
   user?: CommentUser
   /** What `refresh()` lists. For example `{ page: "/pricing" }`. Without an explicit limit, loads all pages. */
@@ -118,9 +125,9 @@ async function filesArrived<T extends CommentsClientFiles>({ files, deferredFile
 
 /** A cache and a change signal over a transport. It has no framework in it. */
 export function createCommentsClient(options: CommentsClientOptions & { outbox: CommentsOutboxOptions }): CommentsClient & { readonly outbox: CommentsOutbox }
-export function createCommentsClient(options: CommentsClientOptions): CommentsClient
-export function createCommentsClient(options: CommentsClientOptions): CommentsClient {
-  const { transport } = options
+export function createCommentsClient(options?: CommentsClientOptions): CommentsClient
+export function createCommentsClient(options: CommentsClientOptions = {}): CommentsClient {
+  const transport = options.transport ?? createRestTransport({ base: appCommentsBase(), guest: readCommentsGuest })
   const listeners = new Set<() => void>()
   const byId = new Map<string, CommentThread>()
   let listed = new Set<string>()

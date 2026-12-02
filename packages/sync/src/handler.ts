@@ -1,5 +1,5 @@
 import { and, asc, eq, gt, lt, max, ne, sql } from "drizzle-orm"
-import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import * as v from "valibot"
 
@@ -9,9 +9,10 @@ import { syncChanges, syncMutations, syncState } from "./database.ts"
 import { describeSyncTable, isSyncDefinition, syncTableVersion } from "./define.ts"
 import { syncErrors } from "./errors.ts"
 import { liveResponse, wakeLiveStreams } from "./live.ts"
-import { syncPushLimit } from "./protocol.ts"
+import { syncPushBytes, syncPushLimit } from "./protocol.ts"
 import { allows, column, decode, mergeSubset, readSubset, readWhere, rowInScope, scopeSql } from "./scope.ts"
 
+import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { SQL } from "drizzle-orm"
 import type { BatchItem, BatchResponse } from "drizzle-orm/batch"
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core"
@@ -22,8 +23,6 @@ import type { SyncActionContext, SyncActionRows, SyncContext, SyncDefinition, Sy
 
 /** The most changes in one pull. A pull with more answers `more: true`. */
 const pageSize = 500
-/** The largest push body. */
-const maxBodyBytes = 1024 * 1024
 const day = 86_400_000
 /** Applied mutation ids stay this long, so a retry after a lost answer is a `duplicate`. */
 const mutationRetention = 7 * day
@@ -716,6 +715,19 @@ function isAction(value: unknown): value is LooseAction {
   return typeof value === "function"
 }
 
+function isSchema(value: unknown): value is StandardSchemaV1 {
+  return Boolean(value) && typeof value === "object" && typeof Reflect.get(Object(Reflect.get(Object(value), "~standard")), "validate") === "function"
+}
+
+function actionOf(definition: SyncDefinition, name: string): { run: LooseAction, args?: StandardSchemaV1 } | undefined {
+  const actions: unknown = definition.options.actions
+  const action: unknown = actions && typeof actions === "object" && Object.hasOwn(actions, name) ? Reflect.get(actions, name) : undefined
+  if (isAction(action)) return { run: action }
+  const run: unknown = Reflect.get(Object(action), "run")
+  const args: unknown = Reflect.get(Object(action), "args")
+  return isAction(run) && isSchema(args) ? { run, args } : undefined
+}
+
 function errorIssues(error: unknown): SyncWireError["issues"] {
   const issues: unknown = error && typeof error === "object" ? Reflect.get(error, "issues") : undefined
   if (!Array.isArray(issues) || !issues.length) return undefined
@@ -765,10 +777,8 @@ function actionRefusal(name: string, error: unknown): Refusal {
  * tables that the writes change.
  */
 async function runAction(scoped: Scoped, mutation: Extract<SyncMutation, { op: "action" }>, reads: Reads): Promise<[Refusal, undefined] | [undefined, { statements: Statement[], result: unknown, tables: Set<string> }]> {
-  const actions: unknown = scoped.definition.options.actions
-  const action: unknown = actions && typeof actions === "object" && Object.hasOwn(actions, mutation.name) ? Reflect.get(actions, mutation.name) : undefined
-  if (!isAction(action)) return [invalid(`This Sync definition has no action named ${JSON.stringify(mutation.name)}.`), undefined]
-  // `undefined` is the definition of the action, with the subset of the push.
+  const action = actionOf(scoped.definition, mutation.name)
+  if (!action) return [invalid(`This Sync definition has no action named ${JSON.stringify(mutation.name)}.`), undefined]
   const writes: { target: string | undefined, write: Write }[] = []
   // The scopes of other definitions, by name. Each one resolves once, when the action reads or writes it first.
   const others = new Map<string, Promise<[Refusal, undefined] | [undefined, Scoped]>>()
@@ -813,7 +823,19 @@ async function runAction(scoped: Scoped, mutation: Extract<SyncMutation, { op: "
   }
   let result: unknown
   try {
-    result = await action(context, mutation.args)
+    let args = mutation.args
+    if (action.args) {
+      const checked = await action.args["~standard"].validate(args)
+      if (checked.issues) {
+        const issues = checked.issues.map(({ message, path }) => {
+          const key = issuePath(path)
+          return { message, ...(key ? { path: key } : {}) }
+        })
+        return [{ error: syncErrors.SYNC_ACTION_REFUSED({ message: `The arguments of the action "${mutation.name}" do not match its schema.` }), issues }, undefined]
+      }
+      args = checked.value
+    }
+    result = await action.run(context, args)
   }
   catch (error) {
     if (error === deferred) throw error
@@ -895,6 +917,17 @@ async function apply(scoped: Scoped, mutation: SyncMutation, touched: Set<string
       if (message) return rejected(id, invalid(`The Database refused the row: ${message}`))
       throw error
     }
+  }
+}
+
+async function commitHook(scoped: Scoped, mutations: SyncMutation[]): Promise<void> {
+  const { onCommit } = scoped.definition.options
+  if (!onCommit) return
+  try {
+    await onCommit({ ...scoped.context, mutations })
+  }
+  catch (error) {
+    console.error(`[vitehub] \`onCommit\` of the Sync definition "${scoped.name}" failed. The writes are saved.`, error)
   }
 }
 
@@ -989,10 +1022,10 @@ function parseSubsetQuery(table: SyncTable, value: string | null): [string, unde
  */
 async function readJson(request: Request, what: string, smaller: string): Promise<[Response, undefined] | [undefined, unknown]> {
   const origin = request.headers.get("origin")
-  if (origin && origin !== forwardedRequestOrigin(request)) return [fail(403, syncErrors.SYNC_FORBIDDEN({ reason: "origin" })), undefined]
+  if (origin && origin !== applicationRequestOrigin(request)) return [fail(403, syncErrors.SYNC_FORBIDDEN({ reason: "origin" })), undefined]
   if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") return [badRequest(`Send the ${what} as JSON.`, 415), undefined]
-  const text = await readText(request, maxBodyBytes)
-  if (text === undefined) return [badRequest(`The ${what} is larger than ${maxBodyBytes} bytes. ${smaller}`, 413), undefined]
+  const text = await readText(request, syncPushBytes)
+  if (text === undefined) return [badRequest(`The ${what} is larger than ${syncPushBytes} bytes. ${smaller}`, 413), undefined]
   try {
     return [undefined, JSON.parse(text)]
   }
@@ -1129,7 +1162,7 @@ async function resolve(name: string, definition: unknown, services: SyncServices
  *
  * `handleSyncLiveRequest()` answers the live stream of every definition.
  */
-export async function handleSyncRequest<TTable, TRow, TArgs>(name: string, definition: SyncDefinition<TTable, TRow, TArgs>, request: Request, services: SyncServices): Promise<Response> {
+export async function handleSyncRequest<TTable, TRow, TArgs, TInputs>(name: string, definition: SyncDefinition<TTable, TRow, TArgs, string, TInputs>, request: Request, services: SyncServices): Promise<Response> {
   if (request.method !== "GET" && request.method !== "POST") return badRequest("Use GET to pull and POST to push.", 405, { allow: "GET, POST" })
   const resolved = await resolve(name, definition, services, resolveDb(services))
   const { table } = resolved
@@ -1171,25 +1204,31 @@ export async function handleSyncRequest<TTable, TRow, TArgs>(name: string, defin
   // rights. Writes of the same account apply under the current `where`, also after the caller joined or left a team.
   if (account !== scoped.account) return fail(409, syncErrors.SYNC_ACCOUNT_CHANGED())
   const results: SyncMutationResult[] = []
+  const committed: SyncMutation[] = []
   // Other tables that actions wrote.
   const touched = new Set<string>()
   const applied = await duplicates(scoped, mutations.map(mutation => mutation.id))
-  for (const mutation of mutations) {
-    try {
-      results.push(await apply(scoped, mutation, touched, applied))
+  try {
+    for (const mutation of mutations) {
+      try {
+        const result = await apply(scoped, mutation, touched, applied)
+        results.push(result)
+        if (result.status === "applied") committed.push(mutation)
+      }
+      catch (error) {
+        if (error === deferred) break
+        throw error
+      }
+      scoped.calls.limit = (services.push?.calls ?? 40) - 3
     }
-    catch (error) {
-      if (error === deferred) break
-      throw error
+    scoped.calls.limit = Number.POSITIVE_INFINITY
+    if (committed.length) {
+      for (const name of [table.name, ...touched]) wakeLiveStreams(services.db, name)
+      await maybeCompact(scoped, services)
     }
-    // The budget does not stop the first mutation. Each later one stops before a call that leaves no room for compaction
-    // and the pull of the answer, up to 3 calls, and goes in the next push.
-    scoped.calls.limit = (services.push?.calls ?? 40) - 3
   }
-  scoped.calls.limit = Number.POSITIVE_INFINITY
-  if (results.some(result => result.status === "applied")) {
-    for (const name of [table.name, ...touched]) wakeLiveStreams(services.db, name)
-    await maybeCompact(scoped, services)
+  finally {
+    if (committed.length) await commitHook(scoped, committed)
   }
   return json(200, { results, pull: await pull(scoped, { cursor, scope: clientScope, version, paged, after }) })
 }

@@ -1,6 +1,7 @@
 export { defineQueue } from "./definition.ts"
 export { createQueueMessageId } from "./enqueue.ts"
 export { deferQueue, dynamicQueue, sendQueue, useQueue } from "./runtime/client.ts"
+export type { QueueDeferOptions } from "./runtime/client.ts"
 export { createQueueClient } from "./runtime/create-client.ts"
 
 export type {
@@ -16,6 +17,7 @@ export type {
   LocalQueueDriverOptions,
   LocalQueueRules,
   LocalQueueSendBatchMessage,
+  NamedQueueClient,
   NodeQueueDriver,
   PostgresQueueClient,
   PostgresQueueErrorCode,
@@ -27,16 +29,20 @@ export type {
   QueueName,
   QueuePayload,
   QueueRegistry,
+  QueueRetries,
+  QueueRetryBackoff,
   QueueEnqueueOptions,
   QueueErrorCode,
   QueueHandler,
   QueueJob,
   QueueJobStore,
+  QueueRetryDeadResult,
   QueueOptions,
   QueueModuleDriverOptions,
   QueueDriver,
   QueueDriverOptions,
   QueueSendResult,
+  QueueTransaction,
   ResolvedLocalQueueOptions,
   ResolvedQueueOptions,
   VercelQueueCallbackOptions,

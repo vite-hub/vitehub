@@ -20,7 +20,7 @@ const step = ref(1);
       <p v-else>Write the plural form once. Each catalog gives its own forms.</p>
       <WorkspaceTask>Change a value and watch the preview.</WorkspaceTask>
       <template #finish>
-        <UButton to="/docs/ui/ai-components" color="neutral" size="sm" label="Done" />
+        <NuxtLink to="/docs/ui/ai-components" data-slot="button" data-size="sm">Done</NuxtLink>
       </template>
     </WorkspaceGuide>
   </div>

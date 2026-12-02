@@ -23,6 +23,31 @@ export default defineWebhook({
 | `debounce` | Optional. Waits this long after the last send, then delivers once. A duration such as `"30 minutes"` or `"10s"`, at most 24 hours, the longest delay of Cloudflare Queues. |
 | `events` | Optional. Events that ViteHub sends by itself: `"invocation.failed"`, `"workflow.failed"`, and `"schedule.failed"`. See [Failure alerts](#failure-alerts). |
 
+The build declares each variable in Server Env as `env.server.webhooks.<name>.url` and `.secret`, optional and secret, so the Console Env section, `inspectServerEnv()` and `vitehub env push` list them. The group key is the file name without its extension, including any dashes. The build reads the names only when they are string literals in the default webhook definition.
+
+To change a description or make a variable required, override only that field in `env.server`. Other fields stay in Server Env. For `feedback.ts`, this `env.server` config makes the signing secret required. Use the same variable name as `defineWebhook()` because the override replaces the whole field, not the name that delivery reads.
+
+```ts [vite.config.ts]
+import { env, hubEnv } from "@vite-hub/env/vite"
+import { defineConfig } from "vite"
+
+export default defineConfig({
+  plugins: [hubEnv({
+    server: {
+      webhooks: {
+        feedback: {
+          secret: env({
+            secret: true,
+            source: env.source("FEEDBACK_WEBHOOK_SECRET", { canonical: false }),
+            description: "Signs feedback sent to the receiver.",
+          }),
+        },
+      },
+    },
+  })],
+})
+```
+
 The file name is the webhook name: lowercase letters, digits, and dashes. The app needs `queue` and `database` in `vitehub()`, with a SQLite Default Database such as libSQL or D1. Without them, the build fails with `WEBHOOKS_QUEUE_OFF` or `WEBHOOKS_DATABASE_OFF`. Run `vitehub database generate` and `vitehub database migrate` to add the table.
 
 ## Send events
@@ -68,7 +93,7 @@ export default defineWebhook({
 })
 ```
 
-Agent, Workflow, and Schedule send the event when a run fails with no retry left. The body has the `event`, the Agent, Workflow, or Schedule name, the run or Invocation id, `error: { message, code? }`, `failedAt`, and `text`, one line that a Slack incoming webhook shows as the message. With `debounce`, failures of the same Agent, Workflow, or Schedule collapse into one delivery. The run must execute in a process that loads the app's Webhooks. Standalone cron entries, including Vercel and Netlify cron functions, and Vercel Workflow DevKit (`native`) runs do not send these events.
+Agent, Workflow, and Schedule send the event when a run fails with no retry left. The body has the `event`, the Agent, Workflow, or Schedule name, the run or Invocation id, `error: { message, code? }`, `failedAt`, and `text`, one line that a Slack incoming webhook shows as the message. With `debounce`, failures of the same Agent, Workflow, or Schedule collapse into one delivery. The run must execute in a process that loads the app's Webhooks. Standalone cron entries, such as `Deno.cron` and `providerOutput: 'standalone'` output, and Vercel Workflow DevKit (`native`) runs do not send these events.
 
 ## How a delivery works
 
@@ -78,6 +103,8 @@ Agent, Workflow, and Schedule send the event when a run fails with no retry left
 4. A missing variable at delivery time marks it `dead` at once, because a retry cannot help.
 
 Errors and stored fields never hold the URL, its query, or the secret. A delivery is one of `pending`, `sending`, `sent`, `dead`, or `cancelled`.
+
+Webhooks prunes finished deliveries after a time: `sent`, `cancelled`, and inbox deliveries after 7 days, `dead` ones after 30 days. Change it with `vitehub({ webhooks: { retention: { sent: '7 days', dead: '30 days' } } })`, where `false` keeps that kind. Each wake and each member send prunes up to 100 old deliveries. Pending and sending deliveries always stay. For a successful member send with a key, pruning removes the payload and hides the delivery from history but keeps its result and key for Comments Send and deduplication.
 
 ## Member endpoints
 
@@ -97,7 +124,7 @@ export async function connectAndSend(userId: string, url: string, secret: string
 | Function | Does |
 | --- | --- |
 | `createMemberEndpoint({ owner, ownerName?, ownerEmail?, name, kind, url?, secret?, agent?, address?, hosts? })` | Stores a member's receiver. `kind` is `"url"` or `"inbox"`. The URL must pass `checkWebhookUrl()` with `hosts`, which defaults to `relay.t3.codes`. `address` says where the agent can be reached, such as its T3 thread URL: a member has one endpoint per address, and a new one replaces the one with the same address. |
-| `sendToMemberEndpoint(owner, body, { event, key, address?, endpointId? })` | Posts to the member's endpoint with `address`, else to their newest. Pass `endpointId` to send only to that endpoint with no fallback. Posts in the request with a 10 second timeout and the usual signature. The same `key` posts once per endpoint. Returns `[error, { id, status }]`, where `status` is `"sent"`, `"inbox"`, `"pending"` (the Queue retries), or `"failed"`. |
+| `sendToMemberEndpoint(owner, body, { event, key, address?, endpointId? })` | Posts to the member's endpoint with `address`, else to their newest. Pass `endpointId` to send only to that endpoint with no fallback. Posts in the request with a 10 second timeout and the usual signature. The same `key` posts once per endpoint, and takes over a delivery that a stopped server left in `sending` for more than 70 seconds. With Queue, each send also gets a wake that recovers it. Returns `[error, { id, status }]`, where `status` is `"sent"`, `"inbox"`, `"pending"` (the Queue retries), or `"failed"`. |
 | `listMemberDeliveries(owner, { address?, endpointId?, limit?, before? })` | The selected endpoint and its deliveries, newest first, or `null`. Inbox agents should pass the `endpointId` from pairing so their reads never switch to another endpoint. An empty `address` prefers the unaddressed endpoint. |
 | `getMemberDelivery(id)` | The `state` of a member delivery and `inbox`, true when it waits in an inbox, or `undefined`. It never returns the body. `inbox` stays true after the member removes the endpoint. |
 | `startMemberPairing(owner)`, `pairMemberEndpoint(input, { hosts? })`, `allowMemberPairing(owner, code, { name, ownerName?, ownerEmail?, hosts? })` | Pair a member's agent with a one-use code that works for 10 minutes. Give the agent the `code` and `secret` that start returns. A route passes its post, `{ code, url, thread? }` or `{ code, inbox }`, to `pairMemberEndpoint`, and the member's Allow creates the endpoint, with the agent's T3 thread link as its address. `getMemberPairing`, `cancelMemberPairing`, and `refuseMemberPairing` poll, close, and use up a code. Comments Send pairs this way. |

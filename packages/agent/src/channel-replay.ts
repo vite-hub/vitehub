@@ -5,12 +5,16 @@ import { agentErrorMessage } from "./agent-error.ts"
 import { channelsConsoleHost } from "./channels-console-host.ts"
 // The root entry installs the internal Agent runners and Channel item reservation.
 import "./index.ts"
-import { reserveAgentChannelItem } from "./internal/channel-item-reservation.ts"
+import { channelItemRetryFailure, reserveAgentChannelItem } from "./internal/channel-item-reservation.ts"
 import { runAgentWithContext } from "./internal/agent-run.ts"
+import { agentDefinitionEnvIdentity } from "./internal/agent-definition-identity.ts"
 import { exclusiveAgentInvocation, inheritedAgentInvocationClaim, type AgentInvocationJournal, type AgentInvocationRecordStatus, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations } from "./invocations.ts"
 import { agentInvocationName } from "./internal/agent-invocation-name.ts"
 import { channelMessageRunId } from "./internal/channel-run-id.ts"
 import { getAgentChannelStatusDefinition, type AgentChannelStatusDefinition } from "./internal/channel-status.ts"
+import { agentEnvIdentity } from "./internal/env-identity.ts"
+import { gmailConnectionHistory } from "./internal/gmail-channel.ts"
+import { agentHostCapabilities } from "./internal/host-capabilities.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { readWorkflowJournalName, setWorkflowJournalName } from "./internal/workflow-journal-name.ts"
 import { agentToolJsonSchema } from "./tool-schema.ts"
@@ -214,6 +218,7 @@ interface ChannelItemRun<TRuntimeConfig extends AgentRuntimeConfig> {
   dryRun?: boolean
   force?: boolean
   label?: string
+  retryFailure?: (error: unknown) => boolean
   verifyWebhook?: false
   invocations: AgentInput<AgentRuntimeContext<TRuntimeConfig>>["invocations"]
   runtime: AgentRuntimeContext<TRuntimeConfig>
@@ -250,14 +255,15 @@ async function runChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(
   catch (error) {
     return { error: agentErrorMessage(error), id: stableId, key, status: "failed" }
   }
-  if (existing && !((existing.status === "pending" || existing.status === "running") && existing.annotations?.[pendingAgentInvocationAnnotation] === true)) {
+  const retryPending = run.retryFailure && existing?.status === "failed" && existing.retryPending === true
+  if (existing && !retryPending && !((existing.status === "pending" || existing.status === "running") && existing.annotations?.[pendingAgentInvocationAnnotation] === true)) {
     return { id: stableId, invocationStatus: existing.status, key, reason: "existing", status: "skipped" }
   }
   // A forced run needs a new ID because the stable one already has an Invocation.
   const id = run.force ? `${stableId}:${crypto.randomUUID()}` : stableId
   let reservation: AgentInvocationJournal<TRuntimeConfig> | undefined
   try {
-    const itemRuntime = { ...run.runtime, ...(run.invocations ? { [exclusiveAgentInvocation]: true } : {}), memo: createMemo(), run: { ...run.runtime.run, channelId: run.channel, runId: id, annotations: {
+    const itemRuntime = { ...run.runtime, ...(run.invocations ? { [exclusiveAgentInvocation]: true } : {}), ...(run.retryFailure ? { [channelItemRetryFailure]: run.retryFailure } : {}), memo: createMemo(), run: { ...run.runtime.run, channelId: run.channel, runId: id, annotations: {
       ...run.runtime.run?.annotations,
       "vitehub.channel.key": key,
       ...(run.label !== undefined ? { triggeredBy: run.label } : {}),
@@ -295,6 +301,7 @@ async function runChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(
   }
   catch (error) {
     await reservation?.releaseClaim()
+    if (run.retryFailure?.(error) || (retryPending && !reservation)) throw error
     if (isRuntimeRecord(error) && error.code === "AGENT_INVOCATION_CLAIM_CONFLICT") {
       const conflicting = await run.invocations?.getByRunId(id, run.agentName)
       if (conflicting && !(conflicting.status === "pending" && conflicting.annotations?.[pendingAgentInvocationAnnotation] === true)) {
@@ -338,6 +345,13 @@ export async function replayChannel<TRuntimeConfig extends AgentRuntimeConfig = 
     flushWaitUntil = () => created.flushWaitUntil()
   }
   const agentName = agentInvocationName(agent, runtime)
+  const connectionHistory = gmailConnectionHistory.get(history.collection)
+  const identity = connectionHistory && agentDefinitionEnvIdentity(agent, runtime.agentIdentity)
+  const collection = connectionHistory && identity ? connectionHistory({
+    ...runtime,
+    capabilities: runtime.capabilities ?? channelsConsoleHost()?.options(identity.name, runtime.cloudflare?.env).capabilities ?? agentHostCapabilities() ?? {},
+    [agentEnvIdentity]: identity,
+  }) : history.collection
   const result: ReplayChannelResult = { failed: 0, items: [], nextCursor: options.cursor ?? null, processed: 0, skipped: 0 }
   let cursor = options.cursor
   let remaining = options.limit ?? Number.POSITIVE_INFINITY
@@ -349,7 +363,7 @@ export async function replayChannel<TRuntimeConfig extends AgentRuntimeConfig = 
     while (remaining > 0 && !options.signal?.aborted) {
       let page: Awaited<ReturnType<AgentChannelHistory["collection"]["page"]>>
       try {
-        page = await history.collection.page({
+        page = await collection.page({
           ...(cursor ? { cursor } : {}),
           ...(Number.isFinite(remaining) ? { limit: remaining } : {}),
           query,
@@ -426,6 +440,7 @@ export async function dispatchChannelItems<TRuntimeConfig extends AgentRuntimeCo
     channel,
     dryRun: options.dryRun,
     invocations: agent.invocations,
+    ...(definition.history && gmailConnectionHistory.has(definition.history.collection) ? { retryFailure: agentDiagnostics.AGENT_GMAIL_CONNECTION_FAILED.is } : {}),
     runtime: base,
     triggerId: `${channel}.${options.trigger}`,
   }

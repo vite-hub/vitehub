@@ -6,7 +6,7 @@ import { createCommentSend, type CommentSendAgent, type CommentSendClient, type 
 import { pillBarStyles } from "../../../../comments/src/overlay/styles.ts";
 import { mountViteHubPagePill, viteHubPageSvgIcon } from "../../../../internal/src/runtime/page-pill.ts";
 import { viteHubPillButtonStyles } from "../../../../internal/src/runtime/page-tools-shared.ts";
-import { CommentSend } from "../../../src/components/comment-send.ts";
+import { CommentSend } from "../../../registry/comments/index.ts";
 import { createViteHubUI } from "../../../src/config.ts";
 
 const t3: CommentSendAgent = { name: "T3 Code", logo: "t3", host: "relay.t3.codes" };

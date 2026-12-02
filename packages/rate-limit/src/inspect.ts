@@ -23,7 +23,7 @@ function summarizeRateLimitDeclaration(projectRoot: string, declaration: RateLim
     ],
     file: relativeDefinitionFile(projectRoot, declaration.source.file),
     name: declaration.name,
-    source: "require-rate-limit",
+    source: declaration.guard.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`),
   }
 }
 
@@ -38,7 +38,7 @@ export const rateLimitConsoleSection: ViteHubConsoleSectionContribution<RateLimi
   description: "Inspect discovered Rate Limit policies and their source locations.",
   icon: "i-vitehub-rate-limit",
   id: "rate-limits",
-  label: "Rate Limits",
+  label: "Rate limits",
   read: inspectRateLimitDefinitions,
   view: {
     kind: "definition-catalog",

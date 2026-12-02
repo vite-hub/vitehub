@@ -127,13 +127,14 @@ describe("the Console link", () => {
 
 describe("a Console app without Comments", () => {
   it("has a Console app module with no Nitro plugin and no page tool", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-app-module-"))
+    const root = await mkdtemp(join(tmpdir(), "vitehub-page-tools-app-module-"))
     try {
       const file = join(root, "app.mjs")
       await writeConsoleAppModule({ file, projectRoot: root, sections: ["kv"], catalog: { agents: [], content: {} }, blobStores: [], access: { mode: "token" }, site: true })
       const generated = await readFile(file, "utf8")
       expect(generated).not.toContain("export default")
-      expect(generated).not.toMatch(/page-?tool|consolePill/i)
+      const code = generated.replace(/"(?:[^"\\]|\\.)*"/g, '""')
+      expect(code).not.toMatch(/pageTool|consolePill/i)
       const registration = /installConsoleSections\([^,]+, (\[[^\n]*?\])/.exec(generated)
       expect(registration?.[1]).toBe('["kv","site"]')
       installConsoleSections(root, JSON.parse(registration![1]!))

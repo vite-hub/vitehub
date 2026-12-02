@@ -11,6 +11,7 @@ import { chromium } from "playwright-core"
 import { createServer } from "vite"
 
 import { vitehubTheme } from "../../src/theme.ts"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const nuxtUIRequire = createRequire(fileURLToPath(import.meta.resolve("@nuxt/ui/vite")))
 
@@ -31,7 +32,7 @@ async function serve(root, from) {
     ...from ? { cacheDir: join(root, ".vite-today") } : {},
     configFile: false,
     logLevel: "warn",
-    plugins: [(await load("@vitejs/plugin-vue", "."))(), ui({ autoImport: false, colorMode: false, components: false, dts: false, router: false, ui: vitehubTheme })],
+    plugins: [registrySourceStyles(), (await load("@vitejs/plugin-vue", "."))(), ui({ autoImport: false, colorMode: false, components: false, dts: false, router: false, ui: vitehubTheme })],
     resolve: { alias: [{ find: /^@iconify\/vue$/, replacement: iconify }], dedupe: ["vue"] },
     root,
     server: { host: "127.0.0.1", port: 0 },

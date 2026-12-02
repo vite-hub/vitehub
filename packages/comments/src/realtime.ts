@@ -24,8 +24,11 @@ function toRealtimeUser(user: CommentsUser): RealtimeUser {
  * Guests name themselves in the browser. ViteHub adds it as the `comments` definition when the host has a room
  * authority.
  */
-export function commentsRealtime(comments: Comments, options: CommentsSessionOptions = {}, purpose: "presence" | "notices" = "presence"): RealtimeDefinition {
-  // Realtime drops policy fields such as role. Keep the whole identity for this request's page-aware check.
+export function commentsRealtime(
+  comments: Comments,
+  options: CommentsSessionOptions = {},
+  purpose: "presence" | "notices" = "presence",
+): Extract<RealtimeDefinition, { document: false, identify: NonNullable<RealtimeDefinition["identify"]> }> {
   const readers = new WeakMap<object, CommentsIdentity>()
   return {
     async identify({ event }) {

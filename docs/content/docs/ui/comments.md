@@ -17,7 +17,7 @@ The parts show state and call a transport. They do not store data or check acces
 
 The built-in live-site overlay uses a different thread and anchor format.
 
-::example{name="CommentComposerExample" height=8}
+::example{name="CommentComposerExample" kit height=8}
 ::
 
 ## Installation
@@ -35,6 +35,16 @@ import { CommentLayer } from "vite-hub/ui";
 ```
 
 ## Usage
+
+In an app with [Comments](/docs/comments) on, give the layer a subject. It reads and writes through the Comments API of the app, as the signed-in user, or as the guest that `saveCommentsGuest(name)` from `vite-hub/comments/client` saved in this browser:
+
+```vue
+<template>
+  <CommentLayer :subject="{ kind: 'page', id: '/pricing' }" />
+</template>
+```
+
+Pass a `client` for another transport, such as the memory transport of tests and examples:
 
 ```ts
 import { createCommentsClient } from "vite-hub/comments/client";
@@ -127,7 +137,7 @@ Without the layer, call `useComments()` from `vite-hub/ui/headless`. It needs no
 ```ts fragment
 import { useComments } from "vite-hub/ui/headless";
 
-const comments = useComments({ client, subject: { kind: "page", id: "/pricing" } });
+const comments = useComments({ subject: { kind: "page", id: "/pricing" } });
 comments.pageThreads.value; // The threads of this page, after the filters.
 comments.toggle(); // Comment mode.
 comments.startDraft({ x: 120, y: 80 }); // Start a comment on a point.
@@ -138,7 +148,7 @@ comments.people.value; // The people that the state knows, for mention names.
 
 | Option | Description |
 | --- | --- |
-| `client` | The `CommentsClient`. Required. |
+| `client` | The `CommentsClient`. Default: `createCommentsClient()`, the Comments API of this app. Its user is the one that the server signed in, else the guest that `saveCommentsGuest()` saved. |
 | `subject` | What the threads are about. A value, ref, or getter. Required. |
 | `user` | The signed-in user. Defaults to `client.user`. |
 | `root` | Where to look up anchors. Defaults to the document. |
@@ -199,7 +209,7 @@ visibility.stop(); // Clears the timers.
 
 `CommentPanel` shows all comments of a page in one surface, like the side panel of a review tool. It lists threads with Open and Resolved filters. Click a thread to open it in the panel. Back returns to the list with focus on that thread. The box at the bottom comments on the whole page.
 
-::example{name="CommentPanelExample" height=8}
+::example{name="CommentPanelExample" kit height=8}
 ::
 
 Inside `CommentLayer`, the panel uses the layer's state. Put it in the layer's slot to replace the toolbar and list:
@@ -237,7 +247,7 @@ Each row shows the number, author, start of the first message as plain text, and
 
 ## Permissions
 
-A thread shows Resolve, Reopen, Edit, Delete, and the reply box only to users who may use them. By default, a signed-in user may reply to and resolve any thread, and edit and delete their own messages. A reader without a user gets no controls. Give `useComments()` a `can` function with your own rules, and every part follows them:
+A thread shows Resolve, Reopen, Edit, Delete, and the reply box only to users who may use them. With a `client`, by default a signed-in user may reply to and resolve any thread, and edit and delete their own messages. Without a `client`, the parts show what the Comments API of the app allows for the page and each thread, and a guest never edits or deletes. A reader without a user gets no controls. Give `useComments()` a `can` function with your own rules, and every part follows them:
 
 ```ts fragment
 const comments = useComments({
@@ -252,7 +262,7 @@ const comments = useComments({
 });
 ```
 
-`CommentLayer`, `CommentPanel`, and `CommentThread` also take a `can` prop, which wins over the state. `readOnly` hides every control. Set `canComment` to `false` on `CommentLayer` to hide the new whole-page draft without changing what a reader can do in an existing thread.
+`CommentLayer`, `CommentPanel`, and `CommentThread` also take a `can` prop, which wins over the state. `readOnly` hides every built-in control. What you put in a slot such as `footer` or `actions` still shows, so check `readOnly` or `can` yourself before rendering actions there. Set `canComment` to `false` on `CommentLayer` to hide the new whole-page draft without changing what a reader can do in an existing thread.
 
 > [!WARNING]
 > These rules only hide controls. The server must still check each request.
@@ -342,6 +352,7 @@ In read-only threads and previews, the slot receives the delivery state but no a
 | `CommentThread` | `after` | `{ thread }` | Below the messages, above the reply box. |
 | `CommentReply` | `body` | `{ message }` | Instead of the Markdown body. |
 | `CommentReply` | `attachments` | `{ message }` | Instead of the default attachments. |
+| `CommentReply` | `footer` | `{ message }` | Below the text and attachments, such as actions on the message. Hidden while editing and in previews. |
 | `CommentReply` | `status` | `{ message, delivery, retry, dismiss, edit }` | Below a message that waits in the outbox. Nothing renders without it. |
 | `CommentComposer` | `extra` | | Above the text field, such as a suggested-change field. |
 | `CommentComposer` | `mention-item` | `{ person, active }` | Each person of the mention menu. |
@@ -352,9 +363,9 @@ In read-only threads and previews, the slot receives the delivery state but no a
 | `CommentPanel` | `group-header` | `{ group, threads }` | A row group heading. See `group`. |
 | `CommentPanel` | `list-actions` | | At the end of the list's top row, beside Open and Resolved. |
 
-`CommentThread` passes `body`, `attachments`, `status`, `extra`, `mention-item`, and `mention-empty` to its messages and reply box. `CommentPanel` passes every slot to its thread, and `extra`, `mention-item`, and `mention-empty` to its page box.
+`CommentThread` passes `body`, `attachments`, `footer`, `status`, `extra`, `mention-item`, and `mention-empty` to its messages and reply box. `CommentPanel` passes every slot to its thread, and `extra`, `mention-item`, and `mention-empty` to its page box.
 
-::example{name="CommentThreadSlotsExample" height=8}
+::example{name="CommentThreadSlotsExample" kit height=8}
 ::
 
 ## Themes
@@ -431,7 +442,7 @@ The marks use the ViteHub theme tokens when the page has them, else the theme's 
 
 A thread passes its size on to its messages, its reply box, and its edit box. For a one-line box for a new comment, use `layout="row"` with `size="sm"`.
 
-::example{name="CommentThreadSizeExample" height=8}
+::example{name="CommentThreadSizeExample" kit height=8}
 ::
 
 ```vue
@@ -547,7 +558,7 @@ The page overlay. Renders a `div` with `data-slot="comment-layer"`. Give it a `c
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
-| `client` | `CommentsClient` | | The client. Needed without `comments`. |
+| `client` | `CommentsClient` | | The client. Without it and without `comments`, the layer uses `createCommentsClient()`, the Comments API of this app. |
 | `subject` | `CommentSubject` | | What the threads are about. Needed without `comments`. |
 | `user` | `CommentUser` | | The signed-in user. Defaults to the client's user. |
 | `comments` | `CommentsState` | | A state from `useComments()`, instead of `client` and `subject`. |
@@ -573,7 +584,7 @@ Renders a `button` with `data-slot="comment-pin"`, with the author's avatar and 
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
-| `n` | `number` | | The thread number. A draft has none. |
+| `number` | `number` | | The thread number. A draft has none. |
 | `author` | `CommentUser` | | Whose avatar shows. |
 | `excerpt` | `string` | | The start of the comment, used in the label. |
 | `status` | `"open" \| "resolved"` | `"open"` | A resolved pin is gray. |
@@ -590,7 +601,7 @@ Renders a `button` with `data-slot="comment-pin"`, with the author's avatar and 
 
 ### CommentSelectionBar
 
-The bar over selected text. Renders a `div` with `data-slot="comment-selection-bar"`. Each button has `data-slot="comment-selection-bar-action"` and `data-action="comment"` or `data-action="suggest"`. Inside Nuxt UI's `UApp`, each button has a tooltip with its key. Elsewhere the button has a `title`.
+The bar over selected text. Renders a `div` with `data-slot="comment-selection-bar"`. Each button has `data-slot="comment-selection-bar-action"` and `data-action="comment"` or `data-action="suggest"`. The package component shows each hint and key in a ui-sdk tooltip by default. The registry item and standalone overlay use a native `title`, as does the package component when a Nuxt UI tooltip is used outside `UApp`. The `comment-icon` and `suggest-icon` slots replace the Lucide icons.
 
 #### Props
 
@@ -608,7 +619,7 @@ The bar over selected text. Renders a `div` with `data-slot="comment-selection-b
 
 ### CommentSend
 
-The Send segment of a comment pill. Renders a `div` with `data-slot="comment-send"` and `data-state` set to the state. Its buttons have `data-action`: `send`, `allow`, `cancel`, `copy-again`, `retry`, and the `open` link. It starts the client when it mounts and stops it when it unmounts. It takes the pill's `--vitehub-pill-*` colors, and else the Nuxt UI tokens around it.
+The Send segment of a comment pill. Renders a `div` with `data-slot="comment-send"` and `data-status` set to the state. Its buttons have `data-action`: `send`, `allow`, `cancel`, `copy-again`, `retry`, and the `open` link. It starts the client when it mounts and stops it when it unmounts. It takes the pill's `--vitehub-pill-*` colors, and else the Nuxt UI tokens around it.
 
 #### Props
 
@@ -663,7 +674,7 @@ The component ref exposes `close()`. Call it when a parent dialog or panel wants
 | `actions` | `{ thread }` | More header buttons, before Resolve. |
 | `anchor` | `{ thread }` | What the thread is about. Replaces the selected-text quote. |
 | `after` | `{ thread }` | Below the messages, above the reply box. |
-| `body`, `attachments` | `{ message }` | Passed on to each `CommentReply`. |
+| `body`, `attachments`, `footer` | `{ message }` | Passed on to each `CommentReply`. |
 | `status` | `{ message, delivery, retry, dismiss, edit }` | Passed on to each `CommentReply`. |
 | `extra`, `mention-item`, `mention-empty` | | Passed on to the reply box. |
 
@@ -696,6 +707,7 @@ Edit and Delete show when you give their handlers. An unchanged edit keeps its m
 | --- | --- | --- |
 | `body` | `{ message }` | Replaces the Markdown body. |
 | `attachments` | `{ message }` | Replaces the default attachment list. |
+| `footer` | `{ message }` | Below the text and attachments, such as actions on the message. Hidden while editing and in `compact`. |
 | `status` | `{ message, delivery, retry, dismiss, edit }` | Below the message while it waits in the outbox. `delivery` has `status` (`pending` or `failed`) and `error`. |
 | `mention-item` | `{ person, active }` | Passed on to the edit box. |
 | `mention-empty` | `{ query, failed }` | Passed on to the edit box. |
@@ -799,7 +811,7 @@ Every slot of [CommentThread](#commentthread). `extra`, `mention-item`, and `men
 
 ### CommentToolbar
 
-The comment, "Comment on page", and list buttons, and the people on the page. Its default slot adds your tools after them, such as an Edit link. Renders a `div` with `data-slot="comment-toolbar"`.
+The comment, "Comment on page", and list buttons, and the people on the page. Its default slot adds your tools after them, such as an Edit link. The `mode-icon`, `list-icon`, and `page-icon` slots replace the Lucide icons. Renders a `div` with `data-slot="comment-toolbar"`.
 
 #### Props
 
@@ -823,7 +835,7 @@ The side list of threads. Renders a `section` with `data-slot="comment-list"`. I
 
 | Event | Description |
 | --- | --- |
-| `select` | A row was clicked. Gets the thread. |
+| `select` | A row was clicked. Gets `{ thread }`. |
 
 #### Slots
 

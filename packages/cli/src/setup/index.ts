@@ -15,7 +15,7 @@ export type { SetupChoice, SetupError, SetupFailure, SetupFailureDetails, SetupM
 export { initCommandDefinition, initPackages, nuxiPackage, readInitArgs } from "./init.ts"
 export type { SetupInitArgs, SetupInitPlan } from "./init.ts"
 export { linkSetupProject, readSetupLinks, readSetupLinkState, readSetupLinkStatus, SETUP_LINK_FILE, selectSetupLink, unlinkSetupProject } from "./link.ts"
-export type { SetupLinkFile, SetupLink, SetupLinks, SetupLinkSelection, SetupLinkTarget, SetupLinkAccount, SetupLinkHost, SetupLinkOptions, SetupLinkResult, SetupLinkState, SetupLinkStatus, SetupLinkSummary } from "./link.ts"
+export type { SetupLinkFile, SetupLink, SetupLinks, SetupLinkSelection, SetupLinkTarget, SetupLinkAccount, SetupLinkHost, SetupLinkOptions, SetupLinkResult, SetupLinkState, SetupLinkStatus, SetupLinkSummary, SetupCredentialsStatus } from "./link.ts"
 export { readSetupProject } from "./project.ts"
 export type { SetupFramework, SetupPackageManager, SetupProject } from "./project.ts"
 export { applySetupRemove, planSetupRemove, readRemoveArgs, removeCommand } from "./remove.ts"

@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { resolveConfig } from "vite"
 import { beforeEach, expect, it, vi } from "vitest"
 
-import { hubEnv } from "@vite-hub/env/vite"
+import { env, hubEnv } from "@vite-hub/env/vite"
 import { agentChannelEnvPlugin } from "../src/agent-channel-env.ts"
 import { assertFeaturePackages } from "../src/internal/optional-owners.ts"
 
@@ -39,11 +39,40 @@ it("adds canonical sources for discovered gateway and Channel fields", async () 
     expect(description).toContain("VITEHUB_CLIPROXY_API_KEY")
     expect(description).toContain("VITEHUB_CLOUDFLARE_ACCESS_CLIENT_SECRET")
     expect(description).toContain("VITEHUB_TELEGRAM_BOT_TOKEN")
+    const { describeServerEnv } = await import(join(root, ".vitehub", "env", "description.mjs")) as { describeServerEnv: () => { entries: { path?: string, description?: string }[] } }
+    const entries = describeServerEnv().entries
+    expect(entries.length).toBeGreaterThan(0)
+    expect(entries.filter(entry => !entry.description).map(entry => entry.path)).toEqual([])
     const server = await readFile(join(root, ".vitehub", "env", "server.mjs"), "utf8")
     expect(server).toContain("VITEHUB_CLIPROXY_API_KEY")
     expect(server).toContain("CLIPROXY_API_KEY")
     // A Telegram Channel does not need the optional Forge package.
     expect(assertFeaturePackages).not.toHaveBeenCalled()
+  }
+  finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it("declares only the Slack names that the adapter reads, beside a flat app declaration", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-slack-env-"))
+  try {
+    await mkdir(join(root, "server", "agents"), { recursive: true })
+    await writeFile(join(root, "server", "agents", "support.ts"), [
+      'import { createSlackAdapter } from "@chat-adapter/slack"',
+      'import { defineAgent } from "vite-hub/agent"',
+      'import { slack } from "vite-hub/channels/adapters"',
+      'export default defineAgent({ channels: { slack: slack({ adapter: createSlackAdapter() }) } })',
+    ].join("\n"))
+    const envPlugin = hubEnv({ server: { slackBotToken: env({ secret: true }) } })
+    const configHook = envPlugin.config
+    if (!configHook) throw new Error("Expected the Server Env config hook")
+    envPlugin.config = { order: "post", handler: "handler" in configHook ? configHook.handler : configHook }
+    // SAFETY: hubEnv uses the same Vite plugin API across workspace peer dependency contexts.
+    await resolveConfig({ root, configFile: false, plugins: [agentChannelEnvPlugin(), envPlugin as Plugin] }, "build")
+    const description = await readFile(join(root, ".vitehub", "env", "description.mjs"), "utf8")
+    expect(description).toContain("SLACK_SIGNING_SECRET")
+    expect(description).not.toContain("VITEHUB_SLACK_SIGNING_SECRET")
   }
   finally {
     await rm(root, { recursive: true, force: true })

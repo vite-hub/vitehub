@@ -30,6 +30,17 @@ async function readLink(root: string): Promise<Record<string, unknown>> {
 }
 
 describe("vitehub deploy on Cloudflare", () => {
+  it("updates an existing .gitignore for an already linked project", async () => {
+    const link = JSON.stringify({ account: { id: "acc-1" }, host: "cloudflare", linkedAt: "", project: { name: "my-app" }, schemaVersion: 1, verified: true })
+    const root = await builtProject("cloudflare", { ".gitignore": ".output\n.vitehub\n", ".vitehub/link.json": link })
+    const hosts = await fakeHosts(cloudflareEnv)
+    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
+    expect(await readFile(join(root, ".gitignore"), "utf8")).toBe(".output\n.vitehub\n.wrangler\n")
+    expect(await readFile(join(root, ".vitehub/link.json"), "utf8")).toBe(link)
+  })
+
   it("runs the deploy that the build wrote, and records the host project", async () => {
     const root = await builtProject("cloudflare")
     const hosts = await fakeHosts(cloudflareEnv)
@@ -50,6 +61,22 @@ describe("vitehub deploy on Cloudflare", () => {
     })
     expectNoLeak(calls, result.stdout + result.stderr, tokens)
     expect(await readLink(root)).toMatchObject({ default: "cloudflare", schemaVersion: 2, targets: { cloudflare: { account: { id: "acc-1" }, project: { name: "my-app" }, verified: false } } })
+  })
+
+  it("says that the link wins when the build names the app differently", async () => {
+    const root = await builtProject("cloudflare")
+    const hosts = await fakeHosts(cloudflareEnv)
+    const first = await deploy(["--no-build", "--yes"], root, hosts.env)
+    expect(first.exitCode, first.stdout + first.stderr).toBe(0)
+    expect(first.stderr).not.toContain("the link wins")
+
+    await writeFile(join(root, ".output/deployment.json"), JSON.stringify({ host: "cloudflare", identity: { name: "my-shop", source: "vitehub.name" } }))
+    const renamed = await deploy(["--no-build", "--yes"], root, { ...hosts.env, CLOUDFLARE_ACCOUNT_ID: "other-account" })
+    expect(renamed.exitCode, renamed.stdout + renamed.stderr).toBe(0)
+    expect((await hosts.calls()).at(-1)!.argv).toContain("my-app")
+    expect(renamed.stderr).toContain("the link wins")
+    expect(renamed.stderr).toContain("vitehub link --host cloudflare --project my-shop --account acc-1 --create")
+    expect(renamed.stderr).toContain("To keep \"my-app\", set `name: \"my-app\"` in the ViteHub options.")
   })
 
   it("passes the flags of the build command through and rejects any other command", async () => {
@@ -123,7 +150,6 @@ describe("vitehub deploy on Cloudflare", () => {
     expect((await hosts.calls()).map(call => call.argv)).toEqual([["versions", "upload", "--config", "./server/wrangler.json", "--keep-vars"]])
   })
 
-  // The output of a build without `migrateOnDeploy`: the D1 migrations are in the server output, and nothing applies them.
   const d1Output = (migrations: Record<string, string[]>, deployCommand?: string) => ({
     ...buildOutput("cloudflare", deployCommand),
     ".output/server/wrangler.json": JSON.stringify({
@@ -170,7 +196,7 @@ describe("vitehub deploy on Cloudflare", () => {
       ...output,
       ".output/server dir/wrangler.json": JSON.stringify({
         d1_databases: [{ binding: "DB_DEFAULT", migrations_dir: "migrations" }],
-        env: { production: { d1_databases: [{ binding: "DB", migrations_dir: "migrations", migrations_table: "prod_migrations" }] } },
+        env: { production: { d1_databases: [{ binding: "DB", database_id: "id-DB", migrations_dir: "migrations", migrations_table: "prod_migrations" }] } },
       }),
       ".output/server dir/migrations/0001_init.sql": "CREATE TABLE t (id INTEGER);\n",
     })
@@ -184,6 +210,66 @@ describe("vitehub deploy on Cloudflare", () => {
       ["d1", "execute", "DB", "--remote", "--config", config, "--json", "--command", 'SELECT name FROM "prod_migrations"'],
     ])
     expect((await hosts.state()).deploys).toBe(0)
+  })
+
+  it("stops before it calls Wrangler when a D1 binding of the build has no database id", async () => {
+    const output = buildOutput("cloudflare")
+    const root = await builtProject("cloudflare", {
+      ...output,
+      ".output/server/wrangler.json": JSON.stringify({
+        d1_databases: [{ binding: "DB", database_name: "my-app-db", migrations_dir: ".vitehub/database/migrations/DB" }],
+        main: "index.mjs",
+        name: "my-app",
+      }),
+      ".output/server/.vitehub/database/migrations/DB/0001_init.sql": "CREATE TABLE t (id INTEGER);\n",
+      ".output/server/.vitehub/d1-bindings.json": JSON.stringify([{ binding: "DB", database_name: "my-app-db" }]),
+    })
+    for (const flags of [[], ["--preview"]]) {
+      const hosts = await fakeHosts(cloudflareEnv)
+      const result = await deploy(["--no-build", "--no-provision", "--yes", ...flags], root, hosts.env)
+
+      expect(result.exitCode).toBe(1)
+      expect(result.json.error?.code).toBe("SETUP_DEPLOY_D1_DATABASE_ID_MISSING")
+      expect(result.json.error?.why).toContain("D1 binding DB")
+      expect(result.json.error?.fix).toContain("vitehub provision run --host cloudflare")
+      expect(await hosts.calls()).toEqual([])
+      expect((await hosts.state()).deploys).toBe(0)
+    }
+  })
+
+  it("lets Wrangler resolve name-only project bindings in production, but requires an ID for previews", async () => {
+    const root = await builtProject("cloudflare", {
+      ".output/server/wrangler.json": JSON.stringify({ name: "my-app", main: "index.mjs", d1_databases: [{ binding: "DB", database_name: "existing-db" }] }),
+      ".output/server/.vitehub/d1-bindings.json": JSON.stringify([{ binding: "DB", database_name: "managed-db" }]),
+    })
+    const production = await fakeHosts(cloudflareEnv)
+    const result = await deploy(["--no-build", "--no-provision", "--yes"], root, production.env)
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
+    expect((await production.calls()).map(call => call.argv[0])).toEqual(["deploy"])
+
+    const preview = await fakeHosts(cloudflareEnv)
+    const rejected = await deploy(["--no-build", "--no-provision", "--yes", "--preview"], root, preview.env)
+    expect(rejected.json.error?.code).toBe("SETUP_DEPLOY_D1_DATABASE_ID_MISSING")
+    expect(rejected.json.error?.fix).toContain("Set `database_id`")
+    expect(await preview.calls()).toEqual([])
+  })
+
+  it("does not apply top-level D1 ownership to an identically named Wrangler environment binding", async () => {
+    const bindings = [{ binding: "DB", database_name: "existing-db" }]
+    const root = await builtProject("cloudflare", {
+      ".output/server/wrangler.json": JSON.stringify({ name: "my-app", main: "index.mjs", d1_databases: bindings, env: { production: { d1_databases: bindings } } }),
+      ".output/server/.vitehub/d1-bindings.json": JSON.stringify(bindings),
+    })
+    const production = await fakeHosts({ ...cloudflareEnv, CLOUDFLARE_ENV: "production" })
+    const result = await deploy(["--no-build", "--no-provision", "--yes"], root, production.env)
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
+    expect((await production.calls()).map(call => call.argv[0])).toEqual(["deploy"])
+
+    const preview = await fakeHosts({ ...cloudflareEnv, CLOUDFLARE_ENV: "production" })
+    const rejected = await deploy(["--no-build", "--no-provision", "--yes", "--preview"], root, preview.env)
+    expect(rejected.json.error?.code).toBe("SETUP_DEPLOY_D1_DATABASE_ID_MISSING")
+    expect(rejected.json.error?.fix).toContain("Set `database_id`")
+    expect(await preview.calls()).toEqual([])
   })
 
   it("deploys with quiet Wrangler logging when D1 has applied every migration of the build", async () => {
@@ -339,7 +425,8 @@ describe("vitehub deploy on Vercel", () => {
     expect(result.exitCode, result.stderr).toBe(0)
     const calls = await hosts.calls()
     expect(calls.map(call => call.argv.slice(0, 2))).toEqual([["deploy", "--prebuilt"]])
-    expect(calls[0]!.argv).toEqual(["deploy", "--prebuilt", "--yes", "--json", "--prod", "--project", "prj_1", "--scope", "team_1", "--create-if-missing", "--meta", `vitehubCommit=${sha}`, "--meta", "vitehubDirty=false"])
+    expect(calls[0]!.argv).toEqual(["deploy", "--prebuilt", "--yes", "--json", "--prod", "--project", "prj_1", "--scope", "team_1", "--meta", `vitehubCommit=${sha}`, "--meta", "vitehubDirty=false"])
+    expect(result.stderr).toContain("vitehub link --host vercel --project my-app --account team_1 --create")
     expectNoLeak(calls, result.stdout + result.stderr, tokens)
   })
 
@@ -371,6 +458,18 @@ describe("vitehub deploy on Vercel", () => {
 })
 
 describe("vitehub deploy on Netlify", () => {
+  it("asks for the team slug when giving relink instructions", async () => {
+    const root = await builtProject("netlify", {
+      ".vitehub/link.json": JSON.stringify({ account: { id: "account-1", name: "Team Name" }, host: "netlify", linkedAt: "", project: { id: "site-1", name: "linked-site" }, schemaVersion: 1, verified: true }),
+    })
+    const hosts = await fakeHosts(netlifyEnv)
+    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+
+    expect(result.exitCode, result.stderr).toBe(0)
+    expect((await hosts.calls())[0]!.argv).toEqual(expect.arrayContaining(["--site", "site-1"]))
+    expect(result.stderr).toContain("vitehub link --host netlify --project my-app --account <team-slug> --create")
+  })
+
   it("deploys a draft with --preview", async () => {
     const root = await builtProject("netlify")
     const hosts = await fakeHosts(netlifyEnv)
@@ -426,6 +525,8 @@ describe("vitehub deploy on Deno", () => {
     for (const call of calls) {
       expect(call.argv.slice(call.argv.indexOf("--org"), call.argv.indexOf("--org") + 4)).toEqual(["--org", "linked-org", "--app", "linked-app"])
     }
+    expect(result.stderr).toContain("create the app in Deno Deploy first")
+    expect(result.stderr).toContain("`vitehub link --host deno --project my-app --account linked-org`")
     expectNoLeak(calls, result.stdout + result.stderr, tokens)
   })
 
@@ -609,6 +710,7 @@ describe("vitehub deploy", () => {
     expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect((await hosts.calls())[0]!.accountId).toBeUndefined()
     expect((await hosts.calls())[0]!.argv).not.toContain("--name")
+    expect(result.stderr).not.toContain("the link wins")
   })
 
   it("exits 2 with a rerun without a terminal and without --yes", async () => {
@@ -633,7 +735,7 @@ describe("vitehub deploy", () => {
     const failing: ViteHubCliSpawn = async () => ({ exitCode: 2 })
     const failed = await deploy(["--yes"], root, hosts.env, { spawn: failing })
     expect(failed.exitCode).toBe(1)
-    expect(failed.json.error?.code).toBe("SETUP_DEPLOY_BUILD_FAILED")
+    expect(failed.json.error).toMatchObject({ code: "SETUP_DEPLOY_BUILD_FAILED", fix: "Fix the build error above and run the command again." })
   })
 
   it.each(["vercel", "netlify", "node"])("builds for the linked Cloudflare host when the config names %s", async (preset) => {
@@ -650,10 +752,19 @@ describe("vitehub deploy", () => {
     expect((await hosts.calls()).map(call => call.name)).toEqual(["wrangler"])
   })
 
-  it("needs a build script and a build output for the host", async () => {
-    const noScript = await builtProject("cloudflare", { "package.json": JSON.stringify({ name: "my-app" }) })
-    expect((await deploy(["--yes"], noScript, (await fakeHosts(cloudflareEnv)).env)).json.error?.code).toBe("SETUP_DEPLOY_BUILD_FAILED")
+  it.each([
+    { framework: "Vite", config: "vite.config.ts", example: ', such as `"build": "vite build"`,' },
+    { framework: "Nuxt", config: "nuxt.config.ts", example: ', such as `"build": "nuxt build"`,' },
+    { framework: "unknown", config: undefined, example: "" },
+  ])("suggests a build script for a $framework project", async ({ config, example }) => {
+    const root = await createProject({ "package.json": JSON.stringify({ name: "my-app" }), ...(config ? { [config]: "export default {}\n" } : {}) })
+    expect((await deploy(["--host", "cloudflare", "--yes"], root, (await fakeHosts(cloudflareEnv)).env)).json.error).toMatchObject({
+      code: "SETUP_DEPLOY_BUILD_FAILED",
+      fix: `Add a \`build\` script to package.json${example} and run the command again.`,
+    })
+  })
 
+  it("needs a build output for the host", async () => {
     const unbuilt = await createProject({ "package.json": JSON.stringify({ name: "my-app" }), "vite.config.ts": "import { vitehub } from \"vite-hub\"\nexport default { plugins: [vitehub({ host: \"cloudflare\" })] }\n" })
     expect((await deploy(["--no-build", "--yes"], unbuilt, (await fakeHosts(cloudflareEnv)).env)).json.error?.code).toBe("SETUP_DEPLOY_OUTPUT_MISSING")
 
@@ -668,6 +779,25 @@ describe("vitehub deploy", () => {
     const result = await deploy(["--no-build", "--yes"], root, {})
     expect(result.exitCode).toBe(3)
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_HOST_UNSUPPORTED")
+    expect(result.json.error?.fix).toContain("docker build -t <name> .output")
+    expect(result.json.error?.fix).toContain("`docker run`")
+    expect(result.json.error?.fix).toContain("`vitehub apps link <url>`")
+  })
+
+  it("suggests --host when the config host cannot be resolved", async () => {
+    const root = await createProject({
+      "package.json": JSON.stringify({ name: "my-app" }),
+      "vite.config.ts": `import { vitehub } from "vite-hub"
+const target = "cloudflare" as const
+export default { plugins: [vitehub({ host: target })] }
+`,
+    })
+    const result = await deploy(["--no-build", "--yes"], root, {})
+    expect(result.exitCode).toBe(3)
+    expect(result.json.error?.code).toBe("SETUP_DEPLOY_HOST_UNSUPPORTED")
+    expect(result.json.error?.fix).toContain("--host")
+    expect(result.json.error?.fix).not.toContain("Dockerfile")
+    expect(result.json.error?.fix).not.toContain("apps link")
   })
 
   it("prints the URL", async () => {

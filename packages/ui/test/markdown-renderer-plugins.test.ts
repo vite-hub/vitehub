@@ -1,7 +1,7 @@
 import { createSSRApp, h } from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { describe, expect, it } from "vitest";
-import { MarkdownRenderer } from "../src/components/markdown-renderer.ts";
+import { MarkdownRenderer } from "../src/markdown.ts";
 
 describe("MarkdownRenderer plugins", () => {
   it("rejects a plugin named html instead of dropping it", async () => {

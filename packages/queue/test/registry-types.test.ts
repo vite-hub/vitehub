@@ -21,9 +21,9 @@ it.each(["@vite-hub/queue", "vite-hub/queue"])("checks %s dispatch through gener
     await writeFile(consumer, [
       `import { sendQueue, useQueue, dynamicQueue } from ${JSON.stringify(importBase)}`,
       'const [error, result] = await sendQueue("welcome", { email: "ada@example.test" }, { delay: "5s" })',
-      'if (error) error.code satisfies "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"',
+      'if (error) error.code satisfies "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"',
       'else result.status satisfies "queued"',
-      'const queue = await useQueue("welcome")',
+      'const queue = useQueue("welcome")',
       'await queue.send({ email: "ada@example.test" })',
       '// @ts-expect-error Wrong payload for generated definition.',
       'await sendQueue("welcome", { count: 1 })',

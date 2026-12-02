@@ -141,10 +141,23 @@ describe("cloudflareBrowser", () => {
     try {
       const provider = cloudflareBrowser({ engine: "kitesurf" })
 
-      await expect(provider.open()).rejects.toThrow("resolve Browser Run binding")
+      await expect(provider.open()).rejects.toMatchObject({ code: "BROWSER_BINDING_MISSING", fix: expect.stringContaining("`wrangler dev`") })
     }
     finally {
       delete runtime.__env__
+    }
+  })
+
+  it.each(["kitesurf", "chromium"] as const)("reports a string runtime variable as a missing %s binding", async engine => {
+    vi.stubGlobal("__env__", { BROWSER: "firefox" })
+    try {
+      await expect(cloudflareBrowser({ engine }).open()).rejects.toMatchObject({
+        code: "BROWSER_BINDING_MISSING",
+        fix: expect.stringContaining("`wrangler dev`"),
+      })
+    }
+    finally {
+      vi.unstubAllGlobals()
     }
   })
 

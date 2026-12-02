@@ -5,6 +5,7 @@ import { promisify } from "node:util"
 
 import { parseSchema } from "../schema.ts"
 import { runtimeValueSchema, schemaModuleReference } from "./declarations.ts"
+import { isRuntimeEnvEntry, isRuntimeLiteralEntry, isRuntimeProviderEntry } from "./registry.ts"
 import { envValueTypeName, parseEnvValue, schemaContainsEnum } from "./values.ts"
 import { isViteHubError } from "@vite-hub/runtime"
 import { Diagnostic } from "nostics"
@@ -20,6 +21,7 @@ import type {
   EnvRuntimeConfigOptions,
   EnvRuntimeStaticValue,
   EnvRuntimeRegistry,
+  EnvRuntimeRegistryValue,
   EnvSource,
   EnvSourceContext,
   EnvValueSchema,
@@ -189,6 +191,24 @@ const canonicalKey = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 
 const builtInDeclarations = new WeakSet<object>()
 const builtInRegistryEntries = new WeakSet<object>()
+const packageDeclarations = new WeakMap<EnvVariableDeclaration, Record<string, string> | undefined>()
+const packageRegistryEntries = new WeakSet<object>()
+
+export function markPackageServerEnv(declaration: EnvVariableDeclaration, sourcePatterns?: Record<string, string>): EnvVariableDeclaration {
+  packageDeclarations.set(declaration, sourcePatterns)
+  return declaration
+}
+
+function isRuntimeRegistryGroup(value: EnvRuntimeRegistryValue): value is EnvRuntimeRegistry {
+  return !isRuntimeEnvEntry(value) && !isRuntimeLiteralEntry(value) && !isRuntimeProviderEntry(value)
+}
+
+export function deploymentServerEnvRegistry(registry: EnvRuntimeRegistry): EnvRuntimeRegistry {
+  return Object.fromEntries(Object.entries(registry).filter(([, value]) => !packageRegistryEntries.has(value)).map(([key, value]) => [
+    key,
+    isRuntimeRegistryGroup(value) ? deploymentServerEnvRegistry(value) : value,
+  ]))
+}
 
 /**
  * Mark the Server Env declarations that ViteHub features add, such as gateway preset values. A clash between an app
@@ -204,9 +224,17 @@ export function markBuiltInServerEnv(declarations: unknown, seen: WeakSet<object
   for (const value of Object.values(declarations)) markBuiltInServerEnv(value, seen)
 }
 
+function declarationDescription(declaration: EnvVariableDeclaration): { description?: string } {
+  return declaration.description === undefined ? {} : { description: declaration.description }
+}
+
 function registryEntry<TEntry extends object>(declaration: EnvVariableDeclaration, entry: TEntry): TEntry {
   if (builtInDeclarations.has(declaration)) builtInRegistryEntries.add(entry)
-  return entry
+  if (!packageDeclarations.has(declaration)) return entry
+  const sourcePatterns = packageDeclarations.get(declaration)
+  const configured = sourcePatterns ? { ...entry, sourcePatterns } : entry
+  packageRegistryEntries.add(configured)
+  return configured
 }
 
 function claimCanonicalName(owners: Map<string, EnvVariableClaim>, root: string, canonical: string | undefined, claim: EnvVariableClaim): void {
@@ -360,6 +388,7 @@ function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: 
       }
       return [key, registryEntry(value, {
         default: value.default,
+        ...declarationDescription(value),
         required: value.required,
         schemaModule,
         secret: value.secret,
@@ -381,6 +410,7 @@ function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: 
       default: typeof value.default === "undefined"
         ? undefined
         : parseRuntimeDefault(schema, value.default, valuePath),
+      ...declarationDescription(value),
       required: value.required,
       schema,
       secret: value.secret,

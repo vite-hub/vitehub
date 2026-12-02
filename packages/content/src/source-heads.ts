@@ -8,7 +8,7 @@ import type { Diagnostic } from "nostics"
 
 import { CommitMemory, commitJson, commitKey, decodeCommit, encodeCommit, parserHash, readCommitJson, withCommitDocuments } from "./commit-cache.ts"
 import { checkContentDocuments, contentCheckReason, parseContentFiles } from "./check.ts"
-import { contentSource, contentSourceDefinition, contentSourceUrl, createContentInstance } from "./content-source.ts"
+import { contentSource, contentSourceDefinition, contentSourceUrl, createContentInstance, parsedContentCacheVersion } from "./content-source.ts"
 import { warnDiagnostic } from "./diagnostic-log.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentKV, contentKVBuild } from "./kv.ts"
@@ -67,6 +67,8 @@ export interface ContentSourceHeadDiagnostic {
   code: "CONTENT_R0019" | "CONTENT_R0020" | "CONTENT_R0021" | "CONTENT_R0035"
   message: string
   fix: string
+  /** The docs page of the code. */
+  docs?: string
 }
 
 /** One GitHub push webhook delivery that matched a Source. */
@@ -326,7 +328,7 @@ type KVFailure = ReturnType<typeof contentErrorDiagnostics.CONTENT_R0022>
 /** The fields of a diagnostic that `head()` returns. `warn` also logs it. */
 function diagnosticOf(code: ContentSourceHeadDiagnostic["code"], error: Diagnostic<unknown>, warn = false): ContentSourceHeadDiagnostic {
   if (warn) warnDiagnostic(error)
-  return { code, message: error.message, fix: error.fix ?? "" }
+  return { code, message: error.message, fix: error.fix ?? "", ...(error.docs ? { docs: error.docs } : {}) }
 }
 
 function isKVFailure(error: unknown): error is KVFailure {
@@ -505,7 +507,7 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
 
   function hashOf(state: HeadState): Promise<string> {
     const { prefix, schema } = contentSource(state.input)
-    state.hash ??= parserHash({ parser, source: state.definition.fingerprint ?? null, prefix, schema, build: contentKVBuild() ?? null })
+    state.hash ??= parserHash({ parser, version: parsedContentCacheVersion, source: state.definition.fingerprint ?? null, prefix, schema, build: contentKVBuild() ?? null })
     return state.hash
   }
 

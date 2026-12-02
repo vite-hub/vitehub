@@ -738,6 +738,7 @@ export function hubComments(options: CommentsVitePluginOptions = {}): CommentsVi
           await rm(directory, { force: true, recursive: true })
           return
         }
+        config.define = { ...config.define, __VITEHUB_APP_BASE_URL__: JSON.stringify(`${base}/`) }
         await mkdir(directory, { recursive: true })
         const definition = discover() ?? await writeDefaultDefinition(directory, imports)
         const handler = join(directory, "handler.mjs")

@@ -180,7 +180,80 @@ SLACK_SIGNING_SECRET=your-signing-secret
 AI_GATEWAY_API_KEY=your-ai-gateway-key
 ```
 
-Do not commit `.env`. Slack values are not declared in [Server Env](/docs/env), because your adapter code reads them, not `slack()`.
+Do not commit `.env`. ViteHub declares both Slack values in [Server Env](/docs/env) as optional secrets, so the Console and `vitehub env list` show them. They stay optional because your adapter code reads them, not `slack()`. The adapter reads only `SLACK_BOT_TOKEN` and `SLACK_SIGNING_SECRET`, so these declarations have no `VITEHUB_` name. To make `vitehub env check` and the Wrangler config require them, declare them with the same names:
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+import { env } from 'vite-hub/env'
+
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    agent: true,
+    env: {
+      server: {
+        slack: {
+          botToken: env({ secret: true, source: env.source('SLACK_BOT_TOKEN', { canonical: false }) }),
+          signingSecret: env({ secret: true, source: env.source('SLACK_SIGNING_SECRET', { canonical: false }) }),
+        },
+      },
+    },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Nitro"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { nitro } from 'nitro/vite'
+import { vitehub } from 'vite-hub'
+import { env } from 'vite-hub/env'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      agent: true,
+      env: {
+        server: {
+          slack: {
+            botToken: env({ secret: true, source: env.source('SLACK_BOT_TOKEN', { canonical: false }) }),
+            signingSecret: env({ secret: true, source: env.source('SLACK_SIGNING_SECRET', { canonical: false }) }),
+          },
+        },
+      },
+    }),
+    nitro(),
+  ],
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+import { env } from 'vite-hub/env'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      agent: true,
+      env: {
+        server: {
+          slack: {
+            botToken: env({ secret: true, source: env.source('SLACK_BOT_TOKEN', { canonical: false }) }),
+            signingSecret: env({ secret: true, source: env.source('SLACK_SIGNING_SECRET', { canonical: false }) }),
+          },
+        },
+      },
+    }),
+  ],
+})
+```
+:::
+::
 
 ## Test the bot locally
 
@@ -288,7 +361,7 @@ See [Deploy the same Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-c
 
 ## Limits
 
-- **Mentions.** In a direct message, the bot answers every message. In a channel, it answers only messages that mention it. To also answer replies in that thread without a mention, set `messages: { replyToSubscribedThreads: true }`. Slack sends those replies only with the `message.channels`, `message.groups`, or `message.mpim` events. Read [Answer replies in subscribed threads](/docs/agents/channels#answer-replies-in-subscribed-threads).
+- **Mentions.** In a direct message, the bot answers every message. In a channel, it answers only messages that mention it. To also answer replies in that thread without a mention, set `messages: { replyToSubscribedThreads: true }`. Slack sends those replies only with the `message.channels`, `message.groups`, or `message.mpim` events. Read [Answer replies in subscribed threads](/docs/agents/channel-messages#answer-replies-in-subscribed-threads).
 - **Other bots.** ViteHub ignores messages from other bots. Set `messages: { allowBots: true }` to change this.
 - **Allowed users.** The `access()` allow-list checks provider-derived invoker IDs. It does not authenticate a user with your app. A Slack member ID alone is not a trusted application identity. Before the Agent reads private data, authenticate the user with your app and resolve a trusted [Invoker](/docs/agents/trusted-invokers).
 - **One workspace.** This setup uses one bot token for one workspace. For an app that many workspaces install, configure OAuth in the Chat SDK adapter. Read the [Slack adapter docs](https://chat-sdk.dev/adapters/official/slack).

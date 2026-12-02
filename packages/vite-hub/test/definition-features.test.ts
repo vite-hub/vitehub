@@ -76,7 +76,7 @@ describe("resolveDefinitionFeatures", () => {
     const alerts = "import { defineChannel } from 'vite-hub/channels'\nexport default defineChannel({ adapter: { kind: 'log', send: () => ({}) } })\n"
     expect(resolveDefinitionFeatures({}, { projectRoot: project({ "server/channels/payments.ts": stripe }) })).toEqual({ agent: true, channels: true })
     expect(resolveDefinitionFeatures({ channels: {} }, { projectRoot: project({ "server/channels/payments.ts": stripe }) })).toEqual({ agent: true, channels: {} })
-    expect(resolveDefinitionFeatures({}, { projectRoot: project({ "server/channels/alerts.ts": alerts }) })).toEqual({ channels: true })
+    expect(resolveDefinitionFeatures({}, { projectRoot: project({ "server/channels/alerts.ts": alerts }) })).toEqual({ agent: true, channels: true })
     const off = { agent: false } as const
     expect(resolveDefinitionFeatures(off, { projectRoot: project({ "server/channels/payments.ts": stripe }) })).toEqual({ agent: false, channels: true })
     expect(resolveDefinitionFeatures({ channels: false }, { projectRoot: project({ "server/channels/payments.ts": stripe }) })).toEqual({ channels: false })
@@ -109,7 +109,7 @@ describe("resolveDefinitionFeatures", () => {
     const inbound = project({ "app/custom/server/channels/builds.ts": webhook, "server/channels/ignored.ts": alert })
     const outbound = project({ "app/custom/server/channels/alerts.ts": alert, "server/channels/ignored.ts": webhook })
     expect(resolveDefinitionFeatures(config, roots(inbound))).toEqual({ ...config, agent: true })
-    expect(resolveDefinitionFeatures(config, roots(outbound))).toBe(config)
+    expect(resolveDefinitionFeatures(config, roots(outbound))).toEqual({ ...config, agent: true })
   })
 
   it("fails with the install command when the package of a Definition file is missing", () => {

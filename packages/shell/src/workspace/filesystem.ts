@@ -26,6 +26,7 @@ export interface WorkspaceShellFileSystem extends IFileSystem {
 }
 
 export const workspaceMountPoint = "/workspace"
+export const devNullPath = "/dev/null"
 
 interface DirentEntry {
   name: string
@@ -105,11 +106,13 @@ function isMissingWorkspacePath(error: unknown) {
   return error instanceof Error && /Workspace (?:path|file) does not exist:/.test(error.message)
 }
 
+const storedFileReadOptions = { encoding: "binary", [Symbol.for("vitehub.workspace.stored-file-read")]: true } as const
+
 async function copyWorkspacePath(workspace: WritableShellWorkspace, from: string, to: string, missingDirectory?: () => Error) {
   const source = await workspace.stat(from)
   if (source.type === "file") {
     if (missingDirectory) throw missingDirectory()
-    await workspace.writeFile(to, await workspace.readFile(from, { encoding: "binary" }))
+    await workspace.writeFile(to, await workspace.readFile(from, storedFileReadOptions))
     return
   }
 
@@ -125,7 +128,7 @@ async function copyWorkspacePath(workspace: WritableShellWorkspace, from: string
 
   for (const entry of files) {
     const relativePath = from ? entry.path.slice(from.length + 1) : entry.path
-    await workspace.writeFile(posix.join(to, relativePath), await workspace.readFile(entry.path, { encoding: "binary" }))
+    await workspace.writeFile(posix.join(to, relativePath), await workspace.readFile(entry.path, storedFileReadOptions))
   }
 }
 
@@ -147,12 +150,14 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   }
 
   async readFileBuffer(path: string): Promise<Uint8Array> {
+    if (this.#isDevNull(path)) return new Uint8Array()
     const relativePath = this.#toRelativePath(path)
     const content = await this.workspace.readFile(relativePath, { encoding: "binary" } satisfies ShellReadFileOptions)
     return toShellContent(content)
   }
 
   async writeFile(path: string, content: FileContent, options?: WriteFileOptions | BufferEncoding): Promise<void> {
+    if (this.#isDevNull(path)) return
     const workspace = this.#requireWritable()
     const encoding = typeof options === "string" ? options : options?.encoding
     await workspace.writeFile(this.#toRelativePath(path), encoding ? toShellContent(content, encoding) : content)
@@ -160,6 +165,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   }
 
   async appendFile(path: string, content: FileContent, options?: WriteFileOptions | BufferEncoding): Promise<void> {
+    if (this.#isDevNull(path)) return
     const workspace = this.#requireWritable()
     const relativePath = this.#toRelativePath(path)
     const existing = await workspace.readFile(relativePath, { encoding: "binary" } satisfies ShellReadFileOptions).catch(async (error: unknown) => {
@@ -177,6 +183,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
 
   async exists(path: string): Promise<boolean> {
     try {
+      if (this.#isDevNull(path)) return true
       const relativePath = this.#toRelativePath(path)
       if (!relativePath) return true
       return await this.workspace.exists(relativePath)
@@ -187,6 +194,9 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   }
 
   async stat(path: string): Promise<FsStat> {
+    if (this.#isDevNull(path)) {
+      return { isDirectory: false, isFile: false, isSymbolicLink: false, mode: 0o020666, mtime: new Date(0), size: 0 }
+    }
     const relativePath = this.#toRelativePath(path)
     if (!relativePath) {
       return statFromEntry({ path: "", type: "directory" })
@@ -270,7 +280,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     const absolute = normalizedInput.startsWith("/")
       ? normalizeAbsolutePath(normalizedInput)
       : normalizeAbsolutePath(posix.join(normalizedBase, normalizedInput))
-    if (absolute === workspaceMountPoint || absolute.startsWith(`${workspaceMountPoint}/`)) {
+    if (absolute === workspaceMountPoint || absolute.startsWith(`${workspaceMountPoint}/`) || absolute === devNullPath) {
       return absolute
     }
     throw createEscapeError(path)
@@ -330,8 +340,13 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     return () => shellErrorDiagnostics.SHELL_PATH_NOT_FOUND({ message: `[vitehub] ENOTDIR: not a directory, '${this.#resolveFromRoot(path)}'` })
   }
 
+  #isDevNull(path: string) {
+    return this.#resolveFromRoot(path) === devNullPath
+  }
+
   #toRelativePath(path: string) {
     const absolutePath = this.#resolveFromRoot(path)
+    if (absolutePath === devNullPath) throw createEscapeError(path)
     if (absolutePath === workspaceMountPoint) return ""
     return absolutePath.slice(`${workspaceMountPoint}/`.length).replace(/\/$/, "")
   }

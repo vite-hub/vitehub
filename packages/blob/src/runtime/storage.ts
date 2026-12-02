@@ -1,6 +1,6 @@
 import { checkBlobDriverHealth, checkBlobStorageHealth, createBlobStorage, registerBlobStorageHealthCheck } from "../storage.ts"
 import { Diagnostic } from "nostics"
-import { blobResult, unknownBlobStoreMessage } from "../errors.ts"
+import { blobStoreResult, unknownBlobStoreMessage } from "../errors.ts"
 import { createUploadHandler, handleBlobMultipartUpload } from "../upload.ts"
 import { createLazyBlobMedia } from "../media/lazy.ts"
 import { blobStoreMode, readonlyBlobStorage } from "../readonly.ts"
@@ -164,9 +164,7 @@ async function resolveStorage(name = "default"): Promise<BlobStorage> {
 }
 
 async function resolveStorageResult(operation: BlobOperation, name: string): Promise<Result<BlobStorage, BlobErrorCode>> {
-  const result = await blobResult(operation, name, () => resolveStorage(name))
-  if (result[0]?.cause instanceof UnknownBlobStoreError) throw result[0].cause
-  return result
+  return await blobStoreResult(operation, name, () => resolveStorage(name))
 }
 
 export async function checkBlobStoreHealth(name: string): Promise<void> {

@@ -1,0 +1,43 @@
+@layer components {
+  /* DropField: a label around a file input, with the dot grid of the drop field helper behind its text. */
+  [data-slot="drop-field"] {
+    --vh-drop-dot: var(--vh-highlighted);
+    align-content: center;
+    background: var(--vh-bg);
+    border: 1px solid var(--vh-border-accented);
+    border-radius: var(--vh-radius);
+    color: var(--vh-highlighted);
+    cursor: pointer;
+    display: grid;
+    gap: 0.125rem;
+    justify-items: center;
+    min-height: 10rem;
+    overflow: hidden;
+    padding: 1rem;
+    text-align: center;
+  }
+
+  [data-slot="drop-field"][data-disabled] {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+
+  [data-slot="drop-field-input"] {
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+  }
+
+  [data-slot="drop-field-label"] {
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+
+  [data-slot="drop-field-description"] {
+    color: var(--vh-dimmed);
+    font-size: 0.75rem;
+  }
+}

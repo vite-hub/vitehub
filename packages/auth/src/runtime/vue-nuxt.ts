@@ -6,11 +6,13 @@ import { invariantError } from "@vite-hub/internal/invariant"
 import { viteHubSessionMarkerCookie } from "@vite-hub/internal/runtime/page-tools-shared"
 
 import { resolveAuthMountPath } from "../application-path.ts"
+import { authErrorDiagnostics } from "../error-diagnostics.ts"
+import { hasRole, isAuthRole } from "../roles.ts"
 // The composables stay out of this plugin, so a page that uses no Auth composable and no Auth page guard does not
 // download them. The plugin installs its hooks through the bridge, and the browser guard loads them on demand.
 import { setDefaultAuthBasePath, setNuxtAppResolver, setNuxtErrorFactory, setRequestFetchResolver, setSessionSeedResolver, setSignOutHandler } from "../nuxt-bridge.ts"
 
-import type { AuthPageGuardConfig, AuthPageMeta, AuthPageMode } from "../nuxt-types.ts"
+import type { AuthPageGuardConfig, AuthPageMeta } from "../nuxt-types.ts"
 import type { RequestFetch } from "../nuxt-bridge.ts"
 
 type NuxtApp = {
@@ -129,6 +131,10 @@ async function fetchServerSession(event: PageEvent, basePath: string): Promise<u
   }
 }
 
+function userOf(session: unknown): unknown {
+  return typeof session === "object" && session !== null ? Reflect.get(session, "user") ?? null : null
+}
+
 /** The session read of each server request, so the page guard and all components share one read. */
 const serverReads = new WeakMap<object, () => unknown>()
 
@@ -145,20 +151,24 @@ const viteHubAuthPlugin: unknown = defineNuxtPlugin({
     const config = runtimeConfig.public?.vitehubAuth
     const signInPage = config ? config.signInPage : "/login"
     const afterSignIn = (config || undefined)?.afterSignIn ?? "/"
-    const routeModes = new WeakMap<RouteLike, AuthPageMode>()
+    const routeModes = new WeakMap<RouteLike, AuthPageMeta>()
     /** The page guard of `to`: where a visitor goes, or nothing when the page has no guard. */
     const guardOf = (to: RouteLike, meta = to.meta.auth) => {
       if (config === false || meta === undefined || meta === false) return
       const mode = typeof meta === "string" ? meta : meta === true ? "user" : meta.only ?? "user"
       const redirectTo = typeof meta === "object" ? meta.redirectTo : undefined
+      const role = typeof meta === "object" ? meta.role : undefined
+      if (role !== undefined && !isAuthRole(role)) {
+        throw authErrorDiagnostics.AUTH_ACCESS_ROLE_INVALID({ message: "`definePageMeta()` auth.role must be a role name or a non-empty list of role names." })
+      }
       // A redirect to the page itself would loop. Ask Vue Router, which knows `strict` and `sensitive`, and compare with the record and params it chose for `to`.
       const isThisPage = (target: string) => {
         const page = (useRouter() as RouterLike).resolve(target)
         return page.matched.length > 0 && page.matched.at(-1) === to.matched.at(-1) && sameParams(page.params, to.params)
       }
-      return (loggedIn: boolean, signedOut = false) => {
+      return (loggedIn: boolean, signedOut = false, user?: unknown) => {
         if (mode === "guest") return loggedIn && !isThisPage(redirectTo ?? afterSignIn) ? navigateTo(redirectTo ?? afterSignIn) : undefined
-        if (loggedIn) return
+        if (loggedIn) return role && user !== undefined && !hasRole(user, role) ? showError({ statusCode: 403, statusMessage: "Forbidden" }) : undefined
         const signInTarget = redirectTo ?? signInPage
         // A page that is its own sign-in page stays closed to a signed-out visitor.
         if (signInTarget && isThisPage(signInTarget)) return showError({ statusCode: 401, statusMessage: "Signed out" })
@@ -231,13 +241,14 @@ const viteHubAuthPlugin: unknown = defineNuxtPlugin({
       const page = to.fullPath.split("#", 1)[0]
       // An error render can replace the response's Cache-Control, so the browser may have kept it.
       if (navigation === 1 && !serverSession && !stale && !nuxtApp.payload.error && nuxtApp.isHydrating && useState(guardRouteKey).value === page) return decide(true)
-      const decideAndSeed = (loggedIn: boolean) => {
+      const decideAndSeed = (user: unknown) => {
+        const loggedIn = user !== null
         if (serverSession && loggedIn) {
           useState(guardRouteKey).value = page
           // Hydration trusts this decision, so the browser must not replay the page from its cache after a sign-out.
           ;(useRequestEvent() as PageEvent | undefined)?.res.headers.set("cache-control", "private, no-store")
         }
-        return decide(loggedIn)
+        return decide(loggedIn, false, user)
       }
       // Decide synchronously on the server when the session is known, to keep Nuxt's request context. Browser
       // navigations read the session into the state that `useUserSession()` and `useAbility()` share, so the page and
@@ -246,14 +257,14 @@ const viteHubAuthPlugin: unknown = defineNuxtPlugin({
       // Keep the Nuxt app for the session read and the navigation after it answers.
       const app = tryUseNuxtApp() as NuxtApp | undefined
       const inApp = <T>(run: () => T): T => app ? app.runWithContext(run) : run()
-      const loggedIn = !serverSession
+      const user = !serverSession
         // A query, even an empty one, gives the navigation a read of its own instead of a replaced navigation's read.
         // SAFETY: `refresh` is the session store's `read()`, which takes the query of Better Auth's `getSession()`.
         ? import("../vue.ts").then(({ useUserSession }) => inApp(() => (useUserSession().refresh as (query: object) => Promise<{ session?: unknown, user?: unknown } | null>)({})))
-            .then(current => Boolean(current?.session && current?.user))
-        : session instanceof Promise ? session.then(Boolean) : Boolean(session)
-      if (typeof loggedIn === "boolean") return decideAndSeed(loggedIn)
-      return loggedIn.then((value) => {
+            .then(current => current?.session && current?.user ? current.user : null)
+        : session instanceof Promise ? session.then(userOf) : userOf(session)
+      if (!(user instanceof Promise)) return decideAndSeed(user)
+      return user.then((value) => {
         // Only the latest navigation decides. Vue Router cancels a navigation that a newer one replaced, but it still
         // follows a redirect that the old navigation returns, so an old answer could open a page that is now wrong.
         if (navigation !== navigations) return
@@ -263,12 +274,17 @@ const viteHubAuthPlugin: unknown = defineNuxtPlugin({
     // Nuxt runs this global middleware before the named ones of a route, so it counts each navigation once.
     addRouteMiddleware("vitehub-auth", (to: RouteLike) => guard(to, to.meta.auth, ++navigations), { global: true })
     // `definePageMeta({ auth })` wins over the named guards that `access.pages` attaches.
-    for (const mode of ["user", "guest"] as const) {
-      addRouteMiddleware(`vitehub-auth-${mode}`, (to: RouteLike) => {
+    const pageGuards: [string, AuthPageMeta][] = [
+      ["vitehub-auth-user", "user"],
+      ["vitehub-auth-guest", "guest"],
+      ...(config?.pageRoles ?? []).map((role, index): [string, AuthPageMeta] => [`vitehub-auth-role-${index}`, { role }]),
+    ]
+    for (const [name, meta] of pageGuards) {
+      addRouteMiddleware(name, (to: RouteLike) => {
         if (to.meta.auth !== undefined) return
         // Keep the policy on this route, so an aborted navigation cannot replace the page's sign-out guard.
-        routeModes.set(to, mode)
-        return guard(to, mode, navigations)
+        routeModes.set(to, meta)
+        return guard(to, meta, navigations)
       })
     }
   },

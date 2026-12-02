@@ -21,6 +21,12 @@ Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub
 import { FilterSearch } from "vite-hub/ui";
 ```
 
+To own the source, add the item with shadcn-vue. It installs to `components/vitehub/filter-search/` and adds `@vite-hub/ui`, which keeps the headless parts:
+
+```bash
+npx shadcn-vue@latest add https://vitehub.dev/r/filter-search.json
+```
+
 ## Usage
 
 Write one server route and two functions:
@@ -63,9 +69,10 @@ Enter sends the text. Escape clears it and cancels a running request. Escape and
 ```text
 FilterSearch
 └── ChoicesInput
-    ├── ChoicesInputField (a Nuxt UI UInput)
+    ├── control
+    │   ├── ChoicesInputField
     │   ├── #leading
-    │   └── #trailing: loading icon or ChoicesInputClear, then your #trailing
+    │   └── #trailing: #loading-icon or ChoicesInputClear (#clear-icon), then your #trailing
     ├── ChoicesInputStatus (hidden live region)
     └── ChoicesInputError (#error)
 ```
@@ -73,15 +80,15 @@ FilterSearch
 ## Features
 
 - One prop, `choices`, takes the object from `useChoices()`. Any object with `text`, `status`, `error`, `submit`, `clear`, and `abort` works.
-- A loading icon while `thinking`, and a clear button when there is text.
+- A loading icon while `thinking`, and a clear button when there is text. Both icons are slots.
 - The error shows as text under the input. The `#error` slot replaces it.
 - `#leading` and `#trailing` slots for an icon or a filter menu.
-- Every part has a `data-slot` and a `data-state` (`idle`, `thinking`, `ready`, or `error`) for CSS.
+- Every part has a `data-slot`, and `data-empty`, `data-loading`, and `data-error` while they apply, for CSS.
 - No chips. Your filter bar shows the selection, so it matches your page.
 
 ## Headless parts
 
-Use the parts without Nuxt UI for your own markup, such as a command palette. Import them from `vite-hub/ui/headless`. They have no styles, and `vite-hub/nuxt` does not auto-import them:
+Use the parts for your own markup, such as a command palette. Import them from `vite-hub/ui/headless`. They have no styles, and `vite-hub/nuxt` does not auto-import them:
 
 ```vue
 <script setup lang="ts">
@@ -98,13 +105,23 @@ import { ChoicesInput, ChoicesInputClear, ChoicesInputError, ChoicesInputField, 
 </template>
 ```
 
-`ChoicesInputField` renders an `input`. Set `as` to render a component that receives `modelValue`, `onUpdate:modelValue`, and the other attributes. `FilterSearch` does this with `UInput`.
+Each part renders a default element. To render your own, use its `#render` slot: bind `props` to your element, and render `children` inside it. `FilterSearch` does this to put its own `data-slot` on each part:
+
+```vue
+<template>
+  <ChoicesInputField label="Filter demand">
+    <template #render="{ props }">
+      <input v-bind="props" class="my-input">
+    </template>
+  </ChoicesInputField>
+</template>
+```
 
 ## Accessibility
 
 - The input gets its accessible name from `label`. While `thinking`, it has `aria-busy="true"`. After a failed request, it has `aria-invalid="true"`, and `aria-describedby` points to the error.
 
-- `ChoicesInputStatus` is a polite live region (`role="status"`) from the first render. It says "Thinking", then "Ready" or the error. `FilterSearch` hides it visually inside a `<span data-slot="visually-hidden">`, because the icon and error text already show the state.
+- `ChoicesInputStatus` is a polite live region (`role="status"`) from the first render. It says "Thinking", then "Ready" or the error. `FilterSearch` hides it visually, because the icon and error text already show the state.
 
 - Editing cancels a running request, so a stale result cannot apply. With nothing to clear, Escape goes to the page, so it can still close a dialog. Enter does nothing during input method composition or with Shift, Ctrl, Alt, or Meta held.
 
@@ -112,7 +129,7 @@ import { ChoicesInput, ChoicesInputClear, ChoicesInputError, ChoicesInputField, 
 
 ### FilterSearch
 
-The styled component. Renders a `div` with `data-slot="choices-input"`, the Nuxt UI input, the hidden live region, and the error.
+The styled component. Renders a `div` with `data-slot="filter-search"` and `data-size`, the input, the hidden live region, and the error.
 
 #### Props
 
@@ -120,8 +137,9 @@ The styled component. Renders a `div` with `data-slot="choices-input"`, the Nuxt
 | ------------- | ----------------------------------------- | ---------- | -------------------------------------------------------------- |
 | `choices`     | `ChoicesInputSource`                      | Required   | The object from `useChoices()`. |
 | `label`       | `string`                                  | `"Search"` | The input's accessible name. |
+| `clearLabel`  | `string`                                  | `"Clear"`  | The clear button's accessible name. |
 | `placeholder` | `string`                                  |            | The input placeholder. |
-| `size`        | `"xs" \| "sm" \| "md" \| "lg" \| "xl"`    | `"md"`     | The Nuxt UI input size. |
+| `size`        | `"xs" \| "sm" \| "md" \| "lg"`            | `"md"`     | The input size. |
 
 #### Slots
 
@@ -129,6 +147,8 @@ The styled component. Renders a `div` with `data-slot="choices-input"`, the Nuxt
 | ---------- | ----------- | -------------------------------------------------------------------- |
 | `#leading` |             | Content at the start of the input. |
 | `#trailing`|             | Content at the end, after the loading icon or clear button. |
+| `#loading-icon` |        | The icon while `thinking`. The default is Lucide's `LoaderCircle`. |
+| `#clear-icon` |          | The icon of the clear button. The default is Lucide's `X`. |
 | `#error`   | `{ error }` | Replaces the error message, shown only after a failed request. |
 
 ### ChoicesInputSource
@@ -150,7 +170,7 @@ interface ChoicesInputSource {
 
 ### ChoicesInput
 
-The headless root. Renders a `div` with `data-slot="choices-input"` and `data-state`. The default slot receives `{ state }`.
+The headless root. Renders a `div` with `data-slot="choices-input"`. The default slot receives `{ state }`, and the `#render` slot replaces the `div`.
 
 #### Props
 
@@ -160,33 +180,31 @@ The headless root. Renders a `div` with `data-slot="choices-input"` and `data-st
 
 ### ChoicesInputField
 
-The text box. Renders an `input` with `data-slot="choices-input-field"`. Enter sends the text and Escape clears it.
+The text box. Renders an `input` with `data-slot="choices-input-field"`. Enter sends the text and Escape clears it. The `#render` slot replaces the `input`: bind its `props`, which hold the value, the listeners, and the ARIA attributes.
 
 #### Props
 
-| Prop    | Type                 | Default    | Description                                                                                       |
-| ------- | -------------------- | ---------- | ------------------------------------------------------------------------------------------------- |
-| `as`    | `string \| Component` | `"input"`  | Element or component to render. A component receives `modelValue` and `onUpdate:modelValue`. |
-| `label` | `string`             | `"Search"` | The input's accessible name. |
+| Prop    | Type     | Default    | Description                  |
+| ------- | -------- | ---------- | ---------------------------- |
+| `label` | `string` | `"Search"` | The input's accessible name. |
 
 ### ChoicesInputClear
 
-Cancels a running request and clears the text. Renders a `button` with `data-slot="choices-input-clear"`.
+Cancels a running request and clears the text. Renders a `button` with `data-slot="choices-input-clear"`. The `#render` slot replaces it, such as with your own button.
 
 #### Props
 
-| Prop    | Type                 | Default    | Description                                                   |
-| ------- | -------------------- | ---------- | ------------------------------------------------------------- |
-| `as`    | `string \| Component` | `"button"` | Element or component to render, such as your own button. |
-| `label` | `string`             | `"Clear"`  | The button's accessible name. |
+| Prop    | Type     | Default   | Description                   |
+| ------- | -------- | --------- | ----------------------------- |
+| `label` | `string` | `"Clear"` | The button's accessible name. |
 
 ### ChoicesInputStatus
 
-A polite live region. Renders a `div` with `data-slot="choices-input-status"` and `role="status"`. It says "Thinking", "Ready", or the error. The default slot receives `{ message, state }` and replaces the text. No props.
+A polite live region. Renders a `div` with `data-slot="choices-input-status"` and `role="status"`. It says "Thinking", "Ready", or the error. The default slot receives `{ message, state }` and replaces the text, and the `#render` slot replaces the `div`. No props.
 
 ### ChoicesInputError
 
-Renders the error in a `p` with `data-slot="choices-input-error"`, only while the status is `error`. The default slot receives `{ error }` and replaces the message. No props.
+Renders the error in a `p` with `data-slot="choices-input-error"`, only while the status is `error`. The default slot receives `{ error }` and replaces the message, and the `#render` slot replaces the `p`. No props.
 
 ## Related
 

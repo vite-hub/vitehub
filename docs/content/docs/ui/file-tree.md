@@ -97,7 +97,7 @@ When `model` is set, it is the source of truth. Do not also control `paths` or `
 
 ### FileTree
 
-Renders a Pierre file tree from paths or a model.
+Renders a Pierre file tree from paths or a model, with `data-slot="file-tree"` on the root.
 
 #### Props
 
@@ -108,6 +108,7 @@ Renders a Pierre file tree from paths or a model.
 | `model`   | `FileTreeModel`                  |         | Your own model. Replaces `paths` and `options`. |
 | `searchLabel` | `string`                     | `"Search files"` | Search input name. |
 | `selectedPath` | `string`                    |         | The selected file. Use `v-model:selected-path`. |
+| `defaultSelectedPath` | `string`             |         | The file selected first, when you do not bind `selectedPath`. |
 
 #### Events
 

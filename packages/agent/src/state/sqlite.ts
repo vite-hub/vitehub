@@ -307,6 +307,8 @@ async function migrateSqliteTables({ execute: driver, tables, transaction }: Par
   })
 }
 
+const failedWebhookDeliveryValue = `{"failed":true}`
+
 /** SQLite and libSQL. The clock is `julianday('now')`. */
 export const sqliteAgentStateDialect: AgentStateSqlDialect = {
   name: "sqlite",
@@ -550,17 +552,20 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
   async completeWebhookDelivery(scope: string, deliveryId: string, leaseToken: string): Promise<boolean> {
     const completed = await retrySqliteBusy(async () => {
       await this.cleanupExpiredStateIfDue()
-      return await this.transaction(
-        async (tx) =>
-          await this.sql(
-            tx,
-            `UPDATE ${this.tables.webhookQueue}
-          SET status = 'completed', value = '{}', lease_token = NULL, lease_expires_at = NULL
+      return await this.transaction(async (tx) => {
+        const current = await this.sql(tx, `SELECT value FROM ${this.tables.webhookQueue}
+          WHERE scope = ? AND delivery_id = ? AND status IN ('running', 'steering', 'notifying') AND lease_token = ?`, [scope, deliveryId, leaseToken])
+        if (current.length === 0 || typeof current[0]?.value !== "string") return []
+        const failed = this.parseWebhook(current[0].value).failure !== undefined
+        return await this.sql(
+          tx,
+          `UPDATE ${this.tables.webhookQueue}
+          SET status = 'completed', value = ?, lease_token = NULL, lease_expires_at = NULL
           WHERE scope = ? AND delivery_id = ? AND status IN ('running', 'steering', 'notifying') AND lease_token = ?
           RETURNING delivery_id`,
-            [scope, deliveryId, leaseToken],
-          ),
-      )
+          [failed ? failedWebhookDeliveryValue : "{}", scope, deliveryId, leaseToken],
+        )
+      })
     })
     return completed.length > 0
   }
@@ -745,6 +750,11 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
       )
     }
     const availableAt = delivery.availableAt ?? delivery.enqueuedAt
+    await this.sql(
+      tx,
+      `DELETE FROM ${this.tables.webhookQueue} WHERE scope = ? AND delivery_id = ? AND status = 'completed' AND value = ?`,
+      [delivery.scope, delivery.deliveryId, failedWebhookDeliveryValue],
+    )
     const inserted = await this.sql(
       tx,
       `INSERT INTO ${this.tables.webhookQueue} (

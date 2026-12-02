@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 
-import { forgetConsoleProject } from "../client/project-session";
+import { forgetConsoleProject, useConsoleProjects } from "../client/project-session";
 
 const props = defineProps<{ projectId: string, name: string }>();
 const open = defineModel<boolean>("open", { required: true });
 
+const { account } = useConsoleProjects();
+const keyed = computed(() => Boolean(account.value?.projects.find(project => project.id === props.projectId)?.publicKey));
 const busy = ref(false);
 const problem = ref<string>();
 
@@ -19,7 +21,6 @@ async function unlink(): Promise<void> {
   busy.value = true;
   problem.value = undefined;
   try {
-    // The Console loads again at its home path after the unlink.
     await forgetConsoleProject(props.projectId);
   }
   catch {
@@ -33,17 +34,16 @@ async function unlink(): Promise<void> {
   <UModal
     v-model:open="open"
     :title="`Unlink ${name}?`"
-    description="The link key stops working. Hosted comment threads and replies for this app are permanently deleted."
+    :description="`${keyed ? 'The Console key stops working. ' : ''}Hosted comment threads and replies for this app are permanently deleted.`"
     :dismissible="!busy"
     :close="{ disabled: busy }"
-    :ui="{ content: 'sm:max-w-[440px]' }"
   >
     <template v-if="problem" #body>
       <p role="alert" class="text-[13px] text-error">{{ problem }}</p>
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton color="neutral" variant="ghost" label="Cancel" :disabled="busy" @click="open = false" />
+        <UButton color="neutral" variant="outline" label="Cancel" :disabled="busy" @click="open = false" />
         <UButton color="error" label="Unlink and delete comments" :loading="busy" @click="unlink" />
       </div>
     </template>

@@ -170,7 +170,7 @@ The rule checks these calls:
 
 - every async method of the `kv` and `blob` Runtime Helpers, of stores from `.store(name)`, and of `blob.media`
 - `email.send()` from `vite-hub/email`
-- `sendQueue()`, `dynamicQueue.send()`, and `send()` and `sendBatch()` of a client from `useQueue()`
+- `sendQueue()`, `dynamicQueue.send()`, and `send()` and `sendBatch()` of a client from `useQueue()` or `dynamicQueue.use()`, also when the code awaits the client
 - `startWorkflow()`, `getWorkflowRun()`, `cancelWorkflow()`, and `resumeWorkflow()` from `vite-hub/workflow`
 - `runSchedule()` from `vite-hub/schedule`
 - `send()` of a Channel from `useChannel()` or `createChannel()`
@@ -542,7 +542,7 @@ export default defineConnection({
 
 ```ts [server/api/labels.get.ts]
 import { defineEventHandler } from 'h3'
-import { useConnection } from 'vite-hub/connections/server'
+import { useConnection } from 'vite-hub/connections'
 
 // Invalid
 export default defineEventHandler(() => useConnection('google', { actor: 'agent:labeller' }))
@@ -550,7 +550,7 @@ export default defineEventHandler(() => useConnection('google', { actor: 'agent:
 
 ```ts [server/api/labels.get.ts]
 import { defineEventHandler } from 'h3'
-import { useConnection } from 'vite-hub/connections/server'
+import { useConnection } from 'vite-hub/connections'
 
 // Valid
 export default defineEventHandler(() => useConnection('google', { actor: 'schedule:gmail' }))
@@ -694,7 +694,7 @@ The rule accepts a `payload` field with no option keys, because that is app data
 
 **Dispatch jobs inside a request.** Rule `vitehub/no-module-scope-dispatch`.
 
-`sendQueue()`, `deferQueue()`, `useQueue()`, `startWorkflow()`, `deferWorkflow()`, `runSandboxTask()`, or `runBrowser()` runs at module scope, once, outside a request. ViteHub reads host bindings and `waitUntil` from the active request, so on Cloudflare and Vercel the call can fail or the job can be dropped. The examples enqueue this `warmup` Queue:
+`sendQueue()`, `deferQueue()`, `startWorkflow()`, `deferWorkflow()`, `runSandboxTask()`, or `runBrowser()` runs at module scope, once, outside a request. ViteHub reads host bindings and `waitUntil` from the active request, so on Cloudflare and Vercel the call can fail or the job can be dropped. The examples enqueue this `warmup` Queue:
 
 ```ts [server/queues/warmup.ts]
 import { defineQueue } from 'vite-hub/queue'
@@ -732,17 +732,18 @@ The rule does not check test files.
 
 Code destructures `[error, value]` from an API that returns no tuple:
 
-- `useQueue()` returns the client and throws on failure.
+- `useQueue()` and `dynamicQueue.use()` return a Queue client. Its `send()` returns the tuple.
 - `deferWorkflow()` returns `void` and logs start failures.
 
 ```ts [server/api/welcome.post.ts] fragment
 import { useQueue } from 'vite-hub/queue'
 
 // Invalid
-const [error, queue] = await useQueue('welcome-email')
+const [error, queue] = useQueue('welcome-email')
 
 // Valid
-const queue = await useQueue('welcome-email')
+const queue = useQueue('welcome-email')
+const [sendError] = await queue.send({ email: 'ada@example.com' })
 ```
 
 The rule skips the calls that return `[error, value]`, such as `startWorkflow()`, `runSchedule()`, `runBrowser()`, `runSandboxTask()`, `runAgent()`, and `streamAgent()`.
@@ -772,7 +773,7 @@ export default defineWorkflow<{ email: string }>({
 
 **Use a valid portable cron expression.** Rule `vitehub/valid-schedule-cron`.
 
-`defineSchedule()` checks only that the cron has five fields. The rule checks a literal cron in `defineSchedule({ cron })`:
+This portability rule checks literal crons in `defineSchedule({ cron })`. Its checks overlap with, but do not match, the parser used by the Process Runtime:
 
 - each value is in its range: minute 0-59, hour 0-23, day of month 1-31, month 1-12, day of week 0-7
 - ranges do not run backwards, and steps are positive numbers
@@ -1162,9 +1163,9 @@ App code does work that a ViteHub built-in already does. The hand-written copy m
 
 | Code | Built-in |
 | --- | --- |
-| A `drizzle.config.*` file whose `out` or `schema` points into `databases/` of a server directory, where Database Definitions live | [`vitehub database generate` and `vitehub database migrate`](/docs/database/configure#apply-migrations) |
-| SQL that reads or writes `d1_migrations`, the ledger of a hand-written D1 migrator | [`database.migrateOnDeploy`](/docs/database/configure#migrate-when-you-deploy), or `vitehub database migrate` for D1 over HTTP |
-| SQL with `VACUUM INTO`, which copies a SQLite file | [`database.migrateOnStart: { backup: true }`](/docs/database/configure#back-up-sqlite-before-migrations), or [`vitehub database export`](/docs/database/configure#export-a-database) |
+| A `drizzle.config.*` file whose `out` or `schema` points into `databases/` of a server directory, where Database Definitions live | [`vitehub database generate` and `vitehub database migrate`](/docs/database/migrations#apply-migrations) |
+| SQL that reads or writes `d1_migrations`, the ledger of a hand-written D1 migrator | [`database.migrateOnDeploy`](/docs/database/migrations#migrate-when-you-deploy), or `vitehub database migrate` for D1 over HTTP |
+| SQL with `VACUUM INTO`, which copies a SQLite file | [`database.migrateOnStart: { backup: true }`](/docs/database/migrations#back-up-sqlite-before-migrations), or [`vitehub database export`](/docs/database/manage-data#export-a-database) |
 | A sign-in proxy header, such as `x-auth-request-access-token`, `x-forwarded-email`, `cf-access-jwt-assertion`, or `tailscale-user-login` | [`forwardAuth()`](/docs/auth/configure#sign-in-through-a-trusted-proxy) |
 | A `const` that hard-codes the bound parameter limit, such as `const D1_MAX_BINDINGS = 100` | [`chunkParameters()`](/docs/database/server-api#stay-under-the-bound-parameter-limit) |
 | `--secrets-file` in a file that runs `wrangler deploy --config .output/server/wrangler.json`, the build's Worker | [`vitehub deploy`](/docs/cli/project#check-env-before-a-deploy), which sends only the declared env |
@@ -1201,8 +1202,8 @@ A `package.json` script runs a tool that a ViteHub command wraps. The rule reads
 
 | Script | Command |
 | --- | --- |
-| `drizzle-kit generate`, `migrate`, or `up`, when its config points into `databases/` of a server directory | [`vitehub database generate`, `migrate`, or `up`](/docs/database/configure#apply-migrations), which run Drizzle Kit on each Database Definition |
-| `wrangler d1 migrations apply DB --remote --config .output/server/wrangler.json` | [`database.migrateOnDeploy`](/docs/database/configure#migrate-when-you-deploy) with `vitehub deploy` |
+| `drizzle-kit generate`, `migrate`, or `up`, when its config points into `databases/` of a server directory | [`vitehub database generate`, `migrate`, or `up`](/docs/database/migrations#apply-migrations), which run Drizzle Kit on each Database Definition |
+| `wrangler d1 migrations apply DB --remote --config .output/server/wrangler.json` | [`database.migrateOnDeploy`](/docs/database/migrations#migrate-when-you-deploy) with `vitehub deploy` |
 | `wrangler deploy --config .output/server/wrangler.json --secrets-file ...` | [`vitehub deploy`](/docs/cli/project#check-env-before-a-deploy) |
 | `vitehub types prepare` in a Nuxt app whose `nuxt.config` registers `vite-hub/nuxt` | `nuxt prepare`, where [the Nuxt module writes the types](/docs/development/generated-files#include-generated-types) |
 

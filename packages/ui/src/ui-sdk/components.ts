@@ -1,94 +1,19 @@
-import { Button as ButtonPart } from "@ui-sdk/vue/button";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@ui-sdk/vue/dialog";
 import { Input, InputGroup } from "@ui-sdk/vue/input";
 import { Menu, MenuCheckboxItem, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIcon, MenuItemIndicator, MenuSeparator, MenuTrigger } from "@ui-sdk/vue/menu";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/vue/tabs";
-import { cloneVNode, type Component, computed, defineAsyncComponent, defineComponent, h, isVNode, nextTick, onMounted, ref, type PropType, type VNode } from "vue";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/vue/tooltip";
+import { cloneVNode, type Component, computed, defineComponent, h, isVNode, nextTick, onMounted, ref, type PropType, type VNode } from "vue";
 
 import { useViteHubUIIcons } from "../config.ts";
-import { lucideStroke } from "../internal/icon-shapes.ts";
-import { useUIComponent, type ViteHubUIComponents } from "../internal/nuxt-ui.ts";
-import { uiSdkIcons } from "./icons.ts";
+import { useUIComponent, type ViteHubUIComponentName } from "../internal/nuxt-ui.ts";
+import { text, UButton, UIcon } from "./stand-ins.ts";
 
 /**
- * The parts render Nuxt UI components by name (see `internal/nuxt-ui.ts`). These take the same props that the parts
- * pass, render ui-sdk parts, and carry the `data-slot` and `data-variant` names that the kit style family
- * (`@vite-hub/kit/styles/default.css`) styles.
+ * The parts render components by Nuxt UI's names (see `internal/nuxt-ui.ts`), and these are the defaults. They take the
+ * props that the parts pass, render ui-sdk parts, and carry the `data-slot` and `data-variant` names that the kit style
+ * family (`@vite-hub/kit/styles/default.css`) styles.
  */
-
-/** Draws the Lucide icons that the parts use, from shapes in the bundle. Another name draws an empty icon. */
-const UIcon = defineComponent({
-  name: "UIcon",
-  inheritAttrs: false,
-  props: { name: { default: "", type: String } },
-  setup(props, { attrs }) {
-    // Elements, not markup: nothing here parses a string, so a Trusted Types policy has nothing to refuse.
-    return () => h("svg", { ...lucideStroke, "aria-hidden": "true", ...attrs, height: "1em", viewBox: "0 0 24 24", width: "1em" }, uiSdkIcons[props.name]?.map(([tag, shape]) => h(tag, shape)));
-  },
-});
-
-// Attributes reach a component untyped. The ones that these read are strings.
-const text = (value: unknown): string | undefined => typeof value === "string" ? value : undefined;
-
-// The button takes the part's attributes as they come, so it is typed as any component.
-const Button: Component = ButtonPart;
-
-type ButtonColor = "primary" | "secondary" | "success" | "info" | "warning" | "error" | "neutral";
-type ButtonVariant = "solid" | "outline" | "soft" | "subtle" | "ghost" | "link";
-
-// The kit draws a plain button as Nuxt UI's outline one, and has `solid`, `destructive`, `soft`, `ghost` and `link`.
-function buttonVariant(color: ButtonColor, variant: ButtonVariant): string | undefined {
-  if (variant === "ghost" || variant === "link") return variant;
-  if (color === "error") return "destructive";
-  if (variant === "soft" || variant === "subtle") return "soft";
-  return variant === "solid" ? "solid" : undefined;
-}
-
-/**
- * Nuxt UI's `UButton` as the parts use it. A part that names its button, such as `data-slot="copy-button"`, finds the
- * name in `data-part`, because `data-slot="button"` is what the kit styles.
- */
-const UButton = defineComponent({
-  name: "UButton",
-  inheritAttrs: false,
-  props: {
-    color: { default: "primary", type: String as PropType<ButtonColor> },
-    disabled: { default: false, type: Boolean },
-    /** Nuxt UI opens `to` in the same tab unless `target` says otherwise. A plain link does the same. */
-    external: { default: undefined, type: Boolean },
-    icon: { type: String },
-    label: { type: String },
-    loading: { default: false, type: Boolean },
-    size: { default: "md", type: String },
-    square: { default: false, type: Boolean },
-    to: { type: String },
-    trailingIcon: { type: String },
-    type: { default: "button", type: String as PropType<"button" | "reset" | "submit"> },
-    ui: { type: Object },
-    variant: { default: "solid", type: String as PropType<ButtonVariant> },
-  },
-  setup(props, { attrs, slots }) {
-    const UIcon = useUIComponent("UIcon");
-    return () => {
-      const shared = {
-        ...attrs,
-        "aria-busy": props.loading ? "true" : text(attrs["aria-busy"]),
-        "data-part": text(attrs["data-slot"]),
-        "data-size": props.size,
-        "data-slot": "button",
-        "data-variant": buttonVariant(props.color, props.variant),
-      };
-      const leading = props.loading ? "i-lucide-loader-circle" : props.icon;
-      const content = () => [
-        slots.leading ? slots.leading({}) : leading ? h(UIcon, { "data-slot": props.loading ? "spinner" : undefined, name: leading }) : null,
-        slots.default ? slots.default() : props.label ? h("span", props.label) : null,
-        props.trailingIcon ? h(UIcon, { name: props.trailingIcon }) : null,
-      ];
-      if (props.to) return h("a", { ...shared, href: props.to }, content());
-      return h(Button, { ...shared, disabled: props.disabled || props.loading, type: props.type }, content);
-    };
-  },
-});
 
 /**
  * Nuxt UI's `UInput`: a frame with the `leading` and `trailing` slots around the input. `class` goes to the frame, and
@@ -266,15 +191,26 @@ const UDropdownMenu = defineComponent({
   },
 });
 
-// The editor parts load Tiptap's menu plugins, so they load on first render, as Nuxt UI's do: a page without an editor
-// never loads them.
-const UEditorDragHandle = defineAsyncComponent(() => import("./editor.ts").then(parts => parts.UEditorDragHandle));
-const UEditorSuggestionMenu = defineAsyncComponent(() => import("./editor.ts").then(parts => parts.UEditorSuggestionMenu));
-const UEditorToolbar = defineAsyncComponent(() => import("./editor.ts").then(parts => parts.UEditorToolbar));
+const UTooltip = defineComponent({
+  name: "UTooltip",
+  inheritAttrs: false,
+  props: {
+    content: { default: () => ({}), type: Object as PropType<{ side?: "top" | "right" | "bottom" | "left", sideOffset?: number }> },
+    text: { type: String },
+  },
+  setup(props, { slots }) {
+    return () => h(Tooltip, null, () => [
+      h(TooltipTrigger, null, { render: ({ props: trigger }: { props: Record<string, unknown> }) => asTrigger(slots.default?.(), trigger) }),
+      slots.content || props.text
+        ? h(TooltipContent, { "data-slot": "tooltip-content", side: props.content.side ?? "top", sideOffset: props.content.sideOffset ?? 6 }, () => slots.content ? slots.content() : props.text)
+        : null,
+    ]);
+  },
+});
 
 /**
- * The components that the parts render, on ui-sdk instead of Nuxt UI. Give them to `createViteHubUI({ components })`
- * and load the kit style family. `UIcon` draws the icons that the parts use; to show other icons, such as your own in
- * `createViteHubUI({ icons })`, pass your own `UIcon` next to these.
+ * The components that the parts render by default, on ui-sdk. Load the kit style family for their look. `UIcon` draws
+ * the icons that the parts use; to show other icons, such as your own in `createViteHubUI({ icons })`, pass your own
+ * `UIcon` to `createViteHubUI({ components })`.
  */
-export const uiSdkComponents: ViteHubUIComponents = { UButton, UDropdownMenu, UEditorDragHandle, UEditorSuggestionMenu, UEditorToolbar, UIcon, UInput, UModal, UTabs };
+export const uiSdkComponents: Record<Exclude<ViteHubUIComponentName, `UEditor${string}`>, Component> = { UButton, UDropdownMenu, UIcon, UInput, UModal, UTabs, UTooltip };

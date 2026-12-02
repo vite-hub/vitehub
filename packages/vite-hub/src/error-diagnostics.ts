@@ -1,5 +1,8 @@
 import { defineDiagnostics } from "nostics"
 
+/** The values that a top-level `vitehub()` option accepts, for `VITE_HUB_INVALID_OPTION`. */
+export type ViteHubOptionValueForm = "boolean" | "feature" | "object" | "off-or-object" | "string" | "string-or-function"
+
 const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
 }
@@ -30,6 +33,12 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CACHE_STORAGE_FAILED: {
       ...dynamicError,
       fix: "Check that the cache driver supports the requested storage operation. Vercel Runtime Cache cannot list keys.",
+    },
+    DATABASE_TABLE_MISSING: {
+      why: ({ database, table }: { database: string, nativeD1: boolean, table: string }) => `The Database Definition "${database}" declares the table "${table}", but the database has no such table. No migration has created it yet.`,
+      fix: ({ nativeD1 }: { nativeD1: boolean }) => nativeD1
+        ? "Run `vitehub database generate` if the migration does not exist. Use the Worker's Wrangler config to run `wrangler d1 migrations apply <binding> --local` for a local D1 database or `wrangler d1 migrations apply <binding> --remote` for a remote D1 database. Then open the table again."
+        : "Run `vitehub database generate` to write a migration for the Definition, and `vitehub database migrate` to apply it. Then open the table again.",
     },
     LOGS_CURSOR_EXPIRED: {
       why: "The log cursor has expired. Refresh to read the retained events.",
@@ -71,6 +80,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "The default Agent Invocation journal has no D1 binding or libSQL URL. It keeps records in Worker memory and loses its records when the isolate stops.",
       fix: "Configure a D1 binding on the `default` or only Database Definition, or set `agent.invocations.databaseUrl` to a remote libSQL URL.",
     },
+    VITE_HUB_BROWSER_PROVIDER_FROM_ENV: {
+      why: ({ host }: { host: string }) => `The ${host} host needs a remote Chromium. Without it, \`isBrowserAvailable()\` returns false and opening a Browser Session fails with BROWSER_CDP_URL_REQUIRED.`,
+      fix: "Set `BROWSER_CDP_URL` to a remote Chromium endpoint where the server runs, or build with `host: \"cloudflare\"` to use Cloudflare Browser Run.",
+    },
     VITE_HUB_CACHE_STALE_IF_ERROR_INVALID: {
       why: ({ value }: { value: string }) => `\`staleIfError\` is the number of seconds after \`maxAge\` during which a failed call returns the stored value, but it is ${value}.`,
       fix: "Pass a number of seconds that is 0 or more, such as `staleIfError: 86400` for one day. Remove `staleIfError` to return the error at once.",
@@ -91,6 +104,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ file, resources }: { file: string, resources: string }) => `${file} lacks ${resources}. ViteHub generates these resources for this build, and the Worker fails when code first reads a missing one.`,
       fix: "Check the project Wrangler config and any Nitro hook or module that edits `cloudflare.wrangler` for a step that drops or renames the entry, and remove that step. Run `vitehub inspect resources` to list the resources and their names.",
     },
+    VITE_HUB_DATABASE_PLUGIN_CONFLICT: {
+      why: "The Vite config has `vitehub()` and a separate `hubDatabase()` plugin. Database has one owner: the Database that `vitehub()` turns on is the one that the Console, the `databases.*` operations, `vitehub database`, and the integrations that use Database see.",
+      fix: "Remove `hubDatabase()` from the Vite plugins. Pass its options as `vitehub({ database: { ... } })`. If you have no options to move, set `database: true` to turn Database on explicitly, for example for a Definition in `src/database.ts`. A Definition in `server/databases/` turns Database on when `database` is unset.",
+    },
     VITE_HUB_DEFINITION_PACKAGE_MISSING: {
       why: ({ definitions, packages }: { definitions: string, install: string, off: string, packages: string }) => `${definitions}, but the app does not have ${packages}.`,
       fix: ({ install, off }: { definitions: string, install: string, off: string, packages: string }) => `Run \`pnpm add ${install}\` in your app. To keep the feature off, set ${off} in the ViteHub options.`,
@@ -110,6 +127,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_DOCKERFILE_NATIVE_PACKAGES_NOT_LINUX: {
       why: ({ os, packages }: { os: string, packages: string }) => `The build ran on ${os}, so these native packages in \`.output\` hold ${os} code: ${packages}. The Linux image of \`.output/Dockerfile\` cannot load them.`,
       fix: "Install dependencies and build the app in the Linux Node image for the target CPU. Use that same base for the generated Dockerfile with `docker build --build-arg VITEHUB_NODE_IMAGE=<image>`. Or set `docker: false` in `vitehub()` and use a Dockerfile with compatible build and runtime stages.",
+    },
+    VITE_HUB_EVENT_LOOP_WARNING_INVALID: {
+      why: ({ value }: { value: string }) => `\`node.eventLoopWarning.afterMs\` is ${value}, and must be a whole number of milliseconds of 100 or more.`,
+      fix: "Set `afterMs` to a whole number of milliseconds of 100 or more, such as 10000, or set `node.eventLoopWarning` to `false`.",
     },
     VITE_HUB_HEALTH_CHECK_DISABLED: {
       why: ({ check }: { check: string }) => `\`health.checks\` lists "${check}", but the app does not turn on \`${check}\` in \`vitehub()\`, so the health route has nothing to check.`,
@@ -185,7 +206,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_R0136: {
       ...dynamicError,
-      fix: "Run the `pnpm add` command that the message shows in your app, then start the build again.",
+      fix: "Run the `pnpm add` command that the message shows in your app, then restart the dev server or start the build again.",
     },
     VITE_HUB_R0137: {
       ...dynamicError,
@@ -205,7 +226,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_R0144: {
       ...dynamicError,
-      fix: "Remove `rateLimit.driver` to use the driver of the host, or use the `node` host to count in KV.",
+      fix: "Remove `rateLimit.driver` to use the driver of the host, or use the `node` or `vercel` host to count in KV. On Vercel, Rate Limit needs KV, so remove `kv: false`.",
     },
     VITE_HUB_R0116: {
       ...dynamicError,
@@ -357,7 +378,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_R0054: {
       ...dynamicError,
-      fix: "Pass an Invocation id that `vitehub agent invocations list` shows. The journal removes old Invocations after its retention limit.",
+      fix: "Pass an Invocation id that `vitehub agent invocations list` shows. The journal removes old Invocations after its retention limit. On Vercel and Deno the default journal is a local file in one function instance, so other instances do not find its Invocations: set VITEHUB_AGENT_INVOCATIONS_DATABASE_URL to a remote libSQL URL in the host environment.",
     },
     VITE_HUB_R0058: {
       ...dynamicError,
@@ -463,17 +484,13 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Remove `agent.runtime: \"deno\"` from `vitehub()` to run Agents in the Nitro server of the Deno host, or deploy the Deno Agent runtime to another host.",
     },
-    VITE_HUB_R0088: {
-      ...dynamicError,
-      fix: "Set `host: \"cloudflare\"` in `vitehub()`, or remove `browser`.",
-    },
     VITE_HUB_R0089: {
       ...dynamicError,
       fix: "Set `driver` for the production build, such as `email: { driver: \"resend\" }` in `vitehub()`. Use `driver: \"log\"` to send no email, or build for `host: \"cloudflare\"`.",
     },
     VITE_HUB_B0009: {
       ...dynamicError,
-      fix: "Remove `nitro.preset` or `vitehub.host` from nuxt.config.ts, or make them name the same host. Without `vitehub.host`, ViteHub takes the host from `nitro.preset`.",
+      fix: "Check where the preset is set: `nitro.preset` in `nuxt.config.ts`, the Nuxt CLI `--preset` or `--target` flag, or the `NITRO_PRESET` or `SERVER_PRESET` environment variable. Change or remove that preset setting, or set `vitehub.host` in `nuxt.config.ts` to the host that matches the preset.",
     },
     VITE_HUB_B0011: {
       ...dynamicError,
@@ -563,6 +580,27 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "Enter a number.",
       fix: "Enter a number in the field before you save it.",
     },
+    VITE_HUB_INVALID_OPTION: {
+      why: ({ form, key, value, where }: { form: ViteHubOptionValueForm, key: string, value: string, where: string }) => `\`${key}\` in ${where} is ${value}, but it must be ${
+        form === "feature" ? "`true`, `false`, or an object of options"
+        : form === "off-or-object" ? "`false` or an object of options"
+        : form === "boolean" ? "`true` or `false`"
+        : form === "object" ? "an object of options"
+        : form === "string" ? "a string"
+        : "a URL string or a function that returns one"
+      }.`,
+      fix: ({ form, key }: { form: ViteHubOptionValueForm, key: string, value: string, where: string }) => form === "feature"
+        ? `Pass an options object to configure \`${key}\`, or set \`${key}: false\` to turn it off. Use \`${key}: true\` only if the feature's requirements are met and a default is available for your host and mode. See https://vitehub.dev/docs/reference/config-options#vite-integration-options for the option's requirements.`
+        : form === "off-or-object"
+          ? `Pass an object to set the options of \`${key}\`, or set \`${key}: false\` to turn it off. The options of each key are listed in https://vitehub.dev/docs/reference/config-options#vite-integration-options.`
+          : form === "boolean"
+            ? `Set \`${key}: true\` or \`${key}: false\`.`
+            : form === "object"
+              ? `Pass an object to set the options of \`${key}\`, or remove \`${key}\`. The options of each key are listed in https://vitehub.dev/docs/reference/config-options#vite-integration-options.`
+              : form === "string"
+                ? `Set \`${key}\` to a string, such as \`${key}: "shop"\`, or remove it.`
+                : `Set \`${key}\` to the public URL of the app, such as \`${key}: "https://shop.example.com"\`, to a function that returns it, or remove it.`,
+    },
     VITE_HUB_LOGS_FILTER_UNSUPPORTED: {
       why: ({ filter }: { filter: "level" | "service" | "text" }) => `The source does not support ${filter} filters.`,
       fix: "Remove the filter that the message names from the Logs query. The log source accepts only the filters in its `info.filters`.",
@@ -574,6 +612,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_LOGS_MAX_ENTRY_BYTES_INVALID: {
       why: "logs.maxEntryBytes must be an integer from 256 to 262144.",
       fix: "Set `maxEntryBytes` in `vitehub({ logs })` or in `createLogBuffer()` to an integer from 256 to 262144.",
+    },
+    VITE_HUB_LOGS_SOURCE_FAILED: {
+      why: ({ source }: { source: string }) => `The log source "${source}" failed while it read a page.`,
+      fix: "Read the server logs of this request for the error. Check the credentials of the log source and the code of its `query()`. Return the entries as `{ entries }`.",
     },
     VITE_HUB_LOGS_SOURCE_MISSING: {
       why: "[vitehub] Production Logs needs an existing source. Set logs: { source: \"./server/logs.ts\" }. The local buffer is per process and has no durable history.",

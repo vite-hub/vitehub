@@ -66,8 +66,8 @@
   --ui-bg-accented: oklch(0.94 0 0);
   --ui-border-muted: oklch(0.96 0 0);
   --ui-border-accented: oklch(0.87 0 0);
-  /* Status fills and dots: Tailwind red, amber, emerald, and sky 500, as Nuxt UI draws them. */
-  --ui-error: oklch(0.637 0.237 25.331);
+  /* Status fills and dots: red 600 (`--destructive`, 4.5:1 under white text), and amber, emerald, and sky 500. */
+  --ui-error: oklch(0.577 0.245 27.325);
   --ui-warning: oklch(0.769 0.188 70.08);
   --ui-success: oklch(0.696 0.17 162.48);
   --ui-info: oklch(0.685 0.169 237.323);

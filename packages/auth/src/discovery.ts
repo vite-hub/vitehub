@@ -62,10 +62,20 @@ export function discoverAuthDefinition(rootDir: string, options: { serverDirs?: 
   return discoverAuthDefinitions(rootDir, options)[0]
 }
 
+export function discoverProjectAuthDefinition(project: { projectRoot: string, viteRoot?: string, serverDirs?: readonly string[] }): { definition: DiscoveredAuthDefinition, rootDir: string } | undefined {
+  const discovery = { serverDirs: project.serverDirs?.slice() }
+  const rootDir = project.viteRoot ?? project.projectRoot
+  const definition = discoverAuthDefinition(rootDir, discovery)
+  if (definition) return { definition, rootDir }
+  if (rootDir === project.projectRoot) return
+  const fallback = discoverAuthDefinition(project.projectRoot, discovery)
+  if (fallback) return { definition: fallback, rootDir: project.projectRoot }
+}
+
 const abilitiesExtensions = [".ts", ".mts", ".js", ".mjs"]
 
 /** The app's candidates come first; the remaining candidates belong to Nuxt layers. */
-export function authAbilitiesCandidates(rootDir: string, options: { serverDirs?: string[] } = {}) {
+export function authAbilitiesCandidates(rootDir: string, options: { serverDirs?: string[] } = {}): { app: string[], layers: string[] } {
   const [appServerDir = resolve(rootDir, "server"), ...layerServerDirs] = options.serverDirs ?? []
   const candidates = (serverDir: string) => abilitiesExtensions.map(extension => resolve(dirname(serverDir), "shared", `abilities${extension}`))
   return { app: candidates(appServerDir), layers: layerServerDirs.flatMap(candidates) }

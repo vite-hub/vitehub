@@ -1,5 +1,6 @@
 import { resolveViteHubProjectRoot } from "./build/vite.ts"
 import { findViteHubDevServerUrl } from "./cli.ts"
+import type { ViteHubCliContext } from "./cli.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRecordOrFunction as isObject } from "./object.ts"
 import { callOperationRpc, operationRpcPath, readOperationRpcError } from "./operation-rpc.ts"
@@ -225,7 +226,6 @@ function isSectionScope(scope: unknown): scope is string {
   return isSectionId(scope) && scope !== "read"
 }
 
-/** `"blob:media"` → `["blob:media", "blob"]`: a grant of the section covers each of its scopes. */
 function grantsFor(section: string): string[] {
   const separator = section.indexOf(":")
   return separator === -1 ? [section] : [section, section.slice(0, separator)]
@@ -454,7 +454,6 @@ export async function callOperation(target: OperationTarget, name: string, input
     if (!base.pathname.endsWith("/")) base.pathname = `${base.pathname}/`
     const url = new URL(operationRpcPath.slice(1), base)
     origin = url.origin
-    // A stale discovery file can point to another local service before its identity is checked.
     const env = target.roots?.length ? {} : target.env
     if (!target.authorization) {
       try {
@@ -466,7 +465,6 @@ export async function callOperation(target: OperationTarget, name: string, input
     }
     const outcome = await callOperationRpc(name, input ?? {}, async (body) => {
       const signal = target.signal ?? AbortSignal.timeout(target.timeout ?? 30_000)
-      // The signature covers the exact body, so the headers are made for each request.
       const headers = target.authorization ? operationHeaders() : await signedOperationHeaders(env, url, body)
       if (target.authorization) headers.set("authorization", target.authorization)
       if (target.confirmed !== undefined) headers.set(operationConfirmationHeader, target.confirmed ? "confirmed" : "required")
@@ -497,10 +495,8 @@ export async function callOperation(target: OperationTarget, name: string, input
       return { ok: false, code: error.code, fix: error.fix, message, status: 409 }
     }
     if (outcome.ok) return { ok: true, value: outcome.value }
-    // Host middleware, such as the Console sign-in check, answers with the diagnostic body and no birpc reply.
     const failure = outcome.error ?? readOperationRpcError(isObject(outcome.answer.body) ? { status: response.status, ...outcome.answer.body } : undefined)
     if (failure) {
-      // A found dev server gets no credentials, so the fix that it sends for a 401 works only with --url.
       if (target.roots?.length && failure.status === 401) failure.fix = `Pass --url ${base.href.slice(0, -1)} to send credentials. A command sends none to the dev server that it finds. ${failure.fix ?? operationCredentialHint}`
       if ((failure.status === 401 || failure.status === 403) && !target.authorization && !hasCredentials(env) && !failure.fix) failure.fix = target.roots?.length ? `Pass --url <origin> to send deployment credentials. ${operationCredentialHint}` : operationCredentialHint
       return { ok: false, ...failure }
@@ -519,6 +515,8 @@ export async function callOperation(target: OperationTarget, name: string, input
 export interface CliOperationCall {
   /** Whether the command confirmed a destructive call. */
   confirmed?: boolean
+  /** Sends a call on `url` through the Console after `vitehub login`, as generated operation commands do. */
+  consoleRoute?: ViteHubCliContext["consoleRoute"]
   /** Environment of the command, with the credentials. */
   env: NodeJS.ProcessEnv
   /** Replaces `fetch`, so tests need no server. */
@@ -533,7 +531,8 @@ export interface CliOperationCall {
 
 /**
  * Call one operation from a `vitehub` command: on `--url` when it is set, else on the dev server that the project
- * started. Never throws. Without a dev server the result is an `INTERNAL_R0024` failure that says to start one.
+ * started. A call on `--url` goes through the Console when `consoleRoute` finds the app there. Never throws. Without a
+ * dev server the result is an `INTERNAL_R0024` failure that says to start one.
  */
 export async function callOperationFromCli(call: CliOperationCall, name: string, input: unknown): Promise<OperationResult> {
   let roots: string[]
@@ -543,9 +542,15 @@ export async function callOperationFromCli(call: CliOperationCall, name: string,
   catch {
     roots = [call.rootDir]
   }
+  const target = { ...(call.confirmed !== undefined ? { confirmed: call.confirmed } : {}), env: call.env, ...(call.fetch ? { fetch: call.fetch } : {}) }
+  if (call.url && call.consoleRoute && !hasCredentials(call.env)) {
+    const signal = AbortSignal.timeout(call.timeout ?? 30_000)
+    const route = await call.consoleRoute(call.url, signal)
+    return await callOperation({ ...target, ...(route ? { authorization: route.authorization } : {}), signal, url: route?.target ?? call.url }, name, input)
+  }
   const url = call.url ?? findViteHubDevServerUrl(roots, call.env)
   if (!url) return unreachable(`No dev server is running for ${roots.at(-1)}.`)
-  return await callOperation({ ...(call.confirmed !== undefined ? { confirmed: call.confirmed } : {}), env: call.env, ...(call.fetch ? { fetch: call.fetch } : {}), ...(call.url ? {} : { roots }), ...(call.timeout ? { timeout: call.timeout } : {}), url }, name, input)
+  return await callOperation({ ...target, ...(call.url ? {} : { roots }), ...(call.timeout ? { timeout: call.timeout } : {}), url }, name, input)
 }
 
 /** Align rows of text cells in columns for CLI output. The last column is not padded. */

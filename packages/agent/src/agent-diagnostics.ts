@@ -5,6 +5,7 @@ import { messageDiagnostics } from "./message-diagnostics.ts"
 import { formatUnknownAgentMessage } from "./registry-error.ts"
 
 const agentTypeDiagnosticCodes = new Set([
+  "AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING",
   "AGENT_R1040",
   "AGENT_R1041",
   "AGENT_R1042",
@@ -4140,6 +4141,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "Channel history export could not resolve the configured Chat adapter.",
       fix: "Configure the Chat adapter of the Channel, such as its bot token, so that ViteHub can read the provider history.",
     },
+    AGENT_CHANNELS_AGENT_REQUIRED: {
+      why: ({ agents, channel }: { agents: string, channel: string }) => `More than one Agent hosts Channel ${channel}: ${agents}.`,
+      fix: "Pass the Agent before the Channel, such as `vitehub channels deliveries <agent> <channel>`.",
+    },
     AGENT_CHANNELS_CURSOR_INVALID: {
       why: "The cursor is not valid.",
       fix: "Pass the `nextCursor` of the previous page, or omit the cursor to read the first page.",
@@ -4170,10 +4175,11 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Give the Agent a State that can read lists: libSQL with `VITEHUB_AGENT_STATE_URL` or `agent.providers.state`, or a Cloudflare Durable Object State (`agent.providers.state.driver: \"cloudflare\"`). The generated webhook route installs the reader when the server starts.",
     },
     AGENT_CHANNELS_NOT_FOUND: {
-      why: ({ agent, channel, problem }: { agent?: string, channel?: string, problem: "agent" | "channel" | "history" | "unknown" }) => ({
+      why: ({ agent, channel, problem }: { agent?: string, channel?: string, problem: "agent" | "channel" | "history" | "outbound" | "unknown" }) => ({
         agent: `The app has no Agent named ${agent} with Channels.`,
         channel: `The Agent ${agent} has no Channel ${channel}.`,
         history: `Channel ${channel} has its own history collection and no per-thread conversation.`,
+        outbound: `Channel ${channel} only sends messages, so it has no deliveries, threads, or status.`,
         unknown: `Unknown Channel ${channel}.`,
       })[problem],
       fix: "Run `vitehub channels list` to see the Agents and the Channels that keep conversations, and pass one of their names.",
@@ -4189,6 +4195,10 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_CHANNELS_PROVIDER_FAILED: {
       why: ({ detail }: { detail: string }) => `The provider history could not be read: ${detail}`,
       fix: "Read `error.cause` for the provider error. Check the credentials of the Chat adapter of the Channel, then try again.",
+    },
+    AGENT_CHANNELS_REFUSE_ALL_AUTHORS: {
+      why: ({ agent, capabilities }: { agent: string, capabilities: string }) => `The Agent ${agent} has chat Channels with ${capabilities}, which act with the owner's authority, but no access({ chat }) on those Channels. The affected Channels refuse every author.`,
+      fix: "Add `access({ chat: { resolve } })` as the first Agent Capability. Return `false` for authors that may not use the Agent, for example `resolve: ({ invoker }) => invoker?.id === 'slack:U0123456789'` for a Slack owner.",
     },
     AGENT_CHANNELS_THREAD_UNKNOWN: {
       why: ({ thread }: { thread: string }) => `The Channel has no Invocation and no transcript for the thread ${thread}.`,
@@ -4332,7 +4342,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_CONNECTOR_RECIPIENT_MISSING: {
       why: ({ label }: { label: string }) => `[vitehub] ${label} send requires a recipient.`,
-      fix: "Pass `recipient` to `send(message, { recipient })`, such as a channel thread ID or `user:<id>`.",
+      fix: "Pass `recipient` to `send(message, { recipient })`, such as a channel thread ID or `{ user: '<id>' }` for a direct message.",
     },
     AGENT_CONNECTOR_REPLACE_INVALID: {
       why: ({ label }: { label: string }) => `[vitehub] ${label} replace requires the idempotency key of an earlier send and its own idempotencyKey.`,
@@ -4374,8 +4384,8 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Pass the Agent, the Channel, and the thread to `vitehub agent conversations export <agent> <channel> <thread>`, and only the options that `vitehub agent conversations export --help` lists. Add `--output <directory>` when you pass `--media`.",
     },
     AGENT_CONVERSATIONS_EXPORT_DEV_SERVER_MISSING: {
-      why: ({ root }: { root: string }) => `No dev server is running for ${root}. Start \`vite dev\` or pass --url <origin>.`,
-      fix: "Start `vite dev` in the app, or pass `--url <origin>` of a running app to `vitehub agent conversations export`.",
+      why: ({ root }: { root: string }) => `No dev server is running for ${root}.`,
+      fix: "Start the dev server of the app (`nuxt dev` or `vite dev`), or pass `--url <origin>` of a running app to `vitehub agent conversations export`.",
     },
     AGENT_CONVERSATIONS_EXPORT_OUTPUT_EXISTS: {
       why: ({ directory }: { directory: string }) => `The output directory already exists: ${directory}`,
@@ -4481,6 +4491,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ status }: { status: number }) => `Google OAuth certificates request failed with HTTP ${status}.`,
       fix: "Check that the server can reach https://www.googleapis.com/oauth2/v3/certs. A retry helps when Google was only unavailable.",
     },
+    AGENT_GMAIL_CONNECTION_FAILED: {
+      why: ({ connection, detail, request }: { connection: string, detail: string, request: string }) => `${request} through Connection "${connection}" failed: ${detail}`,
+      fix: "Follow the fix of the Connection error in `error.cause`. Connect the Connection again when it is not connected or needs a reconnect. When it denies the call, give the Agent's actor `agent:<name>` the rule `{ read: true, write: [\"fetch\"], approve: false }` in the `access` of the Connection Definition. Agent writes ask for approval by default, and a Channel cannot wait for one.",
+    },
     AGENT_GMAIL_DISPATCH_FAILED: {
       why: ({ count }: { count: number }) => `Gmail message dispatch failed for ${count} message(s); saved for retry.`,
       fix: "Read the failed Invocations of the Gmail Channel for the cause. The messages are saved, and the next poll retries them.",
@@ -4499,7 +4513,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_GMAIL_REQUEST_FAILED: {
       why: ({ reason, request, status }: { reason?: string, request: string, status: number }) => `${request} failed with HTTP ${status}${reason ? `: ${reason}` : ""}.`,
-      fix: "Read the HTTP status and the Google error in the message. For 401 or 403, check the Gmail OAuth client, refresh token, and scopes in Server Env `gmail`. For 429 or a 5xx status, try again later.",
+      fix: "Read the HTTP status and the Google error in the message. For 401 or 403, check the Gmail OAuth client, refresh token, and scopes in Server Env `gmail`, or the scopes of the Connection grant. For 429 or a 5xx status, try again later.",
     },
     AGENT_GMAIL_SYNC_BUSY: {
       why: "Gmail mailbox synchronization is already running; retry polling after it completes.",
@@ -4799,6 +4813,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "[vitehub] The resumable web chat stream with `scope: \"shared\"` failed before it started. The request that claimed it on another instance or tab failed first.",
       fix: "Read the error of the first request in the logs of the instance that ran it, fix that error, then send the message again.",
     },
+    AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING: {
+      why: "[vitehub] A resumable web chat route keys each stream on the `submissionId` of one user action, such as a send, a regenerate, an edit or an approval. This request has no `submissionId`.",
+      fix: "Use `useChat()` from `vite-hub/agent/vue`. A custom client sends a new `submissionId` in the POST body or `x-vitehub-submission-id` header for each user action, reuses it on retries, and sends it in the `submissionId` query parameter of the DELETE that stops it.",
+    },
     AGENT_ROUTE_NOT_STATIC: {
       why: ({ label }: { label: string }) => `[vitehub] Agent ${label} requires a static route path.`,
       fix: "Use a fixed path without `:name`, `[name]`, `*`, `?`, or `#`, such as `/hooks/github`, as each key of `vitehub({ agent: { routes: { aliases } } })`.",
@@ -4958,6 +4976,10 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_WEBHOOK_STATE_SCOPE_INVALID: {
       why: ({ id }: { id: string }) => `[vitehub] Webhook registration "${id}" stateScope must be a non-empty string.`,
       fix: "Set `stateScope` of the webhook registration to a non-empty string, or omit it.",
+    },
+    AGENT_WEBHOOK_UNVERIFIED: {
+      why: ({ message }: { message?: string }) => message ?? "The shared webhook check could not verify the request's secret or signature.",
+      fix: "For `signature: 'bearer'`, send `Authorization: Bearer <secret>` by default. If `secretHeader` changes the header name, keep the `Bearer` prefix. For other checks, send the raw secret in the configured header or sign the body as `signature` requires. Use the value of the server variable named by `secret`. Set `secret: false` only for a webhook that needs no verification.",
     },
     AGENT_WORKFLOW_REPLAY_UNSAFE: {
       why: ({ reason }: { reason: "The acknowledged Workflow run is unavailable" | "Workflow dispatch acknowledgement is unknown" | "Workflow dispatch identity changed" }) => `${reason}; replay cannot safely submit this Invocation again.`,
@@ -5125,6 +5147,16 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_GMAIL_CHANNEL_EXPECTED: {
       why: ({ method }: { method: "gmailChannelStatus" | "gmailClient" | "pollGmailChannel" | "syncGmailChannel" }) => `[vitehub] ${method}() expects a Channel from gmail().`,
       fix: "Pass the Channel that `gmail()` returns to the function that the message names.",
+    },
+    AGENT_GMAIL_CONNECTION_AGENT_UNRESOLVED: {
+      why: ({ agents, connection }: { agents: string, connection: string }) => agents
+        ? `[vitehub] More than one Agent uses the gmail({ connection: ${JSON.stringify(connection)} }) Channel: ${agents}. A Gmail call outside a push, a poll, or an Invocation needs one Agent to act as.`
+        : `[vitehub] No Agent of the app uses the gmail({ connection: ${JSON.stringify(connection)} }) Channel, so no Agent can call the Connection.`,
+      fix: "Add the Channel to the `channels` of exactly one Agent. Give each other Agent its own `gmail()` Channel.",
+    },
+    AGENT_GMAIL_CONNECTION_HOST_MISSING: {
+      why: ({ connection }: { connection: string }) => `[vitehub] gmail({ connection: ${JSON.stringify(connection)} }) needs the Agent routes of the app in the same process, because the app's Connections runtime holds the Google grant in its Database. \`vitehub channels sync\` and other code outside the app has none.`,
+      fix: "Run the call in the app, such as `syncGmailChannel(channel, { apply: true })` from a server route, an Operation, or a Schedule.",
     },
     AGENT_GMAIL_LABEL_MISSING: {
       why: ({ name }: { name: string }) => `[vitehub] Gmail label "${name}" does not exist. Declare it in gmail({ labels }) or create it in Gmail.`,

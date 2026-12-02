@@ -2,7 +2,7 @@ import { createExecutionContext, formatRuntimeDiagnosticError } from "@vite-hub/
 import { join } from "node:path"
 
 import { createGitHubWorkspaceStore } from "@vite-hub/workspace/internal/stores/github"
-import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { assertViteHubDevRequestGrant } from "@vite-hub/internal/dev-endpoint"
 import { redactInspectionText } from "@vite-hub/internal/inspect"
 import { isRecord } from "@vite-hub/internal/object"
@@ -17,7 +17,7 @@ import { streamAgentOutputToEvents } from "../agent-output.ts"
 import { uiMessagesToAgentMessages } from "../chat-message-input.ts"
 import { discoverAgentDefinitions } from "../discovery.ts"
 import { resolveAgentTriggerInvocation } from "../index.ts"
-import { modelEmulatorUrl } from "../internal/agent-emulation.ts"
+import { devModelFallbackUrl, modelEmulatorUrl } from "../internal/agent-emulation.ts"
 import { runAgentInline, streamAgentInline } from "../internal/agent-run.ts"
 import { inheritMessageChannelInstructions } from "../internal/channels.ts"
 import { handleChannelReplayRequest } from "../channel-replay.ts"
@@ -298,8 +298,10 @@ async function discoverStreamAgents(server: ViteDevServer): Promise<AgentInvocat
   const serverDirs = (server.config as typeof server.config & {
     [VITEHUB_SERVER_DIRS]?: string[]
   })[VITEHUB_SERVER_DIRS] ?? [join(server.config.root, "server")]
+  const projectRoot: unknown = Reflect.get(server.config, VITEHUB_PROJECT_ROOT)
   const definitions = discoverAgentDefinitions({
     mode: "server-agents",
+    rootDir: resolveViteHubProjectRoot(server.config.root, { projectRoot: typeof projectRoot === "string" ? projectRoot : undefined }),
     scanDirs: serverDirs,
   })
   const loaded = []
@@ -629,7 +631,7 @@ async function handleAgentInvocationStreamRequest(server: ViteDevServer, req: In
           runtime: createViteAgentRuntimeContext(server, req, entry.identity, { capabilities, fallbackRoute: agentInvocationStreamRoute, run }),
         })
       : undefined
-    const emulatorUrl = modelEmulatorUrl()
+    const emulatorUrl = modelEmulatorUrl() ?? devModelFallbackUrl()
     const response = {
       agents: entries.map(entry => ({
         ...(entry.aliases?.length ? { aliases: entry.aliases } : {}),

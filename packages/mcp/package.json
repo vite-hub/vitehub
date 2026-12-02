@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/mcp",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "The MCP server of a ViteHub app: one tool, prompt, or resource per file in server/mcp/, protected with MCP OAuth.",
   "keywords": [
     "mcp",
@@ -72,7 +72,8 @@
     "@vite-hub/forms": "workspace:*",
     "h3": "catalog:unjs",
     "nostics": "catalog:runtime",
-    "pathe": "catalog:unjs"
+    "pathe": "catalog:unjs",
+    "readerly": "catalog:runtime"
   },
   "devDependencies": {
     "@ai-sdk/mcp": "catalog:ai",
@@ -90,8 +91,8 @@
     "zod": "catalog:runtime"
   },
   "peerDependencies": {
-    "@ai-sdk/mcp": "catalog:ai",
-    "ai": "catalog:ai",
+    "@ai-sdk/mcp": "^2.0.103",
+    "ai": "^7.0.179",
     "nitro": "catalog:nitro-compat",
     "vite": "catalog:vite-compat"
   },

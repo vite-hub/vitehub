@@ -21,6 +21,10 @@ In this tutorial, you add Comments to a Vite app and pin a comment on a page. Th
 ::tutorial-step{title="Turn on Comments"}
 ## Turn on Comments
 
+:::copy-prompt
+Turn on ViteHub Comments in this app with the `comments()` Vite plugin, and keep its other plugins. Follow https://vitehub.dev/docs/comments/get-started#turn-on-comments
+:::
+
 Install Comments, Valibot, and Drizzle. Comments uses the `drizzle-orm` of your app:
 
 ```bash pm [commands/install]

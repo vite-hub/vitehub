@@ -141,6 +141,6 @@ export function defineCommentsPlugin(options: CommentsPluginOptions): (nitroApp:
     })
     for (const install of options.pillSegments ?? []) install(nitroApp, { base: options.base, development: options.development === true })
     // A build shows the overlay only on the origins of `vitehub({ publicUrl })`. A development server shows it on every origin.
-    installViteHubPageTools(nitroApp, { base: options.base, origins: options.development === true ? [] : configuredPublicOrigins() })
+    installViteHubPageTools(nitroApp, { base: options.base, origins: options.development === true ? [] : configuredPublicOrigins })
   }
 }

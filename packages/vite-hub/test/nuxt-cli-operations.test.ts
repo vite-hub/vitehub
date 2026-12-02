@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -21,6 +21,26 @@ async function createProject(name: string): Promise<string> {
   await mkdir(join(root, "server/agents"), { recursive: true })
   await writeFile(join(root, "server/agents/support.ts"), "export default {}\n", "utf8")
   await writeFile(join(root, "package.json"), JSON.stringify({ name }), "utf8")
+  await symlink(join(import.meta.dirname, "../node_modules"), join(root, "node_modules"), "junction")
+  await mkdir(join(root, "server/operations/lib"), { recursive: true })
+  await writeFile(join(root, "server/operations/reports.ts"), [
+    "import * as v from 'valibot'",
+    "import { defineOperation } from '@vite-hub/runtime/operations'",
+    "import { listReports } from './lib/reports'",
+    "",
+    "export default [",
+    "  defineOperation({",
+    "    name: 'reports.list',",
+    "    description: 'List the reports of a team.',",
+    "    section: 'reports',",
+    "    kind: 'read',",
+    "    input: v.object({ team: v.string() }),",
+    "    run: ({ team }) => listReports(team),",
+    "  }),",
+    "]",
+    "",
+  ].join("\n"), "utf8")
+  await writeFile(join(root, "server/operations/lib/reports.ts"), "export const listReports = (team: string) => [{ team, title: 'Weekly sales' }]\n", "utf8")
   return root
 }
 
@@ -73,4 +93,14 @@ it.each(["vite", "nuxt"] as const)("finds the Console operation commands in a %s
   expect(result.stdout).toMatch(/^ {2}inspect\b/m)
   const rootHelp = await cli(framework, ["--help"])
   expect(rootHelp.stdout).not.toMatch(/^ {2}invocations\b/m)
+}, 60_000)
+
+it.each(["vite", "nuxt"] as const)("finds the operations in server/operations/ of a %s project", async (framework) => {
+  const result = await cli(framework, ["reports", "--help"])
+
+  expect(result.stderr).toBe("")
+  expect(result.exitCode).toBe(0)
+  expect(result.stdout).toMatch(/^ {2}list\b.*List the reports of a team\./m)
+  const definitions = await cli(framework, ["inspect", "definitions", "--kind", "operation", "--json"])
+  expect(definitions.stdout).toContain("reports.list")
 }, 60_000)

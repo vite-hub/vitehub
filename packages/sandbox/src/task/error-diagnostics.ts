@@ -130,6 +130,15 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SANDBOX_TASK_R0075: { ...dynamicError, fix: "Restart the dev server or build again, so that ViteHub generates the Sandbox Task Definition again. Check that its file still exists." },
     SANDBOX_TASK_R0076: { ...dynamicError, fix: "Use the Sandbox driver that the build selected, or build again with `driver` in `vitehub({ sandboxTask: { driver } })` or `hubSandboxTask()` set to the driver that you need." },
     // Named errors.
+    SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING: {
+      why: "[vitehub] Sandbox Tasks run in Cloudflare Containers here, but the Sandbox Durable Object has no Container.",
+      fix: "Deploy the `containers` entry that the cloudflare preset writes to `.output/server/wrangler.json`. `wrangler dev --enable-containers=false` starts the Worker without Containers, so Sandbox Tasks fail with this code there. Check `error.code` to show that Sandbox is not available on this host.",
+    },
+    SANDBOX_TASK_CLOUDFLARE_CONTAINER_START_FAILED: {
+      why: ({ detail }: { detail: string }) => `[vitehub] Sandbox Tasks run in Cloudflare Containers here, but the Container failed to start: ${detail}`,
+      data: ({ detail }: { detail: string }) => ({ detail }),
+      fix: "Read the Container logs. In `wrangler dev`, Containers need a rootful Docker daemon: rootless Docker cannot bind the Container egress proxy. Use rootful Docker, or run `wrangler dev --enable-containers=false`. In production, check the Container image build and the Containers page of the Cloudflare dashboard.",
+    },
     SANDBOX_TASK_CLOUDFLARE_INSTANCE_TYPE_TOO_SMALL: {
       why: ({ className, instanceType, size }: { className: string, instanceType: string, size: string }) => `[vitehub] The Cloudflare containers entry of class ${className} sets the instance type ${instanceType}, which is smaller than the Sandbox Task size (${size}).`,
       fix: "Remove `instance_type` from your `containers` entry so that ViteHub writes the size from `cpu` and `memory`, or set a larger `instance_type`, or lower `cpu` and `memory`. ViteHub never changes an instance type that you wrote.",
@@ -158,6 +167,15 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "`unsafeHostProcess: true` requires a POSIX shell and does not run on native Windows.",
       fix: "Remove `unsafeHostProcess` so that `vite dev` uses a Docker container, run the dev server in WSL, or set `remote: true` to use the host's Sandbox.",
     },
+    SANDBOX_TASK_OUTPUT_LISTENER_FAILED: {
+      why: "[vitehub] Sandbox Task output delivery failed. The `onOutput` callback threw, or an output stream of the command failed, so ViteHub stopped the command.",
+      fix: "Read `error.cause`. Catch errors inside the `onOutput` callback of `runSandboxTask()` if a failed line must not stop the run.",
+    },
+    SANDBOX_TASK_PREPARATION_TIMEOUT: {
+      why: ({ timeout }: { timeout: number }) => `[vitehub] The Sandbox did not install the packages of the Sandbox Task within ${timeout / 60_000} minutes. The package install does not count against the task \`timeout\`.`,
+      data: ({ timeout }: { timeout: number }) => ({ timeout }),
+      fix: "Check that the Sandbox can reach the npm registry, and that the install works in a clean copy of the package with the lockfile. Remove dependencies that the task does not need, or set `project: false` in `defineSandboxTask()` so that ViteHub bundles the task and installs nothing.",
+    },
     SANDBOX_TASK_RENAMED_PROVIDER_KEY: {
       why: ({ value }: { value: string }) => `\`sandboxTask.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so the Sandbox Task would not use the driver you chose.`,
       fix: ({ value }: { value: string }) => `Set \`sandboxTask: { driver: ${value} }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`,
@@ -174,9 +192,17 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ problem }: { problem: string }) => `[vitehub] The \`transfer\` option of the Sandbox Task Definition ${problem}.`,
       fix: "Set `transfer` in `defineSandboxTask()` or `vitehub.sandboxTask.transfer` in `package.json` to an object that uses only `maxInputBytes`, `maxOutputBytes`, `maxDepth`, `maxSidecars`, and `maxSidecarBytes`. Set each one to a whole number from 1 to 1073741824, or remove it.",
     },
+    SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING: {
+      why: "Sandbox Tasks use Vercel Sandbox, but neither static credentials nor a Vercel OIDC token could be resolved.",
+      fix: "Outside Vercel, run `npx vercel link` and `npx vercel env pull` in the app and load `.env.local` into the server env so the server reads `VERCEL_OIDC_TOKEN`. You can also set `VERCEL_OIDC_TOKEN_FILE` to a readable token file. On Vercel, turn on OIDC Federation in the project settings. For static credentials, set `token`, `teamId`, and `projectId` in `sandboxTask`, or set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID` (or their `VITE_SANDBOX_*` equivalents).",
+    },
+    SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD: {
+      why: "Sandbox Tasks use Vercel Sandbox, but this build found no credentials in the `sandboxTask` options or the env. On Vercel, the deployment supplies an OIDC token. Outside Vercel, a run without credentials fails with `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`.",
+      fix: "To run this build outside Vercel, such as with `vite preview`, run `npx vercel link` and `npx vercel env pull` in the app and load `.env.local` into the server env. Or set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID` where the server runs. On Vercel you need nothing more.",
+    },
     SANDBOX_TASK_VERCEL_TIMEOUT_LIMIT: {
       why: ({ limit, timeout }: { limit: string; timeout: number }) => `Vercel rejected the Sandbox session timeout of ${timeout}ms: ${limit}.`,
-      fix: "Set a lower Sandbox Task `timeout`. Vercel allows up to 45 minutes on Hobby and 24 hours on Pro. The Vercel session gets the task timeout plus 30 seconds.",
+      fix: "Set a lower Sandbox Task `timeout`. Vercel allows up to 45 minutes on Hobby and 24 hours on Pro. The Vercel session needs the task timeout plus 30 seconds. When the task installs packages, ViteHub also asks for up to 5 more minutes if the plan allows it.",
     },
   },
 })

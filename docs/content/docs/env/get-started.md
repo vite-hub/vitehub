@@ -17,6 +17,10 @@ In this tutorial, you declare an app name, `Acme`, and return it from a server r
 ::tutorial-step{title="Declare the value"}
 ## Declare the value
 
+:::copy-prompt
+Declare the env values of this app with `env()` under the ViteHub `env` option, and keep its other options. Follow https://vitehub.dev/docs/env/get-started#declare-the-value
+:::
+
 Add an `env` block to your config, under `vitehub({ env })` in Vite or `vitehub.env` in Nuxt. Keep your existing options.
 
 ::tabs{sync="framework"}

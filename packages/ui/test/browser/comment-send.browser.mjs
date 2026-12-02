@@ -8,12 +8,13 @@ import { chromium } from "playwright-core"
 import { createServer } from "vite"
 
 import { standaloneUI } from "../../src/standalone/vite.ts"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const root = fileURLToPath(new URL("./comment-send/", import.meta.url))
 const screenshots = process.env.COMMENT_SEND_SCREENSHOTS
 if (screenshots) mkdirSync(screenshots, { recursive: true })
 
-const server = await createServer({ configFile: false, logLevel: "warn", optimizeDeps: { noDiscovery: true }, plugins: [standaloneUI(), vue()], resolve: { dedupe: ["vue"] }, root, server: { host: "127.0.0.1", port: 0 } })
+const server = await createServer({ configFile: false, logLevel: "warn", optimizeDeps: { noDiscovery: true }, plugins: [standaloneUI(), registrySourceStyles(), vue()], resolve: { dedupe: ["vue"] }, root, server: { host: "127.0.0.1", port: 0 } })
 await server.listen()
 const base = server.resolvedUrls.local[0]
 after(() => server.close())
@@ -57,7 +58,7 @@ async function measure(page) {
     const rows = new Set([...segment.querySelectorAll("[data-slot=comment-send-content] > *")].map(item => Math.round(item.getBoundingClientRect().top)))
     const visible = segment.cloneNode(true)
     for (const copy of visible.querySelectorAll("[data-slot=comment-send-hold-copy]")) copy.remove()
-    return { text: visible.textContent, state: segment.dataset.state, pill: pill.getBoundingClientRect().height, rows: rows.size, width: segment.getBoundingClientRect().width }
+    return { text: visible.textContent, status: segment.dataset.status, pill: pill.getBoundingClientRect().height, rows: rows.size, width: segment.getBoundingClientRect().width }
   })
 }
 
@@ -85,18 +86,18 @@ test("the live flow pairs in place, allows once, and keeps the width of Send whi
   const sendWidth = await segment.locator("[data-action=send]").evaluate(button => button.getBoundingClientRect().width)
 
   await segment.locator("[data-action=send]").click()
-  await page.waitForFunction(() => document.querySelector("vitehub-tool").shadowRoot.querySelector("[data-slot=comment-send]").dataset.state === "pairing")
+  await page.waitForFunction(() => document.querySelector("vitehub-tool").shadowRoot.querySelector("[data-slot=comment-send]").dataset.status === "pairing")
   assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^Connect this site's comments to this T3 thread/)
 
   await page.evaluate(() => window.flow.paste())
   await segment.locator("[data-action=allow]").waitFor()
   await segment.locator("[data-action=allow]").click()
-  await page.waitForFunction(() => document.querySelector("vitehub-tool").shadowRoot.querySelector("[data-slot=comment-send]").dataset.state === "sending")
+  await page.waitForFunction(() => document.querySelector("vitehub-tool").shadowRoot.querySelector("[data-slot=comment-send]").dataset.status === "sending")
   const sending = await segment.locator("[data-slot=comment-send-hold]").evaluate(hold => hold.getBoundingClientRect().width)
   assert.ok(Math.abs(sending - sendWidth) < 0.5, `Sending is ${sending}px, Send 2 was ${sendWidth}px`)
 
-  await page.waitForFunction(() => document.querySelector("vitehub-tool").shadowRoot.querySelector("[data-slot=comment-send]").dataset.state === "sent")
-  await page.waitForFunction(() => document.querySelector("vitehub-tool").shadowRoot.querySelector("[data-slot=comment-send]").dataset.state === "working", undefined, { timeout: 5000 })
+  await page.waitForFunction(() => document.querySelector("vitehub-tool").shadowRoot.querySelector("[data-slot=comment-send]").dataset.status === "sent")
+  await page.waitForFunction(() => document.querySelector("vitehub-tool").shadowRoot.querySelector("[data-slot=comment-send]").dataset.status === "working", undefined, { timeout: 5000 })
   assert.equal(await segment.locator("a[data-action=open]").getAttribute("href"), "https://app.t3.codes/threads/42")
 
   await page.evaluate(() => window.flow.done())
@@ -109,9 +110,9 @@ test("the live flow pairs in place, allows once, and keeps the width of Send whi
 test("Escape cancels pairing and drops the setup code", async () => {
   const { page, close } = await open("surface=app&live")
   await page.locator("[data-action=send]").click()
-  await page.waitForFunction(() => document.querySelector("[data-slot=comment-send]").dataset.state === "pairing")
+  await page.waitForFunction(() => document.querySelector("[data-slot=comment-send]").dataset.status === "pairing")
   await page.keyboard.press("Escape")
-  await page.waitForFunction(() => document.querySelector("[data-slot=comment-send]").dataset.state === "idle")
+  await page.waitForFunction(() => document.querySelector("[data-slot=comment-send]").dataset.status === "idle")
   assert.deepEqual(await page.evaluate(() => window.flow.calls), ["startPairing", "cancel K7Q-4MX"])
   await close()
 })

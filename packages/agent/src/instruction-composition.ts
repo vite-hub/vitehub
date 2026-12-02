@@ -240,8 +240,8 @@ async function stripMarkedInstructionCoverage(
     const end = `<!--${coverageMarkerValue(marker, index, "end")}-->`
     if (stripped.includes(start)) recordInstructionCoverage(entry.kind, entry.attributes, coverage)
     stripped = stripped
-      .replace(new RegExp(`${escapeRegExp(start)}(?:\\r?\\n){0,2}`), "")
-      .replace(new RegExp(`(?:\\r?\\n){0,2}${escapeRegExp(end)}`), "")
+      .replace(new RegExp(`${escapeRegExp(start)}(?:\\r?\\n){0,2}`, "g"), "")
+      .replace(new RegExp(`(?:\\r?\\n){0,2}${escapeRegExp(end)}`, "g"), "")
   }
   return cleanMarkdown(stripped)
 }

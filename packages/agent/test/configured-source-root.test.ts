@@ -11,6 +11,8 @@ import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { colocatedAgentSkillsSymbol, withColocatedAgentSkills } from "../src/internal/colocated-agent-skills.ts"
 import { hubAgent } from "../src/vite.ts"
 import { workspaceAgentWithSourceRoot, workspaceDefinitionFromOptions } from "../src/workspace-agent.ts"
+import { materializeWorkspaceSources } from "../../workspace/src/sources/materialization.ts"
+import { createLocalWorkspaceStore } from "../../workspace/src/storage/local.ts"
 
 const model = {} as never
 
@@ -35,6 +37,27 @@ function checkReconfiguredRoot(decorate: typeof workspaceAgentWithSourceRoot) {
 
 it("restores the discovered source root when a configured runtime root is removed", () => {
   checkReconfiguredRoot(workspaceAgentWithSourceRoot)
+})
+
+it("reads Sources from the project without loading its instructions", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-flat-agent-sources-"))
+  try {
+    await mkdir(join(root, "docs"))
+    await writeFile(join(root, "docs", "limits.md"), "Project limits.")
+    await writeFile(join(root, "instructions.md"), "Not Agent instructions.")
+    const agent = workspaceAgentWithSourceRoot(defineAgent({
+      driver: { model },
+      workspace: { sources: { docs: { cwd: "docs", include: "*.md", materialize: "startup" } } },
+    }), root, undefined, true)
+
+    const store = createLocalWorkspaceStore(join(root, "materialized"))
+    await materializeWorkspaceSources({ name: "assistant", sourceRootDir: agent.sourceRootDir, sources: agent.sources }, store)
+    expect(agent.sources).not.toHaveProperty("__vitehubAgentInstructions")
+    await expect(store.readFile("docs/limits.md")).resolves.toMatchObject({ content: new TextEncoder().encode("Project limits.") })
+  }
+  finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 it("restores the discovered source root through the generated deployment helper", async () => {

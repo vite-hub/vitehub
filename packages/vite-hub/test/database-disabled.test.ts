@@ -33,6 +33,10 @@ const databaseDefinition = [
   "",
 ].join("\n")
 
+const authDefinition = `import { defineAuth } from "vite-hub/auth"
+import { authDatabase } from "vite-hub/auth/database"
+export default defineAuth({ database: authDatabase() })`
+
 function serverBuild(root: string, plugins: PluginOption[]): InlineConfig {
   return {
     appType: "custom",
@@ -50,10 +54,13 @@ async function runDb(root: string, plugins: PluginOption[], args: string[]) {
   const exitCode = await runViteHubCli({
     args,
     cwd: root,
-    loadConfig: async (directory, command) => ({
-      ...await resolveConfig(serverBuild(directory, plugins), command),
-      vitehubConfigResolved: true,
-    }),
+    loadConfig: async (directory, command) => {
+      const config = await resolveConfig(serverBuild(directory, plugins), command)
+      const database = config.plugins.find(plugin => plugin.name === "@vite-hub/database/vite")
+      const api = database?.api as ReturnType<typeof hubDatabase>["api"] | undefined
+      await api?.refresh()
+      return { ...config, vitehubConfigResolved: true }
+    },
     stderr: { write: chunk => (stderr += String(chunk), true) },
     stdout: { write: chunk => (stdout += String(chunk), true) },
   })
@@ -100,17 +107,26 @@ describe("vitehub() and the database option", () => {
     expect(api?.getConfig()?.definitions).toContainEqual(expect.objectContaining({ handler: join(app, "server/databases/default.ts"), tableNames: ["notes"] }))
   })
 
-  it("keeps a directly composed owner's connection and CLI options with a Definition", async () => {
-    const root = await createProject({ "server/databases/default.ts": databaseDefinition })
+  it.each([
+    ["app/server/auth.ts", false, "app"],
+    ["app/server/auth.ts", true, "app"],
+    ["server.auth.ts", false, "."],
+  ])("uses %s for Auth activation, Database tables, and the disabled diagnostic (parent Auth: %s)", async (file, parentAuth, viteRoot) => {
+    const root = await createProject({
+      "package.json": "{}",
+      ...parentAuth ? { "server/auth.ts": `import { defineAuth } from "vite-hub/auth"
+export default defineAuth({ database: "memory" })` } : {},
+      [file]: authDefinition,
+    })
     vi.spyOn(process, "cwd").mockReturnValue(root)
-    const owner = hubDatabase({ connection: { url: "file:custom.sqlite" }, cli: { generate: false } })
-    const plugins = [vitehub({ host: "node", env: false }), owner as unknown as Plugin]
-    const config = await resolveConfig(serverBuild(root, plugins), "build")
-    expect(config.plugins.filter(plugin => plugin.name === owner.name)).toEqual([owner])
-    expect(owner.api.getConfig()?.databases.default?.connection?.url).toBe("file:custom.sqlite")
-    const help = await runDb(root, plugins, ["database", "--help"])
-    expect(help.stdout).toContain("migrate")
-    expect(help.stdout).not.toContain("generate")
+    const app = join(root, viteRoot)
+    const options = { host: "node", env: false } as const
+    const config = await resolveConfig(serverBuild(app, vitehub(options)), "build")
+    const database = config.plugins.find(plugin => plugin.name === "@vite-hub/database/vite")
+    const api = database?.api as ReturnType<typeof hubDatabase>["api"] | undefined
+    expect(api?.getConfig()?.tableContributionsByDatabase.default).toContainEqual(expect.objectContaining({ name: "auth" }))
+    await expect(resolveConfig(serverBuild(app, vitehub({ ...options, database: false })), "build"))
+      .rejects.toMatchObject({ code: "AUTH_DATABASE_DISABLED" })
   })
 
   it("keeps Database off with `database: false` and a Database Definition", async () => {
@@ -134,44 +150,57 @@ describe("vitehub() and the database option", () => {
     await expect(build(serverBuild(root, vitehub({ host: "node", database: true, env: false })))).resolves.toBeDefined()
   }, 30_000)
 
-  it("lets an explicitly composed Database integration provide the runtime", async () => {
-    const root = await createProject({ "src/server.ts": "export {}\n" })
+  it.each<{ description: string, files: Record<string, string>, options: { database?: boolean } }>([
+    { description: "a Database Definition", files: { "server/databases/default.ts": databaseDefinition }, options: {} },
+    { description: "no Database Definition", files: {}, options: {} },
+    { description: "`database: false`", files: {}, options: { database: false } },
+    { description: "`database: true`", files: {}, options: { database: true } },
+    { description: "an Auth Definition", files: { "server/auth.ts": authDefinition }, options: {} },
+  ])("fails when hubDatabase() runs next to vitehub() with $description", async ({ files, options }) => {
+    const root = await createProject({ "package.json": "{}\n", ...files })
+    vi.spyOn(process, "cwd").mockReturnValue(root)
     // SAFETY: Both packages use the same Vite API, but pnpm resolves separate peer type instances.
     const databasePlugin = hubDatabase() as unknown as Plugin
-    const plugins = [vitehub({ host: "node", env: false }), databasePlugin]
-    const config = await resolveConfig(serverBuild(root, plugins), "build")
-    const guard = config.plugins.find(plugin => plugin.name === "vite-hub/database-disabled")
-    const resolveId = guard?.resolveId && "handler" in guard.resolveId ? guard.resolveId.handler : undefined
-    if (!resolveId) throw new TypeError("Expected the disabled Database guard.")
-    // SAFETY: The guard reads only the import source and importer.
-    expect(resolveId.call({} as never, "vite-hub/database", join(root, "src/server.ts"), {} as never)).toBeUndefined()
+    const plugins = [vitehub({ host: "node", env: false, ...options }), databasePlugin]
+
+    await expect(resolveConfig(serverBuild(root, plugins), "build")).rejects.toMatchObject({ code: "VITE_HUB_DATABASE_PLUGIN_CONFLICT" })
   })
 
-  it("lets a composed Database integration without Definitions provide the runtime", async () => {
-    const root = await createProject({})
-
-    // SAFETY: Both packages use the same Vite API, but pnpm resolves separate peer type instances.
-    const databasePlugin = hubDatabase() as unknown as Plugin
-    const plugins = [vitehub({ host: "node", env: false }), databasePlugin]
-    const config = await resolveConfig(serverBuild(root, plugins), "build")
-    const guard = config.plugins.find(plugin => plugin.name === "vite-hub/database-disabled")
-    const resolveId = guard?.resolveId && "handler" in guard.resolveId ? guard.resolveId.handler : undefined
-    if (!resolveId) throw new TypeError("Expected the disabled Database guard.")
-    // SAFETY: The guard reads only the import source and importer.
-    expect(resolveId.call({} as never, "vite-hub/database", join(root, "src/server.ts"), {} as never)).toBeUndefined()
+  it("keeps the hubDatabase() that vitehub() creates", async () => {
+    const root = await createProject({ "package.json": "{}\n", "server/databases/default.ts": databaseDefinition })
+    vi.spyOn(process, "cwd").mockReturnValue(root)
+    const config = await resolveConfig(serverBuild(root, vitehub({ host: "node", database: { cli: { generate: false } }, env: false })), "build")
+    expect(config.plugins.filter(plugin => plugin.name === "@vite-hub/database/vite")).toHaveLength(1)
   })
 
-  it("reports imports when a composed Database integration is explicitly disabled", async () => {
-    const root = await createProject({
-      "src/server.ts": `import { useDatabase } from "vite-hub/database"\nexport const notes = useDatabase("default")\n`,
-    })
+  it.each(["serve", "build"] as const)("rejects promised Database owners before configResolved in %s", async (command) => {
+    const root = await createProject({ "package.json": "{}\n" })
+    vi.spyOn(process, "cwd").mockReturnValue(root)
+    for (const nested of [false, true]) {
+      const configResolved = vi.fn()
+      const databasePlugin: Plugin = { ...hubDatabase() as unknown as Plugin, configResolved }
+      const option: PluginOption = nested ? [false, [databasePlugin]] : databasePlugin
+      const plugins = [vitehub({ host: "node", database: true, env: false }), Promise.resolve(option)]
 
-    // SAFETY: Both packages use the same Vite API, but pnpm resolves separate peer type instances.
+      await expect(resolveConfig(serverBuild(root, plugins), command)).rejects.toMatchObject({ code: "VITE_HUB_DATABASE_PLUGIN_CONFLICT" })
+      expect(configResolved).not.toHaveBeenCalled()
+    }
+  })
+
+  it("ignores promised Database plugins inactive for the command or mode", async () => {
+    const root = await createProject({ "package.json": "{}\n" })
+    vi.spyOn(process, "cwd").mockReturnValue(root)
     const databasePlugin = hubDatabase() as unknown as Plugin
-    const plugins = [vitehub({ host: "node", database: false, env: false }), databasePlugin]
-    await expect(build(serverBuild(root, plugins))).rejects.toThrow(
-      `Database is disabled but ${JSON.stringify(join(root, "src/server.ts"))} imports "vite-hub/database". ${enableExplicitly}`,
-    )
+    const plugins: PluginOption[] = [
+      vitehub({ host: "node", database: true, env: false }),
+      Promise.resolve([
+        { ...databasePlugin, apply: "serve" },
+        { ...databasePlugin, apply: config => config.mode !== "production" },
+      ]),
+    ]
+
+    const config = await resolveConfig({ ...serverBuild(root, plugins), mode: "production" }, "build")
+    expect(config.plugins.filter(plugin => plugin.name === "@vite-hub/database/vite")).toHaveLength(1)
   })
 
   it("explains the db commands when `database: false` hides Database Definitions", async () => {

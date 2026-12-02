@@ -20,6 +20,7 @@ export type ConsoleDiagnosticCode =
   | "CONSOLE_MCP_SIGNED_OUT"
   | "CONSOLE_MCP_UNREACHABLE"
   | "CONSOLE_NOT_FOUND"
+  | "CONSOLE_OFFLINE"
   | "CONSOLE_ORIGIN_REJECTED"
   | "CONSOLE_REQUEST_FAILED"
   | "CONSOLE_REQUEST_INVALID"
@@ -30,6 +31,7 @@ export type ConsoleDiagnosticCode =
   | "CONSOLE_SIGNATURE_ORIGIN"
   | "CONSOLE_SIGNATURE_STALE"
   | "CONSOLE_SITE_ACCOUNT_MISMATCH"
+  | "CONSOLE_SITE_ORIGIN_INSECURE"
   | "CONSOLE_SITE_TOKEN_REFUSED"
   | "CONSOLE_UNAVAILABLE"
 
@@ -113,7 +115,7 @@ const consoleDiagnostics = /*#__PURE__*/ defineDiagnostics({
     ),
     CONSOLE_SIGNATURE_ORIGIN: code(
       "The request was signed for another origin, or the app has no trusted origin.",
-      "Link the app with the URL that serves it. A Node.js server must set `vitehub({ publicUrl })` to its public URL for signed requests.",
+      "Link the app with the URL that serves it. A Node.js server needs its public URL for signed requests: set `VITEHUB_PUBLIC_URL` on the server and restart it, or set `vitehub({ publicUrl })` and build again.",
       `${consoleGuide}/signed-requests`,
       "docs",
     ),
@@ -189,15 +191,27 @@ const consoleDiagnostics = /*#__PURE__*/ defineDiagnostics({
       `${consoleGuide}/limits-and-errors#error-codes`,
       "docs",
     ),
+    CONSOLE_OFFLINE: code(
+      "This browser is offline, so the Console cannot reach the server.",
+      "Connect to the network, then try again.",
+      `${consoleGuide}/limits-and-errors#fix-common-failures`,
+      "retry",
+    ),
     CONSOLE_SITE_ACCOUNT_MISMATCH: code(
       "Impersonation uses the app session of this browser, and it belongs to another person than your Console account, or it has no session.",
       "Sign in to the app in this browser with the email of your ViteHub Console account, then start the impersonation again from the Console. Stop an impersonation in the browser that started it.",
       `${consoleGuide}/site-access#impersonation-and-content-preview`,
       "docs",
     ),
+    CONSOLE_SITE_ORIGIN_INSECURE: code(
+      "Site access needs HTTPS or a localhost name. It keeps the visit in `Secure` cookies, and browsers drop them on a plain `http://` address such as a LAN IP, so the sign-in cannot finish.",
+      "Open the app over HTTPS, or on a localhost name such as `http://localhost:<port>` or `http://<name>.localhost:<port>`, and set `vitehub({ publicUrl })` to that URL. To reach a dev server from another device, put an HTTPS tunnel in front of it.",
+      `${consoleGuide}/site-access#use-https-or-a-localhost-name`,
+      "docs",
+    ),
     CONSOLE_SITE_TOKEN_REFUSED: code(
       "The app refused the Site access token that the ViteHub Console sent.",
-      "Open the site again from the ViteHub Console, in the same browser. Check that the app has the `VITEHUB_CONSOLE_KEY_<NAME>` of its link and that `vitehub({ publicUrl })` is the URL that you open.",
+      "Open the site again from the ViteHub Console, in the same browser. Check that the app has the `VITEHUB_CONSOLE_KEY_<NAME>` of its link and that `vitehub({ publicUrl })` or `VITEHUB_PUBLIC_URL` is the URL that you open.",
       `${consoleGuide}/site-access#how-the-app-checks-a-visit`,
       "docs",
     ),

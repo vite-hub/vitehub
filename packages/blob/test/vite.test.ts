@@ -1418,9 +1418,9 @@ describe("hubBlob", () => {
               loader: "js",
               resolveDir: workspaceRoot,
             }))
-            // Keep the real Auth guard and origin resolution; replace only the session provider.
             build.onLoad({ filter: /^better-auth$/, namespace: "auth-provider-test" }, () => ({
               contents: [
+                "export * from 'better-auth'",
                 "export function betterAuth() {",
                 "  return { api: { getSession({ headers }) {",
                 "    const cookie = headers.get('cookie') || ''",
@@ -1431,6 +1431,7 @@ describe("hubBlob", () => {
                 "}",
               ].join("\n"),
               loader: "js",
+              resolveDir: join(workspaceRoot, "packages/auth"),
             }))
           },
         }],

@@ -48,6 +48,7 @@ export type {
 export type {
   BrowserAction,
   BrowserActionInput,
+  BrowserContentOptions,
   BrowserDefinition,
   BrowserDefinitionBrowser,
   BrowserDefinitionContext,

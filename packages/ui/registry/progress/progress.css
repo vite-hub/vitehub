@@ -1,0 +1,10 @@
+@layer components {
+  /* Progress: the bar and the check of the progress helper of @vite-hub/ui/motion. The bar takes the text color. */
+  [data-slot="progress"] {
+    align-items: center;
+    color: var(--vh-highlighted);
+    display: flex;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+}

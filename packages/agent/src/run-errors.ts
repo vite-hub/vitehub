@@ -10,7 +10,7 @@ const agentRunErrors = /*#__PURE__*/ defineErrors({
   codes: {
     AGENT_MODEL_GATEWAY_UNAUTHENTICATED: {
       why: "The Vercel AI Gateway rejected the model request: no AI Gateway key or Vercel OIDC token is set, or the one that is set is not valid.",
-      fix: "Set `AI_GATEWAY_API_KEY`, or add `agent.models.emulate` rules for dev. See https://vitehub.dev/docs/agents/no-ai-key.",
+      fix: "Set `AI_GATEWAY_API_KEY` in the Server Env of the deployment. To use the AI emulator in `vite dev`, install `@emulators/core`, `@emulators/ai`, and the AI SDK adapter for your model ID. See https://vitehub.dev/docs/agents/no-ai-key#fall-back-without-a-key.",
     },
     AGENT_RUN_CANCELLED: {
       why: "The Invocation stopped because its `abortSignal` aborted.",

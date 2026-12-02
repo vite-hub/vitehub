@@ -10,10 +10,10 @@ import type {
   RealtimeDefinition,
   RealtimeDocumentAdapter,
   RealtimeDocumentContext,
+  RealtimeDocumentDefinition,
   RealtimeEditor,
   RealtimeFieldValue,
   RealtimeIssue,
-  RealtimeRequestContext,
   RealtimeUser,
 } from "@vite-hub/realtime"
 import type { AnyContentCollection } from "./collections-types.ts"
@@ -147,7 +147,7 @@ export interface ContentRealtimeOptions {
   /** A check before `content.can()`, such as Console section access. Only `true` allows. */
   authorize?: (context: RealtimeAuthorizeContext) => boolean | Promise<boolean>
   /** The user that `content.can()` gets. Defaults to the identified Realtime user. */
-  user?: (context: RealtimeRequestContext & { user: RealtimeUser | null }) => ContentUser | null | undefined | Promise<ContentUser | null | undefined>
+  user?: (context: Pick<RealtimeAuthorizeContext, "definition" | "event" | "request" | "user">) => ContentUser | null | undefined | Promise<ContentUser | null | undefined>
 }
 
 /** The collection and id of a room `<collection>/<id>`, or undefined when it is not a Markdown document. */
@@ -174,7 +174,10 @@ export function contentLiveTarget(content: Pick<ContentLiveRuntime, "collection"
  * `write`. ViteHub contributes it as the `content` definition when Content and Realtime are enabled on a host with a
  * room authority.
  */
-export function contentRealtime(content: ContentLiveRuntime, options: ContentRealtimeOptions = {}): RealtimeDefinition {
+export function contentRealtime(
+  content: ContentLiveRuntime,
+  options: ContentRealtimeOptions = {},
+): RealtimeDocumentDefinition & { authorize(context: RealtimeAuthorizeContext): Promise<boolean> } {
   const editors = new Map<string, Promise<RealtimeEditor>>()
   const adapters = new Map<string, RealtimeDocumentAdapter>()
   function target(context: RealtimeDocumentContext) {
@@ -210,10 +213,9 @@ export function contentRealtime(content: ContentLiveRuntime, options: ContentRea
       await resolved.adapter.release?.(resolved.context)
     },
   }
-  return {
-    identify: options.identify,
+  const definition = {
     document,
-    editor: async (context) => {
+    editor: async (context: RealtimeDocumentContext) => {
       const { collection } = target(context)
       let editor = editors.get(collection.name)
       if (!editor) {
@@ -222,11 +224,9 @@ export function contentRealtime(content: ContentLiveRuntime, options: ContentRea
       }
       return await editor
     },
-    async authorize(context) {
-      // Only an identified person edits Content live: the Console person from `identify`, or the Auth session user.
+    async authorize(context: RealtimeAuthorizeContext) {
       if (content.live === false || !context.user) return false
       if (options.authorize && (await options.authorize(context)) !== true) return false
-      // The Workspace event channel carries no document. Content rooms do not use it, so any identified person may listen.
       if (context.documentId === null) return context.mode === "read"
       const found = contentLiveTarget(content, context.documentId)
       if (!found) return false
@@ -234,4 +234,5 @@ export function contentRealtime(content: ContentLiveRuntime, options: ContentRea
       return await content.can({ user: user ?? null, collection: found.collection.name, action: context.mode === "write" ? "write" : "read-draft", id: found.id })
     },
   }
+  return options.identify ? { ...definition, identify: options.identify } : definition
 }

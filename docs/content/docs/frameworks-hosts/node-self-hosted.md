@@ -98,6 +98,24 @@ Copy the whole `.output` directory to the server. With a built-in coding
 provider, build on the server's operating system and CPU type, because the
 build packages only the build machine's native binaries.
 
+Node.js builds the request URL from the caller's `Host` header, so signed
+Console calls need the public URL of the server. Connections callbacks, Auth,
+and links use it too. Set `vitehub({ publicUrl })` in the build, or set
+`VITEHUB_PUBLIC_URL` when the server starts, so one build, such as a Docker
+image, runs on any URL:
+
+```bash [Terminal]
+VITEHUB_PUBLIC_URL=https://shop.example.com PORT=3000 node .output/server/index.mjs
+```
+
+The value must be an `http` or `https` origin without a path. A `publicUrl` in
+the build wins over it.
+
+When one public origin is configured, production routes see it in `event.url`.
+Auth, Comments, and Forms use it to build URLs and check browser origins. The
+Console still checks the incoming host before serving `/_vitehub`. `vite dev`
+keeps the request origin.
+
 ## Run behind a reverse proxy
 
 A reverse proxy, such as Caddy or nginx, often ends HTTPS and sends plain HTTP
@@ -110,6 +128,14 @@ runs. The client address also becomes the last `X-Forwarded-For` value, which
 the proxy adds. Auth's rate limiter, `session.ipAddress`, and Rate Limit read
 it. Set `sameOriginWrites: true` to refuse browser writes with cookies that
 come from another origin.
+
+To turn on proxy trust for one deployment without a rebuild, set
+`VITEHUB_TRUST_PROXY=1` when the server starts. It does the same as
+`trustProxy: true`, and Server Env lists it with a description:
+
+```bash [Terminal]
+docker run -e VITEHUB_TRUST_PROXY=1 -e VITEHUB_PUBLIC_URL=https://shop.example.com -p 3000:3000 my-app
+```
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -178,11 +204,11 @@ export default defineConfig({
   from it. Requests without cookies, such as API clients with bearer tokens and
   webhooks, pass.
 - `sameOriginWrites: { exclude: ['/api/forms/contact'] }` lets a route take
-  writes from other sites, such as a [Form](/docs/forms/server-api) with `origins`. A
+  writes from other sites, such as a [Form](/docs/forms/protect#accept-posts-from-another-site) with `origins`. A
   prefix matches the path and the paths below it.
 
 ::warning
-Turn on `trustProxy` only when a proxy that you run sets `X-Forwarded-Proto`
+Turn on `trustProxy` or `VITEHUB_TRUST_PROXY` only when a proxy that you run sets `X-Forwarded-Proto`
 and overwrites `X-Forwarded-For` or appends its peer address. Keep Node reachable
 only through that proxy. If clients can supply either trusted value, they can
 make the server build `https://` URLs for plain HTTP requests or spoof the
@@ -359,6 +385,15 @@ CMD ["node",".output/server/index.mjs"]
   command when you replace a container. Do not mount over `/app` or
   `/app/.output`; the server files there must come from the new image.
 - The image does not include `.env`. Pass Server Env with `--env-file` or `-e`.
+- A Node build [applies pending migrations](/docs/database/migrations#migrate-when-the-server-starts)
+  to local SQLite files on startup by default, including a new file in the
+  volume. If a query fails with `no such table`, check that you ran
+  `pnpm vitehub database generate` before building the image and that
+  `database.migrateOnStart` is not `false`. The build ships the migration files.
+- To reuse the image at another origin, leave `publicUrl` unset at build time
+  and pass `VITEHUB_PUBLIC_URL` to each container. If you set `publicUrl` in
+  the build, changing the origin requires a new image. See
+  [Link the server in the Console](#link-the-server-in-the-console).
 - Docker sends `SIGTERM` on stop, and ViteHub
   [drains Agent work](/docs/agents/process-hosts#drain-agent-work-on-stop-signals).
   A Dockerfile cannot set the stop timeout, so the comment at the top of the file
@@ -392,6 +427,39 @@ Each build replaces the file. To add system packages, such as `git`, start your
 own Dockerfile `FROM` the image that you built. Set `docker: false` in
 `vitehub()` to write no Dockerfile.
 
+## Link the server in the Console
+
+The [Console](/docs/console/get-started#link-a-deployed-app) signs each
+call for the origin of the app. A Node.js server builds the request URL from
+the caller's `Host` header, so configure the app origin (scheme, host, and
+port) on the server. For an app at `https://app.example.com/portal`, link the
+full URL in the Console, but set `VITEHUB_PUBLIC_URL=https://app.example.com`
+on the server and restart it. You can instead set `publicUrl` in the build:
+
+```diff
+ vitehub({
+   host: 'node',
++  publicUrl: 'https://app.example.com',
+ })
+```
+
+Without either setting, signed Console calls fail with
+`500 CONSOLE_SIGNATURE_ORIGIN`. If the signed origin does not match the
+configured origin, they fail with `401 CONSOLE_SIGNATURE_ORIGIN`. The
+build-time `publicUrl` takes precedence over `VITEHUB_PUBLIC_URL`.
+
+console.vitehub.dev calls the app over HTTPS from the internet, and it refuses
+private addresses, such as `localhost` and `10.0.0.8`. When the server runs
+only on your computer or network:
+
+- Put it behind an HTTPS tunnel, link the tunnel URL, and configure the
+  tunnel's origin on the app server.
+- Or run a [self-hosted Console](/docs/console/get-started#self-host-the-console)
+  on the same network with `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. Use HTTPS
+  for the app unless it is reachable over loopback from the Console process,
+  for example at `http://127.0.0.1:3000` when both run on the same machine
+  and share its network.
+
 ## Defaults on the node host
 
 "Several instances" means two or more Node processes behind one load balancer,
@@ -402,15 +470,16 @@ one disk, so they do not work across several instances.
 | --- | --- | --- |
 | Blob | `s3` when `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_BUCKET` are set during the build, else `fs` under `.vitehub/data/blob` | With a shared remote store, such as `s3`. `fs` keeps files on one host, so a server with `VITEHUB_INSTANCES` above 1 fails at boot with `RUNTIME_R0017`. |
 | KV | `database` with a Postgres Default Database, else `fs-lite` under `.vitehub/data/kv`. Upstash Redis when `KV_REST_API_URL` and `KV_REST_API_TOKEN` are set during the build. | Yes with Postgres, Redis, or Upstash. Redis requires `kv: { driver: 'redis' }`, with the same `REDIS_URL` on every server. `fs-lite` keeps local files on one host. See [Node picks a shared store](/docs/kv/configure#node-picks-a-shared-store). |
+| Browser | A local Chromium that ViteHub finds, or `BROWSER_EXECUTABLE_PATH`. `BROWSER_CDP_URL` connects to a remote Chromium. Install Chromium in the Docker image. | Yes. Each process starts its own Chromium per session. |
 | Cache | None. Nitro keeps its cache in memory in each process. `cache: true` selects `fs-lite` under `.vitehub/data/cache`. | Only with `cache: { driver: 'kv' }` and a shared KV store, such as Postgres, Redis, or Upstash. |
 | Database | SQLite file `file:.vitehub/data/database/sqlite.db` | Only with a remote database, such as Postgres, remote libSQL, or [D1 over HTTP](/docs/database/hosts#use-cloudflare-d1-over-http). |
-| Database `migrateOnStart` | On for Postgres and for SQLite with a `file:` URL in the config. `true` also migrates D1 over HTTP and SQLite URLs from the environment; `false` turns it off. `{ backup: true }` copies each SQLite file before its migrations. | Yes for Postgres and D1 over HTTP. On Postgres, an advisory lock lets one instance migrate while the others wait. On D1, when every instance has the same migration history, the unique row of each migration lets only one instance apply it. For SQLite, set `migrateOnStart: false` and migrate once before starting several processes. See [Startup migrations](/docs/database/configure#migrate-when-the-server-starts). |
+| Database `migrateOnStart` | On for Postgres and for local SQLite files, also when the URL comes from the environment. Remote libSQL is skipped. `true` also migrates D1 over HTTP; `false` turns it off. `{ backup: true }` copies each SQLite file before its migrations. | Yes for Postgres and D1 over HTTP. On Postgres, an advisory lock lets one instance migrate while the others wait. On D1, when every instance has the same migration history, the unique row of each migration lets only one instance apply it. For SQLite, set `migrateOnStart: false` and migrate once before starting several processes. See [Startup migrations](/docs/database/migrations#migrate-when-the-server-starts). |
 | Queue | `postgres` with a Postgres Default Database, else `local` with files under `.vitehub/data/queue`. | Yes with Postgres: every instance shares the jobs and claims due jobs from the same table. With `local`, a job runs only on the instance that accepted it. A shared volume has no lock between processes, so two instances can run the same job. |
 | Rate Limit | `kv` with shared KV, otherwise `memory`. | Yes when KV uses Postgres, Redis, or Upstash. `memory` counts in one process and resets on restart. Explicit `driver: 'kv'` fails with a store that cannot share counts, such as `fs-lite`. See [Share counts on Node](/docs/rate-limit/hosts#share-counts-on-node). |
 | Realtime | `auto`: Redis with `REDIS_URL`, else Postgres on the Default Database when it is on Postgres, else memory | With Redis or Postgres, each instance holds its rooms in memory and shares them with the other instances. Unsaved edits survive while an instance keeps the room open, except for a reset after an [interrupted normalizing save](/docs/realtime/server-api#interrupted-normalizing-saves). With memory, one process. See [Share rooms across Node instances](/docs/realtime/configure#share-rooms-across-node-instances). |
 | Schedule | The Process Runtime runs Schedules in the server process. Set `providerOutput: false` to wake Schedules yourself. | Yes with a Postgres or remote libSQL Default Database. Servers claim occurrences in `vitehub_leases`. A run can repeat if its lease expires. With a local SQLite file or no Database, run one instance. See [Run on more than one server](/docs/schedule/configure#run-on-more-than-one-server). |
 | Workflow | OpenWorkflow. It picks storage in this order: `workflow.sqlite.path` or `workflow.postgres.url`, then `OPENWORKFLOW_SQLITE_PATH`, `OPENWORKFLOW_POSTGRES_URL`, a Postgres Default Database, and last `.vitehub/data/openworkflow.sqlite.db`. A Postgres `DATABASE_URL` alone fails with `WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED` instead of using the SQLite file. See [Select OpenWorkflow storage](/docs/workflows/hosts#select-openworkflow-storage). | Yes with Postgres. Each server starts the OpenWorkflow worker, and the workers share the runs. `workflow: { worker: false }` turns the worker off. The SQLite file keeps runs on one host. See [Workflow hosts](/docs/workflows/hosts#run-workflows-on-node). |
-| Agent State | The `vitehub_agent_state_*` tables in a Postgres Default Database. `VITEHUB_AGENT_STATE_URL`, an explicit State URL, or a non-`auto` State driver overrides that default. Setting `dataDir` supplies a local `agent-state.sqlite` unless you configure another State store. | Yes with Postgres or a remote libSQL URL, such as Turso or `sqld`. Every instance then shares Chat History, locks, the Chat queue, and queued webhook deliveries. Expiry uses the database clock, so host clock differences do not change when an entry expires. |
+| Agent State | The `vitehub_agent_state_*` tables in a Postgres Default Database, else the SQLite file `.vitehub/data/agent-state.sqlite` relative to the server's working directory. `VITEHUB_AGENT_STATE_URL`, an explicit State URL, or a non-`auto` State driver overrides that default. Setting `dataDir` supplies a local `agent-state.sqlite` unless you configure another State store. | Yes with Postgres or a remote libSQL URL, such as Turso or `sqld`. Every instance then shares Chat History, locks, the Chat queue, and queued webhook deliveries. Expiry uses the database clock, so host clock differences do not change when an entry expires. |
 | Sandbox | A Docker container per Sandbox Task, started through the `docker` CLI on the local daemon or `DOCKER_HOST`. In a Docker deploy, mount `/var/run/docker.sock`; see [Node and Docker deploys](/docs/sandbox/hosts#node-and-docker-deploys). `sandboxTask: { driver: 'vercel' }` uses Vercel Sandbox with Vercel credentials. | Yes. Each run uses its own container. Instances that share one daemon share its capacity. |
 
 Schedule needs one instance unless the Default Database is Postgres or remote libSQL.
@@ -501,6 +570,38 @@ scoped, the server does not start. The error (`RUNTIME_R0017`) lists each
 primitive and how to make it shared. For example, the default `fs-lite` KV store
 fails with 3 instances. Set `KV_REST_API_URL` and `KV_REST_API_TOKEN` at build
 time to use Upstash Redis.
+
+## Blocked event loop
+
+A synchronous call can stop the event loop, such as a local SQLite file on a
+stalled disk or a long loop in a handler. The server then answers no request
+and runs no timer, and a health check only times out. A production server
+logs it after 10 seconds, and every minute while it lasts. On Linux, the line
+tells what the main thread does:
+
+```txt [Terminal]
+[vitehub] The event loop has not run for 10.0 s, so the server answers no request and runs no timer. Main thread: D (waiting in the kernel, usually for disk or network storage), in the kernel function folio_wait_bit_common.
+[vitehub] The event loop was blocked for 379.2 s. Requests and timers waited until it ran again.
+```
+
+`R` means that a synchronous task holds the thread. `S` means that a
+synchronous call sleeps, such as on a lock. `D` means that the kernel waits,
+usually for storage. A thread that runs beside the main thread writes the
+first line, so it appears while the loop is still blocked. If the server
+cannot start a worker thread, it logs that the watcher could not start and
+continues without it.
+
+Set `node.eventLoopWarning` in `vitehub()` to change the limit, or to `false`
+to turn it off. The dev server never logs it, because a breakpoint or a
+rebuild blocks the loop on purpose.
+
+```ts fragment
+node: { eventLoopWarning: { afterMs: 5000 } },
+```
+
+The log does not restart the server. With one instance, point a liveness
+check at the [health route](#check-health), so that the platform restarts a
+server that stops answering.
 
 ## Production notes
 

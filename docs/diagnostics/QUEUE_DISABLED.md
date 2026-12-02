@@ -3,7 +3,7 @@ description: "Fix QUEUE_DISABLED in ViteHub. Queue is off in this runtime, becau
 seo.title: "QUEUE_DISABLED: Queue is off in this runtime"
 ---
 
-`sendQueue()`, `useQueue()`, `dynamicQueue`, or `vitehub queue list` throws `QUEUE_DISABLED`. The runtime has Queue turned off, so it sends no job.
+`sendQueue()`, `dynamicQueue`, a `useQueue()` client, or `vitehub queue list` throws `QUEUE_DISABLED`. The runtime has Queue turned off, so it sends no job.
 
 ## Why it happens
 

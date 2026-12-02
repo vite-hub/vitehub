@@ -16,7 +16,7 @@ icon: i-lucide-flag
 Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the parts. In Vue with Vite, import them from `vite-hub/ui`:
 
 ```ts
-import { Marker, MarkerContent, MarkerIcon } from "vite-hub/ui";
+import { Marker, MarkerContent, MarkerIcon, MarkerSeparator } from "vite-hub/ui";
 ```
 
 ## Usage
@@ -37,16 +37,16 @@ import { Marker, MarkerContent, MarkerIcon } from "vite-hub/ui";
 ## Composition
 
 ```text
-Marker
+Marker or MarkerSeparator
 ├── MarkerIcon
 └── MarkerContent
 ```
 
 ## Features
 
-- Three variants: inline, bordered, and labeled separator.
+- Two variants, ghost and outline, and `MarkerSeparator` for a labeled separator.
 - `MarkerIcon` is hidden from assistive technology.
-- `as` renders a link or button.
+- The `#render` slot renders a link or button.
 - Text and lines use your app's Nuxt UI tokens.
 - Default styles sit in the `components` layer of `vite-hub/ui/styles.css`, so utility classes override them.
 
@@ -57,11 +57,12 @@ Use `variant` to pick a style.
 ::example{name="MarkerVariantsExample" height=9}
 ::
 
-| Variant     | Description                                           |
-| ----------- | ----------------------------------------------------- |
-| `default`   | Inline, for status, notes, and actions. |
-| `border`    | Inline, with a border under the row. |
-| `separator` | A centered label with a line on each side.            |
+| Variant   | Description                             |
+| --------- | --------------------------------------- |
+| `ghost`   | Inline, for status, notes, and actions. |
+| `outline` | Inline, with a border under the row.    |
+
+`MarkerSeparator` is a centered label with a line on each side.
 
 ## Status
 
@@ -72,14 +73,14 @@ Set `role="status"` for work in progress, so assistive technology reads the upda
 
 ## Separator
 
-Use `separator` for labeled dividers, such as dates or section breaks.
+Use `MarkerSeparator` for labeled dividers, such as dates or section breaks.
 
 ::example{name="MarkerSeparatorExample" height=8}
 ::
 
-## Border
+## Outline
 
-Use `border` for status rows that keep the default alignment and separate the next row.
+Use `outline` for status rows that keep the default alignment and separate the next row.
 
 ::example{name="MarkerBorderExample" height=8}
 ::
@@ -93,16 +94,22 @@ Use `border` for status rows that keep the default alignment and separate the ne
 
 ## Links and Buttons
 
-Set `as` to render the marker as a link or button. A link gets an underline and a hover color.
+Use the `#render` slot to render the marker as a link or button. Bind `props` to your element and render `children` in it. A link gets an underline and a hover color.
 
 ::example{name="MarkerLinksExample" height=8}
 ::
 
 ```vue
-<Marker as="a" href="#latest">
+<Marker>
+  <template #render="{ props, children }">
+    <a v-bind="props" href="#latest"><component :is="children" /></a>
+  </template>
   <MarkerContent>Jump to the latest message</MarkerContent>
 </Marker>
-<Marker :as="NuxtLink" to="/runs/42">
+<Marker>
+  <template #render="{ props, children }">
+    <NuxtLink v-bind="props" to="/runs/42"><component :is="children" /></NuxtLink>
+  </template>
   <MarkerContent>Open run 42</MarkerContent>
 </Marker>
 ```
@@ -140,20 +147,23 @@ Do not add `role="separator"` to a labeled divider. A separator takes its name f
 
 ### Interactive Markers
 
-When a marker opens a page or starts an action, set `as="a"` or `as="button"`. It is then focusable with the correct role. Its text is the accessible name.
+When a marker opens a page or starts an action, render an `a` or a `button` with the `#render` slot. It is then focusable with the correct role. Its text is the accessible name.
 
 ## API Reference
 
 ### Marker
 
-Renders `data-slot="marker"` on the element that `as` selects.
+Renders a `div` with `data-slot="marker"` and `data-variant`. The `#render` slot gets `props` and `children` to render another element, such as a link.
 
 #### Props
 
-| Prop      | Type                                   | Default     | Description                                            |
-| --------- | -------------------------------------- | ----------- | ------------------------------------------------------ |
-| `variant` | `"default" \| "border" \| "separator"` | `"default"` | Inline, bordered, or a centered label between lines. |
-| `as`      | `string \| Component`                  | `"div"`     | Renders another element, such as a link. |
+| Prop      | Type                   | Default   | Description                      |
+| --------- | ---------------------- | --------- | -------------------------------- |
+| `variant` | `"ghost" \| "outline"` | `"ghost"` | Inline, or with a border under it. |
+
+### MarkerSeparator
+
+A centered label with a line on each side. No props. Renders a `div` with `data-slot="marker-separator"`.
 
 ### MarkerIcon
 

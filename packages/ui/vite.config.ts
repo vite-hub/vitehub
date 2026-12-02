@@ -1,5 +1,7 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import vue from "@vitejs/plugin-vue";
+import { registrySourceStyles } from "./registry/source-styles.ts";
 import { defineConfig } from "vite-plus";
 import { normalizePackageExports, packDefaults } from "@vite-hub/internal/package-exports";
 
@@ -16,11 +18,26 @@ const parts = Object.fromEntries(["components", "composables", "headless", "play
 // Without `canvas`, both builds return null in Node, so the browser build is bundled for every host.
 const vegaCanvasBrowser = fileURLToPath(new URL("vega-canvas.browser.js", import.meta.resolve("vega-canvas")));
 
+function inlineRegistryStyles(css: string): string {
+  return css.replace(/^@import "\.\/(registry\/[\w-]+\/[\w-]+\.css)";\n/gm, (_, path: string) => readFileSync(new URL(path, import.meta.url), "utf8"));
+}
+
 export default defineConfig({
   pack: {
     ...packDefaults,
     alias: { "vega-canvas": vegaCanvasBrowser },
-    copy: [{ from: "styles.css", to: "dist" }, { from: "theme.css", to: "dist" }, { from: "theme-focus-ring.css", to: "dist" }, { from: "comment-marks.css", to: "dist" }, { from: "comment-send.css", to: "dist" }],
+    dts: { vue: true },
+    plugins: [
+      registrySourceStyles(),
+      vue({ isProduction: true }),
+      {
+        name: "vitehub-ui-styles",
+        generateBundle() {
+          this.emitFile({ type: "asset", fileName: "styles.css", source: inlineRegistryStyles(readFileSync(new URL("styles.css", import.meta.url), "utf8")) });
+        },
+      },
+    ],
+    copy: [{ from: "theme.css", to: "dist" }, { from: "theme-focus-ring.css", to: "dist" }, { from: "comment-marks.css", to: "dist" }, { from: "comment-send.css", to: "dist" }],
     deps: {
       alwaysBundle: [/@pierre\//, "@vite-hub/icons", "@vite-hub/runtime", "@vite-hub/blob/client", /^comark-(?!chat(?:\/|$))/, "vega-canvas"],
       // Keep vega-loader's Node/browser exports selectable by the consuming host.
@@ -51,12 +68,18 @@ export default defineConfig({
       ...parts,
       index: "src/index.ts",
       headless: "src/headless.ts",
+      diffs: "src/diffs.ts",
+      "file-tree": "src/file-tree.ts",
+      highlight: "src/highlight.ts",
+      markdown: "src/markdown.ts",
+      editor: "src/editor.ts",
       // Apps import the theme from nuxt.config, so it must load without the components of the root.
       theme: "src/theme.ts",
       // Share links and zips, with no UI. They run in Node too, so a build or a server can write links.
       playground: "src/playground.ts",
       // Outside the root barrel, so pages that only render Markdown never load Tiptap.
       "markdown-editor": "src/markdown-editor.ts",
+      "message-parts": "src/message-parts.ts",
       // The motion layer has no Vue, so plain TypeScript surfaces such as the page pill load it alone.
       motion: "src/motion.ts",
       // The same layer, where `installMotion` runs only the effects it is given, so a surface bundles only those.
@@ -84,7 +107,7 @@ export default defineConfig({
             if (entry && typeof entry === "object") delete entry.require;
           }
         }
-        return { ...normalized, "./comment-marks.css": "./dist/comment-marks.css", "./styles.css": "./dist/styles.css", "./theme.css": "./dist/theme.css" };
+        return { ...normalized, "./comment-marks.css": "./dist/comment-marks.css", "./comment-send.css": "./dist/comment-send.css", "./styles.css": "./dist/styles.css", "./theme.css": "./dist/theme.css" };
       },
       inlinedDependencies: false,
     },

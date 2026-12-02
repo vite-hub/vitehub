@@ -14,7 +14,7 @@ seo.title: "EMAIL_NOT_CONFIGURED: configure the Email provider"
 
 In `vite dev` without `remote: true`, a send stays in the development outbox, and ViteHub does not create the driver. So invalid driver options show only in a build, or in `vite dev` with `remote: true`.
 
-A required Env value that is not set fails in Server Env first. Then `email.send()` returns `EMAIL_PROVIDER_FAILED`, and `error.cause` has the code `ENV_REQUIRED_MISSING`.
+A required Env value that is not set on the host, such as `RESEND_API_KEY`, gives the second case. The message names the variable to set, and `error.cause.cause` has the code `ENV_REQUIRED_MISSING`. ViteHub reads the value at runtime, so set it on the host. You do not need to build again. To skip the send while it is not set, read `email.canSend`: it is `false` until the value is set.
 
 ## Fix it
 

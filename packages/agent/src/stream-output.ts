@@ -6,6 +6,7 @@ import { aiGatewayAuthenticationDiagnostic, chatgptGatewayDiagnostic, diagnostic
 import { hostReadableStream, isResponse } from "./internal/response.ts"
 
 import type { AgentUIMessageStreamProjection, AgentUsageRecord, MaybePromise } from "./types.ts"
+import type { InferUIMessageChunk, UIMessage, UIMessageChunk, UIMessageStreamOnEndCallback, UIMessageStreamOutcome, UIMessageStreamWriterWithOutcome } from "ai"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 
 interface FinalizedStreamOutput<T> {
@@ -191,6 +192,120 @@ export function createAgentUIMessageStreamResponse(options: {
     status: options.status,
     statusText: options.statusText,
   }) as Response & { body: ReadableStream<Uint8Array> }
+}
+
+export async function trackUIMessageStreamFinish<TMessage extends UIMessage>(
+  stream: ReadableStream<unknown>,
+  originalMessages: TMessage[] | undefined,
+  onFinish: UIMessageStreamOnEndCallback<TMessage>,
+  signal: AbortSignal | undefined,
+): Promise<ReadableStream<UIMessageChunk>> {
+  const { createUIMessageStream } = await import("ai")
+  const source = stream.getReader()
+  let resolveDone!: () => void
+  const done = new Promise<void>(resolve => resolveDone = resolve)
+  const lastMessage = originalMessages?.at(-1)
+  let writer: UIMessageStreamWriterWithOutcome<TMessage>
+  let outcome: UIMessageStreamOutcome = { status: "unknown" }
+  let sourceEnded = false
+  let cancelled = false
+  const processed = createUIMessageStream<TMessage>({
+    originalMessages,
+    execute(context) {
+      writer = context.writer
+      return done
+    },
+    async onEnd(event) {
+      try {
+        await onFinish(event)
+      }
+      catch (error) {
+        console.error("[vitehub] Agent stream onFinish callback failed.", error)
+      }
+    },
+  }).getReader()
+  const abort = () => { void source.cancel(signal?.reason).catch(() => {}) }
+  if (signal?.aborted) abort()
+  else signal?.addEventListener("abort", abort, { once: true })
+
+  const endSource = () => {
+    sourceEnded = true
+    signal?.removeEventListener("abort", abort)
+    source.releaseLock()
+    writer.setOutcome(outcome)
+    resolveDone()
+  }
+
+  return new ReadableStream<UIMessageChunk>({
+    async pull(controller) {
+      if (!sourceEnded) {
+        let chunk: UIMessageChunk | undefined
+        try {
+          const result = await source.read()
+          if (!result.done) chunk = result.value as UIMessageChunk
+        }
+        catch (error) {
+          if (!signal?.aborted && !(outcome.status === "failed" && outcome.error)) {
+            outcome = { status: "failed", error }
+            chunk = { type: "error", errorText: uiMessageStreamErrorText(error) }
+          }
+        }
+        if (cancelled) return
+        if (chunk) {
+          if (chunk.type === "start" && lastMessage?.role === "assistant") {
+            chunk = { ...chunk, messageId: lastMessage.id }
+          }
+          if (chunk.type === "error") outcome = { status: "failed", error: outcome.status === "failed" ? outcome.error : uiMessageStreamError(chunk) }
+          else if (chunk.type === "abort") outcome = { status: "aborted" }
+          else if (chunk.type === "finish" && outcome.status === "unknown") {
+            outcome = chunk.finishReason === "error" ? { status: "failed" } : { status: "completed" }
+          }
+          writer.write(chunk as InferUIMessageChunk<TMessage>)
+        }
+        else {
+          if (signal?.aborted && outcome.status === "unknown") {
+            outcome = { status: "aborted" }
+            writer.write({ type: "abort" } as InferUIMessageChunk<TMessage>)
+          }
+          endSource()
+        }
+      }
+      try {
+        const result = await processed.read()
+        if (cancelled) return
+        if (result.done) {
+          processed.releaseLock()
+          controller.close()
+        }
+        else controller.enqueue(result.value)
+      }
+      catch (error) {
+        if (!cancelled) {
+          if (!sourceEnded) {
+            const stopping = source.cancel(error)
+            endSource()
+            await stopping.catch(() => {})
+          }
+          processed.releaseLock()
+          throw error
+        }
+      }
+    },
+    async cancel(reason) {
+      cancelled = true
+      const stopping = sourceEnded ? undefined : source.cancel(reason)
+      if (!sourceEnded) {
+        if (signal?.aborted && outcome.status === "unknown") outcome = { status: "aborted" }
+        endSource()
+      }
+      try {
+        await Promise.all([stopping, processed.cancel(reason)])
+      }
+      finally {
+        processed.releaseLock()
+      }
+    },
+  })
 }
 
 export function cancellableAsyncIterableSource(stream: AsyncIterable<unknown>): {
@@ -502,8 +617,7 @@ function uiDataType(data: unknown): `data-${string}` {
   return `data-${type || "event"}`
 }
 
-async function writeEventsToUiMessageStream(
-  writer: AgentUIMessageStreamWriter,
+async function* uiMessageChunksFromEvents(
   events: AsyncIterable<unknown>,
   options: {
     onUsageRecord?: (usageRecord: AgentUsageRecord) => void
@@ -511,17 +625,17 @@ async function writeEventsToUiMessageStream(
   } = {},
 ) {
   const messageId = crypto.randomUUID()
-  // One text part per source message, ended by a tool call, so parts keep the order in which they ran.
   let textId: string | undefined
   let textSource: unknown
   let textParts = 0
   let finished = false
   const hiddenTextIds = new Set<string>()
   const endText = () => {
-    if (textId) writer.write({ type: "text-end", id: textId })
+    const id = textId
     textId = undefined
+    return { type: "text-end", id }
   }
-  writer.write({ type: "start", messageId })
+  yield { type: "start", messageId }
   for await (const event of events) {
     const usageRecord = usageRecordFromStreamChunk(event, events)
     if (usageRecord) options.onUsageRecord?.(usageRecord)
@@ -547,31 +661,31 @@ async function writeEventsToUiMessageStream(
       const text = event.text ?? event.delta
       if (typeof text !== "string" || !text) continue
       const source = event.messageId ?? event.id
-      if (textId && source !== textSource) endText()
+      if (textId && source !== textSource) yield endText()
       if (!textId) {
         textId = textParts ? `${messageId}:${textParts}` : messageId
         textParts++
         textSource = source
-        writer.write({ type: "text-start", id: textId })
+        yield { type: "text-start", id: textId }
       }
-      writer.write({ type: "text-delta", id: textId, delta: text })
+      yield { type: "text-delta", id: textId, delta: text }
       continue
     }
     if (type === "tool-call") {
-      endText()
-      writer.write({ type: "tool-input-available", toolCallId: event.id, toolName: event.name, input: event.input, ...(typeof event.title === "string" ? { title: event.title } : {}) })
+      if (textId) yield endText()
+      yield { type: "tool-input-available", toolCallId: event.id, toolName: event.name, input: event.input, ...(typeof event.title === "string" ? { title: event.title } : {}) }
       continue
     }
     if (type === "tool-result") {
       if (typeof event.error === "string") {
-        writer.write({ type: "tool-output-error", toolCallId: event.id, toolName: event.name, errorText: event.error })
+        yield { type: "tool-output-error", toolCallId: event.id, toolName: event.name, errorText: event.error }
         continue
       }
-      writer.write({ type: "tool-output-available", toolCallId: event.id, toolName: event.name, output: event.output })
+      yield { type: "tool-output-available", toolCallId: event.id, toolName: event.name, output: event.output }
       continue
     }
     if (type === "data" || type.startsWith("data-")) {
-      writer.write({ type: type === "data" ? uiDataType(event.data) : type, data: event.data, id: event.id, ...(typeof event.transient === "boolean" ? { transient: event.transient } : {}) })
+      yield { type: type === "data" ? uiDataType(event.data) : type, data: event.data, id: event.id, ...(typeof event.transient === "boolean" ? { transient: event.transient } : {}) }
       continue
     }
     if (type === "finish") {
@@ -580,7 +694,7 @@ async function writeEventsToUiMessageStream(
     }
     if (type === "error") {
       if (event.recoverable === true) {
-        writer.write(normalizeUiMessageStreamChunk(event))
+        yield normalizeUiMessageStreamChunk(event)
         continue
       }
       throw event.error instanceof Error
@@ -588,8 +702,17 @@ async function writeEventsToUiMessageStream(
         : agentDiagnostics.AGENT_R0857({ message: typeof event.error === "string" ? event.error : typeof event.message === "string" ? event.message : "Agent stream failed." })
     }
   }
-  endText()
-  writer.write({ type: "finish", finishReason: finished ? "stop" : "unknown" })
+  if (textId) yield endText()
+  yield { type: "finish", finishReason: finished ? "stop" : "unknown" }
+}
+
+async function* withUIMessageStreamErrors(chunks: AsyncIterable<unknown>) {
+  try {
+    yield* chunks
+  }
+  catch (error) {
+    yield { type: "error", errorText: uiMessageStreamErrorText(error) }
+  }
 }
 
 export async function finalizeUiMessageStreamOutput(
@@ -615,12 +738,10 @@ export async function finalizeUiMessageStreamOutput(
   const stream = projectUiMessageStream(normalizeUiMessageStream(hasUiMessageStream
     ? rendered.toUIMessageStream({ onError: uiMessageStreamOnErrorText })
     : hasAsyncIterable
-      ? createAgentUIMessageStream({
-          execute: async ({ writer }) => await writeEventsToUiMessageStream(writer, rendered, {
-            onUsageRecord: usageRecord => { streamedUsageRecord = usageRecord },
-            projection,
-          }),
-        })
+      ? ReadableStream.from(withUIMessageStreamErrors(uiMessageChunksFromEvents(rendered, {
+          onUsageRecord: usageRecord => { streamedUsageRecord = usageRecord },
+          projection,
+        })))
       : createAgentUIMessageStream({
         execute({ writer }) {
           const messageId = crypto.randomUUID()

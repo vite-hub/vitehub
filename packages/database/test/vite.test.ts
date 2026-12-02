@@ -2,7 +2,7 @@ import { createServer as createHttpServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { execFile, spawnSync } from "node:child_process"
 import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join, parse, relative, resolve } from "node:path"
 import { tmpdir } from "node:os"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
@@ -11,9 +11,9 @@ import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createServer as createViteServer, resolveConfig, type ViteDevServer } from "vite"
+import { createServer as createViteServer, normalizePath, resolveConfig, type ViteDevServer } from "vite"
 import { VITEHUB_FEATURES, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
+import { readProvisionStateSync, writeProvisionState } from "@vite-hub/internal/provision-state"
 
 import { supportsHostedDatabaseRuntime } from "../src/internal/vite-build.ts"
 import { checkDurability } from "@vite-hub/runtime/durability"
@@ -175,7 +175,7 @@ describe("hubDatabase", () => {
     { name: "local SQLite", connection: "url: 'file:local.db',", cloudflare: undefined, providers: [] },
     { name: "remote libSQL", connection: "url: 'libsql://database.example',", cloudflare: undefined, providers: ["cloudflare", "vercel"] },
     { name: "remote libSQL with unresolved D1 fallback", connection: "url: 'libsql://database.example',", cloudflare: "databaseId: '   ', databaseName: '   ',", providers: ["cloudflare", "vercel"] },
-    { name: "D1 with a blank ID", connection: undefined, cloudflare: "databaseId: '   ', databaseName: 'database-name',", providers: [] },
+    { name: "D1 with a blank ID", connection: undefined, cloudflare: "databaseId: '   ', databaseName: 'database-name',", providers: ["cloudflare"] },
     { name: "D1 with a blank name", connection: undefined, cloudflare: "databaseId: 'database-id', databaseName: '   ',", providers: [] },
     { name: "D1 binding", connection: undefined, cloudflare: "databaseId: 'database-id', databaseName: 'database-name',", providers: ["cloudflare"] },
     { name: "D1 HTTP", connection: undefined, cloudflare: "databaseId: 'database-id', databaseName: 'database-name', http: true,", providers: ["cloudflare", "vercel"] },
@@ -200,22 +200,26 @@ describe("hubDatabase", () => {
     expect(supportsHostedDatabaseRuntime("vercel", runtime, {})).toBe(false)
   })
 
-  it("reads provisioned D1 IDs for the Cloudflare hosted runtime", async () => {
+  it("supports the Cloudflare hosted runtime for a named D1 database before and after provisioning", async () => {
     const rootDir = await createTempProject()
     await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare: "databaseName: 'database-name'," })
     const plugin = hubDatabase()
     await resolveConfigResolved(plugin)({ root: rootDir })
     const runtime = plugin.api.getConfig()!
-    expect(supportsHostedDatabaseRuntime("cloudflare", runtime, readProvisionStateSync(rootDir))).toBe(false)
+    expect(supportsHostedDatabaseRuntime("cloudflare", runtime, readProvisionStateSync(rootDir))).toBe(true)
 
     await writeFile(join(rootDir, ".vitehub/provision.json"), JSON.stringify({ cloudflare: { d1: { default: "provisioned-database-id" } } }))
     expect(supportsHostedDatabaseRuntime("cloudflare", runtime, readProvisionStateSync(rootDir))).toBe(true)
   })
 
-  it("merges discovered D1 bindings and migrations into Cloudflare Nitro output", async () => {
+  it.each([true, false])("stages D1 migrations where the merged Wrangler binding reads them (Definition has ID: %s)", async (hasId) => {
     const rootDir = await createTempProject()
     const serverDir = join(rootDir, ".output", "server")
-    await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare: "binding: 'DB', databaseName: 'app', databaseId: 'database-id'," })
+    await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare: "binding: 'DB', databaseName: 'app', databaseId: '00000000-0000-4000-8000-000000000000', migrationsTable: 'app_ledger', previewDatabaseId: 'preview-db'," })
+    if (hasId) {
+      await mkdir(join(rootDir, ".vitehub"), { recursive: true })
+      await writeFile(join(rootDir, ".vitehub/provision.json"), JSON.stringify({ cloudflare: { d1: { default: "database-id" } } }))
+    }
     await mkdir(join(rootDir, "server/databases/default/migrations"), { recursive: true })
     await writeFile(join(rootDir, "server/databases/default/migrations/0001_init.sql"), "create table notes (title text);\n")
     const compiledHooks: Array<(...args: never[]) => unknown> = []
@@ -227,7 +231,7 @@ describe("hubDatabase", () => {
     cloudflareNitro.options.cloudflare = {
       wrangler: {
         d1_databases: [
-          { binding: "DB", database_id: "stale-id", database_name: "app" },
+          { binding: "DB", database_id: "database-id", database_name: "app", migrations_dir: "custom-migrations", migrations_pattern: "nested/*.sql", migrations_table: "nitro_ledger", preview_database_id: "nitro-preview" },
           { binding: "LEGACY", database_id: "legacy-id", database_name: "legacy" },
         ],
       },
@@ -242,12 +246,22 @@ describe("hubDatabase", () => {
     await resolveConfigResolved(vercelPlugin)({ root: rootDir })
     await Promise.all(compiledHooks.map(hook => hook()))
 
+    const migrationsDir = hasId ? ".vitehub/database/migrations/DB" : "custom-migrations"
     expect(cloudflareNitro.options.cloudflare.wrangler?.d1_databases).toEqual([
-      { binding: "DB", database_id: "database-id", database_name: "app", migrations_dir: ".vitehub/database/migrations/DB" },
+      { binding: "DB", database_id: "database-id", database_name: "app", migrations_dir: migrationsDir, migrations_table: "app_ledger", preview_database_id: "preview-db" },
       { binding: "LEGACY", database_id: "legacy-id", database_name: "legacy" },
     ])
-    await expect(readFile(join(serverDir, ".vitehub/database/migrations/DB/0001_init.sql"), "utf8")).resolves.toBe("create table notes (title text);\n")
+    await expect(readFile(join(serverDir, migrationsDir, "0001_init.sql"), "utf8")).resolves.toBe("create table notes (title text);\n")
+    const managed = readFile(join(serverDir, ".vitehub/d1-bindings.json"), "utf8")
+    if (hasId) await expect(managed).rejects.toMatchObject({ code: "ENOENT" })
+    else await expect(managed.then(text => JSON.parse(text))).resolves.toEqual([{ binding: "DB", database_name: "app" }])
     expect(vercelNitro.options.cloudflare).toBeUndefined()
+    await rm(join(serverDir, migrationsDir), { recursive: true })
+    await writeFile(join(serverDir, "wrangler.json"), JSON.stringify({
+      d1_databases: [cloudflareNitro.options.cloudflare.wrangler?.d1_databases as unknown[], { binding: "PROJECT_ONLY", database_name: "other", migrations_dir: migrationsDir }].flat(),
+    }))
+    await expect(Promise.all(compiledHooks.map(hook => hook()))).rejects.toMatchObject({ code: "DATABASE_D1_MIGRATIONS_DIR_OVERLAP" })
+    await expect(readFile(join(serverDir, migrationsDir, "0001_init.sql"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   describe("migrateOnDeploy", () => {
@@ -330,6 +344,49 @@ describe("hubDatabase", () => {
       ])
     })
 
+    it.each([false, true])("defers D1 migrations only during CLI discovery (libSQL fallback: %s)", { timeout: 30_000 }, async (fallback) => {
+      const { nitro } = await import("nitro/vite")
+      const root = await createTempProject()
+      const deploy = "npx wrangler deploy --config ./server/wrangler.json"
+      await writeDefinition(root, "server/databases/default.ts", "notes", {
+        cloudflare: "binding: 'DB', databaseName: 'app',",
+        connection: fallback ? "url: 'libsql://database.example'," : undefined,
+      })
+
+      async function resolveDeploy(discovery = false) {
+        let instance: import("nitro/types").Nitro | undefined
+        const preset = { preset: "cloudflare_module" } as const
+        const config = {
+          configFile: false as const,
+          root,
+          ...(discovery ? { vitehubCliDiscovery: true } : {}),
+          ...(fallback ? { nitro: preset } : {}),
+          plugins: [hubDatabase({ migrateOnDeploy: true }), nitro({
+            ...(!fallback ? preset : {}),
+            compatibilityDate: "2026-10-01",
+            commands: { deploy },
+            modules: [{ setup(nitro) { instance = nitro } }],
+          })],
+        }
+        try {
+          await resolveConfig(config, "build")
+          return instance?.options.commands.deploy
+        }
+        finally {
+          await instance?.close()
+        }
+      }
+
+      expect(await resolveDeploy(true)).toBe(deploy)
+      await expect(resolveDeploy()).rejects.toMatchObject({
+        code: "DATABASE_MISSING_D1_RESOURCE",
+        why: expect.stringContaining("needs a D1 database ID"),
+      })
+
+      await writeProvisionState(root, { cloudflare: { d1: { default: "provisioned-database-id" } } })
+      expect(await resolveDeploy()).toBe(`npx wrangler d1 migrations apply DB --remote --config ./server/wrangler.json && ${deploy}`)
+    })
+
     it("fails the build for another host or a database without a D1 binding", async () => {
       await expect(buildCommand({ preset: "vercel" })).rejects.toMatchObject({ code: "DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED" })
       await expect(buildCommand({ cloudflare: "databaseId: 'database-id', http: true," })).rejects.toMatchObject({
@@ -358,9 +415,7 @@ describe("hubDatabase", () => {
   })
 
   it.each([
-    { cloudflare: "databaseName: 'database-name',", missing: "cloudflare.databaseId" },
     { cloudflare: "databaseId: 'database-id',", missing: "cloudflare.databaseName" },
-    { cloudflare: "databaseId: '   ', databaseName: 'database-name',", missing: "cloudflare.databaseId" },
     { cloudflare: "databaseId: 'database-id', databaseName: '   ',", missing: "cloudflare.databaseName" },
   ])("rejects incomplete native D1 resources in a Cloudflare Vite build: $cloudflare", async ({ cloudflare, missing }) => {
     for (const name of ["default", "orders"]) {
@@ -378,6 +433,8 @@ describe("hubDatabase", () => {
   it.each([
     { name: "a D1 binding", cloudflare: "databaseId: 'database-id', databaseName: 'database-name',", connection: undefined, provisioned: false },
     { name: "a provisioned D1 database", cloudflare: "databaseName: 'database-name',", connection: undefined, provisioned: true },
+    { name: "a D1 database name and no id", cloudflare: "databaseName: 'database-name',", connection: undefined, provisioned: false },
+    { name: "a D1 database name and a blank id", cloudflare: "databaseId: '   ', databaseName: 'database-name',", connection: undefined, provisioned: false },
     { name: "D1 HTTP", cloudflare: "databaseId: 'database-id', http: true,", connection: undefined, provisioned: false },
     { name: "remote libSQL", cloudflare: undefined, connection: "url: 'libsql://database.example',", provisioned: false },
     { name: "remote libSQL with incomplete D1 options", cloudflare: "databaseName: 'database-name',", connection: "url: 'libsql://database.example',", provisioned: false },
@@ -393,6 +450,86 @@ describe("hubDatabase", () => {
     expect(buildStart).not.toThrow()
   })
 
+  async function buildStartForVercel(rootDir: string, options?: Parameters<typeof hubDatabase>[0]) {
+    const plugin = hubDatabase(options)
+    await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command: "build", nitro: { preset: "vercel" }, plugins: [{ name: "nitro:main" }], root: rootDir })
+    return () => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])
+  }
+
+  it("rejects a SQLite Definition without a remote connection when Vite builds for Vercel", async () => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "server/databases/default.ts")
+    const buildStart = await buildStartForVercel(rootDir)
+
+    expect(buildStart).toThrow(expect.objectContaining({
+      code: "DATABASE_MISSING_HOSTED_CONNECTION",
+      why: expect.stringContaining("\"default\""),
+    }))
+  })
+
+  it.each([
+    { name: "remote libSQL", cloudflare: undefined, connection: "url: 'libsql://database.example'," },
+    { name: "D1 HTTP", cloudflare: "databaseId: 'database-id', http: true,", connection: undefined },
+  ])("builds a Vercel Definition with $name", async ({ cloudflare, connection }) => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare, connection })
+    const buildStart = await buildStartForVercel(rootDir)
+
+    expect(buildStart).not.toThrow()
+  })
+
+  async function buildStartWithNitroPreset(rootDir: string, preset: string) {
+    const plugin = hubDatabase()
+    plugin.nitro.setup({ hooks: { hook: () => {} }, options: { output: { serverDir: join(rootDir, "deploy-output", "server") }, preset } })
+    await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command: "build", plugins: [{ name: "nitro:main" }], root: rootDir })
+    return () => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])
+  }
+
+  it("uses the preset that Nitro resolved when Vite builds", async () => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "server/databases/default.ts")
+    expect(await buildStartWithNitroPreset(rootDir, "vercel")).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_HOSTED_CONNECTION" }))
+
+    vi.stubEnv("VERCEL", "1")
+    try {
+      expect(await buildStartWithNitroPreset(rootDir, "node-server")).not.toThrow()
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.each([
+    { name: "Cloudflare options from an import", source: "import { d1 } from './d1-options'\nexport default defineDatabase({ cloudflare: d1, schema: {} })\n", throws: false },
+    { name: "a computed D1 HTTP ID", source: "export default defineDatabase({ cloudflare: { http: true, databaseId: ['d1', 'id'].join('-') }, schema: {} })\n", throws: false },
+    { name: "HTTP options from an import", source: "import { http } from './d1-options'\nexport default defineDatabase({ cloudflare: { http: http.enabled, databaseId: 'd1-id' }, schema: {} })\n", throws: false },
+    { name: "a native-only D1 constant", source: "const d1 = { binding: 'DB', databaseId: ['d1', 'id'].join('-') }\nexport default defineDatabase({ cloudflare: d1, schema: {} })\n", throws: true },
+  ])("checks a Vercel Definition with $name", async ({ source, throws }) => {
+    const rootDir = await createTempProject()
+    await mkdir(join(rootDir, "server/databases"), { recursive: true })
+    await writeFile(join(rootDir, "server/databases/default.ts"), `import { defineDatabase } from '@vite-hub/database'\n${source}`)
+    const buildStart = await buildStartForVercel(rootDir)
+
+    if (throws) expect(buildStart).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_HOSTED_CONNECTION" }))
+    else expect(buildStart).not.toThrow()
+  })
+
+  it("reads an Env URL at runtime when Vite builds for Vercel", async () => {
+    vi.stubEnv("VITEHUB_VITE_TEST_VERCEL_URL", undefined)
+    try {
+      const fromDefinition = await createTempProject()
+      await writeDefinition(fromDefinition, "server/databases/default.ts", "notes", { connection: "url: process.env.VITEHUB_VITE_TEST_VERCEL_URL," })
+      expect(await buildStartForVercel(fromDefinition)).not.toThrow()
+
+      const fromOption = await createTempProject()
+      await writeDefinition(fromOption, "server/databases/default.ts")
+      const url = { kind: "env-variable", source: { kind: "env", name: "VITEHUB_VITE_TEST_VERCEL_URL" } } as const
+      expect(await buildStartForVercel(fromOption, { connection: { url } })).not.toThrow()
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
   it.each([undefined, "binding: 'DB',"])("checks the resolved runtime Env URL with Cloudflare options %s", async (cloudflare) => {
     vi.stubEnv("VITEHUB_VITE_TEST_REMOTE_URL", undefined)
     try {
@@ -407,11 +544,33 @@ describe("hubDatabase", () => {
         default: "file:.vitehub/data/database/sqlite.db",
       })
       expect(supportsHostedDatabaseRuntime("cloudflare", plugin.api.getConfig()!, {})).toBe(false)
-      expect(buildStart).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_D1_RESOURCE" }))
+      expect(buildStart).toThrow(expect.objectContaining({
+        code: "DATABASE_MISSING_D1_RESOURCE",
+        why: expect.stringContaining('For "default", set `VITEHUB_VITE_TEST_REMOTE_URL` for `connection.url` in the shell that runs the build'),
+      }))
 
       vi.stubEnv("VITEHUB_VITE_TEST_REMOTE_URL", "libsql://database.example")
       expect(supportsHostedDatabaseRuntime("cloudflare", plugin.api.getConfig()!, {})).toBe(true)
       expect(buildStart).not.toThrow()
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("reports unset URL variables separately for each Database", async () => {
+    for (const name of ["VITEHUB_TEST_ACCOUNTS_URL", "VITEHUB_TEST_ACCOUNTS_FALLBACK_URL", "VITEHUB_TEST_AUDIT_URL"]) vi.stubEnv(name, undefined)
+    try {
+      const rootDir = await createTempProject()
+      await writeDefinition(rootDir, "server/databases/accounts/index.ts", "accounts", { connection: "url: process.env.VITEHUB_TEST_ACCOUNTS_URL || process.env.VITEHUB_TEST_ACCOUNTS_FALLBACK_URL," })
+      await writeDefinition(rootDir, "server/databases/audit/index.ts", "audit", { connection: "url: process.env.VITEHUB_TEST_AUDIT_URL," })
+      await writeDefinition(rootDir, "server/databases/logs/index.ts", "logs")
+      const buildStart = await buildStartForCloudflare(hubDatabase({ driver: "cloudflare" }), rootDir)
+
+      expect(buildStart).toThrow(expect.objectContaining({
+        code: "DATABASE_MISSING_D1_RESOURCE",
+        why: expect.stringContaining('For "accounts", set `VITEHUB_TEST_ACCOUNTS_URL` or `VITEHUB_TEST_ACCOUNTS_FALLBACK_URL` for `connection.url` in the shell that runs the build to use libSQL instead of D1. For "audit", set `VITEHUB_TEST_AUDIT_URL` for `connection.url` in the shell that runs the build to use libSQL instead of D1.'),
+      }))
     }
     finally {
       vi.unstubAllEnvs()
@@ -553,7 +712,7 @@ describe("hubDatabase", () => {
     const handler = join(rootDir, ".vitehub/nitro/database/request-scope.mjs")
     const statsHandler = join(rootDir, ".vitehub/nitro/database/request-stats.mjs")
     // The stats middleware comes first, so it also counts the calls of later middleware.
-    expect(options.handlers).toEqual([{ handler: statsHandler, middleware: true, route: "/**" }, { handler, middleware: true, route: "/**" }])
+    expect(options.handlers).toEqual([{ handler: normalizePath(statsHandler), middleware: true, route: "/**" }, { handler: normalizePath(handler), middleware: true, route: "/**" }])
     const middleware = (await import(pathToFileURL(handler).href)).default as (event: unknown, next: () => unknown) => unknown
     const { getActiveCloudflareRequestScope } = await import("@vite-hub/internal/runtime/cloudflare-env")
     const env = { APP_HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }
@@ -579,8 +738,8 @@ describe("hubDatabase", () => {
     await resolveConfigResolved(plugin)({ root: rootDir })
 
     expect(options.handlers).toEqual([
-      { handler: join(rootDir, ".vitehub/nitro/database/request-stats.mjs"), middleware: true, route: "/**" },
-      { handler: join(rootDir, ".vitehub/nitro/database/request-scope.mjs"), middleware: true, route: "/**" },
+      { handler: normalizePath(join(rootDir, ".vitehub/nitro/database/request-stats.mjs")), middleware: true, route: "/**" },
+      { handler: normalizePath(join(rootDir, ".vitehub/nitro/database/request-scope.mjs")), middleware: true, route: "/**" },
     ])
   })
 
@@ -606,8 +765,8 @@ describe("hubDatabase", () => {
     await resolveConfigResolved(plugin)({ root: rootDir })
 
     expect(options.handlers).toEqual([
-      { handler: join(rootDir, ".vitehub/nitro/database/request-stats.mjs"), middleware: true, route: "/**" },
-      { handler: join(rootDir, ".vitehub/nitro/database/request-scope.mjs"), middleware: true, route: "/**" },
+      { handler: normalizePath(join(rootDir, ".vitehub/nitro/database/request-stats.mjs")), middleware: true, route: "/**" },
+      { handler: normalizePath(join(rootDir, ".vitehub/nitro/database/request-scope.mjs")), middleware: true, route: "/**" },
     ])
   })
 
@@ -626,8 +785,8 @@ describe("hubDatabase", () => {
     await resolveConfigResolved(plugin)({ root: rootDir })
 
     expect(options.handlers).toEqual([
-      { handler: join(rootDir, ".vitehub/nitro/database/request-stats.mjs"), middleware: true, route: "/**" },
-      { handler: join(rootDir, ".vitehub/nitro/database/request-scope.mjs"), middleware: true, route: "/**" },
+      { handler: normalizePath(join(rootDir, ".vitehub/nitro/database/request-stats.mjs")), middleware: true, route: "/**" },
+      { handler: normalizePath(join(rootDir, ".vitehub/nitro/database/request-scope.mjs")), middleware: true, route: "/**" },
     ])
   })
 
@@ -1027,12 +1186,16 @@ describe("hubDatabase", () => {
     expect(registry["__proto__"]?.relations).toEqual({ notes: "relations-marker" })
   })
 
-  it("resolves discovery and generated artifacts from projectRoot", async () => {
+  it.each(process.platform === "win32" ? ["relative", "drive-relative", "drive-rooted"] : ["relative"])("resolves discovery and generated artifacts from a %s projectRoot", async (kind) => {
     const rootDir = await createTempProject()
     const projectRoot = join(rootDir, "packages", "db")
     await writeDefinition(projectRoot, "server/databases/default.ts")
 
-    const plugin = hubDatabase({ projectRoot: "packages/db" })
+    const driveRoot = parse(rootDir).root
+    const projectOption = kind === "drive-relative" ? `${driveRoot.slice(0, -1)}packages/db`
+      : kind === "drive-rooted" ? `\\${relative(driveRoot, projectRoot)}`
+      : "packages/db"
+    const plugin = hubDatabase({ projectRoot: projectOption })
     // SAFETY: The test invokes Vite's config hook with its documented arguments.
     const { handler: configure } = plugin.config as { handler: (config: unknown, env: unknown) => void }
     configure({ [VITEHUB_SERVER_DIRS]: [join(rootDir, "server")] }, { command: "serve", mode: "test" })
@@ -1071,7 +1234,7 @@ describe("hubDatabase", () => {
     const unprovisioned = await plugin.api.refresh()
     expect(unprovisioned?.databases.default?.cloudflare?.databaseId).toBeUndefined()
     expect(unprovisioned?.definitionDefaults.cloudflareProjections.default?.provisionedId).toBeUndefined()
-    expect(unprovisioned?.definitionDefaults.cloudflareProjections.default?.binding).toBeUndefined()
+    expect(unprovisioned?.definitionDefaults.cloudflareProjections.default?.binding).toBe("DB")
   })
 
   it("writes one Drizzle config per named database migrations directory", async () => {

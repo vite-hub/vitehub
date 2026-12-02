@@ -346,8 +346,28 @@ async function linkDependencies(
   }
 }
 
-/** Removes retained provider output after readers release it, tolerating transient filesystem contention. */
-export async function removeProviderOutputArtifactDir(path: string): Promise<void> {
+const keptFailedProviderOutputArtifactDirs = new Set<string>()
+
+function failureText(failure: unknown): string {
+  return failure instanceof Error ? `${failure.message}\n${failure.stack ?? ""}` : String(failure)
+}
+
+/**
+ * Removes retained provider output after readers release it, tolerating transient filesystem contention. Pass the
+ * build failure when a failed build discards its generation: with `VITEHUB_KEEP_FAILED_BUILD=1` the folder stays
+ * for inspection.
+ */
+export async function removeProviderOutputArtifactDir(path: string, failure?: unknown): Promise<void> {
+  if (failure !== undefined) {
+    const shown = relative(process.cwd(), path) || path
+    if (/^(?:1|true)$/i.test(process.env.VITEHUB_KEEP_FAILED_BUILD ?? "")) {
+      if (!existsSync(path)) return
+      if (!keptFailedProviderOutputArtifactDirs.has(path)) console.warn(`[vitehub] The build failed. ViteHub kept its provider sources in ${shown} so you can inspect them. Remove the folder when you are done.`)
+      keptFailedProviderOutputArtifactDirs.add(path)
+      return
+    }
+    if (failureText(failure).includes(basename(path))) console.warn(`[vitehub] The build error names files in ${shown}, which ViteHub removes after a failed build. Set VITEHUB_KEEP_FAILED_BUILD=1 to keep them.`)
+  }
   await rm(path, {
     force: true,
     maxRetries: 5,

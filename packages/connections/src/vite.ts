@@ -1,7 +1,8 @@
-import { existsSync, statSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, posix, resolve, sep } from "node:path";
 
+import { isPlainObject } from "@vite-hub/internal/object";
 import * as v from "valibot";
 
 import {
@@ -14,6 +15,7 @@ import {
   publishViteHubDevServer,
   resolveViteHubProjectRoot,
   VITEHUB_APP_BASE_URL,
+  VITEHUB_ENV_SERVER,
   VITEHUB_SERVER_DIRS,
 } from "@vite-hub/internal/build/vite";
 import { addViteHubDevPeerDevHandler } from "@vite-hub/internal/dev-peer";
@@ -193,7 +195,6 @@ function connectionMountBase(base: unknown): string {
 }
 
 function addManagementHandlers(kit: NitroServerKit, handler: string, route: string, callbackOnly: boolean): void {
-  // The routes check the app's actor module, and the callback checks the state of the flow.
   const meta = { ...ownAccessRouteMeta };
   if (!callbackOnly) {
     kit.addHandler({ handler, meta, method: "post", route });
@@ -217,6 +218,62 @@ function isConnectionDefinitionFile(
     const connectionDirectory = `${resolve(directory, "connections").replace(/\\/g, "/")}/`;
     return normalized.startsWith(connectionDirectory) && /\.(?:[jt]sx?|[cm][jt]s)$/i.test(normalized);
   });
+}
+
+const googleProviderModules = new Set(["@vite-hub/connections/google", "vite-hub/connections/google"]);
+
+async function googleServerEnv(definitions: readonly DiscoveredConnectionDefinition[]): Promise<Record<string, unknown> | undefined> {
+  let usesDefaultClientId = false;
+  let usesDefaultClientSecret = false;
+  for (const definition of definitions) {
+    let source: string;
+    try {
+      source = readFileSync(definition.handler, "utf8");
+    }
+    catch {
+      continue;
+    }
+    if (!source.includes("/connections/google")) continue;
+    const { argumentExpression, objectProperties, scanModule, staticValue, walk } = await import("@vite-hub/internal/build/scan-module");
+    const { program } = scanModule(source, definition.handler);
+    const factories = new Set<string>();
+    const namespaces = new Set<string>();
+    for (const statement of program.body) {
+      if (statement.type !== "ImportDeclaration" || statement.importKind === "type" || !googleProviderModules.has(statement.source.value)) continue;
+      for (const specifier of statement.specifiers) {
+        if (specifier.type === "ImportNamespaceSpecifier") namespaces.add(specifier.local.name);
+        if (specifier.type === "ImportSpecifier" && specifier.importKind !== "type"
+          && (specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value) === "google") factories.add(specifier.local.name);
+      }
+    }
+    walk(program, (node) => {
+      if (usesDefaultClientId && usesDefaultClientSecret) return false;
+      if (node.type !== "CallExpression") return;
+      const { callee } = node;
+      const isGoogle = callee.type === "Identifier" ? factories.has(callee.name)
+        : callee.type === "MemberExpression" && callee.object.type === "Identifier" && namespaces.has(callee.object.name)
+          && (callee.computed ? callee.property.type === "Literal" && callee.property.value === "google"
+            : callee.property.type === "Identifier" && callee.property.name === "google");
+      if (!isGoogle) return;
+      const options = argumentExpression(node.arguments[0]);
+      const properties = options?.type === "ObjectExpression" ? objectProperties(options) : [];
+      const hasOwnValue = (name: string) => {
+        const property = properties.findLast(property => property.key === name || property.key === undefined);
+        const value = property?.key === name ? property.value : undefined;
+        return value !== undefined && staticValue(value) != null;
+      };
+      usesDefaultClientId ||= !hasOwnValue("clientId");
+      usesDefaultClientSecret ||= !hasOwnValue("clientSecret");
+    });
+    if (usesDefaultClientId && usesDefaultClientSecret) break;
+  }
+  if (!usesDefaultClientId && !usesDefaultClientSecret) return;
+
+  const { env } = await import("@vite-hub/env/vite");
+  const fields: Record<string, unknown> = {};
+  if (usesDefaultClientId) fields.clientId = env({ optional: true, source: env.source("GOOGLE_CLIENT_ID", { canonical: false }), description: "The OAuth client ID of the Google Cloud project that google() Connections sign in with." });
+  if (usesDefaultClientSecret) fields.clientSecret = env({ optional: true, secret: true, source: env.source("GOOGLE_CLIENT_SECRET", { canonical: false }), description: "The OAuth client secret of the Google Cloud project that google() Connections sign in with." });
+  return fields;
 }
 
 export function hubConnections(options: ConnectionsVitePluginOptions = {}): ConnectionsVitePlugin {
@@ -320,10 +377,13 @@ export function hubConnections(options: ConnectionsVitePluginOptions = {}): Conn
       const generatedDir = resolve(root, ".vitehub", "nitro", "connections");
       nitroRegistryFile = resolve(generatedDir, "registry.ts");
       const handlerFile = resolve(generatedDir, "handler.ts");
-      await writeFileIfChanged(
-        nitroRegistryFile,
-        renderRegistry(discoverConnectionDefinitions({ rootDir: root, serverDirs }), database, activityRetention, databaseName),
-      );
+      const discovered = discoverConnectionDefinitions({ rootDir: root, serverDirs });
+      await writeFileIfChanged(nitroRegistryFile, renderRegistry(discovered, database, activityRetention, databaseName));
+      const googleEnv = await googleServerEnv(discovered);
+      if (googleEnv) {
+        const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER);
+        Reflect.set(config, VITEHUB_ENV_SERVER, { ...isPlainObject(contributed) ? contributed : {}, google: googleEnv });
+      }
 
       const nitroInput: unknown = Reflect.get(config, "nitro");
       const nitro = v.parse(

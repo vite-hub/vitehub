@@ -271,8 +271,8 @@ describe("Channel trigger tasks", () => {
 
       if (mode === "run") await runAgentTrigger(agent, runtime, "tickets.opened", {})
       else {
-        const stream = await streamAgentTrigger(agent, runtime, "tickets.opened", {})
-        // SAFETY: This Driver returns an async generator, so streaming yields an async iterable.
+        const stream = await streamAgentTrigger(agent, runtime, "tickets.opened", {}, { output: "events" })
+        expect(stream).not.toBeInstanceOf(Response)
         for await (const _event of stream as AsyncIterable<unknown>) {}
       }
 

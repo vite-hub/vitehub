@@ -4,20 +4,29 @@ import { memoryAdapter } from "better-auth/adapters/memory"
 import { createRequestLogger, initLogger } from "evlog"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createAuthForRequest, handleAuthRequest, resetAuth, withAuth } from "../src/internal/server.ts"
+import { defineAuth } from "../src/definition.ts"
+import { createAuth, createAuthForRequest, handleAuthRequest, resetAuth, useAuth, withAuth } from "../src/internal/server.ts"
 import { mcpOAuth } from "../src/mcp.ts"
 import { setAuthResponseOutcome } from "../src/request-log.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
 import { requestEvent } from "./request-event.ts"
 
-import type { AuthRuntimeOptions } from "../src/types.ts"
+import type { AuthDefinition, AuthRuntimeOptions } from "../src/types.ts"
+
+const app = vi.hoisted(() => ({ definition: undefined as AuthDefinition | undefined }))
+vi.mock("#vitehub/auth/definition", () => ({
+  get default() { return app.definition },
+  getAuthApp: () => undefined,
+}))
 
 const origin = "https://shop.example"
 const credentials = { email: "ada@shop.example", password: "passwordpassword" }
 
 afterEach(() => {
   resetAuth()
+  app.definition = undefined
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
   vi.unstubAllGlobals()
 })
 
@@ -256,5 +265,37 @@ describe("Auth outcomes on the request's wide event", () => {
     await expect(handleAuthRequest(definition, post("/api/auth/sign-in/email", credentials))).resolves.toMatchObject({ status: 401 })
     await expect(handleAuthRequest(definition, event("/api/auth/callback/github?code=provider-code&state=forged-state"))).resolves.toMatchObject({ status: 302 })
     await expect(withAuth(() => "orders", definition)(post("/api/orders", {}))).resolves.toMatchObject({ status: 401 })
+  })
+})
+
+describe("Better Auth's base URL warning", () => {
+  const warning = ["warn", expect.stringContaining("Base URL is not set")]
+
+  it.each([true, false])("still warns without a request (development: %s)", async (development) => {
+    vi.stubGlobal("__VITEHUB_AUTH_DEV__", development)
+    const log = vi.fn()
+    const auth = createAuth(createDefinition({ baseURL: undefined, logger: { log } }))
+    await auth.$context
+    expect(log.mock.calls).toContainEqual(warning)
+  })
+
+  it.each([undefined, "https://configured.example"])("uses the configured URL (%s) or each development request origin", async (configuredUrl) => {
+    vi.stubGlobal("__VITEHUB_AUTH_DEV__", true)
+    vi.stubEnv("BETTER_AUTH_URL", configuredUrl)
+    vi.stubEnv("BETTER_AUTH_SECRET", "abcdefghijklmnopqrstuvwxyz0123456789")
+    const sendResetPassword = vi.fn<(data: { url: string }) => Promise<void>>().mockResolvedValue(undefined)
+    const log = vi.fn()
+    app.definition = defineAuth({ database: "memory", emailAndPassword: { enabled: true, sendResetPassword }, logger: { log } })
+    await useAuth(new Request(origin)).api.signUpEmail({ body: { ...credentials, name: "Ada" } })
+
+    for (const requestOrigin of [origin, "http://localhost:4000"]) {
+      await useAuth(new Request(requestOrigin)).api.requestPasswordReset({ body: { email: credentials.email } })
+    }
+
+    expect(sendResetPassword.mock.calls.map(([{ url }]) => url.split("/reset-password/")[0])).toEqual([
+      `${configuredUrl ?? origin}/api/auth`,
+      `${configuredUrl ?? "http://localhost:4000"}/api/auth`,
+    ])
+    expect(log.mock.calls).not.toContainEqual(warning)
   })
 })

@@ -4,6 +4,7 @@ import type { ViteHubContext } from "@vite-hub/runtime/internal/h3"
 import type { Auth, BetterAuthOptions, DBAdapter, Session, User } from "better-auth"
 import type { AuthEventsConfiguration } from "./events.ts"
 import type { AuthPages } from "./nuxt-types.ts"
+import type { AuthRole } from "./roles.ts"
 import type { AuthConsoleOptions } from "./console-types.ts";
 import type { AuthPreset } from "./presets.ts"
 import type { AuthSchemaOptions } from "./table-specs.ts"
@@ -97,6 +98,8 @@ export interface AuthSignInConfiguration {
 export interface AuthAccessRouteConfiguration {
   authorize?: AuthAccessAuthorize
   method?: string
+  /** The role, or one of the roles, that `user.role` must have. A signed-in user without it gets `403`. `authorize` runs after it. */
+  role?: AuthRole
   route: string
 }
 
@@ -108,7 +111,9 @@ export type AuthAccessAuthorize<TEvent = ViteHubContext> = AccessAuthorize<TEven
 
 /** The Session and user that the app's Auth Definition returns, with the fields of its plugins and `additionalFields`. */
 type RegisteredSession<TRegistry> = RegisteredAuth<TRegistry>["$Infer"]["Session"]
-type GuardSession<TSession> = Pick<TSession, Extract<keyof TSession, keyof Session>> & Partial<Omit<TSession, keyof Session>>
+type GuardSession<TSession> = TSession extends object
+  ? Pick<TSession, Extract<keyof TSession, keyof Session>> & Partial<Omit<TSession, keyof Session>>
+  : never
 
 /**
  * The checked request, Session, and user that a guarded handler receives. Only Auth guards create it.
@@ -253,8 +258,11 @@ export interface DiscoveredAuthDefinition {
 }
 
 export interface ResolvedAuthAccessRoute {
+  /** `authorize` is set, so a request needs the Definition's callback at runtime. */
   authorize?: true
   method?: string
+  /** `role` is set, so a request needs the Definition's role at runtime. */
+  role?: true
   route: string
 }
 

@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { createSSRApp, defineComponent, h } from "vue"
+import { renderToString } from "vue/server-renderer"
 
 import { consoleProject, isRemoteProject, setConsoleProject } from "../src/console/runtime/client/project.ts"
 import { consoleAuthorAvatarUrl, consoleProjectBuildOf, consoleProjectProblem, probeConsoleProject } from "../src/console/runtime/client/project-link.ts"
-import { consoleProjectHost, consoleProjectsStorageKey, createConsoleProjectStore, memoryProjectStorage, normalizeProjectUrl } from "../src/console/runtime/client/projects.ts"
+import { consoleProjectHost, consoleProjectsStorageKey, createConsoleProjectStore, memoryProjectStorage, normalizeProjectUrl, orderSwitcherProjects } from "../src/console/runtime/client/projects.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { operationRpcFetch, operationRpcRequest } from "../../internal/test-utils/operation-rpc.ts"
 
@@ -65,6 +67,22 @@ describe("project URLs", () => {
 
   it("shows the host and mount", () => {
     expect(consoleProjectHost({ url: "https://app.example.com/portal" })).toBe("app.example.com/portal")
+  })
+})
+
+describe("app switcher order", () => {
+  const apps = ["Strata", "loadsheet.dev", "Brief", "Wiki", "Bot", "Sorted", "Agent", "Docs"].map((name, index) => ({ id: `p-${index}`, name }))
+
+  it("puts the starred apps first, then the others, each by name", () => {
+    const { favorites, others } = orderSwitcherProjects(apps, ["p-3", "gone", "p-0"], app => app.name)
+    expect(favorites.map(app => app.name)).toEqual(["Strata", "Wiki"])
+    expect(others.map(app => app.name)).toEqual(["Agent", "Bot", "Brief", "Docs", "loadsheet.dev", "Sorted"])
+  })
+
+  it("lists every app by name when none is starred", () => {
+    const { favorites, others } = orderSwitcherProjects(apps.slice(0, 3), [], app => app.name)
+    expect(favorites).toEqual([])
+    expect(others.map(app => app.name)).toEqual(["Brief", "loadsheet.dev", "Strata"])
   })
 })
 
@@ -175,6 +193,19 @@ describe("project.get probe", () => {
   })
 
   it.each([
+    [404, { code: "CONSOLE_NOT_FOUND", message: "Console operation not found." }, "unconfigured", "This project runs an older vite-hub."],
+    [404, { code: "NOT_FOUND", message: "The app answered 404." }, "unconfigured", "No ViteHub app answers at https://app.example.com."],
+    [401, { code: "CONSOLE_SIGNATURE_ORIGIN", message: "The request was signed for another origin." }, "unconfigured", "The request was signed for another origin."],
+    [502, { code: "CONSOLE_FORWARD_UNREACHABLE" }, "unreachable", "app.example.com did not answer this Console."],
+  ] as const)("keeps the app's %s diagnostic in a connection check", async (status, answer, appStatus, message) => {
+    vi.stubGlobal("fetch", async () => Response.json({ answer, linked: false, status }))
+    const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
+    const checked = await checkConsoleAccountProject("p-1")
+    expect(checked.status).toBe(appStatus)
+    expect(checked.probe && consoleProjectProblem(checked.probe, { host: "app.example.com", url: "https://app.example.com" }).message).toContain(message)
+  })
+
+  it.each([
     { section: "comments", comments: {} },
     { section: "logs", comments: undefined },
   ])("uses the $section section to check Comments availability when there is no count", async ({ section, comments }) => {
@@ -198,7 +229,7 @@ describe("project.get probe", () => {
     expect(await probeConsoleProject(target, { fetch: json(401, signatureRejection, { "www-authenticate": "VitehubSignature realm=\"vitehub-console\"" }) })).toMatchObject({ kind: "signed", code: "CONSOLE_KEY_UNKNOWN" })
     expect(await probeConsoleProject(target, { fetch: json(401, { message: "Sign in." }) })).toEqual({ kind: "signed", code: "CONSOLE_SIGNATURE_INVALID", message: "Sign in." })
     expect(consoleProjectProblem({ kind: "signed", code: "CONSOLE_SIGNATURE_MISSING" }, { host: "app.example.com", url: "https://app.example.com" }).message)
-      .toBe("app.example.com refused the signature of this Console. Set the VITEHUB_CONSOLE_KEY_<NAME> line that the Console shows for this app.")
+      .toBe("This app takes only signed Console requests, and this request is not signed.")
   })
 
   it("reads a fetch TypeError as unreachable", async () => {
@@ -206,6 +237,11 @@ describe("project.get probe", () => {
     expect(probe).toEqual({ kind: "unreachable" })
     expect(consoleProjectProblem({ kind: "unreachable" }, { host: "app.example.com/portal", url: "https://app.example.com/portal" }).message)
       .toBe("app.example.com/portal did not answer this Console. Check that the app is online at https://app.example.com/portal.")
+  })
+
+  it("reads the Console server's answer for an app that did not answer as unreachable", async () => {
+    const answer = { code: "CONSOLE_FORWARD_UNREACHABLE", message: "The Console could not reach app.example.com.", ok: false, status: 502 }
+    expect(await probeConsoleProject(target, { fetch: json(502, answer) })).toEqual({ kind: "unreachable" })
   })
 
   it("lets an abort through", async () => {
@@ -232,25 +268,67 @@ describe("project.get probe", () => {
     // The fix stays its own field, so the Console shows it as its own paragraph.
     if (unset.kind !== "failed") throw new Error("expected a failed probe")
     expect(consoleProjectProblem(unset, { host: "app.example.com", url: "https://app.example.com" })).toEqual({
+      kind: "failed",
+      code: "CONSOLE_KEY_NOT_CONFIGURED",
       title: "app.example.com answered with an error",
       message: "The app needs a VITEHUB_CONSOLE_KEY_<NAME> variable in the server environment, and none is set.",
       fix: "Set VITEHUB_CONSOLE_KEY_<NAME>.",
+      docs: "https://vitehub.dev/docs/console/signed-requests",
     })
+  })
+
+  it("links the docs of every problem", () => {
+    const context = { host: "app.example.com", url: "https://app.example.com" }
+    const docs = (probe: Parameters<typeof consoleProjectProblem>[0]) => consoleProjectProblem(probe, context).docs
+    expect(docs({ kind: "signed", code: "CONSOLE_KEY_UNKNOWN" })).toBe("https://vitehub.dev/docs/console/get-started#link-a-deployed-app")
+    expect(docs({ kind: "missing" })).toBe("https://vitehub.dev/docs/console/get-started#link-a-deployed-app")
+    expect(docs({ kind: "protocol" })).toBe("https://vitehub.dev/docs/cli/project#update-vitehub-packages")
+    expect(docs({ kind: "unreachable" })).toBe("https://vitehub.dev/docs/console/limits-and-errors#fix-common-failures")
+    expect(docs({ kind: "failed", status: 403, code: "CONSOLE_ACCESS_DENIED" })).toBe("https://vitehub.dev/docs/console/access#who-can-call-the-endpoint")
+    expect(docs({ kind: "failed", status: 500, code: "OWNER_FAILED" })).toBe("https://vitehub.dev/docs/console/limits-and-errors#error-codes")
   })
 })
 
 describe("account Console", () => {
   const linked = { id: "p-1", url: "https://app.example.com/portal", label: "Docs", publicKey: "a".repeat(43), keyVariable: "VITEHUB_CONSOLE_KEY_CONSOLE_P1" }
 
-  async function account(fetch: (url: string, init: RequestInit) => Promise<Response>) {
+  async function account(fetch: (url: string, init: RequestInit) => Promise<Response>, project: { id: string, url: string, label: string | null, publicKey: string, keyVariable: string } = linked) {
     vi.stubGlobal("fetch", operationRpcFetch(fetch))
     const module = await import("../src/console/runtime/client/project-session.ts")
     const storage = memoryProjectStorage()
-    storage.setItem(consoleProjectsStorageKey, JSON.stringify({ active: linked.id, projects: [{ id: linked.id, url: linked.url, label: linked.label }] }))
+    storage.setItem(consoleProjectsStorageKey, JSON.stringify({ active: project.id, projects: [{ id: project.id, url: project.url, label: project.label }] }))
     const state = module.startConsoleProjects({ base: "", home: "/", mode: "account", navigate: vi.fn(), pageOrigin: "https://console.example.com", storage })
-    state.account.value = { user: { id: "u", name: "Ada", email: "ada@example.com" }, hasEmail: true, teams: [{ id: "t", name: "Personal", slug: "personal-u" }], teamId: "t", roles: ["owner"], projects: [linked] }
+    state.account.value = { user: { id: "u", name: "Ada", email: "ada@example.com" }, hasEmail: true, teams: [{ id: "t", name: "Personal", slug: "personal-u" }], teamId: "t", roles: ["owner"], projects: [project] }
     return { module, state }
   }
+
+  it("leaves the Env values page of the team when switching to an app", async () => {
+    const { module, state } = await account(async () => Response.json(projectGet))
+    state.gate.value = { kind: "home", page: "env-values" }
+    module.switchConsoleProject(linked.id)
+    expect(state.navigate).toHaveBeenCalledWith(`/?app=${linked.id}`)
+  })
+
+  it("carries the Invite action through app navigation and consumes it on Members", async () => {
+    const { module, state } = await account(async () => Response.json(projectGet))
+    vi.stubGlobal("fetch", withAccount(() => state.account.value, async () => Response.json(projectGet)))
+    state.gate.value = { kind: "ready" }
+    module.showConsoleAccountPage("team", "invite")
+    expect(state.navigate).toHaveBeenCalledWith("/team?invite=1")
+    expect(module.consoleInviteRequested.value).toBe(false)
+
+    const boot = { home: "/", navigate: vi.fn(), pageOrigin: "https://console.example.com", pathname: "/team", showPath: vi.fn() }
+    expect(await module.startConsoleAccount({ ...boot, search: "?invite=1" })).toBe("/team")
+    expect(module.useConsoleProjects().gate.value).toEqual({ kind: "home", page: "team" })
+    expect(module.consoleInviteRequested.value).toBe(true)
+
+    await module.startConsoleAccount(boot)
+    expect(module.consoleInviteRequested.value).toBe(false)
+    module.showConsoleAccountPage("team", "invite")
+    expect(module.consoleInviteRequested.value).toBe(true)
+    module.showConsoleAccountPage("team")
+    expect(module.consoleInviteRequested.value).toBe(false)
+  })
 
   it("opens the page of a hostedConsoleUrl() link in the app of the team with that URL", async () => {
     const { consoleOpenLink } = await import("../src/console/runtime/client/project-session.ts")
@@ -498,6 +576,86 @@ describe("account Console", () => {
     expect(stored.get("vitehub-console:account-project:t")).toBe("p-1")
   })
 
+  it("reopens the app of this tab after a reload, when another tab opened another app since", async () => {
+    const storageOf = (map: Map<string, string>) => ({ getItem: (key: string) => map.get(key) ?? null, setItem: (key: string, value: string) => void map.set(key, value) })
+    const browser = new Map([["vitehub-console:account-project:t", "p-2"]])
+    const tab = new Map([["vitehub-console:account-project:t", "p-1"]])
+    vi.stubGlobal("localStorage", storageOf(browser))
+    vi.stubGlobal("sessionStorage", storageOf(tab))
+    const other = { ...linked, id: "p-2", url: "https://other.example.com", label: "Shop" }
+    const session = { user: { id: "u", name: "Ada", email: "ada@example.com", image: null }, hasEmail: true, teams: [], teamId: "t", roles: ["owner"], projects: [other, linked] }
+    vi.stubGlobal("fetch", vi.fn(operationRpcFetch(async (url: string) => url === "/api/account" ? Response.json(session) : Response.json(projectGet))))
+    const module = await import("../src/console/runtime/client/project-session.ts")
+    await module.startConsoleAccount({ boot: "app", home: "/", navigate: vi.fn(), pageOrigin: "https://console.example.com", pathname: "/", search: "", showPath: () => {} })
+    expect(module.useConsoleProjects().current.value?.id).toBe("p-1")
+
+    await module.startConsoleAccount({ boot: "app", home: "/", navigate: vi.fn(), pageOrigin: "https://console.example.com", pathname: "/", search: "?app=p-2", showPath: () => {} })
+    expect(tab.get("vitehub-console:account-project:t")).toBe("p-2")
+    expect(browser.get("vitehub-console:account-project:t")).toBe("p-2")
+  })
+
+  describe("with a saved app", () => {
+    const key = "vitehub-console:account-project:t"
+    const other = { ...linked, id: "p-2", url: "https://other.example.com", label: "Shop" }
+
+    async function bootAccount(tabId: string, setItem: Storage["setItem"], getItem = () => tabId) {
+      const browser = new Map([[key, linked.id]])
+      vi.stubGlobal("localStorage", { getItem: (key: string) => browser.get(key) ?? null, setItem: (key: string, value: string) => void browser.set(key, value) })
+      vi.stubGlobal("sessionStorage", { getItem, setItem })
+      const session = { user: { id: "u", name: "Ada", email: "ada@example.com", image: null }, hasEmail: true, teams: [], teamId: "t", roles: ["owner"], projects: [other, linked] }
+      vi.stubGlobal("fetch", withAccount(() => session, async () => Response.json(projectGet)))
+      const module = await import("../src/console/runtime/client/project-session.ts")
+      const navigate = vi.fn()
+      const boot = (search = "") => module.startConsoleAccount({ boot: "app", home: "/", navigate, pageOrigin: "https://console.example.com", pathname: "/", search, showPath: () => {} })
+      return { module, browser, navigate, boot }
+    }
+
+    const fullTab = () => { throw new DOMException("Tab storage is full", "QuotaExceededError") }
+
+    it("honors an app link and saves it to browser storage when tab storage is full", async () => {
+      const { module, browser, boot } = await bootAccount(linked.id, fullTab)
+      await boot("?app=p-2")
+      expect(module.useConsoleProjects().current.value?.id).toBe(other.id)
+      expect(browser.get(key)).toBe(other.id)
+    })
+
+    it.each(["switchConsoleProject", "openAccountProject"] as const)("carries the explicit choice through %s when tab storage is full", async (open) => {
+      const { module, browser, navigate, boot } = await bootAccount(linked.id, fullTab)
+      await boot()
+      await module.openConsoleProject()
+      expect(module.useConsoleProjects().gate.value.kind).toBe("ready")
+      module[open](other.id)
+      expect(navigate).toHaveBeenCalledWith("/?app=p-2")
+      expect(browser.get(key)).toBe(other.id)
+      await boot("?app=p-2")
+      expect(module.useConsoleProjects().current.value?.id).toBe(other.id)
+    })
+
+    it("uses the browser preference if the saved tab app has been unlinked", async () => {
+      const { module, boot } = await bootAccount("unlinked", vi.fn())
+      await boot()
+      expect(module.useConsoleProjects().current.value?.id).toBe(linked.id)
+    })
+
+    it("uses the browser preference if tab storage cannot be read", async () => {
+      const { module, boot } = await bootAccount(linked.id, vi.fn(), () => { throw new DOMException("Tab storage is blocked", "SecurityError") })
+      await boot()
+      expect(module.useConsoleProjects().current.value?.id).toBe(linked.id)
+    })
+  })
+
+  it("keeps the starred apps of each team in this browser", async () => {
+    const stored = new Map<string, string>([["vitehub-console:favorite-projects:other", "not json"]])
+    vi.stubGlobal("localStorage", { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) })
+    const module = await import("../src/console/runtime/client/project-session.ts")
+    expect(module.toggleFavoriteAccountProject("t", "p-1")).toEqual(["p-1"])
+    expect(module.toggleFavoriteAccountProject("t", "p-2")).toEqual(["p-1", "p-2"])
+    expect(module.toggleFavoriteAccountProject("t", "p-1")).toEqual(["p-2"])
+    expect(module.favoriteAccountProjects("t")).toEqual(["p-2"])
+    expect(module.favoriteAccountProjects("other")).toEqual([])
+    expect(module.favoriteAccountProjects(undefined)).toEqual([])
+  })
+
   it("sends the project's calls to the Console server, with the page cookies and no token", async () => {
     const fetch = vi.fn(json(200, { ok: true, value: { protocol: 1, name: "Docs", operations: [], sections: [] } }))
     const { module, state } = await account(fetch)
@@ -518,12 +676,27 @@ describe("account Console", () => {
     await module.openConsoleProject()
     expect(state.info.value?.name).toBe("vitehub-docs")
     expect(module.consoleProjectDisplayName(linked)).toBe("Docs")
-    expect(module.consoleOpenProjectName("vitehub-docs")).toBe("Docs")
     const { useConsoleApp } = await import("../src/console/runtime/client/app-identity.ts")
-    expect(useConsoleApp().value.name).toBe("Docs")
+    expect(useConsoleApp().value).toMatchObject({ name: "Docs", nameSource: "label" })
     // Without a label, the reported name, then the host.
     expect(module.consoleProjectDisplayName({ ...linked, label: null })).toBe("vitehub-docs")
     expect(module.consoleProjectDisplayName({ id: "p-2", label: null, url: "https://other.example.com" })).toBe("other.example.com")
+  })
+
+  it("says that the app reports the name when its link has no label, and that the address is shown without a name", async () => {
+    const unlabeled = { ...linked, label: null }
+    const { module, state } = await account(json(200, { ok: true, value: { protocol: 1, name: "vitehub-docs", operations: [], sections: [] } }), unlabeled)
+    await module.openConsoleProject()
+    const { setConsoleNavigationName, useConsoleApp } = await import("../src/console/runtime/client/app-identity.ts")
+    const app = useConsoleApp()
+    expect(app.value).toMatchObject({ name: "vitehub-docs", nameSource: "app" })
+    state.info.value = undefined
+    expect(app.value).toMatchObject({ name: "vitehub-docs", nameSource: "app" })
+    state.names.value = {}
+    expect(app.value.name).toBe("app.example.com/portal")
+    expect(app.value.nameSource).toBeUndefined()
+    setConsoleNavigationName("from-navigation")
+    expect(app.value).toMatchObject({ name: "from-navigation", nameSource: "app" })
   })
 
   it("renames an app", async () => {
@@ -551,19 +724,52 @@ describe("account Console", () => {
     expect(transport.projectUrl("/_vitehub/rpc")).toBe("/p/p-1/_vitehub/rpc")
   })
 
-  it("shows the variable to set while the project has no public key for the link, or another one, or no Console yet", async () => {
-    for (const answer of [
-      json(500, { code: "CONSOLE_KEY_NOT_CONFIGURED", message: "not set", ok: false, status: 500 }),
-      // An app without `console: true` answers the Console route with its 404 page.
-      operationRpcFetch(async () => new Response("<!doctype html><title>404</title>", { headers: { "content-type": "text/html" }, status: 404 })),
-      json(401, { code: "CONSOLE_KEY_UNKNOWN", message: "unknown", ok: false, status: 401 }),
-      json(401, { code: "CONSOLE_SIGNATURE_INVALID", message: "refused", ok: false, status: 401 }),
-    ]) {
-      const { module, state } = await account(answer)
-      await module.openConsoleProject()
-      expect(state.gate.value).toEqual({ kind: "setup", project: linked })
-      vi.resetModules()
-    }
+  it.each([
+    ["CONSOLE_KEY_NOT_CONFIGURED", json(500, { code: "CONSOLE_KEY_NOT_CONFIGURED", message: "not set", ok: false, status: 500 }), "set the"],
+    ["CONSOLE_KEY_MALFORMED", json(500, { code: "CONSOLE_KEY_MALFORMED", message: "malformed", ok: false, status: 500 }), "replace the"],
+    ["console: true", operationRpcFetch(async () => new Response("<!doctype html><title>404</title>", { headers: { "content-type": "text/html" }, status: 404 })), "redeploy the app"],
+    ["console: true", operationRpcFetch(async () => new Response("error code: 1042", { status: 404 })), "redeploy the app"],
+    ["CONSOLE_KEY_UNKNOWN", json(401, { code: "CONSOLE_KEY_UNKNOWN", message: "unknown", ok: false, status: 401 }), "set the"],
+    ["CONSOLE_SIGNATURE_INVALID", json(401, { code: "CONSOLE_SIGNATURE_INVALID", message: "refused", ok: false, status: 401 }), "replace the"],
+  ] as const)("renders linked app setup for %s", async (diagnostic, answer, instruction) => {
+    const { module, state } = await account(answer)
+    await module.openConsoleProject()
+    const gate = state.gate.value
+    expect(gate).toMatchObject({ kind: "setup", project: linked })
+    if (gate.kind !== "setup") throw new Error("Expected linked app setup")
+    const { default: ConsoleAccountSetup } = await import("../src/console/runtime/components/console-account-setup.vue")
+    const app = createSSRApp(ConsoleAccountSetup, { project: gate.project, problem: gate.problem })
+    app.component("UButton", defineComponent({ props: { label: String }, setup: props => () => h("button", props.label) }))
+    app.component("UModal", { render: () => null })
+    const html = await renderToString(app)
+    const prompt = /data-slot="copy-prompt-text">([^<]*)<\/p>/.exec(html)?.[1]
+    expect(prompt).toContain(diagnostic)
+    expect(prompt).toContain(instruction)
+    expect(prompt).toContain(gate.problem?.kind === "missing" ? linked.keyVariable : "VITEHUB_CONSOLE_KEY_&lt;NAME&gt;")
+    expect(prompt).not.toContain(linked.publicKey)
+    expect(html).toContain("Copy prompt")
+    expect(html).toContain('aria-label="Copy the variable"')
+    expect(html).toContain(`${linked.keyVariable}=${linked.publicKey}`)
+    expect(html).toContain("Check connection")
+    if (diagnostic === "console: true") expect(html).toContain(`No ViteHub app answers at ${linked.url}.`)
+  })
+
+  it.each([
+    [404, "CONSOLE_PROJECT_NOT_FOUND", "There is no such project, or VITEHUB_CONSOLE_SECRET changed since it was linked.", "Cannot open the project link", undefined],
+    [401, "CONSOLE_SIGNATURE_ORIGIN", "The request was signed for another origin.", "app.example.com/portal takes signed requests only", "VITEHUB_PUBLIC_URL"],
+    [401, "CONSOLE_SIGNATURE_STALE", "The request expired.", "app.example.com/portal takes signed requests only", "Sync the clock"],
+  ] as const)("keeps the diagnostic for %s %s instead of showing key setup", async (status, code, message, title, fix) => {
+    const { module, state } = await account(json(status, { code, message, ok: false, status }))
+    await module.openConsoleProject()
+    const gate = state.gate.value
+    expect(gate).toMatchObject({ kind: "problem", problem: { code, message, title } })
+    if (gate.kind === "problem" && fix) expect(gate.problem.fix).toContain(fix)
+  })
+
+  it("shows why an app did not answer instead of the setup step", async () => {
+    const { module, state } = await account(json(502, { code: "CONSOLE_FORWARD_UNREACHABLE", message: "The Console could not reach app.example.com.", ok: false, status: 502 }))
+    await module.openConsoleProject()
+    expect(state.gate.value).toMatchObject({ kind: "problem", problem: { title: "Cannot reach app.example.com/portal" } })
   })
 
   it("keeps the problem page when the app's server fails with a page that is not JSON", async () => {
@@ -580,6 +786,7 @@ describe("account Console", () => {
   })
 
   it("shows an account page in place before a project opens, and loads it from an open project", async () => {
+    vi.stubGlobal("sessionStorage", { setItem: vi.fn() })
     const { module, state } = await account(json(200, { ok: true, value: { protocol: 1, name: "Docs", operations: [], sections: [] } }))
     state.gate.value = { kind: "empty" }
     module.showConsoleAccountPage("team")
@@ -607,7 +814,25 @@ describe("account Console", () => {
     expect(module.useConsoleProjects().gate.value).not.toEqual(expect.objectContaining({ kind: "home" }))
   })
 
-  describe.each(["home", "team", "team-settings", "env", "settings"] as const)("while %s is selected", (page) => {
+  it("opens the app's Env section at /env, and the team's Env values at /env-values", async () => {
+    const session = { user: { id: "u", name: "Ada", email: "ada@example.com" }, hasEmail: true, teams: [{ id: "t", name: "Personal", slug: "personal-u" }], teamId: "t", roles: ["owner"], projects: [linked] }
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(session)))
+    const module = await import("../src/console/runtime/client/project-session.ts")
+    const boot = { home: "/", navigate: vi.fn(), pageOrigin: "https://console.example.com", search: "", showPath: () => {} }
+    await module.startConsoleAccount({ ...boot, pathname: "/env" })
+    expect(module.useConsoleProjects().gate.value).not.toEqual(expect.objectContaining({ kind: "home" }))
+    await module.startConsoleAccount({ ...boot, pathname: "/env-values" })
+    expect(module.useConsoleProjects().gate.value).toEqual({ kind: "home", page: "env-values" })
+  })
+
+  it("names no account page like a section of an app, so a page load opens what a click opened", async () => {
+    const { consoleAccountPages } = await import("../src/console/runtime/client/project-session.ts")
+    const { consoleBuiltinSectionIds } = await import("../src/console/runtime/sections.ts")
+    const appPaths = [...consoleBuiltinSectionIds, "app-settings", "auth", "comments", "connections", "content", "email", "forms", "queues", "rate-limits", "schedules", "served-skills", "webhooks", "workflows", "workspaces"]
+    expect(consoleAccountPages.filter(page => appPaths.includes(page))).toEqual([])
+  })
+
+  describe.each(["home", "team", "team-settings", "env-values", "settings"] as const)("while %s is selected", (page) => {
     it.each([200, 401])("ignores a late %s app response", async (status) => {
       const pending = pendingResponse()
       const { module, state } = await account(() => pending.promise)
@@ -635,7 +860,9 @@ describe("account Console", () => {
     pending.resolve(Response.json(status === 200 ? projectGet : signatureRejection, { status }))
     await opening
 
-    expect(state.gate.value).toEqual(status === 200 ? { kind: "ready" } : { kind: "setup", project: linked })
+    expect(state.gate.value).toMatchObject(status === 200 ? { kind: "ready" } : {
+      kind: "setup", project: linked, problem: { kind: "signed", code: "CONSOLE_KEY_UNKNOWN" },
+    })
   })
 })
 

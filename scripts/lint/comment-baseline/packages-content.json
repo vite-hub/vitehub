@@ -51,7 +51,6 @@
   "packages/content/test/cli-head.test.ts": 4,
   "packages/content/test/cli.test.ts": 27,
   "packages/content/test/console.test.ts": 33,
-  "packages/content/test/content.test.ts": 1,
   "packages/content/test/documents.test.ts": 20,
   "packages/content/test/editor.test.ts": 4,
   "packages/content/test/error-fixes-plain.test.ts": 2,

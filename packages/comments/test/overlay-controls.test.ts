@@ -58,3 +58,73 @@ it("toggles pin visibility only once while Shift+C is held", async () => {
     cleanup?.()
   }
 })
+
+it.each([false, true])("handles Shift+C during Highlight (pill folded: %s)", async (folded) => {
+  await serveComments({ identify: () => author, storeAttachment: file => `files/${file.name}` })
+  const tools = pageTools()
+  const { bar, pill } = tools
+  const { cleanup } = await startOverlay(tools)
+  const pageKey = vi.fn()
+  window.addEventListener("keydown", pageKey)
+  try {
+    await vi.waitFor(() => expect(tool(bar, "Highlight")).not.toBeNull())
+    tool(bar, "Highlight")!.click()
+    await vi.waitFor(() => expect(document.querySelector("vitehub-marker")).not.toBeNull())
+    pill.toggleAttribute("collapsed", folded)
+
+    press(document.body, "C", { shiftKey: true })
+    expect(document.querySelector("vitehub-marker")).not.toBeNull()
+    expect(pageKey).not.toHaveBeenCalled()
+
+    press(document.body, "Escape")
+    await vi.waitFor(() => expect(tool(bar, "Show comments")).not.toBeNull())
+  }
+  finally {
+    window.removeEventListener("keydown", pageKey)
+    cleanup?.()
+  }
+})
+
+it("leaves the letter keys to the page while the pill is folded, in any mode, and takes them first while it is open", async () => {
+  await serveComments({ identify: () => author })
+  const tools = pageTools()
+  const { bar, pill } = tools
+  const { cleanup } = await startOverlay(tools)
+  let pageKeys = 0
+  const pageKey = () => pageKeys++
+  window.addEventListener("keydown", pageKey)
+  const commentMode = () => document.documentElement.classList.contains("vitehub-comment-mode")
+  try {
+    await vi.waitFor(() => expect(tool(bar, "Comment on the page (C)")).not.toBeNull())
+    pill.setAttribute("collapsed", "")
+    press(document.body, "c")
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(pageKeys).toBe(1)
+    expect(commentMode()).toBe(false)
+    expect(tool(bar, "Comment on the page (C)")).not.toBeNull()
+
+    press(document.body, "C", { shiftKey: true })
+    await vi.waitFor(() => expect(tool(bar, "Show comments")).not.toBeNull())
+    expect(pageKeys).toBe(1)
+
+    pill.removeAttribute("collapsed")
+    press(document.body, "C", { shiftKey: true })
+    await vi.waitFor(() => expect(tool(bar, "Hide comments")).not.toBeNull())
+    press(document.body, "c")
+    await vi.waitFor(() => expect(commentMode()).toBe(true))
+    expect(tool(bar, "Stop commenting (C)")).not.toBeNull()
+    expect(pageKeys).toBe(1)
+
+    pill.setAttribute("collapsed", "")
+    press(document.body, "c")
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(pageKeys).toBe(2)
+    expect(commentMode()).toBe(true)
+    press(document.body, "Escape")
+    await vi.waitFor(() => expect(commentMode()).toBe(false))
+  }
+  finally {
+    window.removeEventListener("keydown", pageKey)
+    cleanup?.()
+  }
+})

@@ -8,7 +8,7 @@ icon: i-lucide-messages-square
 
 This block combines a session list, [`ChatSession`](/docs/ui/chat-session), and [`PromptInput`](/docs/ui/prompt-input) with attachments. Select a session, send a message, or attach a log file. The sessions and replies are fake. No model runs and no requests leave the page.
 
-::example{name="ChatAppBlock" flush reset height=36}
+::example{name="ChatAppBlock" kit flush reset height=36}
 ::
 
 Below 42rem wide, the session list moves above the chat. Sending, stopping, and switching sessions all work in the preview.
@@ -20,7 +20,7 @@ Move the chat pane into a child component keyed by the session ID, so each sessi
 ```vue [SessionPane.vue]
 <script setup lang="ts">
 import { useChat } from "@ai-sdk/vue";
-import type { PromptInputSubmit, ViteHubUISession } from "vite-hub/ui";
+import type { PromptInputSubmitEvent, ViteHubUISession } from "vite-hub/ui";
 import type { FileUIPart } from "ai";
 
 const props = defineProps<{ session: ViteHubUISession }>();
@@ -31,7 +31,7 @@ const { messages, status, sendMessage, stop } = useChat({
 const input = ref("");
 const files = ref<FileUIPart[]>([]);
 
-function submit({ text, files: attached }: PromptInputSubmit) {
+function submit({ text, files: attached }: PromptInputSubmitEvent) {
   sendMessage({ text, files: [...attached] });
   input.value = "";
   files.value = [];

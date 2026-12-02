@@ -5,6 +5,7 @@ import type { SandboxTaskExecutionProvider } from './task-sandbox'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
 
 export interface ResolvedTaskSandbox {
+  check?: (signal?: AbortSignal) => Promise<void>
   provider: SandboxTaskExecutionProvider
   resolveSandbox: (requirements: readonly string[]) => Promise<Sandbox>
   sandboxId?: string

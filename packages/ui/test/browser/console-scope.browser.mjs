@@ -10,6 +10,7 @@ import { chromium } from "playwright-core"
 import { createServer } from "vite"
 import { vitehubTheme } from "../../src/theme.ts"
 import { inlineWebCss, scopeStyles } from "../../../kit/scripts/styles.ts"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 // Load the real Console stylesheet, without adding tokens.css to the fixture.
 const root = fileURLToPath(new URL("../../../../", import.meta.url))
@@ -47,7 +48,7 @@ const server = await createServer({
         res.end(await server.transformIndexHtml("/fixture", html))
       })
     } },
-    vue(),
+    registrySourceStyles(), vue(),
     nuxtUI({ autoImport: false, colorMode: false, components: false, dts: false, ui: { colors: vitehubTheme.colors } }),
   ],
   server: { host: "127.0.0.1", port: 0 },
