@@ -45,13 +45,15 @@ export async function* failOverGatewayKey(
   run: (attempt: GatewayKeyAttempt) => AsyncIterable<StreamEvent>,
 ): AsyncGenerator<StreamEvent> {
   const attempt: GatewayKeyAttempt = {}
-  for (let count = 0; ; count++) {
+  const pooled = hasGatewayKeyList(gateway)
+  let previousEvent: StreamEvent | undefined
+  for (;;) {
     let progressed = false
     let withheld: StreamEvent | undefined
     try {
       for await (const event of run(attempt)) {
         if (progressEvents.has(event.type)) progressed = true
-        if (event.type === "error" && !event.recoverable && !progressed && count === 0 && hasGatewayKeyList(gateway) && attempt.keyLabel) {
+        if (event.type === "error" && !event.recoverable && !progressed && pooled && attempt.keyLabel) {
           withheld = event
           continue
         }
@@ -62,11 +64,17 @@ export async function* failOverGatewayKey(
     }
     catch (error) {
       const label = attempt.keyLabel
-      if (count > 0 || progressed || !label || !hasGatewayKeyList(gateway) || !isKeyFailure(error)) throw error
-      coolDownAiGatewayKey(gateway, label, failureResetsAt(error) ?? Date.now() + aiGatewayKeyCoolDownMs)
+      const failedKey = pooled && !progressed && label && label !== attempt.avoid && isKeyFailure(error)
+      if (failedKey) coolDownAiGatewayKey(gateway, label, failureResetsAt(error) ?? Date.now() + aiGatewayKeyCoolDownMs)
+      if (!failedKey || attempt.avoid) {
+        const terminal = error === attempt.previous ? previousEvent : withheld
+        if (terminal) yield terminal
+        throw error
+      }
       attempt.avoid = label
       attempt.previous = error
       attempt.keyLabel = undefined
+      previousEvent = withheld
     }
   }
 }

@@ -85,7 +85,6 @@ function validBaseURL(name: string, route: string, url: unknown, fail: (message:
 }
 
 function isSecretInput(value: unknown): boolean {
-  if (Array.isArray(value)) return value.every(item => item === undefined || isSecretInput(item) && !Array.isArray(item))
   return typeof value === "string" || isResolver(value) || (isRecord(value) && typeof value.unseal === "function")
 }
 
@@ -113,7 +112,11 @@ export function normalizeAiGateway(value: unknown): AiGatewayDefinition {
   }
   if (!Object.keys(baseURL).length && Reflect.get(value, aiGatewayAsks) !== true) invalid(`Gateway "${name}" must set a baseURL for ${routes.map(item => `"${item}"`).join(", ")}.`)
   if (value.auth !== undefined && value.auth !== "bearer" && value.auth !== "x-api-key") invalid(`Gateway "${name}" auth must be "bearer" or "x-api-key".`)
-  if (value.apiKey !== undefined && !isSecretInput(value.apiKey)) invalid(`Gateway "${name}" apiKey must be a string, sealed secret, or resolver.`)
+  if (value.apiKey !== undefined && !(Array.isArray(value.apiKey)
+    ? value.apiKey.every(item => item === undefined || isSecretInput(item))
+    : isSecretInput(value.apiKey))) {
+    invalid(`Gateway "${name}" apiKey must be a string, sealed secret, resolver, or list of these values.`)
+  }
   if (value.apiKeyEnv !== undefined && (!Array.isArray(value.apiKeyEnv) || !value.apiKeyEnv.every(item => typeof item === "string" && environmentName.test(item)))) {
     invalid(`Gateway "${name}" apiKeyEnv must be a list of environment variable names.`)
   }

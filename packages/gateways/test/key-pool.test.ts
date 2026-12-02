@@ -66,4 +66,8 @@ describe("AI gateway key pool", () => {
     // @ts-expect-error A number is not a secret.
     expect(() => anthropic({ apiKey: [1] })).toThrow("apiKey must be")
   })
+
+  it("rejects key lists in headers", () => {
+    expect(() => anthropic({ headers: { "x-tenant": ["a", "b"] as never } })).toThrow('header "x-tenant" must be')
+  })
 })

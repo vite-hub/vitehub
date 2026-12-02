@@ -914,9 +914,14 @@ describe("Provider Agent Driver", () => {
       const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b", "key-c") }), provider: "claude-code" })
       runtime("pool-twice", [limited("pool-twice")])
       runtime("pool-twice", [limited("pool-twice")])
-      runtime("pool-twice", answered("pool-twice"))
       await expect(collect(await adapter.stream!(context("pool-twice") as never))).rejects.toThrow("usage limit")
       expect(createProviderRuntime).toHaveBeenCalledTimes(2)
+
+      runtime("pool-twice-next", answered("pool-twice-next"))
+      runtime("pool-twice-later", answered("pool-twice-later"))
+      await collect(await adapter.stream!(context("pool-twice-next") as never))
+      await collect(await adapter.stream!(context("pool-twice-later") as never))
+      expect([0, 1, 2, 3].map(launchedKey)).toEqual(["key-a", "key-b", "key-c", "key-c"])
     })
 
     it("does not run again when no other key can serve", async () => {
@@ -924,9 +929,15 @@ describe("Provider Agent Driver", () => {
       const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", undefined) }), provider: "claude-code" })
       runtime("pool-single", [limited("pool-single")])
       runtime("pool-single", answered("pool-single"))
-      await expect(collect(await adapter.stream!(context("pool-single") as never))).rejects.toThrow("usage limit")
+      const events: StreamEvent[] = []
+      const output = async () => {
+        for await (const item of await adapter.stream!(context("pool-single") as never)) events.push(item)
+      }
+      await expect(output()).rejects.toThrow("usage limit")
+      expect(events.filter(item => item.type === "error")).toEqual([
+        expect.objectContaining({ error: expect.stringContaining("usage limit") }),
+      ])
       expect(createProviderRuntime).toHaveBeenCalledTimes(1)
-      providerRuntimes.length = 0
     })
 
     it("keeps a rested key out of the rotation until its reset time", async () => {
