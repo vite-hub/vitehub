@@ -73,7 +73,7 @@ export function installMigrateOnDeploy(nitro: MigrateOnDeployNitro, target: () =
     if (!config?.databaseNames.length) return
     if (missingD1Ids?.length) {
       if (discovery) return
-      throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases: missingD1Ids, missing: "`cloudflare.databaseId` or provision state" })
+      throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases: missingD1Ids, missingId: true })
     }
     // A Nuxt build that learns its Cloudflare preset after `nitro:config` has no D1 output, so it has nothing to apply.
     if (!bindings.length) {

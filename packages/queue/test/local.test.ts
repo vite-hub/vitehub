@@ -22,7 +22,7 @@ import type { QueueDefinition, QueueJob } from "../src/types.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
-  return { ...actual, rm: vi.fn(actual.rm), writeFile: vi.fn(actual.writeFile) }
+  return { ...actual, readFile: vi.fn(actual.readFile), rm: vi.fn(actual.rm), writeFile: vi.fn(actual.writeFile) }
 })
 
 let base: string
@@ -64,6 +64,12 @@ function engineFor(definitions: Record<string, QueueDefinition>, retryDelayMs = 
     missing: missingQueueDefinitionError,
     retryDelayMs,
   })
+}
+
+function gate<T = void>() {
+  let release!: (value: T) => void
+  const promise = new Promise<T>(resolve => { release = resolve })
+  return { promise, release }
 }
 
 function install(definitions: Record<string, QueueDefinition>) {
@@ -414,6 +420,73 @@ describe("local queue client", () => {
 })
 
 describe("local queue inspection", () => {
+  it("reserves dead jobs and their keys against concurrent retries and sends", async () => {
+    const handler = vi.fn<(job: QueueJob) => unknown>(() => { throw new Error("offline") })
+    const engine = engineFor({ welcome: { handler } })
+    await engine.enqueue("welcome", [{ id: "dead", idempotencyKey: "same", payload: "original" }])
+    await vi.waitFor(async () => expect((await engine.jobs())[0]?.state).toBe("dead"))
+    const entered = gate()
+    const write = gate()
+    const delivery = gate()
+    const delivered = gate<unknown>()
+    handler.mockImplementation(async (job) => {
+      delivered.release(job.payload)
+      await delivery.promise
+    })
+    const actual = (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).writeFile
+    vi.mocked(writeFile).mockImplementationOnce(async (path, data, options) => {
+      entered.release()
+      await write.promise
+      return actual(path, data, options)
+    })
+    const first = engine.retryDead("welcome")
+    await entered.promise
+    const readCount = vi.mocked(readFile).mock.calls.length
+    const second = engine.retryDead("welcome")
+    const sent = engine.enqueue("welcome", [{ delaySeconds: 3600, id: "duplicate", idempotencyKey: "same", payload: "duplicate" }])
+    const results = Promise.all([first, second, sent])
+    try {
+      await setImmediate()
+      write.release()
+      await expect(results).resolves.toEqual([{ retried: 1, skipped: [] }, { retried: 0, skipped: [] }, ["dead"]])
+      await expect(delivered.promise).resolves.toBe("original")
+      expect(vi.mocked(readFile).mock.calls.length).toBeGreaterThan(readCount)
+    }
+    finally {
+      write.release()
+      delivery.release()
+      await results.catch(() => {})
+    }
+    await vi.waitFor(async () => expect(await readdir(base)).toEqual([]))
+  })
+
+  it("retries every dead job of a queue and skips a dead job whose idempotency key a live job or a newer dead job holds", async () => {
+    let fail = true
+    const ran: unknown[] = []
+    const handler = (job: QueueJob) => {
+      if (fail) throw new Error("boom")
+      ran.push(job.payload)
+    }
+    const engine = engineFor({ other: { handler }, welcome: { handler } })
+    const dead = async (count: number) => vi.waitFor(async () => expect((await engine.status()).queues.welcome?.dead).toBe(count))
+
+    await engine.enqueue("welcome", [{ id: "plain", payload: "plain" }, { id: "held", idempotencyKey: "held", payload: "held" }, { id: "old", idempotencyKey: "twice", payload: "old" }])
+    await dead(3)
+    await engine.enqueue("welcome", [{ id: "new", idempotencyKey: "twice", payload: "new" }])
+    await dead(4)
+    await engine.enqueue("other", [{ id: "other", payload: "other" }])
+    await vi.waitFor(async () => expect((await engine.status()).queues.other?.dead).toBe(1))
+    await engine.enqueue("welcome", [{ delaySeconds: 3600, id: "live", idempotencyKey: "held", payload: "live" }])
+
+    fail = false
+    const result = await engine.retryDead("welcome")
+    expect({ ...result, skipped: result.skipped.toSorted() }).toEqual({ retried: 2, skipped: ["held", "old"] })
+    await vi.waitFor(() => expect(ran.toSorted()).toEqual(["new", "plain"]))
+    expect((await engine.jobs()).map(job => [job.id, job.state]).toSorted()).toEqual([["held", "dead"], ["live", "pending"], ["old", "dead"], ["other", "dead"]])
+    await expect(engine.retryDead("welcome")).resolves.toEqual({ retried: 1, skipped: ["held"] })
+    await vi.waitFor(() => expect(ran).toContain("old"))
+  })
+
   it("shows a job as running until its dead state is in the job file", async () => {
     let fail = true
     const engine = engineFor({ welcome: { handler: async () => { if (fail) throw new Error("SMTP down") } } })
@@ -791,7 +864,8 @@ describe("local queue delivery with hosted provider rules", () => {
   })
 
   it("rejects what Cloudflare rejects, with the Cloudflare provider in the error", async () => {
-    const client = createLocalQueueClient(rulesEngine("cloudflare", { welcome: { handler: async () => {} } }), "welcome")
+    const engine = rulesEngine("cloudflare", { welcome: { handler: async () => {} } })
+    const client = createLocalQueueClient(engine, "welcome")
 
     const [unsupported] = await client.send({}, { idempotencyKey: "once" })
     expect(unsupported).toMatchObject({ code: "QUEUE_UNSUPPORTED_OPTION", why: "The cloudflare queue provider does not support the enqueue option `idempotencyKey`." })
@@ -811,6 +885,7 @@ describe("local queue delivery with hosted provider rules", () => {
     expect(causeMessage(batch)).toBe("Cloudflare accepts up to 100 jobs in one `sendBatch()`, got 101.")
     const [bytes] = await client.sendBatch([{ body: "x".repeat(100 * 1024) }, { body: "x".repeat(100 * 1024) }, { body: "x".repeat(100 * 1024) }])
     expect(causeMessage(bytes)).toContain("bytes in one `sendBatch()`")
+    await vi.waitFor(async () => expect(await readdir(base)).toEqual([]))
   })
 
   it("retries after the default 10 seconds with Vercel rules", async () => {
