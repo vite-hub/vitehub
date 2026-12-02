@@ -1,5 +1,5 @@
-// The select effect of the motion layer in Chromium: one indicator travels to the new item, stretches toward it, and
-// settles. It runs the page `motion/` and reads the box of the indicator on every frame.
+// The select effect of the motion layer in Chromium: one indicator glides to the new item and stops on it, with no
+// stretch and no overshoot. It runs the page `motion/` and reads the box of the indicator on every frame.
 //
 // Run: node --test test/browser/motion-select.browser.mjs
 //
@@ -123,7 +123,7 @@ async function settled(page, name) {
 const near = (a, b, tolerance = 1) => Math.abs(a - b) <= tolerance
 
 describe("select one of many", async () => {
-  test("the UTabs indicator travels to the new tab, stretches on the way, and settles under it", async () => {
+  test("the UTabs indicator glides to the new tab and stops under it, with no stretch and no overshoot", async () => {
     const { context, errors, page } = await open()
     const tabs = page.locator("[data-test=tabs] [role=tab]")
     const from = await itemBox(page, "[data-test=tabs] [role=tab] >> nth=0")
@@ -137,12 +137,10 @@ describe("select one of many", async () => {
     const frames = (await trace.stop()).filter(Boolean)
     const moving = frames.filter(frame => frame.translate)
     assert.ok(moving.length > 5, `the indicator moves over ${moving.length} frames`)
-    // Mid-flight it is wider than the wider of the two tabs: it stretched toward the new one.
+    // It keeps a size between the sizes of the two tabs, and it never goes past the new tab.
     const widest = Math.max(...moving.map(frame => frame.width))
-    assert.ok(widest > Math.max(from.width, to.width) * 1.1, `the widest frame is ${widest}px, the tabs are ${from.width}px and ${to.width}px`)
-    // The leading edge goes first: in the first frames the right edge has moved further than the left one.
-    const early = moving[Math.min(3, moving.length - 1)]
-    assert.ok(early.right - from.right > early.left - from.left, "the right edge leads")
+    assert.ok(widest <= Math.max(from.width, to.width) + 1, `the widest frame is ${widest}px, the tabs are ${from.width}px and ${to.width}px`)
+    assert.ok(moving.every(frame => frame.left <= to.left + 1), "it does not pass the new tab")
     const last = frames.at(-1)
     assert.ok(near(last.left, to.left) && near(last.width, to.width), `it ends under the new tab: ${JSON.stringify(last)} ${JSON.stringify(to)}`)
     assert.equal(last.scale, "")
@@ -192,7 +190,7 @@ describe("select one of many", async () => {
     await context.close()
   })
 
-  test("a plain group moves a copy of the selected look, stretched, and gives the look back to the item", async () => {
+  test("a plain group moves a copy of the selected look and gives the look back to the item", async () => {
     const { context, page } = await open()
     const from = await itemBox(page, "[data-test=plain-segment] [role=radio] >> nth=0")
     const to = await itemBox(page, "[data-test=plain-segment] [role=radio] >> nth=1")
@@ -210,7 +208,7 @@ describe("select one of many", async () => {
     await settled(page, "segment")
     const frames = (await trace.stop()).filter(Boolean)
     const widest = Math.max(...frames.map(frame => frame.width))
-    assert.ok(widest > Math.max(from.width, to.width) * 1.1, `the copy stretched to ${widest}px`)
+    assert.ok(widest <= Math.max(from.width, to.width) + 1, `the copy is at most ${widest}px wide`)
     const after = await page.locator("[data-test=plain-segment] [aria-checked=true]").evaluate(item => ({ hidden: item.hasAttribute("data-motion-select-hidden"), background: getComputedStyle(item).backgroundColor }))
     assert.equal(after.hidden, false)
     assert.notEqual(after.background, "rgba(0, 0, 0, 0)")

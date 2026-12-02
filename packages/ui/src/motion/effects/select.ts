@@ -6,8 +6,8 @@ import { createSpring, springs } from "../spring.ts";
 import type { Spring } from "../spring.ts";
 
 /*
- * Select one of many (docs/design/motion.md): one indicator travels from the old item to the new one, stretches toward
- * it, then settles.
+ * Select one of many (docs/design/motion.md): one indicator glides from the old item to the new one and stops on it. It
+ * keeps its shape and does not go past the new item.
  *
  * The indicator is, in this order:
  * 1. An element with `data-motion-indicator` or `data-slot="indicator"` in the new item, such as Nuxt UI's radio dot or
@@ -39,12 +39,6 @@ const indicatorItem = `${byRole}, [aria-selected], [aria-checked], [data-checked
 const ownIndicator = "[data-motion-indicator], [data-slot=indicator]";
 const groupIndicator = `${ownIndicator}, [data-slot$="-indicator"]`;
 
-// The stretch of the prototype's switch knob: a part of the size per unit of travel speed, up to 55%. The other axis
-// gets thinner by a quarter of that part.
-const stretchPerSpeed = 0.09;
-const stretchMax = 0.55;
-const thinning = 0.25;
-
 interface Box { x: number; y: number; width: number; height: number }
 
 /** A group in CSS pixels of the page: its top left corner on screen, and the scale of the transforms around it. */
@@ -62,10 +56,6 @@ interface Flight {
   /** The `translate` that the stylesheet gives the element, and its `transform-origin`, in pixels. */
   translate: [number, number];
   origin: [number, number];
-  /** The inner edges of the group on each axis, relative to the group. */
-  bounds: [[number, number], [number, number]];
-  /** The travel distance on each axis. The stretch reads the speed per unit of travel, as the prototype does. */
-  span: [number, number];
   x: Spring;
   y: Spring;
   width: Spring;
@@ -134,16 +124,6 @@ function indicatorOf(group: HTMLElement, item: HTMLElement): HTMLElement | undef
   return undefined;
 }
 
-// The content box of the group, relative to its border box.
-function innerBounds(group: HTMLElement): Flight["bounds"] {
-  const style = getComputedStyle(group);
-  const left = group.clientLeft + Number.parseFloat(style.paddingLeft);
-  const top = group.clientTop + Number.parseFloat(style.paddingTop);
-  const right = group.clientLeft + group.clientWidth - Number.parseFloat(style.paddingRight);
-  const bottom = group.clientTop + group.clientHeight - Number.parseFloat(style.paddingBottom);
-  return [[left, right], [top, bottom]];
-}
-
 function pixels(value: string, size: number): number {
   return value.endsWith("%") ? Number.parseFloat(value) / 100 * size : Number.parseFloat(value) || 0;
 }
@@ -180,43 +160,20 @@ function queue(flight: Flight): void {
   });
 }
 
-/**
- * One axis of the box in flight: its start and size, longer by `along` of its size toward where it moves, thinner by a
- * quarter of `across`, and kept inside `bounds` or the place at rest.
- */
-function stretch(start: number, size: number, velocity: number, along: number, across: number, bounds: [number, number], restStart: number, restSize: number): [number, number] {
-  const extra = along * size;
-  const low = Math.min(bounds[0], restStart, start);
-  const high = Math.max(bounds[1], restStart + restSize, start + size);
-  let from = velocity < 0 ? Math.max(low, start - extra) : start;
-  let to = velocity < 0 ? start + size : Math.min(high, start + size + extra);
-  const thin = (to - from) * across * thinning / 2;
-  from += thin;
-  to -= thin;
-  return [from, to - from];
-}
-
-// One frame: the box of the springs, longer on the side it moves toward, as `translate` and `scale` on top of the place
-// at rest. When every spring has settled, the effect clears what it wrote.
+// One frame: the box of the springs, as `translate` and `scale` on top of the place at rest. When every spring has settled, the effect clears what it wrote.
 function render(flight: Flight): void {
   if (!flight.ready) return;
-  const { element, rest, translate, origin, x, y, width, height, span } = flight;
+  const { element, rest, translate, origin, x, y, width, height } = flight;
   if (!moving(flight)) {
     writeMotionStyle(element, { translate: null, scale: null });
     land(flight);
     return;
   }
-  const fx = Math.min(stretchMax, Math.abs(x.velocity) / span[0] * stretchPerSpeed);
-  const fy = Math.min(stretchMax, Math.abs(y.velocity) / span[1] * stretchPerSpeed);
-  // The leading edge goes ahead. The trailing edge stays on the spring and catches up. As the prototype's knob stays in
-  // its track, the leading edge stops at the inner edge of the group.
-  const [left, boxWidth] = stretch(x.value, width.value, x.velocity, fx, fy, flight.bounds[0], rest.x, rest.width);
-  const [top, boxHeight] = stretch(y.value, height.value, y.velocity, fy, fx, flight.bounds[1], rest.y, rest.height);
-  const scaleX = rest.width ? boxWidth / rest.width : 1;
-  const scaleY = rest.height ? boxHeight / rest.height : 1;
+  const scaleX = rest.width ? width.value / rest.width : 1;
+  const scaleY = rest.height ? height.value / rest.height : 1;
   // The layout place is the place at rest less the stylesheet's `translate`. Scale grows around the origin.
-  const tx = left - (rest.x - translate[0]) - origin[0] * (1 - scaleX);
-  const ty = top - (rest.y - translate[1]) - origin[1] * (1 - scaleY);
+  const tx = x.value - (rest.x - translate[0]) - origin[0] * (1 - scaleX);
+  const ty = y.value - (rest.y - translate[1]) - origin[1] * (1 - scaleY);
   writeMotionStyle(element, { translate: `${tx}px ${ty}px`, scale: `${scaleX} ${scaleY}` });
 }
 
@@ -234,20 +191,17 @@ function fly(group: HTMLElement, element: HTMLElement, from: HTMLElement | undef
     rest: { x: 0, y: 0, width: 0, height: 0 },
     translate: [0, 0],
     origin: [0, 0],
-    span: [1, 1],
-    bounds: [[0, 0], [0, 0]],
     queued: false,
-    x: createSpring(0, () => queue(flight), springs.snappy),
-    y: createSpring(0, () => queue(flight), springs.snappy),
-    width: createSpring(0, () => queue(flight), springs.snappy),
-    height: createSpring(0, () => queue(flight), springs.snappy),
+    x: createSpring(0, () => queue(flight), springs.glide),
+    y: createSpring(0, () => queue(flight), springs.glide),
+    width: createSpring(0, () => queue(flight), springs.glide),
+    height: createSpring(0, () => queue(flight), springs.glide),
   };
   flights.set(group, flight);
   flight.ready = false;
   flight.element = element;
   flight.copyOf = copyOf;
   measureRest(flight);
-  flight.bounds = innerBounds(group);
   const { rest } = flight;
   if (!rest.width || !rest.height || (!wasMoving && !from)) {
     flight.ready = true;
@@ -262,7 +216,6 @@ function fly(group: HTMLElement, element: HTMLElement, from: HTMLElement | undef
     flight.height.set(start.height);
   }
   // A flight that moves keeps its speed and turns toward the new item, so a fast second selection never jumps.
-  flight.span = [Math.max(Math.abs(rest.x - flight.x.value), rest.width, 1), Math.max(Math.abs(rest.y - flight.y.value), rest.height, 1)];
   flight.x.to(rest.x);
   flight.y.to(rest.y);
   flight.width.to(rest.width);
