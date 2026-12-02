@@ -129,8 +129,15 @@ describe("Agent inbound request bodies", () => {
     const captured = captureAgentInboundBody(request, 100)
     controller.abort(new Error("client disconnected"))
 
-    await expect(captured).rejects.toThrow("client disconnected")
+    await expect(captured).rejects.toMatchObject({ statusCode: 499 })
     expect(cancel).toHaveBeenCalledOnce()
+  })
+
+  it("answers 499 without reading when the client is already gone", async () => {
+    const controller = new AbortController()
+    controller.abort(new DOMException("This operation was aborted", "AbortError"))
+    const request = new Request("https://example.com/webhook", { body: "{}", method: "POST", signal: controller.signal })
+    await expect(captureAgentInboundBody(request, 100)).rejects.toMatchObject({ statusCode: 499 })
   })
 
   it("rejects malformed JSON after the bounded capture", async () => {

@@ -124,6 +124,16 @@ export function createAgentEvlog(options: AgentEvlogOptions): AgentEvlog {
     return { error: safe, properties: { diagnostic_code: code, diagnostic_fix: "fix" in original ? original.fix : undefined, diagnostic_docs: "docs" in original ? original.docs : undefined } }
   }
 
+  function papercutErrorProperties(error: unknown) {
+    const code = readAgentErrorProperty(error, "code")
+    const message = error instanceof Error ? error.message : String(error)
+    return {
+      error_name: error instanceof Error ? error.name : typeof error,
+      error_code: typeof code === "string" ? code : undefined,
+      error_message: sanitizeAgentLog({ message }).message,
+    }
+  }
+
   function emit(event: string, properties: Record<string, unknown>, error?: Error) {
     const filtered = filterAgentObservability(level, { ...properties, ...metadata, event })
     const safe = sanitizeAgentLog(filtered, { allowContent: level === "full" })
@@ -227,7 +237,7 @@ export function createAgentEvlog(options: AgentEvlogOptions): AgentEvlog {
     ...options.papercuts,
     sessionUrl,
     send: delivery => capture("papercut_reported", delivery.properties, { timestamp: new Date(delivery.timestamp), uuid: delivery.uuid }),
-    onError: options.papercuts.onError ?? (() => event("papercut.replay.failed", { level: "warn" })),
+    onError: options.papercuts.onError ?? (error => event("papercut.replay.failed", { level: "warn", ...papercutErrorProperties(error) })),
   }) : undefined
   capability.capabilities = [
     ...(options.resources ? [diagnostics({ resources: options.resources, reporter: reportDiagnostics })] : []),
