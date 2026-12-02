@@ -26,48 +26,47 @@ Back up `VITEHUB_CONSOLE_SECRET` in a password manager. If it is lost or changed
 
 ## Run the image
 
-The image is `ghcr.io/vite-hub/console`. It runs as the `node` user, listens on port `3000`, and keeps its database in `/data`.
-
-| Tag | Meaning |
-| --- | --- |
-| `latest` | The newest release. |
-| `0.7`, `0.7.0` | A release line, or one release. |
-| `main` | The main branch. |
-| `sha-<commit>` | One commit. |
+The examples use `ghcr.io/vite-hub/console:main`. It runs as the `node` user, listens on port `3000`, and keeps its database in `/data`.
 
 Set `VITEHUB_PUBLIC_URL` to the URL that people open. The server reads it when it starts, so one image works for any URL.
+
+Put the values in a `.env` file. Replace the example URL and both secret values. If you restrict sign-up, set up [GitHub sign-in](#sign-in-with-github) and [the membership policy](#restrict-who-can-sign-up) before you expose the Console.
+
+```sh [.env]
+VITEHUB_PUBLIC_URL=https://console.example.com
+BETTER_AUTH_SECRET=replace-with-auth-secret
+VITEHUB_CONSOLE_SECRET=replace-with-console-secret
+VITEHUB_TRUST_PROXY=1
+```
 
 ### With docker run
 
 ```sh
 docker run -d --name vitehub-console --restart unless-stopped \
   -p 127.0.0.1:3000:3000 -v vitehub-console:/data \
-  -e VITEHUB_PUBLIC_URL=https://console.example.com \
-  -e BETTER_AUTH_SECRET=<secret> -e VITEHUB_CONSOLE_SECRET=<secret> \
-  ghcr.io/vite-hub/console:latest
+  --env-file .env ghcr.io/vite-hub/console:main
 ```
 
 ### With Compose
 
-Download [`compose.yaml`](https://github.com/vite-hub/vitehub/blob/main/packages/console/compose.yaml) from the `packages/console` folder. Put the values in a `.env` file beside it:
+Download [`compose.yaml`](https://github.com/vite-hub/vitehub/blob/main/packages/console/compose.yaml) from the `packages/console` folder. Add this line to the `.env` file beside it:
 
 ```sh [.env]
-VITEHUB_PUBLIC_URL=https://console.example.com
-BETTER_AUTH_SECRET=<secret>
-VITEHUB_CONSOLE_SECRET=<secret>
+VITEHUB_CONSOLE_IMAGE=ghcr.io/vite-hub/console:main
 ```
 
 Then start it:
 
 ```sh
-docker compose up -d
+docker compose pull
+docker compose up -d --no-build
 ```
 
-Compose publishes the Console on `127.0.0.1:3000`. Set `VITEHUB_CONSOLE_PORT` to use another port. It fails at start if one of the three variables above is missing. To run another image, set `VITEHUB_CONSOLE_IMAGE`.
+Compose publishes the Console on `127.0.0.1:3000`. Set `VITEHUB_CONSOLE_PORT` to use another port. Compose requires `VITEHUB_PUBLIC_URL` and both secrets.
 
 ## Put it behind TLS
 
-Send your domain to port `3000` through a TLS proxy, such as Caddy, nginx, or an Ingress. Then set `VITEHUB_TRUST_PROXY=1`, so the Console trusts `X-Forwarded-Proto` and `X-Forwarded-Host` from the proxy.
+Send your domain to `127.0.0.1:3000` through a TLS proxy, such as Caddy or nginx. The examples set `VITEHUB_TRUST_PROXY=1`, so the Console trusts `X-Forwarded-Proto` and `X-Forwarded-Host` from the proxy. Configure the proxy to set these headers and keep the Console port private.
 
 Open `GET /api/health` to check the server. It answers `200` with `{ "ok": true, "commit": ... }` while the server runs. The image runs the same check as its Docker `HEALTHCHECK`.
 
@@ -76,13 +75,13 @@ Open `GET /api/health` to check the server. It answers `200` with `{ "ok": true,
 1. In GitHub, go to **Settings**, **Developer settings**, **OAuth Apps**, and create an app.
 2. Set the homepage to your Console URL.
 3. Set the callback URL to `<console origin>/api/auth/callback/github`, such as `https://console.example.com/api/auth/callback/github`.
-4. Pass the client id and a client secret to the container as `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, and restart it.
+4. Add `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` to `.env`. If the Console is already running, [apply the new values](#apply-configuration-changes).
 
 Passkeys work without GitHub, unless you restrict sign-up as described next.
 
 ## Restrict who can sign up
 
-By default, anyone who reaches the Console can sign up. To let in only your company, set `VITEHUB_MEMBERS` to its GitHub organization:
+By default, anyone who reaches the Console can sign up. To restrict access to a GitHub organization, add `VITEHUB_MEMBERS` to `.env` with the organization's name:
 
 ```sh
 VITEHUB_MEMBERS=github-org:acme
@@ -97,6 +96,12 @@ Then only active members of that organization can sign up and sign in:
 
 Set the list before people sign up. The list also takes emails, `@<email domain>`, and `github:<account id>`. See [Configure Auth](/docs/auth/configure).
 
+### Apply configuration changes
+
+Compose passes `VITEHUB_MEMBERS` and the GitHub credentials from `.env` to the service. Run `docker compose up -d --no-build` after editing `.env` to apply the new values.
+
+For `docker run`, stop and remove the old container with `docker stop vitehub-console && docker rm vitehub-console`. Run the [same command](#with-docker-run) again with the updated `.env` and the same volume. A restart alone does not apply the new values.
+
 ## Keep the data
 
 The database lives in `/data`. Mount a volume there, as the commands above do. Without a volume, the Console loses its teams and links when the container is replaced.
@@ -105,7 +110,9 @@ Back up the volume with the secrets. Restore both together.
 
 ## Run it on Kubernetes
 
-This example is the smallest setup: one replica, one volume, one Ingress. SQLite allows one writer, so keep `replicas: 1`.
+This example uses one replica, one volume, and one Ingress. It replaces the old pod before starting a new one so two pods do not share the SQLite database.
+
+Before applying the manifest, replace the example hostname, secrets, GitHub client ID, and organization. Create a TLS Secret named `vitehub-console-tls` in the same namespace with a trusted certificate for the Console hostname. If your cluster has no default Ingress class, set `spec.ingressClassName` on the Ingress.
 
 ```yaml [console.yaml]
 apiVersion: v1
@@ -145,7 +152,8 @@ spec:
         fsGroup: 1000
       containers:
         - name: console
-          image: ghcr.io/vite-hub/console:0.7.0
+          image: ghcr.io/vite-hub/console:main
+          imagePullPolicy: Always
           ports:
             - containerPort: 3000
           env:
@@ -182,6 +190,7 @@ metadata:
 spec:
   tls:
     - hosts: [console.example.com]
+      secretName: vitehub-console-tls
   rules:
     - host: console.example.com
       http:
@@ -202,22 +211,9 @@ The pod runs as the `node` user, which has id `1000`. `fsGroup` lets it write to
    VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC=<public key>
    ```
 
-2. Set that variable on the app's server, and deploy again.
-3. Select **Check connection** in the Console.
-4. In the app, set `console.url` to the Console origin, so the app's links, Site access, and CLI commands go to your Console and not to `console.vitehub.dev`:
-
-   ```ts [vite.config.ts]
-   import { defineConfig } from 'vite'
-   import { vitehub } from 'vite-hub'
-
-   export default defineConfig({
-     plugins: [vitehub({
-       console: { url: 'https://console.example.com' },
-     })],
-   })
-   ```
-
-   The value must be an `https://` origin without a path. For the Nuxt and Nitro setups, see [Get started](/docs/console/get-started#self-host-the-console).
+2. Set that variable on the app's server. Set [`console.url` in your app config](/docs/console/get-started#self-host-the-console) to your Console's HTTPS origin. This enables the app's Console endpoint and directs its links and CLI commands to your Console.
+3. If the app runs on Node, set `publicUrl` in its ViteHub config to the app's own origin, without a path. If the build does not set `publicUrl`, you can set `VITEHUB_PUBLIC_URL` on the app's host instead. Keep an existing setting if it already matches the origin you link.
+4. Deploy the app, then select **Check connection** in the Console.
 
 The Console calls your app from the container. To link an app on a private address, set `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. Inside the container, `localhost` is the container, not the host.
 
@@ -226,10 +222,9 @@ If the Console runs a signed call to itself, such as for its own Comments, set `
 ## Upgrade
 
 1. Back up the `/data` volume.
-2. Pull the new tag. With Compose, set `VITEHUB_CONSOLE_IMAGE` if you pin a tag, then run `docker compose pull`.
-3. Restart the container. With Compose, run `docker compose up -d`.
+2. Pull and replace the container. With Docker, run `docker pull ghcr.io/vite-hub/console:main`, then [recreate the container](#apply-configuration-changes). With Compose, run `docker compose pull` and `docker compose up -d --no-build`. On Kubernetes, apply the new image in the manifest or run `kubectl rollout restart deployment/vitehub-console` to pull the current `main` tag.
 
-The server runs the database migrations when it starts. Keep the same secrets. To roll back, restore the volume backup and start the old tag. Pin a release tag, such as `0.7.0`, in production.
+The server runs the database migrations when it starts. Keep the same secrets. Record the image digest before you upgrade. To roll back, stop the Console, restore the volume backup, and start the previous image by digest. Pin an image digest in production.
 
 ## Reference
 
