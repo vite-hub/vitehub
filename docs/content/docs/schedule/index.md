@@ -105,7 +105,7 @@ Pick Schedule for clock triggers. Pick Queue for background jobs, or Workflows f
 - [Schedule your first task](/docs/schedule/get-started)
 - [Read the Schedule server API](/docs/schedule/server-api)
 
-::agent-only{skill="schedule"}
+::agent-only
 Use Schedule for recurring wakeups or static cron declarations. When users pick the time, such as reminders, define the Schedule without `cron` and call `startSchedule(name, { at | cron, timeZone, payload })` from `vite-hub/schedule`. A scheduled run should hand off to idempotent application or Agent work.
 
 Keep the schedule definition separate from the work it starts. Use a stable key and record the last completed run when the action must not repeat.

@@ -83,6 +83,7 @@ describe("vitehub() option values", () => {
     ["env", true, "`env` in `vitehub()` is `true`, but it must be `false` or an object of options.", "Pass an object to set the options of `env`, or set `env: false` to turn it off."],
     ["docker", "yes", "`docker` in `vitehub()` is `\"yes\"`, but it must be `true` or `false`.", "Set `docker: true` or `docker: false`."],
     ["cloudflare", true, "`cloudflare` in `vitehub()` is `true`, but it must be an object of options.", "Pass an object to set the options of `cloudflare`, or remove `cloudflare`."],
+    ["webhooks", true, "`webhooks` in `vitehub()` is `true`, but it must be an object of options.", "Pass an object to set the options of `webhooks`, or remove `webhooks`."],
     ["name", 1, "`name` in `vitehub()` is `1`, but it must be a string.", "Set `name` to a string, such as `name: \"shop\"`, or remove it."],
     ["publicUrl", { url: "https://shop.example.com" }, "`publicUrl` in `vitehub()` is an object, but it must be a URL string or a function that returns one.", "Set `publicUrl` to the public URL of the app"],
   ])("names the accepted values of `%s` when it is %j", (key, value, why, fix) => {
@@ -115,6 +116,7 @@ describe("vitehub() option values", () => {
     ["docker", false],
     ["name", "shop"],
     ["publicUrl", (agent: string) => `https://${agent}.example.com`],
+    ["webhooks", { retention: { sent: false, dead: "30 days" } }],
   ])("accepts `%s: %j`", (key, value) => {
     const options: ViteHubOptions = { host: "node", env: false, [key]: value }
     expect(() => vitehub(options)).not.toThrow()

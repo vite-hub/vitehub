@@ -15,6 +15,7 @@ interface MisplacedLedger {
 interface MissingD1Resource {
   binding?: string
   databases: readonly string[]
+  missingId?: boolean
   options?: "cloudflare" | "database"
   unsetUrlEnv?: readonly { database: string, names: readonly string[] }[]
 }
@@ -24,6 +25,7 @@ function missingD1Name({ options = "cloudflare" }: MissingD1Resource) {
 }
 
 function describeMissingD1Resource(problem: MissingD1Resource) {
+  if (problem.missingId) return `\`migrateOnDeploy\` needs a D1 database ID for ${quoteList(problem.databases)}.`
   if (problem.binding) return `The Nuxt D1 binding ${JSON.stringify(problem.binding)} needs ${missingD1Name(problem)}.`
   const details = (problem.unsetUrlEnv ?? []).map(({ database, names }) =>
     `For ${JSON.stringify(database)}, set ${names.map(name => `\`${name}\``).join(" or ")} for \`connection.url\` in the shell that runs the build to use libSQL instead of D1.`,
@@ -153,6 +155,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ bytes, limit }: { bytes: number, limit: number }) => `A bound value is ${bytes} bytes. Cloudflare D1 accepts strings and BLOBs of at most ${limit} bytes.`,
       fix: "Store large files in Blob, and keep the Blob pathname in the row.",
     },
+    DATABASE_WRITE_INSIDE_TRANSACTION: {
+      why: ({ file }: { file: string }) => `A write on \`db\` runs inside a transaction on the same local SQLite file (${file}). Writes to the file take turns, so it would wait for the transaction, which waits for it.`,
+      fix: "Run the write on `tx`, the argument of the `db.transaction()` callback, or move it after the transaction ends.",
+    },
 
     // Idempotency errors. `withIdempotency()` returns them as `[error, undefined]`.
     DATABASE_IDEMPOTENCY_INVALID_OPTIONS: {
@@ -224,6 +230,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
           : `Copy the answers that Drizzle Kit printed into ${retry.command} --hints '[...]'.`,
         "In a terminal without CI, the command asks instead.",
       ].join("\n"),
+    },
+    DATABASE_GENERATE_SNAPSHOT_FAILED: {
+      why: ({ problem }: { problem: string }) => `ViteHub could not prepare the schema snapshot. ${problem}`,
+      fix: "Check the Drizzle Kit output, the Database Definitions, and the migration snapshots against version control. Use a supported Drizzle Kit version, fix the problem, and run `vitehub database generate` again.",
     },
 
     // Migration errors. `vitehub database migrate` prints them and exits with code 1. `migrateOnStart` throws them at boot.
@@ -391,6 +401,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ path }: { path: string }) => `\`${path}\` must be a plain object.`,
       fix: "Pass an object literal, for example `defineDatabase({ schema: { notes } })`.",
     },
+    DATABASE_INVALID_POOL_SIZE: {
+      why: "`connection.max` of a Postgres Definition must be a whole number from 1 to 4,294,967,295.",
+      fix: "Set `connection.max` to the limit for each query pool, for example `max: 3`, or leave it unset to use the default.",
+    },
     DATABASE_INVALID_REMOTE: {
       why: "`defineDatabase().remote` must be `true` or `false`.",
       fix: "Set `remote: true` to query the real D1 database in `vite dev`, or remove `remote` to keep local SQLite.",
@@ -459,9 +473,11 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_MISSING_D1_RESOURCE: {
       why: describeMissingD1Resource,
-      fix: (problem: MissingD1Resource) => problem.binding
-        ? "Set `database.databaseName` at build time. If you do not need this binding, remove the module's D1 settings and configure the connection in a Database Definition."
-        : `Set ${missingD1Name(problem)} at build time. The build writes the D1 binding without \`database_id\` until \`vitehub provision run --host cloudflare\` or \`vitehub deploy\` creates the database. To use libSQL, the Cloudflare build must see a remote URL in place of a D1 resource. Set the URL variable in the shell that runs the build. For values that resolve only at runtime, use D1 HTTP.`,
+      fix: (problem: MissingD1Resource) => {
+        if (problem.missingId) return "Run `vitehub deploy` or `vitehub provision run --host cloudflare` to provision the database, or set `cloudflare.databaseId` for an existing database."
+        if (problem.binding) return "Set `database.databaseName` at build time. If you do not need this binding, remove the module's D1 settings and configure the connection in a Database Definition."
+        return `Set ${missingD1Name(problem)} at build time. The build writes the D1 binding without \`database_id\` until \`vitehub provision run --host cloudflare\` or \`vitehub deploy\` creates the database. To use libSQL, the Cloudflare build must see a remote URL in place of a D1 resource. Set the URL variable in the shell that runs the build. For values that resolve only at runtime, use D1 HTTP.`
+      },
     },
     DATABASE_MISSING_HOSTED_CONNECTION: {
       why: ({ databases }: { databases: readonly string[] }) => `Vercel output needs a hosted connection for ${quoteList(databases)}. A Vercel Function keeps no local SQLite file.`,

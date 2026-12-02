@@ -249,7 +249,24 @@ const scheduleRunStore = createKVScheduleRunStore({ kvStore: scheduleKVStorage }
 
 Generated Process Runtime wiring selects this adapter automatically. Applications using the framework can import it from `vite-hub/schedule/runtime/kv`. Use `setScheduleRunStore(store)` to install a custom `ScheduleRunStore`.
 
-Custom stores must apply the `listRuns({ scheduleId, idPrefix, limit })` filters before the limit. The Process Runtime requests `idPrefix: "srun_static_"` with `limit: 1` to read its newest cron run without loading manual run history.
+### Keep run history for a limited time
+
+The KV store starts the `retention` TTL after a run finishes and a newer run of the same Schedule and source replaces it, in either order. One-shot Schedules (`startSchedule(name, { at })`) start the TTL when their run finishes. Pending and running records have no TTL. The newest run of each repeating Schedule and source stays available for catch-up.
+
+```ts
+import { createKVScheduleRunStore } from "@vite-hub/schedule/runtime"
+import { scheduleKVStorage } from "@vite-hub/schedule/runtime/kv"
+import { hubSchedule } from "@vite-hub/schedule/vite"
+
+hubSchedule({ retention: "7 days", runtime: { driver: "process" } })
+createKVScheduleRunStore({ kvStore: scheduleKVStorage, retention: "7 days" })
+```
+
+`retention` defaults to 30 days or `runtime.catchUpMs`, whichever is longer. An explicit value must be longer than zero and not shorter than `runtime.catchUpMs`, or the build fails with `SCHEDULE_RETENTION_TOO_SHORT`. A new value applies to runs whose TTL starts after the change. Cloudflare KV deletes a value at the earliest 60 seconds after it is written. A custom `ScheduleKVStorage` that ignores the `ttl` option of `set()` keeps every run. The memory store keeps runs until the process stops.
+
+Custom stores must apply the `listRuns({ scheduleId, idPrefix, limit })` filters before the limit. The KV store answers the Process Runtime's `listRuns({ scheduleId, idPrefix: "srun_static_", limit: 1 })` lookup with at most two key reads and no listing. General history queries still list index keys.
+
+When upgrading an existing shared KV store to retention, stop all old Schedule processes and writers before starting the new version. Back up the KV store, start one new process and let it open the run history before starting other replicas. The first history access rebuilds the indexes and removes the old layout. Do not mix versions against the same KV prefix.
 
 ## Run and inspect schedules
 

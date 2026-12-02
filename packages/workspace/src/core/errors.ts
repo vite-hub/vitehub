@@ -35,7 +35,7 @@ export function workspaceConflict(message: string, options?: ViteHubErrorOptions
     conditionalRemovalUnsupported: options?.conditionalRemovalUnsupported,
     message: message.replace(/^\[vitehub\] /, ""),
   })
-  return diagnosticError(diagnostic, options, message)
+  return Object.defineProperty(diagnosticError(diagnostic, options, message), "status", { configurable: true, enumerable: false, value: 409, writable: true })
 }
 
 export function workspaceConflictError(path: string, expected: string | null, actual: string | undefined): WorkspaceDiagnosticError {

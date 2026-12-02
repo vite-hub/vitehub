@@ -103,6 +103,7 @@
     "comark-content": "catalog:markdown-ui",
     "diff": "catalog:runtime",
     "nostics": "catalog:runtime",
+    "slugify": "1.6.9",
     "yaml": "catalog:tooling"
   },
   "devDependencies": {

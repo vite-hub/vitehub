@@ -71,11 +71,20 @@ The model sees all tools. The eval runs only tools with `readOnlyHint: true`. Fo
 | `--model <key>` | The model to use. The default is the first key of `models`. |
 | `--case <id>` | Run only this case. You can give it more than one time. |
 | `--samples <n>` | Run each case `n` times. |
-| `--dry-run` | Check the cases against the live tool list. Make no model call. With `--out`, write `size.json` and `summary.md`. |
+| `--dry-run` | Check the cases against the live tool list. Make no model call. It needs no cases. With `--out`, write `size.json` and `summary.md`. |
 | `--max-tokens <n>` | Stop before the next model step or sample when the run used more than `n` tokens. |
 | `--out <dir>` | The output folder. The default is `.data/mcp-eval/<time>`. |
 | `--baseline <file>` | Compare with the `run.json` or the `size.json` of an earlier run. See [Compare with a baseline](#compare-with-a-baseline). |
 | `--traces` | Also write the result text of each executed call to `results.jsonl`. The text can hold private data, so keep the folder out of Git. |
+
+The eval prints its output with [readerly](https://github.com/words-with-agents/readerly), which finds who reads it: a person at a terminal, a coding agent, CI, or a pipe. The output has a verdict line with the counts, one row for each error and warning, and `next:` lines with the command to run next. In GitHub Actions text mode, eval diagnostics also appear as annotations. Invalid Readerly flags exit with code `2` before the eval starts. The readerly flags change the output:
+
+| Flag | Use |
+| --- | --- |
+| `--format <format>` | `text`, `agent`, `json`, or `jsonl`. `json` prints one document with the status, diagnostics, and available run information. `jsonl` streams records and ends with a `result` record, even when the run fails. |
+| `--full` | Show all rows, with no character budget. |
+| `--max-chars <n>` | The character budget of the `agent` format. |
+| `--no-color`, `--quiet`, `--verbose` | Turn off color, hide the sample lines, or explain how the output was chosen. |
 
 ## Read the result
 

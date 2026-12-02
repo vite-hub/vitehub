@@ -61,7 +61,7 @@ describe("agent-ready HTTP contracts", () => {
     const source = readFileSync(resolve(docsRoot, "nuxt.config.ts"), "utf8");
     const manifest = await createDocsManifest({ dir: resolve(docsRoot, "content"), base: "/docs" });
     const links = [...source.matchAll(/href: "https:\/\/vitehub\.dev(\/[^"]*)"/g)].map(match => match[1]!);
-    const machineResources = ["/openapi.json", "/.well-known/skills/vitehub/SKILL.md", "/mcp"];
+    const machineResources = ["/openapi.json", "/mcp"];
 
     expect(links.length).toBeGreaterThan(0);
     for (const link of links.filter(link => !machineResources.includes(link))) {

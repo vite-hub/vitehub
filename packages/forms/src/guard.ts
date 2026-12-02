@@ -1,4 +1,4 @@
-import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 
 import type { FormAnchor, FormRateLimit, FormRateLimitDecision } from "./types.ts"
 
@@ -82,7 +82,7 @@ function appPath(value: unknown, request: Request): string | null {
   const raw = typeof value === "string" ? value : request.headers.get("referer")
   if (!raw) return null
   try {
-    const origin = forwardedRequestOrigin(request)
+    const origin = applicationRequestOrigin(request)
     const url = new URL(raw, origin)
     if (url.origin !== origin) return null
     if (/(^|\.)(sent|error)$/.test(url.searchParams.get("form") ?? "")) url.searchParams.delete("form")
@@ -143,10 +143,13 @@ export interface GuardRequestOptions {
   /**
    * Access checks of the app, such as sign-in. They run after the origin and body size checks, before the rate limit
    * and body parsing, so a refused request uses no rate budget. The check gets a copy with the bounded body, so it can
-   * read the body. Return a status and a message to stop the request.
+   * read the body. Return a status and a message to stop the request, or a Response to answer with it.
    */
-  check?: (request: Request) => Promise<{ status: number, message: string } | undefined> | { status: number, message: string } | undefined
+  check?: (request: Request) => Promise<GuardRefusal | undefined> | GuardRefusal | undefined
 }
+
+/** Why the `check` of the app stopped a request: a status and a message, or a Response that is sent as it is. */
+export type GuardRefusal = { status: number, message: string } | Response
 
 export interface GuardRequestServices {
   rateLimit?: (request: Request, key: string, policy: FormRateLimit) => Promise<FormRateLimitDecision>
@@ -173,7 +176,7 @@ export async function guardRequest(request: Request, options: GuardRequestOption
   const kind = bodyKind(request)
   if (!kind) return [fail(415, "Send JSON or form data."), undefined]
   const origin = request.headers.get("origin")
-  if (origin && origin !== forwardedRequestOrigin(request) && !options.origins?.includes(origin)) return [fail(403, "This origin may not send this form."), undefined]
+  if (origin && origin !== applicationRequestOrigin(request) && !options.origins?.includes(origin)) return [fail(403, "This origin may not send this form."), undefined]
   const html = wantsPage(request, kind)
   const stop = (status: number, message: string, headers?: Record<string, string>): [Response, undefined] => [html ? back(request, appPath(undefined, request), "error", options.name) : fail(status, message, headers), undefined]
   const bytes = await readBytes(request, options.maxBytes ?? defaultMaxBytes)
@@ -184,6 +187,7 @@ export async function guardRequest(request: Request, options: GuardRequestOption
     signal: request.signal,
     body: bytes,
   }))
+  if (refused instanceof Response) return [refused, undefined]
   if (refused) return stop(refused.status, refused.message)
   const rateLimit = options.rateLimit === false ? undefined : options.rateLimit ?? defaultRateLimit
   if (rateLimit && services.rateLimit) {

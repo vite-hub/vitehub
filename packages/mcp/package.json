@@ -72,7 +72,8 @@
     "@vite-hub/forms": "workspace:*",
     "h3": "catalog:unjs",
     "nostics": "catalog:runtime",
-    "pathe": "catalog:unjs"
+    "pathe": "catalog:unjs",
+    "readerly": "catalog:runtime"
   },
   "devDependencies": {
     "@ai-sdk/mcp": "catalog:ai",
