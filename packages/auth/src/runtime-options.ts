@@ -21,6 +21,7 @@ import { createRequestLogPlugin, withRequestLogger } from "./request-log.ts"
 import { createImpersonationPlugin, withImpersonationExpiry } from "./impersonation-plugin.ts"
 import { getAuthRuntimeState, resetAuth } from "./runtime-state.ts"
 import { clientAddressHeader } from "./client-address.ts"
+import { endpointRateLimitRules } from "./rate-limit-endpoints.ts"
 import { createSessionRefreshPlugin } from "./session-refresh.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { normalizeAuthBasePath } from "./shared.ts"
@@ -88,7 +89,8 @@ export function isDevelopmentServer(): boolean {
 /**
  * Better Auth turns its limiter on only when `NODE_ENV` is `production`, and keeps its counters in the memory of the
  * process unless a `secondaryStorage` is set. Auth turns it on outside a development server, and keeps the counters in
- * the app Database of `authDatabase()`, where every instance and every Auth built for a request sees them.
+ * the app Database of `authDatabase()`, where every instance and every Auth built for a request sees them. It counts
+ * only requests to the endpoints of the instance.
  */
 function withRateLimitDefaults(
   options: Pick<BetterAuthOptions, "rateLimit" | "secondaryStorage">,
@@ -96,7 +98,12 @@ function withRateLimitDefaults(
 ): NonNullable<BetterAuthOptions["rateLimit"]> {
   const rateLimit = options.rateLimit
   const database = ownsDatabase && !rateLimit?.storage && !rateLimit?.customStorage && !options.secondaryStorage
-  return { ...rateLimit, enabled: rateLimit?.enabled ?? !isDevelopmentServer(), ...(database ? { storage: "database" } : {}) }
+  return {
+    ...rateLimit,
+    enabled: rateLimit?.enabled ?? !isDevelopmentServer(),
+    customRules: endpointRateLimitRules(rateLimit?.customRules),
+    ...(database ? { storage: "database" } : {}),
+  }
 }
 
 /**

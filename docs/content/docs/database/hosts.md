@@ -15,7 +15,9 @@ icon: i-lucide-cloud-cog
 | Cloudflare D1 | `cloudflare` Definition options or top-level `database.driver: 'cloudflare'` | Uses a D1 binding on Cloudflare. Local development uses D1 only with `remote: true` or `cloudflare.http`. Vercel uses D1 only with `cloudflare.http`. |
 | Postgres (for example Neon) | `dialect: 'postgresql'` with `connection.url` and optional `cloudflare.hyperdriveId` | Uses a Hyperdrive binding on Cloudflare and `connection.url` elsewhere. See [Use Postgres](#use-postgres). |
 
-Several server processes can share one local SQLite file, for example with the `node-cluster` preset or PM2. A write waits up to 5 seconds for the lock of another process before it fails with `SQLITE_BUSY`. The wait blocks the server thread, so keep each write short.
+In one server process, writes and transactions on a local SQLite file take turns in a queue. If an operation does not get its turn within 5 seconds, it fails with `SQLITE_BUSY` without blocking the server thread. Ordinary reads skip the queue. In a WebContainer, use `tx` for reads inside the transaction callback: the SQLite WASM driver can make a read on `db` wait for the transaction to end.
+
+Several server processes can share one local SQLite file, for example with the `node-cluster` preset or PM2. By default, a write waits up to 5 seconds for the lock of another process before it fails with `SQLITE_BUSY`. With native SQLite, this wait blocks the server thread, so keep each write short.
 
 ### Use the real D1 database in development
 
@@ -355,7 +357,7 @@ In `nuxt dev`, Content reads its local SQLite file, so nothing changes. On Cloud
 
 A Cloudflare Preview uses only the bindings in the Wrangler `previews` block. Two Previews that bind the same `database_id` share rows ([Resources and isolation](https://developers.cloudflare.com/workers/previews/resources/)). ViteHub does not write that block, so declare a preview database in `previews.d1_databases` yourself. Apply its migrations with a separate Wrangler migration config before you deploy, as [Preview deployments share data](/docs/development/provisioning#preview-deployments-share-data) shows.
 
-For a separate preview Worker, read `cloudflare.databaseName` from an env declaration and provision it in that build's CI job. Leave `cloudflare.databaseId` unset to use the provisioned id, or set it to the preview id. A configured `cloudflare.databaseId` wins over provision state. Changing only `cloudflare.databaseName` does not override it.
+For a separate preview Worker, read `cloudflare.databaseName` from an env declaration and provision it in that build's CI job. Leave `cloudflare.databaseId` unset to use the provisioned id, or set it to the preview id. A configured `cloudflare.databaseId` wins over provision state. Changing only `cloudflare.databaseName` does not override it. Provisioning never creates a database for a set `cloudflare.databaseId` or looks one up by name. With `readReplication: true`, it turns on read replication for that id.
 
 ## Production checks
 

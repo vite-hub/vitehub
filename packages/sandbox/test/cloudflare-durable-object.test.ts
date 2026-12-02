@@ -529,6 +529,27 @@ describe("Cloudflare Sandbox Durable Object", () => {
     await session.close();
   });
 
+  it("feeds stdin to the native exec RPC and collects both output channels", async () => {
+    const { executions, runtime } = setup();
+    const session = await (await resolveSandbox({ runtime }, {})).open();
+    try {
+      const result = session.exec("long-running", [], { stdin: Uint8Array.of(0, 65) });
+      const running = () => executions.find(execution => execution.command.at(-1) === "long-running");
+      await vi.waitFor(() => expect(running()).toBeDefined());
+      const execution = running()!;
+      expect(execution.command.slice(0, 3)).toEqual(["timeout", "--signal=KILL", "180s"]);
+      expect(execution.options?.stdin).toBe("pipe");
+      await expect(execution.stdinText).resolves.toBe("\0A");
+      const stdout = "x".repeat(1024 * 1024 + 1);
+      execution.stdout.enqueue(new TextEncoder().encode(stdout));
+      execution.stderr.enqueue(new TextEncoder().encode("warning"));
+      execution.exit(3);
+      await expect(result).resolves.toMatchObject({ code: 3, stdout, stderr: "warning" });
+    } finally {
+      await session.close();
+    }
+  });
+
   it("stops only the aborted command when exec times out or is cancelled", async () => {
     const { container, executions, runtime } = setup();
     const session = await (await resolveSandbox({ runtime }, {})).open();

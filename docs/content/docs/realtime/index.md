@@ -178,7 +178,7 @@ Pick Realtime for live multi-user documents and presence. Pick Sync for offline 
 - [Configure Realtime saves](/docs/realtime/configure)
 - [Read the Realtime server API](/docs/realtime/server-api)
 
-::agent-only{skill="realtime"}
+::agent-only
 Use Realtime for collaborative state that changes while clients are connected. Realtime keeps the driver, document format, and durable checkpoints explicit.
 
 The Configure page describes the driver of each host and persistence.

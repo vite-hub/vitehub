@@ -91,7 +91,7 @@ Pick Workflows for durable steps and status checks. Pick Queue for single jobs, 
 - [Read the Workflows server API](/docs/workflows/server-api)
 - [Compare Workflows hosts](/docs/workflows/hosts)
 
-::agent-only{skill="workflow"}
+::agent-only
 Use Workflows for provider-tracked work that can outlive a request and needs durable state, retries, or steps. A run id is the handle for inspection.
 
 Make each step idempotent and define terminal failure behavior. Keep request handlers small: start the run, return its id, and inspect the run separately.

@@ -66,7 +66,7 @@ describe("@vitehub registry", () => {
     expect(item("status")?.registryDependencies).toEqual(["@vitehub/core"]);
     expect(item("copy-button")?.registryDependencies).toEqual(["@vitehub/core"]);
     expect(item("copy-button")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`]);
-    expect(item("core")?.dependencies).toEqual([`@ui-sdk/core@${pins["@ui-sdk/core"]}`]);
+    expect(item("core")?.dependencies).toEqual(["tw-animate-css", `@ui-sdk/core@${pins["@ui-sdk/core"]}`]);
     expect(item("example-status")?.registryDependencies).toEqual(["@vitehub/status"]);
     expect(item("example-copy-button")?.registryDependencies).toEqual(["@vitehub/copy-button"]);
     expect(item("base")?.registryDependencies).toEqual(["@vitehub/theme", "@vitehub/core"]);
@@ -164,10 +164,6 @@ import { ref } from "vue";
 
   it("gives the app's components layer a rule, so a hoisted empty layer statement cannot move it before base", () => {
     expect(item("core")?.css).toEqual({ "@layer components": { ":where([data-slot])": { "box-sizing": "border-box" } } });
-  });
-
-  it("declares the CSS package shadcn-vue imports when adding the skill after the style", () => {
-    expect(item("vitehub-ui-skill")?.dependencies ?? []).toContain("tw-animate-css");
   });
 
   it("inlines every item stylesheet that styles.css imports, and the core stylesheet is not one of them", () => {
