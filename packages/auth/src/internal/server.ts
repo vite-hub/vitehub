@@ -1124,6 +1124,36 @@ export function requireAuthorization<TInput extends AuthRequestInput>(
   return requireCheck(event, checkAuthorizeRequest(event, authorize, definition ?? resolveDefaultDefinition()))
 }
 
+/**
+ * Route middleware that checks the caller before H3 validates the request. A caller without access gets `401` or
+ * `403`, never a `400` that shows the schema of the route. Put it in `middleware` of `defineHandler()` or
+ * `defineValidatedHandler()`: H3 runs route middleware before `validate.params`, `validate.query`, and
+ * `validate.headers`. It returns nothing when the check passes, so the route answers with its handler.
+ * Without `authorize`, it rejects like `requireAuth()`. With `authorize`, it rejects like `requireAuthorization()`.
+ *
+ * ```ts [server/api/inbox.get.ts]
+ * export default defineValidatedHandler({
+ *   middleware: [authMiddleware()],
+ *   validate: { query: v.object({ view: v.picklist(["open", "archived"]) }) },
+ *   handler: async (event) => {
+ *     const { user } = await requireAuth(event)
+ *     return listInbox(user.id, event.url.searchParams.get("view"))
+ *   },
+ * })
+ * ```
+ */
+export function authMiddleware<TInput extends AuthRequestInput>(
+  authorize?: AccessAuthorizeOption<TInput & ViteHubContext>,
+): (event: TInput) => Promise<void> {
+  if (authorize !== undefined && authorize !== true && typeof authorize !== "function") {
+    throw authErrorDiagnostics.AUTH_R0014({ message: "[vitehub] `authorize` must be true or a function." })
+  }
+  return async (event) => {
+    if (authorize === undefined) await requireAuth(event)
+    else await requireAuthorization(event, authorize)
+  }
+}
+
 // One answer per request and Definition, so middleware and the handler share it.
 const callerReads = new WeakMap<object, WeakMap<AuthDefinition, Promise<AuthCallerResult<unknown>>>>()
 
