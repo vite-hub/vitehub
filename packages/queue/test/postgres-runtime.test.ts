@@ -122,7 +122,7 @@ it.each([
   expect(created[0]!.start).toHaveBeenCalledTimes(started ? 1 : 0)
   expect(info).toHaveBeenCalledWith(expect.stringContaining(started ? "Every instance of the app takes jobs from it." : "with workers: false"))
   expect((await dynamicQueue.send("jobs", "sent"))[0]).toBeUndefined()
-  expect(created[0]!.enqueue).toHaveBeenCalledWith("jobs", [expect.objectContaining({ payload: "sent" })])
+  expect(created[0]!.enqueue).toHaveBeenCalledWith("jobs", [expect.objectContaining({ payload: "sent" })], undefined)
 })
 
 it("fails at start on a QUEUE_WORKERS that is not true or false", () => {

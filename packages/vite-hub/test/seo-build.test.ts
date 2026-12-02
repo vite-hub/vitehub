@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -117,3 +117,74 @@ describe("seo.sitemap in a built Nuxt app", () => {
     }
   }, 240_000)
 })
+
+describe("seo.sitemap with redirects.trailingSlash in a built Nuxt app", () => {
+  it("lists each page at the address that the redirect sends it to, so every URL answers 200", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "vitehub-seo-slash-")))
+    try {
+      await linkFixtureModules(root, { nuxt: dirname(createRequire(import.meta.url).resolve("nuxt/package.json")) })
+      const files: Record<string, string> = {
+        "package.json": JSON.stringify({ private: true, type: "module" }),
+        "nuxt.config.ts": [
+          `import viteHubNuxt from "vite-hub/nuxt"`,
+          ``,
+          `export default defineNuxtConfig({`,
+          `  compatibilityDate: "2026-10-01",`,
+          `  devtools: { enabled: false },`,
+          `  modules: [[viteHubNuxt, { host: "node", console: false, redirects: { trailingSlash: "add" }, seo: { sitemap: true } }]],`,
+          `  telemetry: false,`,
+          `})`,
+          ``,
+        ].join("\n"),
+        "app/app.vue": "<template><NuxtPage /></template>\n",
+        "app/pages/index.vue": "<template><h1>Shop</h1></template>\n",
+        "app/pages/about.vue": "<template><h1>About</h1></template>\n",
+        "app/pages/blog/index.vue": "<template><h1>Blog</h1></template>\n",
+        "server/sitemap.ts": "import { defineSitemap } from 'vite-hub/seo'\n\nexport default defineSitemap([{ loc: '/products/kettle' }])\n",
+        "server/routes/products/[slug].ts": "export default () => 'Kettle'\n",
+        "server/routes/__vitehub_fixture_ready.ts": "export default () => 'ok'\n",
+      }
+      for (const [path, source] of Object.entries(files)) {
+        await mkdir(dirname(join(root, path)), { recursive: true })
+        await writeFile(join(root, path), source)
+      }
+      await promisify(execFile)(process.execPath, [join(root, "node_modules/nuxt/bin/nuxt.mjs"), "build"], { cwd: root, env: { ...process.env, NODE_ENV: "production" } }).catch((error: Error & { stdout?: string }) => {
+        throw new Error(`${error.message}\n${error.stdout ?? ""}`, { cause: error })
+      })
+      const server = await startBuiltServer(root, { NODE_ENV: "production" })
+      try {
+        const origin = `http://127.0.0.1:${server.port}`
+        const urls = locs(await (await server.fetch("/sitemap.xml")).text())
+        expect(urls).toEqual([`${origin}/`, `${origin}/about/`, `${origin}/blog/`, `${origin}/products/kettle/`])
+        const answers = await Promise.all(urls.map(async url => [url, (await server.fetch(new URL(url).pathname, { redirect: "manual" })).status]))
+        expect(answers).toEqual(urls.map(url => [url, 200]))
+      }
+      finally {
+        server.close()
+      }
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  }, 240_000)
+})
+
+it("keeps the supplied URL of a Netlify prerendered directory index", async () => {
+  const root = await createProject({
+    "package.json": JSON.stringify({ name: "seo-netlify", private: true, type: "module" }),
+    "server/routes/about.ts": `export default () => new Response('<h1>About</h1>', { headers: { 'content-type': 'text/html' } })\n`,
+    "server/sitemap.ts": `export default [{ loc: '/about/' }]\n`,
+  })
+  const { nitro } = (await import("nitro/vite" as string)) as { nitro: () => unknown }
+  const plugins = [vitehub({ host: "netlify", console: false, publicUrl: "https://shop.example.com", redirects: { trailingSlash: "remove" }, seo: { sitemap: { pages: false } } }), nitro()]
+  const builder = await createBuilder({
+    cacheDir: `${root}.vite-cache`,
+    logLevel: "silent",
+    nitro: { prerender: { autoSubfolderIndex: true, routes: ["/about", "/sitemap.xml"] } },
+    plugins,
+    root,
+  } as never)
+  await builder.buildApp()
+  expect(await readFile(join(root, "dist/about/index.html"), "utf8")).toContain("<h1>About</h1>")
+  expect(locs(await readFile(join(root, "dist/sitemap.xml"), "utf8"))).toEqual(["https://shop.example.com/about/"])
+}, 180_000)

@@ -8,7 +8,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { useWorkspace } from "@vite-hub/workspace"
+import { registerWorkspacePlugin, useWorkspace } from "@vite-hub/workspace"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { createFakeGitHub, textSha } from "../../workspace/test/fake-github.ts"
@@ -163,6 +163,23 @@ describe("Content on the GitHub store", () => {
     expect(await posts.status("b")).toMatchObject({ state: "draft" })
     expect(await posts.status("a")).toMatchObject({ state: "published" })
     expect((await posts.list({ ref: "draft" })).items.map(item => item.id)).toEqual(["a", "b"])
+  })
+
+  it("lets a draft sync hook save another document", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const { posts, workspace } = await setup()
+    await posts.save("b", { data: { title: "B" }, body: "Draft\n" })
+    fake.commit("main", { "content/posts/a.md": page("Updated A") })
+    vi.advanceTimersByTime(6_000)
+    cleanup.push(registerWorkspacePlugin(workspace, {
+      id: "save-after-sync",
+      hooks: { "write:after": async ({ ref, path }) => {
+        if (ref === "draft" && path === "content/posts/a.md") await posts.save("from-hook", { data: { title: "From hook" }, body: "Draft\n" })
+      } },
+    }))
+
+    await posts.save("c", { data: { title: "C" }, body: "Draft\n" })
+    expect((await posts.list({ ref: "draft" })).items.map(item => item.data.title)).toEqual(["Updated A", "B", "C", "From hook"])
   })
 
   it("compares digests as Git blob shas", async () => {
