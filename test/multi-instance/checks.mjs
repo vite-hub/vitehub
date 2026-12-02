@@ -75,7 +75,7 @@ const journalRows = (context, after) => context.sql`select id, status, claim_id 
 
 function chatBody(token) {
   const id = randomUUID().slice(0, 8)
-  return { id: `chat-${id}`, messages: [{ id: `message-${id}`, parts: [{ text: token, type: "text" }], role: "user" }] }
+  return { id: `chat-${id}`, messages: [{ id: `message-${id}`, parts: [{ text: token, type: "text" }], role: "user" }], submissionId: `submission-${id}` }
 }
 
 const chatPath = "/_vitehub/agents/echo/chat"

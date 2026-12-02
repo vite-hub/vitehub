@@ -203,10 +203,10 @@ export async function serveMcpOAuthDiscovery(request: Request, options: McpOAuth
 
 async function discoveryDocument(request: Request, document: typeof discoveryDocuments[number], options: McpOAuthDiscoveryOptions): Promise<Response | undefined> {
   const { pathname } = new URL(request.url)
-  const origin = clientRequestOrigin(request)
   const suffix = pathname.slice(`/.well-known/${document}`.length).replace(/\/+$/, "")
   const auth = options.auth ?? appAuth(request)
   const state = await stateOf(auth)
+  const origin = clientRequestOrigin(request, state.trustProxyHeaders)
 
   if (document === "oauth-protected-resource") {
     const resource = state.resources.find(entry => new URL(entry).origin === origin && (!suffix || pathOf(entry) === suffix))

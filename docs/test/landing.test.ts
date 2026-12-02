@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { agentPromptProblems } from "@vite-hub/ui";
+import { agentPromptMaxLength } from "@vite-hub/ui";
 import { describe, expect, it } from "vitest";
 import {
   agentStory,
@@ -18,8 +18,10 @@ const homeMarkdown = readFileSync(resolve(import.meta.dirname, "../content/index
 describe("landing page", () => {
   it("offers the agent prompt first, then the package commands", () => {
     expect(installOptions.prompt.label).toBe("Prompt");
-    expect(agentPromptProblems(installOptions.prompt.text), installOptions.prompt.text).toEqual([]);
-    expect(installOptions.prompt.text).toMatch(/ https:\/\/vitehub\.dev\/docs\/getting-started\/first-server-primitive$/);
+    expect(installOptions.prompt.text.length).toBeLessThanOrEqual(agentPromptMaxLength);
+    expect(installOptions.prompt.text.match(/https?:\/\/[^\s,]+/g)).toEqual(["https://vitehub.dev"]);
+    expect(installOptions.prompt.text).toMatch(/new project/);
+    expect(installOptions.prompt.text).toMatch(/existing app/);
     expect(installOptions.packages.map((option) => option.value)).toEqual(["pnpm", "npm", "bun", "yarn"]);
 
     for (const option of installOptions.packages) {

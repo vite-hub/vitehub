@@ -35,7 +35,7 @@ import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPack
 import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
 import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsPresetPlugins } from "./internal/cms-preset-features.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
-import { assertViteHubOptionKeys } from "./removed-options.ts"
+import { assertViteHubOptions } from "./removed-options.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { disabledRedisDriver, disabledUpstashDriver, hasRedisStore, hasUpstashStore, redisDriverSpecifier, upstashDriverSpecifier } from "./internal/kv-runtime.ts"
 import { generatedModules } from "./internal/generated-modules.ts"
@@ -55,7 +55,7 @@ import { defaultHealthRoute, healthVitePlugin, type HealthOptions } from "./heal
 import { resolveDeployManifest, writeIndexNowKeyFile, type DeployOptions } from "./deploy-options.ts"
 import { viteHubSeoPlugin, type SeoOptions } from "./seo/vite.ts"
 import { envStartCheckVitePlugin } from "./env-start-check-vite.ts"
-import { requestPolicyVitePlugin, type SameOriginWritesOptions } from "./request-policy-vite.ts"
+import { requestPolicyVitePlugin, trustProxyEnvPlugin, type SameOriginWritesOptions } from "./request-policy-vite.ts"
 import { resolveSecurityPolicy, type SecurityOptions } from "./security-vite.ts"
 import { redirectsVitePlugin, resolveRedirectsPolicy, type RedirectsOptions } from "./redirects-vite.ts"
 import { staleChunkReloadVitePlugin } from "./stale-chunk-reload.ts"
@@ -80,6 +80,7 @@ import { viteHubTaskPlugin } from "./task/vite.ts"
 import { viteHubCachePlugin } from "./cache/vite.ts"
 import { viteHubServedSkillsPlugin } from "./skills/vite.ts"
 import { viteHubDurabilityPlugin } from "./durability/vite.ts"
+import { viteHubEventLoopPlugin, type EventLoopWarningOptions } from "./event-loop-vite.ts"
 import { browserErrorsVitePlugin } from "./browser-errors-vite.ts"
 import { logsVitePlugin } from "./logs-vite.ts"
 import { observabilityVitePlugin, type LogsOptions, type ObservabilityOptions } from "./observability-vite.ts"
@@ -122,6 +123,7 @@ export type { ConsoleOptions } from "./console/vite.ts"
 export type { RedirectsOptions } from "./redirects-vite.ts"
 export type { LogsOptions, ObservabilityEvlogOptions, ObservabilityOptions } from "./observability-vite.ts"
 export type { HealthOptions } from "./health-vite.ts"
+export type { EventLoopWarningOptions } from "./event-loop-vite.ts"
 export type { DeployOptions } from "./deploy-options.ts"
 export type { SeoOptions } from "./seo/vite.ts"
 export type { SameOriginWritesOptions } from "./request-policy-vite.ts"
@@ -524,6 +526,12 @@ export interface ViteHubNodeOptions {
    * `VITEHUB_INSTANCES` overrides it when the server starts. Default: 1.
    */
   instances?: number
+  /**
+   * Logs when the event loop stops running for `afterMs`, such as on a synchronous call to a stalled disk: while it is
+   * blocked, with the state of the main thread on Linux, and again when it runs. `false` turns it off. Default: on,
+   * after 10 000 ms. The dev server never logs it.
+   */
+  eventLoopWarning?: false | EventLoopWarningOptions
 }
 
 export interface ViteHubOptions {
@@ -564,7 +572,8 @@ export interface ViteHubOptions {
    * the first `X-Forwarded-Proto` value is `https` and the server sees `http:`, the request URL becomes `https:` before
    * any middleware or route runs, so URLs built from the request start with `https://`. On the Node host only, the client
    * address becomes the last `X-Forwarded-For` value, which the proxy adds. It never reads `X-Forwarded-Host`.
-   * Turn it on only when a proxy that you run sets the trusted headers. Default: `false`.
+   * Turn it on only when a proxy that you run sets the trusted headers. Set `VITEHUB_TRUST_PROXY=1` on the server, such
+   * as with `docker run -e`, to turn it on for one deployment without a rebuild. Default: `false`.
    */
   trustProxy?: boolean
   /**
@@ -1719,6 +1728,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
           ...options.env?.runtimeImports,
         },
       })
+  if (envPlugin) plugins.push(trustProxyEnvPlugin())
   if (options.agent && envPlugin) {
     plugins.push(agentChannelEnvPlugin({ simulate: typeof options.agent === "object" && options.agent.channels?.simulate === true }))
   }
@@ -1770,7 +1780,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   plugins.push(resultErrorVitePlugin())
   plugins.push(evlogBridgeVitePlugin())
   const security = resolveSecurityPolicy(options.security)
-  if (options.trustProxy || options.sameOriginWrites || security) plugins.push(requestPolicyVitePlugin(host, options, security))
+  plugins.push(requestPolicyVitePlugin(host, options, security))
   if (options.health) {
     const resolvedKV = options.kv && kvVite ? kvVite.resolveKVViteConfig(configuredKV, { hosting: kvHosting }).kv : false
     plugins.push(healthVitePlugin(options.health === true ? {} : options.health, {
@@ -2055,7 +2065,10 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       assertGitHubStoreAvailable: () => assertFeaturePackages(["forge"]),
     } as WorkspaceOptions))
   }
-  if (options.seo?.sitemap || options.seo?.robots) plugins.push(viteHubSeoPlugin(options.seo, typeof options.publicUrl === "string" ? normalizePublicUrl(options.publicUrl) : undefined))
+  if (options.seo?.sitemap || options.seo?.robots) {
+    const sitemapTrailingSlash = host === "netlify" || host === "vercel" ? undefined : redirects?.trailingSlash
+    plugins.push(viteHubSeoPlugin(options.seo, typeof options.publicUrl === "string" ? normalizePublicUrl(options.publicUrl) : undefined, sitemapTrailingSlash))
+  }
   const sourcePlugin = hubSource({
     ...options.seo?.sitemap || options.seo?.robots ? { appSeo: { sitemap: Boolean(options.seo.sitemap), robots: options.seo.robots !== false } } : {},
     auth: options.auth
@@ -2148,6 +2161,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   plugins.push(viteHubServedSkillsPlugin())
   // A Node server prints where each primitive keeps its state, and fails at boot when several instances would split it.
   if (plan.host === "node") plugins.push(viteHubDurabilityPlugin(options.node))
+  if (plan.host === "node" && options.node?.eventLoopWarning !== false) plugins.push(viteHubEventLoopPlugin(options.node?.eventLoopWarning))
   // Lets request-scoped checks, such as Content preview, keep a request out of Nitro's cache.
   plugins.push(nitroCacheBypass())
   plugins.push(viteHubTypesPlugin({
@@ -2174,7 +2188,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
  * are, because Nuxt runs its own Nitro, so it never loads `nitro/vite`.
  */
 export function viteHubPlugins(options: ViteHubOptions, reportVersionError = true): PluginOption[] {
-  assertViteHubOptionKeys(options, "`vitehub()`")
+  assertViteHubOptions(options, "`vitehub()`")
   // Wrap each plugin list before the CMS preset variants switch between them, so every selected variant prints.
   const create = (resolved: ViteHubOptions) => withCmsPresetPlugins(withComments(resolved), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError)))
   // A framework integration that knows the project root, such as Nuxt, resolves the Definition features itself.
