@@ -11,6 +11,7 @@ import { isDefinitionSourceFile } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { isPlainObject } from "@vite-hub/internal/object"
 
+import { resolveWebhooksRetention } from "./define.ts"
 import { webhooksErrors } from "./errors.ts"
 import { webhooksQueueName } from "./queue-name.ts"
 import { webhookEndpointsTableNames, webhooksTableNames } from "./table-names.ts"
@@ -20,8 +21,10 @@ import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deploym
 import type { ContributionContext } from "@vite-hub/internal/contributions"
 import type { OperationContributions } from "@vite-hub/internal/operations"
 import type { ConfigEnv, Plugin, UserConfig } from "vite"
+import type { WebhooksRetention } from "./define.ts"
 
 export { webhooksQueueName }
+export type { WebhooksRetention } from "./define.ts"
 
 export const WEBHOOKS_VITE_PLUGIN_NAME = "@vite-hub/webhooks/vite"
 
@@ -171,6 +174,11 @@ export interface HubWebhooksOptions {
   database?: boolean
   /** The app has ViteHub Queue. Webhooks delivers through its `vitehub-webhooks` Queue. */
   queue?: boolean
+  /**
+   * How long finished deliveries stay in the Database. Default: `{ sent: "7 days", dead: "30 days" }`. `sent` also
+   * covers cancelled and inbox deliveries. `false` keeps that kind. Pending and sending deliveries always stay.
+   */
+  retention?: WebhooksRetention
 }
 
 /** The files that `hubWebhooks()` writes in `<projectRoot>/.vitehub`. */
@@ -193,6 +201,8 @@ export interface WebhooksRegistryFeatures {
   memberEndpoints: boolean
   /** Read the generated key only in the project's development server. */
   developmentKeyFile?: string
+  /** `retention` of `hubWebhooks()`, when the app sets it. */
+  retention?: WebhooksRetention
 }
 
 /** The generated module that installs the webhooks. The Queue handler and the Nitro plugin import it. */
@@ -217,6 +227,7 @@ export function renderWebhooksRegistry(webhooks: readonly DiscoveredWebhook[], i
     ...features.developmentKeyFile ? [`  developmentKey: readFileSync(${JSON.stringify(features.developmentKeyFile)}, "utf8").trim(),`] : [],
     ...auth ? ["  resolveVerifiedOwner: findVerifiedAuthUserId,"] : [],
     ...features.queue ? [`  wake: (wake, options) => dynamicQueue.send(${JSON.stringify(webhooksQueueName)}, wake, options),`] : [],
+    ...features.retention ? [`  retention: ${JSON.stringify(features.retention)},`] : [],
     "})",
     "",
   ].join("\n")
@@ -320,6 +331,7 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
   }
 } {
   const imports: WebhooksImports = { ...defaultImports, ...options.imports }
+  resolveWebhooksRetention(options.retention)
   let projectRoot: string | undefined
   let serverDirs: readonly string[] | undefined
   let memberEndpointsOn = false
@@ -389,7 +401,7 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
         const developmentKeyFile = features.memberEndpoints && env.command === "serve"
           ? await ensureDevelopmentKey(root, config.envDir === false ? false : resolve(config.root ?? root, config.envDir ?? "."), env.mode)
           : undefined
-        const files = writeWebhooksFiles(root, webhooks, imports, { ...features, developmentKeyFile })
+        const files = writeWebhooksFiles(root, webhooks, imports, { ...features, developmentKeyFile, retention: options.retention })
         const serverEnv = webhooksServerEnv(webhooks)
         if (serverEnv) {
           const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER)

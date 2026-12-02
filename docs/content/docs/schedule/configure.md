@@ -79,6 +79,7 @@ export default defineConfig({
 | `cron` | `Record<string, string>` | Each Schedule's own cron | Cron per Schedule name for this build's host. See [Run a Schedule on another cron on one host](#run-a-schedule-on-another-cron-on-one-host). |
 | `providerOutput` | `ScheduleOptions['providerOutput']` | `auto` | Controls generated provider cron output for the build's host. Values: `auto`, `standalone`, `nitro`, `false`. |
 | `projectRoot` | `string` | ViteHub project root | Resolves discovered schedule files and generated registry output from a custom project root. |
+| `retention` | `Duration` | `"30 days"` | How long the Process Runtime keeps a run in KV after a newer run of the same Schedule replaces it. The newest run of each Schedule stays. Must not be shorter than `runtime.catchUpMs`. See [Keep run history for a limited time](#keep-run-history-for-a-limited-time). |
 | `runtime` | `ScheduleProcessRuntimeOptions` | `{ driver: 'process' }` on the `node` host when `providerOutput` is `auto`. None on other hosts. | Installs the generated Nitro Process Runtime. Set it on Node to change its options. Accepts `driver: 'process'`, plus optional `prefix` (default `vitehub:schedule`), `intervalMs` (default `60_000`), `concurrency` (default `1`), `catchUpMs` (default one hour), and `leaseTtlMs` (default `60_000`). |
 
 Use `createScheduleNitroConfig()` when your Nitro integration merges config and needs Schedule's provider output in Nitro form.
@@ -91,6 +92,65 @@ The Process Runtime loads the discovered registry and runs each Static Schedule 
 - After a restart, it runs due minutes that no process checked, such as during a deploy, for each schedule that already has a run. It looks back at most one hour (`installProcessScheduleRuntime({ catchUpMs })`, `0` turns it off).
 - Run ids are fixed per minute, so a minute never runs twice.
 - `runtime` and `providerOutput` are separate. Setting one does not set the other.
+
+### Keep run history for a limited time
+
+The KV store starts the `retention` TTL after a run finishes and a newer run of the same Schedule and source replaces it, in either order. For `startSchedule(name, { at })`, the TTL starts when the one-shot run finishes. Pending and running records do not expire. The newest run of each repeating Schedule and source stays available, and the Process Runtime can find the newest cron run without listing history keys.
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    host: 'node',
+    kv: true,
+    schedule: { retention: '7 days' },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Nitro"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { nitro } from 'nitro/vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      host: 'node',
+      kv: true,
+      schedule: { retention: '7 days' },
+    }),
+    nitro(),
+  ],
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      host: 'node',
+      kv: true,
+      schedule: { retention: '7 days' },
+    }),
+  ],
+})
+```
+:::
+::
+
+`retention` defaults to 30 days or `runtime.catchUpMs`, whichever is longer. An explicit value must be longer than zero and not shorter than `runtime.catchUpMs`, or the build fails with `SCHEDULE_RETENTION_TOO_SHORT`. A new value applies to runs whose TTL starts after the change. A custom `ScheduleKVStorage` that ignores the `ttl` option of `set()` keeps every run.
+
+When upgrading an existing shared KV store to retention, stop all old Schedule processes and writers first. Back up the KV store, start one new process and let it open the run history before starting other replicas. The first history access rebuilds the indexes and removes the old layout. Do not mix versions against the same KV prefix.
 
 ::warning
 Do not use this driver on request-scoped or serverless hosts that may stop between requests. It scans inside the Node.js process and does not create cron, systemd, or another operating-system schedule. To let the operating system start a command on the cron, see [OS timers](/docs/schedule/os-timers).

@@ -143,10 +143,13 @@ export interface GuardRequestOptions {
   /**
    * Access checks of the app, such as sign-in. They run after the origin and body size checks, before the rate limit
    * and body parsing, so a refused request uses no rate budget. The check gets a copy with the bounded body, so it can
-   * read the body. Return a status and a message to stop the request.
+   * read the body. Return a status and a message to stop the request, or a Response to answer with it.
    */
-  check?: (request: Request) => Promise<{ status: number, message: string } | undefined> | { status: number, message: string } | undefined
+  check?: (request: Request) => Promise<GuardRefusal | undefined> | GuardRefusal | undefined
 }
+
+/** Why the `check` of the app stopped a request: a status and a message, or a Response that is sent as it is. */
+export type GuardRefusal = { status: number, message: string } | Response
 
 export interface GuardRequestServices {
   rateLimit?: (request: Request, key: string, policy: FormRateLimit) => Promise<FormRateLimitDecision>
@@ -184,6 +187,7 @@ export async function guardRequest(request: Request, options: GuardRequestOption
     signal: request.signal,
     body: bytes,
   }))
+  if (refused instanceof Response) return [refused, undefined]
   if (refused) return stop(refused.status, refused.message)
   const rateLimit = options.rateLimit === false ? undefined : options.rateLimit ?? defaultRateLimit
   if (rateLimit && services.rateLimit) {

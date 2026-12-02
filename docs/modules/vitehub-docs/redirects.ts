@@ -554,6 +554,33 @@ export const docsLegacyFragmentRedirects = {
     "start-a-pull-request-trigger-from-server-code": "/docs/agents/pull-request-triggers",
     "publish-agent-activity-without-opening-a-chat": "/docs/agents/pull-request-triggers",
   },
+  "/docs/forms/get-started": {
+    "write-the-form": "/docs/forms/get-started#define-the-form",
+    "read-it": "/docs/forms/get-started#read-and-triage-it",
+    "get-an-email": "/docs/forms/get-started#add-email-alerts",
+    "draw-the-form": "/docs/forms/get-started#render-the-form-in-vue",
+  },
+  "/docs/forms/inbox": {
+    "triage-in-the-console": "/docs/forms/inbox#browse-in-the-console",
+  },
+  "/docs/forms/limits-and-errors": {
+    forms_c0001: "/docs/forms/diagnostics/forms_c0001",
+    forms_b0001: "/docs/forms/diagnostics/forms_b0001",
+    forms_b0002: "/docs/forms/diagnostics/forms_b0002",
+    forms_r0001: "/docs/forms/diagnostics/forms_r0001",
+    forms_r0002: "/docs/forms/diagnostics/forms_r0002",
+  },
+  "/docs/forms/server-api": {
+    "protect-a-form": "/docs/forms/protect#require-sign-in",
+    "share-options": "/docs/forms/configure#share-options-between-forms",
+    "the-request": "/docs/forms/server-api#the-form-route",
+    "the-inbox": "/docs/forms/inbox",
+    "one-schema-on-every-surface": "/docs/forms/mcp-and-chat",
+  },
+  "/docs/forms/vue": {
+    submitform: "/docs/forms/client#submitform",
+    useformsubmit: "/docs/forms/vue#formisch-useformsubmit",
+  },
 } satisfies Record<string, Record<string, string>>;
 
 const removedPrimitiveLandings = [
