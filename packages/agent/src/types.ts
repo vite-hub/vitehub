@@ -2651,6 +2651,8 @@ export interface DiscoveredAgentDefinition {
   handler: string
   name: string
   source?: "server-agent" | "server-agent-workspace" | "server-agents" | "vite-suffix"
+  /** Root for local Workspace Sources. Flat application files in `server/agents/` use the project root. */
+  sourceRootDir?: string
   workspace?: string
 }
 
