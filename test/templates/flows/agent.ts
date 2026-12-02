@@ -1,14 +1,23 @@
 import { createHash, createHmac, randomBytes } from "node:crypto"
 import { existsSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
 import { join } from "node:path"
 import { expect } from "vitest"
 
 import type { Flow, TemplateApp } from "../flows.ts"
 import { selectedMode, selectedTemplates, templateEnv } from "../templates.ts"
 
-const inboxSecret = "template-smoke-inbox-secret"
-const claimCode = randomBytes(16).toString("hex").toUpperCase()
+function deployedSetting(name: string, localValue: string) {
+  if (selectedMode !== "url" || !selectedTemplates.some(template => template.name === "agent")) return localValue
+  const value = process.env[name]
+  if (!value) throw new Error(`Agent URL smoke needs ${name}. See templates/nuxt/agent/README.md.`)
+  return value
+}
+
+const inboxSecret = deployedSetting("INBOX_WEBHOOK_SECRET", "template-smoke-inbox-secret")
+const claimCode = deployedSetting("VITEHUB_TEMPLATE_AGENT_CLAIM_CODE", randomBytes(16).toString("hex").toUpperCase())
+const expectsBrowser = selectedMode === "cloudflare" || (selectedMode === "url" && process.env.VITEHUB_TEMPLATE_AGENT_BROWSER === "1")
 const run = crypto.randomUUID().slice(0, 8)
 const password = "template-smoke-password"
 
@@ -21,8 +30,7 @@ if (selectedTemplates.some(template => template.name === "agent") && selectedMod
   }
   if (selectedMode !== "dev") {
     const { emulateModels } = await import("@vite-hub/agent/test/emulate-models")
-    const rulesUrl = new URL("../../../templates/nuxt/agent/emulator.ts", import.meta.url).href
-    const { rules } = await import(rulesUrl) as typeof import("../../../templates/nuxt/agent/emulator.ts")
+    const { rules } = createRequire(import.meta.url)("../../../templates/nuxt/agent/emulator.ts") as typeof import("../../../templates/nuxt/agent/emulator.ts")
     const emulator = await emulateModels({ rules, strict: false })
     delete process.env.VITEHUB_MODELS
     templateEnv.agent.VITEHUB_EMULATE_URL = emulator.url
@@ -206,7 +214,9 @@ export const agent: Record<string, Flow> = {
     if (selectedMode === "cloudflare") {
       const wrangler = JSON.parse(await readFile(join(selectedTemplates.find(template => template.name === "agent")!.dir, ".output/server/wrangler.json"), "utf8")) as { browser?: { binding?: string } }
       expect(wrangler.browser?.binding).toBeTruthy()
-      expect(output.text ?? output.error, JSON.stringify(output)).toMatch(/ViteHub|The Browser content request failed with status 500/)
+    }
+    if (expectsBrowser) {
+      expect(output.text, JSON.stringify(output)).toMatch(/ViteHub/)
     }
     else {
       expect(output.error).toBe("This host has no Browser. The assistant reads pages on Cloudflare only.")
@@ -215,9 +225,10 @@ export const agent: Record<string, Flow> = {
     expect(refused.error).toContain("READ_PAGE_HOSTS does not list unlisted.test")
     const subdomain = (await ask(app, "Open the subdomain")).tool("read_page").output!
     expect(subdomain.error).toContain("READ_PAGE_HOSTS does not list www.vitehub.dev")
-    if (selectedMode === "cloudflare") {
+    if (expectsBrowser) {
       const redirected = (await ask(app, "Follow the redirect")).tool("read_page").output!
-      expect(redirected.error).toContain("READ_PAGE_HOSTS does not list www.google.com")
+      expect(redirected.text).toBeUndefined()
+      expect(redirected.error).toBeTruthy()
     }
   },
 

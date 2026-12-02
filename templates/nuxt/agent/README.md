@@ -86,7 +86,16 @@ To send an inbox event, sign the raw body with HMAC-SHA256 and `INBOX_WEBHOOK_SE
 
 The assistant can read your Gmail, so `access({ chat })` in `server/agents/assistant.ts` refuses every Slack or Discord message that is not from `SLACK_OWNER_ID` or `DISCORD_OWNER_ID`. Without an owner ID, that Channel answers nobody. To let more people in, change `resolve`, and remove `gmail()` first.
 
-`READ_PAGE_HOSTS` keeps a web page or an email from sending the assistant to a page that you did not list, so it cannot send your mail to that page in a URL. `read_page` checks every redirect before the Browser opens the page. A listed page can still load scripts and images from other hosts, so list only hosts that you trust. Chat replies render no raw HTML and no remote images for the same reason.
+Browser Run allows only HTTPS requests to the exact hosts in `READ_PAGE_HOSTS`, including redirects and page assets. `read_page` does not run JavaScript. List only hosts that you trust: a listed host can still receive data in a URL. Chat replies render no raw HTML or remote images.
+
+## Smoke test a deployment
+
+Use a fresh, isolated deployment. The test claims the owner and writes test accounts, chats, files, and notes. Do not run it against an app that holds real data.
+
+1. Run `pnpm exec vitehub auth claim`. Configure the deployment with the printed `VITEHUB_ADMIN_CLAIM` hash, a test-only `INBOX_WEBHOOK_SECRET`, and `READ_PAGE_HOSTS=vitehub.dev,google.com`.
+2. Leave AI and Google credentials unset. Configure `VITEHUB_EMULATE_URL` on the deployment to a reachable test AI emulator that uses the rules in `emulator.ts`.
+3. In the shell that runs the test, set `VITEHUB_TEMPLATE_AGENT_CLAIM_CODE` to the unclaimed code (not the hash) and set `INBOX_WEBHOOK_SECRET` to the deployment's test secret. For a Cloudflare deployment, also set `VITEHUB_TEMPLATE_AGENT_BROWSER=1`.
+4. From the ViteHub repository root, run `node test/templates/run.mjs --template agent --url https://agent-test.example.com`.
 
 ## Deploy
 
