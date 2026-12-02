@@ -5,6 +5,7 @@ import { getAuthTables } from "better-auth/db"
 import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { isRecord as isPlainObject } from "@vite-hub/internal/object"
 import { resolvePublicUrl } from "@vite-hub/runtime"
+import { configuredAppOrigin } from "@vite-hub/runtime/internal/public-url"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { resolveAuthMountPath } from "./application-path.ts"
 import { createAdminClaimPlugin, readAdminClaim } from "./admin-claim.ts"
@@ -20,6 +21,7 @@ import { createRequestLogPlugin, withRequestLogger } from "./request-log.ts"
 import { createImpersonationPlugin, withImpersonationExpiry } from "./impersonation-plugin.ts"
 import { getAuthRuntimeState, resetAuth } from "./runtime-state.ts"
 import { clientAddressHeader } from "./client-address.ts"
+import { endpointRateLimitRules } from "./rate-limit-endpoints.ts"
 import { createSessionRefreshPlugin } from "./session-refresh.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { normalizeAuthBasePath } from "./shared.ts"
@@ -87,7 +89,8 @@ export function isDevelopmentServer(): boolean {
 /**
  * Better Auth turns its limiter on only when `NODE_ENV` is `production`, and keeps its counters in the memory of the
  * process unless a `secondaryStorage` is set. Auth turns it on outside a development server, and keeps the counters in
- * the app Database of `authDatabase()`, where every instance and every Auth built for a request sees them.
+ * the app Database of `authDatabase()`, where every instance and every Auth built for a request sees them. It counts
+ * only requests to the endpoints of the instance.
  */
 function withRateLimitDefaults(
   options: Pick<BetterAuthOptions, "rateLimit" | "secondaryStorage">,
@@ -95,7 +98,12 @@ function withRateLimitDefaults(
 ): NonNullable<BetterAuthOptions["rateLimit"]> {
   const rateLimit = options.rateLimit
   const database = ownsDatabase && !rateLimit?.storage && !rateLimit?.customStorage && !options.secondaryStorage
-  return { ...rateLimit, enabled: rateLimit?.enabled ?? !isDevelopmentServer(), ...(database ? { storage: "database" } : {}) }
+  return {
+    ...rateLimit,
+    enabled: rateLimit?.enabled ?? !isDevelopmentServer(),
+    customRules: endpointRateLimitRules(rateLimit?.customRules),
+    ...(database ? { storage: "database" } : {}),
+  }
 }
 
 /**
@@ -268,8 +276,9 @@ export function resolveAuthOptions(
   const usesContext = !request || callback
   const env = usesContext ? input.env?.(input.event) ?? {} : {}
   const client = request && clientRequest(request)
-  const clientUrlOrigin = client ? new URL(client.url).origin : undefined
-  const proxiedOrigin = client ? forwardedRequestOrigin(client) : undefined
+  const publicOrigin = client ? configuredAppOrigin(client) : undefined
+  const clientUrlOrigin = client ? publicOrigin ?? new URL(client.url).origin : undefined
+  const proxiedOrigin = client ? publicOrigin ?? forwardedRequestOrigin(client) : undefined
   const resolveAt = (origin: string | undefined) => {
     const context: AuthRuntimeContext = {
       env,
@@ -300,7 +309,7 @@ export function resolveAuthOptions(
   let requestRuntimeOptions = (callback ? declared : {}) as AuthRuntimeOptions & Record<string, unknown>
   if (client) {
     const requestOrigin = trusted && proxiedOrigin ? proxiedOrigin : client.url
-    const baseURL = requestRuntimeOptions.baseURL || resolvePublicUrl({ request: { url: requestOrigin } })
+    const baseURL = requestRuntimeOptions.baseURL || publicOrigin || resolvePublicUrl({ request: { url: requestOrigin } })
     if (!baseURL) {
       throw authErrorDiagnostics.AUTH_R0022({ message: `[vitehub] The request host ${new URL(requestOrigin).host} is not an origin of vitehub({ publicUrl }), so Auth has no base URL.` })
     }

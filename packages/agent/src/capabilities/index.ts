@@ -391,6 +391,7 @@ export type {
 } from "./memory.ts"
 export type {
   McpAvailabilityWarning,
+  McpFailureKind,
   McpCapabilityOptions,
   McpClient,
   McpClientConfig,

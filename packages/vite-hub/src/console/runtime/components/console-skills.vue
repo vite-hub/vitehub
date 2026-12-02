@@ -134,7 +134,6 @@ onBeforeUnmount(() => { catalogRequest?.abort(); fileRequest?.abort(); });
       <template #header>
         <ConsolePageHeader title="Skills" :toggle="false">
           <template #right>
-            <a data-slot="button" aria-label="Open ViteHub's published Skill index" data-variant="ghost" data-size="sm" href="https://vitehub.dev/.well-known/skills/index.json" target="_blank" rel="noopener noreferrer"><Icon name="i-lucide-arrow-up-right" data-slot="leadingIcon" /><span data-slot="label" class="hidden sm:inline">Skill index</span></a>
             <ConsoleSelect v-if="agents.length" :model-value="selectedAgent" :items="agents" aria-label="Agent" class="w-28 sm:w-44" @update:model-value="selectAgent" />
             <ConsoleTooltip text="Refresh Skills">
               <Button aria-label="Refresh Skills" data-variant="ghost" data-size="sm" data-square :disabled="loading" @click="loadCatalog"><Icon name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>

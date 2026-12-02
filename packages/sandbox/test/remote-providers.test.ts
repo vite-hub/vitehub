@@ -111,6 +111,52 @@ describe("remote Sandbox providers", () => {
     }
   });
 
+  it.each([["writeStdin", 404], ["closeStdin", 400]] as const)("collects Vercel exec output when %s reports closed input (%i)", async (operation, status) => {
+    const stdout = "x".repeat(1024 * 1024 + 1);
+    const stderr = "y".repeat(1024 * 1024 + 1);
+    const instance = vercelInstance();
+    const closed = vi.fn(async () => {
+      throw Object.assign(new Error("stdin closed"), {
+        response: new Response(null, { status }),
+        json: { error: { code: "command_stdin_unavailable" } },
+      });
+    });
+    instance.runCommand = async options => options.args?.[1] !== "provider" ? vercelCommand("") : ({
+      ...vercelCommand(stdout),
+      async stderr() { return stderr; },
+      async wait() { return { exitCode: 3 }; },
+      [operation]: closed,
+    });
+    const session = await (await resolveSandbox({ runtime: createVercelRuntime({ create: async () => instance }) }, {})).open();
+    try {
+      await expect(session.exec("provider", [], { stdin: "input" })).resolves.toMatchObject({ code: 3, stdout, stderr });
+      expect(closed).toHaveBeenCalledOnce();
+    } finally {
+      await session.close();
+    }
+  });
+
+  it("kills only the Vercel exec command on a fatal stdin failure", async () => {
+    const instance = vercelInstance();
+    const kill = vi.fn(async () => {});
+    const stop = vi.spyOn(instance, "stop");
+    const failure = Object.assign(new Error("write failed"), { response: new Response(null, { status: 400 }) });
+    instance.runCommand = async options => options.args?.[1] !== "provider" ? vercelCommand("") : ({
+      ...vercelCommand(""),
+      kill,
+      async writeStdin() { throw failure; },
+    });
+    const session = await (await resolveSandbox({ runtime: createVercelRuntime({ create: async () => instance }) }, {})).open();
+    try {
+      await expect(session.exec("provider", [], { stdin: "input" })).rejects.toBe(failure);
+      expect(kill).toHaveBeenCalledWith("SIGKILL");
+      expect(stop).not.toHaveBeenCalled();
+      await expect(session.exec("next")).resolves.toMatchObject({ code: 0 });
+    } finally {
+      await session.close();
+    }
+  });
+
   it.each(["stderr", "stdout"] as const)("bounds unread Vercel %s without blocking the other channel", async (unread) => {
     const consumed = unread === "stderr" ? "stdout" : "stderr";
     const { child, session } = await spawnVercelCommand({
@@ -477,6 +523,65 @@ describe("remote Sandbox providers", () => {
       await expect(new Response(process[consumed]).text()).resolves.toBe("still live\n");
       await expect(process[unread].getReader().read()).rejects.toMatchObject({ code: "SANDBOX_R0159" });
     } finally {
+      await session.close();
+    }
+  });
+
+  it("collects Cloudflare exec output with stdin without the spawn log limit", async () => {
+    const stdout = "x".repeat(1024 * 1024 + 1);
+    const stderr = "y".repeat(1024 * 1024 + 1);
+    const written: number[] = [];
+    let finish!: () => void;
+    const exited = new Promise<void>(resolve => finish = resolve);
+    const stub = cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true }));
+    stub.startProcess = async (_command, options) => {
+      expect(options?.stdin).toBe(true);
+      return {
+        async getLogs() { return { stderr, stdout }; },
+        id: "process-1",
+        async kill() { finish(); },
+        stdin: new WritableStream({
+          write(chunk: Uint8Array) { written.push(...chunk); },
+          close: finish,
+        }),
+        async waitForExit() { await exited; return { exitCode: 4 }; },
+      };
+    };
+    stub.streamProcessLogs = async () => new Response(`data: ${JSON.stringify({ type: "stdout", data: stdout })}\n\n`).body!;
+    const session = await (await resolveSandbox({ runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) }) }, {})).open();
+    try {
+      await expect(session.exec("provider", [], { stdin: Uint8Array.of(0, 255) })).resolves.toMatchObject({ code: 4, stdout, stderr });
+      expect(written).toEqual([0, 255]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  it("enforces Cloudflare's default exec deadline with stdin", async () => {
+    const stub = cloudflareStub(async () => ({ exitCode: 0, stderr: "", stdout: "", success: true }));
+    let finish!: () => void;
+    const exited = new Promise<void>(resolve => finish = resolve);
+    const kill = vi.fn(async () => finish());
+    const deadline = new AbortController();
+    const start = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    stub.startProcess = async () => ({
+      async getLogs() { return { stderr: "", stdout: "" }; },
+      id: "process-1",
+      kill,
+      stdin: new WritableStream(),
+      async waitForExit() { await exited; return { exitCode: 0 }; },
+    });
+    const session = await (await resolveSandbox({ runtime: createCloudflareRuntime({ getSandbox: () => stub, namespace: namespace(stub) }) }, {})).open();
+    try {
+      const result = session.exec("provider", [], { stdin: "input" });
+      await new Promise(resolve => setImmediate(resolve));
+      deadline.abort(new DOMException("test deadline", "TimeoutError"));
+      await expect(result).rejects.toMatchObject({ name: "TimeoutError" });
+      expect(start).toHaveBeenCalledWith(180_000);
+      expect(kill).toHaveBeenCalledWith("KILL");
+    } finally {
+      finish();
+      start.mockRestore();
       await session.close();
     }
   });

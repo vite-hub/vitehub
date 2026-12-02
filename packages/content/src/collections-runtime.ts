@@ -714,7 +714,8 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
 }
 
 function contentConflict(message: string, details: ViteHubErrorDetails): ViteHubError {
-  return new ViteHubError("WORKSPACE_CONFLICT", message, { details })
+  const error = new ViteHubError("WORKSPACE_CONFLICT", message, { details })
+  return Object.defineProperty(error, "status", { configurable: true, enumerable: false, value: 409, writable: true })
 }
 
 function contentNotFound(collection: string, id: string): ViteHubError {

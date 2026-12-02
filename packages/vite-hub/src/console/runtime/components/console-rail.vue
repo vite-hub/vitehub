@@ -26,7 +26,7 @@ const ConsoleAccountMenu = defineAsyncComponent(() => import("./console-account-
 const ConsoleAddPrimitive = defineAsyncComponent(() => import("./console-add-primitive.vue"));
 
 /**
- * The sidebar of an open app: the app tile, Overview, the app's sections in groups, and Add a primitive. It owns the
+ * The sidebar of an open app: the app tile, Overview, the app's sections in groups, and Add primitive. It owns the
  * "Go to" chords, because it is on every page of an app.
  */
 const props = defineProps<{
@@ -49,7 +49,6 @@ let unsubscribe: (() => void) | undefined;
 
 const projects = useConsoleProjects();
 const app = useConsoleApp();
-const team = computed(() => projects.account.value?.teams.find(item => item.id === projects.account.value?.teamId)?.name);
 const sections = computed(() =>
   (navigation.value?.sections ?? []).flatMap((section) => {
     const details = resolveConsoleSectionDetails(navigation.value, section);
@@ -190,7 +189,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <ConsoleSidebar :home-href="projects.home" :home-label="projects.mode === 'account' ? 'ViteHub, all apps' : `${app.name} overview`" :team="team" @home="goHome" @search="search">
+  <ConsoleSidebar :home-href="projects.home" :home-label="projects.mode === 'account' ? 'ViteHub, all apps' : `${app.name} overview`" @home="goHome" @search="search">
     <template #app>
       <ConsoleProjectSwitcher :app="app" />
     </template>
@@ -224,7 +223,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="navigation" class="vitehub-sidebar__group">
-      <ConsoleSidebarItem class="vitehub-sidebar__quiet" label="Add a primitive" icon="i-lucide-plus" @click="addPrimitive" />
+      <ConsoleSidebarItem class="vitehub-sidebar__quiet" label="Add primitive" icon="i-lucide-plus" @click="addPrimitive" />
     </div>
 
     <ConsoleAddPrimitive v-if="addPrimitiveLoaded" :app-name="app.name" :navigation="navigation" />

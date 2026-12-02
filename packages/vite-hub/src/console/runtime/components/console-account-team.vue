@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { Button } from "@ui-sdk/vue/button";
-import { computed, nextTick, onMounted, ref, shallowRef } from "vue";
+import { computed, nextTick, onMounted, ref, shallowRef, watchPostEffect } from "vue";
 
 import type { ConsoleSignInMethods, ConsoleTeamDetails, ConsoleTeamMember } from "../client/account";
 import { cancelConsoleInvitation, earlyConsoleTeam, inviteConsoleMember, loadConsoleSignInMethods, loadConsoleTeam, removeConsoleMember } from "../client/account";
-import { canManageConsoleProjects, useConsoleProjects } from "../client/project-session";
+import { canManageConsoleProjects, consoleInviteRequested, useConsoleProjects } from "../client/project-session";
 import { useConsoleToast } from "../client/toast";
 import ConsoleSettings from "./console-settings.vue";
 import Icon from "./console-icon.vue";
@@ -52,6 +51,14 @@ async function load(answer = loadConsoleTeam()): Promise<void> {
 onMounted(() => {
   void load(earlyConsoleTeam.take());
   void loadConsoleSignInMethods().then((value) => { methods.value = value; });
+});
+
+watchPostEffect(() => {
+  if (!consoleInviteRequested.value) return;
+  const field = document.getElementById("vitehub-team-invite-email");
+  if (!field) return;
+  consoleInviteRequested.value = false;
+  field.focus();
 });
 
 function initials(text: string): string {
@@ -129,7 +136,7 @@ async function copy(link: string): Promise<void> {
         <div class="flex flex-wrap items-end gap-2">
           <label class="grid min-w-0 flex-1 basis-56 gap-1.5">
             <span class="vitehub-account-label">Email</span>
-            <ConsoleInput v-model="email" type="email" autocomplete="off" placeholder="name@example.com" aria-describedby="vitehub-team-invite-help" required size="md" class="w-full" />
+            <ConsoleInput id="vitehub-team-invite-email" v-model="email" type="email" autocomplete="off" placeholder="name@example.com" aria-describedby="vitehub-team-invite-help" required size="md" class="w-full" />
           </label>
           <label class="grid w-32 gap-1.5">
             <span class="vitehub-account-label">Role</span>

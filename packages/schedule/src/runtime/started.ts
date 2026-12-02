@@ -166,6 +166,7 @@ async function runOccurrence(runtime: StartedScheduleRuntime, schedule: StartedS
         captureHandlerFailure: true,
         ...(claims ? { claimed: true } : {}),
         definition: { handler: context => definition.handler({ ...context, payload: schedule.payload }) },
+        oneShot: schedule.at !== undefined,
         onExecution() {
           final = true
           markFinal?.()

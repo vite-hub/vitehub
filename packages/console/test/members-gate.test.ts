@@ -1,0 +1,201 @@
+import { fileURLToPath } from "node:url"
+
+import { passkey } from "@better-auth/passkey"
+import { defineAuth } from "@vite-hub/auth"
+import { createAuthForRequest, resetAuth } from "@vite-hub/auth/internal/server"
+import { authSqliteSchema } from "@vite-hub/auth/schema"
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { createClient } from "@libsql/client"
+import { drizzleAdapter } from "better-auth/adapters/drizzle"
+import { organization } from "better-auth/plugins"
+import { drizzle } from "drizzle-orm/libsql"
+import { migrate } from "drizzle-orm/libsql/migrator"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import type { GenericEndpointContext } from "better-auth"
+import { adoptGitHubEmail, passkeySignUp, sessionTeam } from "../src/accounts.ts"
+
+import signInMethods from "../server/api/sign-in-methods.get.ts"
+
+const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }))
+vi.mock("vite-hub/auth/server", () => ({ useAuth }))
+
+const origin = "https://console.example.com"
+const clients: ReturnType<typeof createClient>[] = []
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+  useAuth.mockReset()
+  resetAuth()
+  clients.splice(0).forEach(client => client.close())
+})
+
+function stubGitHub(account: { id: number, email: string, membership: number | "network", token?: string }) {
+  vi.stubGlobal("fetch", async (input: Request | URL | string) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (url.startsWith("https://github.com/login/oauth/access_token")) return Response.json({ access_token: account.token ?? `gho_console_${account.id}`, token_type: "bearer", scope: "read:user,user:email,read:org" })
+    if (url === "https://api.github.com/user") return Response.json({ id: account.id, login: "person", name: "Person", email: account.email, avatar_url: "" })
+    if (url === "https://api.github.com/user/emails") return Response.json([{ email: account.email, primary: true, verified: true, visibility: "public" }])
+    if (url.startsWith("https://api.github.com/user/memberships/orgs/acme")) {
+      if (account.membership === "network") throw new TypeError("fetch failed")
+      return account.membership === 200 ? Response.json({ state: "active" }) : new Response(null, { status: account.membership })
+    }
+    throw new Error(`Unexpected request to ${url}`)
+  })
+}
+
+async function createConsoleAuth() {
+  const client = createClient({ url: ":memory:" })
+  clients.push(client)
+  await client.execute("PRAGMA foreign_keys = ON")
+  const db = drizzle({ client })
+  await migrate(db, { migrationsFolder: fileURLToPath(new URL("../server/databases/default/migrations/", import.meta.url)) })
+  const options = {
+    secret: "console-members-gate-tests-secret-1234567890",
+    logger: { disabled: true },
+    database: drizzleAdapter(db, { provider: "sqlite", schema: authSqliteSchema }),
+    socialProviders: { github: { clientId: "client", clientSecret: "secret" } },
+    account: { accountLinking: { allowDifferentEmails: true } },
+    databaseHooks: {
+      account: { create: { async after(account: Parameters<typeof adoptGitHubEmail>[0], context: GenericEndpointContext | null) { await adoptGitHubEmail(account, context) } } },
+      session: { create: { async before(session: { userId: string }, context: GenericEndpointContext | null) {
+        return { data: { ...session, activeOrganizationId: await sessionTeam(session.userId, context) ?? null } }
+      } } },
+    },
+    plugins: [organization({ creatorRole: "owner" }), passkey({ rpName: "ViteHub Console", registration: passkeySignUp })],
+  }
+  const definition = defineAuth(() => options)
+  const auth = () => createAuthForRequest(definition, new Request(origin))
+  const users = async () => (await (await auth().$context).adapter.findMany<{ email: string }>({ model: "user" })).map(user => user.email)
+  return { auth, users }
+}
+
+type ConsoleAuth = ReturnType<Awaited<ReturnType<typeof createConsoleAuth>>["auth"]>
+
+function cookieHeader(...responses: Response[]) {
+  const cookies = new Map<string, string>()
+  for (const value of responses.flatMap(response => response.headers.getSetCookie())) {
+    const pair = value.split(";")[0]!
+    const name = pair.slice(0, pair.indexOf("="))
+    if (/;\s*max-age=0(?:;|$)/i.test(value)) cookies.delete(name)
+    else cookies.set(name, pair)
+  }
+  return [...cookies.values()].join("; ")
+}
+
+async function githubSignIn(auth: ConsoleAuth) {
+  const start = await auth.handler(new Request(`${origin}/api/auth/sign-in/social`, {
+    body: JSON.stringify({ provider: "github", callbackURL: "/", errorCallbackURL: "/sign-in" }),
+    headers: { "content-type": "application/json", origin },
+    method: "POST",
+  }))
+  expect(start.status).toBe(200)
+  const { url } = await start.json() as { url: string }
+  const state = new URL(url).searchParams.get("state")
+  const callback = await auth.handler(new Request(`${origin}/api/auth/callback/github?code=code&state=${state}`, { headers: { cookie: cookieHeader(start) } }))
+  expect(callback.status).toBe(302)
+  return {
+    cookie: cookieHeader(callback),
+    error: new URL(callback.headers.get("location")!, origin).searchParams.get("error"),
+    scopes: new URL(url).searchParams.get("scope")?.split(" ") ?? [],
+  }
+}
+
+function passkeyOptions(auth: ConsoleAuth, cookie?: string) {
+  return auth.handler(new Request(`${origin}/api/auth/passkey/generate-register-options?context=Ada`, { headers: { origin, ...(cookie ? { cookie } : {}) } }))
+}
+
+describe("Console sign-in with VITEHUB_MEMBERS=github-org:<org>", () => {
+  it("lets in an active member of the organization, asks for read:org, and lets the member add a passkey", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
+    stubGitHub({ id: 101, email: "ada@example.com", membership: 200 })
+    const { auth, users } = await createConsoleAuth()
+
+    const signIn = await githubSignIn(auth())
+
+    expect(signIn.error).toBeNull()
+    expect(signIn.scopes).toContain("read:org")
+    expect(await users()).toEqual(["ada@example.com"])
+    expect((await passkeyOptions(auth(), signIn.cookie)).status).toBe(200)
+  })
+
+  it("refuses a person who is not a member, and keeps no account", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
+    stubGitHub({ id: 102, email: "eve@example.com", membership: 404 })
+    const { auth, users } = await createConsoleAuth()
+
+    expect((await githubSignIn(auth())).error).toBe("AUTH_NOT_MEMBER")
+    expect(await users()).toEqual([])
+  })
+
+  it.each([503, "network"] as const)("refuses the sign-in when GitHub cannot answer the membership check (%s)", async (membership) => {
+    vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
+    stubGitHub({ id: membership === 503 ? 103 : 104, email: "ada@example.com", membership })
+    const { auth, users } = await createConsoleAuth()
+
+    expect((await githubSignIn(auth())).error).toBe("AUTH_GITHUB_UNAVAILABLE")
+    expect(await users()).toEqual([])
+  })
+
+  it("checks the membership again on the next sign-in", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
+    stubGitHub({ id: 105, email: "ada@example.com", membership: 200 })
+    const { auth } = await createConsoleAuth()
+    expect((await githubSignIn(auth())).error).toBeNull()
+
+    stubGitHub({ id: 105, email: "ada@example.com", membership: 404, token: "gho_console_105_after_leaving_acme" })
+
+    expect((await githubSignIn(auth())).error).toBe("AUTH_NOT_MEMBER")
+  })
+
+  it("refuses passkey sign-up of a new account before the browser makes a passkey", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
+    const { auth, users } = await createConsoleAuth()
+
+    const response = await passkeyOptions(auth())
+
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ code: "AUTH_NOT_MEMBER" })
+    expect(await users()).toEqual([])
+  })
+
+  it("closes passkey sign-up and discovery with a Worker binding alone", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", undefined)
+    const { auth } = await createConsoleAuth()
+    useAuth.mockImplementation(auth)
+
+    await runWithActiveCloudflareEnv({ VITEHUB_MEMBERS: "github-org:acme" }, async () => {
+      expect((await passkeyOptions(auth())).status).toBe(403)
+      const discovery = await signInMethods.fetch(new Request(`${origin}/api/sign-in-methods`))
+      expect(await discovery.json()).toEqual({ github: true, passkeySignUp: false })
+    })
+  })
+
+  it("refuses to create a passkey account after verification while the list is set", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
+    const { auth } = await createConsoleAuth()
+    const createUser = vi.fn()
+    const context = await auth().$context
+    const ctx = { context: { ...context, internalAdapter: { ...context.internalAdapter, createUser } } } satisfies Pick<GenericEndpointContext, "context">
+    await expect(passkeySignUp.afterVerification({ ctx, user: { id: "new", name: "Eve" } })).rejects.toMatchObject({ body: { code: "AUTH_NOT_MEMBER" } })
+    expect(createUser).not.toHaveBeenCalled()
+  })
+})
+
+describe("Console sign-in without VITEHUB_MEMBERS", () => {
+  it("lets anyone sign up with GitHub or a passkey, and asks GitHub for no organization scope", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", "")
+    stubGitHub({ id: 107, email: "eve@example.com", membership: 404 })
+    const { auth, users } = await createConsoleAuth()
+
+    const signIn = await githubSignIn(auth())
+
+    expect(signIn.error).toBeNull()
+    expect(signIn.scopes).not.toContain("read:org")
+    expect(await users()).toEqual(["eve@example.com"])
+    expect((await passkeyOptions(auth())).status).toBe(200)
+    useAuth.mockImplementation(auth)
+    expect(await (await signInMethods.fetch(new Request(`${origin}/api/sign-in-methods`))).json()).toEqual({ github: true, passkeySignUp: true })
+  })
+})

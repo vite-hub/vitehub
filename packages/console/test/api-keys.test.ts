@@ -7,10 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { ConsoleDatabase } from "../src/projects.ts"
 
-const state = vi.hoisted(() => ({ db: undefined as unknown }))
+const state = vi.hoisted(() => ({ db: undefined as unknown, checkAuthMember: vi.fn() }))
 
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
-vi.mock("vite-hub/auth/server", () => ({ withAuthorization: () => async () => Response.json({ message: "Unauthorized." }, { status: 401 }) }))
+vi.mock("vite-hub/auth/server", () => ({
+  checkAuthMember: state.checkAuthMember,
+  withAuthorization: () => async () => Response.json({ message: "Unauthorized." }, { status: 401 }),
+}))
 
 const { createConsoleApiKey, listConsoleApiKeys, revokeConsoleApiKey, verifyConsoleApiKey } = await import("../src/api-keys.ts")
 const { createConsoleProjectStore } = await import("../src/projects.ts")
@@ -23,7 +26,11 @@ const { default: revoke } = await import("../server/api/api-keys/[id].delete.ts"
 const consoleSecret = "c".repeat(64)
 const clients: ReturnType<typeof createClient>[] = []
 
-beforeEach(() => { vi.stubEnv("VITEHUB_CONSOLE_SECRET", consoleSecret) })
+beforeEach(() => {
+  vi.stubEnv("VITEHUB_CONSOLE_SECRET", consoleSecret)
+  vi.stubEnv("VITEHUB_MEMBERS", undefined)
+  state.checkAuthMember.mockReset().mockResolvedValue([undefined, undefined])
+})
 afterEach(() => {
   vi.unstubAllEnvs()
   clients.splice(0).forEach(client => client.close())
@@ -131,5 +138,21 @@ describe("Console API keys", () => {
     expect((await revoke.fetch(bearer(first.key, { method: "DELETE", path: "/api/api-keys/current" }))).status).toBe(204)
     expect(await verifyConsoleApiKey(db, first.key)).toBeUndefined()
     expect(await verifyConsoleApiKey(db, second.key)).toBeDefined()
+  })
+
+  it("checks Auth membership for project access but not for self-revocation", async () => {
+    const { db } = await setup()
+    const key = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "CI" }))!
+    const request = bearer(key.key)
+    state.checkAuthMember.mockResolvedValue([{ code: "AUTH_NOT_MEMBER", message: "Not a member." }, undefined])
+
+    expect((await listProjects.fetch(request)).status).toBe(403)
+    expect(state.checkAuthMember).toHaveBeenCalledWith("u-ada", request)
+
+    vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
+    state.checkAuthMember.mockClear()
+    expect((await revoke.fetch(bearer(key.key, { method: "DELETE", path: "/api/api-keys/current" }))).status).toBe(204)
+    expect(state.checkAuthMember).not.toHaveBeenCalled()
+    expect(await verifyConsoleApiKey(db, key.key)).toBeUndefined()
   })
 })

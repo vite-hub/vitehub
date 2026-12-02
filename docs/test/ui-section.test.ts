@@ -40,7 +40,7 @@ describe("ViteHub UI section", () => {
       "/docs/ui/ai-components",
       "/docs/agents/capabilities/page",
       "/docs/forms/vue",
-      "/docs/forms/server-api#one-schema-on-every-surface",
+      "/docs/forms/mcp-and-chat",
       "/docs/reference/import-paths",
       "/playground?template=ui",
     ]) expect(overview, link).toContain(`](${link})`);

@@ -146,7 +146,7 @@ onBeforeUnmount(() => unsubscribe?.());
             <ConsoleSettingsCard title="App icon">
               <ConsoleAppLogo :app="app" class="vitehub-app-settings__logo" />
               <template #footer>
-                <span>The site's <a :href="`${origin}/favicon.ico`" target="_blank" rel="noreferrer" class="hover:underline"><code>/favicon.ico</code></a>, or the first letter of the name. Replace the file and deploy.</span>
+                <span>The first of the site's <a :href="`${origin}/favicon.ico`" target="_blank" rel="noreferrer" class="hover:underline"><code>/favicon.ico</code></a>, <code>/favicon.svg</code>, <code>/favicon.png</code>, or <code>/icon.svg</code> that loads, or the first letter of the name. Replace the file and deploy.</span>
               </template>
             </ConsoleSettingsCard>
 
