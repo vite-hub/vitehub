@@ -26,7 +26,7 @@ const ConsoleTeamCreate = defineAsyncComponent(() => import("./console-team-crea
  */
 const props = defineProps<{ app?: ConsoleAppIdentity }>();
 
-interface SwitcherApp { project: ConsoleLinkedProject, identity: ConsoleAppIdentity, favorite: boolean, current: boolean, attention?: { text: string, tone: "error" | "warning" }, index: number }
+interface SwitcherApp { project: ConsoleLinkedProject, identity: ConsoleAppIdentity, favorite: boolean, current: boolean, attention?: { text: string, tone: "error" | "warning" } }
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -38,11 +38,12 @@ const role = computed(() => ["owner", "admin", "member"].find(item => account.va
 const current = computed(() => props.app ? projects.current.value : undefined);
 const open = ref(false);
 const query = ref("");
-const active = ref(-1);
+const activeApp = ref<string>();
 const favorites = ref<string[]>([]);
 const creating = ref(false);
 const tile = useTemplateRef<HTMLButtonElement>("tile");
 const results = useTemplateRef<HTMLElement>("results");
+const search = useTemplateRef<HTMLInputElement>("search");
 
 const statusLabels: Partial<Record<ConsoleProjectStatus, { text: string, tone: "error" | "warning" }>> = {
   "sign-in": { text: "Sign-in needed", tone: "warning" },
@@ -70,14 +71,12 @@ const groups = computed(() => {
     return words.every(word => text.includes(word));
   });
   const ordered = orderSwitcherProjects(found, favorites.value, project => identityOf(project).name);
-  let index = 0;
   const item = (project: ConsoleLinkedProject): SwitcherApp => ({
     project,
     identity: identityOf(project),
     favorite: favorites.value.includes(project.id),
     current: project.id === current.value?.id,
     attention: statusLabels[projects.statuses.value[project.id] ?? "checking"],
-    index: index++,
   });
   return [
     { id: "favorites", label: "Favorites", apps: ordered.favorites.map(item) },
@@ -86,7 +85,10 @@ const groups = computed(() => {
 });
 const apps = computed(() => groups.value.flatMap(group => group.apps));
 
-watch(query, (value) => { active.value = value.trim() && apps.value.length ? 0 : -1; });
+const active = computed(() => activeApp.value ? apps.value.findIndex(app => app.project.id === activeApp.value) : -1);
+const activate = (index: number) => { activeApp.value = apps.value[index]?.project.id; };
+
+watch(query, (value) => { activate(value.trim() ? 0 : -1); });
 
 const optionId = (app: SwitcherApp) => `vitehub-switcher-app-${app.project.id}`;
 const activeId = computed(() => apps.value[active.value] ? optionId(apps.value[active.value]!) : undefined);
@@ -94,7 +96,7 @@ const hostOf = (app: SwitcherApp) => app.identity.host && app.identity.host !== 
 
 function show(): void {
   query.value = "";
-  active.value = -1;
+  activeApp.value = undefined;
   favorites.value = favoriteAccountProjects(account.value?.teamId);
   open.value = true;
   void checkConsoleProjects();
@@ -106,10 +108,8 @@ function select(app: SwitcherApp): void {
 }
 
 function star(app: SwitcherApp): void {
-  const keepActive = apps.value[active.value]?.project.id;
   favorites.value = toggleFavoriteAccountProject(account.value?.teamId, app.project.id);
-  if (!keepActive) return;
-  active.value = apps.value.findIndex(item => item.project.id === keepActive);
+  search.value?.focus();
   reveal();
 }
 
@@ -144,14 +144,14 @@ function onKeydown(event: KeyboardEvent): void {
   if (!count) return;
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
-    if (active.value < 0) active.value = event.key === "ArrowDown" ? 0 : -1;
-    else if (event.key === "ArrowUp" && nearestRow(false) === active.value) active.value = -1;
-    else active.value = nearestRow(event.key === "ArrowDown");
+    if (active.value < 0) activate(event.key === "ArrowDown" ? 0 : -1);
+    else if (event.key === "ArrowUp" && nearestRow(false) === active.value) activate(-1);
+    else activate(nearestRow(event.key === "ArrowDown"));
     reveal();
   }
   else if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && active.value >= 0) {
     event.preventDefault();
-    active.value = Math.min(count - 1, Math.max(0, active.value + (event.key === "ArrowRight" ? 1 : -1)));
+    activate(Math.min(count - 1, Math.max(0, active.value + (event.key === "ArrowRight" ? 1 : -1))));
     reveal();
   }
   else if (event.key === "Enter" && apps.value[active.value]) {
@@ -263,6 +263,7 @@ const label = computed(() => props.app
               <Icon name="i-lucide-search" class="vitehub-switcher__search-icon" aria-hidden="true" />
               <input
                 id="vitehub-switcher-search"
+                ref="search"
                 v-model="query"
                 type="text"
                 role="combobox"
@@ -295,11 +296,11 @@ const label = computed(() => props.app
                       :id="optionId(item)"
                       role="option"
                       class="vitehub-switcher__app"
-                      :aria-selected="item.index === active"
+                      :aria-selected="item.project.id === activeApp"
                       :aria-current="item.current ? 'true' : undefined"
                       :aria-label="`${item.identity.name}${hostOf(item) ? `, ${hostOf(item)}` : ''}${item.attention ? `, ${item.attention.text}` : ''}${item.favorite ? ', starred' : ''}${item.current ? ', open now' : ''}`"
                       @click="select(item)"
-                      @pointermove="active = item.index"
+                      @pointermove="activeApp = item.project.id"
                     >
                       <ConsoleAppLogo :app="item.identity" class="vitehub-switcher__app-logo" />
                       <span class="vitehub-switcher__app-text">
