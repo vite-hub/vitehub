@@ -30,10 +30,10 @@ const index = JSON.parse(readFileSync(join(published, "registry.json"), "utf8"))
 const publishedOnly = process.env.REGISTRY_PUBLISHED === "1";
 const stableOnly = process.env.REGISTRY_PUBLISHED === "stable";
 const npmOnly = publishedOnly || stableOnly;
-const engineExamples = ["example-code-block", "example-code-view", "example-file-tree", "example-markdown", "example-markdown-editor"];
-const engineItems = new Set([...engineExamples, "code-view", "file-tree", "markdown", "markdown-editor"]);
+const engineExamples = ["example-code-block", "example-code-view", "example-file-tree", "example-markdown", "example-markdown-editor", "example-chat", "example-chat-message", "example-message-parts", "example-chat-session", "chat-app", "example-agent-session"];
+const engineItems = new Set([...engineExamples, "code-view", "file-tree", "markdown", "markdown-editor", "chat", "chat-message", "message-parts", "chat-session", "agent-session"]);
 const items = publishedOnly ? engineExamples : index.items.map((item) => item.name).filter((name) => !stableOnly || !engineItems.has(name));
-const examples = items.filter((name) => name.startsWith("example-"));
+const examples = items.filter((name) => name.startsWith("example-") || name === "chat-app");
 
 function exampleImports() {
   return examples.map((name, position) => {
@@ -210,25 +210,32 @@ async function exec(command, args, cwd, env = {}) {
   }
 }
 
-async function packPackage(name, directory, entry) {
-  const packageDir = join(root, "packages", name);
-  assert.ok(existsSync(join(packageDir, "dist", entry)), `build @vite-hub/${name} first: the items install it from this checkout`);
-  await mkdir(directory, { recursive: true });
-  await exec("pnpm", ["pack", "--pack-destination", directory], packageDir);
-  const tarball = readdirSync(directory).find((file) => file.endsWith(".tgz"));
-  assert.ok(tarball, "pnpm pack wrote a tarball");
-  return join(directory, tarball);
+async function packPreviewPackages(directory) {
+  const packages = { ui: "diffs", comments: "client" };
+  const tarballs = new Map();
+  for (const [part, entry] of Object.entries(packages)) {
+    const name = `@vite-hub/${part}`;
+    const source = join(root, "packages", part);
+    const destination = join(directory, part);
+    assert.ok(existsSync(join(source, `dist/${entry}.js`)), `build ${name} first: the items install it from this checkout`);
+    await mkdir(destination, { recursive: true });
+    await exec("pnpm", ["pack", "--pack-destination", destination], source);
+    const file = readdirSync(destination).find((entry) => entry.endsWith(".tgz"));
+    assert.ok(file, `pnpm pack wrote a tarball for ${name}`);
+    tarballs.set(name, { url: `/packs/${part}.tgz`, file: join(destination, file) });
+  }
+  return tarballs;
 }
 
-function serveRegistry(tarballs = {}) {
+function serveRegistry(tarballs = new Map()) {
   return new Promise((done) => {
     const server = createServer((request, response) => {
       const { port } = server.address();
       const requestURL = new URL(request.url ?? "/", "http://localhost");
-      const tarball = Object.entries(tarballs).find(([name]) => requestURL.pathname === `/${name}.tgz`)?.[1];
+      const tarball = [...tarballs.values()].find(({ url }) => url === requestURL.pathname);
       if (tarball) {
         response.writeHead(200, { "content-type": "application/gzip" });
-        createReadStream(tarball).pipe(response);
+        createReadStream(tarball.file).pipe(response);
         return;
       }
       const name = decodeURIComponent(requestURL.pathname.replace(/^\/r\//, ""));
@@ -239,16 +246,16 @@ function serveRegistry(tarballs = {}) {
       }
       response.writeHead(200, { "content-type": "application/json" });
       const manifest = readFileSync(file, "utf8").replaceAll("https://vitehub.dev/r/", `http://127.0.0.1:${port}/r/`);
-      const packed = Object.keys(tarballs);
-      if (!packed.length) {
+      if (tarballs.size === 0) {
         response.end(manifest);
         return;
       }
       const item = JSON.parse(manifest);
       if (item.dependencies) {
         item.dependencies = item.dependencies.map((dependency) => {
-          const name = packed.find((name) => dependency === `@vite-hub/${name}` || dependency.startsWith(`@vite-hub/${name}@`));
-          return name ? `@vite-hub/${name}@http://127.0.0.1:${port}/${name}.tgz` : dependency;
+          const name = dependency.split("@", 2).join("@");
+          const pack = tarballs.get(name);
+          return pack ? `${name}@http://127.0.0.1:${port}${pack.url}` : dependency;
         });
       }
       response.end(JSON.stringify(item));
@@ -487,10 +494,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
     else {
       const pack = join(base, "pack");
       await rm(pack, { force: true, recursive: true });
-      registry = await serveRegistry({
-        ui: await packPackage("ui", join(pack, "ui"), "diffs.js"),
-        comments: await packPackage("comments", join(pack, "comments"), "client.js"),
-      });
+      registry = await serveRegistry(await packPreviewPackages(pack));
       browser = await chromium.launch();
     }
   });
@@ -521,6 +525,12 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await writeFile(join(cwd, "components.json"), JSON.stringify(config, null, 2));
       }
       if (name === "shadcn-reka") await checkStandaloneSheet({ browser, cwd });
+      if (!app.reka) {
+        await exec("npx", ["--yes", shadcn, "add", "@vitehub/status", "@vitehub/trace", "--yes", "--overwrite", "--silent"], cwd);
+        const manifest = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));
+        assert.equal({ ...manifest.dependencies, ...manifest.devDependencies }["@vite-hub/ui"], undefined, "status and trace add no @vite-hub/ui");
+        assert.equal(existsSync(join(cwd, "node_modules/@codemirror")), false, "status and trace install no CodeMirror");
+      }
       await exec("npx", ["--yes", shadcn, "add", ...items.map((item) => `@vitehub/${item}`), "--yes", "--overwrite", "--silent"], cwd);
 
       const installed = join(cwd, existsSync(join(cwd, "app")) ? "app" : "src", "components/vitehub");
@@ -589,10 +599,10 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         assert.equal(await page.locator("[data-slot=bubble-content]").evaluateAll((elements) => elements.filter((element) => element.tagName === "BUTTON").length), 1, "the render slot makes a button");
         assert.equal(await page.locator("[data-slot=attachment]").count(), 4);
         assert.equal(await page.getByRole("button", { name: "Remove release-notes.pdf" }).count(), 1);
-        const submit = page.locator("[data-slot=prompt-input-submit]");
+        const submit = page.locator("[data-slot=example-prompt-input] [data-slot=prompt-input-submit]");
         assert.equal((await submit.boundingBox())?.width, 28, "the send button is 28px wide");
         assert.equal(await submit.isDisabled(), true, "the send button waits for text");
-        const textarea = page.locator("[data-slot=prompt-input-textarea]");
+        const textarea = page.locator("[data-slot=example-prompt-input] [data-slot=prompt-input-textarea]");
         await textarea.fill("Hello");
         await textarea.press("Enter");
         await page.getByText("Sent: Hello").waitFor();
@@ -670,6 +680,28 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         assert.notEqual(await comments.locator("[data-slot=comment-filter]").first().evaluate((element) => getComputedStyle(element).paddingLeft), "0px", "the comment filter has its padding");
         assert.equal(await comments.locator("[data-slot=comment-toolbar] [data-slot=comment-icon]").count(), 3);
 
+        const chat = page.locator("[data-slot=example-chat] [data-slot=chat]");
+        assert.equal(await chat.locator("[data-slot=chat-message]").count(), 2);
+        assert.equal(await chat.locator("[data-slot=message-scroller-viewport][role=region]").count(), 1);
+        await chat.locator("[data-slot=markdown] strong", { hasText: "4,000 pages" }).waitFor();
+        await chat.locator("[data-slot=prompt-input-textarea]").fill("Show the log");
+        await chat.locator("[data-slot=prompt-input-textarea]").press("Enter");
+        await chat.locator("[data-slot=chat-message][data-role=user]", { hasText: "Show the log" }).waitFor();
+        assert.equal(await page.locator("[data-slot=example-chat-message] [data-slot=chat-message]").count(), 2);
+        assert.equal(await page.locator("[data-slot=example-message-parts] [data-slot=message-parts]").count(), 1);
+        assert.equal(await page.locator("[data-slot=example-chat-session] [data-slot=chat-session] [data-slot=chat]").count(), 1);
+
+        const tools = page.locator("[data-slot=example-tool-list]");
+        assert.equal(await tools.locator("[data-slot=tool-list-disclosure], [data-slot=tool-list-item]").count(), 2);
+        await tools.locator("button[data-slot=tool-list-count]").first().click();
+        await tools.locator("[data-slot=example-tool-list-selected]", { hasText: "Selected: read_file" }).waitFor();
+
+        const chatApp = page.locator("[data-slot=chat-app]");
+        assert.equal(await chatApp.locator("[data-slot=chat-app-sessions] button").count(), 3);
+        await chatApp.locator("[data-slot=chat-app-sessions] button").nth(1).click();
+        await chatApp.locator("[data-slot=chat-session-title]", { hasText: "Release readiness" }).waitFor();
+        assert.equal(await chatApp.locator("[data-slot=chat-session]").count(), 1);
+
         await page.locator("[data-slot=example-motion-toggle]").click();
         await page.locator("[data-slot=motion-list] li", { hasText: "saved.md" }).waitFor();
 
@@ -699,6 +731,31 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         assert.equal(await framePage.evaluate((element) => element.style.width), "393px");
         await frame.getByRole("button", { name: "Rotate" }).click();
         assert.equal(await framePage.evaluate((element) => element.style.width), "852px");
+
+        const trace = page.locator("[data-slot=example-trace]");
+        assert.equal(await trace.locator("[data-slot=trace-line]").count(), 4);
+        assert.equal(await trace.locator("[data-slot=trace-line][data-status=error]").count(), 1);
+        const traceContent = trace.locator("[data-slot=trace-collapsible-content-inner]");
+        assert.equal(await traceContent.isVisible(), true, "the default-open trace part shows its content");
+        await trace.locator("[data-slot=trace-collapsible-trigger]").click();
+        await traceContent.waitFor({ state: "hidden" });
+
+        const traceRun = page.locator("[data-slot=example-trace-run] [data-slot=trace-run]");
+        assert.equal(await traceRun.getAttribute("data-run-status"), "completed");
+        await traceRun.locator("[data-slot=trace-collapsible-trigger]").first().click();
+        assert.deepEqual(await traceRun.locator("[data-trace-step]").evaluateAll((steps) => steps.map((step) => step.getAttribute("aria-label"))), ["Read the schedule", "Send the digest"]);
+        await traceRun.locator("[data-trace-step][aria-label='Send the digest'] [data-slot=trace-collapsible-trigger]").click();
+        await traceRun.locator("[data-slot=code-block-content]", { hasText: "team@example.com" }).waitFor();
+
+        const agentSession = page.locator("[data-slot=example-agent-session] [data-slot=agent-session]");
+        assert.ok((await agentSession.boundingBox())?.height > 300, "the agent session fills its container");
+        assert.equal(await agentSession.locator("[data-slot=agent-session-provider]").innerText(), "Codex");
+        assert.equal(await agentSession.locator("[data-slot=agent-session-provider-logo]").count(), 1);
+        await agentSession.locator("[data-slot=agent-session-assistant]", { hasText: "I added a footer" }).waitFor();
+        await agentSession.getByRole("button", { name: "Open the right panel" }).click();
+        await agentSession.locator("[data-slot=agent-session-launcher-item]", { hasText: "Changes" }).click();
+        assert.equal(await agentSession.getByRole("tab", { selected: true }).innerText(), "Changes");
+        await agentSession.locator("[data-slot=example-agent-session-surface]", { hasText: "Changes" }).waitFor();
 
         if (screenshots) {
           await mkdir(screenshots, { recursive: true });

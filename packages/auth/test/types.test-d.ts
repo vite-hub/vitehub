@@ -1,4 +1,4 @@
-import { admin } from "better-auth/plugins"
+import { admin, customSession } from "better-auth/plugins"
 import { H3 } from "h3"
 import virtualAuthRoute, { withAuth as withVirtualAuth } from "#vitehub/auth/server"
 
@@ -261,6 +261,20 @@ describe("types", () => {
     // @ts-expect-error A field that no plugin adds is not on the user.
     void ({} as AuthAuthorization<{}>["user"]).team
     expectTypeOf(requireAuth(new Request("https://app.example.com/me"))).toEqualTypeOf<Promise<AuthAuthorization>>()
+  })
+
+  it("keeps branch fields of a custom Session optional for API keys", () => {
+    const definition = defineAuth({
+      plugins: [customSession(async ({ user, session }) => ({
+        user,
+        session: user.emailVerified
+          ? { ...session, kind: "verified" as const, quota: 10 }
+          : { ...session, kind: "unverified" as const },
+      }))],
+    })
+    type Session = AuthAuthorization<{ definition: typeof definition }>["session"]
+    expectTypeOf<Extract<Session, { kind?: "verified" }>["quota"]>().toEqualTypeOf<number | undefined>()
+    expectTypeOf<Session["userId"]>().toEqualTypeOf<string>()
   })
 
   it("types session.onRefresh in static and callback definitions", () => {

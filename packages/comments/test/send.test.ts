@@ -4,7 +4,7 @@ import { H3 } from "h3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createDrizzleWebhookEndpointStore, createDrizzleWebhookStore, webhooksTables } from "../../webhooks/src/database.ts"
-import { createMemberEndpoint, getMemberEndpoint, listMemberDeliveries, removeMemberEndpoints } from "../../webhooks/src/index.ts"
+import { createMemberEndpoint, getMemberEndpoint, listMemberDeliveries, removeMemberEndpoints, sendToMemberEndpoint } from "../../webhooks/src/index.ts"
 import { deliverWebhookWake, getWebhookDelivery, installWebhooks, listWebhookDeliveries, redeliverWebhookDelivery } from "../../webhooks/src/runtime.ts"
 import { defineComments } from "../src/index.ts"
 import { installComments } from "../src/install.ts"
@@ -693,7 +693,7 @@ describe("sends", () => {
 })
 
 describe("the server API of Send", () => {
-  it("lists a send after a successful Queue retry without waiting for a status request", async () => {
+  it("lists and reads a successful Queue retry after its delivery expires", async () => {
     const jobs: unknown[] = []
     const { comments, comment, connect } = await setup(true, async (job) => {
       jobs.push(job)
@@ -707,7 +707,17 @@ describe("the server API of Send", () => {
     expect(jobs).toHaveLength(1)
     receiverStatus = 202
     await deliverWebhookWake(jobs[0])
+    const now = Date.now()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 8 * 24 * 60 * 60 * 1000)
+    try {
+      await createMemberEndpoint({ owner: "other", name: "Codex", kind: "inbox" })
+      expect((await sendToMemberEndpoint("other", {}, { event: "test", key: "cleanup" }))[0]).toBeUndefined()
+    }
+    finally {
+      clock.mockRestore()
+    }
     expect((await comments.listSends(people.ana!))[1]?.map(view => view.send)).toMatchObject([{ id: allowed.body.data.id, state: "sent" }])
+    expect((await comments.readSend(people.ana!, allowed.body.data.id))[1]?.send).toMatchObject({ id: allowed.body.data.id, state: "working" })
   })
 
   it("fills the list limit with readable sends", async () => {
@@ -796,6 +806,15 @@ describe("the server API of Send", () => {
     const inbox = await pairInbox()
     expect(inbox).toMatchObject({ status: "sent", inbox: true })
     expect((await removeMemberEndpoints("ana"))[0]).toBeUndefined()
+    const now = Date.now()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 8 * 24 * 60 * 60 * 1000)
+    try {
+      await createMemberEndpoint({ owner: "other", name: "Codex", kind: "inbox" })
+      expect((await sendToMemberEndpoint("other", {}, { event: "test", key: "cleanup" }))[0]).toBeUndefined()
+    }
+    finally {
+      clock.mockRestore()
+    }
     const disconnected = await status()
     expect(disconnected.sent).toEqual({ id: inbox.id, inbox: true })
     expect(disconnected).not.toHaveProperty("agent")

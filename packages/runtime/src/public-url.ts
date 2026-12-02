@@ -1,4 +1,4 @@
-import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env-lookup"
+import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env-lookup"
 
 import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
 import { configuredConsoleOrigin } from "./hosted-console-origin.ts"
@@ -40,8 +40,8 @@ export function parsePublicOrigin(value: string): string | undefined {
   return url.origin
 }
 
-function runtimePublicUrl(): string | undefined {
-  const cloudflareValue = getActiveCloudflareEnv()?.[publicUrlEnv]
+function runtimePublicUrl(request?: Pick<Request, "url">): string | undefined {
+  const cloudflareValue = getCloudflareEnv({ req: request })?.[publicUrlEnv]
   const value = typeof cloudflareValue === "string" ? cloudflareValue : globalThis.process?.env?.[publicUrlEnv]
   if (!value) return undefined
   const origin = parsePublicOrigin(value)
@@ -49,9 +49,9 @@ function runtimePublicUrl(): string | undefined {
   return origin
 }
 
-function publicUrlConfig(): PublicUrlConfig {
+function publicUrlConfig(request?: Pick<Request, "url">): PublicUrlConfig {
   if (typeof __VITEHUB_PUBLIC_URL__ !== "undefined") return __VITEHUB_PUBLIC_URL__
-  const url = runtimePublicUrl()
+  const url = runtimePublicUrl(request)
   return url ? { url } : {}
 }
 
@@ -61,14 +61,17 @@ function applicationBasePath(): string {
   return segments.length ? `/${segments.join("/")}` : ""
 }
 
-/**
- * The origins of `vitehub({ publicUrl })`: the one origin, or the origin of each Agent of the function form. Without a
- * build-time `publicUrl`, the origin of `VITEHUB_PUBLIC_URL`. Empty when neither is set, such as in `vite dev` without a
- * signed Console.
- */
-export function configuredPublicOrigins(): string[] {
-  const config = publicUrlConfig()
+function originsOf(config: PublicUrlConfig): string[] {
   return config.url ? [config.url] : [...new Set(Object.values(config.agents ?? {}))]
+}
+
+export function configuredPublicOrigins(): string[] {
+  return originsOf(publicUrlConfig())
+}
+
+export function configuredAppOrigin(request?: Pick<Request, "url">): string | undefined {
+  const origins = originsOf(publicUrlConfig(request))
+  return origins.length === 1 ? origins[0] : undefined
 }
 
 function vercelDeploymentUrl(): string | undefined {
@@ -93,7 +96,7 @@ function configuredAgentUrl(config: PublicUrlConfig, name: string): string | und
  * if Vercel exposes it in production or preview. Set `configuredOnly` when the request or the host must not supply it.
  */
 export function resolvePublicUrl(options: { agentName?: string, request?: Pick<Request, "url">, configuredOnly?: boolean } = {}): string | undefined {
-  const config = publicUrlConfig()
+  const config = publicUrlConfig(options.request)
   if (config.url) return config.url
   const discoveredName = options.agentName ? publicUrlAgentNames.get(options.agentName) : undefined
   const agentUrl = options.agentName

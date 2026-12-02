@@ -1,3 +1,144 @@
+@layer ui-sdk;
 @import "tailwindcss";
+@import "tw-animate-css";
 @import "@vite-hub/kit/styles/tokens.css";
-@import "@vite-hub/kit/styles/tailwind.css";
+
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-overlay: var(--overlay);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-ui-bg-muted: var(--ui-bg-muted);
+  --color-ui-bg-accented: var(--ui-bg-accented);
+  --color-ui-border-muted: var(--ui-border-muted);
+  --color-ui-border-accented: var(--ui-border-accented);
+  --color-ui-text: var(--ui-text);
+  --color-ui-text-dimmed: var(--ui-text-dimmed);
+  --color-ui-text-toned: var(--ui-text-toned);
+  --color-ui-error: var(--ui-error);
+  --color-ui-info: var(--ui-info);
+  --color-ui-success: var(--ui-success);
+  --color-ui-warning: var(--ui-warning);
+  --color-vh-text-error: var(--vh-text-error);
+  --color-vh-text-info: var(--vh-text-info);
+  --color-vh-text-success: var(--vh-text-success);
+  --color-vh-text-warning: var(--vh-text-warning);
+  --shadow-dialog: var(--shadow-dialog);
+  --shadow-popover: var(--shadow-popover);
+  --radius-xs: calc(var(--radius) * 0.5);
+  --radius-sm: var(--radius);
+  --radius-md: calc(var(--radius) * 1.5);
+  --radius-lg: calc(var(--radius) * 2);
+  --radius-xl: calc(var(--radius) * 3);
+  --radius-2xl: calc(var(--radius) * 4);
+  --radius-3xl: calc(var(--radius) * 6);
+  --radius-4xl: calc(var(--radius) * 8);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  [role="menuitem"]:focus-visible,
+  [role="option"]:focus-visible,
+  [role="tab"]:focus-visible {
+    outline-offset: -2px;
+  }
+
+  [tabindex="-1"]:focus-visible {
+    outline: none;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--ring) 30%, transparent);
+  }
+}
+
+/* Rendered Markdown of posts and help pages. */
+@layer components {
+  .prose {
+    @apply flex flex-col gap-4 leading-7 text-pretty;
+  }
+
+  .prose :where(h2) {
+    @apply mt-6 text-xl font-semibold tracking-tight;
+  }
+
+  .prose :where(h3) {
+    @apply mt-4 font-semibold;
+  }
+
+  .prose :where(a) {
+    @apply underline decoration-ui-border-accented underline-offset-4 hover:decoration-current;
+  }
+
+  .prose :where(ul, ol) {
+    @apply flex flex-col gap-1 ps-5;
+  }
+
+  .prose :where(ul) {
+    @apply list-disc;
+  }
+
+  .prose :where(ol) {
+    @apply list-decimal;
+  }
+
+  .prose :where(code:not(pre code)) {
+    @apply rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.875em];
+  }
+
+  .prose :where(pre) {
+    @apply overflow-x-auto rounded-lg border bg-ui-bg-muted p-4 font-mono text-sm;
+  }
+
+  .prose :where(kbd) {
+    @apply rounded-sm border bg-muted px-1 font-mono text-xs;
+  }
+
+  .prose :where(blockquote) {
+    @apply border-s-2 ps-4 text-muted-foreground;
+  }
+}

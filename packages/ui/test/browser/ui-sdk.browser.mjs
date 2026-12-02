@@ -100,6 +100,42 @@ test("CopyButton copies with Enter", async () => {
   assert.equal(await part("CopyButton").locator("[data-copied]").count(), 1)
 })
 
+test("CopyButton joins a field group: the corners that touch another control are square", async () => {
+  const fieldGroups = part("CopyButton in a field group")
+  const corners = await fieldGroups.locator("[data-orientation]").evaluateAll(groups => groups.map(group => [...group.children].map((button) => {
+    const style = getComputedStyle(button)
+    return [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius].map(radius => radius !== "0px")
+  })))
+  assert.deepEqual(corners, [
+    [[true, false, false, true], [false, false, false, false], [false, true, true, false]],
+    [[true, true, false, false], [false, false, false, false], [false, false, true, true]],
+  ])
+  await page.keyboard.press("Tab")
+  for (const button of await fieldGroups.getByRole("button", { name: "Copy page" }).all()) {
+    await button.focus()
+    assert.equal(await button.evaluate(element => getComputedStyle(element).zIndex), "1")
+  }
+})
+
+test("CopyButton keeps its corners and stacking in a spaced toolbar", async () => {
+  const toolbar = part("CopyButton in a toolbar").getByRole("toolbar")
+  assert.equal(await toolbar.getAttribute("data-orientation"), "horizontal")
+  const button = toolbar.getByRole("button", { name: "Copy page" })
+  await page.keyboard.press("Tab")
+  await button.focus()
+  const { corners, focusVisible, zIndex } = await button.evaluate((element) => {
+    const style = getComputedStyle(element)
+    return {
+      corners: [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius],
+      focusVisible: element.matches(":focus-visible"),
+      zIndex: style.zIndex,
+    }
+  })
+  assert.ok(corners.every(radius => radius === corners[0] && radius !== "0px"))
+  assert.equal(focusVisible, true)
+  assert.equal(zIndex, "auto")
+})
+
 test("FilterSearch types, submits with Enter, and clears with Escape and with its clear button", async () => {
   const input = part("FilterSearch").getByRole("textbox", { name: "Filter sessions" })
   assert.equal(await input.getAttribute("data-slot"), "filter-search-input")
@@ -138,12 +174,12 @@ test("AttachmentAction runs with Space", async () => {
 
 test("the image preview opens a dialog with Enter, traps Tab, and closes with Escape and with its button", async () => {
   const trigger = part("MessageParts").getByRole("button", { name: "Preview pixel.png" })
-  assert.equal(await trigger.getAttribute("data-slot"), null)
+  assert.equal(await trigger.getAttribute("data-markdown-image"), "")
   await trigger.focus()
   await page.keyboard.press("Enter")
   const dialog = page.getByRole("dialog", { name: "pixel.png" })
   await dialog.waitFor()
-  assert.equal(await dialog.getAttribute("class"), "vh-image-dialog")
+  assert.equal(await dialog.getAttribute("data-markdown-image"), "")
   const inside = await page.evaluate(() => !!document.activeElement?.closest("[role=dialog]"))
   assert.ok(inside, `focus is on ${await focused()}, outside the dialog`)
   for (let step = 0; step < 4; step++) {
@@ -168,6 +204,17 @@ test("CommentThread resolves with Enter", async () => {
   await part("CommentThread").getByRole("button", { name: "Resolve" }).focus()
   await page.keyboard.press("Enter")
   await page.waitForFunction(() => window.events.includes("thread:resolve"))
+})
+
+test("CommentSelectionBar shows each hint in a ui-sdk tooltip on focus and comments with Enter", async () => {
+  const comment = part("CommentSelectionBar").getByRole("button", { name: "Comment" })
+  assert.equal(await comment.getAttribute("title"), null)
+  await comment.focus()
+  const tooltip = page.locator("[data-slot=tooltip-content]:popover-open")
+  await tooltip.waitFor()
+  assert.match(await tooltip.innerText(), /Comment on the selected text\s*C/)
+  await page.keyboard.press("Enter")
+  await page.waitForFunction(() => window.events.includes("selection:comment"))
 })
 
 test("CommentPanel filters are a radio group that arrow keys move", async () => {
@@ -198,12 +245,12 @@ test("CommentToolbar and CommentList toggle their buttons", async () => {
 })
 
 test("the Chat scroll button shows above the end and scrolls back with Enter", async () => {
-  const button = part("Chat").locator(".vh-chat__scroll-button")
-  await part("Chat").locator("[data-slot=message-scroller-viewport], .vh-chat [data-slot*=scroller]").first().evaluate(element => element.scrollTo({ top: 0 }))
-  await page.waitForFunction(() => !document.querySelector("[data-part-name=Chat] .vh-chat__scroll-button")?.hidden)
+  const button = part("Chat").locator("[data-slot=message-scroller-button]")
+  await part("Chat").locator("[data-slot=message-scroller-viewport]").first().evaluate(element => element.scrollTo({ top: 0 }))
+  await page.waitForFunction(() => !document.querySelector("[data-part-name=Chat] [data-slot=message-scroller-button]")?.hidden)
   await button.focus()
   await page.keyboard.press("Enter")
-  await page.waitForFunction(() => document.querySelector("[data-part-name=Chat] .vh-chat__scroll-button")?.hidden)
+  await page.waitForFunction(() => document.querySelector("[data-part-name=Chat] [data-slot=message-scroller-button]")?.hidden)
 })
 
 test("ConnectPanel focuses its token field, which types and closes with Escape", async () => {

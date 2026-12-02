@@ -64,6 +64,7 @@ async function executeSandboxTaskDefinitionOnce<TPayload>(
   signal?: AbortSignal,
   lifecycle?: SandboxTaskDefinitionExecutionLifecycle,
   deadline?: number,
+  outsideRunTimeout: <T>(work: () => Promise<T>) => Promise<T> = work => work(),
 ) {
   const bundle = normalizeSandboxTaskDefinitionBundle(source)
 
@@ -103,8 +104,8 @@ async function executeSandboxTaskDefinitionOnce<TPayload>(
     let inputJson = bundle.project ? await encodeInput() : undefined
     const prepared = await prepareSandboxTaskDefinition(sandbox, bundle, files.baseDir, {
       onCommandStart: lifecycle?.onCommandStart,
+      outsideRunTimeout,
       signal,
-      timeout: definitionOptions?.timeout,
     })
     inputJson ||= await encodeInput()
     const definitionPath = resolveSandboxTaskModulePath(prepared.directory, bundle.entry)
@@ -264,8 +265,38 @@ export async function executeSandboxTaskDefinition<TPayload>(
       : abortController.signal
   let externalAbort: (() => void) | undefined
   let execution: Promise<unknown> | undefined
+  let rejectOnTimeout: (error: unknown) => void = () => {}
+  const timeoutRace = new Promise<never>((_, reject) => {
+    rejectOnTimeout = reject
+  })
+  let remaining = timeout ?? 0
+  let clockStartedAt = 0
+  const expireRunClock = () => {
+    timeoutError = createTimeoutError(sandbox.provider, timeout!)
+    timedOut = true
+    abortController.abort(timeoutError)
+    rejectOnTimeout(timeoutError)
+    return timeoutError
+  }
+  const startRunClock = () => {
+    if (timeout === undefined || timeout <= 0) return
+    clockStartedAt = Date.now()
+    timeoutId = setTimeout(expireRunClock, remaining)
+  }
+  const outsideRunTimeout = async <T>(work: () => Promise<T>) => {
+    signal.throwIfAborted()
+    if (!timeoutId) return await work()
+    clearTimeout(timeoutId)
+    timeoutId = undefined
+    remaining -= Date.now() - clockStartedAt
+    if (remaining <= 0) throw expireRunClock()
+    const result = await work()
+    startRunClock()
+    return result
+  }
 
   try {
+    startRunClock()
     const currentExecution = execution = executeSandboxTaskDefinitionOnce(
       sandbox,
       definitionName,
@@ -276,6 +307,7 @@ export async function executeSandboxTaskDefinition<TPayload>(
       signal,
       lifecycle,
       deadline,
+      outsideRunTimeout,
     )
     lifecycle?.onExecution?.(currentExecution)
     const races: Array<Promise<unknown>> = [currentExecution]
@@ -285,16 +317,8 @@ export async function executeSandboxTaskDefinition<TPayload>(
         externalSignal.addEventListener('abort', externalAbort, { once: true })
       }))
     }
-    if (timeout !== undefined && timeout > 0) {
-      races.push(new Promise<never>((_, reject) => {
-        timeoutId = setTimeout(() => {
-          timeoutError = createTimeoutError(sandbox.provider, timeout)
-          timedOut = true
-          abortController.abort(timeoutError)
-          reject(timeoutError)
-        }, timeout)
-      }))
-    }
+    if (timeout !== undefined && timeout > 0)
+      races.push(timeoutRace)
     return await Promise.race(races)
   }
   catch (error) {

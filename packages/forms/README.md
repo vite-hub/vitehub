@@ -27,7 +27,7 @@ For each `POST`, `handleFormRequest()`:
 1. Accepts JSON, URL-encoded, and multipart bodies. It answers 415 for other bodies.
 2. Answers 403 when the `Origin` is not the app's origin or one of `origins`. Behind a proxy that ends TLS, the app's origin comes from `X-Forwarded-Proto` and `X-Forwarded-Host`. `origins` is for HTML forms on other sites: the route sends no CORS headers, so `fetch` works only from the app's own origin.
 3. Reads at most `maxBytes`, 64 KB by default. It answers 413 above the limit, before `identify` or `authorize` can read the body.
-4. Checks `authorize` with the user that `identify` returns. It answers 401 or 403. A refused request uses no rate budget.
+4. Checks `authorize` with the user and Auth Session that `identify` returns. `authorize: true` requires a user. A function gets `{ request, user, session }`, with `null` for a signed-out caller. It answers 401 or 403, or with the Response that the function returns. A refused request uses no rate budget.
 5. Asks `rateLimit` with the key `form:<name>`. The default policy is 5 a minute. It answers 429 with `retry-after`.
 6. Answers 202 and stores nothing when the honeypot field, `website` by default, is filled.
 7. Validates the other fields with `schema`. It answers 400 with `{ message, issues: [{ message, path }] }`. Schema output must be JSON data: plain objects, arrays, strings, finite numbers, booleans, or `null`. Transforms that return `Date`, `Map`, `bigint`, `undefined`, or cycles get 400 before `onSubmit`, email, or storage. Convert these values in the schema, for example a date to an ISO string. Accepted output uses its JSON representation in every step.
@@ -38,7 +38,11 @@ For each `POST`, `handleFormRequest()`:
 
 A browser form without JavaScript, which sends form data and accepts HTML, gets a 303 back to its page with `?form=<name>.sent` or `?form=<name>.error`, such as `?form=contact.sent`.
 
-For the fields that `formFields()` reads, from a Valibot object or a schema with a Standard JSON Schema such as Zod, form data is decoded before validation: number inputs and numeric select choices become numbers, checked boolean fields become `true`, and omitted boolean fields become `false`. Empty number inputs and select placeholders become `undefined`. JSON keeps its input types.
+For the fields that `formFields()` reads, from a Valibot object or a schema with a Standard JSON Schema such as Zod, form data is decoded before validation: number inputs and numeric select choices become numbers, checked boolean fields become `true`, and omitted boolean fields become `false`. Empty number inputs and select placeholders become `undefined`. An empty text input is left out only if the schema allows the key to be absent. For example, Valibot `optional()` allows omission, but `nullable()` alone does not. When the key must be present, the schema checks the empty string. JSON keeps its input types.
+
+A field that no surface can draw, such as a date, stays as it is. Other fields still decode if the schema converter provides their field schemas. If the converter fails for the whole object and cannot skip the unsupported field, no fields are decoded. Valibot's `strictObject`, `looseObject`, and `objectWithRest` decode their named fields like `object`.
+
+An array of these values, such as a checkbox group or a `<select multiple>`, decodes too, although no surface draws it: each control sends the same `name`, one value becomes `[value]`, and no value of a required array becomes `[]`. Each item decodes like a field of its type.
 
 Two fields are not form data: `_page`, the app path of the form (default: the `Referer`), and `_anchor`, the part of the page that the sender pointed at: `{ selector, exact, prefix, suffix }`, the same text quote as a Comments text anchor, so `resolveAnchor({ kind: "text", ...anchor })` from `@vite-hub/comments/client` finds the sentence again.
 
@@ -51,7 +55,7 @@ Two fields are not form data: `_page`, the app path of the form (default: the `R
 | `store` | Keeps submissions. `createDrizzleFormsStore(db)` from `@vite-hub/forms/database`, or `createMemoryFormsStore()`. In a ViteHub app, the Database is the store. Without it, a development server keeps submissions in memory, and a build fails with `FORMS_B0002` when a form stores submissions. | The request gets 503 before `onSubmit` or email, unless the form sets `store: false`. With `store: false`, set `onSubmit` or `notify` to handle submissions. |
 | `email` | Sends `notify.email`. | A stored submission is kept; without `store` the request gets 503. |
 | `rateLimit` | Decides each request. | No rate limit. |
-| `identify` | Returns the signed-in user. | Every sender is anonymous. |
+| `identify` | Returns `{ user, session }` of the signed-in caller, or `null`. | Every sender is anonymous. |
 | `waitUntil` | Sends the email after the response. | The response waits for the email. |
 | `log` | Reports failures that do not change the response. | They are silent. |
 
@@ -105,7 +109,7 @@ import { ContactSchema } from "#shared/schemas"
 
 A string becomes a text, email, or url input, or a textarea when it is long or named like `message`. A number becomes a number input, a boolean a checkbox, and a picklist a select. `v.title()` sets the label.
 
-For your own markup, use a native `<form>` and `useFormAction()`. It sends the controls by their `name`, keeps the server error of each field in `errors`, moves focus to the first field with an error, and resets the form after a success. With ui-sdk, a `Field` shows the error of its control:
+For your own markup, use a native `<form>` and `useFormAction()`. It sends the controls by their `name`, keeps the server error of each field in `errors`, moves focus to the first field with an error, and resets the form after a success. For an array field, `errors[name]` shows the first item error under the shared control name, and `error.issues` keeps the item indexes. With ui-sdk, a `Field` shows the error of its control:
 
 ```vue fragment
 <script setup lang="ts">

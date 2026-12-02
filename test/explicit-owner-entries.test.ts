@@ -94,7 +94,7 @@ const knownRelativeStarExports: Record<string, readonly string[]> = {
     "./config.ts",
     "./headless.ts",
   ],
-  "@vite-hub/ui/headless": ["./headless/message-scroller.ts", "./headless/comments.ts", "./headless/comment-visibility.ts", "./headless/choices-input.ts", "./headless/relative-time.ts"],
+  "@vite-hub/ui/headless": ["./headless/comments.ts", "./headless/comment-visibility.ts", "./headless/choices-input.ts", "./headless/relative-time.ts"],
   "@vite-hub/workflow/openworkflow": ["./runtime/openworkflow-worker.ts"],
 }
 

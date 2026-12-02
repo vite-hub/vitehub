@@ -8,7 +8,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { useWorkspace } from "@vite-hub/workspace"
+import { registerWorkspacePlugin, useWorkspace } from "@vite-hub/workspace"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { createFakeGitHub, textSha } from "../../workspace/test/fake-github.ts"
@@ -165,6 +165,23 @@ describe("Content on the GitHub store", () => {
     expect((await posts.list({ ref: "draft" })).items.map(item => item.id)).toEqual(["a", "b"])
   })
 
+  it("lets a draft sync hook save another document", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const { posts, workspace } = await setup()
+    await posts.save("b", { data: { title: "B" }, body: "Draft\n" })
+    fake.commit("main", { "content/posts/a.md": page("Updated A") })
+    vi.advanceTimersByTime(6_000)
+    cleanup.push(registerWorkspacePlugin(workspace, {
+      id: "save-after-sync",
+      hooks: { "write:after": async ({ ref, path }) => {
+        if (ref === "draft" && path === "content/posts/a.md") await posts.save("from-hook", { data: { title: "From hook" }, body: "Draft\n" })
+      } },
+    }))
+
+    await posts.save("c", { data: { title: "C" }, body: "Draft\n" })
+    expect((await posts.list({ ref: "draft" })).items.map(item => item.data.title)).toEqual(["Updated A", "B", "C", "From hook"])
+  })
+
   it("compares digests as Git blob shas", async () => {
     const { posts } = await setup()
     const saved = await posts.save("b", { data: { title: "B" }, body: "New\n" }, { ifDigest: null })
@@ -172,7 +189,7 @@ describe("Content on the GitHub store", () => {
     expect(saved.digest).toBe(textSha(raw.text))
     expect(saved.digest).toBe(fake.tree("vitehub/content").find(entry => entry.path === "content/posts/b.md")!.sha)
     expect(raw.digest).toBe(saved.digest)
-    await expect(posts.save("b", { data: { title: "B2" }, body: "" }, { ifDigest: textSha("old") })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT" })
+    await expect(posts.save("b", { data: { title: "B2" }, body: "" }, { ifDigest: textSha("old") })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", status: 409 })
     const again = await posts.save("b", { data: { title: "B2" }, body: "" }, { ifDigest: saved.digest })
     expect(again.digest).toBe(textSha((await posts.raw("b", { ref: "draft" }))!.text))
     // The same content keeps the draft revision.
@@ -365,7 +382,7 @@ describe("Content on the GitHub store", () => {
       await posts.save("b", { data: { title: "B again" }, body: "" })
       vi.advanceTimersByTime(6_000)
       expect((await posts.raw("a", { ref: "draft" }))?.text).toContain("with oil")
-      await expect(content.publish()).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { ref: "published", documents: [{ id: "a", expected: textSha(merged) }] } })
+      await expect(content.publish()).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", status: 409, details: { ref: "published", documents: [{ id: "a", expected: textSha(merged) }] } })
     })
 
     it("keeps an unresolved field conflict across later syncs of the same JSON document", async () => {

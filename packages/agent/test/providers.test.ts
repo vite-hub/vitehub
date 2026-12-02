@@ -21090,6 +21090,7 @@ describe("server helpers", () => {
   })
 
   it("streams manual progress summaries from invocation-resolved Capabilities", async () => {
+    const { access } = await import("../src/capabilities.ts")
     const { progressSummary } = await import("../src/capabilities/progress-summary.ts")
     const { defineChatCapability } = await import("../src/chat-trigger.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
@@ -21129,6 +21130,7 @@ describe("server helpers", () => {
       ],
       [Symbol.for("vitehub.baseAgentOutput")]: { schema },
       capabilities: [
+        access({ chat: { resolve: () => true } }),
         defineChatCapability({
           delivery: "manual",
           fallbackStreamingPlaceholderText: "Analyzing…",
@@ -22169,14 +22171,17 @@ describe("server helpers", () => {
 
   it("appends the MCP unavailable notice to the final chat reply", async () => {
     const { defineAgent } = await import("../src/index.ts")
-    const { mcp } = await import("../src/capabilities.ts")
+    const { access, mcp } = await import("../src/capabilities.ts")
     const { telegram } = await import("../src/channels.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const unavailable = () => { throw Object.assign(new Error("fetch failed"), { statusCode: 503 }) }
     const loadingAdapter = createTestChatAdapter()
     const streamingAdapter = createTestChatAdapter()
     const agent = (adapter: ReturnType<typeof createTestChatAdapter>, messages: Record<string, unknown>) => defineAgent({
-      capabilities: [mcp({ servers: { posthog: unavailable }, unavailableNotice: servers => `${servers.join(", ")} was unavailable.` })],
+      capabilities: [
+        access({ chat: { resolve: () => true } }),
+        mcp({ servers: { posthog: unavailable }, unavailableNotice: servers => `${servers.join(", ")} was unavailable.` }),
+      ],
       channels: {
         telegram: testTelegram(telegram, {
           // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
@@ -22752,9 +22757,8 @@ describe("server helpers", () => {
     const { telegram } = await import("../src/channels.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const adapter = createTestChatAdapter()
-    adapter.deleteMessage.mockImplementation(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 30_000))
-    })
+    const cleanup = deferred<void>()
+    adapter.deleteMessage.mockReturnValue(cleanup.promise)
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
@@ -22781,18 +22785,21 @@ describe("server helpers", () => {
         cloudflare: { env: {} },
         waitUntil: () => undefined,
       }).catch((error) => error)
-      await vi.waitFor(() => expect(adapter.postMessage).toHaveBeenCalledOnce(), { interval: 0 })
+      await vi.waitFor(() => expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "sent-1"), { interval: 0 })
       await vi.advanceTimersByTimeAsync(29_000)
 
       await expect(responseError).resolves.toMatchObject({
         message: "Chat invocation timed out after 28000ms.",
       })
-      expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "sent-1")
+      await vi.waitFor(() => {
+        expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", timeoutFallbackText)
+      }, { interval: 1, timeout: 999 })
       expect(adapter.editMessage).not.toHaveBeenCalled()
-      expect(adapter.postMessage).toHaveBeenNthCalledWith(2, "telegram:456", timeoutFallbackText)
-      await vi.advanceTimersByTimeAsync(1_000)
+      cleanup.resolve()
+      await Promise.resolve(adapter.handleWebhook.mock.results[0]?.value).catch(() => undefined)
       expect(adapter.postMessage).toHaveBeenCalledTimes(2)
     } finally {
+      cleanup.resolve()
       consoleError.mockRestore()
       vi.useRealTimers()
     }
@@ -23374,9 +23381,12 @@ describe("server helpers", () => {
     const { telegram } = await import("../src/channels.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const adapter = createTestChatAdapter()
+    const tailoredPostStarted = deferred<void>()
+    const tailoredPostFinished = deferred<void>()
     adapter.postMessage.mockImplementation(async (threadId: string, message: unknown) => {
       if (message === "Tailored fallback.") {
-        await new Promise((resolve) => setTimeout(resolve, 2_000))
+        tailoredPostStarted.resolve()
+        await tailoredPostFinished.promise
         return { id: "late-tailored", raw: { message }, threadId }
       }
       return { id: "default-fallback", raw: { message }, threadId }
@@ -23407,14 +23417,17 @@ describe("server helpers", () => {
       }).catch((error) => error)
       await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { interval: 0 })
       await vi.advanceTimersByTimeAsync(28_000)
+      await tailoredPostStarted.promise
       await vi.advanceTimersByTimeAsync(1_000)
 
       await responseError
       expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Sorry, I couldn't process that message.")
 
-      await vi.advanceTimersByTimeAsync(1_000)
-      expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "late-tailored")
+      expect(adapter.deleteMessage).not.toHaveBeenCalled()
+      tailoredPostFinished.resolve()
+      await vi.waitFor(() => expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "late-tailored"))
     } finally {
+      tailoredPostFinished.resolve()
       consoleError.mockRestore()
       vi.useRealTimers()
     }
