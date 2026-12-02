@@ -10,6 +10,9 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { forwardProjectRequest } from "../../console/src/forward.ts"
 import { consoleCallerOf, consoleCallerUser } from "../../console/src/caller.ts"
+import { connectionsOperations } from "../../connections/src/operations.ts"
+import { setConnectionsRuntime } from "../../connections/src/runtime/state.ts"
+import { createStore, mailConnection } from "../../connections/test/helpers.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleOperations } from "../src/console/runtime/server/operation-contributions.ts"
@@ -362,6 +365,27 @@ describe("calls of the ViteHub MCP in the Console", () => {
       return { body: await response.json().catch(() => undefined), response }
     })
   }
+
+  it("recovers only the signed actor's pending Connection link without write confirmation", async () => {
+    stubKeys(link.env)
+    install()
+    installConsoleOperations([{ operations: connectionsOperations, plugin: "connections" }])
+    const store = createStore()
+    setConnectionsRuntime({ definitions: { mail: mailConnection() }, store })
+    const input = { name: "mail" }
+    const reader = { ...mcpCaller(), readOnly: true }
+    try {
+      await expect(callAsMcp("connections.pending-sign-in", input, reader)).resolves.toMatchObject({ ok: true, value: null })
+      await expect(callAsMcp("connections.connect", input)).resolves.toMatchObject({ error: { status: 409 }, ok: false })
+      const started = await callAsMcp("connections.connect", input, mcpCaller(true))
+      expect(started).toMatchObject({ ok: true, value: { expiresAt: expect.any(String), url: expect.any(String) } })
+      await expect(callAsMcp("connections.pending-sign-in", input, reader)).resolves.toMatchObject({ ok: true, value: started.ok && started.value })
+      await expect(callAsMcp("connections.pending-sign-in", input, { ...reader, user: { id: "user-2" } })).resolves.toMatchObject({ ok: true, value: null })
+    }
+    finally {
+      setConnectionsRuntime(undefined)
+    }
+  })
 
   it("runs operations with the mcp surface and tells authorize", async () => {
     stubKeys(link.env)

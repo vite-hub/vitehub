@@ -29,6 +29,14 @@ export interface ConnectionsConsoleItem {
 
 const operationRpcPath = "/_vitehub/rpc"
 
+function callbackUrl(request: OperationContext["request"]): string {
+  const origin = request ? resolvePublicUrl({ request }) : undefined
+  if (!request || !origin) throw connectionsErrorDiagnostics.CONNECTIONS_ORIGIN_REJECTED({ problem: "origin" })
+  const { pathname } = new URL(request.url)
+  const base = pathname.endsWith(operationRpcPath) ? pathname.slice(0, -operationRpcPath.length) : ""
+  return `${new URL(origin).origin}${base}${CONNECTIONS_ROUTE}/callback`
+}
+
 async function runtime() {
   return (await import("./runtime/state.ts")).getConnectionsRuntime()
 }
@@ -84,24 +92,31 @@ const list = defineConnectionsOperation<Record<string, never>, ConnectionsConsol
 })
 
 const connect = defineConnectionsOperation<{ name: string }, { expiresAt: string, url: string }>({
-  description: "Start the OAuth sign-in of a Connection. Open the returned provider URL in a browser within 10 minutes; the app's callback stores the grant. It is safe to repeat this call, for example after a timeout: until the link expires or is used, the same call returns the same URL and expiresAt.",
+  description: "Start the OAuth sign-in of a Connection. Open the returned provider URL in a browser; the app's callback stores the grant. This call reuses a usable pending link. If it times out, call connections.pending-sign-in first to recover the link without another approval.",
   input: v.object({ name }),
   kind: "write",
   mcp: { title: "Connect a Connection" },
   name: "connections.connect",
   run: async (input, context) => {
-    const request = context.request
-    const origin = request ? resolvePublicUrl({ request }) : undefined
-    if (!request || !origin) throw connectionsErrorDiagnostics.CONNECTIONS_ORIGIN_REJECTED({ problem: "origin" })
-    const { pathname } = new URL(request.url)
-    const base = pathname.endsWith(operationRpcPath) ? pathname.slice(0, -operationRpcPath.length) : ""
     const { expiresAt, url } = await (await runtime()).authorize({
       actor: manager(context),
       name: input.name,
-      redirectUri: `${new URL(origin).origin}${base}${CONNECTIONS_ROUTE}/callback`,
+      redirectUri: callbackUrl(context.request),
       via: "console",
     })
     return { expiresAt, url }
+  },
+})
+
+const pendingSignIn = defineConnectionsOperation<{ name: string }, { expiresAt: string, url: string } | null>({
+  description: "Recover your usable pending OAuth sign-in link for a Connection after connections.connect times out. Returns null when there is no usable link. Never starts a new sign-in.",
+  input: v.object({ name }),
+  kind: "read",
+  name: "connections.pending-sign-in",
+  run: async (input, context) => {
+    if (!context.user) return null
+    const pending = await (await runtime()).pendingSignIn({ actor: manager(context), name: input.name, redirectUri: callbackUrl(context.request) })
+    return pending ? { expiresAt: pending.expiresAt, url: pending.url } : null
   },
 })
 
@@ -113,5 +128,5 @@ const revoke = defineConnectionsOperation<{ name: string }, ConnectionsConsoleIt
   run: async (input, context) => item(await (await runtime()).revoke({ actor: manager(context), name: input.name })),
 })
 
-/** The `connections.*` operations that the Console and MCP run: list, connect, and revoke. */
-export const connectionsOperations: readonly AnyOperation[] = [list, connect, revoke]
+/** The `connections.*` operations that the Console and MCP run. */
+export const connectionsOperations: readonly AnyOperation[] = [list, connect, pendingSignIn, revoke]

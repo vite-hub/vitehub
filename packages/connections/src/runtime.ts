@@ -153,6 +153,7 @@ export interface ConnectionsRuntime {
   deny: (input: { actor: string, id: string }) => Promise<ConnectionApproval>
   inspect: (name: string) => Promise<ConnectionInspection>
   list: () => Promise<ConnectionInspection[]>
+  pendingSignIn: (input: { actor: string, name: string, redirectUri: string }) => Promise<{ expiresAt: string, state: string, url: string } | undefined>
   revoke: (input: { actor: string, name: string }) => Promise<ConnectionInspection>
   /**
    * Re-encrypt every stored token with the current key, the first of `VITEHUB_CONNECTIONS_KEYS`. Run it after you add
@@ -1014,6 +1015,16 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
   }
 
+  async function pendingSignIn(input: { actor: string, name: string, redirectUri: string }) {
+    const actor = decisionActor(input.actor)
+    const connections = await getStore()
+    const pending = await connections.authorizations.pending({ ...input, actor, now: now(), redirectUri: new URL(input.redirectUri).toString() })
+    if (!pending?.url) return
+    if (pending.client && (await registrations.usableStored(pending.client.key))?.clientId !== pending.client.id) return
+    if (pending.expiresAt <= now()) return
+    return { expiresAt: new Date(pending.expiresAt).toISOString(), state: pending.state, url: pending.url }
+  }
+
   async function authorize(input: { actor: string, name: string, redirectUri: string, via?: "console" }): Promise<{ expiresAt: string, state: string, url: string }> {
     const actor = decisionActor(input.actor)
     const loaded = await definition(input.name)
@@ -1027,8 +1038,8 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ problem: "redirect-uri" })
     }
     if (input.via === "console") {
-      const pending = await connections.authorizations.pending({ actor, name: input.name, now: now(), redirectUri: redirect.toString() })
-      if (pending?.url) return { expiresAt: new Date(pending.expiresAt).toISOString(), state: pending.state, url: pending.url }
+      const pending = await pendingSignIn(input)
+      if (pending) return pending
     }
     const provider = await oauthClient(loaded, input.name, { chatgptClientId: registration?.chatgpt?.clientId, redirectUri: redirect.toString() })
     const clientId = provider.clientId
@@ -1584,6 +1595,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     deny,
     inspect,
     list,
+    pendingSignIn,
     revoke,
     async rotateKey() {
       const store = await getStore()
