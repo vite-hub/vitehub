@@ -414,7 +414,7 @@ describe("nuxthub", () => {
       expect(definitionOf(result)).toContain(dialect === "sqlite" ? 'process.env["CF-D1-ID"]' : 'process.env["CF-HYPERDRIVE-ID"]')
     })
 
-    it("keeps the Postgres URL variables, the PGlite folder, and migrations at start", async () => {
+    it("keeps the Postgres URL variables and explains how to restore local PGlite", async () => {
       const result = await migrate("postgres-url", {
         "nuxt.config.ts": nuxtConfig("'postgresql'"),
         "server/db/schema.ts": "export const tables = {}\n",
@@ -432,7 +432,7 @@ describe("nuxthub", () => {
         "})",
         "",
       ].join("\n"))
-      expect(messages(result)).toContainEqual(expect.stringContaining("cp -R .data/db/pglite .vitehub/data/database/pglite"))
+      expect(messages(result)).toContainEqual(expect.stringMatching(/pgDump.*_hub_migrations.*restore.*\.vitehub\/data\/database\/pglite/))
       expect(messages(result).join("\n")).not.toContain("sqlite.db")
       expect(messages(result)).toContainEqual(expect.stringContaining("migrateOnStart: false"))
     })
@@ -484,6 +484,43 @@ describe("nuxthub", () => {
       expect(sqlite.edits.map(edit => edit.path)).not.toContain("server/databases/default/migrations/0000_init.sql")
       expect(sqlite.edits.find(edit => edit.path === "wrangler.jsonc")?.after).not.toContain("_hub_migrations")
       expect(messages(sqlite).join("\n")).toContain("generate --name baseline")
+    })
+
+    it("does not assume Postgres history is empty when custom directories or layers provide it", async () => {
+      const result = await migrate("postgres-custom-history", {
+        "nuxt.config.ts": nuxtConfig("{ dialect: 'postgresql', migrationsDirs: ['server/db/custom-migrations/'] }"),
+        "server/db/schema.ts": "export const tables = {}\n",
+        "server/db/custom-migrations/0000_init.sql": "CREATE TABLE users (id serial PRIMARY KEY);\n",
+        "layers/example/server/db/migrations/postgresql/0001_layer.sql": "SELECT 1;\n",
+        "modules/history.ts": "export default defineNuxtModule(nuxt => nuxt.hook('hub:db:migrations:dirs', () => {}))\n",
+      })
+      expect(result.edits.filter(edit => edit.path.includes("migrations/")).map(edit => edit.path)).toEqual([])
+      const report = [...messages(result), ...result.notes].join("\n")
+      expect(report).toMatch(/migrationsDirs.*layers.*SQL.*journal/)
+      expect(report).toContain("server/db/custom-migrations/")
+      expect(report).toContain("ViteHub does not call this hook. Preserve the existing Postgres SQL")
+      expect(report).not.toMatch(/database generate|Delete the old folder/)
+    })
+
+    it.each(["existing Definition", "populated target"])("preserves Postgres history with a %s", async (reason) => {
+      const sql = "server/db/migrations/0000_init.postgresql.sql"
+      const journal = "server/db/migrations/postgresql/meta/_journal.json"
+      const snapshot = "server/db/migrations/postgresql/meta/0000_snapshot.json"
+      const result = await migrate(`postgres-move-${reason}`, {
+        "nuxt.config.ts": nuxtConfig("'postgresql'"),
+        "server/db/schema.ts": "export const tables = {}\n",
+        [sql]: "SELECT 1;\n",
+        [journal]: "{}\n",
+        [snapshot]: "{}\n",
+        ...(reason === "existing Definition"
+          ? { "server/databases/default/index.ts": "export default {}\n" }
+          : { "server/databases/default/migrations/0000_init.sql": "SELECT 2;\n" }),
+      })
+      expect(result.edits.filter(edit => edit.path.includes("migrations/")).map(edit => edit.path)).toEqual([])
+      const report = [...messages(result), ...result.notes].join("\n")
+      for (const file of [sql, journal, snapshot]) expect(report).toContain(file)
+      expect(report).toMatch(/without overwriting[\s\S]*database up[\s\S]*database migrate --dry-run/)
+      expect(report).not.toMatch(/generate --name baseline|Delete the old folder/)
     })
 
     it("rewrites NuxtHub's no-transaction marker in the Postgres migrations it moves", async () => {

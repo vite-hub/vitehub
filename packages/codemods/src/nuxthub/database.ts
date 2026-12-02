@@ -180,7 +180,7 @@ export async function moveSchema(cwd: string, dialect: Dialect, options: HubData
     }
     const exports = targets.map(target => `export * from ${quoteString(relativeSpecifier(aggregate, target.replace(scriptExtension, "")), style)}${style.semicolons ? ";" : ""}`)
     result.edits.push({ path: aggregate, before: undefined, after: `${exports.join("\n")}\n` })
-    if (existingIndex) result.followUps.push({ file: aggregate, message: "The aggregate exports every discovered schema file, including the existing index. Check for conflicting export names and resolve any ambiguity before generating the baseline." })
+    if (existingIndex) result.followUps.push({ file: aggregate, message: `The aggregate exports every discovered schema file, including the existing index. Check for conflicting export names and resolve any ambiguity before ${dialect === "postgresql" ? "running migrations" : "generating the baseline"}.` })
   }
   else {
     result.schemaModule = "server/databases/default/schema"
@@ -294,8 +294,8 @@ export async function movePostgresMigrations(cwd: string, definition: boolean): 
     for (const file of sql.values()) {
       if (rewriteNoTransactionMarker(await readFile(join(cwd, file), "utf8")) !== undefined) marked.push(file)
     }
-    result.followUps.push({ file: [...sql.values()][0], message: `${occupied ? `${migrationsTarget}/ already has files` : "No Definition was generated"}, so the codemod did not move NuxtHub's Postgres migrations. Move ${[...sql.values()].join(", ")} to the migrations folder of your Database Definition, with the names that _hub_migrations lists (without .postgresql), then run \`vitehub database up\`.` })
-    if (marked.length) result.followUps.push({ file: marked[0], message: `Replace the first line \`${nuxthubMarker}\` with \`${vitehubMarker}\` in ${marked.join(", ")}. ViteHub reads the marker only on the first non-blank line.` })
+    result.followUps.push({ file: [...sql.values()][0], message: `${occupied ? `${migrationsTarget}/ already has files` : "No Definition was generated"}, so the codemod did not move NuxtHub's Postgres migrations. SQL left in place: ${[...sql.values()].join(", ")}.${meta.length ? ` Drizzle metadata left in place: ${meta.join(", ")}.` : ""}` })
+    if (marked.length) result.followUps.push({ file: marked[0], message: `Replace \`${nuxthubMarker}\` with \`${vitehubMarker}\` in ${marked.join(", ")}. Put the new marker on the first line of each migration.` })
     return result
   }
   for (const [name, file] of sql) {

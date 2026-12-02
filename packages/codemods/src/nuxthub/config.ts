@@ -150,7 +150,9 @@ function readDatabase(config: NuxtConfigFile, value: Node, notes: ConfigNote[]):
   const dialectProperty = findProperty(object, "dialect")
   const dialect = dialectProperty ? readDatabase(config, dialectProperty.value, notes) : "sqlite"
   const { consumed } = readDatabaseObject(object, dialect ?? "sqlite")
-  const others = object.properties.filter(property => property !== dialectProperty && !consumed.has(property))
+  const migrationsDirs = dialect === "postgresql" ? findProperty(object, "migrationsDirs") : undefined
+  const others = object.properties.filter(property => property !== dialectProperty && property !== migrationsDirs && !consumed.has(property))
+  if (migrationsDirs) notes.push({ path: ["database"], message: `Check the SQL and Drizzle metadata in hub.db.migrationsDirs (${optionText(config, migrationsDirs)}). Preserve that history in the migrations folder of your Database Definition.` })
   if (others.length) {
     notes.push({ path: ["database"], message: `hub.db also set ${others.map(property => optionText(config, property)).join(", ")}. ViteHub reads the connection, the Cloudflare binding, and the Drizzle options from server/databases/default/index.ts. Move them there by hand. See https://vitehub.dev/docs/database/configure.` })
   }
