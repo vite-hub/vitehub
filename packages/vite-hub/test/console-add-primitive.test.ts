@@ -55,7 +55,7 @@ describe("Add a primitive", () => {
       expect(argument.replaceAll("-", "")).toBe(entry.feature!.toLowerCase())
     }
 
-    expect(consoleAddPrompt(rateLimits)).toBe("Add ViteHub Rate Limits to this app with `npx vite-hub add rate-limit --yes` without changing its host or Console settings or deploying. Follow https://vitehub.dev/docs/rate-limit/get-started")
+    expect(consoleAddPrompt(rateLimits)).toBe("Add ViteHub Rate limits to this app with `npx vite-hub add rate-limit --yes` without changing its host or Console settings or deploying. Follow https://vitehub.dev/docs/rate-limit/get-started")
     const content = consolePrimitives.find(entry => entry.id === "content")!
     expect(consoleAddCommand(content)).toBeUndefined()
     expect(consoleAddPrompt(content)).toBe("Add ViteHub Content to this app without changing its host or Console settings or deploying. Follow https://vitehub.dev/docs/content/get-started")
