@@ -1,5 +1,5 @@
 import { internalErrorDiagnostics } from "../error-diagnostics.ts"
-import { forwardedRequestOrigin } from "./request-origin.ts"
+import { applicationRequestOrigin } from "./request-origin.ts"
 
 import type { ViteHubMcpToolResult } from "./mcp-tools.ts"
 
@@ -360,7 +360,7 @@ function generateElicitationKey() {
 }
 
 function sessionBinding(request: Request, server: McpServer): string {
-  return JSON.stringify([new URL(request.url).pathname, forwardedRequestOrigin(request), server.principal])
+  return JSON.stringify([new URL(request.url).pathname, applicationRequestOrigin(request), server.principal])
 }
 
 function sessionData(binding: string, nonce: string): Uint8Array<ArrayBuffer> {
@@ -532,7 +532,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   }
   // Browsers send Origin. A page on another origin must not drive the tools with the person's cookie.
   const origin = request.headers.get("origin")
-  if (origin && origin !== forwardedRequestOrigin(request)) return rpcError(null, -32600, `This origin may not call ${server.serverInfo.title}.`, 403)
+  if (origin && origin !== applicationRequestOrigin(request)) return rpcError(null, -32600, `This origin may not call ${server.serverInfo.title}.`, 403)
   // Read no more than the largest tool allows. The limit of the called tool is checked before it runs.
   const readLimit = Math.max(maximumBodyBytes, ...server.tools.map(tool => tool.maxRequestBytes ?? 0))
   const tooLarge = (limit: number) => rpcError(null, -32600, `The request is larger than ${limit} bytes.`, 413)

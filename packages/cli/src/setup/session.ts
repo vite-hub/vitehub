@@ -216,7 +216,14 @@ export function createSetupSession(options: SetupSessionOptions): SetupSession {
       if (!sameChange(stored.planned.plan, again.plan)) {
         throw setupFailure(cliErrorDiagnostics.SETUP_STALE_PLAN({ file: project.configFile ?? "the project" }), setupExitCodes.stalePlan)
       }
-      const spawn: ViteHubCliSpawn = async (command, args, spawnOptions) => await options.run(command, args, { cwd: spawnOptions?.cwd ?? project.root, env: spawnOptions?.env ?? options.env, onOutput })
+      const spawn: ViteHubCliSpawn = async (command, args, spawnOptions) => await options.run(command, args, {
+        cwd: spawnOptions?.cwd ?? project.root,
+        env: spawnOptions?.env ?? options.env,
+        onOutput: (text, stream) => {
+          onOutput(text, stream)
+          spawnOptions?.onOutput?.(text, stream)
+        },
+      })
       const context = { env: options.env, spawn }
       if (stored.action === "add") await applySetupAdd(project, stored.planned, stored.args, context)
       else await applySetupRemove(project, stored.planned, stored.args, context, { configLast: true })

@@ -99,7 +99,7 @@ export function assertHostedDatabaseRuntimeResources(runtimeConfig: ResolvedDBVi
     if (opaqueNativeDatabases.length) {
       throw databaseErrorDiagnostics.DATABASE_OPAQUE_CLOUDFLARE_CONFIG({ databases: opaqueNativeDatabases })
     }
-    throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases: unprojectedNativeDatabases, missing: "resolved `cloudflare.databaseId` and `cloudflare.databaseName` values", unsetUrlEnv: unsetConnectionUrlEnv(runtimeConfig, unprojectedNativeDatabases) })
+    throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases: unprojectedNativeDatabases, unsetUrlEnv: unsetConnectionUrlEnv(runtimeConfig, unprojectedNativeDatabases) })
   }
   resolveCloudflareD1Bindings(runtimeConfig)
 }
@@ -158,7 +158,8 @@ function getCloudflareUnsupportedDatabases(runtimeConfig: ResolvedDBViteConfig, 
   return runtimeConfig.databaseNames.filter((name) => {
     const database = runtimeConfig.databases[name]
     if (database?.dialect === "postgresql") return !hasCloudflarePostgresConnection(database)
-    const hasD1Binding = hasConfigValue(resolveDatabaseId(runtimeConfig, name, provisionState))
+    if (runtimeConfig.definitionDefaults.cloudflareProjections[name]?.externalBinding) return false
+    const hasD1Binding = hasConfigValue(resolveDatabaseId(runtimeConfig, name, provisionState)) || hasConfigValue(database?.cloudflare?.databaseName)
     return !hasD1Binding && !isRemoteLibsqlConnectionUrl(database?.connection?.url)
   })
 }
@@ -167,6 +168,7 @@ function getCloudflareDatabasesMissingNames(runtimeConfig: ResolvedDBViteConfig,
   return runtimeConfig.databaseNames.filter((name) => {
     const database = runtimeConfig.databases[name]
     if (database?.dialect === "postgresql") return false
+    if (runtimeConfig.definitionDefaults.cloudflareProjections[name]?.externalBinding) return false
     const cloudflare = runtimeConfig.databases[name]?.cloudflare
     return hasConfigValue(resolveDatabaseId(runtimeConfig, name, provisionState))
       && !hasConfigValue(resolveConfigValue(cloudflare?.databaseName))
@@ -205,7 +207,7 @@ export function assertDefinitionD1Resources(runtimeConfig: ResolvedDBViteConfig,
   if (!databases.length) return
   // The implicit default Database has no Definition file, so it takes its D1 resource from the module options.
   const options = runtimeConfig.definitions.some(isImplicitDefaultDatabase) ? "database" : "cloudflare"
-  throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases, missing: `\`${options}.databaseName\`, and \`${options}.databaseId\` or provision state,`, unsetUrlEnv: unsetConnectionUrlEnv(runtimeConfig, databases) })
+  throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases, options, unsetUrlEnv: unsetConnectionUrlEnv(runtimeConfig, databases) })
 }
 
 export function unsetConnectionUrlEnv(runtimeConfig: ResolvedDBViteConfig, databases: readonly string[]) {
@@ -229,6 +231,11 @@ export function hasRemoteDefinitionRuntime(database: ResolvedDrizzleDatabaseConf
   if (database.cloudflare?.http) return true
   const url = resolveConfigValue(database.connection?.url)
   return typeof url === "string" && /^(?:libsql:|https?:\/\/|wss?:\/\/)/i.test(url)
+}
+
+export function usesLongRunningServerEntry(options: { dev?: boolean, entry?: string, preset?: string }) {
+  if (options.dev || options.preset === "nitro-prerender" || !options.entry) return false
+  return /\/presets\/(?:node\/runtime\/node-(?:server|cluster)|bun\/runtime\/bun)(?:\.mjs)?$/.test(options.entry.replaceAll("\\", "/"))
 }
 
 /** Reports whether the hosted runtime module can serve every configured database on the provider. */

@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "@vite-hub/ui";
 
-import { consoleAuthEventsPrompt } from "../client/prompts/connect";
+import { consoleAuthEventsDocs, consoleAuthEventsPrompt } from "../client/prompts/connect";
 import { useConsoleToast } from "../client/toast";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleSection from "./console-section.vue";
-// Vite's dependency scan reads a line of a Vue script that starts with `import … from "…"` as an import, even inside a
-// string, so the example is joined from lines.
 const snippet = [
   "import { createDatabaseAuthEventStore, defineAuth } from 'vite-hub/auth'",
   "import { useDatabase } from 'vite-hub/database'",
@@ -43,6 +42,7 @@ const toast = useConsoleToast();
         </CodeBlockHeader>
         <CodeBlockContent class="text-xs">{{ snippet }}</CodeBlockContent>
       </CodeBlock>
+      <ConsoleDocsButton :href="consoleAuthEventsDocs" />
     </ConsoleCopyPrompt>
   </ConsoleSection>
 </template>

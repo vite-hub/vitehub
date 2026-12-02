@@ -24,7 +24,7 @@ pnpm add -D drizzle-kit@1.0.0-rc.6
 ::tutorial-step{title="Write the table"}
 ## Write the table
 
-Sync needs a SQLite table with one text primary key. The browser makes keys with `crypto.randomUUID()`, so a new row has its key before the server sees it.
+Sync needs a SQLite table with one text primary key. The column can have any name, such as `id` or `slug`. The browser makes keys with `crypto.randomUUID()`, so a new row has its key before the server sees it.
 
 ```ts [server/databases/default.ts] fragment
 import { defineDatabase } from 'vite-hub/database'
