@@ -157,7 +157,7 @@ Pick Database for SQL tables. Pick KV for keyed values, Sync for offline browser
 - [Define a Postgres database](/docs/database/postgres#define-a-postgres-database)
 - [Seed, query, and reset data](/docs/database/manage-data#seed-data)
 
-::agent-only{skill="database"}
+::agent-only
 Use Database for relational data with Drizzle. Define tables in a Database Definition and query through the generated `useDatabase()` handle.
 
 Import `useDatabase` from `vite-hub/database` and select the discovered database by name. Do not import generated database definitions or provider bindings into application code. Keep migrations and transaction boundaries with the Database owner.

@@ -141,9 +141,6 @@ async function crawl(baseInput, outDir) {
       if (path === "/api/_docs/search.json" && Array.isArray(data)) {
         for (const item of data) if (typeof item?.id === "string") enqueuePage(item.id.split("#")[0] || "/")
       }
-      else if (path === "/.well-known/skills/index.json" && Array.isArray(data?.skills)) {
-        for (const skill of data.skills) for (const file of skill.files ?? []) enqueueGet(`/.well-known/skills/${skill.name}/${file}`)
-      }
       else if (path === "/openapi.json" && data?.paths) {
         for (const [route, operations] of Object.entries(data.paths)) if (!route.includes("{") && operations?.get) enqueueGet(route)
       }
@@ -229,7 +226,7 @@ async function crawl(baseInput, outDir) {
   // The sitemap first, so the site origin is known before other bodies link to it.
   enqueueGet("/sitemap.xml")
   await drain()
-  for (const path of ["/", "/robots.txt", "/sitemap.md", "/llms.txt", "/llms-full.txt", "/api/_docs/search.json", "/openapi.json", "/.well-known/api-catalog", "/.well-known/mcp/server-card.json", "/.well-known/skills/index.json"]) enqueueGet(path)
+  for (const path of ["/", "/robots.txt", "/sitemap.md", "/llms.txt", "/llms-full.txt", "/api/_docs/search.json", "/openapi.json", "/.well-known/api-catalog", "/.well-known/mcp/server-card.json"]) enqueueGet(path)
   enqueuePage("/")
   // A missing page answers with a 404 body for people and one for agents.
   enqueueGet("/__parity__/missing-page", "html")
