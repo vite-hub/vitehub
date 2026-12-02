@@ -260,6 +260,8 @@ A release PR is always open. We release every Friday when we merge it. Never pus
 
 Review the version, package changes, CI result, and release notes before merging the release PR. After merge, the release workflow verifies the exact merge commit, creates its tag, and dispatches `release.yml` on that tag. The existing package workflow builds and tests immutable tarballs, publishes to npm, verifies the registry, and then creates the GitHub release. A manual dispatch on a branch remains a dry run. A manual dispatch on a `v*` tag resumes publication for that tag.
 
+After the GitHub release is created, `release.yml` publishes the Console image from the same tag. The first image push (normally from `main`) creates the Console package in GHCR as private. A package admin must change its visibility to Public in the package settings. The publish job signs out of GHCR before checking the manifest, so it reports a failure until anonymous access works. Verify that `docker pull ghcr.io/vite-hub/console:main` works without credentials before announcing the image.
+
 Before the publish job publishes a package, it checks each package that npm does not yet show at the release version. The package must exist on npm, and npm must accept the identity of `release.yml` in a trusted publisher OIDC exchange. The job discards the token. If a check fails, the job lists each failed package and publishes nothing. The exchange checks identity, not permission to publish directly: a stage-only publisher can pass preflight and fail later, after other packages have published.
 
 If merge verification fails before the tag exists, rerun the failed jobs when the failure is transient. Otherwise, roll back the release:

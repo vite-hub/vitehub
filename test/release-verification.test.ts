@@ -25,8 +25,8 @@ interface Job {
   steps: Step[]
 }
 
-interface Workflow {
-  jobs: Record<string, Job>
+interface Workflow<WorkflowJob = Job> {
+  jobs: Record<string, WorkflowJob>
 }
 
 interface Action {
@@ -37,7 +37,7 @@ interface Action {
 const root = resolve(import.meta.dirname, "..")
 const verifierPath = "./.github/actions/verify-release"
 const verifier: Action = parse(readFileSync(resolve(root, ".github/actions/verify-release/action.yml"), "utf8"))
-const release: Workflow = parse(readFileSync(resolve(root, ".github/workflows/release.yml"), "utf8"))
+const release: Workflow<Job | { uses: string }> = parse(readFileSync(resolve(root, ".github/workflows/release.yml"), "utf8"))
 const releasePr: Workflow = parse(readFileSync(resolve(root, ".github/workflows/release-pr.yml"), "utf8"))
 const fullSha = "a".repeat(40)
 const otherSha = "b".repeat(40)
@@ -132,7 +132,8 @@ describe("release verification before tagging", () => {
   })
 
   it("release.yml runs the same verifier, exact for a tag and synthetic for a branch", () => {
-    const job = release.jobs.verify!
+    const job = release.jobs.verify
+    if (!job || !("steps" in job)) throw new Error("Missing inline release verification job")
     expect(job.steps.find(candidate => candidate.uses?.startsWith("actions/checkout@"))?.with?.ref).toBeUndefined()
     expect(verifierStep(job).with).toEqual({
       exact: "${{ steps.release.outputs.publish }}",
@@ -149,6 +150,7 @@ describe("release verification before tagging", () => {
   it("keeps the release checks in one implementation", () => {
     for (const workflow of [release, releasePr]) {
       for (const job of Object.values(workflow.jobs)) {
+        if ("uses" in job) continue
         for (const { run = "" } of job.steps) {
           expect(run).not.toContain("vp run verify")
           expect(run).not.toContain("release-packages.mjs pack")
