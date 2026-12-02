@@ -267,6 +267,10 @@ function merge(parent: unknown, child: unknown, path: string): unknown {
   for (const discriminator of ["kind", "provider"]) {
     if (child[discriminator] !== undefined && child[discriminator] !== parent[discriminator]) return { ...child }
   }
+  return mergeRecord(parent, child, path)
+}
+
+function mergeRecord(parent: Record<string, unknown>, child: Record<string, unknown>, path: string): Record<string, unknown> {
   const merged = { ...parent }
   for (const [key, value] of Object.entries(child)) {
     if (key === "__proto__" || key === "constructor" || key === "prototype") continue
@@ -275,9 +279,22 @@ function merge(parent: unknown, child: unknown, path: string): unknown {
   return merged
 }
 
-/** The Driver an Invocation runs when a Channel sets `driver`: the `extends` rule for the Agent Driver and the Channel Driver. */
+function channelDriverKind(driver: Record<string, unknown>): unknown {
+  return driver.kind ?? (driver.run !== undefined ? "run" : driver.ask !== undefined ? "ask" : "model")
+}
+
 export function mergeAgentChannelDriver(agentDriver: unknown, channelDriver: unknown): unknown {
-  return merge(agentDriver, channelDriver, "driver")
+  if (!record(channelDriver)) return channelDriver
+  const kind = channelDriverKind(channelDriver)
+  const parent = record(agentDriver) ? agentDriver : undefined
+  const driver = parent && kind === channelDriverKind(parent)
+    ? mergeRecord(parent, inheritRequirements(parent, channelDriver), "driver")
+    : kind === "run" || kind === "ask"
+      ? channelDriver
+      : { ...channelDriver, instructions: merge(parent?.instructions, channelDriver.instructions, "driver.instructions") }
+  const resolved = resolveDriverExtensions({ driver })
+  invariant(record(resolved), "Driver extensions resolve to settings")
+  return resolved.driver
 }
 
 /** Rebuild a definition from configuration. Never copy a parent's bound runtime or invocation state. */

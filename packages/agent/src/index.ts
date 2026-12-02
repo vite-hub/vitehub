@@ -2299,17 +2299,20 @@ function defineBaseAgent<
   TOutput = unknown,
 >(
   options: AgentSettings<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, AgentInvocationContextValues, AgentCapabilitiesInput<TRuntimeConfig, WorkspaceName, CALL_OPTIONS> | undefined, TOutput>,
+  validatedChannels?: AgentChannels<TRuntimeConfig>,
 ): AgentDefinition<TRuntimeConfig, CALL_OPTIONS, TInvokerProfile, AgentInvocationContextValues, TOutput> {
   const driver = normalizeAgentDriver(options)
   const { sandbox, capabilities, cli, description, hooks, invocations, messages, name, runEvents, uiMessageStream, version, workspace } = options
   if (driver.kind === "external" && options.runtime) throw agentDiagnostics.AGENT_EXTERNAL_DRIVER_RUNTIME()
   const runtime = options.runtime ?? (driver.kind === "external" ? false : defaultAgentWorkflowRuntime())
-  const channels = normalizeAgentChannels(options.channels)
-  for (const [channelId, channel] of Object.entries(channels ?? {})) {
-    if (!channel.driver) continue
-    const channelDriver = normalizeAgentDriver({ driver: mergeAgentChannelDriver(options.driver, channel.driver) } as never)
-    if (channelDriver.kind === "external") throw agentDiagnostics.AGENT_CHANNEL_DRIVER_EXTERNAL({ channel: channelId })
-    if (channelDriver.kind === "provider") assertProviderExecutionOptions(channelDriver.provider, { ...channelDriver, sandbox })
+  const channels = validatedChannels ?? normalizeAgentChannels(options.channels)
+  if (!validatedChannels) {
+    for (const [channelId, channel] of Object.entries(channels ?? {})) {
+      if (!channel.driver) continue
+      const channelDriver = normalizeAgentDriver({ driver: mergeAgentChannelDriver(options.driver, channel.driver) } as never)
+      if (channelDriver.kind === "external") throw agentDiagnostics.AGENT_CHANNEL_DRIVER_EXTERNAL({ channel: channelId })
+      if (channelDriver.kind === "provider") assertProviderExecutionOptions(channelDriver.provider, { ...channelDriver, sandbox })
+    }
   }
   const run = driver.kind === "run" || driver.kind === "ask" ? driver.run : undefined
   const capabilitiesResolver = typeof capabilities === "function"
@@ -3257,6 +3260,7 @@ function createWorkspaceAgentDefinition<
   TOutput = unknown,
 >(
   options: WorkspaceAgentOptions<TRuntimeConfig, Name, CALL_OPTIONS, TInvokerProfile, AgentInvocationContextValues, AgentCapabilitiesInput<TRuntimeConfig, Name, CALL_OPTIONS> | undefined, TOutput>,
+  validatedChannels?: AgentChannels<TRuntimeConfig>,
 ): WorkspaceAgentDefinition<TRuntimeConfig, Name, CALL_OPTIONS, TInvokerProfile, AgentInvocationContextValues, AgentCapabilitiesInput<TRuntimeConfig, Name, CALL_OPTIONS> | undefined, TOutput> {
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
   const workspaceDefinition = workspaceDefinitionFromOptions(asUnknownBoundary(options) as WorkspaceAgentOptions<AgentRuntimeConfig, Name>)
@@ -3276,7 +3280,7 @@ function createWorkspaceAgentDefinition<
     runtime: options.runtime,
     version: options.version,
     workspace: workspaceDefinition,
-  } as never) as WorkspaceAgentDefinition<TRuntimeConfig, Name, CALL_OPTIONS, TInvokerProfile, AgentInvocationContextValues, AgentCapabilitiesInput<TRuntimeConfig, Name, CALL_OPTIONS> | undefined, TOutput>
+  } as never, validatedChannels) as WorkspaceAgentDefinition<TRuntimeConfig, Name, CALL_OPTIONS, TInvokerProfile, AgentInvocationContextValues, AgentCapabilitiesInput<TRuntimeConfig, Name, CALL_OPTIONS> | undefined, TOutput>
 
   if (!definition.run) {
     definition.run = createSyntheticWorkspaceRun(definition)
@@ -3452,6 +3456,7 @@ function withAgentDefinitionDecorations<Agent>(agent: Agent, definition: Agent, 
   if (options.ownDriver) {
     delete decorations.run
     Reflect.deleteProperty(decorations, agentCapacityScope)
+    Reflect.deleteProperty(decorations, baseAgentOutput)
   }
   Reflect.deleteProperty(decorations, baseAgentModel)
   Reflect.deleteProperty(decorations, baseAgentDriverKind)
@@ -3500,9 +3505,10 @@ function agentForChannelDriver<Agent>(agent: Agent, channelDriver: AgentDriver):
   const settings = workspaceOptions ?? (agent as { __vitehubAgentSettings?: AgentSettings }).__vitehubAgentSettings
   if (!settings) return agent
   const driver = mergeAgentChannelDriver(settings.driver, channelDriver)
-  const options = { ...settings, driver }
+  const channels = normalizeAgentChannels(settings.channels)
+  const options = { ...settings, channels, driver }
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  const definition = (workspaceOptions ? createWorkspaceAgentDefinition(options as never) : defineBaseAgent(options as never)) as Agent
+  const definition = (workspaceOptions ? createWorkspaceAgentDefinition(options as never, channels) : defineBaseAgent(options as never, channels)) as Agent
   const derived = withAgentDefinitionDecorations(agent, definition, { ownDriver: true })
   Object.defineProperty(derived, channelDriverSourceSymbol, { value: agent })
   derivedByDriver.set(channelDriver, derived)
