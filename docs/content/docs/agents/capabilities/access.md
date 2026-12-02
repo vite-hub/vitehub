@@ -108,6 +108,24 @@ export default defineAgent({
 
 ViteHub sets `simulated` from the adapter that delivered the message, not from the request. The simulator runs only in `vite dev`, so `simulated` is always `false` in a production build, and no request can set it.
 
+Chat Channels refuse authors until `access({ chat })` admits them if the Agent or the active Channel has a Capability that writes (`mode: "write"`, such as `email()`, `operations()`, or `forge({ mode: "write" })`), uses Connections (such as `gmail()`, or `mcp()` and `openapi()` with a `connection`), or writes to the Workspace (such as `browser()`, `git()`, or `workspaceShell({ commands })`). A per-Invocation Capability resolver, an MCP server resolver, or a transcription options resolver also requires explicit chat admission: any of those resolvers could select owner authority after admission. ViteHub records refused messages as rejected deliveries with the reason `unauthorized`. The build warns with `AGENT_CHANNELS_REFUSE_ALL_AUTHORS` for statically recognized configurations. Web chat routes use their own admission, and trigger Channels such as `gmail()` and `github()` have no chat authors, so the rule does not apply to them.
+
+If the Agent uses a per-Invocation `capabilities` resolver, put `access({ chat })` first in each Chat Channel's `capabilities` list. ViteHub checks admission before it calls the Agent's Capability resolver.
+
+```ts [server/agents/assistant.ts]
+import { access, gmail } from 'vite-hub/agent/capabilities'
+import { defineAgent } from 'vite-hub/agent'
+
+export default defineAgent({
+  channels: ['slack'],
+  capabilities: [
+    access({ chat: { resolve: ({ invoker }) => invoker?.id === `slack:${process.env.OWNER_SLACK_ID}` } }),
+    gmail(),
+  ],
+  driver: { model: 'openai/gpt-5.1-mini' },
+})
+```
+
 ### Instructions
 
 Write guidance for each scope in the Agent Driver Instructions or an imported instruction file. Wrap guidance that depends on Access in a `::capability{key="access"}` block. Scope definitions do not accept instructions.
@@ -129,6 +147,7 @@ Write guidance for each scope in the Agent Driver Instructions or an imported in
 - Scope paths must stay inside the Workspace. Absolute paths and `..` segments fail.
 - A root-mounted Source grant fails. Grant explicit paths.
 - Only `false` from `chat.resolve` rejects; `undefined` accepts. Return `false` for every rejected case.
+- Without `access({ chat })`, Channels admit every author only when no Capability writes, uses Connections, or writes to the Workspace.
 
 ## Driver support
 

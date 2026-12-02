@@ -12,6 +12,7 @@ import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime
 import { agentInvocationId, defineAgentInvocations } from "../src/invocations.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 import { createChannelWebhookRouteHandler, drainInlineChatInvocations } from "../src/server/internal.ts"
+import * as recoverySweep from "../src/server/recovery-sweep.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 
 import type { LeaseStore } from "@vite-hub/runtime"
@@ -142,8 +143,8 @@ async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prom
       expect(response.status).toBe(200)
     },
     /** Starts the webhook queue like the server plugin does when this process starts, with its recovery. */
-    boot(options: { recoverySweep?: { leases: LeaseStore, intervalMs?: number, withoutQueue?: boolean }, discoveredJournalNames?: string[] } = {}) {
-      stops.push(handler.resume({ ...routeOptions, ...options, recoverInterruptedBefore: Date.now() }))
+    boot({ recoverAtStartup = true, ...options }: { recoverySweep?: { leases: LeaseStore, intervalMs?: number, withoutQueue?: boolean }, discoveredJournalNames?: string[], recoverAtStartup?: boolean } = {}) {
+      stops.push(handler.resume({ ...routeOptions, ...options, recoverInterruptedBefore: recoverAtStartup ? Date.now() : undefined }))
     },
   }
 }
@@ -289,17 +290,25 @@ describe("recovery at boot on processes that share one journal and one State", (
     const prompts: string[] = []
     const leases = createMemoryLeaseStore()
     const processes = await Promise.all([startProcess(files, prompts), startProcess(files, prompts)])
-    for (const instance of processes) instance.boot({ recoverySweep: { intervalMs: 100, leases, withoutQueue } })
-    await new Promise(resolve => setTimeout(resolve, 300))
-    const sweeps = processes.map(instance => vi.spyOn(instance.store, "list"))
-
     const startedAt = new Date(Date.now() - 60_000).toISOString()
     const id = await agentInvocationId("crashed-run", "support")
     await processes[0]!.store.create({ agentName: "support", createdAt: startedAt, id, observations: [], startedAt, status: "running", traceId: "crashed-run", updatedAt: startedAt })
     expect(await processes[0]!.store.claim(id, "crashed-process", 1)).toBe(true)
 
-    await vi.waitFor(async () => expect(await processes[1]!.store.getSummary(id)).toMatchObject({ status: "failed" }), { timeout: 2_000 })
-    expect(sweeps.filter(list => list.mock.calls.length > 0)).toHaveLength(1)
+    const startSweep = vi.spyOn(recoverySweep, "startAgentRecoverySweep")
+    const lists = processes.map(instance => vi.spyOn(instance.store, "list"))
+    for (const instance of processes) instance.boot({ recoverAtStartup: false, recoverySweep: { intervalMs: 60_000, leases, withoutQueue } })
+    const sweeps = await vi.waitFor(() => {
+      const started = startSweep.mock.results.flatMap(result => result.type === "return" ? [result.value] : [])
+      expect(started).toHaveLength(2)
+      return started
+    }, { timeout: 5_000 })
+    const swept = await Promise.all(sweeps.map(sweep => sweep.tick()))
+
+    expect(swept).toContain(true)
+    expect(swept).toContain(false)
+    expect(lists.filter(list => list.mock.calls.length > 0)).toHaveLength(1)
+    expect(await processes[1]!.store.getSummary(id)).toMatchObject({ status: "failed" })
   })
 
   it.each([false, true])("recovers named and unnamed inline runs without taking Workflow custody (Workflow route: %s)", async (workflow) => {

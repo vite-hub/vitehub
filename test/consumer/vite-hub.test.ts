@@ -169,7 +169,7 @@ describe.skipIf(process.env.VITEHUB_CONSUMER_CONTRACT !== "1")("published vite-h
       await installApp(appDir, "--strict-peer-dependencies")
       const vite = join(appDir, "node_modules/vite/bin/vite.js")
       const env = { PATH: process.env.PATH, HOME: process.env.HOME, CI: "1", NO_COLOR: "1" }
-      await withDevServer(process.execPath, [vite, "--strictPort"], appDir, /Local:/, async (origin) => {
+      await withDevServer(process.execPath, [vite], appDir, /Local:\s+(?<origin>http:\/\/127\.0\.0\.1:\d+)\//, async (origin) => {
         const response = await fetch(`${origin}/api/settings`, {
           body: JSON.stringify({ theme: "system" }),
           headers: { "content-type": "application/json" },
