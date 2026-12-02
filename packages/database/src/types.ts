@@ -147,6 +147,12 @@ export interface CloudflareHyperdriveConfig {
 }
 
 export interface PostgresConnectionConfig {
+  /**
+   * The connection limit for each Postgres query pool: one for `url` and one per replica.
+   * A whole number from 1 to 4,294,967,295. Defaults to 10, or 5 inside a Cloudflare request regardless of this setting.
+   * Applies to postgres.js and node-postgres. Dedicated listeners and separate service pools do not count toward it.
+   */
+  max?: number
   url?: DatabaseConfigValue
   /**
    * Read replica URLs, like `[process.env.DATABASE_REPLICA_URL]`. `db.$replica` sends a query to one of them, picked at

@@ -1,16 +1,20 @@
-import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env-lookup"
+import { applicationRequestOrigin, setApplicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { configuredAppOrigin } from "@vite-hub/runtime/internal/public-url"
 
 /** The request options of `vitehub({ trustProxy, sameOriginWrites })` that the generated Nitro plugin passes. */
 export interface RequestPolicyOptions {
   trustProxy?: boolean
   trustProxyAddress?: boolean
+  /** Make the one configured public origin, such as `VITEHUB_PUBLIC_URL`, the origin of every request. */
+  publicOrigin?: boolean
   /** Path prefixes that skip the same-origin check, or `false` for no check. */
   sameOriginWrites?: false | { exclude: string[] }
 }
 
 interface RequestEventLike {
-  readonly req: { readonly headers: Headers }
-  readonly url: URL
+  readonly req: Pick<Request, "headers" | "url">
+  url: URL
 }
 
 type RequestHook = (event: RequestEventLike) => void
@@ -66,12 +70,12 @@ function excluded(pathname: string, exclude: readonly string[]): boolean {
  * request origin honours `X-Forwarded-Proto` and `X-Forwarded-Host`, as the other origin checks of ViteHub do.
  * Requests without cookies, such as agents with bearer tokens and webhooks, are never cross-origin writes.
  */
-export function isCrossOriginWrite(request: Pick<Request, "headers" | "method" | "url">, exclude: readonly string[] = []): boolean {
+export function isCrossOriginWrite(request: Pick<Request, "headers" | "method" | "url">, exclude: readonly string[] = [], publicOrigin?: string): boolean {
   if (safeMethods.has(request.method) || !request.headers.has("cookie")) return false
   const site = request.headers.get("sec-fetch-site")
   const origin = request.headers.get("origin")
   const crossSite = Boolean(site) && site !== "same-origin" && site !== "none"
-  if (!crossSite && (!origin || origin === forwardedRequestOrigin(request))) return false
+  if (!crossSite && (!origin || origin === (publicOrigin ?? applicationRequestOrigin(request)))) return false
   return !excluded(new URL(request.url).pathname, exclude)
 }
 
@@ -84,14 +88,36 @@ function crossOriginWriteResponse(): Response {
   }, { status: 403, headers: { "cache-control": "no-store" } })
 }
 
+/** True when the `VITEHUB_TRUST_PROXY` variable of the server is `1` or `true`. It is read on each request. */
+export function trustProxyFromEnv(event: RequestEventLike): boolean {
+  const binding = getCloudflareEnv(event)?.VITEHUB_TRUST_PROXY
+  const value = (typeof binding === "string" ? binding : globalThis.process?.env?.VITEHUB_TRUST_PROXY)?.trim().toLowerCase()
+  return value === "1" || value === "true"
+}
+
+function usePublicOrigin(event: RequestEventLike): void {
+  const origin = configuredAppOrigin(event.req)
+  if (!origin) return
+  setApplicationRequestOrigin(event.req, origin)
+  const url = new URL(origin)
+  url.pathname = event.url.pathname
+  url.search = event.url.search
+  url.hash = event.url.hash
+  event.url = url
+}
+
 /**
- * Installs `vitehub({ trustProxy, sameOriginWrites })` on a Nitro app. `trustProxy` adds a `request` hook before the
- * hooks of other plugins. `sameOriginWrites` wraps `nitroApp.fetch`, the entry of every preset, so a cross-origin
- * write gets 403 before any middleware or route runs.
+ * Installs `vitehub({ trustProxy, sameOriginWrites })` on a Nitro app. A `request` hook runs before the hooks of other
+ * plugins: it trusts the proxy headers when `trustProxy` or `VITEHUB_TRUST_PROXY` is on, then applies `publicOrigin`.
+ * `sameOriginWrites` wraps `nitroApp.fetch`, the entry of every preset, so a cross-origin write gets 403 before any
+ * middleware or route runs.
  */
 export function installRequestPolicy(nitroApp: NitroAppLike, options: RequestPolicyOptions): void {
-  if (options.trustProxy && nitroApp.hooks) {
-    const hook = options.trustProxyAddress ? trustProxyHeaders : trustForwardedProto
+  if (nitroApp.hooks) {
+    const hook: RequestHook = (event) => {
+      if (options.trustProxy || trustProxyFromEnv(event)) (options.trustProxyAddress ? trustProxyHeaders : trustForwardedProto)(event)
+      if (options.publicOrigin) usePublicOrigin(event)
+    }
     const requestHooks = nitroApp.hooks._hooks?.request
     if (Array.isArray(requestHooks)) requestHooks.unshift(hook)
     else nitroApp.hooks.hook("request", hook)
@@ -99,7 +125,7 @@ export function installRequestPolicy(nitroApp: NitroAppLike, options: RequestPol
   const sameOriginWrites = options.sameOriginWrites
   const fetch = nitroApp.fetch
   if (!sameOriginWrites || !(fetch instanceof Function)) return
-  nitroApp.fetch = (request: Request, ...rest: unknown[]) => isCrossOriginWrite(request, sameOriginWrites.exclude)
+  nitroApp.fetch = (request: Request, ...rest: unknown[]) => isCrossOriginWrite(request, sameOriginWrites.exclude, options.publicOrigin ? configuredAppOrigin(request) : undefined)
     ? crossOriginWriteResponse()
     : Reflect.apply(fetch, nitroApp, [request, ...rest])
 }
