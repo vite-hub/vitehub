@@ -120,19 +120,40 @@ Sandbox, or provisioning.
 ## Build for Vercel
 
 Change `host: 'cloudflare'` to `host: 'vercel'` and keep everything else.
-Link the project and pull its preview config with the Vercel CLI:
+
+A Vercel function has no persistent filesystem. Give the Agent durable stores
+in the Vercel environment, for example two
+[Turso](https://turso.tech) libSQL databases:
+
+- `VITEHUB_AGENT_STATE_URL` and `VITEHUB_AGENT_STATE_AUTH_TOKEN`: Agent
+  State, for chat history, sessions, and webhooks.
+- `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` and
+  `VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN`: the
+  [Invocation journal](/docs/agents/invocation-storage#use-the-default-journal)
+  that the Console and `vitehub agent invocations` read. Without it, each
+  function instance keeps its own local file, so the Console shows a different
+  list on each load and `VITE_HUB_R0054 Invocation not found`.
+
+Link the project and set the variables for Production. This guide deploys
+to Production, including when you link a new project. Check the linked
+project before you deploy.
 
 ```bash [Terminal]
 pnpm dlx vercel link
-pnpm dlx vercel pull --environment=preview
+pnpm dlx vercel env add VITEHUB_AGENT_STATE_URL production
+pnpm dlx vercel env add VITEHUB_AGENT_STATE_AUTH_TOKEN production
+pnpm dlx vercel env add VITEHUB_AGENT_INVOCATIONS_DATABASE_URL production
+pnpm dlx vercel env add VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN production
 pnpm build
 test -f .vercel/output/config.json
-pnpm dlx vercel deploy --prebuilt
+pnpm dlx vercel deploy --prebuilt --prod
 ```
 
-Check the linked project before you deploy. This creates a preview deployment.
-See [Vercel](/docs/frameworks-hosts/vercel) for hosted storage and environment
-variables.
+The local `pnpm build` does not read the Vercel project environment. It can
+warn about a local journal even when you set the remote URL for Production.
+To skip that warning, set `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` to the
+same remote URL in the shell that runs the build. See
+[Vercel](/docs/frameworks-hosts/vercel) for hosted storage and environment variables.
 
 ## Check each deployment
 

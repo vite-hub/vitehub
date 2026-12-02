@@ -189,6 +189,7 @@ export interface WorkspaceSessionOptions {
   materializeSources?: false
   onProgress?: (event: WorkspacePrepareSessionProgressEvent) => void | Promise<void>
   paths?: readonly string[]
+  /** Host directory of the Session. Defaults to `host.workspaceTarget`, then `/workspace`. */
   target?: string
   writeBack?: false | {
     exclude?: readonly string[]
@@ -216,6 +217,8 @@ export interface WorkspaceSessionHost {
   readonly archiveMaxBytes?: number
   readonly executionAuthority: ExecutionAuthority
   readonly inspectionConcurrency?: number
+  /** Absolute default target that a Workspace Session may empty and populate. */
+  readonly workspaceTarget?: string
   /** Maximum independent workspace files copied into this host concurrently. Defaults to 1. */
   readonly materializationConcurrency?: number
   detachAbortSignal?(): void
