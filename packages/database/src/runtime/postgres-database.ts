@@ -6,6 +6,7 @@ import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { postgresConnectionUrl } from "./postgres-connection.ts"
 import { readPostgresEnvKey } from "./postgres-env.ts"
+import { trackPostgresTransactionScopes } from "./postgres-transaction.ts"
 import { keepOwnClient } from "./request-stats.ts"
 
 import type { AnyRelations } from "drizzle-orm"
@@ -156,6 +157,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
     const options = { relations, ...max === undefined ? {} : { max } }
     const primary = connect<TRelations>({ ...options, ...connection.url ? { url: connection.url } : {} })
     const replicas = connection.replicas.map(url => connect<TRelations>({ ...options, url }))
+    for (const { db } of [primary, ...replicas]) trackPostgresTransactionScopes(db)
     const [first, ...rest] = replicas.map(replica => replica.db)
     // `withReplicas()` inherits from the primary. Its own `$client` keeps the proxy from binding the driver client.
     const db = first ? keepOwnClient(withReplicas(primary.db, [first, ...rest]), Reflect.get(primary.db, "$client")) : primary.db

@@ -64,14 +64,6 @@ const motionExempt = [
 
 const ownMotionFigures: Array<{ path: string, reason: string }> = [
   {
-    path: "docs/app/utils/hero-figure/",
-    reason: "The hero figure of a primitive page plays a timeline of the primitive's story (code runs, rows appear, jobs retry) in a `role=\"img\"` stage with `data-motion=\"none\"`. Nothing in it is a control. Its caption and its pause button are outside the stage and use the layer.",
-  },
-  {
-    path: "docs/app/assets/hero-figure.css",
-    reason: "The styles of the same hero figure scenes.",
-  },
-  {
     path: "docs/app/components/landing-demo/",
     reason: "The queue scene of the landing demo moves jobs along the lane and opens each job pill with a clip-path. It is a decorative stage with `aria-hidden` and `data-motion=\"none\"`, and it rests on its final frame when the reader turns motion off. The tabs and the Replay button of the frame are outside it and use the layer.",
   },
