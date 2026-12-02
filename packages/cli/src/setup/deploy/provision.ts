@@ -35,6 +35,7 @@ export interface DeployProvisionInput {
 }
 
 function declaresResources(step: ProvisionStep, env: NodeJS.ProcessEnv): boolean {
+  if (step.hasResources) return step.hasResources({ env })
   const described = step.recordedState?.({ env })
   return described === undefined || described.some(category => category.declared.length > 0)
 }
@@ -72,7 +73,8 @@ export async function provisionForDeploy(input: DeployProvisionInput, context: V
   const { host } = input
   if (!isProvisionHost(host) || !context.loadProvision) return
   const loaded = await context.loadProvision(host)
-  const env = provisionHostEnv(context.env, input.credentials, input.link)
+  const credentialEnv = provisionHostEnv(context.env, input.credentials, input.link)
+  const env = { ...loaded.env, ...credentialEnv }
   const steps = loaded.steps.filter(step => step.provider === host && declaresResources(step, env))
   if (!steps.length) return
   const root = loaded.rootDir
