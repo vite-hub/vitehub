@@ -124,7 +124,9 @@ export interface DefineFormOptions<TSchema extends StandardSchemaV1> {
   notify?: FormNotify<StandardSchemaV1.InferOutput<TSchema>>
   /**
    * Runs after validation and before the submission is stored. Return a Response to answer with it and store nothing,
-   * for example a 404 when the reported page does not exist.
+   * for example a 404 when the reported page does not exist. For requests that accept JSON instead of HTML, h3
+   * `createError({ status })` and ViteHub errors answer with their status, such as 409 for `WORKSPACE_CONFLICT`.
+   * Other errors answer 500. For requests that accept HTML, the framework handles thrown errors.
    */
   onSubmit?: (submission: FormSubmission<StandardSchemaV1.InferOutput<TSchema>>, context: FormSubmitContext) => void | Response | Promise<void | Response>
 }
