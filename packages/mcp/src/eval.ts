@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { join, relative, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
 import { createMCPClient, MCPClientError, type ListToolsResult } from "@ai-sdk/mcp"
 import { generateText, type LanguageModel, type LanguageModelUsage, type StopCondition, type ToolSet } from "ai"
+import { createOut, failure, FailureError, readerFlags, resolveProfile, type DiagnosticInput, type Out } from "readerly"
 
 import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
 import { caseHash, isRecord, isRegression, measureSize, readBaseline, staleCases, surfaceHash, type McpEvalRun, type McpEvalRunCase, type McpEvalSize } from "./eval/baseline.ts"
@@ -68,7 +69,7 @@ export interface McpEvalCaseResult {
 }
 
 export interface McpEvalReport {
-  exitCode: 0 | 1
+  exitCode: 0 | 1 | 2
   outDir?: string
   /** The sha256 of the live `tools/list` tools and the server instructions. */
   surface?: string
@@ -93,7 +94,7 @@ export interface McpEvalOptions<MODELS extends Record<string, LanguageModel>> {
   system?: string
   /** Checks the live `tools/list`. The findings are in the summary and in the dry run. */
   check?: (tools: McpEvalToolList) => McpEvalFinding[] | Promise<McpEvalFinding[]>
-  /** The command line flags. Defaults to `process.argv.slice(2)`. */
+  /** The command line flags. Defaults to `process.argv.slice(2)`. They include the readerly flags, such as `--format json`. */
   argv?: string[]
   /** The model steps of a case, when the case sets no `maxSteps`. Defaults to 8. */
   maxSteps?: number
@@ -157,9 +158,9 @@ function gitCommit(): string | undefined {
   }
 }
 
-function readFlags(argv: string[]) {
+function readFlags(args: string[]) {
   const { values } = parseArgs({
-    args: argv,
+    args,
     options: {
       "baseline": { type: "string" },
       "case": { type: "string", multiple: true },
@@ -217,10 +218,41 @@ async function connect(url: string, headers?: Record<string, string>) {
   }
 }
 
-function printList(title: string, lines: string[]) {
-  if (!lines.length) return
-  console.log(`\n${title}:`)
-  for (const line of lines) console.log(`  - ${line}`)
+interface McpEvalOutput {
+  server: string
+  outDir: string
+  surface: string
+  tools: number
+  cases: number
+  passed: number
+  chars: number
+  charsDelta: number
+  tokens: number
+  ms: number
+}
+
+function verdictWords(result: Partial<McpEvalOutput>): string | undefined {
+  const parts = [
+    ...(result.cases !== undefined ? [`${count(result.cases, "case")}${result.passed !== undefined ? ` (${result.passed} pass)` : ""}`] : []),
+    ...(result.tools !== undefined ? [count(result.tools, "tool")] : []),
+    ...(result.chars !== undefined ? [`${result.chars.toLocaleString("en-US")} characters${result.charsDelta !== undefined ? ` (${signed(result.charsDelta)} since the baseline)` : ""}`] : []),
+    ...(result.tokens !== undefined ? [`${result.tokens.toLocaleString("en-US")} tokens`] : []),
+    ...(result.ms !== undefined ? [seconds(result.ms)] : []),
+  ]
+  return parts.length ? `in ${parts.join(", ")}` : undefined
+}
+
+function shownPath(path: string): string {
+  const fromHere = relative(process.cwd(), path)
+  return fromHere && !fromHere.startsWith("..") ? fromHere : path
+}
+
+function shellQuote(value: string): string {
+  return /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`
+}
+
+function summaryCommand(outDir: string): string {
+  return `cat -- ${shellQuote(shownPath(join(outDir, "summary.md")))}`
 }
 
 function formatFinding(finding: McpEvalFinding): string {
@@ -396,17 +428,63 @@ function isSample(value: unknown): value is McpEvalSavedSample {
  */
 export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(options: McpEvalOptions<MODELS>): Promise<McpEvalReport> {
   const report: McpEvalReport = { exitCode: 0, problems: [], findings: [], cases: [] }
-  const done = (exitCode: 0 | 1) => {
-    report.exitCode = exitCode
-    if (exitCode) process.exitCode = 1
+  const argv = options.argv ?? process.argv.slice(2)
+  const script = process.argv[1]
+  const command = script ? `node ${shownPath(script)}` : "mcp-eval"
+  const output = createOut<McpEvalOutput>({ tool: command, schema: "vitehub.mcp-eval/v1", argv, summary: verdictWords })
+  const annotations: string[] = []
+  const annotate = process.env.GITHUB_ACTIONS === "true" && output.profile.format === "text"
+  const diagnostic = (severity: "error" | "warn", input: string | DiagnosticInput) => {
+    const record = typeof input === "string" ? { message: input } : input
+    output.diagnostic({ ...record, severity })
+    if (annotate && !record.file) {
+      const escaped = record.message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")
+      annotations.push(`::${severity === "warn" ? "warning" : "error"}::${escaped}\n`)
+    }
+  }
+  const out = { ...output, error: (input: string | DiagnosticInput) => diagnostic("error", input), warn: (input: string | DiagnosticInput) => diagnostic("warn", input) }
+  const readers = readerFlags(argv)
+  try {
+    resolveProfile({ tool: command, flags: readers, detection: out.profile.detection })
+    if (readers.input !== undefined) throw new FailureError(failure("usage", "This eval does not accept --input."))
+  }
+  catch (error) {
+    report.problems.push(message(error))
+    const code = out.fail(error)
+    report.exitCode = code === 2 ? 2 : 1
+    process.exitCode = report.exitCode
     return report
   }
-  const flags = readFlags(options.argv ?? process.argv.slice(2))
+
+  const rerun = script ? `node -- ${shellQuote(shownPath(script))}` : command
+  try {
+    report.exitCode = await executeEval(options, readFlags(readers.rest), report, out, rerun)
+  }
+  catch (error) {
+    const problem = message(error)
+    report.problems.push(problem)
+    out.error(problem)
+    report.exitCode = 1
+  }
+  const code = out.end({ status: report.exitCode ? "failed" : "ok" })
+  if (code) process.exitCode = code
+  if (annotations.length) process.stdout.write(annotations.join(""))
+  return report
+}
+
+async function executeEval<MODELS extends Record<string, LanguageModel>>(
+  options: McpEvalOptions<MODELS>,
+  flags: ReturnType<typeof readFlags>,
+  report: McpEvalReport,
+  out: Out<McpEvalOutput>,
+  rerun: string,
+): Promise<0 | 1> {
   const modelKey = flags.model ?? Object.keys(options.models)[0]
   const model = modelKey === undefined ? undefined : options.models[modelKey]
   const loaded = await loadCases(options.cases)
   const cases = flags.caseIds ? loaded.cases.filter(testCase => flags.caseIds?.includes(testCase.id)) : loaded.cases
   report.problems.push(...flags.problems, ...loaded.problems)
+  if (!flags.dryRun && !loaded.cases.length && !loaded.problems.length) report.problems.push("No cases.")
   for (const id of flags.caseIds ?? []) {
     if (!loaded.cases.some(testCase => testCase.id === id)) report.problems.push(`--case ${id}: no case has this id.`)
   }
@@ -416,14 +494,15 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
   if (baseline && "problem" in baseline) report.problems.push(baseline.problem)
 
   const url = String(options.server.url)
+  out.set({ server: url })
   let client: Awaited<ReturnType<typeof createMCPClient>>
   try {
     client = await connect(url, options.server.headers)
   }
   catch (error) {
     report.problems.push(`Cannot connect to ${url}: ${message(error)}`)
-    printList("Problems", report.problems)
-    return done(1)
+    for (const problem of report.problems) out.error(problem)
+    return 1
   }
 
   try {
@@ -432,9 +511,9 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
     report.surface = surface
     report.findings = options.check ? await options.check(toolList) : []
     report.problems.push(...validateCasesAgainstTools(cases, toolList.tools))
-    console.log(`${url}: ${count(toolList.tools.length, "tool")}, ${count(cases.length, "case")}${client.instructions ? ", server instructions" : ""}, surface ${surface.slice(0, 12)}.`)
-    printList("Tool list findings", report.findings.map(formatFinding))
-    printList("Problems", report.problems)
+    out.set({ surface, tools: toolList.tools.length, cases: cases.length })
+    for (const finding of report.findings) out.warn({ code: "tool-list", message: formatFinding(finding) })
+    for (const problem of report.problems) out.error(problem)
     const base = baseline && "run" in baseline ? { path: flags.baseline ?? "", run: baseline.run } : undefined
     const surfaceChanged = base !== undefined && base.run.surface !== surface
     const mcpTools = client.toolsFromDefinitions(toolList)
@@ -442,7 +521,7 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
     report.size = size
     const baseSize = baseline && "size" in baseline ? baseline.size : base?.run.size
     const sizeLines = sizeSection(size, baseSize)
-    console.log(`Tool list size: ${size.chars.toLocaleString("en-US")} characters${baseSize ? ` (${signed(size.chars - baseSize.chars)} since the baseline)` : ""}.`)
+    out.set({ chars: size.chars, ...(baseSize ? { charsDelta: size.chars - baseSize.chars } : {}) })
     if (flags.dryRun) {
       const stale = base
         ? [
@@ -457,18 +536,20 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
         await writeFile(join(outDir, "size.json"), `${JSON.stringify(size, null, 2)}\n`)
         await writeFile(join(outDir, "summary.md"), dryRunSummary({ url, surface, sizeLines, ...(flags.baseline ? { baselinePath: flags.baseline } : {}), stale, problems: report.problems, findings: report.findings }))
         report.outDir = outDir
+        out.set({ outDir })
+        out.next(summaryCommand(outDir), "the size of each tool")
       }
-      if (stale.length) {
-        printList(`The baseline ${base?.path} is stale. Run the eval with a model and commit the new run.json`, stale)
-        return done(1)
+      if (base && stale.length) {
+        for (const reason of stale) out.error({ code: "stale-baseline", message: reason })
+        const modelFlag = modelKey === undefined ? "" : ` --model ${shellQuote(modelKey)}`
+        out.next(`${rerun}${modelFlag}`, `then copy run.json from the new output folder to ${base.path}`)
+        return 1
       }
-      if (base && !report.problems.length) {
-        console.log(`\nThe baseline ${base.path} matches the tool list and the cases.`)
-      }
+      if (base && !report.problems.length) out.info(`The baseline ${base.path} matches the tool list and the cases.`)
     }
-    if (report.problems.length) return done(1)
-    if (flags.dryRun) return done(0)
-    if (!model || modelKey === undefined) return done(1)
+    if (report.problems.length) return 1
+    if (flags.dryRun) return 0
+    if (!model || modelKey === undefined) return 1
 
     const modelId = typeof model === "string" ? model : model.modelId
     const warnings = [
@@ -478,7 +559,7 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
     if (base?.run.model === modelKey && base.run.modelId !== undefined && base.run.modelId !== modelId) {
       warnings.unshift(`The model "${modelKey}" used ID "${base.run.modelId}" in the baseline and uses "${modelId}" now. Compare runs of the same model.`)
     }
-    printList("Baseline warnings", warnings)
+    for (const warning of warnings) out.warn({ code: "baseline", message: warning })
 
     const readOnly = new Set(toolList.tools.filter(tool => tool.annotations?.readOnlyHint === true).map(tool => tool.name))
     const system = [options.system, client.instructions].filter(Boolean).join("\n\n") || undefined
@@ -488,6 +569,7 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
     await writeFile(join(outDir, "size.json"), `${JSON.stringify(size, null, 2)}\n`)
     await writeFile(join(outDir, "results.jsonl"), "")
     report.outDir = outDir
+    out.set({ outDir })
 
     let spent = 0
     let fixedTokens: number | undefined
@@ -586,8 +668,10 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
         const row = await runSample(testCase, samples.length + 1)
         samples.push(row)
         await writeFile(join(outDir, "results.jsonl"), `${JSON.stringify(row)}\n`, { flag: "a" })
-        const outcome = row.error ? `error: ${row.error}` : row.pass ? "pass" : `fail: ${row.checks.filter(check => !check.pass).map(check => check.reason).join(" ")}`
-        console.log(`${testCase.id} #${row.sample}: ${outcome} (${row.calls.length} calls, ${row.usage.input + row.usage.output} tokens, ${seconds(row.ms)}, MCP ${seconds(row.mcpMs)})`)
+        if (out.profile.verbosity !== "quiet") {
+          const outcome = row.error ? `error: ${row.error}` : row.pass ? "pass" : `fail: ${row.checks.filter(check => !check.pass).map(check => check.reason).join(" ")}`
+          out.log(`${testCase.id} #${row.sample}: ${outcome} (${row.calls.length} calls, ${row.usage.input + row.usage.output} tokens, ${seconds(row.ms)}, MCP ${seconds(row.mcpMs)})`)
+        }
       }
       if (!samples.length) break
       const verdict = caseVerdict(samples)
@@ -647,9 +731,19 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
       ...(base ? { baseline: { ...base, matches, regressions, warnings } } : {}),
     })
     await writeFile(join(outDir, "summary.md"), summary)
-    console.log(`\n${summary}\nWrote ${outDir}`)
+    for (const result of report.cases) {
+      if (result.status === "pass") continue
+      const failedSample = result.samples.find(sample => sample.error || !sample.pass)
+      const why = failedSample?.error ?? failedSample?.checks.filter(check => !check.pass).map(check => check.reason).join(" ")
+      const rate = result.passRate === undefined ? "no graded sample" : `pass rate ${Math.round(result.passRate * 100)}%`
+      out.error({ code: `case-${result.status}`, message: `${result.id}: ${rate} over ${count(result.samples.length, "sample")}.`, ...(why ? { why } : {}) })
+    }
+    if (stopped) out.error({ code: "max-tokens", message: stopped })
+    for (const id of regressions) out.warn({ code: "regression", message: `${id} passed every baseline sample and fails now.` })
+    out.set({ passed: report.cases.filter(result => result.status === "pass").length, tokens: run.usage.input + run.usage.output, ms: samples.reduce((total, sample) => total + sample.ms, 0) })
+    out.next(summaryCommand(outDir), "the pass rate of each case, the usage, and the size of each tool")
     const failed = report.cases.some(result => result.status !== "pass") || report.cases.length < cases.length
-    return done(failed ? 1 : 0)
+    return failed ? 1 : 0
   }
   finally {
     await client.close()

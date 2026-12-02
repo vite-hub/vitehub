@@ -55,7 +55,7 @@ import { defaultHealthRoute, healthVitePlugin, type HealthOptions } from "./heal
 import { resolveDeployManifest, writeIndexNowKeyFile, type DeployOptions } from "./deploy-options.ts"
 import { viteHubSeoPlugin, type SeoOptions } from "./seo/vite.ts"
 import { envStartCheckVitePlugin } from "./env-start-check-vite.ts"
-import { requestPolicyVitePlugin, type SameOriginWritesOptions } from "./request-policy-vite.ts"
+import { requestPolicyVitePlugin, trustProxyEnvPlugin, type SameOriginWritesOptions } from "./request-policy-vite.ts"
 import { resolveSecurityPolicy, type SecurityOptions } from "./security-vite.ts"
 import { redirectsVitePlugin, resolveRedirectsPolicy, type RedirectsOptions } from "./redirects-vite.ts"
 import { staleChunkReloadVitePlugin } from "./stale-chunk-reload.ts"
@@ -111,7 +111,7 @@ import type { WebContainerOptions } from "@vite-hub/web-container/vite"
 import type { WorkflowOptions } from "@vite-hub/workflow"
 import type { WorkspaceOptions } from "@vite-hub/workspace"
 import type { I18nOptions } from "@vite-hub/i18n"
-import type { PublicUrlConfig } from "@vite-hub/runtime"
+import type { Duration, PublicUrlConfig } from "@vite-hub/runtime"
 import type { QueueOptions } from "@vite-hub/queue"
 import type { Plugin, PluginOption, ResolvedConfig, UserConfig } from "vite"
 import type { DoctorPluginApi } from "vite-doctor/extension"
@@ -572,7 +572,8 @@ export interface ViteHubOptions {
    * the first `X-Forwarded-Proto` value is `https` and the server sees `http:`, the request URL becomes `https:` before
    * any middleware or route runs, so URLs built from the request start with `https://`. On the Node host only, the client
    * address becomes the last `X-Forwarded-For` value, which the proxy adds. It never reads `X-Forwarded-Host`.
-   * Turn it on only when a proxy that you run sets the trusted headers. Default: `false`.
+   * Turn it on only when a proxy that you run sets the trusted headers. Set `VITEHUB_TRUST_PROXY=1` on the server, such
+   * as with `docker run -e`, to turn it on for one deployment without a rebuild. Default: `false`.
    */
   trustProxy?: boolean
   /**
@@ -729,6 +730,12 @@ export interface ViteHubOptions {
    * `/robots.txt` that names it unless the app has its own. URLs start with `publicUrl`, else the request origin.
    */
   seo?: SeoOptions
+  /**
+   * Webhooks of `server/webhooks/` and member endpoints. `retention` sets how long finished deliveries stay in the
+   * Database: `{ sent: "7 days", dead: "30 days" }` by default. `sent` also covers cancelled and inbox deliveries, and
+   * `false` keeps that kind. Pending and sending deliveries always stay.
+   */
+  webhooks?: { retention?: { sent?: Duration | false, dead?: Duration | false } }
   workflow?: boolean | WorkflowOptions
   workspace?: boolean | WorkspaceOptions
 }
@@ -1727,6 +1734,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
           ...options.env?.runtimeImports,
         },
       })
+  if (envPlugin) plugins.push(trustProxyEnvPlugin())
   if (options.agent && envPlugin) {
     plugins.push(agentChannelEnvPlugin({ simulate: typeof options.agent === "object" && options.agent.channels?.simulate === true }))
   }
@@ -1778,7 +1786,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   plugins.push(resultErrorVitePlugin())
   plugins.push(evlogBridgeVitePlugin())
   const security = resolveSecurityPolicy(options.security)
-  if (options.trustProxy || options.sameOriginWrites || security) plugins.push(requestPolicyVitePlugin(host, options, security))
+  plugins.push(requestPolicyVitePlugin(host, options, security))
   if (options.health) {
     const resolvedKV = options.kv && kvVite ? kvVite.resolveKVViteConfig(configuredKV, { hosting: kvHosting }).kv : false
     plugins.push(healthVitePlugin(options.health === true ? {} : options.health, {
@@ -2139,6 +2147,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (ownerModules.webhooksVite) plugins.push(ownerModules.webhooksVite.hubWebhooks({
     database: Boolean(options.database),
     queue: Boolean(options.queue) && plan.services.queue.supported,
+    retention: options.webhooks?.retention,
     imports: {
       ...options.auth ? { auth: "#vitehub/auth/server" } : {},
       runtime: "vite-hub/webhooks/runtime",
