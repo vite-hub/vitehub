@@ -48,7 +48,10 @@ export interface McpClientConfig extends AiSdkMcpClientConfig {
 export interface McpConnectionServerConfig extends Omit<McpClientConfig, "connection" | "transport"> {
   /** Name of a Connection in `server/connections/`. */
   connection: string
-  /** Leave the server out, without an unavailable notice, until its Connection is connected. */
+  /**
+   * Leave the server out, without an unavailable notice, while its Connection was never connected or
+   * was revoked. A Connection that needs reconnecting is still left out, with a reconnect notice.
+   */
   optional?: boolean
   transport?: {
     type?: "http" | "sse"
@@ -112,17 +115,29 @@ export interface McpCapabilityOptions<
   /** Set to `false` to replace the parent's `mcp()` Capability instead of extending it. Default: `true`. */
   inherit?: boolean
   /**
-   * Append a notice to the final chat reply when a server is unavailable.
-   * `true` uses the default text. A function receives the unavailable server names.
+   * Append a notice to the final chat reply when a server is left out.
+   * `true` uses the default text: servers that need reconnecting and servers that were temporarily
+   * unavailable get separate lines. A function receives the left-out server names and their warnings.
    */
-  unavailableNotice?: boolean | ((servers: string[]) => string)
+  unavailableNotice?: boolean | ((servers: string[], warnings: McpAvailabilityWarning[]) => string)
 }
 
-/** One MCP server that was unavailable during an Invocation. Read the list with `getMcpWarnings(input)`. */
+/**
+ * Why a server was left out. `credential`: the server or its Connection rejected the credential
+ * (HTTP 401 or 403, an SDK `UnauthorizedError`, `CONNECTIONS_NEEDS_RECONNECT`, or
+ * `CONNECTIONS_NOT_CONNECTED`), so a person must reconnect it. `availability`: any other HTTP error,
+ * a network failure, a timeout, or a Connection provider failure, which can pass on its own.
+ */
+export type McpFailureKind = "availability" | "credential"
+
+/** One MCP server that was left out of an Invocation. Read the list with `getMcpWarnings(input)`. */
 export interface McpAvailabilityWarning {
   phase: "discovery" | "resolve"
   server: string
+  kind: McpFailureKind
   statusCode?: number
   /** The Connection error code, such as `CONNECTIONS_NEEDS_RECONNECT`, when the server's Connection failed. */
   code?: string
+  /** The error message, at most 300 characters, without URL queries or bearer tokens. */
+  message?: string
 }

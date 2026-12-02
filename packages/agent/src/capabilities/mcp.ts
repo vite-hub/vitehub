@@ -19,11 +19,13 @@ import { isRecord } from "@vite-hub/internal/object"
 const mcpWarningSchema = v.object({
   phase: v.picklist(["discovery", "resolve"]),
   server: v.string(),
+  kind: v.optional(v.picklist(["availability", "credential"]), "availability"),
   statusCode: v.optional(v.pipe(v.number(), v.integer(), v.minValue(400), v.maxValue(599))),
   code: v.optional(v.string()),
+  message: v.optional(v.pipe(v.string(), v.maxLength(300))),
 })
 
-/** Return valid MCP availability warnings recorded in an Agent run input. */
+/** Return valid MCP warnings recorded in an Agent run input. A warning without `kind` reads as `availability`. */
 export function getMcpWarnings(input: AgentRunInput): McpAvailabilityWarning[] {
   const context = input.context
   if (!context || typeof context !== "object" || Array.isArray(context)) return []
@@ -68,7 +70,8 @@ const connectionConfigSchema = v.looseObject({ connection: v.string(), transport
 
 /**
  * Bind a server config to its Connection. An `optional` server is left out, without an
- * unavailable notice, until the Connection is connected. That case returns `null`.
+ * unavailable notice, while its Connection was never connected or was revoked. That case returns
+ * `null`. A Connection that needs reconnecting is bound, so its first request fails as a credential failure.
  */
 async function withMcpConnection(context: AgentCapabilityContext, server: string, config: McpClientConfig | McpConnectionServerConfig): Promise<{ binding: McpToolServerConnection, config: McpClientConfig } | null> {
   const name = v.safeParse(connectionNameSchema, config.connection)
@@ -79,7 +82,7 @@ async function withMcpConnection(context: AgentCapabilityContext, server: string
   const runtime = agentConnectionsRuntime(context, name.output, "mcp")
   if ("optional" in config && config.optional === true) {
     const inspection = await Promise.resolve().then(() => runtime.inspect?.(name.output)).catch(() => undefined)
-    if (inspection?.status !== "connected") return null
+    if (inspection?.status !== "connected" && inspection?.status !== "reauth_required") return null
   }
   const connection = useAgentConnectionClient(context, name.output, "mcp", { rejectApprovals: true })
   return {

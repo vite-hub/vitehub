@@ -19,7 +19,7 @@ import type {
   AgentToolSet,
   MaybePromise,
 } from "../types.ts"
-import type { McpClient, McpClientConfig, McpConnectionServerConfig, McpToolFingerprints, McpToolOverride, McpToolOverrides } from "../mcp/types.ts"
+import type { McpAvailabilityWarning, McpClient, McpClientConfig, McpConnectionServerConfig, McpFailureKind, McpToolFingerprints, McpToolOverride, McpToolOverrides } from "../mcp/types.ts"
 import type { WorkspaceName } from "@vite-hub/workspace"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 
@@ -73,7 +73,7 @@ export interface McpToolCapabilityOptions<
   integrityLabel: string
   invalidServerMessage: string
   metadata?: Record<string, unknown>
-  unavailableNotice?: boolean | ((servers: string[]) => string)
+  unavailableNotice?: boolean | ((servers: string[], warnings: McpAvailabilityWarning[]) => string)
   requires?: AgentCapabilityRequirement[]
   servers: McpToolServerDefinition<TRuntimeConfig, Name>[]
   toolOverrides?: McpToolOverrides
@@ -169,6 +169,8 @@ const connectionAvailabilityCodes = new Set([
   "CONNECTIONS_UNAVAILABLE",
 ])
 
+const connectionCodesThatNeedSignIn = new Set(["CONNECTIONS_NEEDS_RECONNECT", "CONNECTIONS_NOT_CONNECTED"])
+
 function connectionFailureCode(error: unknown, seen = new Set<unknown>()): string | undefined {
   if (!isRuntimeRecord(error) || seen.has(error)) return undefined
   seen.add(error)
@@ -201,24 +203,69 @@ function isMcpAvailabilityFailure(error: unknown, seen = new Set<unknown>()): bo
   return error.name === "TypeError" && error.message === "fetch failed"
 }
 
-function recordMcpAvailabilityWarning(
-  context: AgentCapabilityRuntimeContext,
-  server: string,
-  phase: "resolve" | "discovery",
-  error: unknown,
-): void {
+function isMcpCredentialFailure(error: unknown, seen = new Set<unknown>()): boolean {
+  if (!isRuntimeRecord(error) || seen.has(error)) return false
+  seen.add(error)
+  if (typeof error.code === "string" && connectionAvailabilityCodes.has(error.code)) return connectionCodesThatNeedSignIn.has(error.code)
+  if (error.name === "UnauthorizedError") return true
+  const status = mcpFailureStatus(error)
+  if (status === 401 || status === 403) return true
+  return isMcpCredentialFailure(error.cause, seen)
+}
+
+function mcpFailureKind(error: unknown): McpFailureKind | undefined {
+  if (!isMcpAvailabilityFailure(error)) return undefined
+  return isMcpCredentialFailure(error) ? "credential" : "availability"
+}
+
+const maxFailureMessageLength = 300
+
+function sanitizedMcpFailureMessage(error: unknown): string | undefined {
+  const message = isRuntimeRecord(error) && typeof error.message === "string" ? error.message : undefined
+  if (!message) return undefined
+  const sanitized = message
+    .replace(/\bhttps?:\/\/[^\s"'<>()]+/gi, url => sanitizeMetadataUrl(url))
+    .replace(/\b(Bearer|Basic)\s+[\w.~+/=-]+/gi, "$1 [redacted]")
+    .replace(/\b((?:access|refresh|id)?_?token|api[-_]?key|secret|password|code)=[^\s&"']+/gi, "$1=[redacted]")
+    .replace(/\s+/g, " ")
+    .trim()
+  return sanitized.length > maxFailureMessageLength ? `${sanitized.slice(0, maxFailureMessageLength - 1)}…` : sanitized
+}
+
+interface McpLeftOutServer {
+  connection: boolean
+  warning: McpAvailabilityWarning
+}
+
+function mcpLeftOutServer(server: string, phase: McpAvailabilityWarning["phase"], kind: McpFailureKind, error: unknown, connection: boolean): McpLeftOutServer {
+  const statusCode = mcpFailureStatus(error)
+  const code = connectionFailureCode(error)
+  const message = sanitizedMcpFailureMessage(error)
+  return {
+    connection: connection || code !== undefined,
+    warning: {
+      server,
+      phase,
+      kind,
+      ...(statusCode ? { statusCode } : {}),
+      ...(code ? { code } : {}),
+      ...(message ? { message } : {}),
+    },
+  }
+}
+
+function mcpLeftOutStatus({ kind, statusCode, code, message }: McpAvailabilityWarning): string {
+  const label = kind === "credential" ? "Needs reconnecting" : "Unavailable"
+  const reasons = [statusCode ? `HTTP ${statusCode}` : undefined, code].filter(Boolean)
+  return `${label}${reasons.length ? ` (${reasons.join(", ")})` : ""}${message ? `: ${message}` : ""}`
+}
+
+function recordMcpLeftOutServer(context: AgentCapabilityRuntimeContext, { warning }: McpLeftOutServer): void {
+  console.warn(JSON.stringify({ event: "mcp.server.left_out", ...warning }))
   const input = context.input.get()
   const currentContext = isRuntimeRecord(input.context) && !Array.isArray(input.context)
     ? input.context
     : {}
-  const statusCode = mcpFailureStatus(error)
-  const code = connectionFailureCode(error)
-  const warning = {
-    server,
-    phase,
-    ...(statusCode ? { statusCode } : {}),
-    ...(code ? { code } : {}),
-  }
   const currentWarnings = Array.isArray(currentContext["vitehub.mcp.warnings"])
     ? currentContext["vitehub.mcp.warnings"]
     : []
@@ -229,6 +276,23 @@ function recordMcpAvailabilityWarning(
       "vitehub.mcp.warnings": [...currentWarnings, warning],
     },
   })
+}
+
+function defaultMcpUnavailableNotices(leftOut: McpLeftOutServer[]): string[] {
+  const credential = leftOut.filter(server => server.warning.kind === "credential")
+  const availability = leftOut.filter(server => server.warning.kind === "availability")
+  const notices: string[] = []
+  if (credential.length) {
+    const names = credential.map(server => server.warning.server).join(", ")
+    const where = credential.every(server => server.connection) ? " in the Console" : ""
+    notices.push(credential.length === 1
+      ? `> ⚠️ ${names} needs to be reconnected${where}, so I answered without its tools.`
+      : `> ⚠️ ${names} need to be reconnected${where}, so I answered without their tools.`)
+  }
+  if (availability.length) {
+    notices.push(`> ⚠️ ${availability.map(server => server.warning.server).join(", ")} tools were temporarily unavailable. I answered with the remaining context.`)
+  }
+  return notices
 }
 
 async function readMcpRequestBody(request: Request): Promise<string> {
@@ -367,7 +431,13 @@ export function defineMcpToolCapability<
     async resolve(context) {
       const tools: AgentToolSet = {}
       const clients: McpClient[] = []
-      const unavailableServers = new Set<string>()
+      const leftOut: McpLeftOutServer[] = []
+      const leaveOut = (index: number, phase: McpAvailabilityWarning["phase"], kind: McpFailureKind, error: unknown, connection: boolean) => {
+        const server = mcpLeftOutServer(options.servers[index]!.name, phase, kind, error, connection)
+        servers[index]!.status = mcpLeftOutStatus(server.warning)
+        leftOut.push(server)
+        recordMcpLeftOutServer(context, server)
+      }
       const servers: Array<Record<string, AgentInspectionValue>> = options.servers.map(server => ({ name: server.name, status: "Not resolved" }))
       const publishInspection = async () => {
         if (options.inspection) await context.inspection.set({ servers, empty: servers.length ? "" : "No MCP servers configured." })
@@ -385,11 +455,8 @@ export function defineMcpToolCapability<
       let hardFailure: PromiseRejectedResult | undefined
       for (const [index, definition] of definitions.entries()) {
         if (definition.status !== "rejected") continue
-        if (options.degradeUnavailable && isMcpAvailabilityFailure(definition.reason)) {
-          servers[index]!.status = "Unavailable"
-          unavailableServers.add(options.servers[index]!.name)
-          recordMcpAvailabilityWarning(context, options.servers[index]!.name, "resolve", definition.reason)
-        }
+        const kind = options.degradeUnavailable ? mcpFailureKind(definition.reason) : undefined
+        if (kind) leaveOut(index, "resolve", kind, definition.reason, false)
         else {
           hardFailure ??= definition
         }
@@ -427,10 +494,11 @@ export function defineMcpToolCapability<
       }))
       for (const [index, result] of results.entries()) {
         if (result.status === "rejected") {
-          if (options.degradeUnavailable && isMcpAvailabilityFailure(result.reason)) {
-            servers[index]!.status = "Unavailable"
-            unavailableServers.add(options.servers[index]!.name)
-            recordMcpAvailabilityWarning(context, options.servers[index]!.name, "discovery", result.reason)
+          const kind = options.degradeUnavailable ? mcpFailureKind(result.reason) : undefined
+          if (kind) {
+            const definition = definitions[index]
+            const connection = definition?.status === "fulfilled" && definition.value ? definition.value.connectionBinding !== undefined : false
+            leaveOut(index, "discovery", kind, result.reason, connection)
           }
           else {
             servers[index]!.status = "Discovery failed"
@@ -465,23 +533,22 @@ export function defineMcpToolCapability<
           }
         }
       }
-      if (options.unavailableNotice && unavailableServers.size) {
-        const unavailable = [...unavailableServers]
-        const notice = options.unavailableNotice === true
-          ? `> ⚠️ ${unavailable.join(", ")} tools were temporarily unavailable. I answered with the remaining context.`
-          : options.unavailableNotice(unavailable)
-        if (notice.trim()) {
+      if (options.unavailableNotice && leftOut.length) {
+        const notices = options.unavailableNotice === true
+          ? defaultMcpUnavailableNotices(leftOut)
+          : [options.unavailableNotice(leftOut.map(server => server.warning.server), leftOut.map(server => server.warning))].filter(notice => notice.trim())
+        if (notices.length) {
           const input = context.input.get()
           const inputContext = input.context && typeof input.context === "object" && !Array.isArray(input.context)
             // SAFETY: The object guard above establishes a record-shaped input context.
             ? input.context as Record<string, unknown>
             : {}
-          const notices = Array.isArray(inputContext["vitehub.chat.final-reply.notices"])
+          const currentNotices = Array.isArray(inputContext["vitehub.chat.final-reply.notices"])
             ? inputContext["vitehub.chat.final-reply.notices"]
             : []
           context.input.set({
             ...input,
-            context: { ...inputContext, "vitehub.chat.final-reply.notices": [...notices, notice] },
+            context: { ...inputContext, "vitehub.chat.final-reply.notices": [...currentNotices, ...notices] },
           })
         }
       }

@@ -68,7 +68,7 @@ describe.each(["http", "sse"] as const)("SDK-managed MCP OAuth over %s", (type) 
     const resolved = await server.resolve()
     try {
       expect(Object.keys(resolved.tools ?? {})).toEqual(["mcp_healthy_lookup"])
-      expect(getMcpWarnings(resolved.input)).toEqual([{ phase: "discovery", server: "expired" }])
+      expect(getMcpWarnings(resolved.input)).toEqual([{ kind: "credential", message: "Unauthorized", phase: "discovery", server: "expired" }])
       expect(server.authProvider.redirectToAuthorization).toHaveBeenCalledOnce()
       expect(server.authProvider.redirectToAuthorization).toHaveBeenCalledWith(expect.any(URL))
       expect(server.fetch).toHaveBeenCalledWith("https://mcp.example.com/mcp", expect.objectContaining({
