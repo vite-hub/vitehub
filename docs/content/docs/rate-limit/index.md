@@ -8,8 +8,8 @@ navigation.order: 1
 icon: i-lucide-gauge
 ---
 
-::product-hero{tagline="Cap how many requests each client or user can make, and reject the extra ones with a 429 error." hosts="Node, Docker, Cloudflare"}
-  :hero-figure{name="rate-limit"}
+::product-hero{headline="Cap requests per client and return 429." tagline="Call `requireRateLimit()` in a route to count by IP or `key`." hosts="Node, Docker, Cloudflare"}
+  :landing-demo{name="rate-limit"}
 ::
 
 ::code-tree{feature="rateLimit"}
@@ -115,31 +115,32 @@ export default defineEventHandler(async () => {
 ```
 ::
 
+## Pick it when
+
+Pick Rate Limit for atomic request caps. Pick KV for settings or locks, not read-then-write counters.
+
 ::product-features
-  :::product-feature-item{title="One line guards a route" icon="i-lucide-shield-alert" to="/docs/rate-limit/server-api#require-a-managed-rate-limit"}
-  `requireRateLimit()` lets the request continue or stops it with a 429 error.
+  :::product-feature-item{title="Guard routes or read decisions" icon="i-lucide-shield-alert" to="/docs/rate-limit/server-api#require-a-managed-rate-limit"}
+  `requireRateLimit()` stops extra calls with 429. Pass `key` per user, or call `checkRateLimit()` to decide without throwing.
   :::
 
-  :::product-feature-item{title="Count per user or per team" icon="i-lucide-users" to="/docs/rate-limit/server-api#require-a-managed-rate-limit"}
-  Each client IP address has its own count. Pass `key` to count per user or team.
+  :::product-feature-item{title="Node, Docker, Cloudflare, or Vercel" icon="i-lucide-server" to="/docs/rate-limit/hosts#deploy-to-cloudflare"}
+  Node counts in memory; add Redis or Postgres KV to share counts. Vercel needs Upstash Redis. No Netlify or Deno.
   :::
 
-  :::product-feature-item{title="Choose your own response" icon="i-lucide-code-2" to="/docs/rate-limit/server-api#use-a-direct-driver"}
-  `limiter.consume()` returns the result without throwing.
+  :::product-feature-item{title="Inspect limits before deploy" icon="i-lucide-file-search" to="/docs/rate-limit/hosts#inspect-generated-guarantees"}
+  The build writes `.vitehub/rate-limit/manifest.json` listing each limit, provider, window, and guarantee.
   :::
 
-  :::product-feature-item{title="Memory on Node, native on Cloudflare" icon="i-lucide-server" to="/docs/rate-limit/hosts#deploy-to-cloudflare"}
-  Node counts in memory. Cloudflare uses Cloudflare Rate Limiting.
-  :::
-
-  :::product-feature-item{title="See each limit before you deploy" icon="i-lucide-file-search" to="/docs/rate-limit/hosts#inspect-generated-guarantees"}
-  The build writes a file listing each limit and what the host guarantees.
-  :::
-
-  :::product-feature-item{title="Know the limits" icon="i-lucide-info" to="/docs/rate-limit/limits-and-errors#limitations"}
-  In-memory counts reset on restart and are not shared across servers.
+  :::product-feature-item{title="Know memory and Cloudflare limits" icon="i-lucide-info" to="/docs/rate-limit/limits-and-errors#limitations"}
+  Memory resets on restart. Cloudflare covers 10s and 1m, best-effort, no `Retry-After` or refunds. Longer windows need Upstash KV.
   :::
 ::
+
+## Next
+
+- [Add your first rate limit](/docs/rate-limit/get-started)
+- [Read the Rate Limit server API](/docs/rate-limit/server-api)
 
 ::agent-only{skill="rate-limit"}
 Use Rate Limit to guard an action with an atomic counter and a defined window. Put identity derivation in the caller or Agent Capability.

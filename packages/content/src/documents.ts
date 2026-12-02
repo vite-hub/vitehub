@@ -920,7 +920,7 @@ export function parseDocumentFile(text: string, format: ContentFormat = "markdow
     if (!isPlainRecord(parsed)) return { issues: [{ message: "A YAML document must be one mapping of field names to values.", path: [] }] }
     return { frontmatter: parsed, body: "" }
   }
-  const match = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(source)
+  const match = /^---\r?\n(?:---|([\s\S]*?)\r?\n---)[ \t]*(?:\r?\n|$)/.exec(source)
   if (!match) return { frontmatter: {}, body: source }
   let parsed: unknown
   try {
@@ -932,6 +932,10 @@ export function parseDocumentFile(text: string, format: ContentFormat = "markdow
   if (parsed === null || parsed === undefined) parsed = {}
   if (!isPlainRecord(parsed)) return { issues: [{ message: "Frontmatter must be a YAML mapping of field names to values.", path: [] }] }
   return { frontmatter: parsed, body: source.slice(match[0].length).replace(/^\r?\n/, "") }
+}
+
+export function withComarkFrontmatter(text: string): string {
+  return text.replace(/^\uFEFF?(---)(\r?\n)(?:[ \t]*\r?\n)*(---[ \t]*(?:\r?\n|$))/, "$1$2{}$2$3")
 }
 
 /**

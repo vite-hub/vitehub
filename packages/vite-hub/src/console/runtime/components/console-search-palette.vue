@@ -368,7 +368,7 @@ const projectActions = computed<ConsoleCommand[]>(() => projects.mode !== "embed
     }]
   : [])
 
-// "Add a primitive" opens the dialog at its list. With a query, "Set up <Primitive>" opens it at one primitive, so
+// "Add primitive" opens the dialog at its list. With a query, "Set up <Primitive>" opens it at one primitive, so
 // search finds a primitive that the app does not use yet.
 const addPrimitiveItems = computed<ConsoleCommand[]>(() => {
   if (!installedNavigation.value) return []
@@ -377,7 +377,7 @@ const addPrimitiveItems = computed<ConsoleCommand[]>(() => {
     openConsoleAddPrimitive(choice)
   }
   return [
-    { icon: "i-lucide-plus", keywords: ["add", "enable", "install", "primitive", "vitehub add"], label: "Add a primitive…", onSelect: () => add() },
+    { icon: "i-lucide-plus", keywords: ["add", "enable", "install", "primitive", "vitehub add"], label: "Add primitive…", onSelect: () => add() },
     ...(searchTerm.value.trim()
       ? consoleAddablePrimitives(sections.value).map(entry => ({
           description: entry.pitch,

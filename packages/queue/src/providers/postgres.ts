@@ -6,13 +6,15 @@ import postgres from "postgres"
 
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
+import { isQueueError, postgresUnsupportedEnqueueOptions, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
+import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
+import { postgresTransactionQuery } from "../internal/postgres-transaction.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
-import { delayMs, localQueueDeadLimit, localQueueDeliveryRules } from "./local.ts"
+import { delayMs, localQueueDeadLimit, localQueueDeliveryRules, retryDeadBatchSize } from "./local.ts"
 
-import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobsFilter, QueueJobStore } from "../types.ts"
+import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobsFilter, QueueJobStore, QueueRetryDeadResult, QueueTransaction } from "../types.ts"
 import type { LocalQueueEntry } from "./local.ts"
 import type { QueueRetryPolicy } from "../internal/retries.ts"
 
@@ -69,8 +71,12 @@ export interface PostgresQueueEngine extends QueueJobStore {
   readonly provider: "postgres"
   /** Stops taking jobs, waits up to `drainTimeoutMs` for the running jobs, and closes the connections it opened. */
   close: () => Promise<void>
-  /** Inserts the jobs in one transaction and returns their message IDs. A job with the key of a live job returns its ID. */
-  enqueue: (queue: string, entries: readonly LocalQueueEntry[]) => Promise<string[]>
+  /**
+   * Inserts the jobs in one transaction and returns their message IDs. A job with the key of a live job returns its ID.
+   * With `transaction`, the jobs and the `NOTIFY` go into that Drizzle transaction, which must be on the database of the
+   * jobs table, else it throws `QUEUE_TRANSACTION_DATABASE_MISMATCH` and inserts nothing.
+   */
+  enqueue: (queue: string, entries: readonly LocalQueueEntry[], transaction?: QueueTransaction) => Promise<string[]>
   /** Creates the table and starts to take jobs. Later calls return the same promise. */
   start: () => Promise<void>
   readonly workerId: string
@@ -125,7 +131,7 @@ function toJobSummary(row: JobRow): LocalQueueJob {
 export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): PostgresQueueEngine {
   const table = options.table ?? postgresQueueTable
   invariant(identifier.test(table), "the Queue table name is a lowercase SQL identifier, because only the Queue runtime and its tests choose it")
-  const rules: LocalQueueDeliveryRules = localQueueDeliveryRules.postgres
+  const rules: LocalQueueDeliveryRules = { ...localQueueDeliveryRules.postgres, unsupportedOptions: postgresUnsupportedEnqueueOptions }
   const lockSeconds = options.lockSeconds ?? postgresQueueLockSeconds
   const pollIntervalMs = options.pollIntervalMs ?? postgresQueuePollIntervalMs
   const drainTimeoutMs = options.drainTimeoutMs ?? postgresQueueDrainTimeoutMs
@@ -133,6 +139,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   const channel = table
   const ownsClient = "url" in options.connection
   const sql = "url" in options.connection ? postgres(options.connection.url, { onnotice: () => {} }) : options.connection.client
+  let control: PostgresQueueSql | undefined
+  function controlClient() {
+    if (ownsClient) return sql
+    if (control) return control
+    const client: unknown = Reflect.apply(postgres, undefined, [{ ...sql.options, max: 1, idle_timeout: 20 }])
+    invariant(isPostgresQueueSql(client), "postgres.js returns a SQL client from its parsed options")
+    return control = client
+  }
   const base = describePostgresQueueLocation(sql, table)
   const t = sql(table)
   const times = sql`to_json(run_at) #>> '{}' as run_at, to_json(created_at) #>> '{}' as created_at, to_json(failed_at) #>> '{}' as failed_at`
@@ -150,6 +164,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   let closed = false
 
   function ensureTable(): Promise<void> {
+    const sql = controlClient()
     ready ??= (async () => {
       try {
         await sql`select 1 from ${t} limit 0`
@@ -366,6 +381,47 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     await sql`select pg_notify(${channel}, ${queue})`
   }
 
+  const identityQuery = `select current_database() as database, extract(epoch from pg_postmaster_start_time())::text as started, to_regclass('${table}')::oid::text as relation`
+
+  async function enqueueInTransaction(queue: string, prepared: readonly { delaySeconds: number, entry: LocalQueueEntry, text: string | undefined }[], transaction: QueueTransaction) {
+    const query = postgresTransactionQuery(transaction)
+    await ensureTable()
+    const [ours] = await controlClient().unsafe<Record<string, unknown>[]>(identityQuery)
+    const [theirs] = await query(identityQuery, [])
+    if (!ours?.relation || !theirs || ["database", "started", "relation"].some(key => theirs[key] !== ours[key])) {
+      throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "database" })
+    }
+    const accepted: string[] = []
+    for (const { delaySeconds, entry, text } of prepared) {
+      const [row] = await query(`with inserted as (
+        insert into "${table}" (id, message_id, queue, payload, run_at, idempotency_key)
+        values ($1::uuid, $2::text, $3::text, $4::text::jsonb, statement_timestamp() + make_interval(secs => $5::double precision), $6::text)
+        on conflict (queue, idempotency_key) where idempotency_key is not null and status <> 'dead'
+        do update set updated_at = "${table}".updated_at
+        returning message_id
+      ) select message_id, pg_notify($7::text, $3::text) from inserted`,
+      [randomUUID(), entry.id, queue, text ?? null, delaySeconds, entry.idempotencyKey ?? null, channel])
+      accepted.push(String(row?.message_id))
+    }
+    return accepted
+  }
+
+  function isDuplicateKey(error: unknown): boolean {
+    return error instanceof postgres.PostgresError && error.code === "23505"
+  }
+
+  const keyHeld = sql`job.idempotency_key is not null and exists (
+    select 1 from ${t} as other where other.queue = job.queue and other.idempotency_key = job.idempotency_key and other.id <> job.id
+      and (other.status <> 'dead' or (coalesce(other.failed_at, '-infinity'), other.id) > (coalesce(job.failed_at, '-infinity'), job.id)))`
+
+  async function reviveDead(ids: readonly string[]): Promise<string[]> {
+    const rows = await sql<{ id: string }[]>`update ${t} as job set status = 'pending', attempts = 0, last_error = null, failed_at = null,
+        run_at = now(), updated_at = now()
+      where job.id in ${sql(ids)} and job.status = 'dead' and not (${keyHeld})
+      returning job.id`
+    return rows.map(row => row.id)
+  }
+
   return {
     base,
     async clear(filter: LocalQueueClearFilter = {}) {
@@ -397,13 +453,15 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       renewals.clear()
       if (running.size) console.warn(`[vitehub:queue] The postgres provider stopped with ${running.size} running job${running.size === 1 ? "" : "s"}. Another instance runs ${running.size === 1 ? "it" : "them"} again in ${lockSeconds} s.`)
       await unlisten?.().catch(() => {})
+      if (control) await control.end({ timeout: 5 })
       if (ownsClient) await sql.end({ timeout: 5 })
     },
-    async enqueue(queue, entries) {
+    async enqueue(queue, entries, transaction) {
       const prepared = entries.map((entry) => {
         const text = JSON.stringify(entry.payload)
         return { delaySeconds: delayMs(entry.delaySeconds, rules) / 1000, entry, text }
       })
+      if (transaction !== undefined) return await enqueueInTransaction(queue, prepared, transaction)
       await ensureTable()
       const ids = await sql.begin(async (tx) => {
         const accepted: string[] = []
@@ -457,12 +515,47 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
               where id = ${row.id} and not (status = 'running' and locked_until >= now()) returning ${columns}`
       }
       catch (error) {
-        if (error instanceof postgres.PostgresError && error.code === "23505") return "duplicate"
+        if (isDuplicateKey(error)) return "duplicate"
         throw error
       }
       if (!updated) return "running"
       await notify(row.queue)
       return toJobSummary(updated)
+    },
+    async retryDead(queue): Promise<QueueRetryDeadResult> {
+      await ensureTable()
+      const initiallyBlocked = new Set((await sql<{ id: string }[]>`select job.id from ${t} as job
+        where job.queue = ${queue} and job.status = 'dead' and ${keyHeld}`).map(row => row.id))
+      const result: QueueRetryDeadResult = { retried: 0, skipped: [] }
+      let after: string | undefined
+      for (;;) {
+        const batch = await sql<{ id: string, message_id: string }[]>`select id, message_id from ${t}
+          where queue = ${queue} and status = 'dead'${after === undefined ? sql`` : sql` and id > ${after}`}
+          order by id limit ${retryDeadBatchSize}`
+        if (!batch.length) break
+        after = batch.at(-1)!.id
+        const eligible = batch.filter(row => !initiallyBlocked.has(row.id))
+        const revived = new Set<string>()
+        try {
+          if (eligible.length) for (const id of await reviveDead(eligible.map(row => row.id))) revived.add(id)
+        }
+        catch (error) {
+          if (!isDuplicateKey(error)) throw error
+          for (const row of eligible) {
+            try {
+              for (const id of await reviveDead([row.id])) revived.add(id)
+            }
+            catch (rowError) {
+              if (!isDuplicateKey(rowError)) throw rowError
+            }
+          }
+        }
+        for (const row of batch) if (!revived.has(row.id)) result.skipped.push(row.message_id)
+        result.retried += revived.size
+        if (revived.size) await notify(queue)
+        if (batch.length < retryDeadBatchSize) break
+      }
+      return result
     },
     rules,
     start() {
@@ -496,10 +589,10 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
 
 export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: string, resolveEngine?: () => Promise<PostgresQueueEngine>): PostgresQueueClient {
   let activeEngine = engine
-  async function enqueue(entries: readonly LocalQueueEntry[]) {
+  async function enqueue(entries: readonly LocalQueueEntry[], transaction?: QueueTransaction) {
     const current = resolveEngine ? await resolveEngine() : engine
     activeEngine = current
-    return await current.enqueue(queue, entries)
+    return await current.enqueue(queue, entries, transaction)
   }
   return {
     provider: "postgres",
@@ -516,12 +609,13 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
         id: normalized.id,
         idempotencyKey: normalized.options.idempotencyKey,
         payload: normalized.payload,
-      }]))
+      }], normalized.options.transaction))
+      if (isQueueError(error?.cause, ["QUEUE_TRANSACTION_DATABASE_MISMATCH"])) return [error.cause, undefined]
       if (error) return [error, undefined]
       return [undefined, { messageId: ids[0], status: "queued" }]
     },
     async sendBatch(items, options) {
-      const removed = queueRemovedOptionsError("postgres", options, items)
+      const removed = queueBatchOptionsError("postgres", options, items)
       if (removed) return [removed, undefined]
       const entries: LocalQueueEntry[] = []
       for (const item of items) {

@@ -30,7 +30,7 @@ export const playgroundConsoleContributions = [
     description: "Inspect discovered Rate Limit policies and their source locations.",
     icon: "i-vitehub-rate-limit",
     id: "rate-limits",
-    label: "Rate Limits",
+    label: "Rate limits",
     view: {
       kind: "definition-catalog",
       notice: "The page lists the policies. Enter a key to read its live counter or to reset it. Counters depend on the provider: a Cloudflare binding cannot be read or reset, a memory counter exists only in this server process, and a kv counter is shared by every process that uses the KV store.",
@@ -40,7 +40,7 @@ export const playgroundConsoleContributions = [
     description: "Inspect discovered Sandbox Task Definitions without starting runtime resources.",
     icon: "i-vitehub-sandbox",
     id: "sandbox-tasks",
-    label: "Sandbox Tasks",
+    label: "Sandbox tasks",
     view: {
       kind: "definition-catalog",
       notice: "Running Sandbox Tasks, files, processes, logs, ports, and lifecycle state are not included in this build-time catalog.",

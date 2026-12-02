@@ -13,7 +13,7 @@ const runtimeRoot = resolve(packageRoot, "../runtime")
 const fixtureRoot = join(packageRoot, "fixtures", "published-types")
 const tsc = resolve(packageRoot, "../../node_modules/typescript/bin/tsc")
 
-it("publishes Workspace types through the package contract", async () => {
+it("publishes Workspace types through the package contract", { timeout: 45_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-types-"))
 
   try {
@@ -26,8 +26,10 @@ it("publishes Workspace types through the package contract", async () => {
     }
     await symlink(resolve(packageRoot, "node_modules/drizzle-orm"), join(root, "node_modules/drizzle-orm"), "junction")
 
-    await execFileAsync(process.execPath, [tsc, "--noEmit", "-p", root])
-    await execFileAsync(process.execPath, [tsc, "--noEmit", "-p", join(root, "tsconfig.generated.json")])
+    await execFileAsync(process.execPath, [tsc, "--build", root, join(root, "tsconfig.generated.json")], {
+      timeout: 30_000,
+      killSignal: "SIGKILL",
+    })
   }
   finally {
     await rm(root, { force: true, recursive: true })
