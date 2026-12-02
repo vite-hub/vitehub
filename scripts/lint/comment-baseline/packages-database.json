@@ -44,7 +44,6 @@
   "packages/database/src/runtime/idempotency.ts": 8,
   "packages/database/src/runtime/leases.ts": 3,
   "packages/database/src/runtime/libsql-drizzle.ts": 1,
-  "packages/database/src/runtime/local-client.ts": 2,
   "packages/database/src/runtime/migrate-on-start.ts": 31,
   "packages/database/src/runtime/node-postgres.ts": 4,
   "packages/database/src/runtime/pglite.ts": 10,
