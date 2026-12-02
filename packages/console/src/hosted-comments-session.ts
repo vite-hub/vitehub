@@ -1,4 +1,4 @@
-import { and, eq, gt, isNotNull, isNull, lte } from "drizzle-orm"
+import { and, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm"
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
@@ -126,15 +126,13 @@ export async function hostedCommentsTokenSession(db: ConsoleDatabase, input: { t
   return session
 }
 
-/** The sessions of the project that have a bearer token, also the expired ones. */
-export async function hostedCommentsTokenSessions(db: ConsoleDatabase, projectId: string): Promise<HostedCommentsSessionRow[]> {
-  return await db.select().from(consoleCommentSessions).where(and(
-    eq(consoleCommentSessions.projectId, projectId),
-    isNotNull(consoleCommentSessions.tokenHash),
-  ))
-}
-
 /** End a session, such as when its person lost access. */
 export async function endHostedCommentsSession(db: ConsoleDatabase, id: string): Promise<void> {
   await db.delete(consoleCommentSessions).where(eq(consoleCommentSessions.id, id))
+}
+
+/** End all selected sessions in one statement, with one parameter for the IDs. */
+export async function endHostedCommentsSessions(db: ConsoleDatabase, ids: readonly string[]): Promise<void> {
+  if (!ids.length) return
+  await db.delete(consoleCommentSessions).where(inArray(consoleCommentSessions.id, sql`(select value from json_each(${JSON.stringify(ids)}))`))
 }

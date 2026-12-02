@@ -3,9 +3,11 @@ import { fileURLToPath } from "node:url"
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
+import { H3Event } from "nitro/h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { encodeConsoleBase64url } from "@vite-hub/internal/console-signature"
+import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { createRestTransport } from "vite-hub/comments/client"
 import { hostedCommentNoticeRoom } from "vite-hub/comments/server"
 
@@ -13,7 +15,6 @@ import { authorizeHostedComments, handleHostedCommentsApi, hostedCommentsRealtim
 import { createConsoleProjectStore } from "../src/projects.ts"
 import { createConsoleSiteStore, sitePassCookie } from "../src/site-access.ts"
 
-import type { RealtimeRequestEvent } from "vite-hub/realtime"
 import type { ConsoleDatabase, ConsoleProject } from "../src/projects.ts"
 
 const notices = vi.hoisted(() => [] as { definition: string, room: string, body: unknown, user: string | undefined }[])
@@ -25,19 +26,6 @@ vi.mock("vite-hub/realtime/server", async original => ({
   },
 }))
 
-const memberReads = vi.hoisted(() => ({ before: undefined as ((userId: string) => void) | undefined }))
-
-vi.mock("../src/site-access.ts", async (original) => {
-  const access = await original<typeof import("../src/site-access.ts")>()
-  return {
-    ...access,
-    siteMember: async (...input: Parameters<typeof access.siteMember>) => {
-      memberReads.before?.(input[2])
-      return await access.siteMember(...input)
-    },
-  }
-})
-
 const secret = "c".repeat(64)
 const consoleOrigin = "https://console.test"
 const allRoles = ["comments-read", "comments-write", "comments-resolve", "comments-delete"]
@@ -47,7 +35,6 @@ const anchor = { kind: "page" as const }
 afterEach(() => {
   clients.splice(0).forEach(client => client.close())
   notices.length = 0
-  memberReads.before = undefined
   vi.useRealTimers()
 })
 
@@ -60,12 +47,12 @@ async function pkce() {
   return { verifier, challenge: await sha256(verifier) }
 }
 
-async function setup() {
+async function setup(logQuery?: (query: string) => void) {
   const client = createClient({ url: ":memory:" })
   clients.push(client)
   await client.execute("PRAGMA foreign_keys = ON")
   // SAFETY: the libSQL Drizzle database is the async SQLite Database that the Console uses.
-  const db = drizzle({ client }) as unknown as ConsoleDatabase
+  const db = drizzle({ client, logger: logQuery && { logQuery } }) as unknown as ConsoleDatabase
   await migrate(drizzle({ client }), { migrationsFolder: fileURLToPath(new URL("../server/databases/default/migrations/", import.meta.url)) })
   const now = Date.now()
   for (const [id, name] of [["u-ada", "Ada"], ["u-bob", "Bob"], ["u-eve", "Eve"]] as const) {
@@ -152,13 +139,16 @@ function embed(db: ConsoleDatabase, project: ConsoleProject, token: string) {
   })
 }
 
-async function joins(db: ConsoleDatabase, room: string, token: string | undefined, mode: "read" | "write" = "read"): Promise<string | false> {
-  const { identify, authorize } = hostedCommentsRealtime(() => db)
+async function joins(db: ConsoleDatabase, room: string, token: string | undefined, mode: "read" | "write" = "read", cloudflareEnv?: { DB: ConsoleDatabase }): Promise<string | false> {
+  const { identify, authorize } = hostedCommentsRealtime(() => {
+    if (cloudflareEnv) expect(getActiveCloudflareEnv()?.DB).toBe(db)
+    return db
+  })
   if (typeof authorize !== "function" || !identify) throw new TypeError("The hosted notice rooms identify and decide each join.")
   const query = token === undefined ? "" : `?${new URLSearchParams({ token })}`
   const request = new Request(`${consoleOrigin}/_vitehub/realtime/hosted-comments/${room.split("/").map(encodeURIComponent).join("/")}${query}`)
-  // SAFETY: the notice rooms read only the request, the room, and the mode.
-  const event = {} as RealtimeRequestEvent
+  if (cloudflareEnv) Object.assign(request, { runtime: { cloudflare: { env: cloudflareEnv } } })
+  const event = new H3Event(request)
   const user = await identify({ definition: "hosted-comments", request, event }) ?? null
   return user !== null && await authorize({ definition: "hosted-comments", documentId: room, mode, request, user, event }) && user.id
 }
@@ -417,6 +407,39 @@ describe("hosted Comments API", () => {
 })
 
 describe("hosted Comments notices", () => {
+  it("joins with the Durable Object upgrade's bindings without ambient bindings", async () => {
+    const { db, portal } = await setup()
+    const token = await signIn(db, portal, { userId: "u-ada" })
+    expect(getActiveCloudflareEnv()).toBeUndefined()
+    expect(await joins(db, hostedCommentNoticeRoom(portal.id), token, "read", { DB: db })).toEqual(expect.any(String))
+    expect(getActiveCloudflareEnv()).toBeUndefined()
+  })
+
+  it("checks many tokens and cleans up ended sessions within a fixed SQL budget", async () => {
+    const logQuery = vi.fn<(query: string) => void>()
+    const { db, client, portal, count } = await setup(logQuery)
+    const token = await signIn(db, portal, { userId: "u-ada" })
+    const session = await joins(db, hostedCommentNoticeRoom(portal.id), token)
+    await client.execute({
+      sql: `with recursive slots(n) as (select 1 union all select n + 1 from slots where n < 128)
+        insert into console_comment_sessions (id, project_id, user_id, challenge, token_hash, created_at, expires_at)
+        select 'live-' || n, project_id, user_id, challenge, 'live-' || n, created_at, expires_at
+          from console_comment_sessions cross join slots where id = ? and n <= 30
+        union all
+        select 'ended-' || n, project_id, user_id, challenge, 'ended-' || n, created_at, 0
+          from console_comment_sessions cross join slots where id = ?`,
+      args: [String(session), String(session)],
+    })
+    logQuery.mockClear()
+
+    expect((await call(db, portal.id, token, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Busy" } })).status).toBe(200)
+    await vi.waitFor(() => expect(notices).toHaveLength(159))
+    expect(notices.filter(notice => notice.user?.startsWith("ended-")).map(notice => notice.body)).toEqual(Array.from({ length: 128 }, () => ({ type: "ended" })))
+    expect(notices.find(notice => notice.user === session)?.body).toMatchObject({ type: "comments" })
+    expect(await count("console_comment_sessions")).toBe(31)
+    expect(logQuery.mock.calls.length).toBeLessThan(20)
+  })
+
   it("tells each open page of the project when one of its threads changes", async () => {
     const { db, portal, other } = await setup()
     const ada = await signIn(db, portal, { userId: "u-ada" })
@@ -482,19 +505,18 @@ describe("hosted Comments notices", () => {
 
   it("ends a token that expires while the Console checks its access, and sends it no notice", async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
-    const { db, portal, grant, join } = await setup()
+    const start = Date.now()
+    const { db, portal, grant, join } = await setup((query) => {
+      if (query.includes('left join "console_site_grants"')) vi.setSystemTime(start + 12 * 3_600_000)
+    })
     await join("u-bob")
     const room = hostedCommentNoticeRoom(portal.id)
-    const start = Date.now()
     const guest = await signIn(db, portal, { cookie: await grant("g-bob", allRoles, { createdBy: "u-bob" }) })
     const guestSession = await joins(db, room, guest)
     vi.setSystemTime(start + 3_600_000)
     const ada = await signIn(db, portal, { userId: "u-ada" })
     const adaSession = await joins(db, room, ada)
     vi.setSystemTime(start + 12 * 3_600_000 - 1)
-    memberReads.before = (userId) => {
-      if (userId === "u-bob") vi.setSystemTime(start + 12 * 3_600_000)
-    }
 
     expect((await call(db, portal.id, ada, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Now" } })).status).toBe(200)
     await vi.waitFor(() => expect(notices).toHaveLength(2))
