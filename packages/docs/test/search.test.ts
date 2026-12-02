@@ -1,5 +1,6 @@
-import { readdir, readFile } from "node:fs/promises"
-import { resolve } from "node:path"
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { dirname, join, resolve } from "node:path"
 
 import { defineContent } from "@vite-hub/content"
 import { useSource, glob } from "@vite-hub/source"
@@ -7,7 +8,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 
 import { createDocsManifest } from "../src/manifest.ts"
 import { docsMarkdown, docsSearchSections } from "../src/markdown.ts"
-import { createDocsSearch, docsIndexedPages, docsUnindexedSearchSections } from "../src/navigation.ts"
+import { createDocsSearch, docsIndexedPages, docsManifestPages, docsPanelSearchSections, docsUnindexedSearchSections } from "../src/navigation.ts"
 
 import type { DocsSearchSection } from "../src/types.ts"
 
@@ -40,7 +41,7 @@ beforeAll(async () => {
     records.push(...docsSearchSections(page.path, page.sourceTitle, nodes))
   }
   records.push(...docsUnindexedSearchSections(manifest))
-  search = createDocsSearch(records)
+  search = createDocsSearch(docsPanelSearchSections(manifest, records))
 }, 60_000)
 
 function ids(query: string, limit = 12) {
@@ -110,6 +111,31 @@ describe("docs search on the vitehub.dev content", () => {
     // A typo in a keyword still finds it, like a typo in a title.
     expect(local("evidnce", 5).map(record => record.id)).toEqual(["/evidence", "/annotate"])
     expect(local("pr evidence", 5).map(record => record.id)[0]).toBe("/annotate")
+  })
+
+  it("lists a panel's Overview and pages, such as error codes, after the section's own pages", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vitehub-docs-panel-search-"))
+    try {
+      const files: Record<string, string> = {
+        "docs/kv/.navigation.yml": "title: KV\n",
+        "docs/kv/index.md": "---\ntitle: KV\n---\nKV.\n",
+        "docs/kv/server-api.md": "---\ntitle: Server API\n---\nRead and write keys.\n",
+        "docs/kv/diagnostics/index.md": "---\ntitle: KV diagnostics\nnavigation.panel: true\n---\nKV codes.\n",
+        "docs/kv/diagnostics/kv_disabled.md": "---\ntitle: KV_DISABLED\n---\nKV is off.\n",
+      }
+      for (const [file, source] of Object.entries(files)) {
+        await mkdir(dirname(join(dir, file)), { recursive: true })
+        await writeFile(join(dir, file), source)
+      }
+      const manifest = await createDocsManifest({ dir, base: "/" })
+      const records: DocsSearchSection[] = docsManifestPages(manifest).map(page => ({ id: page.path, title: page.sourceTitle, titles: ["KV"], level: 1, content: "" }))
+      const order = (index: readonly DocsSearchSection[]) => createDocsSearch(index)("kv", 12).map(record => record.id)
+      expect(order(records).indexOf("/docs/kv/server-api")).toBeGreaterThan(order(records).indexOf("/docs/kv/diagnostics/kv_disabled"))
+      expect(order(docsPanelSearchSections(manifest, records))).toEqual(["/docs/kv", "/docs/kv/server-api", "/docs/kv/diagnostics", "/docs/kv/diagnostics/kv_disabled"])
+    }
+    finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it("needs every word and returns nothing for an unknown word", () => {

@@ -406,6 +406,19 @@ export function docsUnindexedSearchSections(manifest: DocsManifest): DocsSearchS
   ]
 }
 
+/**
+ * Marks the records of a panel's Overview and of the pages inside the panel, such as `/docs/kv/diagnostics` and its
+ * error code pages. Search lists them after the section's own pages.
+ */
+export function docsPanelSearchSections(manifest: DocsManifest, records: readonly DocsSearchSection[]): DocsSearchSection[] {
+  const panels = manifest.sections.flatMap(section => section.pages.filter(page => page.panel).map(page => normalizeDocsPath(page.path)))
+  if (!panels.length) return [...records]
+  return records.map((record) => {
+    const path = normalizeDocsPath(record.id.split("#")[0] ?? record.id)
+    return panels.some(panel => path === panel || path.startsWith(`${panel}/`)) ? { ...record, panel: true } : record
+  })
+}
+
 /** Sections listed under Related, in the order that `.navigation.yml` declares them. */
 export function docsRelatedSections<Page extends DocsAppPage = DocsPage>(manifest: DocsManifest<Page>, section: DocsSection<Page>): DocsSection<Page>[] {
   return section.related
@@ -652,6 +665,7 @@ export function createDocsSearch(records: readonly DocsSearchSection[]): (query:
     hits.sort((left, right) =>
       right.inTitles - left.inTitles
       || Number(left.entry.record.indexed === false) - Number(right.entry.record.indexed === false)
+      || Number(left.entry.record.panel === true) - Number(right.entry.record.panel === true)
       || right.score - left.score
       || left.entry.title.length - right.entry.title.length
       || left.entry.order - right.entry.order)
