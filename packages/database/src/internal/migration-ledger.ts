@@ -224,19 +224,20 @@ export function matchHubMigrations(history: ReadonlyMap<string, readonly string[
   }
   for (const name of history.keys()) {
     const stem = nuxtHubMigrationName(name, dialect)
-    const exact = files.filter(({ tag }) => tag === stem)
+    const exact = files.filter(({ tag }) => tag === name.replace(/\.sql$/, ""))
     const preserved = exact.length ? exact : files.filter(({ tag }) => {
       const kept = folderTag.exec(tag)?.[1]
       return kept !== undefined && nuxtHubMigrationName(kept, dialect) === stem
     })
     const nuxtHub = preserved.length ? preserved : files.filter(file => file.name === `${stem}.sql`)
     const wrangler = wranglerTable && name.endsWith(".sql") ? files.filter(file => file.name === name) : []
-    const candidates = [...new Set([...nuxtHub, ...wrangler])]
-    if (!candidates.length) {
+    const found = [...new Set([...nuxtHub, ...wrangler])]
+    if (!found.length) {
       unmatched.push(name)
       continue
     }
-    if (candidates.every(({ tag }) => applied.has(tag))) continue
+    const candidates = wranglerTable && found.length > 1 ? found.filter(file => file.name === name || !history.has(file.name)) : found
+    if (!candidates.length || candidates.every(({ tag }) => applied.has(tag))) continue
     if (candidates.length > 1) {
       const folders = candidates.map(({ database, tag }) => `${database}/${tag}`).sort().join(", ")
       return { problem: `${listed(name)}, which matches more than one migration: ${folders}. Verify which SQL ran and give the row its exact migration folder name before retrying.` }

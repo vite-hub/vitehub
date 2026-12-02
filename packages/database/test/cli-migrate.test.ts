@@ -1162,6 +1162,47 @@ describe("vitehub database migrate with an existing migrations table", () => {
     }
   }, 60_000)
 
+  it.each(["SQLite", "D1"])("reads the rows that ViteHub wrote into a shared _hub_migrations table as complete on %s", async (host) => {
+    const project = await createProject()
+    const migrationsDir = project.database.migrationsDir
+    project.database.cloudflare = host === "D1"
+      ? { binding: "DB", databaseId: "database-id", http: true, migrationsDir, migrationsTable: "_hub_migrations" }
+      : { binding: "DB", migrationsDir, migrationsTable: "_hub_migrations" }
+    await folder(migrationsDir, "20260101000000_0001_seed", "CREATE TABLE seed (id integer);")
+    await folder(migrationsDir, "20260102000000_seed", "INSERT INTO seed (id) VALUES (1);")
+    const history = "CREATE TABLE seed (id integer); CREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE); INSERT INTO _hub_migrations (name) VALUES ('0000_0001_seed.sql'), ('0001_seed.sql');"
+    const d1 = host === "D1" ? await createFakeD1(project.rootDir, history) : undefined
+    if (!d1) await seedDatabase(project.rootDir, history)
+    try {
+      const [error, plan] = await readMigrationPlan(project.database, { env: d1 ? d1Env : process.env, fetch: d1?.fetch, projectRoot: project.rootDir })
+      expect(error).toBeUndefined()
+      expect(plan?.pending).toEqual([])
+    }
+    finally {
+      d1?.client.close()
+    }
+  }, 60_000)
+
+  it.each(["SQLite", "D1"])("matches a _hub_migrations row that names a folder with its dialect suffix on %s", async (host) => {
+    const project = await createProject()
+    const migrationsDir = project.database.migrationsDir
+    if (host === "D1") project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir }
+    await folder(migrationsDir, "20260101000000_0001_seed.sqlite", "CREATE TABLE seed (id integer);")
+    await folder(migrationsDir, "20260102000000_0001_seed", "INSERT INTO seed (id) VALUES (1);")
+    const history = "CREATE TABLE seed (id integer); CREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE); INSERT INTO _hub_migrations (name) VALUES ('20260101000000_0001_seed.sqlite');"
+    const d1 = host === "D1" ? await createFakeD1(project.rootDir, history) : undefined
+    if (!d1) await seedDatabase(project.rootDir, history)
+    try {
+      const [error, plan] = await readMigrationPlan(project.database, { env: d1 ? d1Env : process.env, fetch: d1?.fetch, projectRoot: project.rootDir })
+      expect(error).toBeUndefined()
+      expect(plan?.adopted).toEqual([{ from: "_hub_migrations", name: "20260101000000_0001_seed.sqlite" }])
+      expect(plan?.pending.map(migration => migration.name)).toEqual(["20260102000000_0001_seed"])
+    }
+    finally {
+      d1?.client.close()
+    }
+  }, 60_000)
+
   it.each(["SQLite", "D1"])("ignores a _hub_migrations row that matches more than one folder when the current ledger lists every folder on %s", async (host) => {
     const project = await createProject()
     const migrationsDir = project.database.migrationsDir

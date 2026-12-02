@@ -126,7 +126,7 @@ async function readLedger(client: LibsqlMigrationClient, databases: readonly Sta
   const known = new Set([...match.applied, ...renamed.keys()])
   const applied = new Set(known)
   for (const [index, database] of databases.entries()) {
-    const adopted = matchSqliteRecordedHistory(entries[index]!, known, tablesByDatabase[index]!.map(table => ({ names: recorded.get(table) ?? [], table })), () => database.sqliteHistory?.files ?? numberMigrationFolders(database.migrations.map(migration => migration.name)))
+    const adopted = matchSqliteRecordedHistory(entries[index]!, known, tablesByDatabase[index]!.map(table => ({ names: recorded.get(table) ?? [], table })), () => database.sqliteHistory?.files ?? numberMigrationFolders(database.migrations.map(migration => migration.name)), database.name, database.sqliteHistory?.table === hubMigrationsTable)
     if ("problem" in adopted) throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: adopted.problem })
     for (const name of adopted.keys()) applied.add(name)
   }
