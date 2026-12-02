@@ -931,7 +931,7 @@ describe("Provider Agent Driver", () => {
       runtime("pool-single", answered("pool-single"))
       const events: StreamEvent[] = []
       const output = async () => {
-        for await (const item of await adapter.stream!(context("pool-single") as never)) events.push(item)
+        for await (const item of await adapter.stream!(context("pool-single") as never) as AsyncIterable<StreamEvent>) events.push(item)
       }
       await expect(output()).rejects.toThrow("usage limit")
       expect(events.filter(item => item.type === "error")).toEqual([
