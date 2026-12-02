@@ -22,6 +22,8 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleSwitch from "./console-switch.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleTabs from "./console-tabs.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 // The thread panel brings the comment parts of `@vite-hub/ui`, so it loads when a section asks for it.
 const ConsoleCommentThread = defineAsyncComponent(() => import("./console-comment-thread.vue"));
@@ -184,7 +186,7 @@ onBeforeUnmount(() => controller?.abort());
 
 <template>
     <ConsoleSearch :agents-base="`${apiBase}/agents`" :definitions-base="definitionsBase" :kv-base="`${apiBase}/kv`" :search-base="`${apiBase}/search`" :sections-base="sectionsBase" />
-    <UDashboardPanel :id="`console-${details.id}`">
+    <ConsoleDashboardPanel :id="`console-${details.id}`">
       <template #header>
         <ConsolePageHeader :title="details.label" :toggle="false">
           <template #right>
@@ -196,10 +198,9 @@ onBeforeUnmount(() => controller?.abort());
         </ConsolePageHeader>
         <ConsolePageToolbar>
           <template v-if="filters.length" #tabs>
-            <UTabs
+            <ConsoleTabs
               :model-value="activeFilter?.id"
               :items="filterItems"
-              :content="false"
               class="w-max"
               aria-label="Filter"
               @update:model-value="choose(String($event))"
@@ -318,7 +319,7 @@ onBeforeUnmount(() => controller?.abort());
           <p class="mt-auto pt-4 text-xs text-muted"><ConsoleCodeText :text="view.notice" /></p>
         </div>
       </template>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
     <ConsoleConfirm
       v-model:open="askOpen"
       :title="asking ? `${asking.action.label}?` : ''"

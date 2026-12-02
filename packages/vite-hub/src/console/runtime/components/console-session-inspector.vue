@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { AgentInvocationInspector, invocationActivities, type AgentInvocationView } from "./invocation";
-import type { TabsItem } from "@nuxt/ui";
 import { Button } from "@ui-sdk/vue/button";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/vue/tabs";
 import { useElementSize } from "@vueuse/core";
@@ -18,6 +17,7 @@ import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMenu from "./console-menu.vue";
 import type { ConsoleMenuItem } from "./console-overlay";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleTabs, { type ConsoleTabsItem } from "./console-tabs.vue";
 
 const ConsoleFileTree = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.FileTree));
 const ConsolePatchDiff = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.PatchDiff));
@@ -110,7 +110,7 @@ const selectedDiffs = ref<number[]>([]);
 const diffPanel = ref<HTMLElement | null>(null);
 const { width: diffWidth } = useElementSize(diffPanel);
 const activeDiffTurn = ref<number | "all">("all");
-const diffTurnItems = computed<TabsItem[]>(() => [
+const diffTurnItems = computed<ConsoleTabsItem[]>(() => [
   { label: "All changes", value: "all" },
   ...diffs.value.map((_, index) => ({ label: `Turn ${index + 1}`, value: index })),
 ]);
@@ -159,7 +159,7 @@ const workspaceSources = computed(() => props.invocation.configuration?.workspac
   ?.map(source => source instanceof Object ? source.id : source)
   .join(" · "));
 const breadcrumbs = computed(() => selectedPath.value?.split("/") ?? []);
-type InspectorSurfaceItem = TabsItem & {
+type InspectorSurfaceItem = ConsoleTabsItem & {
   icon: string;
   kind: "file" | "view";
   path?: string;
@@ -745,11 +745,10 @@ function message(error: unknown) {
           {{ allDiffsSelected ? 'Clear selection' : 'Select all' }}
         </Button>
       </div>
-      <UTabs
+      <ConsoleTabs
         v-if="diffs.length > 1"
         v-model="activeDiffTurn"
         :items="diffTurnItems"
-        :content="false"
         aria-label="Diff turns"
         class="session-inspector__diff-turns"
       />

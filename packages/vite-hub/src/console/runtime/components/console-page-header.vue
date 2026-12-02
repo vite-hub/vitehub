@@ -3,6 +3,8 @@ import type { RouteLocationRaw } from "vue-router";
 import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleAppCrumb from "./console-app-crumb.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDashboardNavbar from "./console-dashboard-navbar.vue";
+import { useConsoleDashboard } from "./console-dashboard";
 
 /**
  * The header of every Console page: the sidebar button, the app, the pages above this one, the title, a quiet mono
@@ -29,16 +31,20 @@ withDefaults(defineProps<{
   /** Show the button that opens the section sidebar on small screens. Pages without a sidebar turn it off. */
   toggle?: boolean;
 }>(), { toggle: true, trail: () => [] });
+
+const dashboard = useConsoleDashboard();
 </script>
 
 <template>
-  <UDashboardNavbar
+  <ConsoleDashboardNavbar
     class="vitehub-page-header"
     :class="{ 'vitehub-page-header--sections': toggle }"
-    :ui="{ root: 'border-b border-default', left: 'self-stretch', right: 'gap-1.5', toggle: 'max-sm:hidden' }"
-    :toggle="toggle ? { 'aria-label': 'Open section navigation' } : false"
+    left-class="self-stretch"
+    :toggle="toggle"
+    toggle-label="Open section navigation"
+    toggle-class="max-sm:hidden"
   >
-    <template #leading="{ sidebarOpen, toggleSidebar }">
+    <template #leading>
       <span class="contents" :class="{ 'max-sm:hidden': toggle }">
         <ConsoleSidebarTrigger />
       </span>
@@ -48,8 +54,8 @@ withDefaults(defineProps<{
         type="button"
         class="vitehub-page-header__section-toggle inline-flex sm:hidden"
         :aria-label="`${title}, open section navigation`"
-        :aria-expanded="sidebarOpen?.value ?? false"
-        @click="toggleSidebar?.()"
+        :aria-expanded="dashboard.sidebarOpen.value"
+        @click="dashboard.toggleSidebar()"
       >
         <span class="truncate">{{ title }}</span>
         <Icon name="i-lucide-chevron-down" class="size-4 shrink-0 text-muted" aria-hidden="true" />
@@ -80,7 +86,7 @@ withDefaults(defineProps<{
     <template #right>
       <slot name="right" />
     </template>
-  </UDashboardNavbar>
+  </ConsoleDashboardNavbar>
 </template>
 
 <style>
@@ -123,11 +129,11 @@ withDefaults(defineProps<{
   scrollbar-width: none;
 }
 
-.vitehub-page-header__tabs > [data-slot="root"] {
+.vitehub-page-header__tabs > [data-slot="tabs"] {
   width: max-content;
 }
 
-.vitehub-page-header__tabs :is([data-slot="root"], [data-slot="list"], [data-slot="trigger"]) {
+.vitehub-page-header__tabs :is([data-slot="tabs"], [data-slot="tabs-list"], [data-slot="tabs-tab"]) {
   height: 100%;
 }
 
@@ -155,7 +161,7 @@ withDefaults(defineProps<{
     padding-inline: 0.25rem;
   }
 
-  .vitehub-page-header__tabs [data-slot="trigger"] [data-slot="leadingIcon"] {
+  .vitehub-page-header__tabs [data-slot="tabs-tab"] [data-slot="leadingIcon"] {
     display: none;
   }
 

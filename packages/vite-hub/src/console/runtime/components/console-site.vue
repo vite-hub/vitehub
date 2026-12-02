@@ -20,6 +20,8 @@ import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleRequestError } from "../client/request";
 import type { SiteGrant, SiteInvite, SiteSession } from "../client/site-access";
+import ConsoleAvatar from "./console-avatar.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 defineProps<{
   agentsBase: string;
@@ -239,7 +241,7 @@ onBeforeUnmount(() => {
     :search-base="searchBase"
     :sections-base="sectionsBase"
   />
-  <UDashboardPanel id="site">
+  <ConsoleDashboardPanel id="site">
     <ConsolePageHeader title="Site access" :toggle="false">
       <template #right>
         <Button data-variant="ghost" data-size="sm" data-compact @click="linkPhone"><Icon name="i-lucide-smartphone" data-slot="leadingIcon" /><span data-slot="label">Link phone</span></Button>
@@ -269,7 +271,7 @@ onBeforeUnmount(() => {
           </h2>
           <ul v-if="group.rows.length" class="divide-y divide-default rounded-lg border border-default">
             <li v-for="pass in group.rows" :key="pass.id" class="flex min-w-0 items-center gap-3 px-3 py-2.5">
-              <UAvatar :src="pass.person.image" :alt="pass.person.name" :text="consoleInitials(pass.person.name)" size="sm" />
+              <ConsoleAvatar :src="pass.person.image" :alt="pass.person.name" :text="consoleInitials(pass.person.name)" size="sm" />
               <span class="grid min-w-0 flex-1">
                 <span class="truncate text-[13px] font-medium text-highlighted">{{ pass.person.name }}</span>
                 <span class="text-pretty text-xs text-dimmed">{{ pass.device }}<template v-if="pass.kind === 'guest'"> · {{ grantSummary(pass.kind, pass.grants, grants) }}</template><span class="whitespace-nowrap sm:hidden"> · {{ lastUsed(pass, true) }}</span></span>
@@ -309,7 +311,7 @@ onBeforeUnmount(() => {
         </section>
       </div>
     </main>
-  </UDashboardPanel>
+  </ConsoleDashboardPanel>
 
   <ConsoleDialog v-model:open="inviteOpen" :title="invited ? `Invite for ${invited.name}` : 'Invite'" :description="invited ? undefined : 'They get the page tools you pick on the site. They never see the Console.'">
     <template #body>

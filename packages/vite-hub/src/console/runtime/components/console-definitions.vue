@@ -34,6 +34,9 @@ import ConsoleDialog from "./console-dialog.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleAvatar from "./console-avatar.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
+import ConsoleDashboardSidebar from "./console-dashboard-sidebar.vue";
 
 const props = defineProps<{
   agentsBase: string;
@@ -320,7 +323,7 @@ onBeforeUnmount(() => request?.abort());
 
 <template>
     <!-- Records list in the page table, so only Definition catalogs need a sidebar. -->
-    <UDashboardSidebar
+    <ConsoleDashboardSidebar
       v-if="catalogView"
       id="console-navigation"
       class="vitehub-console__nav"
@@ -333,7 +336,6 @@ onBeforeUnmount(() => request?.abort());
         title: itemsTitle,
         description: sectionDetails.description,
       }"
-      :ui="{ body: 'gap-0 overflow-hidden p-0' }"
       resizable
     >
       <template #header="{ collapsed }">
@@ -398,7 +400,7 @@ onBeforeUnmount(() => request?.abort());
            />
         </nav>
       </template>
-    </UDashboardSidebar>
+    </ConsoleDashboardSidebar>
 
     <ConsoleSearch
       :agents-base="agentsBase"
@@ -408,7 +410,7 @@ onBeforeUnmount(() => request?.abort());
       :sections-base="sectionsBase"
     />
 
-    <UDashboardPanel
+    <ConsoleDashboardPanel
       :id="`${section}-definition`"
     >
       <ConsolePageHeader :title="(catalogView && selectedEntry?.id) || sectionDetails.label" :toggle="catalogView">
@@ -600,7 +602,7 @@ onBeforeUnmount(() => request?.abort());
           </p>
         </main>
       </div>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
     <ConsoleDialog
       v-if="!catalogView"
       v-model:open="recordOpen"
@@ -646,7 +648,7 @@ onBeforeUnmount(() => request?.abort());
           <ConsoleSection v-if="selectedRecord.activity?.length" :level="3" title="Activity" :count="selectedRecord.activity.length">
             <ol class="grid gap-4">
               <li v-for="(entry, index) in selectedRecord.activity" :key="index" class="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3 gap-y-0.5">
-                <UAvatar :text="consoleInitials(entry.author)" :alt="entry.author" size="xs" class="row-span-2" />
+                <ConsoleAvatar :text="consoleInitials(entry.author)" :alt="entry.author" size="xs" class="row-span-2" />
                 <p class="flex min-w-0 items-baseline gap-2">
                   <span class="truncate text-[13px] font-medium text-highlighted">{{ entry.author }}</span>
                   <span class="shrink-0 text-xs text-muted"><ConsoleRelativeTime :value="entry.at" /></span>

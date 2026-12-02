@@ -42,6 +42,9 @@ import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleDocumentCollection, ConsoleDocumentPage, ConsoleDocumentPublishExpectation, ConsoleDocumentsClient, ConsoleDocumentSummary, ConsoleListState } from "../client/documents";
 import type { ConsoleDocumentSetup } from "../definitions";
+import ConsoleBadge from "./console-badge.vue";
+import ConsoleAlert from "./console-alert.vue";
+import ConsoleTabs from "./console-tabs.vue";
 
 const props = defineProps<{
   changes: number;
@@ -355,7 +358,7 @@ onBeforeUnmount(() => {
         >
           <Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" />
           <span data-slot="label">Publish</span>
-          <UBadge size="sm" class="tabular-nums"><RollNumber :value="pendingChanges" /></UBadge>
+          <ConsoleBadge size="sm" class="tabular-nums"><RollNumber :value="pendingChanges" /></ConsoleBadge>
         </Button>
         <template #content>
           <div class="grid max-w-72 gap-3 p-3">
@@ -378,10 +381,9 @@ onBeforeUnmount(() => {
   <ConsolePageToolbar>
     <!-- The state tabs scroll on a phone, so a focused tab scrolls into view. -->
     <template #tabs>
-      <UTabs
+      <ConsoleTabs
         v-model="state"
         :items="stateTabs"
-        :content="false"
         class="w-max"
         aria-label="Filter by state"
         :aria-busy="!page && loading"
@@ -456,7 +458,7 @@ onBeforeUnmount(() => {
 
   <p class="sr-only" role="status">{{ publishing ? 'Publishing changes…' : loading ? 'Loading documents…' : error ? 'Documents could not be loaded.' : `${page?.total ?? 0} documents` }}</p>
   <div class="flex min-h-0 flex-1 flex-col overflow-y-auto" :aria-busy="loading || loadingMore || publishing">
-    <UAlert
+    <ConsoleAlert
       v-if="publishProblem"
       class="m-4"
       :color="publishProblem.color"

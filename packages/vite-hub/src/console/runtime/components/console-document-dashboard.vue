@@ -250,16 +250,18 @@ async function publishAll(): Promise<void> {
       <ConsoleState v-if="failed" class="py-6" :error="error" title="Couldn't load the dashboard" :retry="() => emit('reload')" />
 
       <!-- Counts: the numbers lead and the labels follow quietly. -->
-      <UCard v-else as="section" aria-label="Documents by state">
-        <ConsoleStatGrid :items="stats" size="lg" :columns="4">
-          <template #label="{ item }"><Status :tone="consoleDocumentStateColor(item.state)" :label="item.label" /></template>
-          <template #value="{ item }">
-            <!-- The height of the 24px count, so the card keeps its height when the counts arrive. -->
-            <div v-if="firstLoad" data-slot="skeleton" aria-hidden="true" class="my-1 h-6 w-10" />
-            <span v-else :class="item.value ? '' : 'text-dimmed'">{{ item.value }}</span>
-          </template>
-        </ConsoleStatGrid>
-      </UCard>
+      <section v-else aria-label="Documents by state" class="divide-y divide-default overflow-hidden rounded-lg bg-default ring ring-default">
+        <div data-slot="body" class="p-4 sm:p-4">
+          <ConsoleStatGrid :items="stats" size="lg" :columns="4">
+            <template #label="{ item }"><Status :tone="consoleDocumentStateColor(item.state)" :label="item.label" /></template>
+            <template #value="{ item }">
+              <!-- The height of the 24px count, so the card keeps its height when the counts arrive. -->
+              <div v-if="firstLoad" data-slot="skeleton" aria-hidden="true" class="my-1 h-6 w-10" />
+              <span v-else :class="item.value ? '' : 'text-dimmed'">{{ item.value }}</span>
+            </template>
+          </ConsoleStatGrid>
+        </div>
+      </section>
 
       <div class="grid grid-cols-1 items-start gap-8" :class="failed ? undefined : 'lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]'">
         <div class="grid grid-cols-1 gap-8">

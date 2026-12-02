@@ -1,5 +1,6 @@
-import type { ChainedCommands, Editor } from "@tiptap/core";
-import { NodeSelection } from "@tiptap/pm/state";
+import type { ChainedCommands, Command, Editor } from "@tiptap/core";
+import { Fragment } from "@tiptap/pm/model";
+import { NodeSelection, Selection } from "@tiptap/pm/state";
 
 /**
  * What an editor menu item asks for. `kind` names the handler that runs it, and the other fields are its arguments:
@@ -39,7 +40,6 @@ function isNodeTypeSelected(editor: Editor, types: string[]): boolean {
 
 const hasExtension = (editor: Editor, name: string): boolean => editor.extensionManager.extensions.some(extension => extension.name === name);
 
-// Text blocks take no formatting while an image is selected or the caret is in inline code.
 const blocked = (editor: Editor): boolean => isNodeTypeSelected(editor, ["image"]) || editor.isActive("code");
 
 function blockHandler(name: string, toggle: (chain: ChainedCommands) => ChainedCommands, can: (editor: Editor) => boolean): EditorHandler {
@@ -53,15 +53,53 @@ function blockHandler(name: string, toggle: (chain: ChainedCommands) => ChainedC
 
 const listItemTypes = ["bulletList", "orderedList"] as const;
 
+function selectedTaskList(selection: Selection) {
+  if (selection instanceof NodeSelection && selection.node.type.name === "taskList") {
+    return { list: selection.node, from: selection.from, first: 0, end: selection.node.childCount };
+  }
+  const { $from, $to } = selection;
+  const range = $from.blockRange($to, node => node.type.name === "taskList");
+  if (!range) return;
+  return { list: range.parent, from: $from.before(range.depth), first: range.startIndex, end: range.endIndex };
+}
+
+function convertTasks(type: (typeof listItemTypes)[number]): Command {
+  return ({ tr, dispatch, state }) => {
+    const tasks = selectedTaskList(tr.selection);
+    if (!tasks) return false;
+    const { list, from, first, end } = tasks;
+    const items = list.content.content;
+    const { listItem, [type]: targetList } = state.schema.nodes;
+    if (!listItem || !targetList) return false;
+    const selected = items.slice(first, end);
+    if (!selected.length || selected.some(item => !listItem.validContent(item.content))) return false;
+    const before = first ? list.copy(Fragment.from(items.slice(0, first))) : null;
+    const after = end < items.length ? list.copy(Fragment.from(items.slice(end))) : null;
+    const converted = targetList.create(null, selected.map(item => listItem.create(null, item.content)));
+    const replacement = Fragment.from([...(before ? [before] : []), converted, ...(after ? [after] : [])]);
+    const $from = tr.doc.resolve(from);
+    const index = $from.index();
+    if (!$from.parent.canReplace(index, index + 1, replacement)) return false;
+    if (dispatch) {
+      tr.replaceWith(from, from + list.nodeSize, replacement);
+      const lastItemEnd = from + (before?.nodeSize ?? 0) + converted.nodeSize - 2;
+      tr.setSelection(Selection.findFrom(tr.doc.resolve(lastItemEnd), -1, true) ?? tr.selection);
+    }
+    return true;
+  };
+}
+
 function listHandler(type: (typeof listItemTypes)[number]): EditorHandler {
   const toggle = (chain: ChainedCommands) => (type === "bulletList" ? chain.toggleBulletList() : chain.toggleOrderedList());
   const inAnyList = (editor: Editor) => listItemTypes.some(name => hasExtension(editor, name) && editor.isActive(name));
   return {
-    canExecute: editor => (type === "bulletList" ? editor.can().toggleBulletList() : editor.can().toggleOrderedList()) || editor.isActive("listItem") || inAnyList(editor),
+    canExecute: editor => selectedTaskList(editor.state.selection)
+      ? editor.can().command(convertTasks(type))
+      : (type === "bulletList" ? editor.can().toggleBulletList() : editor.can().toggleOrderedList()) || editor.isActive("listItem") || inAnyList(editor),
     execute: (editor) => {
       const { selection } = editor.state;
       let chain = editor.chain().focus();
-      // A block selected by the block handle turns into a list with its text selected.
+      if (selectedTaskList(selection)) return chain.command(convertTasks(type)).selectTextblockEnd();
       if (selection instanceof NodeSelection) {
         const first = selection.node.firstChild?.firstChild;
         const last = selection.node.lastChild?.lastChild;
@@ -83,7 +121,6 @@ function listHandler(type: (typeof listItemTypes)[number]): EditorHandler {
   };
 }
 
-// The block at `pos`, which the block menu acts on, with its position.
 function blockAt(editor: Editor, item: EditorItem) {
   const node = item.pos == null ? null : editor.state.doc.nodeAt(item.pos);
   return node && item.pos != null ? { node, pos: item.pos } : undefined;
@@ -128,7 +165,10 @@ export function createEditorHandlers(): EditorHandlers {
       canExecute: (editor, { level = 1 }) => editor.can().toggleHeading({ level }),
       execute: (editor, { level = 1 }) => editor.chain().focus().toggleHeading({ level }),
       isActive: (editor, item) => editor.isActive("heading", { level: item.level }),
-      isDisabled: blocked,
+      isDisabled: (editor) => {
+        const { selection } = editor.state;
+        return (selection instanceof NodeSelection && selection.node.type.name === "image") || editor.isActive("code");
+      },
     },
     paragraph: blockHandler("paragraph", chain => chain.setParagraph(), editor => editor.can().setParagraph()),
     blockquote: blockHandler("blockquote", chain => chain.toggleBlockquote(), editor => editor.can().toggleBlockquote()),
@@ -188,12 +228,15 @@ export function mapEditorItems(editor: Editor, items: EditorMenuEntry[] | Editor
     const mappedChildren = children?.length ? (Array.isArray(children[0]) ? (children as EditorMenuEntry[][]).map(map) : map(children as EditorMenuEntry[])) : undefined;
     const handler = entry.kind ? all[entry.kind] : undefined;
     if (!handler) return { ...rest, children: mappedChildren };
+    const disabled = () => !editor.isEditable || Boolean(handler.isDisabled?.(editor, entry)) || !handler.canExecute(editor, entry);
     return {
       ...rest,
       active: handler.isActive(editor, entry),
       children: mappedChildren,
-      disabled: Boolean(handler.isDisabled?.(editor, entry)) || !handler.canExecute(editor, entry),
-      onSelect: () => void handler.execute(editor, entry).run(),
+      disabled: disabled(),
+      onSelect: () => {
+        if (!disabled()) handler.execute(editor, entry).run();
+      },
     };
   });
   return items.length && Array.isArray(items[0]) ? (items as EditorMenuEntry[][]).map(map) : map(items as EditorMenuEntry[]);

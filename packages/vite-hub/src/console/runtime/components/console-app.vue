@@ -23,7 +23,7 @@ import {
   resolveConsoleAgentRows,
 } from "./console-agent-list";
 
-import type { CommandPaletteItem } from "@nuxt/ui";
+import type { ConsoleCommand } from "../client/command-search";
 import type {
   AgentInvocationConfiguration,
   AgentInvocationListItem,
@@ -57,12 +57,15 @@ import ConsoleUsage from "./console-usage.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsolePopover from "./console-popover.vue";
+import ConsoleCommandList from "./console-command-list.vue";
 import { formatConsoleUsageCost } from "./console-usage-model";
 import { refreshCapabilityFilteredInvocations, useConsoleSessionBootstrap } from "./console-session-bootstrap";
 import "./console-session.css";
 import ConsoleTooltip from "./console-tooltip.vue";
 import "./invocation/invocation.css";
 import ConsoleDialog from "./console-dialog.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
+import ConsoleDashboardSidebar from "./console-dashboard-sidebar.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -331,7 +334,7 @@ const agentRows = computed(() =>
   resolveConsoleAgentRows(agentNames.value, selectedAgentName.value, showAllAgents.value),
 );
 // Search shows the same New chat action as the sidebar button.
-const searchActions = computed<CommandPaletteItem[]>(() =>
+const searchActions = computed<ConsoleCommand[]>(() =>
   newChatTargetName.value
     ? [{
         description: `Start a session with ${newChatTargetName.value}`,
@@ -367,6 +370,7 @@ const selectedSessionFilters = computed(() =>
     .flatMap((group) => group.items)
     .filter((item) => item.value === (item.kind === "capability" ? selectedCapabilityId.value : selectedTriggeredBy.value)),
 );
+const selectedSessionFilterIds = computed(() => selectedSessionFilters.value.map((item) => item.id));
 const routeInvocation = computed(() => {
   const value = route.params.invocation;
   return Array.isArray(value) ? value[0] : value;
@@ -707,8 +711,8 @@ function selectTriggeredBy(triggeredBy?: string): void {
 }
 
 /** Each group holds one value: a checked item replaces the other item of its group, and unchecking clears it. */
-function updateSessionFilters(value: SessionFilterItem | SessionFilterItem[]): void {
-  const items = Array.isArray(value) ? value : [value];
+function updateSessionFilters(ids: string[]): void {
+  const items = sessionFilterGroups.value.flatMap((group) => group.items).filter((item) => ids.includes(item.id));
   const previous = new Set(selectedSessionFilters.value.map((item) => item.id));
   const added = items.find((item) => !previous.has(item.id));
   if (added?.kind === "capability") return selectCapability(added.value);
@@ -1060,22 +1064,19 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <UDashboardSidebar
+    <ConsoleDashboardSidebar
       v-if="!isUsageRoute"
       id="agent-sessions"
-      class="vitehub-console__sessions"
+      class="vitehub-console__sessions md:flex"
       v-model:open="sessionsOpen"
       :default-size="16"
       :min-size="13"
       :max-size="26"
       :menu="{ title: 'Agent sessions', description: 'Browse read-only Agent Invocations.' }"
-      :ui="{
-        root: 'md:flex',
-        header: 'p-0',
-        body: 'gap-0 overflow-hidden p-0',
-        content: 'md:hidden w-[calc(100vw-0.75rem)] max-w-none',
-        overlay: 'md:hidden',
-      }"
+      header-class="flex h-(--ui-header-height) shrink-0 items-center gap-1.5 p-0"
+      menu-header-class="flex h-(--ui-header-height) shrink-0 items-center gap-1.5 p-0 sm:px-6"
+      menu-class="md:hidden w-[calc(100vw-0.75rem)] max-w-none"
+      menu-backdrop-class="md:hidden"
       resizable
     >
       <template #header>
@@ -1106,9 +1107,14 @@ onBeforeUnmount(() => {
               data-size="xs"
               data-square
             >
-              <UChip as="span" :show="activeFilterCount > 0" color="neutral" size="sm">
+              <span class="relative inline-flex shrink-0 items-center justify-center">
                 <Icon name="i-lucide-funnel" class="size-4" />
-              </UChip>
+                <span
+                  v-if="activeFilterCount > 0"
+                  aria-hidden="true"
+                  class="absolute top-0 right-0 h-[7px] min-w-[7px] translate-x-1/2 -translate-y-1/2 rounded-full bg-inverted ring ring-bg"
+                />
+              </span>
             </Button>
             <template #content>
               <!-- A select panel like GitHub's filters: search, then one checked value per group. -->
@@ -1142,17 +1148,13 @@ onBeforeUnmount(() => {
                 title="No filter values yet"
                 description="Sessions record their Capabilities and who triggered them."
                />
-              <UCommandPalette
+              <ConsoleCommandList
                 v-else
-                by="id"
-                :close="false"
                 :groups="sessionFilterGroups"
-                :model-value="selectedSessionFilters"
-                multiple
+                :model-value="selectedSessionFilterIds"
+                label="Filter values"
                 placeholder="Filter values…"
-                selected-icon="i-lucide-check"
-                size="sm"
-                :ui="{ content: 'max-h-72' }"
+                content-class="max-h-72"
                 @update:model-value="updateSessionFilters"
               />
             </template>
@@ -1325,7 +1327,7 @@ onBeforeUnmount(() => {
         </template>
       </template>
 
-    </UDashboardSidebar>
+    </ConsoleDashboardSidebar>
 
     <ConsoleSearch
       :actions="searchActions"
@@ -1340,7 +1342,7 @@ onBeforeUnmount(() => {
 
     <ConsoleUsage v-if="isUsageRoute" :base="usageBase" @open-sessions="openSessionsFromUsage" />
 
-    <UDashboardPanel
+    <ConsoleDashboardPanel
       v-else
       id="chat-session"
       class="vitehub-console__session-panel"
@@ -1496,7 +1498,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </template>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
 </template>
 
 <style>

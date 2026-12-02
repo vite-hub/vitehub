@@ -18,6 +18,9 @@ import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleBadge from "./console-badge.vue";
+import ConsoleAvatar from "./console-avatar.vue";
+import ConsoleTabs from "./console-tabs.vue";
 
 /**
  * One MCP connection: who it is signed in as, its server and grant, and its tools, resources, prompts, and server
@@ -165,14 +168,14 @@ async function disconnect(): Promise<void> {
     <section class="shrink-0" aria-label="Connection">
       <div class="vitehub-console-page grid grid-cols-1 gap-4 !pb-4">
         <div class="flex min-w-0 items-center gap-3">
-          <UAvatar :src="connection.identity?.picture" :alt="account.primary" :text="consoleInitials(account.primary)" size="lg" />
+          <ConsoleAvatar :src="connection.identity?.picture" :alt="account.primary" :text="consoleInitials(account.primary)" size="lg" />
           <div class="min-w-0 flex-1">
             <p class="truncate text-sm font-semibold text-highlighted">{{ account.primary }}</p>
             <p v-if="account.secondary" class="truncate text-xs text-muted">{{ account.secondary }}</p>
           </div>
-          <UBadge :color="status.color" size="sm" class="shrink-0">
+          <ConsoleBadge :color="status.color" size="sm" class="shrink-0">
             <Status :tone="status.color" :label="status.label" />
-          </UBadge>
+          </ConsoleBadge>
         </div>
         <ConsoleStatGrid :items="facts" :columns="4" label="Connection facts">
           <template #value="{ item }"><span :class="item.mono ? 'font-mono text-xs' : ''">{{ item.value }}</span></template>
@@ -190,7 +193,7 @@ async function disconnect(): Promise<void> {
     <div class="shrink-0 border-b border-default">
       <div class="-mb-px overflow-x-auto pb-px">
         <div class="max-w-[78rem] px-2 sm:px-4">
-          <UTabs v-model="activeTab" :items="tabs" :content="false" aria-label="Connection views" class="w-max min-w-full" />
+          <ConsoleTabs v-model="activeTab" :items="tabs" aria-label="Connection views" class="w-max min-w-full" />
         </div>
       </div>
     </div>

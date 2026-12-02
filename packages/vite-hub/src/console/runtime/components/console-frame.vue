@@ -2,6 +2,7 @@
 import type { ConsoleSectionId } from "../sections";
 import ConsoleRail from "./console-rail.vue";
 import ConsoleToaster from "./console-toaster.vue";
+import ConsoleDashboardGroup from "./console-dashboard-group.vue";
 
 defineProps<{
   /** Section that the current page shows. Leave it unset on the Overview. */
@@ -12,14 +13,14 @@ defineProps<{
 
 <template>
   <!-- Local storage keeps the sizes of section sidebars across reloads; the cookie storage needs Nuxt to persist. -->
-  <UDashboardGroup class="vitehub-console" unit="rem" storage="local" storage-key="vitehub-console-v2">
+  <ConsoleDashboardGroup class="vitehub-console" unit="rem" storage-key="vitehub-console-v2">
     <ConsoleRail :active="active" :sections-base="sectionsBase" />
     <!-- Every page has a skip target, including pages without a main landmark or heading. -->
     <span id="vitehub-console-content" class="sr-only" tabindex="-1">Page content</span>
     <slot />
     <!-- Console toasts render here, apart from the toaster of a host app. -->
     <ConsoleToaster />
-  </UDashboardGroup>
+  </ConsoleDashboardGroup>
 </template>
 
 <style>

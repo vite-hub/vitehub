@@ -33,6 +33,7 @@ import {
   consoleMountPath,
 } from "../console-route";
 import { consoleSectionRouteName, describeConsoleSectionRoutes, isConsoleSectionId } from "../sections";
+import ConsoleIcon from "../components/console-icon.vue";
 import App from "./app.vue";
 import { consoleAccountViewsKey } from "./account-views";
 import { browserConsoleChunkHost, consoleProjectChunkHref, installConsoleRouterChunkRecovery } from "./chunk-recovery";
@@ -536,7 +537,7 @@ const app = createApp(App, { sectionsBase })
   .provide(consoleAccountViewsKey, accountViews)
   .use(router)
   .use(ui, { router: () => router.currentRoute.value })
-  .use(createViteHubUI({ components: consoleNuxtUIComponents, icons: vitehubTheme.icons }));
+  .use(createViteHubUI({ components: { ...consoleNuxtUIComponents, UIcon: ConsoleIcon }, icons: vitehubTheme.icons }));
 // An app that opened from the device renders its first page in the first frame: the router loads the code of the page,
 // usually from the HTTP cache, before the mount. A page whose code takes more than 1 second mounts in the frame, which
 // says that the Console is opening.

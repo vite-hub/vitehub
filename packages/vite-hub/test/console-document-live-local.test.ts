@@ -88,7 +88,7 @@ const ConsoleMenu = defineComponent({
 })
 const stubs = {
   ConsolePageHeader: { template: "<header><slot name='right' /></header>" },
-  UAlert: { props: ["title", "description"], template: "<div>{{ title }}<slot name='description'>{{ description }}</slot><slot name='actions' /></div>" },
+  ConsoleAlert: { props: ["title", "description"], template: "<div>{{ title }}<slot name='description'>{{ description }}</slot><slot name='actions' /></div>" },
   Status: { props: ["label"], template: "<span><slot>{{ label }}</slot></span>" },
   StatusIndicator: { template: "<span />" },
   StatusLabel: { template: "<span><slot /></span>" },
@@ -96,7 +96,6 @@ const stubs = {
   ConsoleMenu,
   ConsoleDialog: true,
   ConsoleTooltip: { template: "<slot />" },
-  UFieldGroup: { template: "<slot />" },
 }
 
 const wrappers: Array<{ unmount(): void }> = []

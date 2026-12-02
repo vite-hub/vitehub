@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { mapEditorItems, createHandlers } from "@nuxt/ui/utils/editor";
 import { Extension } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
@@ -7,8 +6,17 @@ import { Placeholder } from "@tiptap/extensions";
 import { Plugin } from "@tiptap/pm/state";
 import { EditorContent, nodeViewProps, useEditor, VueNodeViewRenderer } from "@tiptap/vue-3";
 import { Button } from "@ui-sdk/vue/button";
+import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuTrigger } from "@ui-sdk/vue/menu";
 import { createContentEditorCodec } from "@vite-hub/content/editor";
 import { useCopy } from "@vite-hub/ui";
+import {
+  createEditorHandlers,
+  EditorDragHandle,
+  editorHandlersKey,
+  EditorSuggestionMenu,
+  EditorToolbar,
+  mapEditorItems,
+} from "@vite-hub/ui/editor";
 import { computed, defineComponent, h, markRaw, onBeforeUnmount, provide, ref, shallowRef, watch } from "vue";
 
 import {
@@ -29,54 +37,36 @@ import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsolePopover from "./console-popover.vue";
 
-import type { EditorCustomHandlers, EditorToolbarItem } from "@nuxt/ui";
 import type { Editor, JSONContent } from "@tiptap/vue-3";
+import type { EditorHandlers, EditorItem, EditorSuggestionMenuItem, EditorToolbarItem } from "@vite-hub/ui/editor";
 import type { ConsoleMediaItem, ConsoleMediaPicker } from "../client/media";
 import type { ConsoleDocumentComponent } from "../definitions";
 import type * as Y from "yjs";
 import ConsoleMenu from "./console-menu.vue";
 import type { ConsoleMenuItem } from "./console-overlay";
 
-/**
- * The document body: a block editor over Markdown. Comark is the document model, so Markdown and Comark components
- * round-trip; Nuxt UI provides the bubble toolbar, the block handle, and the `/` menu. Selecting text shows formatting,
- * hovering a block shows ⋮⋮ (move, turn into, duplicate, delete) and + (insert below), and `/` inserts blocks, images,
- * and the collection's components. The editor writes Markdown to `v-model` and never rewrites a body nobody changed.
- * With `live`, the body is the `body` fragment of a Realtime room instead: Yjs owns the content and the undo history,
- * other people show as carets, and the room saves the draft. The schema comes from the same Content functions as the
- * server codec, so both read the room alike.
- */
 const props = defineProps<{
-  /** False while another view, such as Source, edits the same Markdown. The editor reloads the model when it returns. */
   active?: boolean;
   collection: string;
   components?: readonly ConsoleDocumentComponent[];
   disabled?: boolean;
   documentId?: string;
   label?: string;
-  /** The live room to bind instead of `v-model`. Read once: mount the editor again for another room. */
   live?: { document: Y.Doc, provider: { awareness: unknown }, user: { color: string, id: string, name: string } };
 }>();
 
 const emit = defineEmits<{
-  /** The body changed, in a live room too, where `v-model` does not follow it. Read it with `markdown()`. */
   change: [];
-  /** Headings of the body, for an outline. `pos` scrolls to one with `scrollTo()`. */
   outline: [headings: Array<{ id: string, level: number, pos: number, text: string }>];
 }>();
 
 const model = defineModel<string>({ required: true });
 const toast = useConsoleToast();
-// The block menu has no button to show the check, so a toast confirms the copy.
 const clipboard = useCopy();
 const lossy = ref<string>();
-// Mirrors `editor.isEditable`, which is not reactive.
 const editable = ref(Boolean(props.live) && !props.disabled);
 const hydrating = ref(!props.live);
-// The last Markdown this component wrote or loaded, so an incoming value that matches it is not applied back.
 let written = model.value;
-// The Markdown as loaded and what the editor serializes it to. An unchanged document writes back the loaded text, so
-// canonical formatting never shows up as an edit.
 let loaded = model.value;
 let canonical: string | undefined;
 let loading = 0;
@@ -99,7 +89,6 @@ const componentView = VueNodeViewRenderer(defineComponent({
   },
 }));
 
-// Media: a provided picker, such as a Blob media library, or the editor's own dialog.
 const providedPicker = useConsoleMediaPicker();
 const dialog = ref<InstanceType<typeof ConsoleMediaDialog>>();
 const picker: ConsoleMediaPicker = providedPicker ?? { pick: request => dialog.value?.pick(request) ?? Promise.resolve([]) };
@@ -126,7 +115,6 @@ async function insertImages(files: File[], at?: number): Promise<void> {
   else chain.insertContentAt(at, images).run();
 }
 
-// Paste and drop of image files go through the media picker instead of embedding the files.
 const mediaDrop = Extension.create({
   name: "vitehubMediaDrop",
   addProseMirrorPlugins() {
@@ -194,7 +182,6 @@ function flush(): Promise<void> {
   if (!flushing) {
     flushing = writeMarkdown().finally(() => {
       flushing = undefined;
-      // An edit may have arrived while the preceding snapshot was being serialized.
       if (pending) void flush();
     });
   }
@@ -219,7 +206,6 @@ function schedule(): void {
   pending = setTimeout(() => void flush(), 120);
 }
 
-/** Writes pending rich-text edits to the model now, for example before a save. A live room saves on its own. */
 async function commit(): Promise<void> {
   if (live || (!pending && !flushing)) return;
   committing++;
@@ -233,7 +219,6 @@ async function commit(): Promise<void> {
   }
 }
 
-/** Loads through the same Comark UI codec as a live room, without creating an edit. */
 async function load(markdown: string): Promise<void> {
   const instance = editor.value;
   if (!instance) return;
@@ -293,7 +278,6 @@ watch(() => props.active, (active) => {
     pending = undefined;
     return;
   }
-  // A live room owns the body, so the model never reloads it.
   if (live) return;
   if (model.value !== loaded) void load(model.value);
 });
@@ -305,7 +289,6 @@ function setEditable(): void {
 
 watch(() => props.disabled, setEditable);
 
-// Outline: headings with their position, published after edits settle.
 let outlineTimer: ReturnType<typeof setTimeout> | undefined;
 function publishOutline(): void {
   const instance = editor.value;
@@ -322,7 +305,6 @@ function scheduleOutline(): void {
   outlineTimer = setTimeout(publishOutline, 250);
 }
 
-/** Scrolls a block into view and puts the cursor at its start. */
 function scrollTo(pos: number): void {
   const instance = editor.value;
   if (!instance) return;
@@ -331,7 +313,6 @@ function scrollTo(pos: number): void {
   instance.chain().focus().setTextSelection(pos + 1).run();
 }
 
-/** Focuses the body, at its start by default, as Enter in the title does. */
 function focus(position: "end" | "start" = "start"): void {
   editor.value?.chain().focus(position).run();
 }
@@ -344,14 +325,12 @@ onBeforeUnmount(() => {
   clearTimeout(sectionTimer);
 });
 
-/** The body as Markdown now, such as the live room body for a preview. Null while it cannot serialize. */
 async function markdown(): Promise<string | null> {
   return hydrating.value || lossy.value ? null : await getMarkdown();
 }
 
 defineExpose({ commit, focus, markdown, scrollTo });
 
-// Editor handlers: Nuxt UI's, plus tables, images through the media picker, and collection components.
 function replaceEmptyBlock(instance: Editor, content: JSONContent) {
   const { $from } = instance.state.selection;
   const empty = $from.depth > 0 && $from.parent.type.name === "paragraph" && $from.parent.content.size === 0;
@@ -363,8 +342,8 @@ function replaceEmptyBlock(instance: Editor, content: JSONContent) {
 const customHandlers = {
   component: {
     canExecute: () => true,
-    execute: (instance: Editor, item?: { component?: string }) => {
-      const component = item?.component ? definitions.get(item.component) : undefined;
+    execute: (instance: Editor, item: EditorItem & { component?: string }) => {
+      const component = item.component ? definitions.get(item.component) : undefined;
       if (!component) return instance.chain();
       const attrs = { name: component.name, props: consoleComponentDefaults(component) };
       if (component.kind === "inline") return instance.chain().focus().insertContent({ attrs, content: [{ text: component.label, type: "text" }], type: "comarkInline" });
@@ -385,47 +364,48 @@ const customHandlers = {
     execute: (instance: Editor) => instance.chain().focus().insertTable({ cols: 3, rows: 3, withHeaderRow: true }),
     isActive: (instance: Editor) => instance.isActive("table"),
   },
-} satisfies EditorCustomHandlers;
-const handlers = computed(() => ({ ...createHandlers(), ...customHandlers }));
-provide("editorHandlers", handlers);
+} satisfies EditorHandlers;
+const handlers = computed<EditorHandlers>(() => ({ ...createEditorHandlers(), ...customHandlers }));
+provide(editorHandlersKey, handlers);
 
-const slashItems = computed(() => consoleSlashGroups(components.value));
+const slashItems = computed(() => consoleSlashGroups(components.value).map(group => group.map((item): EditorSuggestionMenuItem =>
+  "type" in item
+    ? { ...item, class: "flex w-full items-center px-2 pt-1.5 pb-1 text-xs font-medium text-muted" }
+    : { ...item, class: "relative flex h-8 w-full items-center gap-1.5 rounded-md px-2 text-[13px] text-default outline-none select-none data-disabled:cursor-not-allowed data-disabled:opacity-75 data-highlighted:bg-elevated/50 data-highlighted:text-highlighted" })));
 
-// Bubble toolbar: Turn into first, then marks and link (Notion, Linear).
+type ConsoleEditorItem = EditorItem & { icon: string, label: string };
+function editorMenuItem(instance: Editor, item: ConsoleEditorItem): ConsoleMenuItem {
+  const [action] = mapEditorItems(instance, [item], handlers.value);
+  return { ...item, active: action?.active, disabled: action?.disabled, onSelect: action?.onSelect };
+}
+
 const turnInto = consoleTurnIntoItems.map(item => ({ ...item }));
+const turnIntoItems = (instance: Editor) => turnInto.map(item => editorMenuItem(instance, item));
+const currentBlock = (instance: Editor): ConsoleEditorItem =>
+  turnInto.find(item => handlers.value[item.kind]?.isActive(instance, item)) ?? { icon: "i-lucide-pilcrow", label: "Text" };
 const bubbleItems = computed(() => [
-  [{
-    activeColor: "neutral",
-    activeVariant: "ghost",
-    content: { align: "start" },
-    items: [{ label: "Turn into", type: "label" }, ...turnInto],
-    label: "Text",
-    // Inside the bubble, so focus in the menu keeps the bubble open.
-    portal: false,
-    tooltip: { text: "Turn into" },
-    trailingIcon: "i-lucide-chevron-down",
-    // Opaque: a blurred menu inside the blurred bubble cannot blur the page behind both.
-    ui: { content: "bg-default backdrop-blur-none" },
-  }],
+  [{ slot: "turn-into" }],
   [
     { "aria-label": "Bold", icon: "i-lucide-bold", kind: "mark", mark: "bold", tooltip: { kbds: ["meta", "b"], text: "Bold" } },
     { "aria-label": "Italic", icon: "i-lucide-italic", kind: "mark", mark: "italic", tooltip: { kbds: ["meta", "i"], text: "Italic" } },
     { "aria-label": "Strikethrough", icon: "i-lucide-strikethrough", kind: "mark", mark: "strike", tooltip: { kbds: ["meta", "shift", "s"], text: "Strikethrough" } },
     { "aria-label": "Inline code", icon: "i-lucide-code", kind: "mark", mark: "code", tooltip: { kbds: ["meta", "e"], text: "Inline code" } },
   ],
-  [{ "aria-label": "Link", icon: "i-lucide-link", slot: "link" as const, tooltip: { text: "Link" } }],
+  [{ "aria-label": "Link", icon: "i-lucide-link", slot: "link", tooltip: { text: "Link" } }],
 ] satisfies EditorToolbarItem[][]);
 
+function menuTrigger(trigger: Record<string, unknown>): Record<string, unknown> {
+  const { "data-slot": _slot, ...rest } = trigger;
+  return rest;
+}
+
 function showBubble({ editor: instance, state, view }: { editor: Editor, state: Editor["state"], view: Editor["view"] }): boolean {
-  // Focus in the bubble's own menus, such as Turn into or the link field, keeps it open.
   const inBubble = document.activeElement instanceof Element && Boolean(document.activeElement.closest(".vitehub-bubble"));
   if ((!view.hasFocus() && !inBubble) || state.selection.empty || !instance.isEditable) return false;
   if (instance.isActive("image") || instance.isActive("codeBlock")) return false;
-  // Node selections come from the block handle, which has its own menu.
   return !("node" in state.selection);
 }
 
-// Link popover in the bubble toolbar.
 const linkOpen = ref(false);
 const linkHref = ref("");
 function openLink(open: boolean): void {
@@ -442,29 +422,26 @@ function applyLink(): void {
   linkOpen.value = false;
 }
 
-// Block handle: the hovered block and its menu.
 const handleNode = shallowRef<{ node: JSONContent | null, pos: number }>();
 function blockItems(instance: Editor): ConsoleMenuItem[][] {
   const selected = handleNode.value;
   const type = selected?.node?.type;
   if (!selected || !type) return [];
   const pos = selected.pos;
-  // SAFETY: mapEditorItems keeps the shape of the dropdown items it gets and only adds active, disabled, and onSelect.
-  return mapEditorItems(instance, [
+  return [
     [
-      ...(consoleConvertibleNodes.has(type) ? [{ children: turnInto, icon: "i-lucide-repeat-2", label: "Turn into" }] : []),
-      { icon: "i-lucide-copy-plus", kind: "duplicate", label: "Duplicate", pos },
+      ...(consoleConvertibleNodes.has(type) ? [{ children: turnIntoItems(instance), icon: "i-lucide-repeat-2", label: "Turn into" }] : []),
+      editorMenuItem(instance, { icon: "i-lucide-copy-plus", kind: "duplicate", label: "Duplicate", pos }),
       { icon: "i-lucide-link", label: "Copy link", onSelect: () => void copyLink(instance, pos) },
     ],
     [
-      { icon: "i-lucide-arrow-up", kind: "moveUp", label: "Move up", pos },
-      { icon: "i-lucide-arrow-down", kind: "moveDown", label: "Move down", pos },
+      editorMenuItem(instance, { icon: "i-lucide-arrow-up", kind: "moveUp", label: "Move up", pos }),
+      editorMenuItem(instance, { icon: "i-lucide-arrow-down", kind: "moveDown", label: "Move down", pos }),
     ],
-    [{ color: "error", icon: "i-lucide-trash-2", kind: "delete", label: "Delete", pos }],
-  ], customHandlers) as ConsoleMenuItem[][];
+    [{ ...editorMenuItem(instance, { icon: "i-lucide-trash-2", kind: "delete", label: "Delete", pos }), color: "error" }],
+  ];
 }
 
-/** Copies a link to the section of this block: the document URL with the anchor of the heading at or above it. */
 async function copyLink(instance: Editor, pos: number): Promise<void> {
   let anchor = "";
   instance.state.doc.forEach((node, offset) => {
@@ -479,16 +456,14 @@ async function copyLink(instance: Editor, pos: number): Promise<void> {
 function insertBelow(instance: Editor | undefined, onClick: () => { pos: number } | undefined): void {
   if (!instance) return;
   const node = onClick();
-  handlers.value.suggestion.execute(instance, { pos: node?.pos }).run();
+  handlers.value.suggestion?.execute(instance, { pos: node?.pos }).run();
 }
 
-// Enter opens the block menu without a click, so opening it selects the block under the handle, as a press does.
 function toggleBlockMenu(instance: Editor, open: boolean, select: () => unknown): void {
   if (open) select();
   instance.chain().setMeta("lockDragHandle", open).run();
 }
 
-// A link that names a section scrolls to it once the body loads.
 let sectionTimer: ReturnType<typeof setTimeout> | undefined;
 watch(editor, (instance) => {
   if (!instance || !window.location.hash) return;
@@ -511,16 +486,51 @@ watch(editor, (instance) => {
     </p>
     <template v-if="editor">
       <EditorContent v-show="!hydrating" :editor="editor" :aria-busy="hydrating" />
-      <UEditorToolbar
+      <EditorToolbar
         :editor="editor"
         layout="bubble"
         :items="bubbleItems"
         :should-show="showBubble"
-        active-color="neutral"
-        active-variant="soft"
-        :ui="{ root: 'vitehub-bubble', base: 'gap-0.5' }"
+        :ui="{
+          root: 'vitehub-bubble z-50',
+          base: 'flex items-stretch gap-0.5 rounded-lg border-0 bg-(--vh-floating) p-1 shadow-(--vh-shadow-floating) backdrop-blur-md',
+          group: 'flex items-center gap-0.5',
+          separator: 'w-px self-stretch bg-(--ui-border)',
+        }"
         @keydown.escape="editor.commands.focus()"
       >
+        <template #turn-into>
+          <Menu :modal="false">
+            <MenuTrigger>
+              <template #render="{ props: trigger }">
+                <Button v-bind="menuTrigger(trigger)" data-variant="ghost" data-size="sm">
+                  <Icon :name="currentBlock(editor).icon" data-slot="leadingIcon" />
+                  <span data-slot="label">{{ currentBlock(editor).label }}</span>
+                  <Icon name="i-lucide-chevron-down" data-slot="trailingIcon" />
+                </Button>
+              </template>
+            </MenuTrigger>
+            <!-- Opaque: a blurred menu inside the blurred bubble cannot blur the page behind both. -->
+            <MenuContent class="console-menu bg-default backdrop-blur-none" side="bottom" align="start" :side-offset="8" :collision-padding="8">
+              <div class="console-menu__viewport" role="presentation">
+                <MenuGroup class="console-menu__group">
+                  <MenuGroupLabel class="console-menu__label">Turn into</MenuGroupLabel>
+                  <MenuItem
+                    v-for="item in turnIntoItems(editor)"
+                    :key="item.label"
+                    :class="['console-menu__item', { 'console-menu__item--active': item.active }]"
+                    :disabled="item.disabled"
+                    :label="item.label"
+                    @select="item.onSelect?.($event)"
+                  >
+                    <Icon v-if="item.icon" :name="item.icon" class="console-menu__icon" />
+                    <span class="console-menu__wrapper"><span class="console-menu__item-label">{{ item.label }}</span></span>
+                  </MenuItem>
+                </MenuGroup>
+              </div>
+            </MenuContent>
+          </Menu>
+        </template>
         <template #link>
           <ConsolePopover :open="linkOpen" :portal="false" align="start" side="bottom" :side-offset="8" @update:open="openLink">
             <Button
@@ -540,12 +550,19 @@ watch(editor, (instance) => {
             </template>
           </ConsolePopover>
         </template>
-      </UEditorToolbar>
-      <UEditorSuggestionMenu :editor="editor" :items="slashItems" :filter-fields="['label', 'keywords']" :limit="24" />
-      <UEditorDragHandle
+      </EditorToolbar>
+      <EditorSuggestionMenu
+        :editor="editor"
+        :items="slashItems"
+        :filter-fields="['label', 'keywords']"
+        :limit="24"
+        :ui="{ content: 'vitehub-slash-menu w-72 max-w-72 max-h-[min(24rem,var(--available-height))] scroll-py-1 overflow-y-auto rounded-xl bg-(--vh-floating) text-default shadow-(--vh-shadow-floating) backdrop-blur-md' }"
+      />
+      <EditorDragHandle
         v-if="editable"
         v-slot="{ ui, onClick }"
         :editor="editor"
+        :ui="{ root: 'vitehub-block-handle hidden items-center justify-center sm:flex', handle: 'cursor-grab px-0.5 text-dimmed hover:text-highlighted' }"
         @node-change="handleNode = $event"
       >
         <Button
@@ -576,7 +593,7 @@ watch(editor, (instance) => {
             <Icon name="i-lucide-grip-vertical" data-slot="leadingIcon" />
           </Button>
         </ConsoleMenu>
-      </UEditorDragHandle>
+      </EditorDragHandle>
     </template>
     <div v-else class="vitehub-markdown-editor__content text-dimmed">Loading editor…</div>
     <ConsoleMediaDialog v-if="!providedPicker" ref="dialog" />
@@ -689,4 +706,84 @@ watch(editor, (instance) => {
 }
 
 .vitehub-markdown-editor__content[contenteditable="false"] :is(p, h1, h2, h3, h4).is-empty::before { content: none; }
+
+/*
+ * The editor parts of `@vite-hub/ui/editor` outside a `.ui-sdk` scope root. The rules give them the look that Nuxt UI's
+ * editor parts had in the Console. They sit in `components`, so classes on the parts still win. The layer list repeats
+ * the order of the Console styles, in case this file loads first.
+ */
+@layer theme, base, kit, components, utilities;
+
+@layer components {
+  /* Bubble toggles: ghost square buttons, soft while pressed. */
+  .vitehub-bubble [data-slot="toggle"] {
+    align-items: center;
+    border-radius: calc(var(--ui-radius) * 1.5);
+    color: var(--ui-text);
+    display: inline-flex;
+    justify-content: center;
+    padding: 0.375rem;
+    transition: color 150ms ease-out, background-color 150ms ease-out;
+  }
+  .vitehub-bubble [data-slot="toggle"]:hover,
+  .vitehub-bubble [data-slot="toggle"][aria-pressed="true"] { background: var(--ui-bg-elevated); }
+  .vitehub-bubble [data-slot="toggle"][aria-pressed="true"]:hover { background: color-mix(in oklab, var(--ui-bg-accented) 75%, transparent); }
+  .vitehub-bubble [data-slot="toggle"]:is(:disabled, [aria-disabled="true"]) { background: transparent; cursor: not-allowed; opacity: 0.5; }
+  .vitehub-bubble [data-slot="toggle-icon"] { display: inline-flex; flex-shrink: 0; font-size: 1rem; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .vitehub-bubble [data-slot="toggle"] { transition: none; }
+  }
+
+  /* The keys of a toolbar tooltip, as the Console tooltips show them: one key chip, hidden on narrow screens. */
+  [data-slot="tooltip-content"]:not(.ui-sdk *) > [data-slot="tooltip-shortcut"] {
+    align-items: center;
+    background: var(--ui-bg);
+    border-radius: calc(var(--ui-radius) * 0.5);
+    box-shadow: inset 0 0 0 1px var(--ui-border-accented);
+    color: var(--ui-text);
+    display: none;
+    font-size: 0.75rem;
+    font-weight: 500;
+    height: 1rem;
+    padding-inline: 0.25rem;
+  }
+  @media (min-width: 64rem) {
+    [data-slot="tooltip-content"]:not(.ui-sdk *) > [data-slot="tooltip-shortcut"] { display: inline-flex; }
+  }
+
+  /* The `/` menu: no lines between groups, and the Markdown shortcut on the right of each item. */
+  .vitehub-slash-menu [data-slot="trigger-menu-group"] { padding: 0.375rem; }
+  .vitehub-slash-menu [data-slot="trigger-menu-separator"] { display: none; }
+  .vitehub-slash-menu [data-slot="trigger-menu-item-icon"] { color: var(--ui-text-dimmed); display: inline-flex; flex-shrink: 0; font-size: 1.25rem; }
+  .vitehub-slash-menu [data-highlighted] [data-slot="trigger-menu-item-icon"] { color: var(--ui-text); }
+  .vitehub-slash-menu [data-slot="editor-suggestion-text"] {
+    align-items: center;
+    display: flex;
+    flex: 1;
+    gap: 0.75rem;
+    justify-content: space-between;
+    min-width: 0;
+  }
+  .vitehub-slash-menu [data-slot="editor-suggestion-label"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vitehub-slash-menu [data-slot="editor-suggestion-description"] {
+    color: var(--ui-text-dimmed);
+    flex-shrink: 0;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+  }
+
+  /* Screen readers hear the count of matches from the status. It takes no room. */
+  .vh-editor-suggestion-menu__status {
+    block-size: 1px;
+    clip-path: inset(50%);
+    inline-size: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+  }
+
+  /* The block handle follows the pointer at once, so the motion layer's slide does not show. */
+  .vitehub-block-handle { translate: none !important; }
+}
 </style>

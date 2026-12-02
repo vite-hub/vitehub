@@ -19,6 +19,7 @@ import ConsoleSelect from "./console-select.vue";
 import ConsoleSwitch from "./console-switch.vue";
 
 import type { ConsoleMediaFile } from "../client/media-library";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 /**
  * The Blob section: one Blob Store in the media browser of Content, with its raw metadata next to it. Upload and delete run the `blob.put` and `blob.delete` operations. The
@@ -155,7 +156,7 @@ onMounted(async () => {
 <template>
     <ConsoleSearch :agents-base="agentsBase" :definitions-base="definitionsBase" :kv-base="kvBase" :search-base="searchBase" :sections-base="sectionsBase" />
 
-    <UDashboardPanel id="blob-objects">
+    <ConsoleDashboardPanel id="blob-objects">
       <ConsolePageHeader :title="folder ? consoleFolderName(folder) : 'Blob'" :trail="trail" :back="trail.at(-1)" :description="stores.length > 1 ? undefined : store" :toggle="false">
       </ConsolePageHeader>
       <div class="relative flex min-h-0 flex-1">
@@ -200,5 +201,5 @@ onMounted(async () => {
           :actions="[{ label: 'Close', variant: 'outline', onClick: () => open(undefined) }]"
          />
       </div>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
 </template>

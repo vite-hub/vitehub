@@ -14,6 +14,7 @@ import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
 import ConsoleDialog from "./console-dialog.vue";
+import ConsoleKbd from "./console-kbd.vue";
 
 /**
  * Lists the primitives that the app does not use yet. A chosen primitive shows a prompt for a coding agent first, and
@@ -124,7 +125,7 @@ function copyFailed(): void {
                   <span class="min-w-0 flex-1">
                     <span class="font-medium text-highlighted">{{ entry.label }}</span>{{ " " }}<span class="text-muted">{{ entry.pitch }}</span>
                   </span>
-                  <UKbd v-if="entry.feature" value="CLI" size="sm" title="vitehub add can set it up" />
+                  <ConsoleKbd v-if="entry.feature" value="CLI" size="sm" title="vitehub add can set it up" />
                 </button>
               </li>
             </ul>
