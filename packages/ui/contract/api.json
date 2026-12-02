@@ -2430,50 +2430,6 @@
       ]
     },
     {
-      "name": "CommentSend",
-      "entries": [
-        "."
-      ],
-      "source": "registry/comments/CommentSend.vue",
-      "props": [
-        {
-          "name": "client",
-          "type": "CommentSendClient",
-          "required": true
-        }
-      ],
-      "events": [],
-      "slots": [],
-      "dataSlots": [
-        "comment-send",
-        "comment-send-action",
-        "comment-send-content",
-        "comment-send-count",
-        "comment-send-dot",
-        "comment-send-hold",
-        "comment-send-hold-copy",
-        "comment-send-logo",
-        "comment-send-message",
-        "comment-send-status"
-      ],
-      "rootDataSlots": [
-        "comment-send"
-      ],
-      "dataAttributes": [
-        "data-action",
-        "data-icon",
-        "data-logo",
-        "data-reason",
-        "data-status",
-        "data-tone",
-        "data-variant",
-        "data-wide"
-      ],
-      "types": [
-        "CommentSendProps"
-      ]
-    },
-    {
       "name": "CommentThread",
       "entries": [
         "."
