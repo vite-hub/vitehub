@@ -13,7 +13,7 @@ import { hostname, tmpdir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Diagnostic } from "nostics"
 import { z } from "zod"
 import type { StreamEvent } from "../src/messages.ts"
@@ -79,7 +79,7 @@ vi.mock("../src/internal/provider-launch-retry.ts", async importOriginal => ({
 
 import { appendLatestFinalText } from "../src/agent-output.ts"
 import { createProviderAgentAdapter, inspectAgentProvider, localWorkspaceHost } from "../src/provider-agent.ts"
-import { chatgpt, cliproxy, defineAiGateway, vercel } from "@vite-hub/gateways"
+import { anthropic, chatgpt, cliproxy, defineAiGateway, vercel } from "@vite-hub/gateways"
 import * as chatgptGateway from "../src/internal/chatgpt-gateway.ts"
 import { codexConfigArg } from "../src/internal/codex-launch-args.ts"
 import type { AiGatewayContext } from "@vite-hub/gateways"
@@ -836,6 +836,117 @@ describe("Provider Agent Driver", () => {
         for (const call of item.usageRecord?.calls || []) expect(call).toMatchObject({ provider, transport: "gateway" })
       }
     }
+  })
+
+  describe("gateway key list", () => {
+    beforeEach(() => {
+      providerRuntimes.length = 0
+    })
+    afterEach(() => {
+      providerRuntimes.length = 0
+    })
+    const limited = (threadId: string) => event("turn.completed", threadId, { errorMessage: "Claude usage limit reached. Try again at 2099-01-01T00:00:00Z", state: "failed" }, { turnId: "turn-1" })
+    const answered = (threadId: string) => [
+      event("content.delta", threadId, { delta: "ready", streamKind: "assistant_text" }, { itemId: "message-1", turnId: "turn-1" }),
+      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 2, outputTokens: 1, totalProcessedTokens: 3 } }, { itemId: "response-1" }),
+      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+    ]
+    const keys = (...values: (string | undefined)[]) => values.map(value => () => value)
+    const launchedKey = (index: number) => createProviderRuntime.mock.calls[index]?.[0].environment?.ANTHROPIC_API_KEY
+
+    it("uses one key per Invocation in round-robin order and labels its usage", async () => {
+      createProviderRuntime.mockClear()
+      const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", undefined, "key-c") }), provider: "claude-code" })
+      const labels = []
+      for (const threadId of ["pool-rotate-1", "pool-rotate-2", "pool-rotate-3"]) {
+        runtime(threadId, answered(threadId))
+        const events = await collect(await adapter.stream!(context(threadId) as never)) as StreamEvent[]
+        labels.push(events.find(item => item.type === "usage")?.usageRecord?.credentialSource)
+      }
+      expect([0, 1, 2].map(launchedKey)).toEqual(["key-a", "key-c", "key-a"])
+      expect(labels).toEqual([
+        { label: "anthropic#1", source: "explicit" },
+        { label: "anthropic#3", source: "explicit" },
+        { label: "anthropic#1", source: "explicit" },
+      ])
+    })
+
+    it("runs the Invocation once more on the next key when the first key has no quota and nothing happened yet", async () => {
+      createProviderRuntime.mockClear()
+      const gateway = anthropic({ apiKey: keys("key-a", "key-b") })
+      const adapter = createProviderAgentAdapter({ gateway, provider: "claude-code" })
+      runtime("pool-failover", [limited("pool-failover")])
+      runtime("pool-failover", answered("pool-failover"))
+      const events = await collect(await adapter.stream!(context("pool-failover") as never)) as StreamEvent[]
+      expect([0, 1].map(launchedKey)).toEqual(["key-a", "key-b"])
+      expect(events.find(item => item.type === "usage")?.usageRecord?.credentialSource).toEqual({ label: "anthropic#2", source: "explicit" })
+      expect(events.some(item => item.type === "text-delta")).toBe(true)
+
+      runtime("pool-after-failover", answered("pool-after-failover"))
+      await collect(await adapter.stream!(context("pool-after-failover") as never))
+      expect(launchedKey(2)).toBe("key-b")
+    })
+
+    it("does not run again after text was produced", async () => {
+      createProviderRuntime.mockClear()
+      const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b") }), provider: "claude-code" })
+      runtime("pool-output", [event("content.delta", "pool-output", { delta: "partial", streamKind: "assistant_text" }, { itemId: "message-1", turnId: "turn-1" }), limited("pool-output")])
+      runtime("pool-output", answered("pool-output"))
+      await expect(collect(await adapter.stream!(context("pool-output") as never))).rejects.toThrow("usage limit")
+      expect(createProviderRuntime).toHaveBeenCalledTimes(1)
+    })
+
+    it("does not run again after a tool call", async () => {
+      createProviderRuntime.mockClear()
+      const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b") }), provider: "claude-code" })
+      runtime("pool-tool", [
+        event("item.started", "pool-tool", { itemType: "command_execution", title: "Ran", detail: "ls" }, { itemId: "tool-1", turnId: "turn-1" }),
+        event("item.completed", "pool-tool", { itemType: "command_execution", title: "Ran", detail: "ls" }, { itemId: "tool-1", turnId: "turn-1" }),
+        limited("pool-tool"),
+      ])
+      runtime("pool-tool", answered("pool-tool"))
+      await expect(collect(await adapter.stream!(context("pool-tool") as never))).rejects.toThrow("usage limit")
+      expect(createProviderRuntime).toHaveBeenCalledTimes(1)
+    })
+
+    it("runs again only once", async () => {
+      createProviderRuntime.mockClear()
+      const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b", "key-c") }), provider: "claude-code" })
+      runtime("pool-twice", [limited("pool-twice")])
+      runtime("pool-twice", [limited("pool-twice")])
+      runtime("pool-twice", answered("pool-twice"))
+      await expect(collect(await adapter.stream!(context("pool-twice") as never))).rejects.toThrow("usage limit")
+      expect(createProviderRuntime).toHaveBeenCalledTimes(2)
+    })
+
+    it("does not run again when no other key can serve", async () => {
+      createProviderRuntime.mockClear()
+      const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", undefined) }), provider: "claude-code" })
+      runtime("pool-single", [limited("pool-single")])
+      runtime("pool-single", answered("pool-single"))
+      await expect(collect(await adapter.stream!(context("pool-single") as never))).rejects.toThrow("usage limit")
+      expect(createProviderRuntime).toHaveBeenCalledTimes(1)
+      providerRuntimes.length = 0
+    })
+
+    it("keeps a rested key out of the rotation until its reset time", async () => {
+      createProviderRuntime.mockClear()
+      const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b") }), provider: "claude-code" })
+      runtime("pool-rest-1", [limited("pool-rest-1")])
+      runtime("pool-rest-1", answered("pool-rest-1"))
+      await collect(await adapter.stream!(context("pool-rest-1") as never))
+      for (const threadId of ["pool-rest-2", "pool-rest-3"]) {
+        runtime(threadId, answered(threadId))
+        await collect(await adapter.stream!(context(threadId) as never))
+      }
+      expect([0, 1, 2, 3].map(launchedKey)).toEqual(["key-a", "key-b", "key-b", "key-b"])
+    })
+
+    it("still rejects driver.env variables that the gateway owns", async () => {
+      runtime("pool-env", answered("pool-env"))
+      await expect(createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b") }), provider: "claude-code", env: { ANTHROPIC_API_KEY: "other" } }).generate(context("pool-env") as never)).rejects.toMatchObject({ code: "AGENT_R0979" })
+      providerRuntimes.length = 0
+    })
   })
 
   it("does not prepare Codex credentials that a gateway replaces", async () => {

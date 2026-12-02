@@ -1,0 +1,72 @@
+import { aiGatewayKeyCoolDownMs, coolDownAiGatewayKey, isChatGPTGateway } from "@vite-hub/gateways/internal"
+import { readAgentErrorProperty, toAgentPublicError } from "../agent-error.ts"
+import type { AiGatewayDefinition, ChatGPTGateway } from "@vite-hub/gateways"
+import type { StreamEvent } from "../messages.ts"
+
+/** What one attempt tells its caller about the gateway key it used. */
+export interface GatewayKeyAttempt {
+  /** The label of the key this attempt uses, set once the gateway resolves. */
+  keyLabel?: string
+  /** The label of the key that just failed. An attempt that selects it again must stop. */
+  avoid?: string
+  /** The error of the failed attempt, which an attempt on the same key rethrows. */
+  previous?: unknown
+}
+
+const progressEvents: ReadonlySet<StreamEvent["type"]> = new Set(["text-delta", "reasoning-delta", "tool-call", "tool-input-start", "tool-result", "approval-request"])
+
+const authenticationMessage = /invalid (?:x-)?api[\s_-]?key|authentication_error|\b401\b/i
+const rateLimitMessage = /rate_limit_error|rate[\s_-]?limit|\b429\b/i
+
+function failureResetsAt(error: unknown): number | undefined {
+  const resetAt = toAgentPublicError(error, "invocation").details?.resetAt
+  const time = resetAt === undefined ? Number.NaN : Date.parse(resetAt)
+  return Number.isFinite(time) && time > Date.now() ? time : undefined
+}
+
+function isKeyFailure(error: unknown): boolean {
+  const code = toAgentPublicError(error, "invocation").code
+  if (code === "PROVIDER_QUOTA_EXHAUSTED" || code === "PROVIDER_AUTHENTICATION_FAILED" || code === "PROVIDER_RATE_LIMITED") return true
+  const message = readAgentErrorProperty(error, "message")
+  return readAgentErrorProperty(error, "code") === "AGENT_R0726" && typeof message === "string"
+    && (authenticationMessage.test(message) || rateLimitMessage.test(message))
+}
+
+export function hasGatewayKeyList(gateway: AiGatewayDefinition | ChatGPTGateway | undefined): gateway is AiGatewayDefinition {
+  return gateway !== undefined && !isChatGPTGateway(gateway) && Array.isArray(gateway.apiKey)
+}
+
+/**
+ * Run an attempt on the gateway's next key. When the attempt fails because the provider rejected the key, ran out of
+ * quota, or rate limited it, before any output or tool call, rest that key and run once more on the next key.
+ */
+export async function* failOverGatewayKey(
+  gateway: AiGatewayDefinition | ChatGPTGateway | undefined,
+  run: (attempt: GatewayKeyAttempt) => AsyncIterable<StreamEvent>,
+): AsyncGenerator<StreamEvent> {
+  const attempt: GatewayKeyAttempt = {}
+  for (let count = 0; ; count++) {
+    let progressed = false
+    let withheld: StreamEvent | undefined
+    try {
+      for await (const event of run(attempt)) {
+        if (progressEvents.has(event.type)) progressed = true
+        if (event.type === "error" && !event.recoverable && !progressed && count === 0 && hasGatewayKeyList(gateway) && attempt.keyLabel) {
+          withheld = event
+          continue
+        }
+        yield event
+      }
+      if (withheld) yield withheld
+      return
+    }
+    catch (error) {
+      const label = attempt.keyLabel
+      if (count > 0 || progressed || !label || !hasGatewayKeyList(gateway) || !isKeyFailure(error)) throw error
+      coolDownAiGatewayKey(gateway, label, failureResetsAt(error) ?? Date.now() + aiGatewayKeyCoolDownMs)
+      attempt.avoid = label
+      attempt.previous = error
+      attempt.keyLabel = undefined
+    }
+  }
+}

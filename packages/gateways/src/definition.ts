@@ -1,6 +1,7 @@
 import { gatewayDiagnostics } from "./diagnostics.ts"
+import { aiGatewayKeyLabel, selectAiGatewayKey } from "./key-pool.ts"
 
-import type { AiGatewayContext, AiGatewayDefinition, AiGatewayRoute, AiGatewaySecret, AiGatewayValue } from "./types.ts"
+import type { AiGatewayApiKey, AiGatewayContext, AiGatewayDefinition, AiGatewayRoute, AiGatewaySecret, AiGatewayValue } from "./types.ts"
 
 const gatewayKeys = new Set(["apiKey", "apiKeyEnv", "auth", "baseURL", "headers", "name"])
 const headerName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
@@ -84,6 +85,7 @@ function validBaseURL(name: string, route: string, url: unknown, fail: (message:
 }
 
 function isSecretInput(value: unknown): boolean {
+  if (Array.isArray(value)) return value.every(item => item === undefined || isSecretInput(item) && !Array.isArray(item))
   return typeof value === "string" || isResolver(value) || (isRecord(value) && typeof value.unseal === "function")
 }
 
@@ -115,7 +117,8 @@ export function normalizeAiGateway(value: unknown): AiGatewayDefinition {
   if (value.apiKeyEnv !== undefined && (!Array.isArray(value.apiKeyEnv) || !value.apiKeyEnv.every(item => typeof item === "string" && environmentName.test(item)))) {
     invalid(`Gateway "${name}" apiKeyEnv must be a list of environment variable names.`)
   }
-  const apiKey = Object.hasOwn(value, "apiKey") && value.apiKey === undefined ? missingSecret : value.apiKey
+  const configuredKey = Object.hasOwn(value, "apiKey") && value.apiKey === undefined ? missingSecret : value.apiKey
+  const apiKey = Array.isArray(configuredKey) ? Object.isFrozen(configuredKey) ? configuredKey : Object.freeze(configuredKey.map(item => item ?? missingSecret)) : configuredKey
   const apiKeyEnv = Array.isArray(value.apiKeyEnv) ? value.apiKeyEnv.filter((item): item is string => typeof item === "string") : undefined
   if (apiKey === undefined && !apiKeyEnv?.length) invalid(`Gateway "${name}" needs apiKey or apiKeyEnv.`)
   let headers: AiGatewayDefinition["headers"]
@@ -138,7 +141,7 @@ export function normalizeAiGateway(value: unknown): AiGatewayDefinition {
     name,
     baseURL: Object.freeze(baseURL),
     // SAFETY: isSecretInput validated the secret input shape above.
-    ...(apiKey === undefined ? {} : { apiKey: apiKey as AiGatewaySecret }),
+    ...(apiKey === undefined ? {} : { apiKey: apiKey as AiGatewayApiKey }),
     ...(apiKeyEnv === undefined ? {} : { apiKeyEnv: Object.freeze(apiKeyEnv) }),
     ...(value.auth === undefined ? {} : { auth: value.auth }),
     ...(headers === undefined ? {} : { headers: Object.freeze(headers) }),
@@ -154,16 +157,29 @@ export async function resolveAiGatewayValue<T>(value: AiGatewayValue<T>, context
   return value as T
 }
 
-/** A secret as a trimmed string, or undefined when it is missing or empty. */
-export async function resolveAiGatewaySecret(value: AiGatewaySecret, context: AiGatewayContext): Promise<string | undefined> {
+async function resolveSingleSecret(value: AiGatewaySecret, context: AiGatewayContext): Promise<string | undefined> {
   const resolved: unknown = await resolveAiGatewayValue(value, context)
   const secret = isRecord(resolved) && typeof resolved.unseal === "function" ? Reflect.apply(resolved.unseal, resolved, []) : resolved
   return typeof secret === "string" && secret.trim() ? secret.trim() : undefined
 }
 
+async function resolveKeyFromList(name: string, keys: readonly AiGatewaySecret[], context: AiGatewayContext, peek: boolean): Promise<{ label?: string, value?: string }> {
+  const values = await Promise.all(keys.map(async key => await resolveSingleSecret(key, context)))
+  const index = selectAiGatewayKey(keys, values.map(Boolean), { advance: !peek })
+  return index === undefined ? {} : { label: aiGatewayKeyLabel(name, index), value: values[index] }
+}
+
+/** A secret as a trimmed string, or undefined when it is missing or empty. A list of keys selects its next usable key. */
+export async function resolveAiGatewaySecret(value: AiGatewayApiKey, context: AiGatewayContext): Promise<string | undefined> {
+  if (Array.isArray(value)) return (await resolveKeyFromList("key", value, context, false)).value
+  return await resolveSingleSecret(value as AiGatewaySecret, context)
+}
+
 /** One model API route of a gateway, with its key and headers resolved. */
 export interface AiGatewayResolvedRoute {
   apiKey: string
+  /** The label of the selected key when `apiKey` is a list, such as `anthropic#2`. It never holds the secret. */
+  keyLabel?: string
   auth: "bearer" | "x-api-key" | "x-goog-api-key"
   baseURL: string
   headers: [string, string][]
@@ -183,15 +199,17 @@ export function aiGatewaySupports(gateway: AiGatewayDefinition, route: AiGateway
   return Boolean(gateway.baseURL[route])
 }
 
-async function resolveApiKey(gateway: AiGatewayDefinition, context: AiGatewayContext, optional = false): Promise<string | undefined> {
+async function resolveApiKey(gateway: AiGatewayDefinition, context: AiGatewayContext, optional = false, peek = false): Promise<{ label?: string, value?: string }> {
   if (gateway.apiKey !== undefined) {
-    const apiKey = await resolveAiGatewaySecret(gateway.apiKey, context)
-    if (apiKey || optional) return apiKey
+    const { label, value } = Array.isArray(gateway.apiKey)
+      ? await resolveKeyFromList(gateway.name, gateway.apiKey, context, peek)
+      : { value: await resolveSingleSecret(gateway.apiKey as AiGatewaySecret, context) }
+    if (value || optional) return { ...(label ? { label } : {}), value }
     throw gatewayDiagnostics.GATEWAYS_R0002({ message: `[vitehub] Gateway "${gateway.name}" apiKey resolved to an empty value.` })
   }
   for (const name of gateway.apiKeyEnv || []) {
     const value = globalThis.process?.env?.[name]?.trim()
-    if (value) return value
+    if (value) return { value }
   }
   throw gatewayDiagnostics.GATEWAYS_R0002({ message: `[vitehub] Gateway "${gateway.name}" needs an API key. Set ${(gateway.apiKeyEnv || []).join(" or ")}, or pass apiKey.` })
 }
@@ -217,10 +235,10 @@ async function resolveBaseURL(gateway: AiGatewayDefinition, route: AiGatewayRout
 }
 
 /** Resolve the base URL, key, and headers of one model API route. The caller checks `aiGatewaySupports()` first. */
-export async function resolveAiGatewayRoute(gateway: AiGatewayDefinition, route: AiGatewayRoute, context: AiGatewayContext): Promise<AiGatewayResolvedRoute> {
-  const [baseURL, apiKey, headers] = await Promise.all([resolveBaseURL(gateway, route, context), resolveApiKey(gateway, context), resolveHeaders(gateway, context)])
+export async function resolveAiGatewayRoute(gateway: AiGatewayDefinition, route: AiGatewayRoute, context: AiGatewayContext, options: { peek?: boolean } = {}): Promise<AiGatewayResolvedRoute> {
+  const [baseURL, key, headers] = await Promise.all([resolveBaseURL(gateway, route, context), resolveApiKey(gateway, context, false, options.peek), resolveHeaders(gateway, context)])
   // SAFETY: resolveApiKey throws instead of returning undefined when the key is required.
-  return { apiKey: apiKey as string, auth: routeAuth(gateway, route), baseURL, headers }
+  return { apiKey: key.value as string, ...(key.label ? { keyLabel: key.label } : {}), auth: routeAuth(gateway, route), baseURL, headers }
 }
 
 /**
@@ -240,7 +258,7 @@ export async function resolveAiGatewayModelRoute(gateway: AiGatewayDefinition, r
   if (!isRecord(optional)) return await resolveAiGatewayRoute(gateway, route, context)
   // SAFETY: Only presets set this symbol, with an AiGatewayOptionalCredentials value.
   const { apiKey: keyOptional, headers: optionalHeaders, missing } = optional as unknown as AiGatewayOptionalCredentials
-  const [baseURL, apiKey, headers] = await Promise.all([
+  const [baseURL, { value: apiKey }, headers] = await Promise.all([
     resolveBaseURL(gateway, route, context),
     resolveApiKey(gateway, context, keyOptional),
     resolveHeaders(gateway, context, optionalHeaders),
