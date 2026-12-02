@@ -96,7 +96,7 @@ if (account) {
   else if (projects.gate.value.kind === "opening") {
     const opening = openConsoleProject().catch(() => undefined);
     openedAtOnce = projects.gate.value.kind === "ready";
-    // While the app answers, the code of its first frame loads: the team menu and the app switcher of the rail, and the
+    // While the app answers, the code of its first frame loads: the account menu and the app switcher of the rail, and the
     // Overview on the home path. The timer lets the request to the app go out first.
     setTimeout(() => {
       void import("../components/console-account-menu.vue").catch(() => undefined);
