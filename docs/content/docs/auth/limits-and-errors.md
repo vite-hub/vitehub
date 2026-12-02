@@ -166,6 +166,8 @@ The access token fails a check on its signature, issuer, audience (the resource)
 | `grant_revoked` | names a token that the person's consent no longer covers, because they disconnected the client |
 | `session_ended` | names a session that ended, without `offline_access` |
 
+New `mcpOAuth()` tokens name the consent that covers them. Older tokens issued in the same second as the current consent must be refreshed or replaced by signing in again.
+
 `error.data.clientId` is the OAuth client id once the signature and the claims pass, and `undefined` before.
 
 ## AUTH_MCP_CLEANUP_FAILED

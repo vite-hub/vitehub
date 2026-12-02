@@ -4,7 +4,7 @@ import { jwt } from "better-auth/plugins"
 
 import { isRecord } from "@vite-hub/internal/object"
 import { clientRequestOrigin } from "./client-request.ts"
-import { mcpRegistrationPluginId } from "./mcp-config.ts"
+import { mcpConsentClaim, mcpRegistrationPluginId } from "./mcp-config.ts"
 import { appAuth, baseScopes, pathOf, stateOf } from "./mcp-token.ts"
 
 import type { BetterAuthPlugin } from "better-auth"
@@ -145,6 +145,19 @@ export function mcpOAuth(options: McpOAuthOptions): McpOAuthPlugins {
       resources,
       scopes: [...new Set([...baseScopes, ...options.scopes ?? []])],
       ...options.provider,
+      extensions: [{
+        claims: {
+          async accessToken({ client, ctx, referenceId, user }) {
+            if (!user || client.skipConsent) return {}
+            const findConsent = (reference: string | null) => ctx.context.adapter.findOne<{ id: string }>({
+              model: "oauthConsent",
+              where: [{ field: "clientId", value: client.clientId }, { field: "userId", value: user.id }, { field: "referenceId", value: reference }],
+            })
+            const consent = referenceId ? await findConsent(referenceId) : await findConsent(null) ?? await findConsent("")
+            return { [mcpConsentClaim]: consent?.id ?? null }
+          },
+        },
+      }, ...options.provider?.extensions ?? []],
     }),
     registrationLimits(options),
   ]

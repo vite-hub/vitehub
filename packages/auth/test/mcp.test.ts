@@ -21,6 +21,7 @@ const redirect = "http://127.0.0.1:53682/callback"
 const databases: DatabaseSync[] = []
 
 afterEach(() => {
+  vi.useRealTimers()
   for (const database of databases.splice(0)) database.close()
 })
 
@@ -235,10 +236,6 @@ describe("mcpOAuth", () => {
 })
 
 describe("AUTH_MCP_TOKEN_INVALID reasons", () => {
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
   const refusal = async (auth: Setup, token: string, options: { auth?: McpOAuthAuth, resource?: string, url?: string } = {}) => {
     const [error] = await verifyMcpRequest(mcpRequest(token, options.url), { auth: options.auth ?? auth.auth, ...(options.resource ? { resource: options.resource } : {}) })
     expect(error?.code).toBe("AUTH_MCP_TOKEN_INVALID")
@@ -307,18 +304,20 @@ describe("AUTH_MCP_TOKEN_INVALID reasons", () => {
   })
 
   it("names a revoked grant, for the old tokens of one person only, even after they reconnect", async () => {
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] })
     const auth = await setup()
     const ada = await signInAgent(auth)
     const bob = await signInAgent(auth, "bob@example.com", {}, undefined, undefined, ada.clientId)
+    expect((await verifyMcpRequest(mcpRequest(ada.accessToken), { auth: auth.auth }))[0]).toBeUndefined()
     expect((await verifyMcpRequest(mcpRequest(bob.accessToken), { auth: auth.auth }))[0]).toBeUndefined()
     const adaId = (auth.database.prepare("select id from user where email = ?").get("ada@example.com") as { id: string }).id
     for (const table of ["oauthAccessToken", "oauthRefreshToken", "oauthConsent"]) auth.database.prepare(`delete from ${table} where clientId = ? and userId = ?`).run(ada.clientId, adaId)
     expect(await refusal(auth, ada.accessToken)).toEqual({ clientId: ada.clientId, reason: "grant_revoked" })
     expect((await verifyMcpRequest(mcpRequest(bob.accessToken), { auth: auth.auth }))[0]).toBeUndefined()
-    await new Promise(resolve => setTimeout(resolve, 1100))
     const again = await signInAgent(auth, "ada@example.com", {}, undefined, undefined, ada.clientId)
     expect((await verifyMcpRequest(mcpRequest(again.accessToken), { auth: auth.auth }))[0]).toBeUndefined()
     expect(await refusal(auth, ada.accessToken)).toEqual({ clientId: ada.clientId, reason: "grant_revoked" })
+    expect((await verifyMcpRequest(mcpRequest(bob.accessToken), { auth: auth.auth }))[0]).toBeUndefined()
   })
 
   it("names an ended session with the client", async () => {
