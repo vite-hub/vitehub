@@ -9,16 +9,8 @@ import { useConsoleToast } from "../client/toast";
 
 import type { ConsoleMediaClient, ConsoleMediaFile } from "../client/media-library";
 import ConsoleCodeText from "./console-code-text.vue";
-import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
-import ConsoleSelect from "./console-select.vue";
 
-/**
- * Named crops of an image for art direction, such as `mobile` at 4:5 next to the original for wide screens. Each crop
- * cuts the original around the focal point, or serves an uploaded replacement: a separate image made for that size.
- * Sites ask for a crop with `?crop=<name>` on the served URL or `responsiveImage({ crops })`.
- */
 const props = defineProps<{
   client: ConsoleMediaClient;
   disabled?: boolean;
@@ -43,10 +35,6 @@ const nameTaken = computed(() => Boolean(nameValue.value && props.file.crops?.[n
 const canAdd = computed(() => Boolean(nameValue.value) && !nameTaken.value && Boolean(consoleAspectRatio(aspectValue.value)));
 const inputs = ref<Record<string, HTMLInputElement | null>>({});
 
-/**
- * A small variant of the crop from the serve route, which shows the replacement or the focal crop as sites get it.
- * Replacements live in Blob's reserved namespace, so only `?crop=` reaches them.
- */
 function variant(crop: (typeof crops.value)[number]): string | undefined {
   if (!originalUrl.value) return undefined;
   return consoleMediaVariantUrl(originalUrl.value, { crop: crop.name, version: `${props.file.updatedAt}`, width: 256 });
@@ -99,9 +87,9 @@ async function remove(name: string): Promise<void> {
 
 <template>
   <div class="grid gap-2">
-    <ConsoleEmpty v-if="!crops.length && !adding" variant="naked" size="xs" icon="i-lucide-crop" title="No crops yet">
+    <UEmpty v-if="!crops.length && !adding" variant="naked" size="xs" icon="i-lucide-crop" title="No crops yet">
       <template #description><ConsoleCodeText text="Add one for each layout that needs its own framing, such as `mobile` at 4:5." /></template>
-    </ConsoleEmpty>
+    </UEmpty>
     <MotionList v-if="crops.length" class="divide-y divide-default rounded-lg border border-default">
       <template #render="{ props, children }">
         <ul v-bind="props"><component :is="children" /></ul>
@@ -164,10 +152,10 @@ async function remove(name: string): Promise<void> {
 
     <form v-if="adding" class="grid gap-2 rounded-lg border border-default p-2" @submit.prevent="add">
       <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
-        <ConsoleInput v-model="newName" class="font-mono" placeholder="mobile" aria-label="Crop name" autofocus />
-        <ConsoleSelect v-model="newAspect" class="w-36" :items="aspectItems" aria-label="Aspect ratio" />
+        <UInput v-model="newName" class="font-mono" placeholder="mobile" aria-label="Crop name" autofocus />
+        <USelect v-model="newAspect" class="w-36" :items="aspectItems" aria-label="Aspect ratio" />
       </div>
-      <ConsoleInput v-if="newAspect === 'custom'" v-model="customAspect" class="font-mono" placeholder="3:2" aria-label="Custom aspect ratio" />
+      <UInput v-if="newAspect === 'custom'" v-model="customAspect" class="font-mono" placeholder="3:2" aria-label="Custom aspect ratio" />
       <p v-if="nameTaken" class="text-xs text-error">A crop named {{ nameValue }} exists.</p>
       <p v-else-if="newName && nameValue !== newName" class="text-xs text-dimmed">Saved as <span class="font-mono">{{ nameValue }}</span>.</p>
       <div class="flex justify-end gap-2">
