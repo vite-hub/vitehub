@@ -113,7 +113,7 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
         :loading="busy === 'passkey'"
         @click="run('passkey', signInWithPasskey)"
       />
-      <button v-if="passkeys && methods && !invitation" ref="createLink" type="button" class="vitehub-account-sign-in__link" @click="startCreate">Create account</button>
+      <button v-if="passkeys && methods && methods.passkeySignUp !== false && !invitation" ref="createLink" type="button" class="vitehub-account-sign-in__link" @click="startCreate">Create account</button>
       <p v-if="methods && !passkeys && !methods.github" class="vitehub-project-gate__text">This browser has no passkeys. Use a current browser to sign in.</p>
     </div>
 

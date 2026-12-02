@@ -114,6 +114,23 @@ describe("Invitations on a Console without GitHub sign-in", () => {
     wrapper.unmount()
   })
 
+  it("hides Create account when the Console refuses passkey sign-up", async () => {
+    state.signedIn = false
+    state.methods = Promise.resolve({ github: false, passkeySignUp: false })
+    vi.stubGlobal("PublicKeyCredential", class {})
+    const wrapper = await render(SignIn, {})
+    expect(wrapper.text()).not.toContain("Create account")
+    wrapper.unmount()
+  })
+
+  it("keeps Create account when passkey sign-up is not reported", async () => {
+    state.signedIn = false
+    vi.stubGlobal("PublicKeyCredential", class {})
+    const wrapper = await render(SignIn, {})
+    expect(wrapper.text()).toContain("Create account")
+    wrapper.unmount()
+  })
+
   it("offers acceptance to signed-in accounts with an email independently of the provider check", async () => {
     state.hasEmail = true
     state.methods = new Promise(() => {})

@@ -47,6 +47,7 @@ export interface ConsoleAccount {
 /** What the sign-in page offers. GitHub needs an OAuth app on the Console server. */
 export interface ConsoleSignInMethods {
   github: boolean
+  passkeySignUp?: boolean
 }
 
 /** The origin of the Console page. Read without DOM types, like `isRemoteProject()`, for the package's server build. */
