@@ -329,7 +329,7 @@ async function link(): Promise<void> {
       <div v-if="!shared" class="vitehub-account-invite">
         <Icon name="i-lucide-user-plus" class="vitehub-account-icon shrink-0 text-muted" aria-hidden="true" />
         <p class="min-w-0 flex-1 text-[13px] leading-5 text-muted"><span class="font-medium text-highlighted">Invite your team.</span> People in {{ teamName }} open the same apps.</p>
-        <UButton size="sm" color="neutral" variant="outline" label="Invite people" @click="showConsoleAccountPage('team')" />
+        <UButton size="sm" color="neutral" variant="outline" label="Invite people" @click="showConsoleAccountPage('team', 'invite')" />
       </div>
     </section>
   </div>
