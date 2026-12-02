@@ -33,6 +33,7 @@ export interface ResolvedAgentDriverGateway {
   model?: string
   /** The label of the key that a list of keys selected, such as `anthropic#2`. It never holds the secret. */
   keyLabel?: string
+  pooledApiKey?: string
 }
 
 /** The model the provider session selects. */
@@ -246,7 +247,7 @@ export async function resolveAgentDriverGateway(
   gateway: AiGatewayDefinition | ChatGPTGateway,
   driver: BuiltInAgentDriverName,
   context: AgentProviderCredentialContext,
-  options: { model?: string, peek?: boolean, providerSettings?: Record<string, unknown> } = {},
+  options: { model?: string, peek?: boolean, providerSettings?: Record<string, unknown>, avoidApiKey?: string } = {},
 ): Promise<ResolvedAgentDriverGateway> {
   const routeKey = assertAgentDriverGatewaySupports(gateway, driver, options.providerSettings)
   if (isChatGPTGateway(gateway)) return await resolveChatGPTGateway(gateway, context)
@@ -255,7 +256,7 @@ export async function resolveAgentDriverGateway(
   const route = await resolveAiGatewayRoute(gateway, routeKey, {
     ...context,
     env: async (preset, field) => await gatewayEnvValue(preset, field, context),
-  }, { peek: options.peek === true })
+  }, { peek: options.peek, avoidApiKey: options.avoidApiKey })
   const resolved = (() => {
     switch (profile.gateway.delivery) {
       case "codex-config": return codexGateway(gateway, route)
@@ -266,7 +267,7 @@ export async function resolveAgentDriverGateway(
       case "kimi-config": return kimiGateway(gateway, route, options.model)
     }
   })()
-  return route.keyLabel ? { ...resolved, keyLabel: route.keyLabel } : resolved
+  return route.keyLabel ? { ...resolved, keyLabel: route.keyLabel, pooledApiKey: route.apiKey } : resolved
 }
 
 /** Write the gateway configuration folder to `directory` and name it in the gateway environment. */

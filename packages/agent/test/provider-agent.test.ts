@@ -887,6 +887,35 @@ describe("Provider Agent Driver", () => {
       expect(launchedKey(2)).toBe("key-b")
     })
 
+    it("skips all copies of the rejected credential", async () => {
+      createProviderRuntime.mockClear()
+      const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-a", "key-b") }), provider: "claude-code" })
+      runtime("pool-duplicate", [limited("pool-duplicate")])
+      runtime("pool-duplicate", answered("pool-duplicate"))
+      await collect(await adapter.stream!(context("pool-duplicate") as never))
+      expect([0, 1].map(launchedKey)).toEqual(["key-a", "key-b"])
+    })
+
+    it.each([
+      ["The model provider failed the request (HTTP 401).", true],
+      ["provider process closed on port 401", false],
+      ["provider process crashed", false],
+    ])("retries an OpenCode session exit only for credential failures: %s", async (reason, retries) => {
+      createProviderRuntime.mockClear()
+      const gateway = cliproxy({ apiKey: ["key-a", "key-b"], url: "https://proxy.example" })
+      const adapter = createProviderAgentAdapter({ gateway, model: "test-model", permissions: "allow-all", provider: "opencode" })
+      const threadId = "pool-opencode-exit"
+      runtime(threadId, [event("session.exited", threadId, { exitKind: "error", reason, recoverable: false })])
+      if (retries) {
+        runtime(threadId, answered(threadId))
+        await collect(await adapter.stream!(context(threadId) as never))
+      }
+      else {
+        await expect(collect(await adapter.stream!(context(threadId) as never))).rejects.toThrow(reason)
+      }
+      expect(createProviderRuntime.mock.calls.map(([options]) => options.environment?.VITEHUB_GATEWAY_API_KEY)).toEqual(retries ? ["key-a", "key-b"] : ["key-a"])
+    })
+
     it("does not run again after text was produced", async () => {
       createProviderRuntime.mockClear()
       const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b") }), provider: "claude-code" })

@@ -1,6 +1,6 @@
 interface KeyPoolState {
   next: number
-  until: number[]
+  until: Map<string, number>
 }
 
 const states = new WeakMap<readonly unknown[], KeyPoolState>()
@@ -11,7 +11,7 @@ export const aiGatewayKeyCoolDownMs: number = 60 * 60 * 1000
 function stateOf(keys: readonly unknown[]): KeyPoolState {
   let state = states.get(keys)
   if (!state) {
-    state = { next: 0, until: [] }
+    state = { next: 0, until: new Map() }
     states.set(keys, state)
   }
   return state
@@ -23,33 +23,45 @@ export function aiGatewayKeyLabel(name: string, index: number): string {
 }
 
 /**
- * Pick the next usable key in round-robin order. `available[index]` is true when the key resolved to a value. A key that
- * rests is skipped; when every available key rests, the one that rests the shortest is used, so the provider reports its own error.
+ * Pick the next usable key in round-robin order. When all candidates rest, use the one that rests the shortest.
+ * Return the excluded key only when no other key resolves, without advancing the rotation.
  */
-export function selectAiGatewayKey(keys: readonly unknown[], available: readonly boolean[], options: { advance: boolean, now?: number }): number | undefined {
+export function selectAiGatewayKey(keys: readonly unknown[], values: readonly (string | undefined)[], options: { advance: boolean, avoidApiKey?: string }): number | undefined {
   const state = stateOf(keys)
-  const now = options.now ?? Date.now()
+  const now = Date.now()
+  for (const [value, until] of state.until) {
+    if (until <= now) state.until.delete(value)
+  }
+  let excluded: number | undefined
   let resting: number | undefined
+  let earliest = Infinity
   let chosen: number | undefined
   for (let offset = 0; offset < keys.length; offset++) {
     const index = (state.next + offset) % keys.length
-    if (!available[index]) continue
-    const until = state.until[index] ?? 0
-    if (until <= now) {
+    const value = values[index]
+    if (!value) continue
+    if (value === options.avoidApiKey) {
+      excluded ??= index
+      continue
+    }
+    const until = state.until.get(value)
+    if (until === undefined) {
       chosen = index
       break
     }
-    if (resting === undefined || until < (state.until[resting] ?? 0)) resting = index
+    if (until < earliest) {
+      earliest = until
+      resting = index
+    }
   }
   chosen ??= resting
   if (chosen !== undefined && options.advance) state.next = (chosen + 1) % keys.length
-  return chosen
+  return chosen ?? excluded
 }
 
-/** Rest the key that `label` names, such as `anthropic#2`, until `until` (epoch milliseconds). */
-export function coolDownAiGatewayKey(gateway: { apiKey?: unknown }, label: string, until: number): void {
+/** Rest a resolved key until `until` (epoch milliseconds), regardless of its position in the pool. */
+export function coolDownAiGatewayKey(gateway: { apiKey?: unknown }, value: string, until: number): void {
   const keys = gateway.apiKey
   if (!Array.isArray(keys)) return
-  const index = Number(label.slice(label.lastIndexOf("#") + 1)) - 1
-  if (Number.isInteger(index) && index >= 0 && index < keys.length) stateOf(keys).until[index] = until
+  stateOf(keys).until.set(value, until)
 }

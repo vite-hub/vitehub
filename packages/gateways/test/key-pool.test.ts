@@ -28,18 +28,18 @@ describe("AI gateway key pool", () => {
 
   it("rests a key until its reset time and uses it again afterwards", async () => {
     const gateway = anthropic({ apiKey: keys("key-a", "key-b") })
-    coolDownAiGatewayKey(gateway, "anthropic#1", Date.now() + 60_000)
+    coolDownAiGatewayKey(gateway, "key-a", Date.now() + 60_000)
     const resting = []
     for (let index = 0; index < 3; index++) resting.push((await resolveAiGatewayRoute(gateway, "claude-code", {})).keyLabel)
     expect(resting).toEqual(["anthropic#2", "anthropic#2", "anthropic#2"])
-    coolDownAiGatewayKey(gateway, "anthropic#1", Date.now() - 1)
+    coolDownAiGatewayKey(gateway, "key-a", Date.now() - 1)
     expect((await resolveAiGatewayRoute(gateway, "claude-code", {})).keyLabel).toBe("anthropic#1")
   })
 
   it("uses the key that rests the shortest when every key rests", async () => {
     const gateway = anthropic({ apiKey: keys("key-a", "key-b") })
-    coolDownAiGatewayKey(gateway, "anthropic#1", Date.now() + 120_000)
-    coolDownAiGatewayKey(gateway, "anthropic#2", Date.now() + 60_000)
+    coolDownAiGatewayKey(gateway, "key-a", Date.now() + 120_000)
+    coolDownAiGatewayKey(gateway, "key-b", Date.now() + 60_000)
     expect((await resolveAiGatewayRoute(gateway, "claude-code", {})).keyLabel).toBe("anthropic#2")
   })
 
@@ -47,6 +47,17 @@ describe("AI gateway key pool", () => {
     const gateway = anthropic({ apiKey: keys("key-a", "key-b") })
     await resolveAiGatewayRoute(gateway, "claude-code", {}, { peek: true })
     expect((await resolveAiGatewayRoute(gateway, "claude-code", {})).keyLabel).toBe("anthropic#1")
+  })
+
+  it("does not rest a different credential resolved at the same position", async () => {
+    let primary = "key-a"
+    const gateway = anthropic({ apiKey: [() => primary, "key-b"] })
+    const rejected = await resolveAiGatewayRoute(gateway, "claude-code", {}, { peek: true })
+    coolDownAiGatewayKey(gateway, rejected.apiKey, Date.now() + 60_000)
+    primary = "key-c"
+    expect(await resolveAiGatewayRoute(gateway, "claude-code", {})).toMatchObject({ apiKey: "key-c", keyLabel: "anthropic#1" })
+    primary = "key-a"
+    expect((await resolveAiGatewayRoute(gateway, "claude-code", {}, { peek: true })).apiKey).toBe("key-b")
   })
 
   it("accepts sealed secrets and plain strings in one list, on any preset", async () => {

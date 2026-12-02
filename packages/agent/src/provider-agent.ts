@@ -3257,9 +3257,9 @@ async function* runProvider<
       gateway = await waitForProviderOperation(emulatedCodexGateway(resolverContext, { cwd: providerCwd, root: temporaryRoot.root }), effectiveSignal)
     }
     else if (options.gateway !== undefined) {
-      gateway = keyAttempt?.gateway ?? await waitForProviderOperation(resolveAgentDriverGateway(options.gateway, options.provider, resolverContext, options), effectiveSignal)
-      if (keyAttempt && gateway.keyLabel) {
-        if (gateway.keyLabel === keyAttempt.avoid) throw keyAttempt.previous
+      gateway = keyAttempt?.gateway ?? await waitForProviderOperation(resolveAgentDriverGateway(options.gateway, options.provider, resolverContext, { ...options, avoidApiKey: keyAttempt?.avoid }), effectiveSignal)
+      if (keyAttempt && gateway.pooledApiKey) {
+        if (gateway.pooledApiKey === keyAttempt.avoid) throw keyAttempt.previous
         keyAttempt.gateway = gateway
       }
       if (gateway.home) {
@@ -3961,7 +3961,9 @@ async function* runProvider<
         }
       }
       if (current.value.type === "session.exited") {
-        caught = agentDiagnostics.AGENT_R0721({ message: `[vitehub] Provider Agent Driver session exited before the turn completed${current.value.payload.reason ? `: ${current.value.payload.reason}` : "."}` })
+        const { exitKind, reason } = current.value.payload
+        const cause = exitKind === "error" && reason ? agentDiagnostics.AGENT_R0726({ message: reason }) : undefined
+        caught = agentDiagnostics.AGENT_R0721({ cause, message: `[vitehub] Provider Agent Driver session exited before the turn completed${reason ? `: ${reason}` : "."}` })
       }
       if (current.value.turnId === turn.turnId && current.value.type === "turn.aborted") {
         caught = effectiveSignal?.aborted
