@@ -84,7 +84,7 @@ const list = defineConnectionsOperation<Record<string, never>, ConnectionsConsol
 })
 
 const connect = defineConnectionsOperation<{ name: string }, { expiresAt: string, url: string }>({
-  description: "Start the OAuth sign-in of a Connection. Open the returned provider URL in a browser within 10 minutes; the app's callback stores the grant.",
+  description: "Start the OAuth sign-in of a Connection. Open the returned provider URL in a browser within 10 minutes; the app's callback stores the grant. It is safe to repeat this call, for example after a timeout: until the link expires or is used, the same call returns the same URL and expiresAt.",
   input: v.object({ name }),
   kind: "write",
   mcp: { title: "Connect a Connection" },

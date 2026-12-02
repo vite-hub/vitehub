@@ -60,7 +60,7 @@ An app with [`connections`](/docs/connections) has a **Connections** section. It
 | Operation | Kind | Use |
 | --- | --- | --- |
 | `connections.list` | read | List the Connections. |
-| `connections.connect` | write | Return the provider URL of a new sign-in, valid for 10 minutes. |
+| `connections.connect` | write | Return the provider URL of a sign-in, valid for 10 minutes. A repeated call returns the same URL until it expires or is used, so retry it after a timeout. |
 | `connections.revoke` | destructive | Revoke the grant of a Connection. |
 
 - The callback of a Console sign-in needs no app session and no `state` cookie, because the Console page and the app have different origins. The signed call that started it checked you, and the `state` works once, for 10 minutes.
