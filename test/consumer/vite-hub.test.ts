@@ -919,8 +919,7 @@ export default {
 
       expect(server.value.sections.status, server.value.sections.body).toBe(200)
       const sections = JSON.parse(server.value.sections.body)
-      expect(sections).toMatchObject({ i: "sections", r: { sections: expect.arrayContaining(["kv"]) }, t: "s" })
-      expect(sections.r.sections).not.toContain("env")
+      expect(sections).toMatchObject({ i: "sections", r: { sections: expect.arrayContaining(["kv", "env"]) }, t: "s" })
     }
     finally {
       await rm(root, { recursive: true, force: true })

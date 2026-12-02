@@ -15,7 +15,9 @@ icon: i-lucide-cloud-cog
 | Cloudflare D1 | `cloudflare` Definition options or top-level `database.driver: 'cloudflare'` | Uses a D1 binding on Cloudflare. Local development uses D1 only with `remote: true` or `cloudflare.http`. Vercel uses D1 only with `cloudflare.http`. |
 | Postgres (for example Neon) | `dialect: 'postgresql'` with `connection.url` and optional `cloudflare.hyperdriveId` | Uses a Hyperdrive binding on Cloudflare and `connection.url` elsewhere. See [Use Postgres](#use-postgres). |
 
-Several server processes can share one local SQLite file, for example with the `node-cluster` preset or PM2. A write waits up to 5 seconds for the lock of another process before it fails with `SQLITE_BUSY`. The wait blocks the server thread, so keep each write short.
+In one server process, writes and transactions on a local SQLite file take turns in a queue. If an operation does not get its turn within 5 seconds, it fails with `SQLITE_BUSY` without blocking the server thread. Ordinary reads skip the queue. In a WebContainer, use `tx` for reads inside the transaction callback: the SQLite WASM driver can make a read on `db` wait for the transaction to end.
+
+Several server processes can share one local SQLite file, for example with the `node-cluster` preset or PM2. By default, a write waits up to 5 seconds for the lock of another process before it fails with `SQLITE_BUSY`. With native SQLite, this wait blocks the server thread, so keep each write short.
 
 ### Use the real D1 database in development
 
@@ -241,6 +243,8 @@ Run `vitehub inspect definitions --kind database` to list the Definitions that V
 A Vite app with the Nitro Vite plugin and a Cloudflare host gets each Definition's `cloudflare` binding in `nitro.cloudflare.wrangler.d1_databases`, so you do not repeat it in Nitro config. The Definition's binding replaces one with the same name there, except that a binding without an id can use the id and migration directory from a Nitro binding with the same `database_name`. An explicit Definition migration table or preview ID still wins. Other bindings stay. A Definition is added when it has a `databaseName`. Its `database_id` comes from `databaseId` or provision state, and the binding has none until the database is provisioned. Its migration SQL is copied next to the generated Wrangler config.
 
 Cloudflare Nuxt output also copies D1 migration SQL next to the Wrangler config, so `.output/server` can apply migrations without the sources.
+
+Definitions that inherit the same default D1 database use separate migration tables. Apply migrations for each binding, even if two files have the same name. The `default` Definition keeps Wrangler's `d1_migrations` table unless configured otherwise.
 
 ### Try the Cloudflare build with `wrangler dev`
 

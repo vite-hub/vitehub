@@ -30,7 +30,7 @@ Agents use these APIs through [Capabilities](/docs/agents/capabilities). Give an
 
 ## Work with a coding agent
 
-[AI resources](/docs/getting-started/ai-resources) covers the ViteHub skill, the docs MCP server, and Markdown pages. Point your coding agent at a feature's tutorial so it uses current imports and commands.
+[AI resources](/docs/getting-started/ai-resources) covers the docs MCP server and Markdown pages. Point your coding agent at a feature's tutorial so it uses current imports and commands.
 
 ## Understand or deploy the app
 

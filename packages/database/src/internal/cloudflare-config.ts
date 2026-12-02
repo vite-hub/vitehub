@@ -39,7 +39,9 @@ export function resolveRuntimeCloudflareConfig(
   options: Partial<CloudflareD1Projection> & { migrationsDir?: string, name: string },
 ) {
   const inheritsResource = options.resource !== "configured" && definition?.databaseId === undefined && definition?.databaseName === undefined
-  const value = mergeCloudflareConfig(defaults, definition, !inheritsResource)
+  const value = mergeCloudflareConfig(inheritsResource && (options.defaultDatabaseName || options.externalBinding)
+    ? { ...defaults, databaseName: options.defaultDatabaseName }
+    : defaults, definition, !inheritsResource)
   if (!value) return
   const inheritedBinding = options.name === "default" ? defaults?.binding : undefined
   const binding = options.resource === "opaque" && !inheritsResource

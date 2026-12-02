@@ -1,5 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { resolve } from "node:path";
 
 import { defineConfig } from "vite-plus";
 import * as v from "valibot";
@@ -181,9 +180,6 @@ const runtimeEntries = [
   "src/console/runtime/server/site.ts",
 ];
 
-const skillsSource = resolve(import.meta.dirname, "../../docs/skills");
-// The Console publishes the skills for apps that use ViteHub. The other skills in docs/skills are for ViteHub contributors.
-const consoleSkills = ["vitehub"];
 // Optional owner packages. The root declarations inline their option types, so an app without the package still type-checks.
 const configurationOwners = /^@vite-hub\/(?:agent|auth|blob|browser|channels|comments|connections|database|email|i18n|kv|mcp|queue|rate-limit|realtime|sandbox|schedule|web-container|workflow|workspace)(?:\/|$)/;
 const agentDeclarationRoot = `${resolve(import.meta.dirname, "../agent/dist").replaceAll("\\", "/")}/`;
@@ -568,26 +564,6 @@ export default defineConfig({
       // Root declarations are emitted separately so feature exports cannot pull optional types into them.
       dts: { entry: runtimeEntries.filter(entry => !["src/index.ts", "src/nuxt.ts"].includes(entry)) },
       plugins: [
-        {
-          // Emit the skills and the well-known index that the Console serves to `npx skills add <console>`. The pack task
-          // owns dist, so the task cache can replay it. A write to a folder outside dist made the build uncacheable.
-          name: "vite-hub-console-skills",
-          generateBundle() {
-            const skills = consoleSkills.map((name) => {
-              const root = resolve(skillsSource, name);
-              const frontmatter = /^---\n([\s\S]*?)\n---/.exec(readFileSync(resolve(root, "SKILL.md"), "utf8"))?.[1] ?? "";
-              const field = (key: string) => new RegExp(`^${key}: (.+)$`, "m").exec(frontmatter)?.[1];
-              const description = field("description");
-              if (field("name") !== name || !description) throw new TypeError(`docs/skills/${name}/SKILL.md needs the name "${name}" and a description.`);
-              const files = readdirSync(root, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => relative(root, resolve(entry.parentPath, entry.name))).sort();
-              for (const file of files) {
-                this.emitFile({ type: "asset", fileName: `console-skills/${name}/${file}`, source: readFileSync(resolve(root, file)) });
-              }
-              return { name, description, files };
-            });
-            this.emitFile({ type: "asset", fileName: "console-skills/index.json", source: `${JSON.stringify({ skills }, null, 2)}\n` });
-          },
-        },
         {
           name: "vite-hub-env-config-declarations",
           generateBundle(_options, bundle) {

@@ -22,6 +22,12 @@ export interface I18nOptions {
   workspace?: string
 }
 
+/**
+ * The request header that holds the locale that the server picked for the request. The server writes it over any value
+ * that the client sends, and Nitro caches key on it, so each locale has its own cache entry.
+ */
+export const localeHeader = "x-vitehub-locale"
+
 /** The resolved locale settings that the runtime gets. */
 export interface I18nLocaleConfig {
   locales: readonly string[]
