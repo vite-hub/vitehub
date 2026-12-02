@@ -1,5 +1,4 @@
 <script setup lang="ts">
-// Page actions: the Markdown twin of the page, chat tools that read it, and the docs MCP server.
 import { CopyButton, useCopy } from "@vite-hub/ui"
 import { docsMarkdownLinks, docsMcpInstallLinks, findDocsPage } from "#docs/navigation"
 
@@ -19,7 +18,6 @@ function openPendingMenu(event: MouseEvent | KeyboardEvent) {
   }
   else if (event.button !== 0 || event.ctrlKey) return
 
-  // Keep the first activation while the async menu loads. Updating its open prop also starts hydration before idle.
   event.preventDefault()
   event.stopPropagation()
   menuOpen.value = true
@@ -68,7 +66,7 @@ const items = computed(() => {
 <template>
   <!-- `contents` keeps the group a direct flex item of the page header. -->
   <div v-if="links" class="contents">
-    <UFieldGroup size="sm" @click.capture="openPendingMenu" @keydown.capture="openPendingMenu">
+    <UFieldGroup data-field-group size="sm" @click.capture="openPendingMenu" @keydown.capture="openPendingMenu">
       <CopyButton
         :value="pageMarkdown"
         label="Copy page"

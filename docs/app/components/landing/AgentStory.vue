@@ -73,19 +73,20 @@ function move(index: number, step: number) {
           <UTabs v-model="activeFile" :items="fileItems" :content="false" :ui="{ trigger: 'font-mono text-xs' }" aria-label="Files" />
         </div>
         <div class="flex min-h-8 items-center gap-4 border-b border-default bg-muted px-3.5 font-mono text-xs text-muted">
-          <MorphText :text="activeNote.file" class="min-w-0 truncate" />
+          <Transition name="agent-swap" mode="out-in">
+            <span :key="activeNote.file" class="min-w-0 truncate">{{ activeNote.file }}</span>
+          </Transition>
           <NuxtLink :to="activeNote.doc.to" class="ml-auto inline-flex shrink-0 items-center gap-1.5 transition-colors hover:text-highlighted">
-            <MorphText :text="`${activeNote.doc.label} docs`" />
+            <span :key="activeNote.doc.label" class="agent-doc-label">{{ activeNote.doc.label }} docs</span>
             <UIcon name="i-lucide-arrow-right" class="size-3.5" aria-hidden="true" />
           </NuxtLink>
         </div>
-        <!-- Both files share one grid cell, so the frame keeps the longer file's height and a switch moves nothing. -->
         <div id="agent-code" class="agent-code grid bg-muted">
           <pre
             v-for="file in files"
             :key="file.path"
-            class="col-start-1 row-start-1 py-3 font-mono text-[0.8125rem]/[1.7]"
-            :class="{ invisible: file.path !== activeNote.file }"
+            class="agent-file col-start-1 row-start-1 py-3 font-mono text-[0.8125rem]/[1.7]"
+            :class="{ 'is-active': file.path === activeNote.file }"
             :aria-hidden="file.path !== activeNote.file"
           ><code><span
             v-for="(line, index) in file.lines"
@@ -124,7 +125,6 @@ function move(index: number, step: number) {
   }
 }
 
-/* Blue marks focus only, so the picked note and its lines use the selected-item surface and a highlighted bar. */
 .agent-note[aria-pressed="true"] {
   background: var(--ui-bg-elevated);
   color: var(--ui-text-highlighted);
@@ -135,17 +135,59 @@ function move(index: number, step: number) {
   color: var(--ui-text-muted);
 }
 
+.agent-file {
+  visibility: hidden;
+  opacity: 0;
+}
+
+.agent-file.is-active {
+  visibility: visible;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agent-file {
+    transition: opacity 120ms ease-out, visibility 0s linear 120ms;
+  }
+
+  .agent-file.is-active {
+    transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+}
+
 .agent-line {
   display: flex;
   min-height: 1.7em;
   padding-right: 0.875rem;
   box-shadow: inset 2px 0 0 transparent;
-  transition: background-color 150ms ease, box-shadow 150ms ease;
+  transition: background-color 200ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 200ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .agent-line.is-lit {
   background: var(--ui-bg-accented);
   box-shadow: inset 2px 0 0 var(--ui-text-highlighted);
+}
+
+.agent-swap-enter-active {
+  transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.agent-swap-leave-active {
+  transition: opacity 100ms ease-out;
+}
+
+.agent-swap-enter-from,
+.agent-swap-leave-to {
+  opacity: 0;
+}
+
+.agent-doc-label {
+  animation: agent-doc-fade-in 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@keyframes agent-doc-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .agent-line-number {
@@ -157,7 +199,6 @@ function move(index: number, step: number) {
   user-select: none;
 }
 
-/* A long line wraps under its own indent, so the frame never scrolls sideways. */
 .agent-line-text {
   min-width: 0;
   padding-left: 4ch;
@@ -181,8 +222,14 @@ function move(index: number, step: number) {
 
 @media (prefers-reduced-motion: reduce) {
   .agent-note,
-  .agent-line {
+  .agent-line,
+  .agent-swap-enter-active,
+  .agent-swap-leave-active {
     transition: none;
+  }
+
+  .agent-doc-label {
+    animation: none;
   }
 }
 </style>
