@@ -15,6 +15,10 @@ function bodyTooLarge(): AgentHttpError {
   return agentHttpError(413, "Agent request body exceeds the configured byte limit.")
 }
 
+function clientClosedRequest(): AgentHttpError {
+  return agentHttpError(499, "Client closed the request before the body was read.")
+}
+
 function resolveBodyLimit(value: number | undefined): number {
   if (value === undefined) return defaultAgentInboundBodyBytes
   if (!Number.isSafeInteger(value) || value <= 0 || value > maximumAgentInboundBodyBytes) {
@@ -58,7 +62,7 @@ export async function captureAgentInboundBody(request: Request, configuredLimit?
 
   if (request.signal.aborted) {
     await cancelRequestBody(request, request.signal.reason)
-    throw request.signal.reason
+    throw clientClosedRequest()
   }
   if (!request.body) {
     const bytes = new Uint8Array()
@@ -76,8 +80,13 @@ export async function captureAgentInboundBody(request: Request, configuredLimit?
 
   try {
     while (true) {
-      const chunk = await reader.read()
-      if (request.signal.aborted) throw request.signal.reason
+      let chunk
+      try { chunk = await reader.read() }
+      catch (error) {
+        if (request.signal.aborted) throw clientClosedRequest()
+        throw error
+      }
+      if (request.signal.aborted) throw clientClosedRequest()
       if (chunk.done) break
       size += chunk.value.byteLength
       if (size > limit) {
