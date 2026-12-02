@@ -5,7 +5,7 @@ import { syncPushBytes, syncPushLimit } from "../protocol.ts"
 import { isProvisionalAccount, knownAccount } from "./account.ts"
 import { addedWrites, applyQueueChange, applyRowChange, storageLost } from "./storage.ts"
 import { SyncError } from "./types.ts"
-import { buildView, clientError, generationOf, isActive, isOwnFailure, isPull, keyColumnOf, keyedWrite, keySourceOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readError, resolvedKey, toMutation, toWireError, whereKey } from "./view.ts"
+import { buildView, clientError, generationOf, isActive, isOwnFailure, isPull, keyColumnOf, keyedWrite, keySourceOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readAnswerError, resolvedKey, retryAfterOf, toMutation, toWireError, whereKey } from "./view.ts"
 
 import type { SyncKey, SyncPullResponse, SyncPushRequest, SyncPushResponse, SyncRow, SyncValues } from "../protocol.ts"
 import type { SyncEnvironment } from "./environment.ts"
@@ -74,7 +74,7 @@ interface SyncStoreWithReset<TRow, TArgs = Record<string, unknown>> extends Sync
   addActions: (actions: Record<string, SyncOptimisticAction | undefined>) => void
 }
 
-type Answer = { ok: true, body: unknown, response: Response } | { ok: false, error: SyncError }
+type Answer = { ok: true, body: unknown, response: Response } | { ok: false, error: SyncError, retryAfter?: number }
 
 interface PendingWrite {
   key: SyncKey
@@ -263,9 +263,9 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   let destroyed = false
   let paused = false
   let wantPull = true
-  let attempt = 0
+  const attempts = { pull: 0, push: 0 }
   let pushBytes = syncPushBytes
-  let cancelRetry: (() => void) | undefined
+  let pendingRetry: { cancel: () => void, serverWait: boolean } | undefined
   let cancelTick: (() => void) | undefined
   let running: Promise<void> | undefined
   let again = false
@@ -645,7 +645,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       version++
       publish()
       environment.post({ type: "change", id })
-      void schedule(false)
+      void schedule()
     }, (cause: unknown) => {
       for (const write of batch) storing.delete(write.id)
       const reason = new SyncError("SYNC_BAD_REQUEST", `The browser could not store the write: ${cause instanceof Error ? cause.message : String(cause)}`)
@@ -768,17 +768,21 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     wantPull = true
   }
 
-  function fail(reason: SyncError): false {
+  function fail(reason: SyncError, retryAfter?: number, operation: keyof typeof attempts = "pull"): false {
     error = reason
     status = reason.code === "SYNC_NETWORK" ? "offline" : "error"
     wantPull = true
     if (isRetryable(reason)) {
-      cancelRetry?.()
-      cancelRetry = environment.schedule(() => {
-        cancelRetry = undefined
-        void schedule(true)
-      }, backoffDelay(attempt++, environment.random()))
+      pendingRetry?.cancel()
+      const delay = retryAfter ?? backoffDelay(attempts[operation], environment.random())
+      const cancel = environment.schedule(() => {
+        pendingRetry = undefined
+        void schedule()
+      }, delay)
+      pendingRetry = { cancel, serverWait: retryAfter !== undefined }
+      attempts[operation]++
     }
+    else attempts[operation] = 0
     publish()
     return false
   }
@@ -786,7 +790,6 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   function recover(): void {
     status = "ready"
     error = null
-    attempt = 0
   }
 
   async function request(input: string, init: RequestInit): Promise<Answer> {
@@ -798,7 +801,10 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       return { ok: false, error: clientError(syncErrors.SYNC_NETWORK()) }
     }
     const body: unknown = await response.json().catch(() => undefined)
-    if (!response.ok) return { ok: false, error: readError(response.status, body) }
+    if (!response.ok) {
+      const retryAfter = retryAfterOf(response.headers.get("retry-after"), Date.now())
+      return { ok: false, error: readAnswerError(response.status, body), ...(retryAfter === undefined ? {} : { retryAfter }) }
+    }
     return { ok: true, body, response }
   }
 
@@ -824,7 +830,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       const sentAfter = freshSnapshot ? undefined : meta?.after
       const claim = writes.some(write => isProvisionalAccount(write.account))
       const answer = await request(`${url}${pullQuery(claim)}`, { method: "GET", headers: { accept: "application/json" } })
-      if (!answer.ok) return fail(answer.error)
+      if (!answer.ok) return fail(answer.error, answer.retryAfter)
       if (!isPull(answer.body)) return fail(clientError(syncErrors.SYNC_SERVER_ERROR({ message: "The Sync route answered without a pull." })))
       if (ignoredPage(sentAfter, answer.body)) {
         freshSnapshot = true
@@ -835,7 +841,10 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       const claimant = claim ? (answer.body.authAccount === undefined ? answer.body.account : answer.body.authAccount) : undefined
       await commit(pullChange(meta, answer.body, writes, claimant), answer.body.more ? undefined : mark)
       pulled = true
-      if (!answer.body.more) return true
+      if (!answer.body.more) {
+        attempts.pull = 0
+        return true
+      }
     }
   }
 
@@ -880,16 +889,19 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
         // The session belongs to another account now. The writes wait in the outbox for their account, and the pull
         // shows the rows of the new one.
         if (!(await pull())) return false
-        return meta?.account === sentMeta.account ? fail(reason) : true
+        attempts.push = 0
+        return meta?.account === sentMeta.account ? fail(reason, undefined, "push") : true
       }
-      if (isRetryable(reason) || reason.code === "SYNC_UNAUTHORIZED" || reason.code === "SYNC_FORBIDDEN") return fail(reason)
+      if (isRetryable(reason) || reason.code === "SYNC_UNAUTHORIZED" || reason.code === "SYNC_FORBIDDEN") return fail(reason, answer.retryAfter, "push")
+      attempts.push = 0
       // The server refused the request itself, so sending it again gives the same answer.
       await commit({ update: sent.map(write => ({ ...write, error: toWireError(reason) })) })
       return true
     }
-    if (!isPush(answer.body)) return fail(clientError(syncErrors.SYNC_SERVER_ERROR({ message: "The Sync route answered without results." })))
+    if (!isPush(answer.body)) return fail(clientError(syncErrors.SYNC_SERVER_ERROR({ message: "The Sync route answered without results." })), undefined, "push")
     const settled = pushChange(sent, answer.body.results)
-    if (!settled.remove.length && !settled.update.length) return fail(clientError(syncErrors.SYNC_SERVER_ERROR({ message: "The Sync route answered without a result for the writes." })))
+    if (!settled.remove.length && !settled.update.length) return fail(clientError(syncErrors.SYNC_SERVER_ERROR({ message: "The Sync route answered without a result for the writes." })), undefined, "push")
+    attempts.push = 0
     recover()
     handOver(new Set(settled.results.keys()))
     // The tab that made an action reads its result. When it is another tab, the result goes to storage with the
@@ -966,6 +978,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       const sentMeta = meta
       const sendable = writes.filter(write => isActive(write, sentMeta.account))
       if (!sendable.length) {
+        attempts.push = 0
         if (status !== "ready") {
           recover()
           publish()
@@ -982,7 +995,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       try {
         await loading
         // A round that failed waits for its backoff timer, also when a write asked for another round meanwhile.
-        while (again && !cancelRetry && !(destroyed && !hasWork())) {
+        while (again && !pendingRetry && !(destroyed && !hasWork())) {
           again = false
           await environment.lock(`vitehub-sync:${id}`, pass).catch((cause: unknown) => {
             if (cause === cancelled) return
@@ -998,19 +1011,18 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       finally {
         running = undefined
         // A destroyed store stops when its writes are sent, or a failure that is not retried stopped them.
-        if (destroyed && !cancelRetry) stopDraining()
+        if (destroyed && !pendingRetry) stopDraining()
       }
     })()
     return running
   }
 
-  /** Starts a round. Without `force`, a round waits for the backoff timer. */
-  function schedule(force: boolean): Promise<void> {
+  function schedule(mode: "normal" | "wake" | "override" = "normal"): Promise<void> {
     if (paused) return Promise.resolve()
-    if (!force && cancelRetry) return Promise.resolve()
-    if (force) {
-      cancelRetry?.()
-      cancelRetry = undefined
+    if (pendingRetry) {
+      if (mode === "normal" || (mode === "wake" && pendingRetry.serverWait)) return Promise.resolve()
+      pendingRetry.cancel()
+      pendingRetry = undefined
     }
     return sync()
   }
@@ -1023,7 +1035,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       tick()
       if (!environment.isVisible()) return
       wantPull = true
-      void schedule(false)
+      void schedule()
     }, live ? Math.max(options.interval, livePullInterval) : options.interval)
   }
 
@@ -1049,7 +1061,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       if (opened === undefined) return
       if (generationOf(next, subset) === opened && meta && generationOf(meta, subset) === opened) {
         livePulls.push({ base, generation: opened, pull: next })
-        void schedule(false)
+        void schedule()
         return
       }
       // A pull of another account, scope or table version: the stream gives nothing more to this store. The store pulls,
@@ -1057,7 +1069,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       // two sessions, and the next stream waits for the backoff.
       streamGeneration = undefined
       wantPull = true
-      void schedule(false).then(() => {
+      void schedule().then(() => {
         if (stopLeader && meta) options.live?.reopen(generationOf(meta, subset) === opened)
       })
     },
@@ -1069,7 +1081,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       }
       // A pull shows what went wrong, and the round that succeeds joins the stream again.
       wantPull = true
-      void schedule(false)
+      void schedule()
     },
   }
 
@@ -1136,7 +1148,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       dirty = true
       baseDirty = true
       wantPull = true
-      void schedule(true)
+      void schedule("wake")
     },
   }
   page?.stores.add(link)
@@ -1157,14 +1169,14 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       return
     }
     wantPull = true
-    void schedule(true)
+    void schedule(event === "online" ? "override" : "wake")
   })
   const stopMessages = environment.receive((message) => {
     if (message.type === "clear") forget(message.keepWrites === true)
     else if (message.id === id) void reload()
   })
   tick()
-  void schedule(true)
+  void schedule()
 
   function stopDraining(): void {
     if (stopped) return
@@ -1195,8 +1207,10 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     }
     generation++
     paused = true
-    cancelRetry?.()
-    cancelRetry = undefined
+    pendingRetry?.cancel()
+    pendingRetry = undefined
+    attempts.pull = 0
+    attempts.push = 0
     version++
     rejectPending(reason)
     meta = undefined
@@ -1283,7 +1297,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     refresh() {
       paused = false
       wantPull = true
-      return schedule(true)
+      return schedule("override")
     },
     retry(failure) {
       assertOpen()
@@ -1313,7 +1327,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       cancelTick?.()
       listeners.clear()
       if (paused) stopDraining()
-      else void schedule(false)
+      else void schedule()
     },
     forget,
     addActions(actions) {
