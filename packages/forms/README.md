@@ -44,7 +44,7 @@ For each request, `handleFormRequest()` runs these checks in order:
 1. **Method and content type.** Non-`POST` answers `405` with `Allow: POST`. Accepts `application/json`, `application/x-www-form-urlencoded`, and `multipart/form-data`; other types answer `415`.
 2. **Origin.** A present `Origin` outside the app origin and `origins` answers `403` JSON. Behind a TLS proxy, the app origin comes from `X-Forwarded-Proto` and `X-Forwarded-Host`. Requests without `Origin` pass. No CORS headers are sent, so `fetch()` works only from the app origin.
 3. **Body size.** Reads at most `maxBytes` bytes, defaulting to `65536` with a minimum of `1024`, answering `413` above the limit before `identify` or `authorize` runs.
-4. **Identity and access.** Calls `identify` when provided and checks `authorize`. `authorize: true` requires a user; a callback receives `{ request, user, session }` with `null` when signed out. Answers `401` when signed out, `403` when signed in, or a returned `Response`. Refused requests use no rate budget.
+4. **Identity and access.** Calls `identify` when provided and checks `authorize` with the user and session it returns. `authorize: true` requires a user. A callback receives `{ request, user, session }`, with `user` and `session` both `null` when signed out. Refusing access answers `401` when signed out or `403` when signed in; a returned `Response` is sent as is. Refused requests use no rate budget.
 5. **Rate limit.** Checks `rateLimit` with key `form:<name>`, defaulting to `{ limit: 5, window: "1m" }`. `true` keeps the default and `false` disables it. Answers `429` with `retry-after`.
 6. **Parse and honeypot.** Parses the body, answering `400` on invalid input or file uploads in multipart, and strips `_page` and `_anchor`. If the honeypot field, `website` by default, holds a non-empty string, answers `202 { ok: true }` and stops. `true` keeps the default and `false` disables it.
 7. **Idempotency key format.** A non-UUID `Idempotency-Key` header answers `400`.
@@ -71,7 +71,7 @@ An array of these values, such as a checkbox group or a `<select multiple>`, dec
 | `store` | Stores submissions via `createDrizzleFormsStore(db)` or `createMemoryFormsStore()`. | Answers `503` unless `store: false`, which requires `onSubmit` or `notify`. |
 | `email` | Sends `notify.email`. | Stored submissions log the gap; `store: false` answers `503`. |
 | `rateLimit` | Checks `(request, key, policy)`. | No rate limit. |
-| `identify` | Returns `{ user, session }` or `null`. | Every caller is anonymous. |
+| `identify` | Returns `{ user, session }` for a signed-in caller, or `null`. | Every caller is anonymous. |
 | `waitUntil` | Keeps background email delivery alive after the response. | Response awaits email delivery. |
 | `log` | Logs non-fatal failures. | Non-fatal failures are silent. |
 | `now`, `id` | Timestamp and UUID overrides. | `Date.now` and `crypto.randomUUID`. |

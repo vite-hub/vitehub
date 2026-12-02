@@ -41,15 +41,17 @@ export default defineForm({
 | --- | --- | --- | --- |
 | `schema` | `StandardSchemaV1` | required | Standard Schema with JSON output. [Write the schema](/docs/forms/configure#write-the-schema) |
 | `authorize` | `true \| ((context: FormAuthorizeContext) => boolean \| Response \| Promise<boolean \| Response>)` | anyone | Requires Auth sign-in or runs a per-request access check. [Require sign-in](/docs/forms/protect#require-sign-in) |
-| `rateLimit` | `{ limit: number, window: string } \| boolean` | `{ limit: 5, window: '1m' }` | Per-address fixed-window limit; `false` disables it. [Limit messages per address](/docs/forms/protect#limit-messages-per-address) |
-| `honeypot` | `string \| boolean` | `'website'` | Hidden trap field that returns a fake success when filled; `false` disables it. [Catch bots with the honeypot](/docs/forms/protect#catch-bots-with-the-honeypot) |
+| `rateLimit` | `{ limit: number, window: string } \| boolean` | `{ limit: 5, window: '1m' }` | Per-address fixed-window limit; `true` keeps the default and `false` disables it. [Limit messages per address](/docs/forms/protect#limit-messages-per-address) |
+| `honeypot` | `string \| boolean` | `'website'` | Hidden trap field that returns a fake success when filled; `true` keeps the default and `false` disables it. [Catch bots with the honeypot](/docs/forms/protect#catch-bots-with-the-honeypot) |
 | `maxBytes` | `number` | `65536` | Largest accepted body in bytes, whole number `1024` or more. [Raise the body size](/docs/forms/protect#raise-the-body-size) |
 | `origins` | `readonly string[]` | app origin | Extra origins allowed to post an HTML `<form>`. [Accept posts from another site](/docs/forms/protect#accept-posts-from-another-site) |
 | `store` | `boolean` | `true` | Stores submissions in the Database; `false` requires `notify` or `onSubmit`. [Store messages](/docs/forms/configure#store-messages) |
 | `notify.email` | `{ to: string \| readonly string[], from?: string, subject?: string \| ((data) => string), replyTo?: keyof TData }` | none | Sends an email alert for each submission. [Send an email for each message](/docs/forms/configure#send-an-email-for-each-message) |
-| `onSubmit` | `(submission: FormSubmission<TData>, context: { request: Request }) => void \| Response \| Promise<void \| Response>` | none | Runs after validation and before storage. [Run code on each submit](/docs/forms/configure#run-code-on-each-submit) |
+| `onSubmit` | `(submission: FormSubmission<TData>, context: { request: Request }) => void \| Response \| Promise<void \| Response>` | none | Runs after validation and before storage. A returned `Response` skips storage. [Run code on each submit](/docs/forms/configure#run-code-on-each-submit) |
 
 ### `authorize` context
+
+Signed-in callers get the full [Auth](/docs/auth) user and session. The stored submission keeps only the user’s `id`, `name`, and `email`.
 
 | Property | Type | When signed out |
 | --- | --- | --- |
@@ -98,7 +100,7 @@ The method, content type, and origin checks run before HTML redirects are enable
 | `202` | `{ ok: true }` | JSON response: honeypot field held a non-empty string. Nothing stored. |
 | `303` | `Location` header | Redirect for a URL-encoded or multipart form whose `Accept` includes `text/html`. Goes to `page` or `/` with `?form=<name>.sent` on success or filled honeypot, or `?form=<name>.error` on failures after method, content-type, and origin checks. |
 | `400` | `{ message }` or `{ message, issues }` | Invalid JSON or form body, multipart file upload, non-UUID `Idempotency-Key`, or schema or JSON failure with `issues` (`{ message, path }`). |
-| `401` | `{ message }` | `authorize` returned `false` for a signed-out caller. |
+| `401` | `{ message }` | The caller is signed out and `authorize` is `true` or its callback returned `false`. |
 | `403` | `{ message }` | `authorize` returned `false` for a signed-in caller, or `Origin` is outside the app origin and `origins` (always JSON; requests without `Origin` pass). |
 | `404` | `{ message }` | No form matches `<name>`. |
 | `405` | `{ message }`, `Allow: POST` | Method is not `POST`. Always JSON. |
@@ -175,7 +177,7 @@ Import these functions from `vite-hub/forms`. Each accepts a `FormDefinition` or
 | `honeypot` | `string \| false` | `'website'` | Hidden trap field name; `false` disables it. |
 | `maxBytes` | `number` | `65536` | Largest accepted body in bytes. |
 | `rateLimit` | `{ limit: number, window: string } \| false` | `{ limit: 5, window: '1m' }` | Per-address fixed-window policy; `false` disables it. |
-| `check` | `(request: Request) => GuardRefusal \| undefined \| Promise<GuardRefusal \| undefined>` | none | Access check that runs after origin and `maxBytes` and before rate limit and body parse; returns `{ status, message }` or a `Response` to stop. |
+| `check` | `(request: Request) => GuardRefusal \| undefined \| Promise<GuardRefusal \| undefined>` | none | Access check that runs after origin and `maxBytes` and before rate limit and body parse, with a copy of the bounded request; returns `{ status, message }` or a `Response` to stop. |
 
 `GuardedRequest`:
 
