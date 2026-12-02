@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import * as Y from "yjs"
 
-import type { RealtimePresenceDefinition } from "../src/types.ts"
+import type { RealtimeAuthorizeContext, RealtimePresenceDefinition } from "../src/types.ts"
 import { localNotifiers } from "../src/request.ts"
 import { notifyRealtimeRoom, refreshRealtimeDocument } from "../src/server.ts"
 import { FakeSql, appendParagraph, createClientAwareness, createMemoryBusNetwork, createTestServer, presence, settle } from "./harness.ts"
@@ -9,8 +9,8 @@ import { FakeSql, appendParagraph, createClientAwareness, createMemoryBusNetwork
 const runtime = vi.hoisted(() => ({ available: true, noticeBase: "/portal" }))
 vi.mock("#vitehub/realtime/availability", () => ({ default: runtime }))
 
-function presenceDefinition(): RealtimePresenceDefinition & { authorize: ReturnType<typeof vi.fn> } {
-  return { authorize: vi.fn(() => true), document: false }
+function presenceDefinition() {
+  return { authorize: vi.fn((_context: RealtimeAuthorizeContext) => true), document: false } satisfies RealtimePresenceDefinition
 }
 
 describe("rooms of a definition without a document", () => {
