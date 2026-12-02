@@ -19,6 +19,7 @@ import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile, ConsoleM
 import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
+import ConsoleMenu from "./console-menu.vue";
 import ConsoleTextarea from "./console-textarea.vue";
 
 /**
@@ -156,7 +157,7 @@ const facts = computed(() => [
   <aside class="vitehub-media-detail flex min-h-0 flex-col border-default bg-default" :aria-label="`Details of ${file.name}`">
     <header class="flex h-(--ui-header-height) shrink-0 items-center gap-2 border-b border-default px-4">
       <h2 class="min-w-0 flex-1 truncate text-sm font-semibold text-highlighted" :title="file.pathname">{{ file.name }}</h2>
-      <UDropdownMenu
+      <ConsoleMenu
         :content="{ align: 'end' }"
         :items="[
           [
@@ -171,7 +172,7 @@ const facts = computed(() => [
         ]"
       >
         <Button aria-label="File actions" data-variant="ghost" data-size="sm" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
-      </UDropdownMenu>
+      </ConsoleMenu>
       <Button aria-label="Close details" data-variant="ghost" data-size="sm" data-square @click="emit('close')"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
     </header>
 

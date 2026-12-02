@@ -75,10 +75,6 @@ const stubs = {
   RouterLink: passthrough("a"),
   UAlert: passthrough("div"),
   UBadge: passthrough("span"),
-  USlideover: defineComponent({
-    props: { open: { default: false, type: Boolean }, title: { default: "", type: String } },
-    setup(props, { slots }) { return () => (props.open ? h("div", { "data-test": "slideover", "data-title": props.title }, slots.body?.()) : null) },
-  }),
   UTooltip: passthrough("div"),
   UButton: defineComponent({
     props: { label: { default: undefined, type: String } },
@@ -233,8 +229,8 @@ describe("Console Usage model detail", () => {
     const { app, root } = await mount()
     try {
       root.querySelector<HTMLElement>("button[aria-label='sonnet usage details']")!.click()
-      await nextTick()
-      const detail = root.querySelector("[data-slot=usage-model-detail]")!
+      await vi.waitFor(() => expect(document.querySelector("[role=dialog] [data-slot=usage-model-detail]")).not.toBeNull())
+      const detail = document.querySelector("[role=dialog] [data-slot=usage-model-detail]")!
       const chart = detail.querySelector("svg[role=img]")!
       expect(document.getElementById(chart.getAttribute("aria-labelledby")!)?.textContent).toBe("sonnet daily tokens")
       expect(detail.textContent).toContain("UTC days")

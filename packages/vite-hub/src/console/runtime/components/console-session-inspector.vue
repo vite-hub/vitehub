@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { AgentInvocationInspector, invocationActivities, type AgentInvocationView } from "./invocation";
-import type { DropdownMenuItem, TabsItem } from "@nuxt/ui";
+import type { TabsItem } from "@nuxt/ui";
 import { Button } from "@ui-sdk/vue/button";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/vue/tabs";
 import { useElementSize } from "@vueuse/core";
@@ -15,6 +15,8 @@ import { consoleBytes } from "../client/format";
 import { requestConsole } from "../client/request";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
 import ConsoleEmpty from "./console-empty.vue";
+import ConsoleMenu from "./console-menu.vue";
+import type { ConsoleMenuItem } from "./console-overlay";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 const ConsoleFileTree = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.FileTree));
@@ -184,7 +186,7 @@ const surfaceItems = computed<InspectorSurfaceItem[]>(() => [
 const activeSurfaceExists = computed(() =>
   surfaceItems.value.some((item) => String(item.value) === activeSurface.value),
 );
-const launcherItems = computed<DropdownMenuItem[]>(() =>
+const launcherItems = computed<ConsoleMenuItem[]>(() =>
   inspectorViews.value.map((view) => ({
     icon: viewMeta[view].icon,
     label: viewMeta[view].label,
@@ -625,7 +627,7 @@ function message(error: unknown) {
             </div>
           </TabsList>
         </Tabs>
-        <UDropdownMenu
+        <ConsoleMenu
           :items="launcherItems"
           :content="{ align: 'start', side: 'bottom', sideOffset: 6 }"
         >
@@ -638,7 +640,7 @@ function message(error: unknown) {
           >
             <Icon name="i-lucide-plus" data-slot="leadingIcon" />
           </Button>
-        </UDropdownMenu>
+        </ConsoleMenu>
       </div>
       <div class="session-inspector__actions">
         <ConsoleTooltip

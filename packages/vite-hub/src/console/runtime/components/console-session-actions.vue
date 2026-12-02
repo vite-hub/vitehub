@@ -4,6 +4,7 @@ import { computed, ref, watch } from "vue";
 
 import { deleteConsoleInvocation, startConsoleAgentInvocation } from "../client/invocation";
 import Icon from "./console-icon.vue";
+import ConsolePopover from "./console-popover.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 export type ConsoleSessionRerun =
@@ -127,10 +128,11 @@ async function deleteInvocation(): Promise<void> {
       <Icon name="i-lucide-rotate-ccw" data-slot="leadingIcon" />
     </Button>
   </ConsoleTooltip>
-  <UPopover
+  <ConsolePopover
     v-model:open="confirmOpen"
-    :content="{ align: 'end', collisionPadding: 12 }"
-    :ui="{ content: 'w-64 max-w-[calc(100vw-1.5rem)] p-3' }"
+    align="end"
+    :collision-padding="12"
+    content-class="w-64 max-w-[calc(100vw-1.5rem)] p-3"
   >
     <ConsoleTooltip :text="deleteLabel">
       <Button
@@ -162,5 +164,5 @@ async function deleteInvocation(): Promise<void> {
         </div>
       </div>
     </template>
-  </UPopover>
+  </ConsolePopover>
 </template>

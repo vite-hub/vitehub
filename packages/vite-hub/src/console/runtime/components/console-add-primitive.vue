@@ -13,6 +13,7 @@ import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 
 /**
  * Lists the primitives that the app does not use yet. A chosen primitive shows a prompt for a coding agent first, and
@@ -52,7 +53,7 @@ function copyFailed(): void {
 </script>
 
 <template>
-  <UModal
+  <ConsoleDialog
     v-model:open="consoleAddPrimitiveOpen"
     :title="title"
     :description="chosen ? chosen.pitch : 'Pick one. The Console gives you a prompt for your coding agent.'"
@@ -141,7 +142,7 @@ function copyFailed(): void {
         <a data-slot="button" data-variant="outline" data-size="sm" :href="chosen.docs" target="_blank" rel="noreferrer"><span data-slot="label">Docs</span><Icon name="i-lucide-arrow-up-right" data-slot="trailingIcon" /></a>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>
 
 <style>

@@ -8,6 +8,7 @@ import ConsoleField from "./console-field.vue";
 
 import type { ConsoleMediaClient } from "../client/media-library";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 import ConsoleInput from "./console-input.vue";
 
 /**
@@ -111,7 +112,7 @@ defineExpose({
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="title">
+  <ConsoleDialog v-model:open="open" :title="title">
     <template #body>
       <form id="vitehub-media-move" class="grid gap-3" @submit.prevent="confirm">
         <ConsoleField v-if="props.name !== undefined" label="Name">
@@ -162,5 +163,5 @@ defineExpose({
         <Button form="vitehub-media-move" data-variant="solid" data-size="sm" type="submit" :disabled="unchanged || busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ props.name !== undefined && selected === folder ? 'Rename' : 'Move' }}</span></Button>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>

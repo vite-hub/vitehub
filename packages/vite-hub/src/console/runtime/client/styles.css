@@ -19,6 +19,8 @@
 @import "./button.css";
 @import "./tooltip.css";
 @import "./skeleton.css";
+/* The Console overlays: dialogs, sheets, menus, and popovers on ui-sdk, outside a scope root. */
+@import "./overlay.css";
 @source "../components";
 @source "../../app.config.ts";
 

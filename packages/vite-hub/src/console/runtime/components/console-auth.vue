@@ -36,6 +36,7 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleSection from "./console-section.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
@@ -580,7 +581,8 @@ onBeforeUnmount(() => {
       @close="action = undefined"
       @changed="refresh"
     />
-    <USlideover
+    <ConsoleDialog
+      sheet
       :open="Boolean(selectedOrgId)"
       :title="orgName ?? 'Organization'"
       description="Members and pending invitations"
@@ -654,7 +656,7 @@ onBeforeUnmount(() => {
           </div></template
         ></template
       >
-    </USlideover>
+    </ConsoleDialog>
 </template>
 <style scoped>
 .auth-table th {

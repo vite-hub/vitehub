@@ -12,6 +12,7 @@ import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
+import ConsoleMenu from "./console-menu.vue";
 import ConsoleSelect from "./console-select.vue";
 
 /**
@@ -136,7 +137,7 @@ async function remove(name: string): Promise<void> {
           :aria-label="`Replacement image for ${crop.name}`"
           @change="replace(crop.name, $event)"
         >
-        <UDropdownMenu
+        <ConsoleMenu
           :disabled="disabled"
           :content="{ align: 'end' }"
           :items="[
@@ -158,7 +159,7 @@ async function remove(name: string): Promise<void> {
             <Icon v-if="busy === crop.name" name="i-lucide-loader-circle" data-slot="spinner" />
             <Icon v-else name="i-lucide-ellipsis" data-slot="leadingIcon" />
           </Button>
-        </UDropdownMenu>
+        </ConsoleMenu>
       </li>
     </MotionList>
 

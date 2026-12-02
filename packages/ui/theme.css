@@ -270,10 +270,10 @@ a {
 
 /*
  * Code moves focus to a region, a heading, or a dialog so that the next Tab starts there, such as the skip link target or
- * a page after navigation. The user did not choose that element, so it gets no ring. Menu items also have
- * `tabindex="-1"`, but they have a role, so they keep it.
+ * a page after navigation, or an overlay moves focus to its menu or dialog when it opens. The user did not choose that
+ * element, so it gets no ring. Menu items also have `tabindex="-1"`, but they have a role, so they keep it.
  */
-:where(main, section, article, div:not([role]), h1, h2, h3, h4, [role="dialog"], [role="alertdialog"], [role="region"], [role="tabpanel"])[tabindex="-1"]:focus-visible {
+:where(main, section, article, div:not([role]), h1, h2, h3, h4, [role="dialog"], [role="alertdialog"], [role="menu"], [role="region"], [role="tabpanel"])[tabindex="-1"]:focus-visible {
   outline: none;
 }
 

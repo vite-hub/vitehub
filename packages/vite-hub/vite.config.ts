@@ -369,6 +369,22 @@ export default defineConfig({
           to: "dist/console/runtime/components",
         },
         {
+          from: "src/console/runtime/components/console-dialog.vue",
+          to: "dist/console/runtime/components",
+        },
+        {
+          from: "src/console/runtime/components/console-menu.vue",
+          to: "dist/console/runtime/components",
+        },
+        {
+          from: "src/console/runtime/components/console-overlay.ts",
+          to: "dist/console/runtime/components",
+        },
+        {
+          from: "src/console/runtime/components/console-popover.vue",
+          to: "dist/console/runtime/components",
+        },
+        {
           from: "src/console/runtime/components/console-field.vue",
           to: "dist/console/runtime/components",
         },
@@ -394,10 +410,6 @@ export default defineConfig({
         },
         {
           from: "src/console/runtime/components/console-radio-group.vue",
-          to: "dist/console/runtime/components",
-        },
-        {
-          from: "src/console/runtime/components/console-popover.vue",
           to: "dist/console/runtime/components",
         },
         {

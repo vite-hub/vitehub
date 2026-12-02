@@ -153,8 +153,8 @@ describe("Editing a translation", () => {
     Button: ButtonStub,
     ConsoleTooltip: { template: "<slot />" },
     UFieldGroup: { template: "<slot />" },
-    UDropdownMenu: true, UIcon: true,
-    UModal: { props: ["open"], template: "<div v-if='open' class='modal'><slot name='body' /><slot name='footer' /></div>" },
+    UIcon: true, ConsoleMenu: true,
+    ConsoleDialog: { props: ["open"], template: "<div v-if='open' class='modal'><slot name='body' /><slot name='footer' /></div>" },
   }
 
   function mountEditor(document: ConsoleDocument, locale?: string, current: ConsoleDocument = source) {

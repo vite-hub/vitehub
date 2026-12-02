@@ -30,6 +30,7 @@ import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleSection from "./console-section.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
@@ -600,9 +601,10 @@ onBeforeUnmount(() => request?.abort());
         </main>
       </div>
     </UDashboardPanel>
-    <USlideover
+    <ConsoleDialog
       v-if="!catalogView"
       v-model:open="recordOpen"
+      sheet
       :title="selectedRecord ? recordTitle(selectedRecord) : sectionDetails.label"
       :description="selectedRecord?.id"
       :ui="{ content: 'sm:max-w-xl', description: 'font-mono text-xs' }"
@@ -656,5 +658,5 @@ onBeforeUnmount(() => request?.abort());
           <ConsolePropertyList :title="selectedRecord.activity?.length ? 'Details' : 'Fields'" :items="selectedRecord.fields" />
         </article>
       </template>
-    </USlideover>
+    </ConsoleDialog>
 </template>

@@ -8,6 +8,7 @@ import { useConsoleToast } from "../client/toast";
 import { rememberConsoleSection } from "../sections";
 import ConsoleCheckbox from "./console-checkbox.vue";
 import ConsoleConfirm from "./console-confirm.vue";
+import ConsoleDialog from "./console-dialog.vue";
 import ConsoleField from "./console-field.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
@@ -310,7 +311,7 @@ onBeforeUnmount(() => {
     </main>
   </UDashboardPanel>
 
-  <UModal v-model:open="inviteOpen" :title="invited ? `Invite for ${invited.name}` : 'Invite'" :description="invited ? undefined : 'They get the page tools you pick on the site. They never see the Console.'">
+  <ConsoleDialog v-model:open="inviteOpen" :title="invited ? `Invite for ${invited.name}` : 'Invite'" :description="invited ? undefined : 'They get the page tools you pick on the site. They never see the Console.'">
     <template #body>
       <form v-if="!invited" id="site-invite" class="grid gap-5" @submit.prevent="invite">
         <ConsoleState v-if="inviteError" compact :error="inviteError" title="Couldn't create the invite" />
@@ -359,9 +360,9 @@ onBeforeUnmount(() => {
         </template>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal v-model:open="phoneOpen" title="Link phone" description="Scan the code with the phone's camera. The phone gets the page tools as you.">
+  <ConsoleDialog v-model:open="phoneOpen" title="Link phone" description="Scan the code with the phone's camera. The phone gets the page tools as you.">
     <template #body>
       <div class="grid justify-items-center gap-3">
         <p class="sr-only" role="status">{{ phoneLoading || !phone ? 'Creating the QR code…' : '' }}</p>
@@ -379,7 +380,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
   <ConsoleConfirm
     v-model:open="revokeOpen"

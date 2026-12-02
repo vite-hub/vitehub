@@ -11,6 +11,7 @@ import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
@@ -146,7 +147,7 @@ function added(value: string | undefined): string {
           </ConsoleTooltip>
         </li>
       </ul>
-      <UModal
+      <ConsoleDialog
         :open="removing !== undefined"
         title="Remove this passkey?"
         description="You can no longer sign in with it."
@@ -163,7 +164,7 @@ function added(value: string | undefined): string {
             <Button data-variant="solid" data-color="error" data-size="sm" :disabled="removeBusy" :aria-busy="removeBusy || undefined" @click="removePasskey"><Icon v-if="removeBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Remove passkey</span></Button>
           </div>
         </template>
-      </UModal>
+      </ConsoleDialog>
       <div v-if="loadProblem" role="alert" class="mt-3 flex items-center gap-2 text-sm text-error">
         The sign-in methods did not load.
         <Button data-variant="ghost" data-size="xs" @click="load()"><span data-slot="label">Retry</span></Button>

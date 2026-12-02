@@ -10,6 +10,7 @@ import ConsoleInput from "./console-input.vue";
 import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import ConsoleSettingsValue from "./console-settings-value.vue";
+import ConsoleDialog from "./console-dialog.vue";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -104,7 +105,7 @@ function closeLeave(): void {
       </template>
     </ConsoleSettingsCard>
 
-    <UModal
+    <ConsoleDialog
       :open="leaving"
       :title="`Leave ${team?.name ?? 'the team'}?`"
       description="You can no longer open its apps. An owner or admin can invite you again."
@@ -121,6 +122,6 @@ function closeLeave(): void {
           <Button data-variant="solid" data-color="error" data-size="sm" :disabled="leaveBusy" :aria-busy="leaveBusy || undefined" @click="leave"><Icon v-if="leaveBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Leave team</span></Button>
         </div>
       </template>
-    </UModal>
+    </ConsoleDialog>
   </ConsoleSettings>
 </template>

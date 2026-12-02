@@ -42,6 +42,7 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleSection from "./console-section.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleDialog from "./console-dialog.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
@@ -468,7 +469,7 @@ onBeforeUnmount(() => {
     @confirm="confirmCancel"
   />
 
-  <USlideover v-model:open="detailOpen" :title="opened?.event ?? 'Delivery'" :description="openId" :ui="{ content: 'max-w-lg' }">
+  <ConsoleDialog v-model:open="detailOpen" sheet :title="opened?.event ?? 'Delivery'" :description="openId">
     <template #body>
       <ConsoleState v-if="openedError" compact :error="openedError" title="Couldn't load the delivery" :retry="loadOpened" />
       <div v-else-if="!opened" class="grid gap-2" aria-busy="true">
@@ -507,5 +508,5 @@ onBeforeUnmount(() => {
         </section>
       </div>
     </template>
-  </USlideover>
+  </ConsoleDialog>
 </template>

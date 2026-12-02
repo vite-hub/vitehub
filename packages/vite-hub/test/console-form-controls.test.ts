@@ -6,6 +6,7 @@ import { defineComponent, h, nextTick, ref } from "vue"
 import ConsolePopover from "../src/console/runtime/components/console-popover.vue"
 import ConsoleSchemaDateInput from "../src/console/runtime/components/console-schema-date-input.vue"
 import ConsoleSelect from "../src/console/runtime/components/console-select.vue"
+import ConsoleTooltip from "../src/console/runtime/components/console-tooltip.vue"
 
 it.each([false, true])("uses only visible options for keyboard selection (multiple: %s)", async (multiple) => {
   const value = ref<string | number | (string | number)[] | null | undefined>(multiple ? [] : null)
@@ -59,13 +60,13 @@ it("keeps number and string options distinct", async () => {
   }
 })
 
-it("keeps select and popover content in the parent dialog", async () => {
+it.each([true, false])("keeps select and popover content in the parent dialog (portal: %s)", async (portal) => {
   const wrapper = mount(defineComponent(() => () => h("div", { role: "dialog" }, [
     h(ConsoleSelect, { items: ["staging"], search: true, "aria-label": "Stage" }),
-    h(ConsolePopover, { "data-test": "folder-trigger" }, {
-      default: () => h("button", "New folder"),
+    h("section", [h(ConsolePopover, { portal, "data-test": "folder-trigger" }, {
+      default: () => h(ConsoleTooltip, { text: "New folder" }, { default: () => h("button", "New folder") }),
       content: () => h("input", { "aria-label": "Folder name", autofocus: true }),
-    }),
+    })]),
   ])), { attachTo: document.body })
   try {
     const trigger = wrapper.get('[data-console="select-trigger"]')
@@ -80,6 +81,7 @@ it("keeps select and popover content in the parent dialog", async () => {
     folder.element.focus()
     await folder.trigger("click")
     const name = wrapper.get<HTMLInputElement>('[aria-label="Folder name"]')
+    expect(wrapper.get("section").element.contains(name.element)).toBe(!portal)
     await vi.waitFor(() => expect(document.activeElement).toBe(name.element))
     await name.setValue("Photos")
     expect(name.element.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))).toBe(false)

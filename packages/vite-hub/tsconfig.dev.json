@@ -90,8 +90,9 @@
     "src/console/runtime/components/invocation",
     "src/console/ui.ts",
     "test/console-invocation-views",
-    // Browser tests for the comments overlay and form controls, checked by tsconfig.console.json.
+    // Browser tests for the comments overlay, dialogs, and form controls, checked by tsconfig.console.json.
     "test/console-comment-thread-dismissal.test.ts",
+    "test/console-dialog.test.ts",
     "test/console-form-controls.test.ts",
     // Runs the IndexedDB device of `@vite-hub/device`, also checked by tsconfig.console.json.
     "test/console-stored-boot.test.ts",

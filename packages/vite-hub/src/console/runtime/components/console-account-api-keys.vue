@@ -12,6 +12,7 @@ import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleField from "./console-field.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
@@ -165,7 +166,7 @@ function lifetime(key: ConsoleApiKey): string {
       <Button class="pointer-coarse:min-h-11" data-variant="outline" data-size="sm" @click="creating = true"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Create key</span></Button>
     </template>
 
-    <UModal
+    <ConsoleDialog
       v-model:open="creating"
       :title="created ? 'Copy your API key' : 'Create API key'"
       :description="created ? 'This is the only time the Console shows it. Store it in a password manager or a CI secret.' : `It acts as you in ${team?.name ?? 'this team'}.`"
@@ -202,9 +203,9 @@ function lifetime(key: ConsoleApiKey): string {
           </template>
         </div>
       </template>
-    </UModal>
+    </ConsoleDialog>
 
-    <UModal
+    <ConsoleDialog
       :open="revoking !== undefined"
       :title="`Revoke ${revoking?.name ?? 'this key'}?`"
       description="The CLI or CI job that uses it stops working at once."
@@ -217,6 +218,6 @@ function lifetime(key: ConsoleApiKey): string {
           <Button data-variant="solid" data-color="error" data-size="sm" :disabled="revokeBusy" :aria-busy="revokeBusy || undefined" @click="revoke"><Icon v-if="revokeBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Revoke key</span></Button>
         </div>
       </template>
-    </UModal>
+    </ConsoleDialog>
   </ConsoleSettingsCard>
 </template>

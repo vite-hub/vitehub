@@ -247,12 +247,6 @@
     @apply opacity-100;
   }
 
-  /* Popover */
-  [data-console="popover-content"] {
-    @apply pointer-events-auto origin-(--transform-origin) rounded-xl bg-(--vh-floating) shadow-(--vh-shadow-floating) backdrop-blur-md;
-    z-index: 50;
-  }
-
   /* Switch */
   [data-console="switch"] {
     @apply relative flex items-start;

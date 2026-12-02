@@ -22,6 +22,7 @@ import { consoleQueryText } from "../client/route-query";
 import { useConsoleToast } from "../client/toast";
 import Icon from "./console-icon.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleDialog from "./console-dialog.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
@@ -117,10 +118,10 @@ function focusLoadedThread(): void {
     pendingFocus = false;
   });
 }
-function focusThread(event: Event): void {
-  event.preventDefault();
+function focusThread(): HTMLElement | null | undefined {
   pendingFocus = true;
   focusLoadedThread();
+  return root.value?.querySelector<HTMLElement>("[data-slot='comment-thread']") ?? root.value?.closest<HTMLElement>("[role='dialog']");
 }
 watch(thread, focusLoadedThread, { flush: "post" });
 
@@ -253,7 +254,7 @@ async function reopen(): Promise<void> {
 </script>
 
 <template>
-  <USlideover v-model:open="open" :title="title" :description="where" :content="{ onOpenAutoFocus: focusThread }" :ui="{ content: 'max-w-lg' }">
+  <ConsoleDialog v-model:open="open" sheet :title="title" :description="where" :initial-focus="focusThread">
     <template #content>
       <div ref="root" class="console-comment-thread flex h-full min-h-0 flex-col">
         <div v-if="error || !thread" class="flex items-center justify-between gap-2 border-b border-default py-1.5 ps-3 pe-2">
@@ -299,7 +300,7 @@ async function reopen(): Promise<void> {
         </p>
       </div>
     </template>
-  </USlideover>
+  </ConsoleDialog>
 </template>
 
 <style scoped>

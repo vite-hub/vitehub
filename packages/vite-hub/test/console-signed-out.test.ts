@@ -20,6 +20,16 @@ vi.mock("../src/console/runtime/components/console-frame.vue", () => ({
   default: defineComponent({ setup: (_props, { slots }) => () => h("div", slots.default?.()) }),
 }))
 vi.mock("../src/console/runtime/components/console-search.vue", () => ({ default: defineComponent({ render: () => null }) }))
+vi.mock("../src/console/runtime/components/console-menu.vue", async () => {
+  const { defineComponent, h } = await import("vue")
+  return { default: defineComponent({
+    props: { items: Array },
+    setup: (props, { slots }) => () => h("div", [slots.default?.({ open: false }), ...(props.items ?? []).flat().map((item) => {
+      const action = item as { label?: string, onSelect?: () => void }
+      return action.onSelect ? h("button", { "data-button": action.label, onClick: action.onSelect }, action.label) : null
+    })]),
+  }) }
+})
 
 import { consoleProject, setConsoleProject } from "../src/console/runtime/client/project"
 import { useConsoleProjects } from "../src/console/runtime/client/project-session"
@@ -33,13 +43,6 @@ const slot = defineComponent({ setup: (_props, { slots }) => () => h("div", slot
 const stubs: Record<string, Component> = {
   UDashboardNavbar: defineComponent({ props: { title: String }, setup: props => () => h("h1", props.title) }),
   UDashboardPanel: defineComponent({ setup: (_props, { slots }) => () => h("div", [slots.header?.(), slots.body?.()]) }),
-  UDropdownMenu: defineComponent({
-    props: { items: Array },
-    setup: (props, { slots }) => () => h("div", [slots.default?.(), ...(props.items ?? []).flat().map((item) => {
-      const action = item as { label?: string, onSelect?: () => void }
-      return action.onSelect ? h("button", { "data-button": action.label, onClick: action.onSelect }, action.label) : null
-    })]),
-  }),
   UIcon: defineComponent({ props: { name: String }, setup: props => () => h("span", { "data-icon": props.name }) }),
   UTooltip: slot,
   RouterLink: defineComponent({

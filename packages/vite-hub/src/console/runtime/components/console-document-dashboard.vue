@@ -35,6 +35,7 @@ import type { ConsoleDocumentCollection, ConsoleDocumentSetup } from "../definit
 import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import ConsoleState from "./console-state.vue";
+import ConsolePopover from "./console-popover.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
@@ -213,7 +214,7 @@ async function publishAll(): Promise<void> {
 <template>
   <ConsolePageHeader :title="setup?.sourceHeadsOnly ? 'Content' : label" :toggle="!setup?.sourceHeadsOnly">
     <template #right>
-      <UPopover v-if="canPublishAny && publishable.length" v-model:open="publishOpen">
+      <ConsolePopover v-if="canPublishAny && publishable.length" v-model:open="publishOpen">
         <Button
           :aria-label="`Publish ${publishable.length} ${publishable.length === 1 ? 'change' : 'changes'}`"
           data-variant="solid"
@@ -237,7 +238,7 @@ async function publishAll(): Promise<void> {
             </div>
           </div>
         </template>
-      </UPopover>
+      </ConsolePopover>
     </template>
   </ConsolePageHeader>
 

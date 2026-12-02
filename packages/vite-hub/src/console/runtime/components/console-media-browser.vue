@@ -32,6 +32,7 @@ import ConsoleConfirm from "./console-confirm.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
+import ConsoleMenu from "./console-menu.vue";
 import ConsolePopover from "./console-popover.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
@@ -591,13 +592,13 @@ defineExpose({
         <div v-if="!searching && folders.length" class="vitehub-media-folders mb-4" :class="view === 'list' ? 'is-list' : ''">
           <div v-for="path in folders" :key="path" class="vitehub-media-folder group">
             <Button class="min-w-0 flex-1 text-highlighted" data-variant="ghost" data-size="sm" @click="open(path)"><Icon name="i-lucide-folder" data-slot="leadingIcon" /><span data-slot="label">{{ consoleFolderName(path) }}</span></Button>
-            <UDropdownMenu
+            <ConsoleMenu
               v-if="mode === 'page' && access.manage && client.capabilities?.folders !== false"
               :content="{ align: 'end' }"
               :items="[[{ label: 'Rename or move…', icon: 'i-lucide-pencil', onSelect: () => askMoveFolder(path) }], [{ label: 'Delete folder', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => askRemoveFolder(path) }]]"
             >
-              <Button class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" :aria-label="`Actions for folder ${consoleFolderName(path)}`" data-variant="ghost" data-size="xs" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
-            </UDropdownMenu>
+              <Button class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-open:opacity-100" :aria-label="`Actions for folder ${consoleFolderName(path)}`" data-variant="ghost" data-size="xs" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
+            </ConsoleMenu>
           </div>
         </div>
 

@@ -3,7 +3,6 @@ import { Button } from "@ui-sdk/vue/button";
 import { useMediaQuery } from "@vueuse/core";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 
-import type { DropdownMenuItem } from "@nuxt/ui";
 import { useCopy } from "@vite-hub/ui";
 
 import type { ConsoleAccountAppStatus, ConsoleAccountCheck, ConsoleAccountProject } from "../client/account";
@@ -24,6 +23,8 @@ import ConsoleEmpty from "./console-empty.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
+import ConsoleMenu from "./console-menu.vue";
+import type { ConsoleMenuItem } from "./console-overlay";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
@@ -107,11 +108,11 @@ function commentLabel(row: AppRow): string {
   return open === undefined ? `Comment on ${row.identity.name}` : `Comment on ${row.identity.name}, ${open} open`;
 }
 
-function appActions(row: AppRow): DropdownMenuItem[][] {
+function appActions(row: AppRow): ConsoleMenuItem[][] {
   const { app } = row;
   const comments = commentsOf(row);
-  const copy: DropdownMenuItem = { icon: "i-lucide-copy", label: app.publicKey === null ? "Copy site URL" : "Copy the /_vitehub link", onSelect: () => void copySiteEntry(app) };
-  const open: DropdownMenuItem[] = phone.value
+  const copy: ConsoleMenuItem = { icon: "i-lucide-copy", label: app.publicKey === null ? "Copy site URL" : "Copy the /_vitehub link", onSelect: () => void copySiteEntry(app) };
+  const open: ConsoleMenuItem[] = phone.value
     ? [
         { icon: "i-lucide-external-link", label: "Visit", to: siteEntry(app), target: "_blank" },
         ...(comments ? [{ icon: "i-lucide-message-square-plus", label: comments.open ? `Comment (${comments.open} open)` : "Comment", to: comments.url, target: "_blank" }] : []),
@@ -260,9 +261,9 @@ async function link(): Promise<void> {
                     </ConsoleTooltip>
                     <a data-slot="button" data-size="sm" data-variant="ghost" :href="siteEntry(row.app)" target="_blank" rel="noopener" :aria-label="`Visit ${row.identity.host}`"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit</span></a>
                   </span>
-                  <UDropdownMenu :items="appActions(row)" :content="{ align: 'end' }">
+                  <ConsoleMenu :items="appActions(row)" :content="{ align: 'end' }">
                     <Button data-variant="ghost" data-size="sm" class="justify-center pointer-coarse:size-11" :aria-label="`More actions for ${row.identity.name}`"><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
-                  </UDropdownMenu>
+                  </ConsoleMenu>
                 </span>
               </td>
             </tr>
@@ -603,7 +604,7 @@ a.vitehub-account-list__row:hover {
   }
 
   .vitehub-apps tbody tr:is(:hover, :focus-within) .vitehub-apps__hover,
-  .vitehub-apps__hover:has([data-state="open"]) {
+  .vitehub-apps__hover:has([data-open]) {
     opacity: 1;
   }
 }

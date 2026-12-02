@@ -1,5 +1,5 @@
 import { computed, ref } from "vue"
-import type { DropdownMenuItem } from "@nuxt/ui"
+import type { ConsoleMenuItem } from "../components/console-overlay"
 
 /** The browser keeps the person's choice: `open` shows the labels, `closed` keeps the icon rail. */
 export const consoleSidebarStorageKey = "vitehub-console:sidebar"
@@ -68,7 +68,7 @@ export function closeConsoleSidebarDrawer(): void {
 export const consoleAddPrimitiveOpen = ref(false)
 
 /** The Docs row of the user menu. It opens the Console docs in a new tab. */
-export const consoleDocsItem: DropdownMenuItem = {
+export const consoleDocsItem: ConsoleMenuItem = {
   icon: "i-lucide-book-open",
   label: "Docs",
   to: "https://vitehub.dev/docs/console/get-started#link-a-deployed-app",

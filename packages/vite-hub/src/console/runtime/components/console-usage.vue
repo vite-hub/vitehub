@@ -36,6 +36,7 @@ import {
   type ConsoleUsageChartPoint,
   type ConsoleUsageMetric as UsageMetric,
 } from "./console-usage-model";
+import ConsoleDialog from "./console-dialog.vue";
 
 type UsageBreakdown = "model" | "time";
 type UsageSection = "overview" | "sessions" | "accounts";
@@ -797,8 +798,9 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
               </div>
             </section>
           </template>
-        <USlideover
+        <ConsoleDialog
           v-model:open="modelDetailOpen"
+          sheet
           :title="selectedModel?.model || 'Model'"
           description="Model usage in this period"
           :ui="{ description: 'sr-only' }"
@@ -816,7 +818,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
               :to="summary.to"
             />
           </template>
-        </USlideover>
+        </ConsoleDialog>
         </main>
 
         <!-- A quiet column for filters, like the sidebar of a usage dashboard. -->

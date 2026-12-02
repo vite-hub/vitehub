@@ -13,6 +13,7 @@ import { consoleDurationWords } from "../client/format";
 import { useConsoleToast } from "../client/toast";
 import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleSwitch from "./console-switch.vue";
@@ -162,11 +163,11 @@ async function submit() {
 }
 </script>
 <template>
-  <UModal
+  <ConsoleDialog
     v-model:open="open"
     :title="copy.title"
     :description="copy.description"
-    :content="{ role: destructive ? 'alertdialog' : 'dialog' }"
+    :role="destructive ? 'alertdialog' : 'dialog'"
     :dismissible="!pending"
     :close="!pending && !destructive"
   >
@@ -264,5 +265,5 @@ async function submit() {
         </div>
       </form>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>

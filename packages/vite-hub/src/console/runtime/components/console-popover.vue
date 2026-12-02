@@ -1,12 +1,10 @@
 <script setup lang="ts">
+import { portalTargetInjectionKey } from "@nuxt/ui/composables/usePortal";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/vue/popover";
-import { cloneVNode, Comment, computed, Fragment, mergeProps, useAttrs, useTemplateRef, type VNode } from "vue";
+import { computed, provide, useAttrs, useId, useTemplateRef, type VNode } from "vue";
 
-/**
- * A ui-sdk `Popover` on its first child, with the props of Nuxt UI's `UPopover` that the Console used, and a `content`
- * slot that gets `close`. Attributes such as `class` go to the child. The content goes to the parent dialog or
- * `document.body`, or stays in place with `portal: false`. `v-model:open` binds the open state.
- */
+import { overlayTrigger } from "./console-overlay";
+
 export interface ConsolePopoverProps {
   side?: "top" | "right" | "bottom" | "left";
   align?: "start" | "center" | "end";
@@ -20,52 +18,42 @@ defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(defineProps<ConsolePopoverProps>(), { side: "bottom", align: "center", sideOffset: 8, collisionPadding: 8, portal: true });
 const open = defineModel<boolean | undefined>("open", { default: undefined });
-const slots = defineSlots<{ default(): VNode[]; content(props: { close: () => void }): VNode[] }>();
+const slots = defineSlots<{ default(props: { open: boolean }): VNode[]; content?(props: { close: () => void }): unknown }>();
 const attrs = useAttrs();
 
-const triggerPart = useTemplateRef<{ $el: HTMLElement }>("triggerPart");
-const container = computed(() => props.portal
-  ? triggerPart.value?.$el.closest('[role="dialog"], [role="alertdialog"], dialog') ?? triggerPart.value?.$el.ownerDocument.body
-  : undefined);
+const triggerPart = useTemplateRef<{ $el: Node }>("triggerPart");
+const container = computed(() => {
+  if (!props.portal) return undefined;
+  const trigger = triggerPart.value?.$el;
+  return trigger?.parentElement?.closest('[role="dialog"], [role="alertdialog"], dialog') ?? trigger?.ownerDocument?.body;
+});
+const portalId = useId();
+provide(portalTargetInjectionKey, computed(() => `[data-console-portal="${portalId}"]`));
 
 function close() {
   open.value = false;
 }
 
-function firstNode(nodes: unknown): VNode | undefined {
-  if (!Array.isArray(nodes)) return undefined;
-  for (const node of nodes as VNode[]) {
-    if (node.type === Comment) continue;
-    if (node.type === Fragment) {
-      const inner = firstNode(node.children);
-      if (inner) return inner;
-      continue;
-    }
-    return node;
-  }
-  return undefined;
-}
-
 function TriggerNode({ trigger }: { trigger: Record<string, unknown> }) {
-  const node = firstNode(slots.default());
-  if (!node) return null;
-  const { "data-slot": _slot, type, ...rest } = trigger;
-  const own = node.props ?? {};
-  const extra = { ...rest, ...(node.type === "button" && own.type === undefined ? { type } : {}) };
-  return cloneVNode(node, mergeProps(extra, attrs), true);
+  const nodes = slots.default({ open: open.value ?? false });
+  const { type, ...rest } = trigger;
+  const node = nodes.find(node => typeof node.type !== "symbol");
+  const keepType = node?.type === "button" && node.props?.type === undefined;
+  return overlayTrigger(nodes, keepType ? { ...rest, type } : rest, attrs);
 }
 </script>
 
 <template>
-  <Popover v-model:open="open">
+  <Popover v-model:open="open" modal="trap-focus">
     <PopoverTrigger ref="triggerPart">
       <template #render="{ props: trigger }">
         <TriggerNode :trigger="trigger" />
       </template>
     </PopoverTrigger>
     <PopoverContent
-      data-console="popover-content"
+      class="console-popover"
       :class="contentClass"
+      :data-console-portal="portalId"
       :side="side"
       :align="align"
       :side-offset="sideOffset"

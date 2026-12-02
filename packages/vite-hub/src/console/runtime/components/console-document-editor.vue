@@ -73,7 +73,9 @@ import ConsoleConfirm from "./console-confirm.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 import ConsoleInput from "./console-input.vue";
+import ConsoleMenu from "./console-menu.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTextarea from "./console-textarea.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
@@ -2129,7 +2131,7 @@ const menuItems = computed(() => [[
           </Status>
         </ConsoleTooltip>
       </span>
-      <UDropdownMenu
+      <ConsoleMenu
         v-if="canWrite && (base || local) && !creating && !missing && !deleted && !loadError && !locale"
         :items="editingItems"
         :content="{ align: 'end' }"
@@ -2147,7 +2149,7 @@ const menuItems = computed(() => [[
           <span class="hidden sm:inline">{{ local ? "Local only" : "Collaborative" }}</span>
           <Icon name="i-lucide-chevron-down" data-slot="trailingIcon" />
         </Button>
-      </UDropdownMenu>
+      </ConsoleMenu>
       <!-- The preview frame shows pages of the Console origin. A Console on another origin opens the page in a new tab. -->
       <ConsoleTooltip v-if="remote && base && !creating && !missing && !locale" :text="base.url ? 'Open the page with the saved draft in a new tab' : 'Set url on the collection to preview its pages'">
         <Button
@@ -2207,14 +2209,14 @@ const menuItems = computed(() => [[
             <span data-slot="label">{{ state === 'deleted' ? 'Publish deletion' : local ? 'Publish shared draft' : 'Publish' }}</span>
           </Button>
         </ConsoleTooltip>
-        <UDropdownMenu
+        <ConsoleMenu
           v-if="state !== 'deleted' && !local && !locale"
           :items="publishMenu"
           :content="{ align: 'end' }"
           :ui="{ content: 'max-w-72', itemDescription: 'whitespace-normal!' }"
         >
           <Button class="border-s border-(--ui-bg)/25 not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]" aria-label="More publish options" data-variant="solid" data-size="sm" data-square :disabled="(Boolean(conflict) || publishing || Boolean(errorCount)) || scheduling" :aria-busy="scheduling || undefined"><Icon v-if="scheduling" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-chevron-down" data-slot="leadingIcon" /></Button>
-        </UDropdownMenu>
+        </ConsoleMenu>
       </UFieldGroup>
       <ConsoleTooltip v-if="!creating && !missing" text="Outline and history">
         <Button
@@ -2229,9 +2231,9 @@ const menuItems = computed(() => [[
           <Icon name="i-lucide-panel-right" data-slot="leadingIcon" />
         </Button>
       </ConsoleTooltip>
-      <UDropdownMenu v-if="!missing" :items="menuItems" :content="{ align: 'end' }">
+      <ConsoleMenu v-if="!missing" :items="menuItems" :content="{ align: 'end' }">
         <Button aria-label="More actions" data-variant="ghost" data-size="sm" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
-      </UDropdownMenu>
+      </ConsoleMenu>
     </template>
   </ConsolePageHeader>
 
@@ -2554,7 +2556,7 @@ const menuItems = computed(() => [[
   </template>
   </div>
 
-  <UModal
+  <ConsoleDialog
     :open="conflictOpen && Boolean(conflict)"
     :title="`This ${noun.toLowerCase()} changed since you opened it`"
     description="Someone saved a newer version, so saving paused. Compare it with yours, then choose which one to keep."
@@ -2578,9 +2580,9 @@ const menuItems = computed(() => [[
         <Button data-variant="solid" data-color="error" data-size="sm" :disabled="saving" :aria-busy="saving || undefined" @click="keepMine"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Overwrite with mine</span></Button>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     :open="localExitOpen"
     title="Apply your local edits?"
     description="Collaborative edits the shared draft. Save your local edits to it first, or discard them."
@@ -2597,9 +2599,9 @@ const menuItems = computed(() => [[
         <Button data-variant="solid" data-size="sm" :disabled="applyingLocal" :aria-busy="applyingLocal || undefined" @click="applyLocal()"><Icon v-if="applyingLocal" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Apply to shared draft</span></Button>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     :open="Boolean(localConflict)"
     :title="localConflict && 'failed' in localConflict ? 'Couldn\'t read the shared draft' : localConflict && !localConflict.theirs ? 'The shared draft was deleted' : 'The shared draft changed'"
     :description="localConflict && 'failed' in localConflict
@@ -2632,9 +2634,9 @@ const menuItems = computed(() => [[
         </template>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     :open="sharedPublishOpen"
     title="Publish the shared draft?"
     description="This publishes the shared draft that everyone edits. Your local edits are not part of it and stay in this tab."
@@ -2662,9 +2664,9 @@ const menuItems = computed(() => [[
         <Button data-variant="solid" data-size="sm" :disabled="!sharedPublish?.draft || publishing" :aria-busy="publishing || undefined" @click="publishShared"><Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Publish shared draft</span></Button>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     :open="siteConflictOpen"
     title="This page also changed on the site"
     description="It changed on the site after your draft started from it, for example with a Git commit. Publishing your draft would erase that change, so nothing was published. Compare them and choose what to keep."
@@ -2698,9 +2700,9 @@ const menuItems = computed(() => [[
         <Button data-variant="solid" data-size="sm" :disabled="!siteConflict || resolvingSite" :aria-busy="resolvingSite || undefined" @click="resolveSiteConflict('draft')"><Icon v-if="resolvingSite" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ siteConflict?.shared ? 'Keep the shared draft' : 'Keep my draft' }}</span></Button>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     :open="leaseDialogOpen"
     :title="holderLive ? holderName : holderName === 'You' ? 'You\'re editing this in another tab' : `${holderName} is editing this page`"
     :description="holderLive
@@ -2719,9 +2721,9 @@ const menuItems = computed(() => [[
         <Button v-else-if="canWrite && !holderLive" data-variant="solid" data-size="sm" @click="takeOver"><span data-slot="label">Take over</span></Button>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     :open="leaseCompareOpen && Boolean(leaseCompare)"
     :title="`${holderName === 'You' ? 'Your other tab' : holderName} took over`"
     description="Removed lines are in their saved version, added lines are on your screen."
@@ -2737,9 +2739,9 @@ const menuItems = computed(() => [[
         <CopyButton :value="unsavedText" variant="outline" label="Copy mine" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     v-model:open="scheduleOpen"
     title="Schedule publishing"
     :description="`Publish this draft of ${title} later. Saving it again before then makes the schedule fail instead of publishing changes nobody reviewed.`"
@@ -2782,9 +2784,9 @@ const menuItems = computed(() => [[
         <Button data-variant="solid" data-size="sm" :disabled="(!scheduleAt || scheduleInPast) || scheduling" :aria-busy="scheduling || undefined" @click="scheduleDraft"><Icon v-if="scheduling" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Schedule</span></Button>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     :open="markOpen"
     :title="`Mark the ${consoleLocaleName(locale ?? '')} translation as up to date?`"
     :description="`Check that it matches the ${consoleLocaleName(sourceLocale ?? '')} version below. The translation then records this version as its source.`"
@@ -2806,7 +2808,7 @@ const menuItems = computed(() => [[
         <Button data-variant="solid" data-size="sm" :disabled="!markSource?.source || saving" :aria-busy="saving || undefined" @click="markCurrent"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Mark as up to date</span></Button>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
   <ConsoleConfirm
     v-model:open="deleteOpen"
@@ -2818,7 +2820,7 @@ const menuItems = computed(() => [[
     @confirm="remove"
   />
 
-  <USlideover v-model:open="historyOpen" title="History" :description="`Saves and publishes of ${id}`" :ui="{ content: 'sm:max-w-xl', footer: 'justify-end' }">
+  <ConsoleDialog v-model:open="historyOpen" sheet title="History" :description="`Saves and publishes of ${id}`" :ui="{ content: 'sm:max-w-xl', footer: 'justify-end' }">
     <template #body>
       <div v-if="preview" class="grid gap-3">
         <div class="flex items-center gap-2">
@@ -2848,5 +2850,5 @@ const menuItems = computed(() => [[
     <template v-if="preview?.document && editable && !local" #footer>
       <Button data-variant="solid" data-size="sm" :disabled="restoring" :aria-busy="restoring || undefined" @click="restore"><Icon v-if="restoring" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-rotate-ccw" data-slot="leadingIcon" /><span data-slot="label">Restore this version</span></Button>
     </template>
-  </USlideover>
+  </ConsoleDialog>
 </template>

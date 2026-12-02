@@ -5,6 +5,8 @@ import { afterEach, expect, it, vi } from "vitest"
 
 import ConsoleMediaPicker from "../src/console/runtime/components/console-media-picker.vue"
 
+vi.mock("../src/console/runtime/components/console-media-browser.vue", () => ({ default: { render: () => null } }))
+
 import type { ConsoleMediaPicker as MediaPicker } from "../src/console/runtime/client/media"
 import type { ConsoleMediaClient, ConsoleMediaInfo } from "../src/console/runtime/client/media-library"
 

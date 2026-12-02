@@ -6,6 +6,7 @@ import ConsoleField from "./console-field.vue";
 import ConsoleInput from "./console-input.vue";
 
 import type { ConsoleMediaItem, ConsoleMediaRequest } from "../client/media";
+import ConsoleDialog from "./console-dialog.vue";
 
 import Icon from "./console-icon.vue";
 
@@ -50,7 +51,7 @@ defineExpose({ pick });
 </script>
 
 <template>
-  <UModal
+  <ConsoleDialog
     :open="open"
     title="Insert image"
     description="Enter the Blob path or URL of the image. The Markdown stores it as written."
@@ -76,5 +77,5 @@ defineExpose({ pick });
         <Button form="vitehub-media-dialog" data-variant="solid" data-size="sm" type="submit" :disabled="!src.trim()"><span data-slot="label">Insert</span></Button>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>

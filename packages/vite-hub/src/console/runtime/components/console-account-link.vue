@@ -8,6 +8,7 @@ import { consoleLinkPrompt } from "../client/prompts/link";
 import ConsoleAccountLinkKind from "./console-account-link-kind.vue";
 import ConsoleAccountSnippet from "./console-account-snippet.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleDialog from "./console-dialog.vue";
 import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
@@ -24,10 +25,9 @@ const problem = ref<string>();
 const host = computed(() => URL.parse(url.value.trim())?.host || "app.example.com");
 const touch = useMediaQuery("(pointer: coarse)");
 
-function focusDialogOnTouch(event: Event): void {
-  if (!touch.value || !(event.target instanceof HTMLElement)) return;
-  event.preventDefault();
-  event.target.focus();
+function focusDialogOnTouch(): HTMLElement | null | undefined {
+  if (!touch.value) return undefined;
+  return document.querySelector<HTMLElement>(".vitehub-account-link");
 }
 
 watch(open, (value) => {
@@ -57,7 +57,7 @@ async function link(): Promise<void> {
 </script>
 
 <template>
-  <UModal v-model:open="open" title="Link app" :description="description" :content="{ onOpenAutoFocus: focusDialogOnTouch }" :ui="{ content: 'vitehub-account-link' }">
+  <ConsoleDialog v-model:open="open" title="Link app" :description="description" :initial-focus="focusDialogOnTouch" :ui="{ content: 'vitehub-account-link' }">
     <template #body>
       <form id="vitehub-account-link" class="grid gap-4" @submit.prevent="link">
         <ConsoleField :label="kind === 'app' ? 'App URL' : 'Site URL'" :error="problem">
@@ -82,7 +82,7 @@ async function link(): Promise<void> {
         <Button data-variant="solid" data-size="sm" type="submit" form="vitehub-account-link" :disabled="busy" :aria-busy="busy || undefined" class="pointer-coarse:h-11"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ kind === 'site' ? 'Register site' : 'Link app' }}</span></Button>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>
 
 <style>

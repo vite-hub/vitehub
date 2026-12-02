@@ -345,7 +345,7 @@ onBeforeUnmount(() => {
   <ConsolePageHeader :title="collection.label" :description="collection.path">
     <template #right>
       <Status v-if="publishing" label="Publishing…" pulse />
-      <UPopover v-if="collection.access.publish && pendingChanges" v-model:open="publishOpen">
+      <ConsolePopover v-if="collection.access.publish && pendingChanges" v-model:open="publishOpen">
         <Button
           :aria-label="`Publish ${pendingChanges} ${pendingChanges === 1 ? 'change' : 'changes'}`"
           data-variant="outline"
@@ -370,7 +370,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </template>
-      </UPopover>
+      </ConsolePopover>
       <Button v-if="collection.access.write" data-variant="solid" data-size="sm" @click="create"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">New</span></Button>
     </template>
   </ConsolePageHeader>
