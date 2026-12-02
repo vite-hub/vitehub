@@ -1,13 +1,10 @@
-import { parseDuration } from "vite-hub/runtime"
 import { defineWorkflow, type WorkflowProviderContext } from "vite-hub/workflow"
-import { RetryableError } from "workflow"
 
 import type { StepName } from "#shared/jobs"
 
-import checkout from "./01.checkout"
-import checks, { timeout as checksTimeout } from "./02.checks"
-import report from "./03.report"
-import digest, { retries as digestRetries } from "./04.digest"
+import type checkout from "./01.checkout"
+import type checks from "./02.checks"
+import type digest from "./04.digest"
 
 interface Payload { runId: string }
 type Source = Awaited<ReturnType<typeof checkout>>
@@ -38,30 +35,36 @@ async function review(payload: Payload, steps: ReviewSteps) {
 
 async function checkoutStep(input: Payload) {
   "use step"
+  const { default: checkout } = await import("./01.checkout")
   return await checkout(input)
 }
 
 async function checksStep(input: Source) {
   "use step"
+  const { parseDuration } = await import("vite-hub/runtime")
+  const { default: checks, timeout: checksTimeout } = await import("./02.checks")
   return await checks(input, { signal: AbortSignal.timeout(parseDuration(checksTimeout)) })
 }
 checksStep.maxRetries = 0
 
 async function reportStep(input: Checked) {
   "use step"
+  const { default: report } = await import("./03.report")
   return await report(input)
 }
 
 async function digestStep(input: Parameters<ReviewSteps["digest"]>[0]) {
   "use step"
+  const { default: digest, retries } = await import("./04.digest")
   try {
     return await digest(input)
   }
   catch (error) {
-    throw new RetryableError(error instanceof Error ? error.message : String(error), { retryAfter: digestRetries.delay })
+    const { RetryableError } = await import("workflow")
+    throw new RetryableError(error instanceof Error ? error.message : String(error), { retryAfter: retries.delay })
   }
 }
-digestStep.maxRetries = digestRetries.limit
+digestStep.maxRetries = 3
 
 async function durableReview({ payload }: WorkflowProviderContext<Payload>) {
   "use workflow"
