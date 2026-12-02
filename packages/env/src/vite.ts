@@ -9,12 +9,13 @@ import { readViteHubSecret } from "@vite-hub/internal/secret"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import {
+  collectServerEnv,
   createNoExternalAddition,
   createViteHubEnvImportAliases,
   isServerEnvironment,
+  PACKAGE_SERVER_ENV_FIELD,
   resolveViteHubProjectRoot,
   VITEHUB_ENV_PUBLIC_ID,
-  VITEHUB_ENV_SERVER,
   VITEHUB_ENV_SERVER_ID,
   viteHubEnvAmbientTypesPath,
   viteHubEnvDescriptionModulePath,
@@ -29,7 +30,9 @@ import { loadEnv } from "vite"
 import { createEnvCliContributor } from "./cli.ts"
 import { formatDiagnostics } from "./core/diagnostics.ts"
 import { env, runtimeValueSchema } from "./core/declarations.ts"
-import { createRuntimeRegistry, createSourceContext, markBuiltInServerEnv, resolveBuildConfig, resolveEnvEntries, validateEnvConfigShape } from "./core/resolve.ts"
+import { createRuntimeRegistry, createSourceContext, markBuiltInServerEnv, markPackageServerEnv, resolveBuildConfig, resolveEnvEntries, validateEnvConfigShape } from "./core/resolve.ts"
+
+export { deploymentServerEnvRegistry } from "./core/resolve.ts"
 import { parseSchema } from "./schema.ts"
 import {
   isRuntimeEnvEntry as isEnvEntry,
@@ -105,8 +108,22 @@ function mergeDeclarationGroups(base: EnvRuntimeConfigOptions, overrides: EnvRun
   }
 }
 
+function declarePackageFields(value: unknown): unknown {
+  if (!isDeclarationGroup(value)) return value
+  if (value.kind === PACKAGE_SERVER_ENV_FIELD) {
+    const names: unknown = value.names
+    const description: unknown = value.description
+    if (!Array.isArray(names) || !names.every(name => typeof name === "string") || typeof description !== "string") return value
+    const sourcePatterns = isDeclarationGroup(value.sourcePatterns)
+      ? Object.fromEntries(Object.entries(value.sourcePatterns).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+      : undefined
+    return markPackageServerEnv(env({ optional: true, secret: value.secret === true, source: env.source(names, { canonical: false }), description }), sourcePatterns)
+  }
+  return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, declarePackageFields(field)]))
+}
+
 function resolveDeclarations(options: EnvDeclarations, config: object): EnvDeclarations | undefined {
-  const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER)
+  const contributed: unknown = declarePackageFields(collectServerEnv(config))
   let server = options.server
   if (isDeclarationGroup(contributed)) {
     markBuiltInServerEnv(contributed)
@@ -195,8 +212,7 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
     assertConfiguredProviders(registry, resolveProviderModules(options.providers, root))
     await prepareEnvGeneratedTypes(root, packageRoot, declarations?.public, registry, runtimeImports, resolveSchemaModules(registry, root))
   }
-  const resolveState = async (config: UserConfig, mode: string, developmentSecret?: string, developmentSecretGenerated?: boolean, developmentSecretEnvKey?: string) => {
-    const envConfig = resolveDeclarations(options, config)
+  const resolveState = async (config: UserConfig, envConfig: EnvDeclarations | undefined, mode: string, developmentSecret?: string, developmentSecretGenerated?: boolean, developmentSecretEnvKey?: string) => {
     const projectRoot = resolveProjectRoot(config.root || process.cwd())
     const providerModules = resolveProviderModules(options.providers, projectRoot)
     if (!envConfig) {
@@ -292,7 +308,7 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
         if (developmentSecretEnvKey) process.env[developmentSecretEnvKey] = developmentSecret
       }
       const envConfig = resolveDeclarations(options, config)
-      const { defineValues, state } = await resolveState(config, env.mode, developmentSecret, developmentSecretGenerated, developmentSecretEnvKey)
+      const { defineValues, state } = await resolveState(config, envConfig, env.mode, developmentSecret, developmentSecretGenerated, developmentSecretEnvKey)
       buildPublicConfig = state.publicConfig
       serverRegistry = state.serverRegistry
       const configStateId = String(++configStateSequence)

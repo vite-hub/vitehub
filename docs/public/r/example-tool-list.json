@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-tool-list",
+  "type": "registry:block",
+  "title": "Tool list example",
+  "description": "Two tools with schemas and call counts.",
+  "registryDependencies": [
+    "@vitehub/tool-list"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-tool-list/ToolListExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { ref } from \"vue\";\nimport { ToolList } from \"../tool-list/index.ts\";\nimport type { ToolListTool } from \"../tool-list/index.ts\";\n\nconst tools: ToolListTool[] = [\n  {\n    name: \"read_file\",\n    description: \"Read a file from the workspace.\",\n    inputSchema: { type: \"object\", properties: { path: { type: \"string\", description: \"The file path.\" } }, required: [\"path\"] },\n    outputSchema: { type: \"string\" },\n  },\n  { name: \"run_tests\", description: \"Run the tests of one package.\", inputSchema: { type: \"object\", properties: { filter: { type: \"string\" } } } },\n];\nconst selected = ref(\"\");\n</script>\n\n<template>\n  <div data-slot=\"example-tool-list\" style=\"display: flex; flex-direction: column; gap: 0.5rem; max-width: 32rem\">\n    <ToolList :tools=\"tools\" :calls=\"{ read_file: 3, run_tests: 1 }\" @select=\"selected = $event.tool.name\" />\n    <p data-slot=\"example-tool-list-selected\" role=\"status\">{{ selected ? `Selected: ${selected}` : \"No tool selected.\" }}</p>\n  </div>\n</template>\n"
+    }
+  ]
+}

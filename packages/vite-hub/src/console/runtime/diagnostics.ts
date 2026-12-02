@@ -31,6 +31,7 @@ export type ConsoleDiagnosticCode =
   | "CONSOLE_SIGNATURE_ORIGIN"
   | "CONSOLE_SIGNATURE_STALE"
   | "CONSOLE_SITE_ACCOUNT_MISMATCH"
+  | "CONSOLE_SITE_ORIGIN_INSECURE"
   | "CONSOLE_SITE_TOKEN_REFUSED"
   | "CONSOLE_UNAVAILABLE"
 
@@ -200,6 +201,12 @@ const consoleDiagnostics = /*#__PURE__*/ defineDiagnostics({
       "Impersonation uses the app session of this browser, and it belongs to another person than your Console account, or it has no session.",
       "Sign in to the app in this browser with the email of your ViteHub Console account, then start the impersonation again from the Console. Stop an impersonation in the browser that started it.",
       `${consoleGuide}/site-access#impersonation-and-content-preview`,
+      "docs",
+    ),
+    CONSOLE_SITE_ORIGIN_INSECURE: code(
+      "Site access needs HTTPS or a localhost name. It keeps the visit in `Secure` cookies, and browsers drop them on a plain `http://` address such as a LAN IP, so the sign-in cannot finish.",
+      "Open the app over HTTPS, or on a localhost name such as `http://localhost:<port>` or `http://<name>.localhost:<port>`, and set `vitehub({ publicUrl })` to that URL. To reach a dev server from another device, put an HTTPS tunnel in front of it.",
+      `${consoleGuide}/site-access#use-https-or-a-localhost-name`,
       "docs",
     ),
     CONSOLE_SITE_TOKEN_REFUSED: code(

@@ -52,9 +52,12 @@ const componentRoot = "components/vitehub";
 const implicitPackages = new Set(["vue"]);
 
 const companionFiles: Record<string, string[]> = {
+  "comments": ["comment-send.css"],
   "filter-search": ["src/headless/choices-input.ts", "src/error-diagnostics.ts"],
   "hold-to-delete": ["src/motion/hold-to-delete.ts", "src/motion/helpers/tween.ts", "src/motion/helpers/visual-copy.ts"],
   "relative-time": ["src/headless/relative-time.ts", "src/internal/describe-time.ts", "src/internal/relative-now.ts", "src/error-diagnostics.ts"],
+  chat: ["src/headless/message-scroller.ts", "src/error-diagnostics.ts"],
+  "tool-list": ["src/internal/payload-text.ts"],
 };
 
 const installedImports: Record<string, string> = {
@@ -88,6 +91,7 @@ export function tokensToCssVars(css: string): CssVars {
 export function importsOf(content: string): string[] {
   const specifiers = [
     ...content.matchAll(/^\s*import\s+(?:type\s+)?(?:[^"';]*?\s+from\s+)?["']([^"']+)["']/gm),
+    ...content.matchAll(/^\s*export\s+(?:type\s+)?[^"';]*?\s+from\s+["']([^"']+)["']/gm),
     ...content.matchAll(/^\s*@import\s+(?:url\()?["']([^"']+)["']/gm),
     ...content.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g),
   ].map(([, specifier = ""]) => specifier);
@@ -95,7 +99,7 @@ export function importsOf(content: string): string[] {
 }
 
 const selfName = "@vite-hub/ui";
-const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`, `${selfName}/markdown`, `${selfName}/editor`]);
+const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`, `${selfName}/markdown`, `${selfName}/editor`, `${selfName}/message-parts`]);
 
 export function dependenciesOf(item: string, contents: string[], versions: Record<string, string>): { registry: string[]; packages: string[] } {
   const registry = new Set<string>();

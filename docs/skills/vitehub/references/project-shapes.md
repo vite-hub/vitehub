@@ -16,14 +16,14 @@ Read the installed manifest and exports, then open only the guide matching the p
 Create a new app in one command, with no install first:
 
 ```sh
-pnpm dlx vite-hub init <dir> --host <preset> --features <id,id,...> [--option feature.key=value]... --yes --json
+pnpm dlx vite-hub init <dir> --host <host> --features <id,id,...> [--option feature.key=value]... --yes --json
 ```
 
-- `--host` is the host preset: `cloudflare`, `vercel`, `netlify`, `deno`, or `node`. `--features` takes the ids that `catalog` lists. Pass `--framework nuxt` for a Nuxt app.
+- `--host` is the host: `cloudflare`, `vercel`, `netlify`, `deno`, or `node`. `--features` takes the ids that `catalog` lists. Pass `--framework nuxt` for a Nuxt app.
 - Pass every input as a flag. Without a terminal, a missing flag exits with `2`, and the error names the flag and its choices. Add the flag and run the `rerun` command.
 - A feature that the host does not support exits with `3` before any file is written. Choose another host or another feature.
 - The current host, features, and options form a _stack_. Read `stack.command` from `vitehub status --json` to recreate it. Check `stack.omits` for settings to restore separately, including credentials and config expressions. If the command is `null`, the CLI could not plan a fresh setup; inspect the omissions before recreating it.
-- When the developer gives a `--console <pendingId>:sha256:<hex>` value from console.vitehub.dev, pass it to `init` unchanged. See [Link and deploy](sandboxes-hosts.md#link-and-deploy).
+- `pnpm create vitehub` runs the same command for a developer in a terminal and asks for each input. As an agent, use the command above with every flag, `--yes`, and `--json`, so nothing waits for an answer.
 
 See [Create a project](https://vitehub.dev/raw/docs/cli/project.md#create-a-project).
 

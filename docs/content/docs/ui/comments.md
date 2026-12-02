@@ -17,7 +17,7 @@ The parts show state and call a transport. They do not store data or check acces
 
 The built-in live-site overlay uses a different thread and anchor format.
 
-::example{name="CommentComposerExample" height=8}
+::example{name="CommentComposerExample" kit height=8}
 ::
 
 ## Installation
@@ -209,7 +209,7 @@ visibility.stop(); // Clears the timers.
 
 `CommentPanel` shows all comments of a page in one surface, like the side panel of a review tool. It lists threads with Open and Resolved filters. Click a thread to open it in the panel. Back returns to the list with focus on that thread. The box at the bottom comments on the whole page.
 
-::example{name="CommentPanelExample" height=8}
+::example{name="CommentPanelExample" kit height=8}
 ::
 
 Inside `CommentLayer`, the panel uses the layer's state. Put it in the layer's slot to replace the toolbar and list:
@@ -365,7 +365,7 @@ In read-only threads and previews, the slot receives the delivery state but no a
 
 `CommentThread` passes `body`, `attachments`, `footer`, `status`, `extra`, `mention-item`, and `mention-empty` to its messages and reply box. `CommentPanel` passes every slot to its thread, and `extra`, `mention-item`, and `mention-empty` to its page box.
 
-::example{name="CommentThreadSlotsExample" height=8}
+::example{name="CommentThreadSlotsExample" kit height=8}
 ::
 
 ## Themes
@@ -442,7 +442,7 @@ The marks use the ViteHub theme tokens when the page has them, else the theme's 
 
 A thread passes its size on to its messages, its reply box, and its edit box. For a one-line box for a new comment, use `layout="row"` with `size="sm"`.
 
-::example{name="CommentThreadSizeExample" height=8}
+::example{name="CommentThreadSizeExample" kit height=8}
 ::
 
 ```vue
@@ -584,7 +584,7 @@ Renders a `button` with `data-slot="comment-pin"`, with the author's avatar and 
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
-| `n` | `number` | | The thread number. A draft has none. |
+| `number` | `number` | | The thread number. A draft has none. |
 | `author` | `CommentUser` | | Whose avatar shows. |
 | `excerpt` | `string` | | The start of the comment, used in the label. |
 | `status` | `"open" \| "resolved"` | `"open"` | A resolved pin is gray. |
@@ -601,7 +601,7 @@ Renders a `button` with `data-slot="comment-pin"`, with the author's avatar and 
 
 ### CommentSelectionBar
 
-The bar over selected text. Renders a `div` with `data-slot="comment-selection-bar"`. Each button has `data-slot="comment-selection-bar-action"` and `data-action="comment"` or `data-action="suggest"`. Inside Nuxt UI's `UApp`, each button has a tooltip with its key. Elsewhere the button has a `title`.
+The bar over selected text. Renders a `div` with `data-slot="comment-selection-bar"`. Each button has `data-slot="comment-selection-bar-action"` and `data-action="comment"` or `data-action="suggest"`. The package component shows each hint and key in a ui-sdk tooltip by default. The registry item and standalone overlay use a native `title`, as does the package component when a Nuxt UI tooltip is used outside `UApp`. The `comment-icon` and `suggest-icon` slots replace the Lucide icons.
 
 #### Props
 
@@ -619,7 +619,7 @@ The bar over selected text. Renders a `div` with `data-slot="comment-selection-b
 
 ### CommentSend
 
-The Send segment of a comment pill. Renders a `div` with `data-slot="comment-send"` and `data-state` set to the state. Its buttons have `data-action`: `send`, `allow`, `cancel`, `copy-again`, `retry`, and the `open` link. It starts the client when it mounts and stops it when it unmounts. It takes the pill's `--vitehub-pill-*` colors, and else the Nuxt UI tokens around it.
+The Send segment of a comment pill. Renders a `div` with `data-slot="comment-send"` and `data-status` set to the state. Its buttons have `data-action`: `send`, `allow`, `cancel`, `copy-again`, `retry`, and the `open` link. It starts the client when it mounts and stops it when it unmounts. It takes the pill's `--vitehub-pill-*` colors, and else the Nuxt UI tokens around it.
 
 #### Props
 
@@ -811,7 +811,7 @@ Every slot of [CommentThread](#commentthread). `extra`, `mention-item`, and `men
 
 ### CommentToolbar
 
-The comment, "Comment on page", and list buttons, and the people on the page. Its default slot adds your tools after them, such as an Edit link. Renders a `div` with `data-slot="comment-toolbar"`.
+The comment, "Comment on page", and list buttons, and the people on the page. Its default slot adds your tools after them, such as an Edit link. The `mode-icon`, `list-icon`, and `page-icon` slots replace the Lucide icons. Renders a `div` with `data-slot="comment-toolbar"`.
 
 #### Props
 
@@ -835,7 +835,7 @@ The side list of threads. Renders a `section` with `data-slot="comment-list"`. I
 
 | Event | Description |
 | --- | --- |
-| `select` | A row was clicked. Gets the thread. |
+| `select` | A row was clicked. Gets `{ thread }`. |
 
 #### Slots
 

@@ -14,7 +14,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 import { CommentLayer } from "../src/components/comment-layer.ts";
-import { CommentPin } from "../src/components/comment-pin.ts";
+import { CommentPin } from "../registry/comments/index.ts";
 import { CommentPanel, CommentThread, provideComments, useComments, type CommentStatusSlotScope, type CommentsState } from "../src/index.ts";
 
 const ana: CommentUser = { id: "ana", name: "Ana Ruiz" };

@@ -35,16 +35,20 @@ export default defineDatabase({
 | --- | --- | --- |
 | `connection.url` | `DatabaseConfigValue` | Postgres URL for the app and the CLI. |
 | `connection.replicas` | `DatabaseConfigValue[]` | Read replica URLs. |
+| `connection.max` | `number` | Connection limit for each query pool. Defaults to 10. |
 | `cloudflare.binding` | `string` | Hyperdrive binding. Defaults to `HYPERDRIVE` or `HYPERDRIVE_<NAME>`. |
 | `cloudflare.hyperdriveId` | `DatabaseConfigValue` | Hyperdrive config id. A build-time value adds the Wrangler binding. |
-| `driver` | `'node-postgres' \| 'pglite'` | The client. Defaults to postgres.js. |
+| `driver` | `'drizzle-postgres' \| 'node-postgres' \| 'pglite'` | The client. Defaults to postgres.js. |
 | `migrationsSchema` | `string` | Schema of the migrations table. Defaults to `drizzle`. |
 
 | Driver | Package | `db.$client` |
 | --- | --- | --- |
 | none | `postgres` | The postgres.js `sql` function. |
 | `'node-postgres'` | `pg` | A `pg` Pool. |
+| [`'drizzle-postgres'`](#use-drizzles-postgres-driver) | `drizzle-orm` | A `Pool` from `drizzle-orm/postgres/client`. |
 | `'pglite'` | `@electric-sql/pglite` | PGlite, also when a URL is set. Production builds fail. |
+
+The generated types give `db.$client` the type shown for the selected driver. You do not need `pg` to use postgres.js. In development, the type also allows for PGlite when the connection can be absent. A Postgres [`DatabaseSeed`](/docs/database/manage-data#seed-data) gets an `unknown` `$client` because the seed target selects the client separately from the server driver.
 
 Other options, such as `remote` or `cloudflare.databaseId`, fail with `DATABASE_UNKNOWN_OPTION`.
 
@@ -59,10 +63,11 @@ The client drops server notices and prints warnings with `console.warn`. Read [H
 
 ### Use node-postgres
 
-Set `driver: 'node-postgres'` and install `pg`:
+Set `driver: 'node-postgres'` and install `pg` and its TypeScript declarations:
 
 ```bash
 pnpm add pg
+pnpm add -D @types/pg
 ```
 
 ```ts [server/databases/default.ts] fragment
@@ -75,13 +80,62 @@ export default defineDatabase({
 ```
 
 - The connection order does not change.
-- `db.$client` is a `pg` Pool. Each Cloudflare request gets its own Pool with at most 5 connections.
+- When connected through `pg`, `db.$client` is a Pool. Each Cloudflare request gets its own Pool with at most 5 connections.
 - The app loads only the drivers that its Definitions use.
 - Migrations use `pg` with the same advisory lock.
 - A failed idle connection prints an error and does not stop the process.
 
 > [!NOTE]
 > On Cloudflare Workers, `pg` with Hyperdrive needs `nodejs_compat`.
+
+### Use Drizzle's Postgres driver
+
+Set `driver: 'drizzle-postgres'` to use the driver that ships in `drizzle-orm/postgres`. The app needs no other driver package:
+
+```ts [server/databases/default.ts] fragment
+export default defineDatabase({
+  dialect: 'postgresql',
+  driver: 'drizzle-postgres',
+  connection: { url: process.env.DATABASE_URL },
+  schema,
+})
+```
+
+The driver is opt-in while it has open issues upstream. postgres.js stays the default ([#5885](https://github.com/vite-hub/vitehub/issues/5885)).
+
+- It needs `drizzle-orm` 1.0.0-rc.6 or later.
+- It runs on Node. A Cloudflare build fails with [`DATABASE_DRIVER_HOST_UNSUPPORTED`](/docs/database/diagnostics/database_driver_host_unsupported), because the driver cannot connect from Workers yet ([drizzle-orm#6735](https://github.com/drizzle-team/drizzle-orm/issues/6735)).
+- A bundler drops the Node transport of the driver, and the first query fails with `no transport` ([drizzle-orm#6715](https://github.com/drizzle-team/drizzle-orm/issues/6715)). ViteHub keeps it in the server bundle. When you bundle `drizzle-orm/postgres` without ViteHub, keep the side effects of `drizzle-orm/postgres/client/dist/node.js` and `dist/index.js`.
+- The connection rules do not change: `connection.url`, then the PG* variables. Development without either still runs on PGlite.
+- TLS follows postgres.js: a nonempty `sslmode` in the URL takes precedence over `ssl`, then `PGSSL` is the fallback. If a URL key appears more than once, its last value wins. Use `sslmode=disable` or `ssl=false` in the URL to turn TLS off. `require` encrypts without a certificate check. Other nonempty values, such as `verify-full`, check the certificate. `sslrootcert=system` forces that check. Drizzle has no plaintext fallback, so `prefer` and `allow` act as `require`.
+- `migrateOnStart` and `vitehub database migrate` use the driver too, with the same advisory lock. A migration file can hold more than one statement.
+- Request stats do not count its queries.
+
+Some features need a postgres.js, `pg`, or PGlite client:
+
+- `vitehub database sql`, `drop`, `reset`, and `vitehub seed` open a postgres.js client, so they need `postgres` installed.
+- KV infers no `database` store on this Database. A store with `driver: 'database'` on it fails the build with [`KV_DATABASE_UNAVAILABLE`](/docs/kv/diagnostics/kv_database_unavailable).
+- Agent State and the Agent Invocation journal fail the build with [`AGENT_STATE_POSTGRES_DRIVER_UNSUPPORTED`](/docs/agents/diagnostics/agent_state_postgres_driver_unsupported) and [`AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED`](/docs/agents/diagnostics/agent_invocations_postgres_driver_unsupported) when they would use this Database. Keep Agent State in libSQL with `VITEHUB_AGENT_STATE_URL`.
+- Realtime does not use this Database as its bus. Set `REALTIME_POSTGRES_URL` for a Postgres bus.
+- Queue opens its own postgres.js client on the Database URL, so it needs `postgres` installed.
+
+### Limit the connections
+
+Each query pool opens at most 10 connections by default. Set `connection.max` to change that limit, for example on a small Postgres plan:
+
+```ts [server/databases/default.ts] fragment
+export default defineDatabase({
+  dialect: 'postgresql',
+  connection: { url: process.env.DATABASE_URL, max: 3 },
+  schema,
+})
+```
+
+- It works with postgres.js and with `driver: 'node-postgres'`.
+- Five server processes with `max: 3` can open up to 15 pooled connections to `connection.url`. Dedicated listeners and separate service pools do not count toward that limit.
+- Each replica in `connection.replicas` gets its own query pool with the same limit.
+- Inside a Cloudflare request, each query pool keeps its limit of 5 regardless of this setting. Hyperdrive pools connections to the origin database.
+- A value outside the whole-number range of 1 to 4,294,967,295 fails with [`DATABASE_INVALID_POOL_SIZE`](/docs/database/diagnostics/database_invalid_pool_size). The upper bound comes from the array used by postgres.js, not from your database. Choose a size your database can support.
 
 ### Keep the migrations table in a schema
 
@@ -158,6 +212,7 @@ Leave `DATABASE_URL` and `PG*` unset on your computer. Development then runs on 
 - The data goes in `.vitehub/data/database/pglite`, or `.vitehub/data/database/<name>.pglite` for a named database.
 - The CLI and `vitehub inspect definitions` use the same folder.
 - App tests with `vite-hub/test` get an empty in-memory PGlite with the Definition's migrations applied, again after each reset.
+- With the fallback, `db.$client` is a PGlite instance. Use Drizzle queries with either client. For driver methods, narrow the client first: use `typeof client === 'function'` for postgres.js or `client instanceof Pool` for node-postgres.
 
 > [!NOTE]
 > PGlite opens its folder in one process only. Stop the dev server before you migrate.

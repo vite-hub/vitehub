@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-chat-session",
+  "type": "registry:block",
+  "title": "Chat session example",
+  "description": "A titled session with two messages.",
+  "registryDependencies": [
+    "@vitehub/chat-session"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-chat-session/ChatSessionExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { ChatSession } from \"../chat-session/index.ts\";\nimport type { ChatSessionValue } from \"../chat-session/index.ts\";\n\nconst session: ChatSessionValue = {\n  id: \"release\",\n  title: \"Release readiness\",\n  messages: [\n    { id: \"release-1\", role: \"user\", parts: [{ type: \"text\", text: \"Is the release ready to ship?\" }] },\n    { id: \"release-2\", role: \"assistant\", parts: [{ type: \"text\", state: \"done\", text: \"The build and focused tests pass. Check the preview at mobile widths before you publish.\" }] },\n  ],\n};\n</script>\n\n<template>\n  <div data-slot=\"example-chat-session\" style=\"height: 22rem; min-width: 0\">\n    <ChatSession :session=\"session\" />\n  </div>\n</template>\n"
+    }
+  ]
+}

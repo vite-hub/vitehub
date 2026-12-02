@@ -14,6 +14,7 @@ export const entrySources: Readonly<Record<string, string>> = {
   "./highlight": "src/highlight.ts",
   "./markdown": "src/markdown.ts",
   "./markdown-editor": "src/markdown-editor.ts",
+  "./message-parts": "src/message-parts.ts",
   "./motion": "src/motion.ts",
   "./motion/core": "src/motion-core.ts",
   "./nuxt": "src/nuxt.ts",
@@ -81,12 +82,14 @@ export function buildReport(packageRoot: string): ApiReport {
       exportedNames.add(exported.getName())
       const symbol = exported.flags & ts.SymbolFlags.Alias ? typeChecker.getAliasedSymbol(exported) : exported
       const declaration = symbol.valueDeclaration
-      if (!declaration) continue
+      if (!declaration || program.isSourceFileFromExternalLibrary(declaration.getSourceFile())) continue
       const fileName = declaration.getSourceFile().fileName
       if (!(ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name))
         && !(fileName.endsWith(".vue") && ts.isExportAssignment(declaration))) continue
       const type = typeChecker.getTypeOfSymbolAtLocation(symbol, declaration)
-      if (!type.getConstructSignatures().some((signature) => signature.getReturnType().getProperty("$props"))) continue
+      const hasVueConstructor = type.getConstructSignatures().some((signature) => signature.getReturnType().getProperty("$props"))
+      const isGenericSfc = fileName.endsWith(".vue") && type.getCallSignatures().some((signature) => signature.typeParameters?.length)
+      if (!hasVueConstructor && !isGenericSfc) continue
       const key = `${fileName}#${symbol.getName()}#${exported.getName()}`
       const item = found.get(key) ?? { name: exported.getName(), declaration, entries: new Set<string>() }
       item.entries.add(entry)
@@ -182,9 +185,11 @@ function scanTemplate(filename: string): SourceScan {
       if (node.type !== templateNode.element) continue
       if (node.tag === "slot") {
         const name = node.props.find((prop) => prop.type === templateNode.attribute && prop.name === "name")
-        const boundName = node.props.some((prop) => prop.type === templateNode.directive && prop.name === "bind"
+        const boundName = node.props.find((prop) => prop.type === templateNode.directive && prop.name === "bind"
           && prop.arg?.type === templateNode.expression && prop.arg.content === "name")
-        scan.slots.add(name?.type === templateNode.attribute ? name.value?.content ?? "default" : boundName ? "*" : "default")
+        const expression = boundName?.type === templateNode.directive && boundName.exp?.type === templateNode.expression ? boundName.exp.content : ""
+        const prefix = /^`([\w-]+)\$\{/.exec(expression)?.[1]
+        scan.slots.add(name?.type === templateNode.attribute ? name.value?.content ?? "default" : boundName ? `${prefix ?? ""}*` : "default")
       }
       for (const prop of node.props) {
         const key = prop.type === templateNode.attribute ? prop.name
@@ -197,6 +202,12 @@ function scanTemplate(filename: string): SourceScan {
         }
       }
       visit(node.children, root && (node.tag === "slot" || node.tag === "template"))
+      if (root && /^[A-Z]/.test(node.tag)) {
+        const renders = node.children.filter((child) => child.type === templateNode.element && child.tag === "template"
+          && child.props.some((prop) => prop.type === templateNode.directive && prop.name === "slot"
+            && prop.arg?.type === templateNode.expression && prop.arg.isStatic && prop.arg.content === "render"))
+        visit(renders, true)
+      }
     }
   }
   visit(children, true)

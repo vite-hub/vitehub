@@ -17,6 +17,7 @@ import { withDevPglite } from "../src/runtime/pglite.ts"
 import { createPostgresDatabase } from "../src/runtime/postgres.ts"
 import { db as defaultDb } from "../src/runtime/registry.ts"
 
+import type { PGlite } from "@electric-sql/pglite"
 import type { BlobStorage } from "@vite-hub/blob"
 import type { BlobDatabaseWorkspaceStore } from "../../workspace/src/blob-database.ts"
 
@@ -150,7 +151,7 @@ async function historyDatabase() {
   cleanup.push(() => rm(dataDir, { force: true, recursive: true }))
   const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: workspaceHistorySchema })
   const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
-  const client: { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> } = Reflect.get(db, "$client")
+  const client = db.$client as PGlite
   cleanup.push(() => client.close())
   return {
     db,
@@ -172,7 +173,7 @@ describe.skipIf(!url).each([
     vi.stubEnv("VITEHUB_TEST_WORKSPACE_DATABASE_URL", target.href)
     const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_WORKSPACE_DATABASE_URL" } } }, dialect: "postgresql", schema: {} })
     const db = createDatabase(definition, { binding: "DB" })
-    pools.push(Reflect.get(db, "$client"))
+    pools.push(db.$client as { end: () => Promise<void> })
     return db
   }
 

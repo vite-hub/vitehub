@@ -47,7 +47,7 @@ describe.skipIf(!adminUrl)("Postgres read replicas", () => {
       schema: { notes },
     }), { binding: "HYPERDRIVE" })
     cleanups.push(async () => {
-      await Reflect.get(db, "$client").end()
+      await (db.$client as postgres.Sql).end()
       await Reflect.get(db.$replica, "$client").end()
     })
 

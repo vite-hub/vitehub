@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineDatabase } from "../src/definition.ts"
 
+import type { Pool } from "pg"
 import type { ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
 const fake = vi.hoisted(() => ({ enabled: true, pools: [] as Array<{ end: ReturnType<typeof vi.fn>, listeners: Record<string, (...args: unknown[]) => void>, options: Record<string, unknown> }> }))
@@ -83,6 +84,19 @@ describe("driver: \"node-postgres\"", () => {
     }
   })
 
+  it("passes `connection.max` to the pool and to each replica pool, and keeps five per Cloudflare request", async () => {
+    const { createNodePostgresDatabase } = await import("../src/runtime/node-postgres.ts")
+    const db = createNodePostgresDatabase({ ...definition, connection: { max: 3, replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
+    Reflect.get(db, "$client")
+    expect(fake.pools.map(pool => pool.options)).toEqual([
+      { connectionString: "postgres://primary/app", max: 3 },
+      { connectionString: "postgres://replica/app", max: 3 },
+    ])
+
+    runWithActiveCloudflareEnv({ HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }, () => Reflect.get(db, "$client"))
+    expect(fake.pools.at(-1)!.options).toEqual({ connectionString: "postgres://hyperdrive/app", max: 5 })
+  })
+
   it.each([
     { username: "app_role", user: undefined, expected: "app_role" },
     { username: "app_role", user: "other_role", expected: "app_role" },
@@ -145,6 +159,19 @@ describe("driver: \"node-postgres\"", () => {
     }
   })
 
+  it("ends every shared pool once when the server stops, replicas included, and opens none for an unused Database", async () => {
+    const { createNodePostgresDatabase } = await import("../src/runtime/node-postgres.ts")
+    const { closePostgresClients } = await import("../src/runtime/postgres-database.ts")
+    const db = createNodePostgresDatabase({ ...definition, connection: { replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
+    createNodePostgresDatabase({ ...definition, connection: { url: "postgres://unused/app" }, name: "unused" }, { binding: "HYPERDRIVE" })
+    Reflect.get(db, "$client")
+
+    await closePostgresClients()
+    await closePostgresClients()
+    expect(fake.pools.map(pool => pool.options.connectionString)).toEqual(["postgres://primary/app", "postgres://replica/app"])
+    for (const pool of fake.pools) expect(pool.end).toHaveBeenCalledOnce()
+  })
+
   it("opens one pg Pool per read replica, and `db.$replica` reads from one of them", async () => {
     const { createNodePostgresDatabase } = await import("../src/runtime/node-postgres.ts")
     const db = createNodePostgresDatabase({ ...definition, connection: { replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
@@ -186,7 +213,7 @@ describe.skipIf(!adminUrl)("driver: \"node-postgres\" on Postgres", () => {
     const { migrateOnStart } = await import("../src/runtime/migrate-on-start.ts")
     const { runWithDatabaseRequestStats } = await import("../src/runtime/request-stats.ts")
     const db = createNodePostgresDatabase({ ...definition, connection: { url } }, { binding: "HYPERDRIVE" })
-    cleanups.push(() => Reflect.get(db, "$client").end())
+    cleanups.push(() => (db.$client as Pool).end())
 
     const migration = { dataLoss: [], hash: "h1", name: "20260101000000_init", statements: ["CREATE TABLE \"notes\" (\"id\" integer PRIMARY KEY, \"title\" text NOT NULL);"], when: 1_767_225_600_000 }
     const log = vi.fn()

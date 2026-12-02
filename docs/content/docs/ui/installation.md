@@ -20,39 +20,32 @@ The package is pre-1.0. Pin its version and read the changes before you upgrade.
 | `vue`                                     | All entry points.                                         |
 | `ai`                                      | All entry points. Components use AI SDK types. |
 | `@ai-sdk/vue`                              | `useChat()` and other Vue helpers. Optional when the app has its own state. |
-| `@nuxt/ui` and `tailwindcss`              | Styled components. Not needed for `vite-hub/ui/headless`. |
+| `@vite-hub/kit`                           | The styles of the default ui-sdk components in Vue with Vite. |
+| `@nuxt/ui` and `tailwindcss`              | Nuxt, and an app that passes Nuxt UI components. Not needed for `vite-hub/ui/headless`. |
 | `vite` and `@vitejs/plugin-vue`           | The `vite-hub/ui/vite` plugin.                           |
 | `vite-hub`                                | All entry points: the `vite-hub/ui` paths. In Nuxt, `vite-hub/nuxt` gives the components their Nuxt runtime. |
 | `@iconify-json/lucide`                    | Nuxt. `vite-hub/nuxt` adds the component icons to the `@nuxt/icon` client bundle. |
 
-`@nuxt/ui` and `vite` are optional peers, so an app that uses only the headless entry does not need them.
+The styled components render ui-sdk components by default, so they need no Nuxt UI. `vite` is an optional peer, so an app that uses only the headless entry does not need it.
 
 ## Install in Nuxt
 
 Install the package and its peers:
 
 ```bash [commands/install-nuxt]
-pnpm add vite-hub @vite-hub/ui @nuxt/ui ai tailwindcss vue @iconify-json/lucide
+pnpm add vite-hub @vite-hub/ui @vite-hub/kit ai vue
 ```
 
-Add Nuxt UI and ViteHub to `nuxt.config.ts`. Register Nuxt UI first:
+Add ViteHub and the stylesheets to `nuxt.config.ts`:
 
 ```ts [nuxt/nuxt.config.ts]
 export default defineNuxtConfig({
-  modules: ["@nuxt/ui", "vite-hub/nuxt"],
-  css: ["~/assets/css/main.css"],
+  modules: ["vite-hub/nuxt"],
+  css: ["@vite-hub/kit/styles/tokens.css", "@vite-hub/kit/styles/default.css", "vite-hub/ui/styles.css"],
 });
 ```
 
-Load Tailwind CSS, Nuxt UI, and the package styles in this order:
-
-```css [nuxt/assets/css/main.css]
-@import "tailwindcss";
-@import "@nuxt/ui";
-@import "vite-hub/ui/styles.css";
-```
-
-`vite-hub/nuxt` auto-imports every public component, for example `Chat`, `Markdown`, and `Trace`. It also gives them Nuxt UI's Nuxt icon and adds their icons to the `@nuxt/icon` client bundle. You do not register a Vue plugin. The stylesheet stays an explicit import, so you choose where it loads.
+`vite-hub/nuxt` auto-imports public components such as `Chat`, `Markdown`, and `Trace`, and installs their runtime plugin. The components render ui-sdk parts by default. If you already use Nuxt UI and want to keep its look, use [Nuxt UI components](#nuxt-ui-components) and keep your Nuxt UI stylesheet instead of loading the kit family.
 
 For explicit imports, import every component from `vite-hub/ui`. A production build keeps only the components that the app uses. Only `MarkdownEditor` (`vite-hub/ui/markdown-editor`) and the workspace parts (`vite-hub/ui/workspace`) have their own entries, because their dependencies are large. The theme (`vite-hub/ui/theme`) and the share links (`vite-hub/ui/playground`) have their own too, because they load without the components.
 
@@ -61,7 +54,7 @@ For explicit imports, import every component from `vite-hub/ui`. A production bu
 Install the package, its peers, and Vite:
 
 ```bash [commands/install-vite]
-pnpm add vite-hub @vite-hub/ui @nuxt/ui ai tailwindcss vue
+pnpm add vite-hub @vite-hub/ui @vite-hub/kit ai vue
 pnpm add -D vite @vitejs/plugin-vue
 ```
 
@@ -77,23 +70,23 @@ export default defineConfig({
 });
 ```
 
-Register the Nuxt UI and ViteHub UI Vue plugins:
+Register the ViteHub UI Vue plugin:
 
 ```ts [vite/src/main.ts]
-import NuxtUI from "@nuxt/ui/vue-plugin";
 import { createViteHubUI } from "vite-hub/ui";
 import { createApp } from "vue";
 import App from "./App.vue";
 import "./assets/main.css";
 
-createApp(App).use(NuxtUI).use(createViteHubUI()).mount("#app");
+createApp(App).use(createViteHubUI()).mount("#app");
 ```
 
-Load Tailwind CSS, Nuxt UI, and the package styles in this order:
+Load the kit style family before the package styles:
 
 ```css [vite/src/assets/main.css]
-@import "tailwindcss";
-@import "@nuxt/ui";
+@layer theme, base, kit, comark, components, utilities;
+@import "@vite-hub/kit/styles/tokens.css";
+@import "@vite-hub/kit/styles/default.css" layer(kit);
 @import "vite-hub/ui/styles.css";
 ```
 
@@ -111,7 +104,6 @@ These pages use Nuxt auto-imports. In Vue with Vite, import each component.
 
 | Option   | Type                            | Purpose                                                  |
 | -------- | ------------------------------- | -------------------------------------------------------- |
-| `nuxtUI` | `Record<string, unknown>`       | Options for the Nuxt UI Vite plugin.                     |
 | `comark` | `false \| { prose?: boolean }`  | Options for the Comark plugin. Set `false` to remove it. |
 
 ## Verify the setup
@@ -133,53 +125,27 @@ Next, follow the [chat tutorial](/docs/ui/chat-tutorial) to show a chat message,
 or pick a [Console block](/docs/ui/blocks/chat-app). Connecting a model or chat
 endpoint is a separate step.
 
-## Defaults
+## Nuxt UI components
 
-The package defaults are designed for a Console. Keep them until your product has a reason to change them. If you do need a package-wide override, set it in the Nuxt runtime config or pass it to `createViteHubUI()`.
+The parts render a few components by Nuxt UI's names, such as `UButton`, `UModal`, and `UTooltip`. By default these are ui-sdk components, which load on the first render of a part. A Nuxt UI app keeps Nuxt UI's look when it passes the Nuxt UI components. `@nuxt/ui/vue-plugin` registers no components, so pass them by name:
 
-```ts [nuxt/defaults/nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ["@nuxt/ui", "vite-hub/nuxt"],
-  runtimeConfig: {
-    public: {
-      viteHubUI: {
-        defaults: {
-          messageScroller: { edgeThreshold: 8, previousItemPeek: 64 },
-        },
-      },
-    },
-  },
+Register overrides in `app/plugins/vitehub-ui.ts` instead of installing ViteHub's Vue plugin a second time. This preserves the runtime defaults, icons, and motion settings.
+
+```ts [nuxt/app/plugins/vitehub-ui.ts]
+import { defineNuxtPlugin } from "nuxt/app";
+import { defineAsyncComponent } from "vue";
+
+export default defineNuxtPlugin((nuxtApp) => {
+  nuxtApp.vueApp.component("UButton", defineAsyncComponent(() => import("@nuxt/ui/components/Button.vue")));
+  nuxtApp.vueApp.component("UIcon", defineAsyncComponent(() => import("@nuxt/ui/components/Icon.vue")));
+  nuxtApp.vueApp.component("UModal", defineAsyncComponent(() => import("@nuxt/ui/components/Modal.vue")));
+  nuxtApp.vueApp.component("UTooltip", defineAsyncComponent(() => import("@nuxt/ui/components/Tooltip.vue")));
 });
 ```
 
-```ts [vite/defaults/src/main.ts] fragment
-app.use(
-  createViteHubUI({
-    defaults: {
-      messageScroller: { edgeThreshold: 8, previousItemPeek: 64 },
-    },
-  }),
-);
-```
+The names are `UButton`, `UDropdownMenu`, `UEditorDragHandle`, `UEditorSuggestionMenu`, `UEditorToolbar`, `UIcon`, `UInput`, `UModal`, `UTabs`, and `UTooltip`. In Vue with Vite, add `@nuxt/ui/vite` before `viteHubUI()` and take `UIcon` from `@nuxt/ui/runtime/vue/components/Icon.vue`.
 
-| Default                            | Initial value                | Used by                                |
-| ---------------------------------- | ---------------------------- | -------------------------------------- |
-| `messageScroller.edgeThreshold`    | `8`                          | `Chat` when its prop is not set   |
-| `messageScroller.previousItemPeek` | `64`                         | `Chat` when its prop is not set   |
-
-Read the defaults in your components with `useViteHubUI()`.
-
-## Nuxt UI components
-
-The parts import the Nuxt UI components that they render, such as `UButton` and `UModal`, from `@nuxt/ui`. They do not look for them by name, so they work when the app registers Nuxt UI per template, as Nuxt does, or not at all. Icons are the exception in Nuxt: `vite-hub/nuxt` gives the parts Nuxt UI's Nuxt icon when the app installs `@vite-hub/ui`, which reads the `@nuxt/icon` client bundle.
-
-To use other components, such as on a page without Nuxt UI, pass them by name:
-
-```ts [vite/components/src/main.ts] fragment
-app.use(createViteHubUI({ components: { UButton: MyButton, UIcon: MyIcon } }));
-```
-
-A part uses the component given here first, then a global one with the same name from `app.component()`, then Nuxt UI's.
+A part uses an override passed to `createViteHubUI({ components })` first, then a global one from `app.component()` as shown above, then the ui-sdk one.
 
 ## Icons
 
@@ -219,9 +185,9 @@ app.use(createViteHubUI({ icons: { ...vitehubTheme.icons, delete: "i-ph-trash", 
 | `plus` | Nuxt UI | `i-lucide-plus` | Attach button of `CommentComposer` |
 | `reload` | Nuxt UI | `i-lucide-refresh-cw` | No part. `PromptInputSubmit` draws a Lucide icon; its default slot replaces it. |
 | `stop` | Nuxt UI | `i-lucide-square` | No part. `PromptInputSubmit` draws a Lucide icon; its default slot replaces it. |
-| `comment` | ViteHub | `i-lucide-message-circle` | Comment mode button of `CommentToolbar` |
-| `commentList` | ViteHub | `i-lucide-list` | List button of `CommentToolbar` |
-| `commentPage` | ViteHub | `i-lucide-square-pen` | Page comment button of `CommentToolbar` |
+| `comment` | ViteHub | `i-lucide-message-circle` | No part. `CommentToolbar` draws a Lucide icon; its `mode-icon` slot replaces it. |
+| `commentList` | ViteHub | `i-lucide-list` | No part. `CommentToolbar` draws a Lucide icon; its `list-icon` slot replaces it. |
+| `commentPage` | ViteHub | `i-lucide-square-pen` | Page comment button of the page island. `CommentToolbar` draws a Lucide icon; its `page-icon` slot replaces it. |
 | `delete` | ViteHub | `i-lucide-trash-2` | Delete button of a comment |
 | `edit` | ViteHub | `i-lucide-pencil` | Edit button of a comment |
 | `reopen` | ViteHub | `i-lucide-rotate-ccw` | Reopen button of a resolved `CommentThread` |

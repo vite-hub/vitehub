@@ -1,6 +1,7 @@
 import { agentPrompt } from "@vite-hub/ui"
 
 export const consoleLinkDocs = "https://vitehub.dev/docs/console/get-started#link-a-deployed-app"
+export const consoleUnlinkDocs = "https://vitehub.dev/docs/console/get-started#unlink-an-app"
 
 export function consoleLinkPrompt(): string {
   return agentPrompt({
@@ -9,6 +10,14 @@ export function consoleLinkPrompt(): string {
   })
 }
 
+export function consoleUnlinkPrompt(variable: string): string {
+  return agentPrompt({
+    task: `Remove \`${variable}\` from the host after unlinking, set \`console: false\` if no Console key remains, then run \`vitehub deploy --no-console\`.`,
+    docs: consoleUnlinkDocs,
+  })
+}
+
 export const promptSamples: Record<string, readonly (readonly unknown[])[]> = {
   consoleLinkPrompt: [[]] satisfies Parameters<typeof consoleLinkPrompt>[],
+  consoleUnlinkPrompt: [["VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC"]] satisfies Parameters<typeof consoleUnlinkPrompt>[],
 }

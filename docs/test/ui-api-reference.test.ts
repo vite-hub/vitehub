@@ -126,6 +126,8 @@ describe("UI API reference", () => {
             : { type: rawOptions };
         const row = documentedProps.find((candidate) => candidate.name === prop);
         const defaultCell = (row?.cells[2] ?? "").replace(/^`|`$/g, "");
+        const productionSfcDroppedRequired = Object.keys(options).length === 0;
+        if (productionSfcDroppedRequired && defaultCell === "Required") continue;
         expect(defaultCell, `${entry.page} ${name}.${prop} default`).toBe(runtimeDefault(options) ?? "");
       }
 

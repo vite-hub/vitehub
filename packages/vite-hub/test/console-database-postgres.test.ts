@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { integer, jsonb, pgSchema, pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
+import { date, integer, jsonb, pgSchema, pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
 
 import { consoleState } from "../src/console/internal.ts";
+import { browseConsoleDatabase } from "../src/database/console/database.get.ts";
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts";
 import { installConsoleDatabase } from "../src/console/runtime/server/database.ts";
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts";
@@ -123,6 +124,50 @@ describe("Console database inspection on Postgres", () => {
     }
   });
 
+  it("loads a page with infinity dates and shows them as text", async () => {
+    const leases = pgTable("leases", {
+      id: serial("id").primaryKey(),
+      expiresAt: timestamp("expires_at", { mode: "date" }),
+      expiresOn: date("expires_on", { mode: "date" }),
+      startsAt: timestamp("starts_at", { mode: "date", withTimezone: true }),
+    });
+    const client = new PGlite();
+    clients.push(client);
+    await client.exec(`
+      create table leases (id serial primary key, expires_at timestamp, expires_on date, starts_at timestamptz);
+      insert into leases (expires_at, expires_on, starts_at) values
+        ('2026-01-02 03:04:05', '2026-01-02', '2026-01-02 03:04:05+00'),
+        ('infinity', 'infinity', '-infinity'),
+        (null, null, null);
+    `);
+    installConsoleSections("/project", ["databases"], ["databases"]);
+    installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema: { leases } } }, ["default"]);
+
+    const result = await call("databases.browse", { table: "leases" });
+
+    expect(result).toMatchObject({ ok: true, value: { total: 3 } });
+    expect((result as { value: { rows: unknown[] } }).value.rows).toEqual([
+      {
+        expiresAt: { kind: "date", value: "2026-01-02T03:04:05.000Z" },
+        expiresOn: { kind: "date", value: "2026-01-02T00:00:00.000Z" },
+        id: { kind: "number", value: "1" },
+        startsAt: { kind: "date", value: "2026-01-02T03:04:05.000Z" },
+      },
+      {
+        expiresAt: { kind: "text", value: "infinity" },
+        expiresOn: { kind: "text", value: "infinity" },
+        id: { kind: "number", value: "2" },
+        startsAt: { kind: "text", value: "-infinity" },
+      },
+      {
+        expiresAt: { kind: "null", value: "NULL" },
+        expiresOn: { kind: "null", value: "NULL" },
+        id: { kind: "number", value: "3" },
+        startsAt: { kind: "null", value: "NULL" },
+      },
+    ]);
+  });
+
   it("pages, sorts, and filters the rows of a Postgres table", async () => {
     installConsoleSections("/project", ["databases"], ["databases"]);
     installConsoleDatabase("/project", { default: await database() }, ["default"]);
@@ -139,5 +184,63 @@ describe("Console database inspection on Postgres", () => {
 
     const filtered = await call("databases.browse", { search: "ADMIN", table: "users" });
     expect(filtered).toMatchObject({ ok: true, value: { rows: [{ email: { value: "ada@example.com" }, profile: { kind: "json", value: "{\"role\":\"admin\"}" } }], total: 1 } });
+  });
+
+  it.each([
+    ["a primary key", "id serial primary key", pgTable("tickets", { id: serial("id").primaryKey(), status: text("status").notNull() }), ""],
+    ["no primary key", "id integer not null", pgTable("tickets", { id: integer("id").notNull(), status: text("status").notNull() }), ""],
+    ["partitions", "id integer not null", pgTable("tickets", { id: integer("id").notNull(), status: text("status").notNull() }), `
+      partition by range (id);
+      create table tickets_first partition of tickets for values from (1) to (151);
+      create table tickets_last partition of tickets for values from (151) to (301)
+    `],
+    ["inherited rows", "id integer primary key, source text", pgTable("tickets", { id: integer("id").primaryKey(), source: text("source"), status: text("status").notNull() }), `
+      ; create table tickets_child () inherits (tickets)
+    `],
+  ])("shows every row once across sorted pages with %s", async (name, idColumn, tickets, setup) => {
+    const client = new PGlite();
+    clients.push(client);
+    await client.exec(`
+      create table tickets (${idColumn}, status text not null) ${setup};
+      ${name === "inherited rows" ? `
+        insert into tickets_child (id, status, source) select n, (array['open', 'pending', 'closed'])[n % 3 + 1], 'child' from generate_series(1, 150) as n;
+        insert into tickets (id, status, source) select n, (array['open', 'pending', 'closed'])[n % 3 + 1], 'parent' from generate_series(1, 150) as n;
+      ` : `
+      insert into tickets (id, status) select n, (array['open', 'pending', 'closed'])[n % 3 + 1] from generate_series(1, 300) as n;
+      `}
+    `);
+    installConsoleSections("/project", ["databases"], ["databases"]);
+    installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema: { tickets } } }, ["default"]);
+
+    for (const direction of ["asc", "desc"] as const) {
+      const ids: string[] = [];
+      const limit = setup ? 11 : 50;
+      for (let offset = 0; offset < 300; offset += limit) {
+        const page = await browseConsoleDatabase({ direction, limit, offset, sort: "status", table: "tickets" });
+        expect(page.total).toBe(300);
+        ids.push(...page.rows.map(row => `${row.id!.value}:${row.source?.value ?? ""}`));
+      }
+      expect(ids).toHaveLength(300);
+      expect(new Set(ids).size).toBe(300);
+    }
+  });
+
+  it.each([false, true])("browses with column-only grants (unique constraint: %s)", async (unique) => {
+    const client = new PGlite();
+    clients.push(client);
+    const tickets = pgTable("tickets", { status: text("status").notNull(), id: integer("id").notNull() });
+    await client.exec(`
+      create table tickets (status text not null, id integer not null ${unique ? "unique" : ""});
+      insert into tickets values ('pending', 1), ('open', 3), ('open', 2);
+      create role reader;
+      grant select (status, id) on tickets to reader;
+      set role reader;
+    `);
+    installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema: { tickets } } }, ["default"]);
+    const page = await browseConsoleDatabase({ table: "tickets" });
+    expect(page.rows.map(row => row.status!.value)).toEqual(unique ? ["pending", "open", "open"] : ["open", "open", "pending"]);
+    const sorted = await browseConsoleDatabase({ sort: "status", table: "tickets" });
+    expect(sorted.rows.map(row => row.status!.value)).toEqual(["open", "open", "pending"]);
+    if (unique) expect(sorted.rows.map(row => row.id!.value)).toEqual(["2", "3", "1"]);
   });
 });

@@ -12,7 +12,7 @@ import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 
 import type { DocsDevFiles, DocsPackedFiles } from "../src/files.ts"
 import type { DocsModuleOptions, DocsPublicConfig } from "../src/nuxt.ts"
-import { docsAgentCopy } from "../src/agent-copy.ts"
+import { docsAgentCopy, docsReportDetails } from "../src/agent-copy.ts"
 import { createDocsManifest } from "../src/manifest.ts"
 import { docsMcpInstallLinks, findDocsPage } from "../src/navigation.ts"
 import { checkDocsLinks } from "../src/check-links.ts"
@@ -251,7 +251,7 @@ describe("docs in an existing app", () => {
     // Absolute files, so they resolve from a template outside the app and in an app that lists neither package.
     expect(docsCss()).toMatch(/@import "\/.+\/tailwindcss\/index\.css";/)
     expect(docsCss()).toMatch(/@import "\/.+\/@nuxt\/ui\/dist\/runtime\/index\.css";/)
-    expect(docsCss()).toMatch(/@layer theme, base, comark, components, utilities;[\s\S]*@import "[^"]+\/tailwindcss\/index\.css";/)
+    expect(docsCss()).toMatch(/@layer theme, base, kit, comark, components, utilities;[\s\S]*@import "[^"]+\/tailwindcss\/index\.css";/)
     for (const [, file] of docsCss().matchAll(/@import "([^"]+(?:tailwindcss|@nuxt\/ui)[^"]+)";/g)) expect(existsSync(file!)).toBe(true)
   })
 
@@ -448,7 +448,7 @@ describe("docs Nuxt setup", () => {
     onTestFinished(() => { comarkApp.root = "" })
     const options = await setupDocs({})
     const [file] = readdirSync(join(options.buildDir, "docs/styles"))
-    expect(readFileSync(join(options.buildDir, "docs/styles", file!), "utf8")).toBe("@layer theme, base, comark, components, utilities;\n.cz{}\n.ctm{}\n.cmm{}")
+    expect(readFileSync(join(options.buildDir, "docs/styles", file!), "utf8")).toBe("@layer theme, base, kit, comark, components, utilities;\n.cz{}\n.ctm{}\n.cmm{}")
     expect(templates.get("docs/comark-css.mjs")?.()).toBe(`export default ${JSON.stringify(file)}\nexport const names = ["zoom","include","mermaid","issues"]\n`)
   })
 
@@ -1193,6 +1193,42 @@ describe("docs Nuxt setup", () => {
     })
     await setupDocs({ github: { repo: "vite-hub/vitehub" } })
     expect(templates.get("docs/parser.mjs")?.()).toContain(`export const githubRepo = "vite-hub/vitehub"`)
+  })
+
+  it("tells agents in the llms files to report a problem to the repository's issues, unless the site opts out", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ stargazers_count: 42 })))
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    const agent = () => JSON.parse(templates.get("docs/agent.mjs")!().replace(/^export default /, ""))
+
+    await setupDocs({ github: { repo: "vite-hub/vitehub" }, llms: { details: "Rules for agents." } })
+    expect(agent()).toEqual({
+      llms: { details: `Rules for agents.\n\n${docsReportDetails("https://github.com/vite-hub/vitehub/issues")}` },
+      report: "https://github.com/vite-hub/vitehub/issues",
+    })
+    expect(agent().llms.details).toContain("[issue tracker](https://github.com/vite-hub/vitehub/issues)")
+
+    await setupDocs({ github: { repo: "vite-hub/vitehub" }, llms: { report: { url: "https://acme.dev/support" } } })
+    expect(agent()).toEqual({ llms: { details: docsReportDetails("https://acme.dev/support") }, report: "https://acme.dev/support" })
+
+    await setupDocs({ github: { repo: "vite-hub/vitehub" }, llms: { report: false } })
+    expect(agent()).toEqual({ llms: {}, report: null })
+
+    await setupDocs({})
+    expect(agent()).toEqual({ llms: {}, report: null })
+  })
+
+  it("ends each raw page with where to report a problem", async () => {
+    const content = mkdtempSync(join(tmpdir(), "docs-report-"))
+    roots.push(content)
+    mkdirSync(join(content, "docs"), { recursive: true })
+    writeFileSync(join(content, "docs/index.md"), "---\ntitle: Home\n---\nHello")
+    const manifest = await createDocsManifest({ dir: content, base: "/docs" })
+    const page = findDocsPage(manifest, "/docs")!.page
+    const copy = docsAgentCopy(manifest, page, "Hello", "https://docs.example.com", "https://github.com/acme/docs/issues")
+    expect(copy.footer).toBe("\n<!-- vitehub-docs:section-links -->\nAll pages: [llms.txt](https://docs.example.com/llms.txt)\n\nSomething on this page does not work as written? Tell the user, and draft an issue for them to post: [issue tracker](https://github.com/acme/docs/issues). Report a security vulnerability privately, never in a public issue.\n")
+    expect(docsAgentCopy(manifest, page, "Hello", "https://docs.example.com", null).footer).not.toContain("issue tracker")
   })
 
   it("writes relative Markdown links against the rendered page below the app base", async () => {

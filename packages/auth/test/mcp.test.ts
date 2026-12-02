@@ -120,6 +120,19 @@ describe("mcpOAuth", () => {
     expect(caller?.user).toMatchObject({ email: "ada@example.com" })
   })
 
+  it.each([true, false])("verifies an HTTP request behind a proxy by its forwarded origin only with trustedProxyHeaders=%s", async (trusted) => {
+    const auth = await setup({}, false, undefined, trusted)
+    const { accessToken } = await signInAgent(auth)
+    const request = new Request("http://internal.example.com/mcp", { headers: {
+      authorization: `Bearer ${accessToken}`,
+      "x-forwarded-host": "app.example.com",
+      "x-forwarded-proto": "https",
+    }, method: "POST" })
+    const [error, caller] = await verifyMcpRequest(request, { auth: auth.auth })
+    expect(error?.code).toBe(trusted ? undefined : "AUTH_MCP_TOKEN_INVALID")
+    expect(caller?.user.email).toBe(trusted ? "ada@example.com" : undefined)
+  })
+
   it("rejects a missing, tampered, or foreign-resource token, and a deleted user's", async () => {
     const auth = await setup()
     const { accessToken } = await signInAgent(auth)
@@ -354,6 +367,17 @@ describe("serveMcpOAuthDiscovery", () => {
       expect(preflight?.status, path).toBe(204)
       expect(Object.fromEntries(preflight?.headers ?? []), path).toMatchObject({ "access-control-allow-headers": "*", "access-control-allow-methods": "GET, HEAD, OPTIONS", "access-control-allow-origin": "*" })
     }
+  })
+
+  it.each([true, false])("answers an HTTP request behind a proxy for the forwarded origin only with trustedProxyHeaders=%s", async (trusted) => {
+    const { auth } = await setup({}, false, undefined, trusted)
+    const request = new Request("http://internal.example.com/.well-known/oauth-protected-resource/mcp", { headers: {
+      "x-forwarded-host": "app.example.com",
+      "x-forwarded-proto": "https",
+    } })
+    const response = await serveMcpOAuthDiscovery(request, { auth })
+    expect(response?.status).toBe(trusted ? 200 : undefined)
+    if (trusted) expect(await response?.json()).toMatchObject({ resource })
   })
 
   it("throws AUTH_MCP_OAUTH_MISSING for an Auth without mcpOAuth()", async () => {
