@@ -92,6 +92,13 @@ describe("member endpoints at build time", () => {
     await expect(configure(root, { database: true }, [{ name: "fixture-bad", vitehub: { webhooks: { memberEndpoints: "yes" } } }])).rejects.toMatchObject({ code: "WEBHOOKS_CONTRIBUTION_INVALID" })
   })
 
+  it("passes retention to the registry, and rejects a retention that is not valid", async () => {
+    const root = await project()
+    await configure(root, { database: true, queue: false, retention: { sent: "1 day", dead: false } }, [sendPlugin])
+    expect(await readFile(webhooksGeneratedFiles(root).registry, "utf8")).toContain(`retention: {"sent":"1 day","dead":false},`)
+    expect(() => hubWebhooks({ retention: { sent: "soon" as "1 day" } })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
+  })
+
   it("still needs the Queue for server/webhooks/ files", async () => {
     const root = await project({ "server/webhooks/t3.ts": "export default {}\n" })
     await expect(configure(root, { database: true, queue: false }, [sendPlugin])).rejects.toMatchObject({ code: "WEBHOOKS_QUEUE_OFF" })

@@ -2,7 +2,7 @@ import { createServer as createHttpServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { execFile, spawnSync } from "node:child_process"
 import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join, parse, relative, resolve } from "node:path"
 import { tmpdir } from "node:os"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
@@ -11,9 +11,9 @@ import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createServer as createViteServer, resolveConfig, type ViteDevServer } from "vite"
+import { createServer as createViteServer, normalizePath, resolveConfig, type ViteDevServer } from "vite"
 import { VITEHUB_FEATURES, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
+import { readProvisionStateSync, writeProvisionState } from "@vite-hub/internal/provision-state"
 
 import { supportsHostedDatabaseRuntime } from "../src/internal/vite-build.ts"
 import { checkDurability } from "@vite-hub/runtime/durability"
@@ -344,6 +344,49 @@ describe("hubDatabase", () => {
       ])
     })
 
+    it.each([false, true])("defers D1 migrations only during CLI discovery (libSQL fallback: %s)", { timeout: 30_000 }, async (fallback) => {
+      const { nitro } = await import("nitro/vite")
+      const root = await createTempProject()
+      const deploy = "npx wrangler deploy --config ./server/wrangler.json"
+      await writeDefinition(root, "server/databases/default.ts", "notes", {
+        cloudflare: "binding: 'DB', databaseName: 'app',",
+        connection: fallback ? "url: 'libsql://database.example'," : undefined,
+      })
+
+      async function resolveDeploy(discovery = false) {
+        let instance: import("nitro/types").Nitro | undefined
+        const preset = { preset: "cloudflare_module" } as const
+        const config = {
+          configFile: false as const,
+          root,
+          ...(discovery ? { vitehubCliDiscovery: true } : {}),
+          ...(fallback ? { nitro: preset } : {}),
+          plugins: [hubDatabase({ migrateOnDeploy: true }), nitro({
+            ...(!fallback ? preset : {}),
+            compatibilityDate: "2026-10-01",
+            commands: { deploy },
+            modules: [{ setup(nitro) { instance = nitro } }],
+          })],
+        }
+        try {
+          await resolveConfig(config, "build")
+          return instance?.options.commands.deploy
+        }
+        finally {
+          await instance?.close()
+        }
+      }
+
+      expect(await resolveDeploy(true)).toBe(deploy)
+      await expect(resolveDeploy()).rejects.toMatchObject({
+        code: "DATABASE_MISSING_D1_RESOURCE",
+        why: expect.stringContaining("needs a D1 database ID"),
+      })
+
+      await writeProvisionState(root, { cloudflare: { d1: { default: "provisioned-database-id" } } })
+      expect(await resolveDeploy()).toBe(`npx wrangler d1 migrations apply DB --remote --config ./server/wrangler.json && ${deploy}`)
+    })
+
     it("fails the build for another host or a database without a D1 binding", async () => {
       await expect(buildCommand({ preset: "vercel" })).rejects.toMatchObject({ code: "DATABASE_MIGRATE_ON_DEPLOY_UNSUPPORTED" })
       await expect(buildCommand({ cloudflare: "databaseId: 'database-id', http: true," })).rejects.toMatchObject({
@@ -669,7 +712,7 @@ describe("hubDatabase", () => {
     const handler = join(rootDir, ".vitehub/nitro/database/request-scope.mjs")
     const statsHandler = join(rootDir, ".vitehub/nitro/database/request-stats.mjs")
     // The stats middleware comes first, so it also counts the calls of later middleware.
-    expect(options.handlers).toEqual([{ handler: statsHandler, middleware: true, route: "/**" }, { handler, middleware: true, route: "/**" }])
+    expect(options.handlers).toEqual([{ handler: normalizePath(statsHandler), middleware: true, route: "/**" }, { handler: normalizePath(handler), middleware: true, route: "/**" }])
     const middleware = (await import(pathToFileURL(handler).href)).default as (event: unknown, next: () => unknown) => unknown
     const { getActiveCloudflareRequestScope } = await import("@vite-hub/internal/runtime/cloudflare-env")
     const env = { APP_HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }
@@ -695,8 +738,8 @@ describe("hubDatabase", () => {
     await resolveConfigResolved(plugin)({ root: rootDir })
 
     expect(options.handlers).toEqual([
-      { handler: join(rootDir, ".vitehub/nitro/database/request-stats.mjs"), middleware: true, route: "/**" },
-      { handler: join(rootDir, ".vitehub/nitro/database/request-scope.mjs"), middleware: true, route: "/**" },
+      { handler: normalizePath(join(rootDir, ".vitehub/nitro/database/request-stats.mjs")), middleware: true, route: "/**" },
+      { handler: normalizePath(join(rootDir, ".vitehub/nitro/database/request-scope.mjs")), middleware: true, route: "/**" },
     ])
   })
 
@@ -722,8 +765,8 @@ describe("hubDatabase", () => {
     await resolveConfigResolved(plugin)({ root: rootDir })
 
     expect(options.handlers).toEqual([
-      { handler: join(rootDir, ".vitehub/nitro/database/request-stats.mjs"), middleware: true, route: "/**" },
-      { handler: join(rootDir, ".vitehub/nitro/database/request-scope.mjs"), middleware: true, route: "/**" },
+      { handler: normalizePath(join(rootDir, ".vitehub/nitro/database/request-stats.mjs")), middleware: true, route: "/**" },
+      { handler: normalizePath(join(rootDir, ".vitehub/nitro/database/request-scope.mjs")), middleware: true, route: "/**" },
     ])
   })
 
@@ -742,8 +785,8 @@ describe("hubDatabase", () => {
     await resolveConfigResolved(plugin)({ root: rootDir })
 
     expect(options.handlers).toEqual([
-      { handler: join(rootDir, ".vitehub/nitro/database/request-stats.mjs"), middleware: true, route: "/**" },
-      { handler: join(rootDir, ".vitehub/nitro/database/request-scope.mjs"), middleware: true, route: "/**" },
+      { handler: normalizePath(join(rootDir, ".vitehub/nitro/database/request-stats.mjs")), middleware: true, route: "/**" },
+      { handler: normalizePath(join(rootDir, ".vitehub/nitro/database/request-scope.mjs")), middleware: true, route: "/**" },
     ])
   })
 
@@ -1143,12 +1186,16 @@ describe("hubDatabase", () => {
     expect(registry["__proto__"]?.relations).toEqual({ notes: "relations-marker" })
   })
 
-  it("resolves discovery and generated artifacts from projectRoot", async () => {
+  it.each(process.platform === "win32" ? ["relative", "drive-relative", "drive-rooted"] : ["relative"])("resolves discovery and generated artifacts from a %s projectRoot", async (kind) => {
     const rootDir = await createTempProject()
     const projectRoot = join(rootDir, "packages", "db")
     await writeDefinition(projectRoot, "server/databases/default.ts")
 
-    const plugin = hubDatabase({ projectRoot: "packages/db" })
+    const driveRoot = parse(rootDir).root
+    const projectOption = kind === "drive-relative" ? `${driveRoot.slice(0, -1)}packages/db`
+      : kind === "drive-rooted" ? `\\${relative(driveRoot, projectRoot)}`
+      : "packages/db"
+    const plugin = hubDatabase({ projectRoot: projectOption })
     // SAFETY: The test invokes Vite's config hook with its documented arguments.
     const { handler: configure } = plugin.config as { handler: (config: unknown, env: unknown) => void }
     configure({ [VITEHUB_SERVER_DIRS]: [join(rootDir, "server")] }, { command: "serve", mode: "test" })

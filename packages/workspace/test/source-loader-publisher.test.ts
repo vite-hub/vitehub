@@ -1145,7 +1145,7 @@ describe("sources and loaders", () => {
     setWorkspaceRuntimeAssetsRegistry({
       support: createWorkspaceAssets({
         "docs/README.md": {
-          load: async () => "# Bundled Docs\n",
+          load: async () => "\uFEFF# Bundled Docs\n",
           mediaType: "text/markdown",
           metadata: { source: "docs" },
         },
@@ -1171,7 +1171,7 @@ describe("sources and loaders", () => {
     }, store)
 
     await expect(store.readFile("docs/README.md")).resolves.toMatchObject({
-      content: "# Bundled Docs\n",
+      content: "\uFEFF# Bundled Docs\n",
       mediaType: "text/markdown",
       metadata: { source: "docs" },
     })

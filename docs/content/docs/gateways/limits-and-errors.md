@@ -63,4 +63,4 @@ The provider still failed after three attempts. `gateway.ask()` returns it as `[
 
 ### GATEWAYS_R0012
 
-The model of `askWithModel()` answered a question with a value that is not one of its options.
+The model of `askWithModel()` answered a question with a value that is not one of its options, or gave no number as the probability of an `ask.if()` or `ask.chance()` question. A missing probability is an error, not a "no".

@@ -20,13 +20,23 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "The Vercel queue provider accepted the job, but returned an invalid `messageId`.",
       fix: "Do not send the job again without an `idempotencyKey`, because the provider can have it. Check the installed `@vercel/queue` version.",
     },
+    QUEUE_TRANSACTION_DATABASE_MISMATCH: {
+      why: ({ reason }: { reason: "database" | "driver" | "scope" }) => ({
+        database: "The transaction runs on another database or cannot reach the Queue jobs table. ViteHub sent nothing.",
+        driver: "`transaction` is not a Drizzle transaction from a ViteHub Postgres Database on postgres.js or node-postgres. ViteHub sent nothing.",
+        scope: "The transaction callback has already ended. ViteHub sent nothing.",
+      }[reason]),
+      fix: "Await the send inside `db.transaction()` on the ViteHub Database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. Pass the callback's `tx` to the send.",
+    },
     QUEUE_UNSUPPORTED_OPTION: {
       why: ({ options, provider }: { options: string, provider: QueueDriver }) => `The ${provider} queue provider does not support the enqueue option ${options}.`,
       fix: ({ options }: { options: string, provider: QueueDriver }) => options.includes("Seconds`")
         ? "Rename `delaySeconds` to `delay` and `retentionSeconds` to `retention`, and write the time as a duration: `{ delay: \"60s\" }` in place of `{ delaySeconds: 60 }`. `vitehub migrate` renames them."
         : options.includes("`id`")
           ? "Remove `id`. ViteHub generates the message ID. To deduplicate sends, pass `idempotencyKey` on a provider that supports it."
-          : "Remove the option for this provider. The enqueue options table on the Queue Server API page shows which provider supports each option.",
+          : options.includes("`transaction`")
+            ? "Remove `transaction`. Only `sendQueue()` and `send()` on the postgres provider accept it, because they save the job in the same Postgres database. `deferQueue()` sends after the response, when the transaction has ended."
+            : "Remove the option for this provider. The enqueue options table on the Queue Server API page shows which provider supports each option.",
     },
 
     // Provider cause errors.
@@ -147,6 +157,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     QUEUE_VERCEL_SDK_UNAVAILABLE: {
       why: "`@vercel/queue` or `@vercel/functions` cannot be loaded.",
       fix: "Add `@vercel/queue` and `@vercel/functions` to the app dependencies. Read `error.cause` for the import error.",
+    },
+    QUEUE_WORKERS_INVALID: {
+      why: "`QUEUE_WORKERS` is set, and its value is not `true` or `false`.",
+      fix: "Set `QUEUE_WORKERS=false` on a server process that sends jobs but must not run them, or remove the variable. Workers run by default.",
     },
 
     // Definition and build errors.

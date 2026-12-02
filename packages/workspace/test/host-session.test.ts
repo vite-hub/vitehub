@@ -278,6 +278,30 @@ async function retainedWorkspace() {
 }
 
 describe("workspace host sessions", () => {
+  it.each([
+    { workspaceTarget: undefined, target: undefined, expected: "/workspace" },
+    { workspaceTarget: "/scratch", target: undefined, expected: "/scratch" },
+    { workspaceTarget: "/scratch", target: "/explicit", expected: "/explicit" },
+  ])("materializes into $expected without replacing the command directory", async ({ workspaceTarget, target, expected }) => {
+    const docs = workspace()
+    await docs.writeFile("README.md", "hello")
+    const host = {
+      ...memoryHost(),
+      cwd: "/caller",
+      executionAuthority: { ...unknownExecutionAuthority, isolation: "none" as const },
+      workspaceTarget,
+    }
+    await host.files.write("/caller/keep.txt", new TextEncoder().encode("keep me"))
+    const session = await docs.startSession({ host, target })
+    try {
+      expect(host.readText(`${expected}/README.md`)).toBe("hello")
+      expect(host.readText("/caller/keep.txt")).toBe("keep me")
+    }
+    finally {
+      await session.close()
+    }
+  })
+
   it.each([false, undefined] as const)("records the copied Blob Database revision with writeBack %s", async (writeBack) => {
     const { docs, dispose } = await retainedWorkspace()
     try {

@@ -1,7 +1,7 @@
 import { ownSourceOption } from "./runtime-options.ts"
 import { createWorkspaceTools } from "../ai.ts"
 import { workspaceError } from "../core/errors.ts"
-import { normalizeWorkspacePath } from "../core/path.ts"
+import { normalizeWorkspacePath, readStoredFile } from "../core/path.ts"
 import { createWorkspaceHistory, createWorkspaceHistoryReader, forwardWorkspaceHistoryFiles, forwardWorkspaceHistoryMerge } from "../core/history.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
@@ -220,7 +220,7 @@ function createOverlaySourceStore<Name extends WorkspaceName>(
     const stat = await workspace.fs.stat(path as never).catch(() => undefined)
     if (stat?.type === "directory") return
     return {
-      content: await workspace.fs.readFile(path as never, { encoding: "binary" } as never) as Uint8Array,
+      content: await readStoredFile(workspace.fs, path as never),
       mediaType: stat?.mediaType,
       metadata: stat?.metadata,
       path,
@@ -335,7 +335,7 @@ function createWritableFacadeStore(workspace: WritableWorkspaceFacade, sourceSyn
         const stat = await workspace.fs.stat(path as never)
         if (stat.type === "directory") return
         return {
-          content: await workspace.fs.readFile(path as never, { encoding: "binary" } as never) as Uint8Array,
+          content: await readStoredFile(workspace.fs, path as never),
           mediaType: stat.mediaType,
           metadata: stat.metadata,
           path,

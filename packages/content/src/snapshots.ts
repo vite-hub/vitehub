@@ -1,6 +1,7 @@
 import type { ComarkContent, ContentFile, Manifest, ParsedSource, Source as ComarkContentSource } from "comark-content"
 
 import type { StoredCommit } from "./commit-cache.ts"
+import { parseContentWithoutIndexHooks } from "./source-paths.ts"
 
 /**
  * Build-time snapshots of read-only Content Sources. A ViteHub build parses each `glob()` or `files()` Source once and
@@ -217,13 +218,8 @@ export async function buildContentSnapshots(runtime: object): Promise<{ snapshot
       }
       continue
     }
-    const { hooks } = instance
-    const callHook = hooks.callHook
-    // Index plugins, such as `sql-query`, build their tables from `file:bulk:load`. The build only parses, so they do not
-    // write to the app's Database here. They get the parsed documents when the server loads the snapshot.
-    hooks.callHook = ((hook: string, ...args: unknown[]) => hook === "file:bulk:load" ? Promise.resolve() : Reflect.apply(callHook, hooks, [hook, ...args])) as typeof callHook
     try {
-      await instance.init({ partial: false, ignoreCache: true })
+      await parseContentWithoutIndexHooks(instance, () => instance.init({ partial: false, ignoreCache: true }))
       const keys = await sourceKeys()
       const { items } = await instance.snapshot()
       const shards: string[] = []
@@ -247,9 +243,6 @@ export async function buildContentSnapshots(runtime: object): Promise<{ snapshot
     }
     catch (error) {
       skipped[name] = error instanceof Error ? error.message : String(error)
-    }
-    finally {
-      hooks.callHook = callHook
     }
   }
   return { snapshots, skipped }

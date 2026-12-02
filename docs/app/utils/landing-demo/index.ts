@@ -1,16 +1,78 @@
 import type { DemoConfig, DemoSpec, DemoStep, ResultRow, RowPatch, StepSpec } from "./types";
 import agents from "./specs/agents";
 import auth from "./specs/auth";
+import blob from "./specs/blob";
+import browser from "./specs/browser";
+import channels from "./specs/channels";
+import choices from "./specs/choices";
+import cms from "./specs/cms";
+import comments from "./specs/comments";
+import connections from "./specs/connections";
+import content from "./specs/content";
+import database from "./specs/database";
+import device from "./specs/device";
+import docsSite from "./specs/docs-site";
+import email from "./specs/email";
+import env from "./specs/env";
+import forge from "./specs/forge";
+import forms from "./specs/forms";
+import gateways from "./specs/gateways";
+import i18n from "./specs/i18n";
 import kv from "./specs/kv";
+import logs from "./specs/logs";
+import mcp from "./specs/mcp";
 import queue from "./specs/queue";
+import rateLimit from "./specs/rate-limit";
+import realtime from "./specs/realtime";
+import sandbox from "./specs/sandbox";
+import schedule from "./specs/schedule";
+import shell from "./specs/shell";
+import source from "./specs/source";
 import sync from "./specs/sync";
+import webhooks from "./specs/webhooks";
+import workflows from "./specs/workflows";
+import workspace from "./specs/workspace";
 
 export type * from "./types";
 
 export const MAX_DEMO_TABS = 3;
 export const MAX_DEMO_MS = 6000;
 
-export const landingDemos = { agents, auth, kv, queue, sync } satisfies Record<string, DemoSpec>;
+export const landingDemos = {
+  agents,
+  auth,
+  blob,
+  browser,
+  channels,
+  choices,
+  cms,
+  comments,
+  connections,
+  content,
+  database,
+  device,
+  "docs-site": docsSite,
+  email,
+  env,
+  forge,
+  forms,
+  gateways,
+  i18n,
+  kv,
+  logs,
+  mcp,
+  queue,
+  "rate-limit": rateLimit,
+  realtime,
+  sandbox,
+  schedule,
+  shell,
+  source,
+  sync,
+  webhooks,
+  workflows,
+  workspace,
+} satisfies Record<string, DemoSpec>;
 
 export type LandingDemoName = keyof typeof landingDemos;
 
