@@ -17,6 +17,10 @@ import type { AgentEvlogStatus } from "./internal/observability-types.ts"
 
 export { sanitizeAgentLog } from "./evlog/privacy.ts"
 
+function errorIdentifier(value: unknown) {
+  return typeof value === "string" && /^[a-z0-9_.-]{1,100}$/i.test(value) ? value : undefined
+}
+
 export interface AgentEvlogExporter {
   capture(event: string, properties: Record<string, unknown>, options?: { uuid?: string, timestamp?: Date, signal?: AbortSignal }): Promise<void>
   exception(error: Error, properties: Record<string, unknown>, signal?: AbortSignal): Promise<void>
@@ -114,30 +118,34 @@ export function createAgentEvlog(options: AgentEvlogOptions): AgentEvlog {
     return tracked
   }
 
-  function safeError(error: unknown) {
+  function safeErrorDetails(error: unknown) {
     let original = error instanceof Error ? error : new Error("Operation failed")
     for (let i = 0; i < 5 && !("code" in original) && original.cause instanceof Error; i++) original = original.cause
-    const code = "code" in original && typeof original.code === "string" && /^[a-z0-9_.-]{1,100}$/i.test(original.code) ? original.code : undefined
-    const safe = new Error(code && options.trustedErrorCodes?.includes(code) ? String(sanitizeAgentLog({ message: original.message }).message) : "Operation failed")
+    const code = "code" in original ? errorIdentifier(original.code) : undefined
+    const message = code && options.trustedErrorCodes?.includes(code) ? String(sanitizeAgentLog({ message: original.message }).message) : "Operation failed"
+    return { original, code, message }
+  }
+
+  function safeError(error: unknown) {
+    const { original, code, message } = safeErrorDetails(error)
+    const safe = new Error(message)
     safe.name = code || "Error"
     if (original.stack) safe.stack = `${safe.name}: ${safe.message}\n${original.stack.split("\n").filter(line => /^\s+at /.test(line)).map(line => sanitizeAgentLog({ line }).line).join("\n")}`
     return { error: safe, properties: { diagnostic_code: code, diagnostic_fix: "fix" in original ? original.fix : undefined, diagnostic_docs: "docs" in original ? original.docs : undefined } }
   }
 
   function papercutErrorProperties(error: unknown) {
-    const code = readAgentErrorProperty(error, "code")
-    const message = error instanceof Error ? error.message : String(error)
+    const { original, code, message } = safeErrorDetails(error)
     return {
-      error_name: error instanceof Error ? error.name : typeof error,
-      error_code: typeof code === "string" ? code : undefined,
-      error_message: sanitizeAgentLog({ message }).message,
+      error_name: error instanceof Error ? errorIdentifier(original.name) ?? "Error" : typeof error,
+      error_code: code,
+      error_message: message,
     }
   }
 
   function emit(event: string, properties: Record<string, unknown>, error?: Error) {
     const filtered = filterAgentObservability(level, { ...properties, ...metadata, event })
     const safe = sanitizeAgentLog(filtered, { allowContent: level === "full" })
-    // Reuse the configured evlog drain unless this integration owns an explicit exporter.
     const logger = createLogger(safe, { _deferDrain: Boolean(exporter) })
     if (error) logger.error(error)
     else if (safe.level === "info" || safe.level === "warn" || safe.level === "error" || safe.level === "debug") logger.setLevel(safe.level)
@@ -151,7 +159,6 @@ export function createAgentEvlog(options: AgentEvlogOptions): AgentEvlog {
     if (pending.size >= maxPending) { counts.dropped++; throw agentDiagnostics.AGENT_TELEMETRY_QUEUE_FULL() }
     const filtered = filterAgentObservability(level, { ...properties, ...metadata, event })
     const task = withExportDeadline(timeoutMs, signal => exporter.capture(event, sanitizeAgentLog(filtered, { allowContent: level === "full" }), { ...delivery, signal }))
-    // Explicit reports await delivery and propagate failure to their durable reporter.
     void track(task)
     return task
   }
@@ -215,12 +222,10 @@ export function createAgentEvlog(options: AgentEvlogOptions): AgentEvlog {
           duration_ms: durationMs, tool_steps: summary?.toolSteps,
           status: cancelled ? "cancelled" : failed ? "failed" : "completed",
         })
-        // Keep telemetry delivery off the response path, and retain it on serverless hosts.
         context.runtime.waitUntil?.(Promise.allSettled([...pending]))
       },
     },
   })
-  // Collect usage even without a user finish hook. Only the terminal trace exports it.
   Object.defineProperty(capability, eagerFinishExtensionSymbol, { value: true })
 
   const reportDiagnostics: RuntimeDiagnosticReporter = (diagnostic) => {
@@ -329,8 +334,6 @@ export function agentEvlogPlugin(telemetry: AgentEvlog, reporters: readonly { st
           request_id: request?.context?.requestId,
           status_code: status,
         }
-        // Client errors are expected request outcomes. Keep them visible as warning
-        // events without creating PostHog exception noise or fake failures.
         if (request && status !== undefined && status >= 400 && status < 500) {
           telemetry.event("http.request.failed", { ...properties, level: "warn" })
         } else telemetry.exception(error, properties)

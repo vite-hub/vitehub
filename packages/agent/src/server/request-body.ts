@@ -80,7 +80,12 @@ export async function captureAgentInboundBody(request: Request, configuredLimit?
 
   try {
     while (true) {
-      const chunk = await reader.read()
+      let chunk
+      try { chunk = await reader.read() }
+      catch (error) {
+        if (request.signal.aborted) throw clientClosedRequest()
+        throw error
+      }
       if (request.signal.aborted) throw clientClosedRequest()
       if (chunk.done) break
       size += chunk.value.byteLength
