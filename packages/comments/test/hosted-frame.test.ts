@@ -7,6 +7,12 @@ const { onNotice } = vi.hoisted(() => ({ onNotice: vi.fn<(listener: (body: unkno
 
 vi.mock("@vite-hub/realtime/client", () => ({ connectRealtimeRoom: () => ({ onNotice, destroy: vi.fn() }) }))
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
 it("keeps listening for changes to the latest page when a prior session answer arrives late", async () => {
   const origin = "https://site.example.com"
   const parentWindow = window.open()!
@@ -14,8 +20,8 @@ it("keeps listening for changes to the latest page when a prior session answer a
   document.documentElement.dataset.origin = origin
   document.documentElement.dataset.project = "p-1"
   sessionStorage.setItem("vitehub-comments:p-1:token", "token")
-  const previous = Promise.withResolvers<Response>()
-  const current = Promise.withResolvers<Response>()
+  const previous = deferred<Response>()
+  const current = deferred<Response>()
   const fetchSession = vi.fn().mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise)
   vi.stubGlobal("fetch", fetchSession)
   const channel = new MessageChannel()
