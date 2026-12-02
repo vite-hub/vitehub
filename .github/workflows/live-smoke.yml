@@ -323,17 +323,25 @@ jobs:
 
           ./node_modules/.bin/wrangler --cwd "$DEPLOY_DIR" deploy --config wrangler.json --name "$WORKER_NAME"
 
-          # A new workers.dev hostname can answer 404 for a short time after the first deploy.
-          for attempt in $(seq 1 30); do
+          # A new workers.dev hostname can answer 404 for a short time after the first deploy, and
+          # edge locations pick it up one by one. One 200 does not mean every edge serves the Worker,
+          # so wait for 10 fresh requests in a row to answer 200.
+          ok=0
+          for attempt in $(seq 1 90); do
             status=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' "$URL/api/tests/probe" || true)
             if [ "$status" = "200" ]; then
+              ok=$((ok + 1))
+            else
+              ok=0
+            fi
+            if [ "$ok" -ge 10 ]; then
               break
             fi
-            if [ "$attempt" = "30" ]; then
-              echo "::error::$URL/api/tests/probe returned $status after 30 attempts."
+            if [ "$attempt" = "90" ]; then
+              echo "::error::$URL/api/tests/probe did not answer 200 ten times in a row after 90 attempts (last status: $status)."
               exit 1
             fi
-            sleep 5
+            sleep 2
           done
 
           echo "url=$URL" >> "$GITHUB_OUTPUT"
