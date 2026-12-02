@@ -3,16 +3,34 @@ import { fileURLToPath } from "node:url"
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
-import { afterEach, describe, expect, it } from "vitest"
+import { H3Event } from "nitro/h3"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { encodeConsoleBase64url } from "@vite-hub/internal/console-signature"
+import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { createRestTransport } from "vite-hub/comments/client"
+import { hostedCommentNoticeRoom } from "vite-hub/comments/server"
 
-import { authorizeHostedComments, handleHostedCommentsApi, redeemHostedComments } from "../src/hosted-comments.ts"
+import { authorizeHostedComments, handleHostedCommentsApi, hostedCommentsRealtime, redeemHostedComments, runHostedCommentsOperation } from "../src/hosted-comments.ts"
 import { createConsoleProjectStore } from "../src/projects.ts"
 import { createConsoleSiteStore, sitePassCookie } from "../src/site-access.ts"
 
 import type { ConsoleDatabase, ConsoleProject } from "../src/projects.ts"
+
+const { notices, deliveries } = vi.hoisted(() => ({
+  notices: [] as { definition: string, room: string, body: unknown, user: string | null | undefined }[],
+  deliveries: vi.fn(),
+}))
+
+vi.mock("vite-hub/realtime/server", async original => ({
+  ...await original<typeof import("vite-hub/realtime/server")>(),
+  notifyRealtimeRoom: async (definition: string, room: string, body: unknown, options?: { user?: string | readonly (string | null)[] }) => {
+    deliveries()
+    for (const user of typeof options?.user === "string" || options?.user === undefined ? [options?.user] : options.user) {
+      notices.push({ definition, room, body, user })
+    }
+  },
+}))
 
 const secret = "c".repeat(64)
 const consoleOrigin = "https://console.test"
@@ -22,6 +40,9 @@ const anchor = { kind: "page" as const }
 
 afterEach(() => {
   clients.splice(0).forEach(client => client.close())
+  notices.length = 0
+  deliveries.mockClear()
+  vi.useRealTimers()
 })
 
 async function sha256(value: string): Promise<string> {
@@ -38,7 +59,8 @@ async function setup() {
   clients.push(client)
   await client.execute("PRAGMA foreign_keys = ON")
   // SAFETY: the libSQL Drizzle database is the async SQLite Database that the Console uses.
-  const db = drizzle({ client }) as unknown as ConsoleDatabase
+  const queries = vi.fn<(statement: string) => void>()
+  const db = drizzle({ client, logger: { logQuery: queries } }) as unknown as ConsoleDatabase
   await migrate(drizzle({ client }), { migrationsFolder: fileURLToPath(new URL("../server/databases/default/migrations/", import.meta.url)) })
   const now = Date.now()
   for (const [id, name] of [["u-ada", "Ada"], ["u-bob", "Bob"], ["u-eve", "Eve"]] as const) {
@@ -62,7 +84,7 @@ async function setup() {
   const join = (user: string) => client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values (?, 't-ada', ?, 'member', ?)", args: [`m-${user}`, user, now] })
   const leave = (user: string) => client.execute({ sql: "delete from member where user_id = ?", args: [user] })
   const count = async (table: string) => Number((await client.execute(`select count(*) as n from ${table}`)).rows[0]!.n)
-  return { client, db, portal, other, grant, join, leave, count }
+  return { client, db, portal, other, grant, join, leave, count, queries }
 }
 
 interface Authorize { userId?: string, cookie?: string, challenge?: string, return?: string, headers?: Record<string, string>, now?: number, linked?: boolean }
@@ -123,6 +145,20 @@ function embed(db: ConsoleDatabase, project: ConsoleProject, token: string) {
       return await handleHostedCommentsApi(request, { db })
     },
   })
+}
+
+async function joins(db: ConsoleDatabase, room: string, token: string | undefined, mode: "read" | "write" = "read", cloudflareEnv?: { DB: ConsoleDatabase }): Promise<string | false> {
+  const { identify, authorize } = hostedCommentsRealtime(() => {
+    if (cloudflareEnv) expect(getActiveCloudflareEnv()?.DB).toBe(db)
+    return db
+  })
+  if (typeof authorize !== "function" || !identify) throw new TypeError("The hosted notice rooms identify and decide each join.")
+  const query = token === undefined ? "" : `?${new URLSearchParams({ token })}`
+  const request = new Request(`${consoleOrigin}/_vitehub/realtime/hosted-comments/${room.split("/").map(encodeURIComponent).join("/")}${query}`)
+  if (cloudflareEnv) Object.assign(request, { runtime: { cloudflare: { env: cloudflareEnv } } })
+  const event = new H3Event(request)
+  const user = await identify({ definition: "hosted-comments", request, event }) ?? null
+  return user !== null && await authorize({ definition: "hosted-comments", documentId: room, mode, request, user, event }) && user.id
 }
 
 function dataOf<T>(result: { body: { data?: unknown } }): T {
@@ -375,5 +411,236 @@ describe("hosted Comments API", () => {
       expect(await count(table)).toBe(0)
     }
     expect((await call(db, portal.id, token, "/threads")).status).toBe(404)
+  })
+})
+
+describe("comment operations of a site", () => {
+  async function site() {
+    const context = await setup()
+    const docs = (await createConsoleProjectStore(context.db, secret, "t-ada").registerSite({ url: "https://docs.example.com", createdBy: "u-ada", label: "Docs" }))!
+    const run = (operation: string, input: unknown, extra: { userId?: string, readOnly?: boolean, reference?: boolean } = {}) =>
+      runHostedCommentsOperation(context.db, docs, { userId: extra.userId ?? "u-ada", operation, input, ...extra })
+    return { ...context, docs, run }
+  }
+
+  it("lists, replies to, resolves, and reopens the threads of a site, as a linked app answers them", async () => {
+    const { db, docs, run } = await site()
+    const comments = embed(db, docs, await signIn(db, docs, { userId: "u-ada" }))
+    const first = await comments.create({ subject: { kind: "page", id: "/guide" }, anchor, body: "Typo here" })
+    const second = await comments.create({ subject: { kind: "page", id: "/api" }, anchor, body: "Add an example" })
+
+    expect(await run("comments.threads", {})).toMatchObject({
+      ok: true,
+      value: { status: "open", hidden: 0, threads: [{ id: second.id, page: "/api", comment: "Add an example" }, { id: first.id, page: "/guide", comment: "Typo here", author: "Ada" }], next: expect.stringContaining("comments.resolve") },
+    })
+    expect(await run("comments.threads", { page: "/guide" })).toMatchObject({ value: { threads: [{ id: first.id }] } })
+    expect(await run("comments.threads", { search: "example" })).toMatchObject({ value: { threads: [{ id: second.id }] } })
+
+    expect(await run("comments.reply", { threadId: first.id, body: "Which word?" })).toMatchObject({ ok: true, value: { id: first.id, messages: [{ body: "Typo here" }, { body: "Which word?", author: { id: "u-ada" } }] } })
+    expect(await run("comments.resolve", { threadId: first.id, reply: "Fixed in abc123" })).toMatchObject({ ok: true, value: { id: first.id, status: "resolved" } })
+    expect(await run("comments.resolve", { threads: [{ threadId: second.id, reply: "Added" }] })).toMatchObject({ ok: true, value: [{ id: second.id, status: "resolved" }] })
+    expect(await run("comments.threads", {})).toMatchObject({ value: { threads: [] } })
+    expect(await run("comments.threads", { status: "resolved" })).toMatchObject({ value: { threads: [{ id: second.id }, { id: first.id }] } })
+    expect(await run("comments.reopen", { threadId: first.id })).toMatchObject({ ok: true, value: { id: first.id, status: "open" } })
+    expect((await comments.list({ subject: { kind: "page", id: "/guide" } })).map(thread => [thread.id, thread.status])).toEqual([[first.id, "open"]])
+  })
+
+  it("describes the operations of a site, and refuses other operations, writes of a reader, bad input, and people outside the team", async () => {
+    const { docs, run } = await site()
+    const described = await run("project.get", {}, { reference: true })
+    expect(described).toMatchObject({ ok: true, value: { name: "Docs", sections: ["comments"], operations: ["comments.threads", "comments.get", "comments.reply", "comments.resolve", "comments.reopen"] } })
+    const reference = described.ok ? Reflect.get(Object(described.value), "reference") : undefined
+    expect(reference).toEqual([
+      expect.objectContaining({ name: "comments.threads", kind: "read", input: expect.objectContaining({ type: "object" }) }),
+      expect.objectContaining({ name: "comments.get", kind: "read" }),
+      expect.objectContaining({ name: "comments.reply", kind: "write" }),
+      expect.objectContaining({ name: "comments.resolve", kind: "write" }),
+      expect.objectContaining({ name: "comments.reopen", kind: "write" }),
+    ])
+    expect(await run("project.get", {})).not.toHaveProperty("value.reference")
+
+    expect(await run("kv.list", {})).toMatchObject({ ok: false, status: 404, error: { code: "CONSOLE_SITE_OPERATION_UNSUPPORTED", message: expect.stringContaining("comments.threads") } })
+    expect(await run("comments.resolve", { threadId: "x" }, { readOnly: true })).toEqual({ ok: false, status: 403, error: { code: "CONSOLE_ACCESS_DENIED", message: "comments.resolve is a write operation, and this caller may only read." } })
+    expect(await run("comments.threads", {}, { readOnly: true })).toMatchObject({ ok: true })
+    expect(await run("comments.threads", { limit: 0 })).toMatchObject({ ok: false, status: 400, error: { code: "INTERNAL_R0022" } })
+    expect(await run("comments.reply", { threadId: "missing", body: "Hi" })).toMatchObject({ ok: false, status: 404 })
+    expect(await run("comments.threads", {}, { userId: "u-eve" })).toMatchObject({ ok: false, status: 403, error: { code: "CONSOLE_HOSTED_COMMENTS_ACCESS_ENDED" } })
+    expect(docs.publicKey).toBeNull()
+  })
+})
+
+describe("hosted Comments notices", () => {
+  it("checks and notifies many member sessions within a fixed query and delivery budget", async () => {
+    const { db, portal, queries } = await setup()
+    const room = hostedCommentNoticeRoom(portal.id)
+    const tokens = []
+    for (let index = 0; index < 26; index++) tokens.push(await signIn(db, portal, { userId: "u-ada" }))
+    const sessions = await Promise.all(tokens.map(token => joins(db, room, token)))
+    queries.mockClear()
+
+    expect((await call(db, portal.id, tokens[0]!, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Changed" } })).status).toBe(200)
+    await vi.waitFor(() => expect(notices).toHaveLength(sessions.length))
+    expect(new Set(notices.map(notice => notice.user))).toEqual(new Set(sessions))
+    expect(queries.mock.calls.length).toBeLessThan(25)
+    expect(deliveries).toHaveBeenCalledTimes(1)
+  })
+
+  it("tells the open pages of a site when an Agent replies, resolves, or reopens through the Console", async () => {
+    const { db } = await setup()
+    const docs = (await createConsoleProjectStore(db, secret, "t-ada").registerSite({ url: "https://docs.example.com", createdBy: "u-ada", label: "Docs" }))!
+    const token = await signIn(db, docs, { userId: "u-ada" })
+    const session = await joins(db, hostedCommentNoticeRoom(docs.id), token)
+    const thread = await embed(db, docs, token).create({ subject: { kind: "page", id: "/guide" }, anchor, body: "Typo here" })
+    await vi.waitFor(() => expect(notices).toHaveLength(1))
+    notices.length = 0
+    const run = (operation: string, input: unknown) => runHostedCommentsOperation(db, docs, { userId: "u-ada", operation, input })
+    expect(await run("comments.reply", { threadId: thread.id, body: "Which word?" })).toMatchObject({ ok: true })
+    expect(await run("comments.resolve", { threadId: thread.id, reply: "Fixed" })).toMatchObject({ ok: true })
+    expect(await run("comments.reopen", { threadId: thread.id })).toMatchObject({ ok: true })
+    expect(await run("comments.threads", {})).toMatchObject({ ok: true })
+    await vi.waitFor(() => expect(notices.length).toBeGreaterThanOrEqual(3))
+    const changed = { definition: "hosted-comments", room: hostedCommentNoticeRoom(docs.id), body: { type: "comments", subject: { kind: "page", id: "/guide" } }, user: session }
+    expect(notices).toEqual(notices.map(() => changed))
+  })
+
+  it("joins with the Durable Object upgrade's bindings without ambient bindings", async () => {
+    const { db, portal } = await setup()
+    const token = await signIn(db, portal, { userId: "u-ada" })
+    expect(getActiveCloudflareEnv()).toBeUndefined()
+    expect(await joins(db, hostedCommentNoticeRoom(portal.id), token, "read", { DB: db })).toEqual(expect.any(String))
+    expect(getActiveCloudflareEnv()).toBeUndefined()
+  })
+
+  it("checks many tokens and cleans up ended sessions within a fixed SQL budget", async () => {
+    const { db, client, portal, count, queries } = await setup()
+    const token = await signIn(db, portal, { userId: "u-ada" })
+    const session = await joins(db, hostedCommentNoticeRoom(portal.id), token)
+    await client.execute({
+      sql: `with recursive slots(n) as (select 1 union all select n + 1 from slots where n < 128)
+        insert into console_comment_sessions (id, project_id, user_id, challenge, token_hash, created_at, expires_at)
+        select 'live-' || n, project_id, user_id, challenge, 'live-' || n, created_at, expires_at
+          from console_comment_sessions cross join slots where id = ? and n <= 30
+        union all
+        select 'ended-' || n, project_id, user_id, challenge, 'ended-' || n, created_at, 0
+          from console_comment_sessions cross join slots where id = ?`,
+      args: [String(session), String(session)],
+    })
+    queries.mockClear()
+
+    expect((await call(db, portal.id, token, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Busy" } })).status).toBe(200)
+    await vi.waitFor(() => expect(notices).toHaveLength(159))
+    expect(notices.filter(notice => notice.user?.startsWith("ended-")).map(notice => notice.body)).toEqual(Array.from({ length: 128 }, () => ({ type: "ended" })))
+    expect(notices.find(notice => notice.user === session)?.body).toMatchObject({ type: "comments" })
+    expect(await count("console_comment_sessions")).toBe(31)
+    expect(queries.mock.calls.length).toBeLessThan(20)
+    expect(deliveries).toHaveBeenCalledTimes(2)
+  })
+
+  it("tells each open page of the project when one of its threads changes", async () => {
+    const { db, portal, other } = await setup()
+    const ada = await signIn(db, portal, { userId: "u-ada" })
+    const eve = await signIn(db, other, { userId: "u-eve" })
+    const adaSession = await joins(db, hostedCommentNoticeRoom(portal.id), ada)
+    const page = { kind: "page", id: "/portal/docs" }
+    const created = dataOf<{ id: string }>(await call(db, portal.id, ada, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Typo" } }))
+    expect((await call(db, portal.id, ada, `/threads/${created.id}/comments`, { method: "POST", json: { body: "Fixed" } })).status).toBe(200)
+    expect((await call(db, portal.id, ada, `/threads/${created.id}/resolve`, { method: "POST" })).status).toBe(200)
+    await vi.waitFor(() => expect(notices).toHaveLength(3))
+    expect(notices).toEqual(Array.from({ length: 3 }, () => ({ definition: "hosted-comments", room: hostedCommentNoticeRoom(portal.id), body: { type: "comments", subject: page }, user: adaSession })))
+
+    notices.length = 0
+    expect((await call(db, other.id, eve, "/threads", { method: "POST", json: { page: "/", anchor, body: "Other" } })).status).toBe(200)
+    await vi.waitFor(() => expect(notices).toHaveLength(1))
+    expect(notices[0]).toMatchObject({ room: hostedCommentNoticeRoom(other.id), user: await joins(db, hostedCommentNoticeRoom(other.id), eve) })
+  })
+
+  it("lets a page join the notice room of its own project only, with a live token that may read", async () => {
+    const { db, portal, other, grant, leave } = await setup()
+    const ada = await signIn(db, portal, { userId: "u-ada" })
+    const eve = await signIn(db, other, { userId: "u-eve" })
+    const portalRoom = hostedCommentNoticeRoom(portal.id)
+    const otherRoom = hostedCommentNoticeRoom(other.id)
+    expect(await joins(db, portalRoom, ada)).toEqual(expect.any(String))
+    expect(await joins(db, otherRoom, eve)).toEqual(expect.any(String))
+    expect(await joins(db, otherRoom, ada)).toBe(false)
+    expect(await joins(db, portalRoom, eve)).toBe(false)
+    expect(await joins(db, portalRoom, undefined)).toBe(false)
+    expect(await joins(db, portalRoom, "x".repeat(43))).toBe(false)
+    expect(await joins(db, portalRoom, ada, "write")).toBe(false)
+    for (const room of [`projects/${portal.id}/subjects/x`, `projects/${other.id}/../${portal.id}`, "projects", "subjects/x"]) {
+      expect(await joins(db, room, ada), room).toBe(false)
+    }
+
+    const guest = await signIn(db, portal, { cookie: await grant("g-reader", ["comments-read"]) })
+    expect(await joins(db, portalRoom, guest)).toEqual(expect.any(String))
+    await createConsoleSiteStore(db, portal.id, "comments").revoke("g-reader")
+    expect(await joins(db, portalRoom, guest)).toBe(false)
+    await leave("u-ada")
+    expect(await joins(db, portalRoom, ada)).toBe(false)
+  })
+
+  it("sends no notice to a token after its expiry, and tells its page that the session ended", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const { db, portal, count } = await setup()
+    const room = hostedCommentNoticeRoom(portal.id)
+    const start = Date.now()
+    const early = await signIn(db, portal, { userId: "u-ada" })
+    const earlySession = await joins(db, room, early)
+    vi.setSystemTime(start + 11 * 3_600_000)
+    const late = await signIn(db, portal, { userId: "u-ada" })
+    const lateSession = await joins(db, room, late)
+    vi.setSystemTime(start + 12 * 3_600_000)
+
+    expect((await call(db, portal.id, late, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Late" } })).status).toBe(200)
+    await vi.waitFor(() => expect(notices).toHaveLength(2))
+    expect(notices.filter(notice => notice.user === earlySession).map(notice => notice.body)).toEqual([{ type: "ended" }])
+    expect(notices.filter(notice => notice.user === lateSession).map(notice => notice.body)).toEqual([{ type: "comments", subject: { kind: "page", id: "/portal/docs" } }])
+    expect(await joins(db, room, early)).toBe(false)
+    expect(await count("console_comment_sessions")).toBe(1)
+  })
+
+  it("ends a token that expires while the Console checks its access, and sends it no notice", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const { db, portal, grant, join, queries } = await setup()
+    await join("u-bob")
+    const room = hostedCommentNoticeRoom(portal.id)
+    const start = Date.now()
+    const guest = await signIn(db, portal, { cookie: await grant("g-bob", allRoles, { createdBy: "u-bob" }) })
+    const guestSession = await joins(db, room, guest)
+    vi.setSystemTime(start + 3_600_000)
+    const ada = await signIn(db, portal, { userId: "u-ada" })
+    const adaSession = await joins(db, room, ada)
+    vi.setSystemTime(start + 12 * 3_600_000 - 1)
+    queries.mockImplementation((statement) => {
+      if (statement.includes('from "console_comment_sessions" inner join')) vi.setSystemTime(start + 12 * 3_600_000)
+    })
+
+    expect((await call(db, portal.id, ada, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Now" } })).status).toBe(200)
+    await vi.waitFor(() => expect(notices).toHaveLength(2))
+    expect(notices.filter(notice => notice.user === guestSession).map(notice => notice.body)).toEqual([{ type: "ended" }])
+    expect(notices.filter(notice => notice.user === adaSession).map(notice => notice.body)).toEqual([{ type: "comments", subject: { kind: "page", id: "/portal/docs" } }])
+  })
+
+  it("sends no notice to the open page of a revoked guest, ends its session, and tells the page to close", async () => {
+    const { db, portal, grant, count } = await setup()
+    const room = hostedCommentNoticeRoom(portal.id)
+    const ada = await signIn(db, portal, { userId: "u-ada" })
+    const guest = await signIn(db, portal, { cookie: await grant("g-reader", ["comments-read"]) })
+    const adaSession = await joins(db, room, ada)
+    const guestSession = await joins(db, room, guest)
+    expect(guestSession).toEqual(expect.any(String))
+    await createConsoleSiteStore(db, portal.id, "comments").revoke("g-reader")
+
+    expect((await call(db, portal.id, ada, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "After" } })).status).toBe(200)
+    await vi.waitFor(() => expect(notices).toHaveLength(2))
+    expect(notices.filter(notice => notice.user === guestSession).map(notice => notice.body)).toEqual([{ type: "ended" }])
+    expect(notices.filter(notice => notice.user === adaSession).map(notice => notice.body)).toEqual([{ type: "comments", subject: { kind: "page", id: "/portal/docs" } }])
+    expect(await joins(db, room, guest)).toBe(false)
+    expect(await count("console_comment_sessions")).toBe(1)
+
+    notices.length = 0
+    expect((await call(db, portal.id, ada, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Again" } })).status).toBe(200)
+    await vi.waitFor(() => expect(notices).toHaveLength(1))
+    expect(notices[0]!.user).toBe(adaSession)
   })
 })

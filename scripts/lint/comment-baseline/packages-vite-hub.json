@@ -287,7 +287,6 @@
   "packages/vite-hub/test/cloudflare-vite-dev.test.ts": 3,
   "packages/vite-hub/test/comments-build.test.ts": 11,
   "packages/vite-hub/test/comments-console.test.ts": 1,
-  "packages/vite-hub/test/comments.test.ts": 30,
   "packages/vite-hub/test/connections-management-api.test.ts": 1,
   "packages/vite-hub/test/console-access-crossrealm-probe.test.ts": 5,
   "packages/vite-hub/test/console-access.test-d.ts": 1,
