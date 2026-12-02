@@ -251,6 +251,7 @@ export interface AgentChannelOptions<
 > {
   adapter?: AgentChannelDefinition<TRuntimeConfig>["adapter"]
   capabilities?: AgentChannelDefinition<TRuntimeConfig>["capabilities"]
+  driver?: AgentChannelDefinition<TRuntimeConfig>["driver"]
   identity?: AgentChannelDefinition<TRuntimeConfig>["identity"]
   history?: AgentChannelHistory<THistoryItem>
   instructions?: AgentChannelDefinition<TRuntimeConfig>["instructions"]
@@ -4887,6 +4888,8 @@ export interface GmailChannelOptions<TRuntimeConfig extends AgentRuntimeConfig =
   /** Maximum characters of the plain-text body in message data. Defaults to 10000. */
   bodyLimit?: number
   capabilities?: AgentChannelDefinition<TRuntimeConfig>["capabilities"]
+  /** Driver that runs the Invocations started by this Channel, instead of the Agent Driver. */
+  driver?: AgentChannelDefinition<TRuntimeConfig>["driver"]
   /**
    * Gmail client that replaces the Google OAuth refresh token client,
    * for example a client that calls Gmail through a credential broker.
@@ -5046,6 +5049,7 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
   if (connection) gmailConnectionHistory.set(history, context => gmailHistoryCollection(() => gmailConnectionClient(connection, resolveClient, context), bodyLimit))
   const channel = channelAdapter("gmail", {
     ...(options.capabilities ? { capabilities: options.capabilities } : {}),
+    ...(options.driver ? { driver: options.driver } : {}),
     ...(options.instructions !== undefined ? { instructions: options.instructions } : {}),
     history: {
       collection: history,

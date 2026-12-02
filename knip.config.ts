@@ -225,6 +225,7 @@ const config: KnipConfiguration = {
       ignoreDependencies: [
         "oxlint",
         "@vercel/blob",
+        "@vite-hub/source",
         "sharp",
       ],
       vitest: { config: ["vitest.config.ts", "test/consumer/vitest.config.ts", "test/output/vitest.config.ts", "test/templates/vitest.config.ts"] },

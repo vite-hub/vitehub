@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({ db: undefined as unknown }))
 
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
 vi.mock("vite-hub/auth/server", () => ({
+  checkAuthMember: async () => [undefined, undefined],
   withAuthorization: (_required: boolean, handler: (request: Request, authorization: unknown) => Promise<Response>) => (request: Request) =>
     handler(request, { session: { activeOrganizationId: "t-ada" }, user: { email: "ada@example.com", id: "u-ada", name: "Ada" } }),
 }))
