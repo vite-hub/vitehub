@@ -151,9 +151,22 @@ export interface MembersGate {
  * role of `admin()` are always members.
  */
 export function createMembersGate(members: readonly MemberEntry[], admins: readonly AdminEntry[], plugins: readonly BetterAuthPlugin[]): MembersGate {
-  const createdUsers = new WeakMap<object, Set<string>>()
+  const signUps = new WeakMap<object, { ids: Set<string>, emails: Set<string> }>()
+  const signUpOf = (endpoint: object) => {
+    const signUp = signUps.get(endpoint) ?? { ids: new Set<string>(), emails: new Set<string>() }
+    signUps.set(endpoint, signUp)
+    return signUp
+  }
+  const isSignUp = (endpoint: object | null | undefined, user: Pick<User, "id" | "email">) => {
+    const signUp = endpoint ? signUps.get(endpoint) : undefined
+    return Boolean(signUp && (signUp.ids.has(user.id) || signUp.emails.has(user.email.toLowerCase())))
+  }
   const cleanup = async (context: AuthContext, userId: string, endpoint: object | null | undefined) => {
-    if (!endpoint || !createdUsers.get(endpoint)?.delete(userId)) return
+    const user = endpoint ? await context.internalAdapter.findUserById(userId) : null
+    if (!endpoint || !user || !isSignUp(endpoint, user)) return
+    const signUp = signUpOf(endpoint)
+    signUp.ids.delete(userId)
+    signUp.emails.delete(user.email.toLowerCase())
     await context.internalAdapter.deleteUser(userId)
   }
   const accounts = [...members.flatMap(entry => entry.kind === "account" ? [entry] : []), ...admins.flatMap(entry => "email" in entry ? [] : [entry])]
@@ -215,15 +228,13 @@ export function createMembersGate(members: readonly MemberEntry[], admins: reado
       user: {
         create: {
           // Better Auth creates the user before its first account, so an account or organization entry decides then.
-          before: async (user) => {
+          before: async (user, endpoint) => {
             // The app's own hooks run after this one and can give the admin role, so with `admin()` the account decides.
             if (!emailListed(user.email) && !adminRole && !accounts.length && !orgs.length) throw notMember()
+            if (endpoint && typeof user.email === "string") signUpOf(endpoint).emails.add(user.email.toLowerCase())
           },
           after: async (user, endpoint) => {
-            if (!endpoint) return
-            const users = createdUsers.get(endpoint) ?? new Set<string>()
-            users.add(user.id)
-            createdUsers.set(endpoint, users)
+            if (endpoint) signUpOf(endpoint).ids.add(user.id)
           },
         },
       },
@@ -232,12 +243,13 @@ export function createMembersGate(members: readonly MemberEntry[], admins: reado
           // Only this endpoint's new users need signup validation; linking never deletes an existing user.
           // The email can be unverified here: Auth creates no session until the email is verified.
           before: async (account, endpoint) => {
-            if (!endpoint || !createdUsers.get(endpoint)?.has(account.userId)) return
+            if (!endpoint) return
             const user = await context.internalAdapter.findUserById(account.userId)
-            const answer = Boolean(user && (emailListed(user.email) || isAdmin(user))) || accountListed(account) || await orgMember(context, account)
+            if (!user || !isSignUp(endpoint, user)) return
+            const answer = emailListed(user.email) || isAdmin(user) || accountListed(account) || await orgMember(context, account)
             if (answer === true) return
             // Without a transaction, Better Auth would keep the user of a refused sign-up.
-            if (user) await cleanup(context, user.id, endpoint)
+            await cleanup(context, user.id, endpoint)
             throw answer ? unavailable(answer) : notMember()
           },
         },

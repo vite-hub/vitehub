@@ -308,7 +308,6 @@ it("installs one host instance for useObservability() and every Agent", async ()
   const observability = useObservability()
   expect(observability.status()).toMatchObject({ configured: true, papercuts: { running: true, pending: 0, delivered: 0, failed: 0 } })
 
-  // The Agent declares no Capabilities; the host instance still receives its terminal event.
   const agent = defineAgent({ driver: { run: () => "answer" } })
   await runAgentWithContext(agent, { runtime: "unknown", memo: vi.fn(), waitUntil, agentIdentity: { name: "bot" }, run: { runId: "host" } }, { prompt: "hello" })
   await Promise.allSettled(background.splice(0))
@@ -423,4 +422,39 @@ it("preserves host ownership and replaces injected Capabilities after shutdown",
     for (const close of secondClose) await close()
   }
   expect(() => useObservability()).toThrow("Observability is not configured")
+})
+
+it.each([
+  { trustedErrorCodes: [], message: "password=example-private-value", expected: "Operation failed" },
+  { trustedErrorCodes: ["ECONNRESET"], message: "offline: Bearer abc", expected: "offline: Bearer [REDACTED]" },
+])("names the failed replay error with trusted codes $trustedErrorCodes", async ({ trustedErrorCodes, message, expected }) => {
+  const timestamp = "2026-09-05T00:00:00.000Z"
+  const store = createMemoryAgentInvocationStore()
+  await store.create({ id: "run", observations: [], status: "completed", createdAt: timestamp, updatedAt: timestamp, traceId: "trace" })
+  const invocations = defineAgentInvocations({ content: "content", store })
+  const delivery = { uuid: "6e39db8d-85f0-5bfd-91c1-2112daa46d49", timestamp, properties: { invocation_id: "run", papercut_id: "cut", message: "Search failed." } }
+  await invocations.appendObservation("run", {
+    name: "agent.papercut.pending", type: "capability", timestamp,
+    attributes: { "capability.id": "papercuts", "papercut.uuid": delivery.uuid },
+    payload: { visibility: "public", value: JSON.stringify(delivery) },
+  }, { id: `papercut-pending:${delivery.uuid}` })
+  const offline = Object.assign(new Error(message), { code: "ECONNRESET" })
+  const { telemetry, exporter } = setup({ capture: async () => { throw offline } }, { trustedErrorCodes, papercuts: { invocations: () => invocations, intervalMs: 1000 } })
+  const closeHooks: Array<() => Promise<void>> = []
+  telemetry.plugin({ hooks: { hook(name: string, callback: unknown) { if (name === "close") closeHooks.push(callback as () => Promise<void>) }, removeHook() {} } } as never)
+  try {
+    await vi.waitFor(() => expect(exporter.capture).toHaveBeenCalledWith("papercut.replay.failed", expect.anything(), expect.anything()))
+    await telemetry.flush()
+    const warnings = exporter.logs.mock.calls.flatMap(call => call[0]).filter(item => item.event === "papercut.replay.failed")
+    const captured = exporter.capture.mock.calls.filter(([event]) => event === "papercut.replay.failed").map(([, properties]) => properties)
+    expect(warnings).not.toHaveLength(0)
+    expect(captured).not.toHaveLength(0)
+    for (const warning of [...warnings, ...captured]) {
+      expect(warning).toMatchObject({ level: "warn", error_name: "Error", error_code: "ECONNRESET", error_message: expected })
+      expect(warning).not.toHaveProperty("stack")
+      expect(JSON.stringify(warning)).not.toContain(message)
+    }
+    expect(exporter.exception).not.toHaveBeenCalled()
+  }
+  finally { for (const close of closeHooks) await close() }
 })

@@ -2,7 +2,7 @@ import { defineHandler } from "nitro/h3"
 
 import type { EventHandler, EventHandlerRequest } from "nitro/h3"
 import manifest from "#docs/manifest"
-import { docsIndexedPages, docsManifestPages, docsUnindexedSearchSections } from "../../navigation.ts"
+import { docsIndexedPages, docsManifestPages, docsPanelSearchSections, docsUnindexedSearchSections } from "../../navigation.ts"
 import { docsSearchSections } from "../../markdown.ts"
 
 import { readDocsPage } from "../content.ts"
@@ -24,7 +24,7 @@ async function buildIndex(): Promise<DocsSearchSection[]> {
   sections.push(...docsUnindexedSearchSections(manifest))
   // Visibility comes from the full server manifest; the app may not have loaded a panel yet.
   const listed = new Set(docsManifestPages(manifest).filter(page => page.navigation).map(page => page.path))
-  return sections.filter(record => listed.has(record.id.split("#")[0] ?? record.id))
+  return docsPanelSearchSections(manifest, sections.filter(record => listed.has(record.id.split("#")[0] ?? record.id)))
 }
 
 let indexed: Promise<DocsSearchSection[]> | undefined

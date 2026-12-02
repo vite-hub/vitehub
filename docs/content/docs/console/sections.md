@@ -60,7 +60,8 @@ An app with [`connections`](/docs/connections) has a **Connections** section. It
 | Operation | Kind | Use |
 | --- | --- | --- |
 | `connections.list` | read | List the Connections. |
-| `connections.connect` | write | Return the provider URL of a new sign-in, valid for 10 minutes. |
+| `connections.connect` | write | Start a sign-in or return your existing usable link. The app accepts the link once, for up to 10 minutes. |
+| `connections.pending-sign-in` | read | After a timeout, use MCP `read_operation` to recover your existing usable link without another approval. If it returns `null`, start a new sign-in with `connections.connect`, which still needs MCP write confirmation. |
 | `connections.revoke` | destructive | Revoke the grant of a Connection. |
 
 - The callback of a Console sign-in needs no app session and no `state` cookie, because the Console page and the app have different origins. The signed call that started it checked you, and the `state` works once, for 10 minutes.

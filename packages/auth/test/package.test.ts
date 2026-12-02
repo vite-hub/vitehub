@@ -34,7 +34,7 @@ describe("@vite-hub/auth package contract", () => {
     ])
   })
 
-  it("keeps setters, factories, and access helpers out of the server API", async () => {
+  it("exposes only the documented server API", async () => {
     expect(Object.keys(await import("../src/server.ts")).sort()).toEqual([
       "AbilityError",
       "aggregateAuthEvents",
@@ -45,6 +45,7 @@ describe("@vite-hub/auth package contract", () => {
       "getAuthConsoleForRequest",
       "getAuthEvents",
       "handleAuth",
+      "hasAuthMembers",
       "listAuthEvents",
       "requireAbility",
       "requireAuth",
@@ -58,7 +59,6 @@ describe("@vite-hub/auth package contract", () => {
     ])
   })
 
-  // Give each fresh Node process its own timeout and report the failing entrypoint.
   it.each([
     ".",
     "./agent",

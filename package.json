@@ -1,6 +1,6 @@
 {
   "name": "vitehub-workspace",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "description": "ViteHub monorepo workspace.",
   "license": "Apache-2.0",
@@ -38,6 +38,7 @@
     "@vite-hub/realtime": "workspace:*",
     "@vite-hub/sandbox": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
+    "@vite-hub/source": "workspace:*",
     "@vite-hub/workflow": "workspace:*",
     "@vite-hub/workspace": "workspace:*",
     "@workflow/builders": "catalog:workflow",
