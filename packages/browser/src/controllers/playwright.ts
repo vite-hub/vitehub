@@ -1,6 +1,7 @@
 import { loadChromium } from "#vitehub/browser/chromium"
 import { browserProviderError } from "../errors.ts"
 import { attachPlaywrightBrowser } from "../internal/playwright.ts"
+import { attachManagedCDP } from "../internal/connections.ts"
 
 import type {
   Browser,
@@ -56,6 +57,9 @@ export function playwright(options: PlaywrightControllerOptions = {}): BrowserCo
     features: { attachExistingSession: true },
     name: "playwright",
     async attach(connection) {
+      if (connection.kind === "cdp" && connection[attachManagedCDP]) {
+        throw browserProviderError("playwright", "attach to a managed remote Browser Session; use the CDP controller instead")
+      }
       const browser = connection.kind === "cloudflare-binding"
         ? connection.engine === "kitesurf"
           ? await (options.cloudflare || await loadCloudflare()).launch(connection.binding, { browser: "kitesurf" })

@@ -126,7 +126,7 @@ describe("built-in host integration", () => {
     })
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     onTestFinished(() => warn.mockRestore())
-    const plugins = vitehub({ host: "node" })
+    const plugins = vitehub({ host: "netlify" })
     await expect(resolveConfig({ configFile: false, root, plugins }, "build")).rejects.toMatchObject({ code: "VITE_HUB_DEFINITION_ROOT_MISMATCH" })
     await expect(resolveConfig({ configFile: false, root: cwd, plugins }, "build")).resolves.toBeDefined()
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("VITE_HUB_BROWSER_PROVIDER_FROM_ENV"))
@@ -584,6 +584,7 @@ describe("built-in host integration", () => {
 
       const text = await readFile(join(root, ".output", "deployment.json"), "utf8")
       expect(JSON.parse(text).env).toEqual([
+        { path: "env.server.vitehub.trustProxy", names: ["VITEHUB_TRUST_PROXY"], required: false, secret: false, hasDefault: false },
         { path: "env.server.token", names: ["VITEHUB_TOKEN", "VENDOR_TOKEN", "LEGACY_TOKEN"], required: true, secret: true, hasDefault: false },
         { path: "env.server.region", names: ["VITEHUB_REGION", "REGION"], required: true, secret: false, hasDefault: true },
         { path: "env.server.direct", names: ["DIRECT_URL"], required: false, secret: false, hasDefault: false },
@@ -631,6 +632,7 @@ describe("built-in host integration", () => {
 
       const text = await readFile(join(root, ".output", "deployment.json"), "utf8")
       expect(JSON.parse(text).env).toEqual([
+        { path: "env.server.vitehub.trustProxy", names: ["VITEHUB_TRUST_PROXY"], required: false, secret: false, hasDefault: false },
         { names: ["VITEHUB_SECRET"], required: false, secret: true, hasDefault: false, owners: ["env"] },
         { names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false, owners: ["console"] },
       ])
@@ -677,8 +679,9 @@ describe("built-in host integration", () => {
 
       const text = await readFile(join(root, ".vercel", "output", "deployment.json"), "utf8")
       const { env: entries } = JSON.parse(text)
-      expect(entries).toHaveLength(6)
+      expect(entries).toHaveLength(7)
       expect(entries).toEqual(expect.arrayContaining([
+        { path: "env.server.vitehub.trustProxy", names: ["VITEHUB_TRUST_PROXY"], required: false, secret: false, hasDefault: false },
         { names: ["TURSO_DATABASE_URL"], required: true, secret: true, hasDefault: false, owners: ["database"] },
         { names: ["TURSO_AUTH_TOKEN"], required: true, secret: true, hasDefault: false, owners: ["database"] },
         { names: ["VITEHUB_SECRET"], required: false, secret: true, hasDefault: false, owners: ["env"] },
@@ -765,6 +768,7 @@ export default defineRealtime({ access: "public", document: false })
         { names: ["OPENWORKFLOW_NAMESPACE_ID"], required: false, secret: false, hasDefault: true, owners: ["workflow"] },
         { names: ["OPENWORKFLOW_SCHEMA"], required: false, secret: false, hasDefault: true, owners: ["workflow"] },
         { names: ["QUEUE_POSTGRES_URL"], required: true, secret: true, hasDefault: false, owners: ["queue"] },
+        { names: ["QUEUE_WORKERS"], required: false, secret: false, hasDefault: true, owners: ["queue"] },
       ])
       expect(text).not.toContain(canary)
     }

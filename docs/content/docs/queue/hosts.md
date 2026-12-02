@@ -8,19 +8,20 @@ icon: i-lucide-cloud-cog
 
 ## Develop locally
 
-`pnpm dev` runs Queue jobs in the dev server for every host. `sendQueue()` stores the job in `.vitehub/data/queue`, and the dev server runs your queue file. Cloudflare and Vercel apps need no binding or credentials. Dev follows the retry, delay, and size rules of the build's provider, so a handler fails and retries as on the host. See [Dev delivery](/docs/queue/limits-and-errors#dev-delivery) for the rules and gaps.
+`pnpm dev` runs Queue jobs in the dev server for every host. `sendQueue()` stores the job in `.vitehub/data/queue`, and the dev server runs your queue file. Cloudflare and Vercel apps need no binding or credentials. Dev follows the delay and size rules of the build's provider and the `retries` of each Queue Definition, so a handler fails and retries as on the host. See [Dev delivery](/docs/queue/limits-and-errors#dev-delivery) for the rules and gaps.
 
 ```bash [Terminal]
 pnpm vitehub queue list
 pnpm vitehub queue jobs list
 pnpm vitehub queue jobs get <message-id>
 pnpm vitehub queue jobs retry <message-id>
+pnpm vitehub queue jobs retry --queue welcome-email --state dead
 pnpm vitehub queue jobs clear --state dead --yes
 ```
 
 - `queue list` shows `provider: "local"`, the job folder, `durability: "single-host"`, `deadLimit` (dead jobs kept per queue), and the pending, running, and dead jobs of each queue. In a Cloudflare or Vercel app, also `rules`, the build's provider.
 - `queue jobs list` shows each stored job with its attempts and last error. `queue jobs get` adds the payload.
-- `queue jobs retry` runs a job now. A dead job gets new attempts.
+- `queue jobs retry` runs a job now. A dead job gets new attempts. With `--queue <name> --state dead`, it retries every dead job of that queue in batches of 500. It skips a dead job when a live job, or a newer dead job, holds its `idempotencyKey`, and prints the skipped message IDs.
 - `queue jobs clear` removes pending and dead jobs. It asks to confirm on a terminal and needs `--yes` elsewhere.
 
 Each command takes `--json`, and `--url` for a deployed app. The Console and agents run the same `queue.jobs-*` operations.
@@ -31,7 +32,9 @@ With `host: 'node'` and no Postgres Database, the built server also uses the loc
 
 With `host: 'node'` and a Postgres Default Database, the build uses the postgres provider. Each server process uses the Default Database's connection and takes due jobs from the `vitehub_queue_jobs` table. `QUEUE_POSTGRES_URL` on the server overrides the connection. All instances share the jobs, so a job that instance A accepts can run on instance B. `pnpm dev` keeps jobs in `.vitehub/data/queue` with the same retry rules, so dev needs no Postgres. See [Postgres delivery](/docs/queue/limits-and-errors#postgres-delivery) for the rules.
 
-`vitehub queue list` shows `provider: "postgres"`, the table and its database without the password, and `durability: "shared"`. The `queue jobs` commands and the Console read and change the jobs in Postgres, so any instance shows the jobs of all instances.
+To keep jobs off your web servers, set `QUEUE_WORKERS=false` on them. They still send jobs, and only the servers without it run them, so web requests and jobs scale apart with the same build.
+
+`vitehub queue list` shows `provider: "postgres"`, the table and its database without the password, `durability: "shared"`, and `workers`, which is `false` on a server with `QUEUE_WORKERS=false`. The `queue jobs` commands and the Console read and change the jobs in Postgres, so any instance shows the jobs of all instances.
 
 For Cloudflare or Vercel, build to check the Nitro output. A plain Node process, such as a `tsx` script, skips Vite discovery and the generated registry, so `sendQueue()` finds no queue files there.
 

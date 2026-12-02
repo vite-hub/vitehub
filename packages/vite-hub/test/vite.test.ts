@@ -729,6 +729,7 @@ describe("vitehub", () => {
       "vite-hub/doctor",
       "vite-hub/hints",
       "@vite-hub/markdown-template/vite",
+      "vite-hub/trust-proxy-env",
       "vite-hub/deployment-settings",
       "vite-hub/deployment-host",
       "vite-hub/deployment-output",
@@ -763,6 +764,8 @@ describe("vitehub", () => {
       "vite-hub/skills",
       "vite-hub/durability/nitro",
       "vite-hub/durability",
+      "vite-hub/event-loop/nitro",
+      "vite-hub/event-loop",
       "vite-hub/nitro-cache-bypass",
       "vite-hub/types",
       "@vite-hub/env/vite",
@@ -790,6 +793,7 @@ describe("vitehub", () => {
       "vite-hub/doctor",
       "vite-hub/hints",
       "@vite-hub/markdown-template/vite",
+      "vite-hub/trust-proxy-env",
       "vite-hub/agent-channel-env",
       "vite-hub/deployment-settings",
       "vite-hub/deployment-host",
@@ -2608,12 +2612,14 @@ describe("vitehub", () => {
     const plugins = vitehub({ browser: { binding: "AUTOMATION_BROWSER" }, host: "cloudflare" })
     expect(pluginNames(plugins)).toContain("@vite-hub/browser/vite")
     expect(integrationMocks.hubBrowser).toHaveBeenLastCalledWith({ binding: "AUTOMATION_BROWSER" })
+    expect(pluginNames(vitehub({ browser: true, host: "node" }))).toContain("@vite-hub/browser/vite")
+    expect(pluginNames(vitehub({ browser: true, host: "vercel" }))).toContain("@vite-hub/browser/vite")
 
     vi.stubEnv("BROWSER_CDP_URL", "")
     vi.stubEnv("BROWSER_EXECUTABLE_PATH", "")
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     try {
-      expect(pluginNames(vitehub({ browser: true, host: "node" }))).toContain("@vite-hub/browser/vite")
+      expect(pluginNames(vitehub({ browser: true, host: "netlify" }))).toContain("@vite-hub/browser/vite")
       expect(integrationMocks.hubBrowser).toHaveBeenLastCalledWith(undefined)
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("VITE_HUB_BROWSER_PROVIDER_FROM_ENV"))
     }

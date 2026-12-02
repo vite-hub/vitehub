@@ -1,7 +1,10 @@
+import { env } from "@vite-hub/env/vite"
 import { ownModule } from "@vite-hub/internal/build/paths"
+import { VITEHUB_ENV_SERVER } from "@vite-hub/internal/build/vite"
 import { generatedNitroPlugin } from "./generated-nitro-plugin.ts"
 import { securityHeadersNitroModule, type ResolvedSecurity } from "./security-vite.ts"
 
+import type { EnvRuntimeConfigOptions } from "@vite-hub/env"
 import type { Plugin } from "vite"
 import type { RequestPolicyOptions } from "./_internal/runtime/request-policy.ts"
 import type { ViteHubHost } from "./deployment.ts"
@@ -16,17 +19,17 @@ export interface SameOriginWritesOptions {
 }
 
 /**
- * Render the Nitro plugin that installs `trustProxy`, `sameOriginWrites`, and `security`. `security` wraps
- * `nitroApp.fetch` last, so a 403 from `sameOriginWrites` also gets the security headers.
+ * Render the Nitro plugin that installs `trustProxy`, `VITEHUB_TRUST_PROXY`, the public origin, `sameOriginWrites`, and
+ * `security`. The public origin is off in `vite dev`. `security` wraps `nitroApp.fetch` last, so a 403 from
+ * `sameOriginWrites` also gets the security headers.
  */
 export function renderRequestPolicyNitroPlugin(options: RequestPolicyOptions, security?: ResolvedSecurity): string {
-  const requestPolicy = Boolean(options.trustProxy || options.sameOriginWrites)
   return [
-    ...requestPolicy ? [`import { installRequestPolicy } from ${JSON.stringify(ownModule(import.meta.url, "_internal/runtime/request-policy"))}`] : [],
+    `import { installRequestPolicy } from ${JSON.stringify(ownModule(import.meta.url, "_internal/runtime/request-policy"))}`,
     ...security ? [`import { installSecurity } from ${JSON.stringify(ownModule(import.meta.url, "_internal/runtime/security"))}`] : [],
     "",
     "export default function viteHubRequestPolicyPlugin(nitroApp) {",
-    ...requestPolicy ? [`  installRequestPolicy(nitroApp, ${JSON.stringify(options)})`] : [],
+    `  installRequestPolicy(nitroApp, { ...${JSON.stringify(options)}, publicOrigin: !import.meta.dev })`,
     ...security ? [renderInstallSecurity(security)] : [],
     "}",
     "",
@@ -47,7 +50,7 @@ export function requestPolicyVitePlugin(host: ViteHubHost, options: { trustProxy
   const sameOriginWrites = options.sameOriginWrites
   const policy: RequestPolicyOptions = {
     trustProxy: options.trustProxy === true,
-    trustProxyAddress: options.trustProxy === true && host === "node",
+    trustProxyAddress: host === "node",
     sameOriginWrites: sameOriginWrites ? { exclude: sameOriginWrites === true ? [] : sameOriginWrites.exclude ?? [] } : false,
   }
   const headers = security?.headers ?? []
@@ -58,4 +61,28 @@ export function requestPolicyVitePlugin(host: ViteHubHost, options: { trustProxy
       if (command === "build" && headers.length > 0) nitro.modules = [...Array.isArray(nitro.modules) ? nitro.modules : [], securityHeadersNitroModule(headers)]
     },
   })
+}
+
+/**
+ * Declare `VITEHUB_TRUST_PROXY` in Server Env, so the Console Env page and `vitehub env` show it. The request policy
+ * reads the variable on each request, so `docker run -e VITEHUB_TRUST_PROXY=1` turns on proxy trust without a rebuild.
+ */
+export function trustProxyEnvPlugin(): Plugin {
+  return {
+    name: "vite-hub/trust-proxy-env",
+    enforce: "pre",
+    config: {
+      order: "pre",
+      handler(config) {
+        const trustProxy = env({
+          description: "Set to `1` or `true` when a proxy that you run ends TLS in front of the server, such as Caddy or nginx. The server then trusts its `X-Forwarded-Proto`, and on Node its `X-Forwarded-For`. Same as `vitehub({ trustProxy: true })`, without a rebuild.",
+          optional: true,
+          source: env.source("VITEHUB_TRUST_PROXY", { canonical: false }),
+        })
+        // SAFETY: hubEnv() reads this private key and applies the application's declarations over it.
+        const contributed = (config as typeof config & { [VITEHUB_ENV_SERVER]?: EnvRuntimeConfigOptions })[VITEHUB_ENV_SERVER]
+        Reflect.set(config, VITEHUB_ENV_SERVER, { ...contributed, vitehub: { trustProxy } })
+      },
+    },
+  }
 }

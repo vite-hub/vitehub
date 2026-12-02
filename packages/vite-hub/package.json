@@ -227,6 +227,11 @@
       "import": "./dist/browser/controllers/playwright.js",
       "default": "./dist/browser/controllers/playwright.js"
     },
+    "./browser/providers/cdp": {
+      "types": "./dist/browser/providers/cdp.d.ts",
+      "import": "./dist/browser/providers/cdp.js",
+      "default": "./dist/browser/providers/cdp.js"
+    },
     "./browser/providers/cloudflare": {
       "types": "./dist/browser/providers/cloudflare.d.ts",
       "import": "./dist/browser/providers/cloudflare.js",
@@ -696,6 +701,11 @@
       "types": "./dist/runtime/durability.d.ts",
       "import": "./dist/runtime/durability.js",
       "default": "./dist/runtime/durability.js"
+    },
+    "./runtime/event-loop": {
+      "types": "./dist/runtime/event-loop.d.ts",
+      "import": "./dist/runtime/event-loop.js",
+      "default": "./dist/runtime/event-loop.js"
     },
     "./sandbox": {
       "types": "./dist/sandbox.d.ts",
