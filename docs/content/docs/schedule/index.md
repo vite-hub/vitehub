@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-calendar-clock
 ---
 
-::product-hero{tagline="Run server code at set times. One file deploys as cron on your host." hosts="Cloudflare, Vercel, Netlify, Node, Docker"}
-  :hero-figure{name="schedule"}
+::product-hero{headline="Run server code on a recurring schedule." tagline="Define cron files in `server/schedules`, or start a cron-less file with `startSchedule()`." hosts="Cloudflare, Vercel, Netlify, Node, Docker"}
+  :landing-demo{name="schedule"}
 ::
 
 ::code-tree{feature="schedule"}
@@ -78,27 +78,32 @@ export default defineConfig({
 :::
 ::
 
+## Pick it when
+
+Pick Schedule for clock triggers. Pick Queue for background jobs, or Workflows for durable multi-step runs.
+
 ::product-features
   :::product-feature-item{title="One file per schedule" icon="i-lucide-file-code-2" to="/docs/schedule/configure#define-a-static-schedule"}
-  Create a file in `server/schedules`. The file name is the schedule name. Cron uses UTC unless you set `timeZone`.
+  Add a file in `server/schedules`. Cron uses UTC unless you set an IANA `timeZone` literal. Failed runs do not retry.
   :::
 
   :::product-feature-item{title="Test without waiting" icon="i-lucide-play-circle" to="/docs/schedule/configure#schedule-definition-options"}
-  Run a Static Schedule by hand with `vitehub schedule run` or from the Console, unless it sets `manual: false`.
+  In the dev server with Nitro, run static schedules with `vitehub schedule run` or the Console, unless `manual: false`.
   :::
 
-  :::product-feature-item{title="Uses the cron your host has" icon="i-lucide-cloud-cog" to="/docs/schedule/hosts#provider-output"}
-  On Cloudflare and Vercel, the build writes the host's cron settings.
+  :::product-feature-item{title="Start schedules from code" icon="i-lucide-calendar-clock" to="/docs/schedule/server-api#start-a-schedule-from-code"}
+  Omit `cron` and call `startSchedule()`. Needs persistent KV to survive restarts. Node and Cloudflare tested.
   :::
 
-  :::product-feature-item{title="Start a schedule from code" icon="i-lucide-calendar-clock" to="/docs/schedule/server-api#start-a-schedule-from-code"}
-  Leave out `cron`, then call `startSchedule()` with a time or a cron that your users pick. It survives restarts.
-  :::
-
-  :::product-feature-item{title="Run on your own server" icon="i-lucide-server" to="/docs/schedule/configure#configure-the-vite-integration"}
-  On Node, a long-running server process checks for due schedules each minute. Not for serverless hosts.
+  :::product-feature-item{title="Host cron or Node process" icon="i-lucide-cloud-cog" to="/docs/schedule/hosts#provider-output"}
+  Cloudflare and Vercel are live-tested; Vercel needs `CRON_SECRET`. Netlify and Deno are experimental. Node needs a long-running process.
   :::
 ::
+
+## Next
+
+- [Schedule your first task](/docs/schedule/get-started)
+- [Read the Schedule server API](/docs/schedule/server-api)
 
 ::agent-only{skill="schedule"}
 Use Schedule for recurring wakeups or static cron declarations. When users pick the time, such as reminders, define the Schedule without `cron` and call `startSchedule(name, { at | cron, timeZone, payload })` from `vite-hub/schedule`. A scheduled run should hand off to idempotent application or Agent work.

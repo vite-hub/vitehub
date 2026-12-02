@@ -237,3 +237,6 @@ export function syncRoute(name: string): string {
 
 /** The most mutations in one push. */
 export const syncPushLimit = 100
+
+/** The largest push body in bytes, 1 MiB. The client splits a longer queue into pushes below it. */
+export const syncPushBytes = 1024 * 1024

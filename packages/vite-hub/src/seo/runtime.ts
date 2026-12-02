@@ -1,6 +1,7 @@
 import { getStandardContext } from "@vite-hub/runtime"
 import { mergeSitemapUrls, renderRobots, renderSitemap, sitemapUrlLimit } from "@vite-hub/internal/sitemap"
 
+import { trailingSlashPath } from "../_internal/runtime/redirects.ts"
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 
 import type { SitemapUrl } from "@vite-hub/internal/sitemap"
@@ -25,6 +26,8 @@ export interface SitemapRouteOptions {
   pages: readonly string[]
   /** Path prefixes to leave out. */
   exclude: readonly string[]
+  /** The `redirects.trailingSlash` rule, when the build can apply it to page requests. */
+  trailingSlash?: "add" | "remove"
   /** Loads the default export of `server/sitemap.ts`. */
   app?: () => Promise<SitemapEntries>
   /** Loads the default export of `server/content.ts`. */
@@ -39,10 +42,12 @@ function siteOf(options: { site: string | null, base: string }, request: Request
   return `${options.site ?? new URL(request.url).origin}${options.base.replace(/\/+$/, "")}`
 }
 
-function excluded(loc: string, site: string, exclude: readonly string[]): boolean {
-  if (!exclude.length || !loc.startsWith(site)) return false
-  const path = loc.slice(site.length) || "/"
-  return exclude.some(prefix => path === prefix || path.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`))
+function normalizedPathname(pathname: string): string {
+  return pathname.replace(/%[\da-f]{2}/gi, escape => escape.toUpperCase())
+}
+
+function matchesPathPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`)
 }
 
 function isHttpUrl(value: string): boolean {
@@ -60,6 +65,24 @@ function appEntry(entry: SitemapEntry, site: string): SitemapUrl {
     throw viteHubErrorDiagnostics.SEO_SITEMAP_ENTRY_INVALID({ entry: JSON.stringify(entry) ?? String(entry) })
   }
   return { loc: loc.startsWith("/") ? `${site}${loc}` : loc, ...date ? { lastmod: date.toISOString() } : {} }
+}
+
+function sitemapPageFilter(site: string, { exclude, trailingSlash }: SitemapRouteOptions): (urls: readonly SitemapUrl[]) => readonly SitemapUrl[] {
+  if (!exclude.length && !trailingSlash) return urls => urls
+  const siteUrl = new URL(site)
+  const base = normalizedPathname(siteUrl.pathname).replace(/\/+$/, "")
+  const prefixes = exclude.map(prefix => normalizedPathname(new URL(`${siteUrl.origin}${prefix}`).pathname))
+  return urls => urls.flatMap(url => {
+    const parsed = URL.parse(url.loc)
+    if (!parsed || parsed.origin !== siteUrl.origin) return [url]
+    const pathname = normalizedPathname(parsed.pathname)
+    if (!matchesPathPrefix(pathname, base)) return [url]
+    const relativePath = pathname.slice(base.length) || "/"
+    if (prefixes.some(prefix => matchesPathPrefix(relativePath, prefix))) return []
+    if (!trailingSlash) return [url]
+    parsed.pathname = trailingSlashPath("GET", parsed.pathname, trailingSlash)
+    return [{ ...url, loc: parsed.href }]
+  })
 }
 
 /** Whether a request without a user may read the published Content, as `authorize` decides. */
@@ -88,11 +111,12 @@ export function defineSitemapRoute(options: SitemapRouteOptions): Fetchable {
           : [],
         options.app ? options.app().then(entries => typeof entries === "function" ? entries() : entries) : [],
       ])
+      const filterPages = sitemapPageFilter(site, options)
       const urls = mergeSitemapUrls(
-        options.pages.map(path => ({ loc: `${site}${path}` })),
-        contentUrls,
-        appEntries.map(entry => appEntry(entry, site)),
-      ).filter(url => !excluded(url.loc, site, options.exclude))
+        filterPages(options.pages.map(path => ({ loc: `${site}${path}` }))),
+        filterPages(contentUrls),
+        filterPages(appEntries.map(entry => appEntry(entry, site))),
+      )
       if (urls.length > sitemapUrlLimit) throw viteHubErrorDiagnostics.SEO_SITEMAP_TOO_LARGE({ count: urls.length, limit: sitemapUrlLimit })
       return new Response(renderSitemap(urls), {
         // An answer that left date work for after the response has the dates of the previous Content head.

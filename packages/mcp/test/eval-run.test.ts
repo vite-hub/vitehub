@@ -271,14 +271,17 @@ describe("runMcpEval", () => {
 
   it("passes a dry run with no cases and fails a model run with no cases", async () => {
     const dry = join(out, "no-cases")
-    const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases: [], models: { mock: docsModel() }, argv: ["--dry-run", "--out", dry] })
+    const model = docsModel()
+    const options = { server: { url: "https://docs.example.com/mcp" }, cases: [], models: { mock: model } }
+    const report = await runMcpEval({ ...options, argv: ["--dry-run", "--out", dry] })
 
     expect(report.problems).toEqual([])
     expect(report.exitCode).toBe(0)
-    expect(Object.keys(JSON.parse(await readFile(join(dry, "size.json"), "utf8")).tools).toSorted()).toEqual(["delete-page", "search-docs"])
-    const run = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases: [], models: { mock: docsModel() }, argv: [] })
+    expect(Object.keys(JSON.parse(await readFile(join(dry, "size.json"), "utf8")).tools).toSorted()).toEqual(["delete-page", "search-docs", "toString"])
+    const run = await runMcpEval({ ...options, argv: [] })
     expect(run.problems).toEqual(["No cases."])
     expect(run.exitCode).toBe(1)
+    expect(model.doGenerateCalls).toHaveLength(0)
   })
 
   it("keeps the result text only with --traces, and reads the run back", async () => {

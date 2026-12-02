@@ -591,6 +591,8 @@ Each page header has **Copy page**, **View as Markdown**, **Open in ChatGPT**, *
 
 [Content](/docs/content/seo#markdown-for-agents) serves these files from the same pages as the site, so a new page shows in each of them. `llms` adds text to `/llms.txt`: `details` goes under the site description, and `sections` adds sections of links before the page sections.
 
+When `github` is set, `/llms.txt`, `/llms-full.txt`, and the end of each `/raw/<page>.md` tell agents what to do when something does not work as written: tell the user, search the issues of the repository, and draft a new issue for the user to post. The agent does not post it, and it sends a suspected vulnerability to a private report instead of a public issue. `llms: { report: { url } }` names another tracker, and `llms: { report: false }` removes the text.
+
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ['vite-hub/docs/nuxt'],

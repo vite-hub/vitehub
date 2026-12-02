@@ -50,11 +50,12 @@ it("types Queue error codes", () => {
   expectTypeOf<QueueErrorCode>().toEqualTypeOf<
     | "QUEUE_PROVIDER_FAILED"
     | "QUEUE_PROVIDER_INVALID_RESPONSE"
+    | "QUEUE_TRANSACTION_DATABASE_MISMATCH"
     | "QUEUE_UNSUPPORTED_OPTION"
     | "RUNTIME_DURATION_INVALID"
   >()
   expectTypeOf<CloudflareQueueErrorCode>().toEqualTypeOf<"QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">()
-  expectTypeOf<VercelQueueErrorCode>().toEqualTypeOf<QueueErrorCode>()
+  expectTypeOf<VercelQueueErrorCode>().toEqualTypeOf<Exclude<QueueErrorCode, "QUEUE_TRANSACTION_DATABASE_MISMATCH">>()
 })
 
 it("types the codes of each method", () => {
@@ -107,7 +108,17 @@ it("checks dispatch against the selected Queue Definition", async () => {
   // @ts-expect-error `delaySeconds` is now `delay`.
   await sendQueue("welcome", { email: "ada@example.test" }, { delaySeconds: 60 })
   deferQueue("audit", { payload: "event", region: "business", id: "row-1" })
+  const tx = { _: { session: {} }, rollback: (): never => { throw new Error("rollback") } }
+  await sendQueue("welcome", { email: "ada@example.test" }, { transaction: tx })
+  // @ts-expect-error `deferQueue()` sends after the response, when the transaction has ended.
+  deferQueue("welcome", { email: "ada@example.test" }, { transaction: tx })
   const client = useQueue("welcome")
+  const batchOptions = { delay: "1m" as const, transaction: tx }
+  const batchItem = { body: { email: "ada@example.test" }, transaction: tx }
+  // @ts-expect-error Batch options cannot carry a transaction.
+  await client.sendBatch([{ body: batchItem.body }], batchOptions)
+  // @ts-expect-error Batch items cannot carry a transaction.
+  await client.sendBatch([batchItem])
   // @ts-expect-error ViteHub generates the message ID. Use `idempotencyKey` to deduplicate.
   await client.send({ email: "ada@example.test" }, { id: "job-1" })
   // @ts-expect-error Payload belongs to welcome, not audit.

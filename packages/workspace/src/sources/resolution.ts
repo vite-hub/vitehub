@@ -1,15 +1,16 @@
 import { ownSourceOption } from "./runtime-options.ts"
 import { createWorkspaceTools } from "../ai.ts"
 import { workspaceError } from "../core/errors.ts"
-import { normalizeWorkspacePath } from "../core/path.ts"
+import { normalizeWorkspacePath, readStoredFile } from "../core/path.ts"
 import { createWorkspaceHistory, createWorkspaceHistoryReader, forwardWorkspaceHistoryFiles, forwardWorkspaceHistoryMerge } from "../core/history.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
-import { appendWorkspaceFile, copyWorkspacePath } from "../fs-ops.ts"
+import { appendCondition, appendWorkspaceFile, copyWorkspacePath, type AppendWriteOptions } from "../fs-ops.ts"
 import { createBasicWorkspaceSession } from "../session/basic.ts"
 import { createMemoryWorkspaceStore } from "../storage/memory.ts"
 import { registerWorkspaceStoreAlias } from "../storage/identity.ts"
 import { forwardWorkspaceStoreTarget, provideWorkspaceStoreTarget, resolveWorkspaceStoreTarget } from "../storage/target.ts"
+import { attachWorkspaceReplacement, getWorkspaceReplacement, prepareWorkspaceReplacement } from "../storage/replacement.ts"
 import { createWorkspaceMetadataTarget, forwardWorkspaceMetadataTarget, resolveWorkspaceMetadataMutationTarget, resolveWorkspaceMetadataTarget, setWorkspaceMetadata, attachWorkspaceMetadataTarget, type WorkspaceMetadataTarget } from "../storage/metadata-target.ts"
 import { copyWorkspaceSourceMetadata, normalizeWorkspaceSource, normalizeWorkspaceSources, workspaceSourceRequestDescriptorPath } from "./config.ts"
 import { isInternalWorkspaceMetaKey } from "../storage/metadata-keys.ts"
@@ -219,7 +220,7 @@ function createOverlaySourceStore<Name extends WorkspaceName>(
     const stat = await workspace.fs.stat(path as never).catch(() => undefined)
     if (stat?.type === "directory") return
     return {
-      content: await workspace.fs.readFile(path as never, { encoding: "binary" } as never) as Uint8Array,
+      content: await readStoredFile(workspace.fs, path as never),
       mediaType: stat?.mediaType,
       metadata: stat?.metadata,
       path,
@@ -334,7 +335,7 @@ function createWritableFacadeStore(workspace: WritableWorkspaceFacade, sourceSyn
         const stat = await workspace.fs.stat(path as never)
         if (stat.type === "directory") return
         return {
-          content: await workspace.fs.readFile(path as never, { encoding: "binary" } as never) as Uint8Array,
+          content: await readStoredFile(workspace.fs, path as never),
           mediaType: stat.mediaType,
           metadata: stat.metadata,
           path,
@@ -662,10 +663,7 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
     // appendFile, copyPath, and movePath write through writeWorkspace, so each write gets its own grant.
     // The early checks below reject Source paths before any partial copy.
     const writeFs: WritableWorkspaceFacade<Name>["fs"] = attachWorkspaceSourceRequestExecution({
-      appendFile: async (path, content) => {
-        await sourceView.assertWritable(path)
-        await appendWorkspaceFile(writeWorkspace, path, content)
-      },
+      appendFile: async (path, content) => await appendWorkspaceFile(writeWorkspace, path, content),
       copyPath: async (from, to, options) => {
         await sourceView.assertWritable(to)
         await copyWorkspacePath(writeWorkspace, from, to, options?.overwrite)
@@ -694,7 +692,7 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
       },
       search: fs.search,
       stat: fs.stat,
-      writeFile: async (path, content, options) => {
+      writeFile: async (path, content, options?: AppendWriteOptions) => {
         const { input, result } = await writeWithPolicy({
           content,
           mediaType: options?.mediaType,
@@ -702,6 +700,14 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
           operation: "writeFile",
           path,
         }, async (next, grant) => {
+          if (options?.[appendCondition]) {
+            if (!selectedScopeCanRead(selectedWorkspaceScope, next.path)) {
+              throw workspaceError(`[vitehub] Cannot append to ${next.path}: this Source scope cannot read the path.`)
+            }
+            if (!canUseBase(next.path) && await workspace.fs.exists(next.path as never)) {
+              throw workspaceError(`[vitehub] Cannot append to ${next.path}: this Source view hides the backing file.`)
+            }
+          }
           const writeOptions = options === undefined && next.mediaType === undefined && next.metadata === undefined
             ? undefined
             : { ...options, mediaType: next.mediaType, metadata: next.metadata }
@@ -742,6 +748,19 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
       },
       writeFile: writeFs.writeFile,
     }, sourceRequestExecution)
+    const replaceBase = getWorkspaceReplacement(workspace.fs)
+    if (replaceBase) {
+      const replace = prepareWorkspaceReplacement({
+        name: resolvedDefinition.name,
+        policy: writePolicy,
+        stat: previousStat,
+        grant: sourceView.assertWritable,
+        check: sourceView.assertWritableCurrentPath,
+      }, replaceBase)
+      attachWorkspaceReplacement(writeWorkspace, replace)
+      attachWorkspaceReplacement(writeFs, replace)
+    }
+    forwardWorkspaceStoreTarget(workspace, writeWorkspace)
     const createWriteTools = (options?: WritableWorkspaceFacadeToolOptions) => createWorkspaceTools(writeWorkspace as never, {
       broadSearchPaths: options?.broadSearchPaths,
       cwd: options?.cwd,

@@ -6,6 +6,7 @@ import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { postgresConnectionUrl } from "./postgres-connection.ts"
 import { readPostgresEnvKey } from "./postgres-env.ts"
+import { trackPostgresTransactionScopes } from "./postgres-transaction.ts"
 import { keepOwnClient } from "./request-stats.ts"
 
 import type { AnyRelations } from "drizzle-orm"
@@ -30,10 +31,10 @@ export interface PostgresDriverClient<TRelations extends AnyRelations> {
 
 /**
  * Opens a client of one Postgres driver: postgres.js or node-postgres. Without `url`, the driver reads the PG*
- * environment variables. `requestScoped` is true inside a Cloudflare request, which limits concurrent connections.
+ * environment variables. Without `max`, the driver opens at most 10 connections.
  */
 export type PostgresDriverConnect = <TRelations extends AnyRelations>(
-  options: { relations: TRelations, requestScoped: boolean, url?: string },
+  options: { max?: number, relations: TRelations, url?: string },
 ) => PostgresDriverClient<TRelations>
 
 interface PostgresInstance<TRelations extends AnyRelations> {
@@ -59,6 +60,30 @@ export interface LocalPostgresDatabase<TRelations extends AnyRelations> {
   get: () => PostgresDrizzle<TRelations>
 }
 
+type OpenClient = Pick<PostgresDriverClient<AnyRelations>, "end">
+
+const sharedClients = new Set<OpenClient>()
+const closingClients = new WeakMap<OpenClient, Promise<void>>()
+
+function endSharedClient(client: OpenClient): Promise<void> {
+  let closing = closingClients.get(client)
+  if (!closing) {
+    closing = (async () => client.end())()
+      .then(() => {}, (error: unknown) => console.error("[vitehub] Failed to close a Postgres client.", error))
+      .finally(() => sharedClients.delete(client))
+    closingClients.set(client, closing)
+  }
+  return closing
+}
+
+/**
+ * Ends every Postgres client that this process opened outside a Cloudflare request: the Default and Named Databases,
+ * their read replicas, and clients that a new URL replaced. It opens no client. The Node server calls it when it stops.
+ */
+export function closePostgresClients(): Promise<void> {
+  return Promise.all([...sharedClients].map(endSharedClient)).then(() => {})
+}
+
 function readHyperdriveConnectionString(binding: unknown) {
   if (!binding || Object(binding) !== binding) return
   const connectionString: unknown = Reflect.get(Object(binding), "connectionString")
@@ -80,8 +105,9 @@ export function printPostgresWarning(notice: { message?: string, severity?: stri
  * A Cloudflare Hyperdrive binding takes precedence over `connection.url`. With `connection.replicas`, the database
  * comes from Drizzle's `withReplicas()`, and `db.$replica` reads from one replica. Hyperdrive has one origin, so it
  * skips the replicas, and so does the local database. Then `db.$replica` is the database itself. Inside a Cloudflare
- * request, each request gets its own client because Workers cannot reuse a socket across requests.
- * Outside a Cloudflare request, one client pool serves the process. Without any connection, `local` serves the queries.
+ * request, each request gets its own client because Workers cannot reuse a socket across requests. Cloudflare limits
+ * concurrent connections per request, so that client opens at most 5, and Hyperdrive pools the origin connections.
+ * Outside a Cloudflare request, one client pool serves the process, and `connection.max` limits each of its clients. Without any connection, `local` serves the queries.
  */
 export function createDriverPostgresDatabase<TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(
   connect: PostgresDriverConnect,
@@ -127,8 +153,11 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
   }
 
   function createInstance(connection: PostgresConnection, requestScoped: boolean): PostgresInstance<TRelations> {
-    const primary = connect<TRelations>({ relations, requestScoped, ...connection.url ? { url: connection.url } : {} })
-    const replicas = connection.replicas.map(url => connect<TRelations>({ relations, requestScoped, url }))
+    const max = requestScoped ? 5 : definition.connection?.max
+    const options = { relations, ...max === undefined ? {} : { max } }
+    const primary = connect<TRelations>({ ...options, ...connection.url ? { url: connection.url } : {} })
+    const replicas = connection.replicas.map(url => connect<TRelations>({ ...options, url }))
+    for (const { db } of [primary, ...replicas]) trackPostgresTransactionScopes(db)
     const [first, ...rest] = replicas.map(replica => replica.db)
     // `withReplicas()` inherits from the primary. Its own `$client` keeps the proxy from binding the driver client.
     const db = first ? keepOwnClient(withReplicas(primary.db, [first, ...rest]), Reflect.get(primary.db, "$client")) : primary.db
@@ -154,8 +183,8 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
     if (sharedInstance?.key === connection.key) return sharedInstance.db
     const previous = sharedInstance
     sharedInstance = createInstance(connection, false)
-    // end() lets queries that already started finish before it closes the superseded pools.
-    for (const client of previous?.clients ?? []) void client.end()
+    for (const client of sharedInstance.clients) sharedClients.add(client)
+    for (const client of previous?.clients ?? []) void endSharedClient(client)
     return sharedInstance.db
   }
 
