@@ -4,6 +4,7 @@ import type {
   AgentCapabilityDefinition,
   AgentChannelHistory,
   AgentChannelTriggerContext,
+  AgentDriver,
   AgentDurableChannelTriggerContext,
   AgentRuntimeConfig,
   AgentTriggerDefinition,
@@ -16,6 +17,7 @@ declare module "@vite-hub/channels" {
     instructions?: string
     /** Capabilities that the Agent gets only for Invocations that this Channel starts. */
     capabilities?: readonly AgentCapabilityDefinition[]
+    driver?: AgentDriver
     /** Past messages that `replayChannel()` sends through a trigger. */
     history?: AgentChannelHistory
   }

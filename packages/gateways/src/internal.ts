@@ -7,3 +7,4 @@ export { askAiGateway } from "./presets.ts"
 export { getPublicAiGatewayDiagnostic } from "./public-diagnostics.ts"
 
 export { isChatGPTGateway } from "./chatgpt.ts"
+export { aiGatewayKeyCoolDownMs, coolDownAiGatewayKey } from "./key-pool.ts"

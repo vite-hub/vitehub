@@ -176,6 +176,7 @@ function writeAgentInfo(context: AgentInfoCliContext, metadata: AgentInspectionM
     `Driver: ${agentInfoDriver(metadata.config)}`,
     ...(emulator ? [`AI emulator: ${emulator.url}`] : []),
     `Capacity: ${agentInfoCapacity(metadata.config)}`,
+    ...Object.entries(metadata.config?.channelDrivers ?? {}).map(([channel, driver]) => `Channel ${channel}: ${agentInfoDriver({ driver })}; capacity ${agentInfoCapacity({ driver })}`),
     ...(isExecutionAuthority(authority) ? agentInfoExecutionAuthority(authority) : ["Execution authority: unavailable"]),
     `Capabilities: ${plural(metadata.capabilities?.length || 0, "Capability", "Capabilities")} (${agentInfoNames(metadata.capabilities || [], "none")})`,
     `Tools: ${plural(metadata.tools?.length || 0, "tool")} (${agentInfoNames(metadata.tools || [], "none")})`,
