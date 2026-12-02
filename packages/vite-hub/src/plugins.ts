@@ -111,7 +111,7 @@ import type { WebContainerOptions } from "@vite-hub/web-container/vite"
 import type { WorkflowOptions } from "@vite-hub/workflow"
 import type { WorkspaceOptions } from "@vite-hub/workspace"
 import type { I18nOptions } from "@vite-hub/i18n"
-import type { PublicUrlConfig } from "@vite-hub/runtime"
+import type { Duration, PublicUrlConfig } from "@vite-hub/runtime"
 import type { QueueOptions } from "@vite-hub/queue"
 import type { Plugin, PluginOption, ResolvedConfig, UserConfig } from "vite"
 import type { DoctorPluginApi } from "vite-doctor/extension"
@@ -730,6 +730,12 @@ export interface ViteHubOptions {
    * `/robots.txt` that names it unless the app has its own. URLs start with `publicUrl`, else the request origin.
    */
   seo?: SeoOptions
+  /**
+   * Webhooks of `server/webhooks/` and member endpoints. `retention` sets how long finished deliveries stay in the
+   * Database: `{ sent: "7 days", dead: "30 days" }` by default. `sent` also covers cancelled and inbox deliveries, and
+   * `false` keeps that kind. Pending and sending deliveries always stay.
+   */
+  webhooks?: { retention?: { sent?: Duration | false, dead?: Duration | false } }
   workflow?: boolean | WorkflowOptions
   workspace?: boolean | WorkspaceOptions
 }
@@ -2141,6 +2147,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (ownerModules.webhooksVite) plugins.push(ownerModules.webhooksVite.hubWebhooks({
     database: Boolean(options.database),
     queue: Boolean(options.queue) && plan.services.queue.supported,
+    retention: options.webhooks?.retention,
     imports: {
       ...options.auth ? { auth: "#vitehub/auth/server" } : {},
       runtime: "vite-hub/webhooks/runtime",
