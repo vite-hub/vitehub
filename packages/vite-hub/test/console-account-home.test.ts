@@ -21,7 +21,7 @@ vi.mock("../src/console/runtime/client/project-session", () => ({
 }))
 
 const account = shallowRef<ConsoleAccount>()
-const { document } = new Window()
+const { document, Event } = new Window()
 let app: ReturnType<typeof createApp> | undefined
 
 function mount(projects: ConsoleAccountProject[]) {
