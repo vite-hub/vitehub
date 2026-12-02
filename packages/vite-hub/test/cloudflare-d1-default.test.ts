@@ -126,7 +126,10 @@ describe("Cloudflare Database without a D1 name", () => {
   }, 60_000)
 
   it("writes the resolved D1 binding into the Vite Agent journal", async () => {
-    const root = await project({ "server/databases/default.ts": sqliteDefinition })
+    const root = await project({
+      ".vitehub/provision.json": JSON.stringify({ cloudflare: { d1: { default: "d1-id" } } }),
+      "server/databases/default.ts": sqliteDefinition,
+    })
     await resolveConfig({ root, plugins: vitehub({ host: "cloudflare", env: false, agent: true, database: { migrateOnDeploy: true } }), logLevel: "silent" }, "build")
     await expect(readFile(join(root, ".vitehub/nitro/agent/invocations.mjs"), "utf8")).resolves.toContain('d1: { binding: "DB",')
   }, 60_000)

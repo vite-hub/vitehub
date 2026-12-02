@@ -301,7 +301,7 @@ describe("vitehub({ agent: { invocations } })", () => {
     try {
       const plugin = agentInvocationsPlugin({ agent: true, host: "node" })
       if (!plugin) throw new Error("Missing Agent Invocations plugin.")
-      const hook = plugin.config as (config: object, environment: object) => Promise<void>
+      const hook = (typeof plugin.config === "function" ? plugin.config : plugin.config?.handler) as (config: object, environment: object) => Promise<void>
       await hook({ root: buildRoot }, { command: "build", mode: "production" })
       const generated = await readFile(join(buildRoot, ".vitehub/nitro/agent/invocations.mjs"), "utf8")
       const moved = join(runtimeRoot, "server/invocations.mjs")
