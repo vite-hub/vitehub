@@ -408,7 +408,7 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
       inspect: () => sandboxTaskEnabled ? ({
         definitions: [{
           kind: 'sandbox-task',
-          label: 'Sandbox Tasks',
+          label: 'Sandbox tasks',
           list: () => {
             const sandboxTaskRoot = rootDir ?? resolvedConfig?.root ?? process.cwd()
             return inspectSandboxTaskDefinitions({ projectRoot: resolveViteHubProjectRoot(sandboxTaskRoot), rootDir: sandboxTaskRoot })

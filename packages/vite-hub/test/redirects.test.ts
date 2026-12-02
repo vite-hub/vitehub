@@ -57,14 +57,37 @@ describe("canonicalRedirect", () => {
 })
 
 describe("installRedirects", () => {
+  const visitor = (url: string) => Object.assign(new Request(url), { runtime: { name: "node" } })
+
   it("answers the redirect before the app runs", async () => {
     const seen: string[] = []
     const app = { fetch: (request: Request) => { seen.push(request.url); return new Response("app") } }
     installRedirects(app, policy({ host: "example.com" }))
-    const moved = await app.fetch(new Request("https://www.example.com/a"))
+    const moved = await app.fetch(visitor("https://www.example.com/a"))
     expect([moved.status, moved.headers.get("location")]).toEqual([301, "https://example.com/a"])
-    expect(await (await app.fetch(new Request("https://example.com/a"))).text()).toBe("app")
+    expect(await (await app.fetch(visitor("https://example.com/a"))).text()).toBe("app")
     expect(seen).toEqual(["https://example.com/a"])
+  })
+
+  it("keeps the path of a request that the app sends to itself while it answers a request", async () => {
+    const app: { fetch: (request: Request) => Response | Promise<Response> } = {
+      fetch: async (request: Request) => {
+        if (new URL(request.url).pathname === "/data") return new Response("data")
+        return new Response(await (await app.fetch(new Request("https://example.com/data"))).text())
+      },
+    }
+    installRedirects(app, policy({ host: "example.com", trailingSlash: "add" }))
+    expect(await (await app.fetch(visitor("https://example.com/report/"))).text()).toBe("data")
+    const moved = await app.fetch(visitor("https://example.com/data"))
+    expect([moved.status, moved.headers.get("location")]).toEqual([301, "https://example.com/data/"])
+  })
+
+  it("keeps the host and path of an in-process request outside HTTP handling", async () => {
+    const app = { fetch: (request: Request) => new Response(request.url) }
+    installRedirects(app, policy({ host: "example.com", trailingSlash: "add" }))
+    const result = await app.fetch(new Request("https://www.example.com/data"))
+    expect(result.status).toBe(200)
+    expect(await result.text()).toBe("https://www.example.com/data")
   })
 })
 

@@ -1,7 +1,7 @@
 import { signWebhook } from "@vite-hub/env"
 import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
-import { isWebhookDefinition } from "./define.ts"
+import { isWebhookDefinition, resolveWebhooksRetention } from "./define.ts"
 import { webhooksErrors } from "./errors.ts"
 import { memberBodyLabel, readString, sealedMemberBodyPrefix, serverEnv, unsealEndpoint, unsealWebhooksText } from "./sealing.ts"
 import { resolveWebhookUrl } from "./url-guard.ts"
@@ -9,7 +9,7 @@ import { resolveWebhookUrl } from "./url-guard.ts"
 import type { LookupAddress } from "node:dns"
 import type { Duration, Result, ResultError } from "@vite-hub/runtime"
 import type { RunFailedEvent } from "@vite-hub/runtime/internal/run-failed"
-import type { WebhookDefinition, WebhookEvent, WebhookSignature } from "./define.ts"
+import type { ResolvedWebhooksRetention, WebhookDefinition, WebhookEvent, WebhookSignature, WebhooksRetention } from "./define.ts"
 import type { ListWebhookDeliveriesOptions, MemberEndpoint, WebhookDelivery, WebhookDeliveryStore, WebhookEndpointStore, WebhooksDatabase } from "./database.ts"
 import type { SendWebhookErrorCode, WebhookDeliveryErrorCode } from "./errors.ts"
 import type { SendToMemberEndpointResult } from "./members.ts"
@@ -51,6 +51,8 @@ export interface InstallWebhooksOptions {
   endpoints?: WebhookEndpointStore
   /** The project-local key that the generated development registry reads. */
   developmentKey?: string
+  /** How long finished deliveries stay. Default: sent and cancelled ones 7 days, dead ones 30 days. */
+  retention?: WebhooksRetention
 }
 
 /** The webhooks of the running app. */
@@ -61,6 +63,7 @@ export interface InstalledWebhooks {
   endpoints: WebhookEndpointStore | undefined
   developmentKey: string | undefined
   resolveVerifiedOwner: InstallWebhooksOptions["resolveVerifiedOwner"]
+  retention: ResolvedWebhooksRetention
 }
 
 /** One webhook, as the CLI and the Console list it. It names the variables, never their values. */
@@ -108,7 +111,8 @@ export function installWebhooks(options: InstallWebhooksOptions): InstalledWebho
     }
     webhooks.set(name, definition)
   }
-  const installed: InstalledWebhooks = { webhooks, store: options.store, wake: options.wake, endpoints: options.endpoints, developmentKey: options.developmentKey, resolveVerifiedOwner: options.resolveVerifiedOwner }
+  const retention = resolveWebhooksRetention(options.retention)
+  const installed: InstalledWebhooks = { webhooks, store: options.store, wake: options.wake, endpoints: options.endpoints, developmentKey: options.developmentKey, resolveVerifiedOwner: options.resolveVerifiedOwner, retention }
   Reflect.set(globalThis, installedKey, installed)
   if (!Reflect.get(globalThis, listenerKey)) Reflect.set(globalThis, listenerKey, onRunFailed(sendRunFailed))
   return installed
@@ -216,10 +220,34 @@ export function ownsMemberEndpoint(endpoint: Pick<MemberEndpoint, "owner" | "own
 }
 
 /**
+ * Claims a member delivery and posts it now, or keeps it for the inbox when `target` is `undefined`. When the app has a
+ * Queue, the delivery also gets a wake, as `sendWebhook()` does. So a delivery that a stopped server left in `sending`
+ * is posted again once its claim ends, and a failed post is tried again: its status is `"pending"`. Without Queue, a
+ * failed post is `"failed"`. A new delivery gets its wake before the claim, so a stop at any later point leaves one.
+ * With `takeOver`, it claims a `sending` delivery only when a stopped server left it, and wakes only after it wins.
+ */
+export async function deliverMemberDelivery(installed: InstalledWebhooks, delivery: { id: string, revision: number, webhook: string }, target: EndpointTarget | undefined, options: { takeOver?: boolean } = {}): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
+  const { store } = installed
+  const wakeQueue = async () => target && installed.wake ? await wake(installed, delivery, webhookTimeoutMs) : undefined
+  let wakeError = options.takeOver ? undefined : await wakeQueue()
+  const now = Date.now()
+  const claim = options.takeOver
+    ? await store.claimExpired?.(delivery.id, delivery.revision, now, now - claimLeaseMs)
+    : await store.claim(delivery.id, delivery.revision, now, 0)
+  if (!claim) return [undefined, { id: delivery.id, status: "pending" }]
+  if (options.takeOver) wakeError = await wakeQueue()
+  return postMemberClaim(installed, claim, target, async () => wakeError)
+}
+
+/**
  * Posts a claimed member delivery now, or keeps it for the inbox when `target` is `undefined`. A failed post is tried
  * again through the Queue when the app has one, so its status is `"pending"`; without Queue it is `"failed"`.
  */
 export async function deliverMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, target: EndpointTarget | undefined): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
+  return postMemberClaim(installed, claim, target, () => wake(installed, claim, webhookTimeoutMs))
+}
+
+async function postMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, target: EndpointTarget | undefined, wakeRetry: () => Promise<WakeError | undefined>): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
   const { store } = installed
   if (!target) {
     await store.sent(claim, { status: null, error: null }, Date.now())
@@ -231,7 +259,7 @@ export async function deliverMemberClaim(installed: InstalledWebhooks, claim: We
     return [undefined, { id: claim.id, status: "sent" }]
   }
   const retry = installed.wake !== undefined && !result.final
-  const wakeError = retry ? await wake(installed, claim, webhookTimeoutMs) : undefined
+  const wakeError = retry ? await wakeRetry() : undefined
   const state = await store.failed(claim, { status: result.status, error: result.failure }, Date.now(), !retry || wakeError !== undefined)
   if (wakeError) return [wakeError, undefined]
   return [undefined, { id: claim.id, status: state === "pending" ? "pending" : "failed" }]
@@ -306,6 +334,26 @@ export async function testWebhook(name: string, options: { body?: unknown } = {}
   return enqueue(name, options.body === undefined ? { test: true, webhook: name } : options.body, { event: webhookTestEvent, key: null, delayMs: 0 })
 }
 
+/** How many finished deliveries one wake or one member send deletes at most. */
+export const webhookPruneBatch = 100
+
+/**
+ * Deletes one batch of finished deliveries that are older than the retention. Each wake of the Queue and each member
+ * send runs it, so the table stops growing: every delivery gets at least one wake or send, and each deletes up to
+ * `webhookPruneBatch` old rows. A failure is logged and does not stop the delivery.
+ */
+export async function pruneWebhookDeliveries(installed: InstalledWebhooks, now = Date.now()): Promise<number> {
+  const { sentMs, deadMs } = installed.retention
+  if (sentMs === null && deadMs === null) return 0
+  try {
+    return await installed.store.prune({ sentBefore: sentMs === null ? null : now - sentMs, deadBefore: deadMs === null ? null : now - deadMs, limit: webhookPruneBatch })
+  }
+  catch (error) {
+    console.error("[vitehub] Webhooks did not delete old deliveries.", error)
+    return 0
+  }
+}
+
 function isWake(value: unknown): value is WebhookWake {
   return typeof value === "object" && value !== null
     && typeof Reflect.get(value, "id") === "string" && Number.isInteger(Reflect.get(value, "revision"))
@@ -331,11 +379,13 @@ export async function deliverWebhookWake(payload: unknown): Promise<void> {
   const installed = requireInstalled()
   const { store } = installed
   const now = Date.now()
+  await pruneWebhookDeliveries(installed, now)
   const claim = await store.claim(payload.id, payload.revision, now, now - claimLeaseMs)
   if (!claim) {
     const current = await store.get(payload.id)
-    if (current?.revision === payload.revision && current.state === "sending") {
-      const error = await wake(installed, current, current.updatedAt + claimLeaseMs + 1 - Date.now())
+    if (current?.revision === payload.revision && (current.state === "sending" || current.state === "pending")) {
+      const next = current.state === "sending" ? current.updatedAt + claimLeaseMs + 1 : current.dueAt
+      const error = await wake(installed, current, next - Date.now())
       if (error) throw error
     }
     return
@@ -597,10 +647,7 @@ async function redeliverToMember(installed: InstalledWebhooks, source: WebhookDe
   }
   const now = Date.now()
   const recorded = await installed.store.record({ id: createDeliveryId(), webhook: source.webhook, owner: endpoint.owner, key: null, event: source.event, body: JSON.stringify(source.body), count: source.count, dueAt: now, now })
-  // `0` claims only a pending delivery, never one that another server is sending.
-  const claim = await installed.store.claim(recorded.id, recorded.revision, now, 0)
-  if (!claim) return { id: recorded.id, status: "pending" }
-  const [wakeError, result] = await deliverMemberClaim(installed, claim, target)
+  const [wakeError, result] = await deliverMemberDelivery(installed, { ...recorded, webhook: source.webhook }, target)
   if (wakeError) throw wakeError
   return result
 }

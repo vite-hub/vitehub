@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { discoverDatabaseDefinitions, readStaticDatabaseSchema, resolveDBViteConfig } from "../src/config.ts"
 import { resolveConfigValue } from "../src/config-value.ts"
-import { resolveCloudflareD1Bindings, resolveRuntimeCloudflareConfig } from "../src/internal/cloudflare.ts"
+import { resolveCloudflareD1Bindings } from "../src/internal/cloudflare.ts"
+import { resolveRuntimeCloudflareConfig } from "../src/internal/cloudflare-config.ts"
 import { renderDatabaseConfigExpression } from "../src/internal/runtime-config-expression.ts"
 import { runtimeConfig } from "../src/runtime/definition-config.ts"
 
@@ -405,7 +406,10 @@ describe("resolveDBViteConfig", () => {
 
     expect(resolved.databases.default.cloudflare?.databaseId).toBe(value)
     expect(resolved.definitionDefaults.cloudflareProjections.default?.resource).toBe("configured")
-    expect(resolveCloudflareD1Bindings(resolved).d1Databases.map(binding => binding.database_id)).toEqual(value.trim() ? [value] : [])
+    const bindings = resolveCloudflareD1Bindings(resolved).d1Databases
+    expect(bindings).toMatchObject([{ binding: "DB", database_name: "application-db" }])
+    if (value.trim()) expect(bindings[0]?.database_id).toBe(value)
+    else expect(bindings[0]).not.toHaveProperty("database_id")
   })
 
   it.each([
@@ -436,7 +440,10 @@ describe("resolveDBViteConfig", () => {
       const databaseId = resolved.databases.default.cloudflare?.databaseId
 
       expect(resolveConfigValue(databaseId)).toBe(value)
-      expect(resolved.definitionDefaults.cloudflareProjections.default?.binding).toBeUndefined()
+      expect(resolved.definitionDefaults.cloudflareProjections.default?.binding).toBe("DB")
+      const bindings = resolveCloudflareD1Bindings(resolved).d1Databases
+      expect(bindings).toMatchObject([{ binding: "DB", database_name: "application-db" }])
+      expect(bindings[0]).not.toHaveProperty("database_id")
       process.env.VITEHUB_TEST_ESCAPED_D1_ID = "runtime-id"
       expect(resolveConfigValue(databaseId)).toBe("runtime-id")
     }

@@ -108,6 +108,10 @@ pnpm vitehub database generate --hints '[{"type":"rename","kind":"column","from"
 
 `--hints` takes Drizzle Kit's hints array, and `--hints-file <file>` reads it from a file. SQLite ids also start with `public`. ViteHub never picks an answer.
 
+### Tables that ViteHub owns
+
+ViteHub packages name their tables `vitehub_<name>`, and some create them with their own SQL, such as the sends of [Comments](/docs/comments/send). When the migration history has a `vitehub_` table that your Definitions do not declare, `generate` keeps it out of the diff: it writes no `DROP` or `ALTER` for it, and does not offer it as the old name of a rename. The migration history still records the table. To remove such a table, use `generate --custom --schema-snapshot`, then write the `DROP TABLE` in the migration. `--schema-snapshot` records the current Definitions without automatic table protection, so keep every table you intend to retain in those Definitions for this command.
+
 ### Upgrade to Drizzle 1.0
 
 Install `drizzle-orm@1.0.0-rc.6` and `drizzle-kit@1.0.0-rc.6`. Four things change:
@@ -298,6 +302,7 @@ The build writes this deploy command to `.output/nitro.json`, one apply per D1 b
 npx wrangler d1 migrations apply DB --remote --config ./server/wrangler.json && npx wrangler deploy --config ./server/wrangler.json
 ```
 
+- **First deploy.** You can turn on `migrateOnDeploy` before the D1 database exists. `vitehub deploy` creates the database first, then the build adds the migration steps.
 - `vitehub deploy` runs this shape only, never prompts, and stops if a migration fails. Without the option, it stops with [`SETUP_DEPLOY_D1_MIGRATIONS_PENDING`](/docs/cli/diagnostics/setup_deploy_d1_migrations_pending).
 - `nitro deploy --prebuilt` and [Workers Builds](/docs/frameworks-hosts/cloudflare#workers-builds) ignore `nitro.json`. Put the migrate steps first yourself.
 - Wrangler records files in `d1_migrations`, which `migrate` reads too.

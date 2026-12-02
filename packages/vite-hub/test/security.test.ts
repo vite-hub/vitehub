@@ -169,7 +169,7 @@ describe("generated output", () => {
     const dev = /import\.meta\.dev \? (\[.*?\]) :/.exec(code)![1]!
     expect(dev).not.toContain("Strict-Transport-Security")
     expect(dev).toContain("X-Content-Type-Options")
-    expect(renderRequestPolicyNitroPlugin({ trustProxy: false, sameOriginWrites: false }, resolveSecurityPolicy({}))).not.toContain("request-policy")
+    expect(renderRequestPolicyNitroPlugin({ trustProxy: false, sameOriginWrites: false }, resolveSecurityPolicy({}))).toContain(`installRequestPolicy(nitroApp, { ...{"trustProxy":false,"sameOriginWrites":false}, publicOrigin: !import.meta.dev })`)
   })
 
   it("installs nothing in development with only the default headers", () => {
