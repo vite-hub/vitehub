@@ -1,6 +1,6 @@
 import { readFile, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
-import { dirname, resolve } from "node:path"
+import { dirname, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
@@ -8,7 +8,7 @@ import { databaseDurabilityUrl } from "./durability.ts"
 import { writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { getHostingProvider, resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
 import { contributeProviderRuntime, createProviderDeploymentOutputGenerationState, resetProviderOutputRuntime, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
-import { createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, markViteConfigPlugin, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { contributeServerEnv, createNoExternalAddition, deferServerEnv, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, markViteConfigPlugin, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { normalize } from "pathe"
 import { computePackageDir, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 import { wasmSqliteTraceDeps } from "@vite-hub/internal/runtime/sqlite-wasm"
@@ -16,17 +16,19 @@ import { isWebContainer } from "@vite-hub/web-container/env"
 
 import { createDbCliContributor } from "./cli.ts"
 import { databaseDeploymentEnv } from "./deployment-env.ts"
+import { databaseServerEnv } from "./server-env.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 import { collectDatabaseContributions } from "./contributions.ts"
 import { cloudflareOptions, mergeCloudflareD1Bindings, mergeCloudflareHyperdriveBindings, resolveCloudflareD1Bindings, resolveCloudflareHyperdriveBindings } from "./internal/cloudflare.ts"
-import { collapseGeneratedWranglerD1Bindings } from "./internal/wrangler-output.ts"
+import { assertD1MigrationTargets, collapseGeneratedWranglerD1Bindings, writeManagedD1Bindings } from "./internal/wrangler-output.ts"
 import { copyD1MigrationFiles } from "./internal/d1-migrations.ts"
 import { libsqlStartupRule } from "./internal/bundle-startup.ts"
 import { resolveDBViteConfig, serializeGeneratedRegistry } from "./config.ts"
 import { removeGeneratedDatabaseTypes, writeGeneratedDatabaseArtifacts } from "./internal/generated.ts"
 import { pgliteDatabases, renderDatabaseConfigExpression, renderPostgresDatabaseExpression, renderPostgresRuntimeImports, usesD1ReadReplication, usesPostgres, usesSqlite } from "./internal/runtime-config-expression.ts"
-import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, dbPackageName, supportsHostedDatabaseRuntime, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
+import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, dbPackageName, supportsHostedDatabaseRuntime, usesLongRunningServerEntry, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
+import { assertDrizzlePostgresHost, DRIZZLE_POSTGRES_NODE_ENTRY_AND_TRANSPORT, drizzlePostgresDatabases, keepDrizzlePostgresTransport } from "./internal/drizzle-postgres.ts"
 import { migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy } from "./internal/migrate-on-deploy.ts"
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
@@ -120,6 +122,7 @@ interface DatabaseNitroHost {
     cloudflare?: { wrangler?: { d1_databases?: unknown, hyperdrive?: unknown, compatibility_flags?: unknown } }
     commands?: Record<string, unknown>
     dev?: boolean
+    entry?: string
     handlers?: Array<{ handler: string, middleware?: boolean, route?: string }>
     output: { dir?: string, serverDir: string }
     plugins?: string[]
@@ -327,6 +330,8 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   let updateMigrateOnDeploy: (() => void) | undefined
   let nitroOptions: DatabaseNitroHost["options"] | undefined
   let nitroMigrations: Array<{ binding: string, source: string, target: string }> = []
+  let missingD1Ids: string[] = []
+  let managedD1Bindings: ReturnType<typeof resolveCloudflareD1Bindings>["d1Databases"] = []
   let providerOutput: ProviderOutputCatalog | undefined
   const siblingRuntimeGenerations = createProviderDeploymentOutputGenerationState()
   let resolved: ResolvedConfig | undefined
@@ -350,20 +355,18 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     return database && database.driver === "cloudflare" ? database.readReplication : undefined
   }
 
-  function databaseRoot() {
-    const database = resolvedOptions()
-    return resolve(resolved?.root ?? process.cwd(), database && "projectRoot" in database ? database.projectRoot ?? "." : ".")
+  function databaseRoot(database = resolvedOptions(), viteRoot = resolved?.root ?? process.cwd()) {
+    return resolve(viteRoot, database && "projectRoot" in database ? database.projectRoot ?? "." : ".")
   }
 
-  function databaseServerDirs() {
-    const database = resolvedOptions()
+  function databaseServerDirs(database = resolvedOptions(), root = databaseRoot(database)) {
     // The Database Nuxt bridge pins `projectRoot` and forwards the server directories of the application and its layers.
     if (database && "nuxtServerDirs" in database) {
       // SAFETY: Only the Database Nuxt bridge sets `nuxtServerDirs`, and it always sets a string array.
       return (database as NuxtDatabaseViteOptions).nuxtServerDirs
     }
     return database && "projectRoot" in database && database.projectRoot !== undefined
-      ? [resolve(databaseRoot(), "server")]
+      ? [resolve(root, "server")]
       : serverDirs
   }
 
@@ -418,6 +421,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     installNitroPostgresRequestScope()
     installNitroRequestStats()
     installNitroMigrateOnStart()
+    installNitroPostgresShutdown()
     updateMigrateOnDeploy?.()
   }
 
@@ -441,7 +445,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     })
     const config = runtimeConfig
     const root = databaseRoot()
-    const schemaOptions = tableNameOptions(options.strict)
+    const schemaOptions = { ...tableNameOptions(options.strict), dev: resolved.command === "serve" }
     // Keep all shared artifact writes in order, including removal when Database is disabled. A failed generation
     // still rejects its waiting imports, but must not prevent a later refresh from recovering.
     generatedArtifacts = generatedArtifacts.catch(() => {}).then(() => config
@@ -455,29 +459,42 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   // Wrangler resolves `migrations_dir` from that file, so migration SQL is copied beside it.
   function mergeNitroCloudflareD1Bindings() {
     if (!nitroOptions || !runtimeConfig || getHostingProvider(nitroOptions.preset) !== "cloudflare") return
+    const database = resolvedOptions()
+    if (database && "nuxtHostResource" in database) return
     const hyperdrive = resolveCloudflareHyperdriveBindings(runtimeConfig)
     if (hyperdrive.length) {
       const wrangler = (nitroOptions.cloudflare ??= {}).wrangler ??= {}
       wrangler.hyperdrive = mergeCloudflareHyperdriveBindings(wrangler.hyperdrive, hyperdrive)
     }
-    const { d1Databases } = resolveCloudflareD1Bindings(runtimeConfig, { provisionState: readProvisionStateSync(resolved?.root ?? process.cwd()) })
+    const { d1Databases, missingDatabaseIds } = resolveCloudflareD1Bindings(runtimeConfig, { provisionState: readProvisionStateSync(resolved?.root ?? process.cwd()) })
+    missingD1Ids = missingDatabaseIds
+    managedD1Bindings = d1Databases
     if (!d1Databases.length) return
     const bindings = d1Databases.map(binding => binding.migrations_dir
       ? { ...binding, migrations_dir: `${NITRO_MIGRATIONS_DIR}/${binding.binding}` }
       : binding)
-    nitroMigrations = d1Databases.flatMap(binding => binding.migrations_dir
-      ? [{ binding: binding.binding, source: resolve(databaseRoot(), binding.migrations_dir), target: `${NITRO_MIGRATIONS_DIR}/${binding.binding}` }]
-      : [])
     const wrangler = (nitroOptions.cloudflare ??= {}).wrangler ??= {}
-    wrangler.d1_databases = mergeCloudflareD1Bindings(wrangler.d1_databases, bindings)
+    const merged = mergeCloudflareD1Bindings(wrangler.d1_databases, bindings)
+    const sources = new Map(d1Databases.map(binding => [binding.binding, binding.migrations_dir]))
+    nitroMigrations = merged.flatMap(({ binding, migrations_dir: target }) => {
+      const source = sources.get(binding)
+      return source && target ? [{ binding, source: resolve(databaseRoot(), source), target }] : []
+    })
+    assertD1MigrationTargets(merged, nitroMigrations.map(item => item.target))
+    wrangler.d1_databases = merged
+  }
+
+  function writeNitroModule(file: string, source: string) {
+    const path = resolve(databaseRoot(), file)
+    writeFileIfChangedSync(path, source)
+    return path.split(sep).join("/")
   }
 
   // Workers reuse the env object across requests. This middleware gives each request its own scope,
   // so the Postgres runtime creates one client per request.
   function installNitroPostgresRequestScope() {
     if (!nitroOptions || !runtimeConfig || !(usesPostgres(runtimeConfig) || usesD1ReadReplication(runtimeConfig)) || getHostingProvider(nitroOptions.preset) !== "cloudflare") return
-    const handler = resolve(databaseRoot(), NITRO_REQUEST_SCOPE_MIDDLEWARE)
-    writeFileIfChangedSync(handler, renderNitroRequestScopeMiddleware())
+    const handler = writeNitroModule(NITRO_REQUEST_SCOPE_MIDDLEWARE, renderNitroRequestScopeMiddleware())
     const handlers = nitroOptions.handlers ??= []
     if (!handlers.some(item => item.handler === handler)) handlers.unshift({ handler, middleware: true, route: "/**" })
   }
@@ -485,14 +502,13 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   // Each request's database calls go on its evlog wide event (`database`), whatever the host.
   function installNitroRequestStats() {
     if (!nitroOptions || !runtimeConfig) return
-    const handler = resolve(databaseRoot(), NITRO_REQUEST_STATS_MIDDLEWARE)
     if (getHostingProvider(nitroOptions.preset) === "cloudflare") {
       const wrangler = (nitroOptions.cloudflare ??= {}).wrangler ??= {}
       const flags = Array.isArray(wrangler.compatibility_flags) ? [...wrangler.compatibility_flags] : []
       if (!flags.includes("nodejs_als")) flags.push("nodejs_als")
       wrangler.compatibility_flags = flags
     }
-    writeFileIfChangedSync(handler, renderNitroRequestStatsMiddleware())
+    const handler = writeNitroModule(NITRO_REQUEST_STATS_MIDDLEWARE, renderNitroRequestStatsMiddleware())
     const handlers = nitroOptions.handlers ??= []
     if (!handlers.some(item => item.handler === handler)) handlers.unshift({ handler, middleware: true, route: "/**" })
   }
@@ -508,8 +524,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   // package without the app's Databases. Loading the registry through Vite at startup shares its Databases with that copy.
   function installNitroDevRegistry() {
     if (!nitroOptions?.dev || !runtimeConfig) return
-    const plugin = resolve(databaseRoot(), NITRO_DEV_REGISTRY_PLUGIN)
-    writeFileIfChangedSync(plugin, "import \"@vite-hub/database/runtime/registry\"\n\nexport default function viteHubDatabaseDevRegistry() {}\n")
+    const plugin = writeNitroModule(NITRO_DEV_REGISTRY_PLUGIN, "import \"@vite-hub/database/runtime/registry\"\n\nexport default function viteHubDatabaseDevRegistry() {}\n")
     const plugins = nitroOptions.plugins ??= []
     if (!plugins.includes(plugin)) plugins.push(plugin)
   }
@@ -533,8 +548,15 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       runtimeImport: resolveRuntimeModule(packageDir, "runtime/migrate-on-start"),
     })
     if (!source) return
-    const plugin = resolve(databaseRoot(), migrateOnStartPluginFile)
-    writeFileIfChangedSync(plugin, source)
+    const plugin = writeNitroModule(migrateOnStartPluginFile, source)
+    const plugins = nitroOptions.plugins ??= []
+    if (!plugins.includes(plugin)) plugins.push(plugin)
+  }
+
+  function installNitroPostgresShutdown() {
+    const database = resolvedOptions()
+    if (!nitroOptions || !usesLongRunningServerEntry(nitroOptions) || !runtimeConfig || !usesPostgres(runtimeConfig) || (database && "nuxtHostResource" in database)) return
+    const plugin = resolveRuntimeModule(computePackageDir(import.meta.url), "runtime/postgres-shutdown")
     const plugins = nitroOptions.plugins ??= []
     if (!plugins.includes(plugin)) plugins.push(plugin)
   }
@@ -573,21 +595,33 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
         installNitroRequestStats()
         installNitroDevRegistry()
         installNitroMigrateOnStart()
+        installNitroPostgresShutdown()
         // Keep the feature hook surface when Nitro augments Vite's Plugin type.
         const hooks: DatabaseNitroHooks = nitro.hooks
         updateMigrateOnDeploy = installMigrateOnDeploy({ hooks, options: nitro.options }, () => {
           const database = resolvedOptions()
           // In Nuxt the Database module installs it.
           if (!database || !database.migrateOnDeploy || "nuxtHostResource" in database || !runtimeConfig) return
-          return { bindings: nitroMigrations.map(item => item.binding), config: runtimeConfig }
+          return {
+            bindings: nitroMigrations.map(item => item.binding),
+            config: runtimeConfig,
+            discovery: resolved != null && Reflect.get(resolved, "vitehubCliDiscovery") === true,
+            missingD1Ids,
+          }
         })
         hooks.hook("vitehub:bundle:rules", (rules) => {
           const rule = libsqlStartupRule(runtimeConfig, nitro.options.preset)
           if (rule) rules.push(rule)
         })
         hooks.hook("compiled", async () => {
-          await copyNitroMigrations(nitro.options.output.serverDir)
-          if (nitroOptions && getHostingProvider(nitroOptions.preset) === "cloudflare") await collapseGeneratedWranglerD1Bindings(nitro.options.output.serverDir)
+          const database = resolvedOptions()
+          if (database && "nuxtHostResource" in database) return
+          const { serverDir } = nitro.options.output
+          if (nitroOptions && getHostingProvider(nitroOptions.preset) === "cloudflare") {
+            await collapseGeneratedWranglerD1Bindings(serverDir, nitroMigrations.map(item => item.target))
+            await writeManagedD1Bindings(serverDir, managedD1Bindings)
+          }
+          await copyNitroMigrations(serverDir)
         })
       },
     },
@@ -638,6 +672,20 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       handler(config, env) {
         markViteConfigPlugin(env, DB_VITE_PLUGIN_NAME)
         serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
+        deferServerEnv(config, application => {
+          const database = getResolvedFeatureOptions<DatabaseOptions>(application, "database") ?? options
+          if (database === false) return
+          const root = databaseRoot(database, application.root ?? process.cwd())
+          const implicitDefault = !(database && "nuxtHostResource" in database)
+          let definitions: ResolvedDBViteConfig | undefined
+          try {
+            definitions = resolveDBViteConfig(database, root, { implicitDefault, provisionState: {}, serverDirs: databaseServerDirs(database, root) })
+          }
+          catch {
+          }
+          const nitro = (application as { nitro?: DatabaseNitroHost["options"] }).nitro
+          contributeServerEnv(application, "database", databaseServerEnv(definitions, getDeploymentHost(application) ?? resolveHost({ nitro }), nitro?.cloudflare?.wrangler?.hyperdrive))
+        })
       },
     },
     configResolved(config) {
@@ -663,6 +711,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       // and a local file. Under Nuxt the module checks this, where it can see an alias that the app sets.
       if (resolved && runtimeConfig && !(database && "nuxtHostResource" in database) && !shouldSkipViteProviderBuild(resolved.command)) {
         const provider = resolveHostedProvider(resolved, nitroOptions)
+        assertDrizzlePostgresHost(runtimeConfig, provider)
         if (provider === "cloudflare") {
           const { unresolved } = resolveCloudflareD1Bindings(runtimeConfig, { provisionState: readProvisionStateSync(resolved.root) })
           assertDefinitionD1Resources(runtimeConfig, contributions, unresolved.map(binding => binding.database))
@@ -761,9 +810,10 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       },
     },
     transform: {
-      filter: { id: /(?:^|[\\/])(?:@vite-hub[\\/]database|database)[\\/]dist[\\/]runtime[\\/]registry\.js$/ },
+      filter: { id: [/(?:^|[\\/])(?:@vite-hub[\\/]database|database)[\\/]dist[\\/]runtime[\\/]registry\.js$/, DRIZZLE_POSTGRES_NODE_ENTRY_AND_TRANSPORT] },
       handler(code, id) {
         if (DB_REGISTRY_ENTRY_PATTERN.test(normalize(id))) return rewriteRegistryVirtualImports(code)
+        if (resolved?.command === "build" && runtimeConfig && drizzlePostgresDatabases(runtimeConfig).length && DRIZZLE_POSTGRES_NODE_ENTRY_AND_TRANSPORT.test(id)) return keepDrizzlePostgresTransport(code)
       },
     },
     load: {

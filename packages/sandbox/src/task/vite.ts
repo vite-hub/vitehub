@@ -1,5 +1,5 @@
 import { ensureGeneratedDir } from '@vite-hub/internal/build/paths'
-import { createNoExternalAddition, getResolvedFeatureOptions, hasNitroConfigContext, isServerEnvironment, resolveViteHubProjectRoot } from '@vite-hub/internal/build/vite'
+import { contributeServerEnv, createNoExternalAddition, getResolvedFeatureOptions, hasNitroConfigContext, isServerEnvironment, resolveViteHubProjectRoot } from '@vite-hub/internal/build/vite'
 import { reportViteHubHint, startViteHubHints } from '@vite-hub/internal/hints'
 import { getHostingProvider } from '@vite-hub/internal/hosting'
 import { isPlainObject, isPlainRecord } from '@vite-hub/internal/object'
@@ -23,6 +23,7 @@ import { readSandboxTaskRuntimeGeneration } from './internal/runtime-generation'
 import { inspectSandboxTaskDefinitions, inspectSandboxTaskResources, type SandboxTaskResourceInspectionOptions } from './inspect'
 import { sandboxDeploymentEnv } from './deployment-env'
 import { lacksVercelCredentialsAtBuild } from './vercel-credentials'
+import { sandboxServerEnv } from './server-env'
 import type { DeploymentEnvContribution } from '@vite-hub/internal/build/deployment-plan-output'
 import type { ViteHubInspectionPluginMetadata } from '@vite-hub/internal/inspect'
 import type { Alias, ConfigEnv, DevEnvironment, Plugin, ResolvedConfig } from 'vite'
@@ -407,7 +408,7 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
       inspect: () => sandboxTaskEnabled ? ({
         definitions: [{
           kind: 'sandbox-task',
-          label: 'Sandbox Tasks',
+          label: 'Sandbox tasks',
           list: () => {
             const sandboxTaskRoot = rootDir ?? resolvedConfig?.root ?? process.cwd()
             return inspectSandboxTaskDefinitions({ projectRoot: resolveViteHubProjectRoot(sandboxTaskRoot), rootDir: sandboxTaskRoot })
@@ -429,6 +430,8 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
       definitions = prepared.definitions
       rootDir = prepared.rootDir
       selectedProvider = prepared.provider
+      if (sandboxTaskEnabled && definitions.length)
+        contributeServerEnv(config, 'sandbox', sandboxServerEnv(integrationOptions, selectedProvider ?? (integrationOptions ? integrationOptions.driver : undefined), getHostingProvider(prepared.hosting)))
       // SAFETY: Vite integrations may contribute Nitro config outside Vite's public UserConfig type.
       const nitro = (config as { nitro?: unknown }).nitro
       if (isPlainObject(nitro)) {

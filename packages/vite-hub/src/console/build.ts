@@ -1,6 +1,7 @@
 import { describeViteHubConsoleSection, readViteHubConsoleSection } from "@vite-hub/internal/console"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
-import { collectOperationContributions, createOperationRegistry, operationsOf } from "@vite-hub/internal/operations"
+import { collectOperationContributions, createOperationRegistry } from "@vite-hub/internal/operations"
+import { loadOperationContributions } from "@vite-hub/internal/operations-vite"
 
 import { requireOptionalOwner } from "../internal/optional-owners.ts"
 import { ownerModules } from "../internal/owner-modules.ts"
@@ -10,6 +11,7 @@ import { servedSkillsConsoleSection } from "../skills/console.ts"
 import { findServedSkillsEntry } from "../skills/vite.ts"
 
 import type { CollectedOperationContribution } from "@vite-hub/internal/operations"
+import type { OperationModuleResolution } from "@vite-hub/internal/operations-vite"
 import type { ConsoleSectionDiscoveryContext } from "./contributions.ts"
 import type { ConsoleSectionContent } from "./runtime/definitions.ts"
 import type { ConsoleSectionId } from "./runtime/sections.ts"
@@ -47,22 +49,19 @@ export function withConsoleDocumentEditorSections(sections: readonly ConsoleSect
 }
 
 /**
- * Fails the build when two operations share a name. A contribution that the build cannot import by name is skipped here
- * and checked again when the app starts.
+ * Fails the build when two operations share a name or a CLI command. With `resolution`, Vite loads the modules that Node
+ * cannot, as the CLI does. A contribution that still fails to load is skipped here and checked again when the app starts.
  */
-export async function assertUniqueOperationNames(contributions: readonly CollectedOperationContribution[]): Promise<void> {
+export async function assertUniqueOperationNames(contributions: readonly CollectedOperationContribution[], resolution?: OperationModuleResolution): Promise<void> {
   const { loadConsoleOperations } = await import("./operation-modules.ts")
-  const sources: Array<{ operations: ReturnType<typeof operationsOf>, plugin: string }> = [{ operations: await loadConsoleOperations(), plugin: "vite-hub" }]
-  for (const contribution of contributions) {
-    try {
-      const exported = contribution.load ? await contribution.load() : Reflect.get(Object(await import(/* @vite-ignore */ contribution.module)), contribution.export)
-      sources.push({ operations: operationsOf(exported), plugin: contribution.plugin })
-    }
-    catch {
-      // The app resolves its own modules. The generated Console app module imports them and checks again when it loads.
-    }
-  }
-  createOperationRegistry(sources)
+  const loaded = await loadOperationContributions(contributions, resolution)
+  createOperationRegistry([
+    { operations: await loadConsoleOperations(), plugin: "vite-hub" },
+    ...contributions.flatMap((contribution, index) => {
+      const result = loaded[index]!
+      return result.status === "fulfilled" ? [{ operations: result.value, plugin: contribution.plugin }] : []
+    }),
+  ])
 }
 
 /**

@@ -1,7 +1,7 @@
 import { webhooksErrors } from "./errors.ts"
 import { memberBodyLabel, sealedMemberBodyPrefix, sealEndpoint, sealWebhooksText, unsealEndpoint } from "./sealing.ts"
 import { checkWebhookUrl, outsideHosts } from "./url-guard.ts"
-import { createDeliveryId, deliverMemberClaim, inspectDelivery, memberWebhookPrefix, requireMemberEndpoints } from "./runtime.ts"
+import { createDeliveryId, deliverMemberDelivery, inspectDelivery, memberWebhookPrefix, pruneWebhookDeliveries, requireMemberEndpoints } from "./runtime.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { ListMemberEndpointsOptions, ListWebhookDeliveriesOptions, MemberEndpoint, MemberLastDelivery, StoredMemberEndpoint, WebhookDelivery, WebhookDeliveryState } from "./database.ts"
@@ -301,12 +301,12 @@ export async function sendToMemberEndpoint(owner: string, body: unknown, options
       json = JSON.stringify(`${sealedMemberBodyPrefix}${sealed}`)
     }
     const now = Date.now()
+    await pruneWebhookDeliveries(installed, now)
     const recorded = await store.recordOnce({ id: options.deliveryId ?? createDeliveryId(), webhook, owner: endpoint.owner, key: options.key, event: options.event, body: json, dueAt: now, now })
     const done = target ? "sent" : "inbox"
-    if (!recorded.created) return [undefined, { id: recorded.id, status: recorded.state === "sent" ? done : "pending" }]
-    const claim = await store.claim(recorded.id, recorded.revision, now, 0)
-    if (!claim) return [undefined, { id: recorded.id, status: "pending" }]
-    return await deliverMemberClaim(installed, claim, target)
+    if (recorded.state === "sent") return [undefined, { id: recorded.id, status: done }]
+    if (!recorded.created && recorded.state !== "sending") return [undefined, { id: recorded.id, status: "pending" }]
+    return await deliverMemberDelivery(installed, { ...recorded, webhook }, target, { takeOver: !recorded.created })
   }
   catch (error) {
     return [storeError(error), undefined]
@@ -361,7 +361,7 @@ export async function getMemberDeliveryState(id: string): Promise<WebhookDeliver
  * the member removes the endpoint, so it tells where an old delivery went.
  */
 export async function getMemberDelivery(id: string): Promise<{ state: WebhookDeliveryState, inbox: boolean } | undefined> {
-  const row = await requireMemberEndpoints().store.get(id)
+  const row = await requireMemberEndpoints().store.get(id, { includeExpired: true })
   if (!row?.webhook.startsWith(memberWebhookPrefix)) return undefined
   return { state: row.state, inbox: row.state === "sent" && row.lastStatus === null }
 }

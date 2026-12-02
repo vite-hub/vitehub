@@ -64,6 +64,8 @@ export interface LabellerOptions {
   relabel: boolean
   trashEnabled: boolean
   client?: GmailClient
+  /** Name of the Google Connection that the Gmail Channel calls Gmail through, as in `gmail({ connection })`. */
+  connection?: string
 }
 
 export interface LabellerDecision {
@@ -266,6 +268,7 @@ export const labeller: LabellerAgent = defineAgent({
     relabel: false,
     trashEnabled: false,
     client: undefined,
+    connection: undefined,
   },
   configure: (options): LabellerDefinition => {
     if (materializingTemplate) {
@@ -278,9 +281,9 @@ export const labeller: LabellerAgent = defineAgent({
       })
     }
     validateOptions(options)
-    const { labels, rules, actions, bodyLimit, hideUnmanagedLabels, maxAttempts, minConfidence, relabel, trashEnabled, client } = options
+    const { labels, rules, actions, bodyLimit, hideUnmanagedLabels, maxAttempts, minConfidence, relabel, trashEnabled, client, connection } = options
     // Push deliveries inherit the safe default; replay callers still choose dry-run per invocation.
-    const channelOptions: GmailChannelOptions = { labels, bodyLimit, client, hideUnmanagedLabels, ...(maxAttempts === undefined ? {} : { maxAttempts }) }
+    const channelOptions: GmailChannelOptions = { labels, bodyLimit, client, hideUnmanagedLabels, ...(maxAttempts === undefined ? {} : { maxAttempts }), ...(connection === undefined ? {} : { connection }) }
     if (options.dryRun) channelOptions.dryRun = true
     const channel = gmail(channelOptions)
     return defineAgent({

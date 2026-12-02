@@ -18,9 +18,21 @@ Set up an app with ViteHub and check that it answers a request. Every later tuto
   - Nuxt 5. It is only in nightly builds for now: `pnpm add nuxt@npm:nuxt-nightly@5x vue`.
 - For Nitro: a Nitro 3 app with `nitro()` in `vite.config.ts`. To start a new one, use the Nitro starter in the Nitro tab below.
 
-## Set up the app
+## Create a new app
 
-Pick your framework. The docs remember it and show its code on every page. Nitro is the server that runs your API routes. Nuxt includes it, and `vitehub()` adds it to a Vite app.
+Run the create command in the folder where the app goes, and answer the questions:
+
+```bash [commands/create]
+pnpm create vitehub@latest
+```
+
+It asks for the folder, the framework, the host, and the features. Then it shows the files that it writes and asks you to confirm. With npm, run `npm create vitehub@latest`. Both run [`vitehub init`](/docs/cli/project#create-a-project).
+
+For the app that the tutorials use, choose Vite and no features. It includes `server/api/health.get.ts`, so go to [Check that it works](#check-that-it-works).
+
+## Set up the app by hand
+
+Use these steps to add ViteHub to an app that you already have, or to see each step. Pick your framework. The docs remember it and show its code on every page. Nitro is the server that runs your API routes. Nuxt includes it, and `vitehub()` adds it to a Vite app.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -164,7 +176,7 @@ Add `"postinstall": "vitehub types prepare"` to `scripts` to run this after each
 
 ## Check that it works
 
-Create `server/api/health.get.ts`. The file path sets the route: `GET /api/health`.
+Create `server/api/health.get.ts`, if the create command did not write it. The file path sets the route: `GET /api/health`.
 
 ```ts [server/api/health.get.ts]
 import { defineEventHandler } from "h3"

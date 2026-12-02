@@ -1195,11 +1195,23 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
               method: "POST",
               signal: AbortSignal.timeout(REFRESH_WAIT_MS),
             })
-            if (response.ok) providerRevoked = true
-            await response.arrayBuffer()
-            if (!response.ok) {
-              providerFailure = connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: "revoke", status: response.status })
-              throw providerFailure
+            if (response.ok) {
+              providerRevoked = true
+              await response.arrayBuffer()
+            }
+            else {
+              if (response.status === 400 && revocationEndpoint === "https://oauth2.googleapis.com/revoke") {
+                const body: unknown = await response.json().catch(() => undefined)
+                providerRevoked = v.is(v.object({ error: v.literal("invalid_token") }), body)
+              }
+              else {
+                await response.body?.cancel().catch(() => undefined)
+              }
+              if (!providerRevoked) {
+                releaseLease = response.status >= 400 && response.status < 500 && response.status !== 408
+                providerFailure = connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: "revoke", status: response.status })
+                throw providerFailure
+              }
             }
             releaseLease = true
           }

@@ -65,6 +65,7 @@ The root export only sets up the framework plugin. Import Runtime Helpers, Defin
 
 | Package | Status | Purpose |
 | --- | --- | --- |
+| `create-vitehub` | Public executable package | Runs [`vitehub init`](/docs/cli/project) through `npm create vitehub` or `pnpm create vitehub`. |
 | `@vite-hub/cli` | Public CLI package | Loads the Vite config and runs each package's CLI commands. |
 | `@vite-hub/codemods` | Public CLI package | [Codemods](/docs/codemods) that migrate apps to ViteHub with `npx @vite-hub/codemods <codemod>`, such as moving from `nuxt-safe-runtime-config` to Env. |
 | `@vite-hub/console` | Private app, not published | Console server with sign-in, linked projects, and request forwarding to each project's Operations endpoint. The Console page is in progress. |

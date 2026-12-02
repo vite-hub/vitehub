@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import type { PromptInputSubmitEvent, ViteHubUISession } from "@vite-hub/ui";
 import type { ChatStatus, FileUIPart, UIMessage } from "ai";
 import { computed, onBeforeUnmount, ref } from "vue";
@@ -139,17 +140,16 @@ onBeforeUnmount(stop);
         aria-label="Chat sessions"
         class="flex min-h-0 gap-1 overflow-x-auto border-b border-default p-2 @2xl:flex-col @2xl:overflow-y-auto @2xl:border-e @2xl:border-b-0"
       >
-        <UButton
+        <Button
           v-for="session in sessions"
           :key="session.id"
-          :label="session.title"
           :aria-current="session.id === selectedId ? 'page' : undefined"
-          color="neutral"
-          :variant="session.id === selectedId ? 'soft' : 'ghost'"
+          :data-variant="session.id === selectedId ? 'soft' : 'ghost'"
           class="shrink-0 justify-start"
-          :ui="{ label: 'truncate' }"
           @click="selectSession(session.id)"
-        />
+        >
+          <span data-slot="label" class="truncate">{{ session.title }}</span>
+        </Button>
       </nav>
 
       <ChatSession :session="selected" :status="status" class="min-h-0">

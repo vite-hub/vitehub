@@ -16,14 +16,14 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true })
 })
 
-async function createApp(dialect: "postgresql" | "sqlite", serverDir = "server"): Promise<string> {
+async function createApp(dialect: "postgresql" | "sqlite", serverDir = "server", driver?: string): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-kv-inference-"))
   roots.push(root)
   await writeFile(join(root, "package.json"), "{\"type\":\"module\"}\n")
   await mkdir(join(root, serverDir, "databases"), { recursive: true })
   await writeFile(join(root, serverDir, "databases", "default.ts"), [
     `import { defineDatabase } from "@vite-hub/database"`,
-    `export default defineDatabase({ ${dialect === "postgresql" ? `dialect: "postgresql", ` : ""}schema: {} })`,
+    `export default defineDatabase({ ${dialect === "postgresql" ? `dialect: "postgresql", ` : ""}${driver ? `driver: ${JSON.stringify(driver)}, ` : ""}schema: {} })`,
     ``,
   ].join("\n"))
   return root
@@ -36,8 +36,8 @@ function databasePlugin(root: string, serverDirs?: string[]): Plugin {
   return { name: "@vite-hub/database/vite", api: { getConfig: () => resolveDBViteConfig(undefined, root, { implicitDefault: true, serverDirs }) } } as Plugin
 }
 
-async function generatedConfig(root: string, plugins: Plugin[], options?: Parameters<typeof hubKV>[1]): Promise<string> {
-  const plugin = hubKV(undefined, options)
+async function generatedConfig(root: string, plugins: Plugin[], options?: Parameters<typeof hubKV>[1], kv?: Parameters<typeof hubKV>[0]): Promise<string> {
+  const plugin = hubKV(kv, options)
   // SAFETY: The test passes the fields of a resolved Vite config that the KV plugin reads.
   const config = { command: "build", envDir: false, mode: "production", plugins, root } as unknown as ResolvedConfig
   await (plugin.configResolved as Hook<[ResolvedConfig], Promise<void>>).handler(config)
@@ -63,6 +63,19 @@ describe("KV driver inference in a build", () => {
     const output = await generatedConfig(root, [databasePlugin(root, [join(root, "src/server")])], { hosting: "node-server" })
 
     expect(output).toContain(`"driver":"database"`)
+  })
+
+  it("keeps fs-lite for a Postgres Default Database on Drizzle's own driver", async () => {
+    const root = await createApp("postgresql", "server", "drizzle-postgres")
+    const output = await generatedConfig(root, [databasePlugin(root)], { hosting: "node-server" })
+
+    expect(output).toContain(`"driver":"fs-lite"`)
+  })
+
+  it("fails the build for a database store on Drizzle's own Postgres driver", async () => {
+    const root = await createApp("postgresql", "server", "drizzle-postgres")
+
+    await expect(generatedConfig(root, [databasePlugin(root)], { hosting: "node-server" }, { driver: "database" })).rejects.toMatchObject({ code: "KV_DATABASE_UNAVAILABLE", message: expect.stringContaining("drizzle-postgres") })
   })
 
   it("keeps fs-lite for a SQLite Default Database", async () => {

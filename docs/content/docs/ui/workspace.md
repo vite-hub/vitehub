@@ -8,7 +8,7 @@ icon: i-lucide-square-play
 
 `Workspace` puts the workspace parts together: the bar, the examples menu, the sidebar, the start screen, the file tree, the editor, the status line, the output, and with `steps` the guide of a lesson. A runner runs the files. `webContainer()` runs an app with a dev server in the browser. `render()` renders the files to a page with your function. The workspace tracks edits, asks before it discards them, copies share links, and downloads zips.
 
-::example{name="WorkspaceRenderExample" height=28}
+::example{name="WorkspaceRenderExample" kit height=28}
 ::
 
 ## Installation

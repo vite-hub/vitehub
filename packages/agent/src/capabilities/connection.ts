@@ -33,7 +33,7 @@ export interface AgentConnectionsRuntime {
 }
 
 /** The Connections runtime of the Agent's host. Throws when Connections is not enabled. */
-export function agentConnectionsRuntime(context: AgentCapabilityContext, name: string, capability: string): AgentConnectionsRuntime {
+export function agentConnectionsRuntime(context: Pick<AgentCapabilityContext, "capabilities">, name: string, capability: string): AgentConnectionsRuntime {
   const handle = primitiveHandle(context, "connections")
   if (!handle) {
     throw agentDiagnostics.AGENT_R0080({ message: `[vitehub] ${capability}() uses Connection "${name}", so it requires Connections. Set vitehub({ connections: true }).` })
@@ -50,7 +50,13 @@ export function agentConnectionsRuntime(context: AgentCapabilityContext, name: s
   return runtime.output as AgentConnectionsRuntime
 }
 
-export function useAgentConnectionClient(context: AgentCapabilityContext & { [agentEnvIdentity]?: { name: string } }, name: string, capability: string, options: { rejectApprovals?: boolean } = {}): AgentConnectionClient {
+/** What a Connection client reads from its caller: the runtime capabilities, the Agent identity, and the Invocation context. */
+export type AgentConnectionClientContext = Pick<AgentCapabilityContext, "agentIdentity" | "capabilities"> & {
+  context?: Pick<AgentCapabilityContext["context"], "get">
+  [agentEnvIdentity]?: { name: string }
+}
+
+export function useAgentConnectionClient(context: AgentConnectionClientContext, name: string, capability: string, options: { rejectApprovals?: boolean } = {}): AgentConnectionClient {
   const connectionRuntime = agentConnectionsRuntime(context, name, capability)
   // Static tool inspection does not consume credentials. Mint authority only when a tool runs.
   let client: AgentConnectionClient | undefined
@@ -60,7 +66,7 @@ export function useAgentConnectionClient(context: AgentCapabilityContext & { [ag
     if (!identity) {
       throw agentDiagnostics.AGENT_R0080({ message: `[vitehub] ${capability}() requires a resolved Agent Definition identity.` })
     }
-    const invocationId = optionalString(context.context.get(agentInvocationTraceIdContextKey))
+    const invocationId = optionalString(context.context?.get(agentInvocationTraceIdContextKey))
     const clientOptions: AgentConnectionClientOptions = {
       ...options,
       // The host resolves the Agent Definition. Env creates its actor context here, never from a caller value.

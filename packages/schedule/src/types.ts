@@ -116,7 +116,7 @@ export interface ScheduleRunListOptions {
 
 export interface ScheduleRunStore {
   createAttempt: (attempt: ScheduleRunAttemptRecord) => Promise<ScheduleRunAttemptRecord> | ScheduleRunAttemptRecord
-  createRun: (run: ScheduleRunRecord) => Promise<ScheduleRunRecord> | ScheduleRunRecord
+  createRun: (run: ScheduleRunRecord, options?: { oneShot?: boolean }) => Promise<ScheduleRunRecord> | ScheduleRunRecord
   getAttempt: (id: string) => Promise<ScheduleRunAttemptRecord | undefined> | ScheduleRunAttemptRecord | undefined
   getRun: (id: string) => Promise<ScheduleRunRecord | undefined> | ScheduleRunRecord | undefined
   listAttempts: (runId: string) => Promise<ScheduleRunAttemptRecord[]> | ScheduleRunAttemptRecord[]

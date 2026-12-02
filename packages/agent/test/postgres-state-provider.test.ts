@@ -72,7 +72,7 @@ describe("Postgres Agent State on PGlite", () => {
     dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-state-pglite-"))
     const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
     const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
-    pglite = Reflect.get(db, "$client")
+    pglite = db.$client as Pglite
   })
 
   afterAll(async () => {
@@ -329,7 +329,7 @@ describe("Agent State in a ViteHub Database", () => {
       expect(state.extension("babysitter")).toMatchObject({ dialect: "postgresql", tablePrefix: "vitehub_agent_state_babysitter_" })
       await expect(state.extension("babysitter").execute("SELECT $1::text AS value", [new Date(0)])).rejects.toMatchObject({ code: "AGENT_STATE_POSTGRES_VALUE_UNSUPPORTED", message: expect.stringContaining("Date") })
       await state.disconnect()
-      await Reflect.get(db, "$client").close()
+      await (db.$client as { close: () => Promise<void> }).close()
     }
     finally {
       rmSync(dataDir, { force: true, recursive: true })

@@ -75,18 +75,23 @@ When the model turn is cancelled, AI SDK tool cancellation reaches the Shell dri
 | --- | --- | --- |
 | `readFile(path, options?)` | `encoding?: 'utf8' \| 'binary'` | UTF-8 text by default. Binary reads return `Uint8Array`. |
 | `writeFile(path, content, options?)` | `mediaType?`, `metadata?` | Writes text or binary content, with optional file metadata. |
+| `appendFile(path, content)` | none | Adds text to the end of a file, or creates it if missing. Calls through the same Workspace object run in order for each path. On a Store with conditional writes, the append reads again if the Store rejects the write because the file changed. If all 20 attempts conflict, the call fails with `WORKSPACE_CONFLICT`. |
 | `list(path?, options?)` | `recursive?: boolean` | Lists direct children or the full subtree. |
 | `glob(pattern, options?)` | `cwd?: string` | Matches one pattern or an array, from an optional directory. Returned paths stay relative to the Workspace root. |
 | `search(query)` | `pattern`, `cwd?`, `paths?`, `regex?`, `caseSensitive?`, `limit?` | Searches text. Default: case-insensitive literal pattern, limit `100`. |
 | `mkdir(path, options?)` | `recursive?: boolean` | Creates a directory. |
 | `rm(path, options?)` | `recursive?: boolean`, `force?: boolean` | Removes a file or directory if the write rules allow it. |
-| `movePath(from, to, options?)` | `overwrite?: boolean` | Moves a path. An existing destination fails without `overwrite`. |
+| `movePath(from, to, options?)` | `overwrite?: boolean` | Copies a path, then removes the source. An existing destination fails without `overwrite`. |
 | `copyPath(from, to, options?)` | `overwrite?: boolean` | Copies a path. An existing destination fails without `overwrite`. |
 | `snapshot(options?)` | `name?: string`, `author?: { name, email }` | Saves the current tree, with an optional name. The GitHub and Cloudflare Artifacts Stores write `author` as the Git author of the commit. Stores with retained history keep it as `metadata.author`. `history.checkpoint({ message, author })` takes the same `author`. On the GitHub and Cloudflare Artifacts Stores, when another writer moved the branch, it moves your changes onto the new head and tries once more. A path that both sides changed fails with `WORKSPACE_CONFLICT` and `details.paths`. |
 | `history.rebase(options?)` | `takeRemote?: string[]` | Reloads a remote Store and keeps staged paths. A listed path takes the remote version only when both sides changed. Other overlapping changes stay conflicts, listed in `details.paths`. Listed paths must be writable, so a Source path fails. |
 | `diff(options?)` | `from?: WorkspaceSnapshot` | Compares the current tree with the given snapshot or the Store baseline. |
 | `materializeSources(options?)` | `abortSignal?`, `details?: 'paths'`, `onProgress?`, `sources?`, `path?` | Copies in every Source, or selected Sources or paths, with cancellation and progress. |
 | `getMeta(key)` / `setMeta(key, value)` | Store-defined | Reads or writes Store metadata, if the Store supports it. Workspace reserves keys that start with `source:`, `workspace:`, `workspace-file-`, or `loader:`, and `setMeta` rejects them. |
+
+For `copyPath()` and `movePath()` overwrites, the Workspace checks write rules and Source ownership before replacing the destination. A Store that cannot safely replace a tree refuses before removing it. If the Store refuses the replacement, the old destination stays; if recovery also fails, the error includes both failures. Recovery does not cover a process crash or uncoordinated writes from another host.
+
+On Stores without conditional writes, such as Vercel Blob, `appendFile()` only serializes calls through the same Workspace object. On Stores that stage changes, the write condition checks the Store's working tree, not changes staged by another Store instance. Publication still follows the Store's checkpoint rules. A validator cannot redirect an append, and a write hook cannot recursively append to the same file.
 
 If you wrap a writable facade with your own `fs`, call `forwardWorkspaceFacade(base, wrapped)` from `vite-hub/workspace/runtime` to keep Source Sync working. It forwards Source guards and saved sync metadata without exposing privileged setters. Send public writes to the original facade.
 
@@ -419,7 +424,7 @@ export async function testDocs() {
 
 - `host` is required to run commands.
 - `paths` limits what is copied in and committed.
-- `target` defaults to `/workspace`.
+- `target` is the host directory of the Session. If omitted, Workspace uses `host.workspaceTarget`, a directory the host lets Workspace replace, or `/workspace` if the host does not provide one. `trusted-host` and Crabbox Sandboxes provide their temporary workspace directory only when `cwd` is not configured.
 - `abortSignal` cancels setup. `onProgress` reports copy phases.
 
 Closing the Workspace Session does not close the Sandbox host. A Session can copy 32 or more files in one `tar.gz` archive on a host that declares `archiveMaxBytes`. Set it to the compressed upload size the host accepts after transport overhead. Workspace also caps the uncompressed archive at that limit or 64 MiB, whichever is smaller. If the archive is too large, the upload fails, or `tar` is unavailable, the Session copies files individually. Hosts copy one file at a time unless they declare a positive `materializationConcurrency`. The local Node host declares `8` and a 64 MiB archive limit.
