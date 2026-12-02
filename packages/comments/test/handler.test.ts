@@ -107,6 +107,17 @@ describe("Comments API", () => {
     }
   })
 
+  it("tells people.search where the writer types", async () => {
+    const grace = { id: "grace", name: "Grace" }
+    const search = vi.fn(async () => [grace])
+    const { comments, call } = await setup({ options: { authorize: () => true, people: { search, byIds: async () => [grace] } } })
+    const [, thread] = await comments.create({ page: "/doc", anchor, body: "Hi", author: { id: "ada", name: "Ada" } })
+    await call("/people?q=gr&page=/doc")
+    expect(search).toHaveBeenLastCalledWith("gr", expect.any(Number), expect.objectContaining({ subject: { kind: "page", id: "/doc" } }))
+    await call(`/people?q=gr&thread=${thread!.id}`)
+    expect(search).toHaveBeenLastCalledWith("gr", expect.any(Number), expect.objectContaining({ subject: { kind: "page", id: "/doc" }, thread: expect.objectContaining({ id: thread!.id }) }))
+  })
+
   it.each([false, true])("uses the compose page or thread for mention suggestions (custom canMention: %s)", async (custom) => {
     const grace = { id: "grace", name: "Grace" }
     const canMention = vi.fn(({ subject }: Parameters<NonNullable<DefineCommentsOptions["canMention"]>>[0]) => subject?.id === "/allowed")

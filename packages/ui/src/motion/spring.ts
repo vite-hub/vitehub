@@ -8,8 +8,9 @@ export interface SpringPreset {
 
 /** The named springs of docs/design/motion.md. Use them, not numbers of your own. */
 export const springs = {
-  /** Moves and resizes: an indicator that travels, a width that follows its label. */
+  /** Moves and resizes: a toast, a list row, a width that follows its label. `glide` moves a selection with no overshoot. */
   snappy: { stiffness: 520, damping: 34 },
+  glide: { stiffness: 800, damping: 57 },
   /** Wobbles and settles: a toggled icon, a knob that lands. */
   soft: { stiffness: 380, damping: 20 },
 } as const satisfies Record<string, SpringPreset>;
