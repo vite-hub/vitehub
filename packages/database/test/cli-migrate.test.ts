@@ -1162,24 +1162,30 @@ describe("vitehub database migrate with an existing migrations table", () => {
     }
   }, 60_000)
 
-  it.each(["SQLite", "D1"])("reads the rows that ViteHub wrote into a shared _hub_migrations table as complete on %s", async (host) => {
+  it("reads the rows that ViteHub wrote into a shared _hub_migrations table as complete on D1 and SQLite", async () => {
     const project = await createProject()
     const migrationsDir = project.database.migrationsDir
-    project.database.cloudflare = host === "D1"
-      ? { binding: "DB", databaseId: "database-id", http: true, migrationsDir, migrationsTable: "_hub_migrations" }
-      : { binding: "DB", migrationsDir, migrationsTable: "_hub_migrations" }
+    project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir, migrationsTable: "_hub_migrations" }
     await folder(migrationsDir, "20260101000000_0001_seed", "CREATE TABLE seed (id integer);")
     await folder(migrationsDir, "20260102000000_seed", "INSERT INTO seed (id) VALUES (1);")
-    const history = "CREATE TABLE seed (id integer); CREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE); INSERT INTO _hub_migrations (name) VALUES ('0000_0001_seed.sql'), ('0001_seed.sql');"
-    const d1 = host === "D1" ? await createFakeD1(project.rootDir, history) : undefined
-    if (!d1) await seedDatabase(project.rootDir, history)
+    const d1 = await createFakeD1(project.rootDir)
+    vi.stubGlobal("fetch", d1.fetch)
     try {
-      const [error, plan] = await readMigrationPlan(project.database, { env: d1 ? d1Env : process.env, fetch: d1?.fetch, projectRoot: project.rootDir })
+      await expect(project.run("migrate", [], d1Env)).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+      await expect(project.run("migrate", [], d1Env)).resolves.toMatchObject({ exitCode: 0, stderr: "", stdout: expect.stringContaining("D1 migrations are up to date") })
+      await expect(d1.rows("SELECT id FROM seed")).resolves.toEqual([[1]])
+      await expect(d1.rows("SELECT name FROM _hub_migrations ORDER BY id")).resolves.toEqual([["0000_0001_seed.sql"], ["0001_seed.sql"]])
+
+      project.database.cloudflare = { binding: "DB", migrationsDir, migrationsTable: "_hub_migrations" }
+      project.database.connection = { url: "file:./d1.db" }
+      const [error, plan] = await readMigrationPlan(project.database, { env: process.env, projectRoot: project.rootDir })
       expect(error).toBeUndefined()
       expect(plan?.pending).toEqual([])
+      expect(plan?.adopted).toHaveLength(2)
     }
     finally {
-      d1?.client.close()
+      vi.unstubAllGlobals()
+      d1.client.close()
     }
   }, 60_000)
 
@@ -1803,6 +1809,38 @@ describe("vitehub database migrate with D1 over HTTP", () => {
       await expect(project.migrate()).resolves.toMatchObject({ exitCode: 0, stderr: "" })
       await expect(d1.rows("SELECT name FROM _hub_migrations ORDER BY id")).resolves.toEqual([["0000_init"], ["0000_init.sql"], ["0001_add_body.sql"]])
       await expect(d1.rows("SELECT name FROM sqlite_master WHERE name = 'd1_migrations'")).resolves.toEqual([])
+    }
+    finally {
+      d1.client.close()
+    }
+  }, 120_000)
+
+  it("does not adopt new SQL from a legacy row with a shared Wrangler alias", async () => {
+    const project = await createProject()
+    const migrationsDir = project.database.migrationsDir
+    project.database.cloudflare = { binding: "DB", databaseId: "database-id", http: true, migrationsDir, migrationsTable: "_hub_migrations" }
+    await folder(migrationsDir, "20260101000000_0001_seed", "CREATE TABLE seed (id integer);")
+    const d1 = await createFakeD1(project.rootDir, "CREATE TABLE seed (id integer); CREATE TABLE _hub_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE); INSERT INTO _hub_migrations (name) VALUES ('0001_seed');")
+    vi.stubGlobal("fetch", d1.fetch)
+    try {
+      await expect(project.run("migrate", [], d1Env)).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+      await folder(migrationsDir, "20260102000000_0001_seed.sqlite", "ALTER TABLE seed ADD COLUMN body TEXT;")
+
+      const ambiguous = await project.run("migrate", [], d1Env)
+      expect(ambiguous.exitCode).toBe(1)
+      expect(ambiguous.stderr).toContain("DATABASE_MIGRATION_CHECK_FAILED")
+      await expect(d1.rows("SELECT name FROM _hub_migrations ORDER BY id")).resolves.toEqual([["0001_seed"], ["0000_0001_seed.sql"]])
+      await expect(d1.rows("SELECT name FROM pragma_table_info('seed')")).resolves.toEqual([["id"]])
+      const [sqliteError] = await readMigrationPlan({
+        ...project.database,
+        cloudflare: { binding: "DB", migrationsDir, migrationsTable: "_hub_migrations" },
+        connection: { url: "file:./d1.db" },
+      }, { env: process.env, projectRoot: project.rootDir })
+      expect(sqliteError?.code).toBe("DATABASE_MIGRATION_CHECK_FAILED")
+
+      await d1.client.execute("UPDATE _hub_migrations SET name = '20260101000000_0001_seed' WHERE name = '0001_seed'")
+      await expect(project.run("migrate", [], d1Env)).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+      await expect(d1.rows("SELECT name FROM pragma_table_info('seed')")).resolves.toEqual([["id"], ["body"]])
     }
     finally {
       d1.client.close()

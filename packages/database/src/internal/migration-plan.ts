@@ -15,7 +15,7 @@ import { invariantError } from "@vite-hub/internal/invariant"
 import { applyD1Migrations, createD1Query, listD1Migrations, readD1Ledger } from "./d1-migrations.ts"
 import { readStartMigrations } from "./migrate-on-start.ts"
 import { migrationSqlFile, readMigrations, readPendingMigration } from "./migration-journal.ts"
-import { hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchLedger, matchRenamedRows, toLedgerRow } from "./migration-ledger.ts"
+import { hubMigrationIdentitiesTable, hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchLedger, matchRenamedRows, toLedgerRow } from "./migration-ledger.ts"
 import { addStatementBreakpoints, migrationParts, withoutNewTableDataLoss } from "./migration-sql.ts"
 import { postgresLedgerTable } from "./postgres-ledger.ts"
 import { matchSqliteRecordedHistory, quoteSqliteIdentifier, recordedLedgerTables, sqliteMigrationsTable } from "./sqlite-ledger.ts"
@@ -146,6 +146,7 @@ export function withoutCredentials(url: string): string {
 
 interface SqliteLedgers {
   drizzle?: { named: boolean, rows: LedgerRow[] }
+  identities?: ReadonlyMap<string, string>
   recorded: Array<{ names: string[], table: string }>
 }
 
@@ -160,10 +161,14 @@ async function withSqliteClient<T>(target: Extract<MigrationTarget, { kind: "lib
 }
 
 async function readSqliteLedgers(client: ReturnType<typeof createClient>, recordedTables: readonly string[]): Promise<SqliteLedgers> {
-  const candidates = [sqliteMigrationsTable, ...recordedTables]
+  const candidates = [sqliteMigrationsTable, hubMigrationIdentitiesTable, ...recordedTables]
   const existing = await client.execute({ args: candidates, sql: `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${candidates.map(() => "?").join(", ")})` })
   const tables = new Set(existing.rows.map(row => String(row.name)))
   const ledgers: SqliteLedgers = { recorded: [] }
+  if (tables.has(hubMigrationIdentitiesTable)) {
+    const result = await client.execute(`SELECT name, tag FROM ${hubMigrationIdentitiesTable}`)
+    ledgers.identities = new Map(result.rows.map(row => [String(row.name), String(row.tag)]))
+  }
   if (tables.has(sqliteMigrationsTable)) {
     const result = await client.execute(`SELECT * FROM ${sqliteMigrationsTable}`)
     ledgers.drizzle = { named: result.columns.includes("name"), rows: result.rows.map(row => toLedgerRow({ ...row })) }
@@ -200,7 +205,7 @@ function matchSqliteLedgers(ledgers: SqliteLedgers, entries: readonly MigrationE
   if (problem) return { problem }
   const { applied } = match
   const renamed = matchRenamedRows(rows, entries, applied)
-  const adopted = matchSqliteRecordedHistory(entries, new Set([...applied, ...renamed.keys()]), ledgers.recorded, () => listD1Migrations(migrationsDir), database.name, database.cloudflare?.migrationsTable === hubMigrationsTable)
+  const adopted = matchSqliteRecordedHistory(entries, new Set([...applied, ...renamed.keys()]), ledgers.recorded, () => listD1Migrations(migrationsDir), database.name, database.cloudflare?.migrationsTable === hubMigrationsTable, ledgers.identities)
   if ("problem" in adopted) return adopted
   for (const tag of renamed.keys()) adopted.set(tag, sqliteMigrationsTable)
   return { adopted, applied, match, renamed }

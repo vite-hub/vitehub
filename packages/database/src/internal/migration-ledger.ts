@@ -100,6 +100,7 @@ export const nameLedgerTables = ["_hub_migrations", "d1_migrations"] as const
 
 /** NuxtHub's ledger. It lists each applied migration by its file name without `.sql`, such as `0000_init`. */
 export const hubMigrationsTable = nameLedgerTables[0]
+export const hubMigrationIdentitiesTable = "__vitehub_d1_migration_identities"
 
 const folderTag = /^\d{14}_(.+)$/
 
@@ -215,14 +216,22 @@ export interface HubMigrationsMatch {
  * matches more than one migration, or when a listed migration now has another number, because ViteHub would apply it
  * again.
  */
-export function matchHubMigrations(history: ReadonlyMap<string, readonly string[]>, files: readonly (NamedMigration & { database: string })[], applied: ReadonlySet<string>, dialect: "postgresql" | "sqlite", wranglerTable = false): HubMigrationsMatch | { problem: string } {
+export function matchHubMigrations(history: ReadonlyMap<string, readonly string[]>, files: readonly (NamedMigration & { database: string })[], applied: ReadonlySet<string>, dialect: "postgresql" | "sqlite", wranglerTable = false, identities?: ReadonlyMap<string, string>): HubMigrationsMatch | { problem: string } {
   const adopted = new Set<string>()
   const unmatched: string[] = []
   const listed = (name: string) => {
     const tables = history.get(name) ?? []
     return tables.length > 1 ? `The migrations tables ${tables.join(", ")} list ${name}` : `The migrations table ${tables[0] ?? hubMigrationsTable} lists ${name}`
   }
+  for (const [name, tag] of identities ?? []) {
+    if (!history.has(name)) continue
+    const reused = wranglerTable && files.find(file => file.name === name && file.tag !== tag)
+    if (reused) return { problem: `${listed(name)} for ${tag}, but Wrangler now uses that name for ${reused.tag}. Give ${reused.tag} a distinct name in d1-migrations.json before retrying.` }
+    if (!applied.has(tag) && files.some(file => file.tag === tag)) adopted.add(tag)
+  }
+  const known = new Set([...applied, ...adopted])
   for (const name of history.keys()) {
+    if (identities?.has(name)) continue
     const stem = nuxtHubMigrationName(name, dialect)
     const exact = files.filter(({ tag }) => tag === name.replace(/\.sql$/, ""))
     const preserved = exact.length ? exact : files.filter(({ tag }) => {
@@ -231,13 +240,12 @@ export function matchHubMigrations(history: ReadonlyMap<string, readonly string[
     })
     const nuxtHub = preserved.length ? preserved : files.filter(file => file.name === `${stem}.sql`)
     const wrangler = wranglerTable && name.endsWith(".sql") ? files.filter(file => file.name === name) : []
-    const found = [...new Set([...nuxtHub, ...wrangler])]
-    if (!found.length) {
+    const candidates = [...new Set([...nuxtHub, ...wrangler])]
+    if (!candidates.length) {
       unmatched.push(name)
       continue
     }
-    const candidates = wranglerTable && found.length > 1 ? found.filter(file => file.name === name || !history.has(file.name)) : found
-    if (!candidates.length || candidates.every(({ tag }) => applied.has(tag))) continue
+    if (candidates.every(({ tag }) => known.has(tag))) continue
     if (candidates.length > 1) {
       const folders = candidates.map(({ database, tag }) => `${database}/${tag}`).sort().join(", ")
       return { problem: `${listed(name)}, which matches more than one migration: ${folders}. Verify which SQL ran and give the row its exact migration folder name before retrying.` }

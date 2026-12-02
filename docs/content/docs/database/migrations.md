@@ -77,7 +77,7 @@ A row matches a folder by:
 ViteHub reads `_hub_migrations`, `d1_migrations`, `__drizzle_migrations`, and `cloudflare.migrationsTable`, and records matches in `__drizzle_migrations` or Wrangler's table. On Postgres, it reads `_hub_migrations` only in the first `search_path` schema and in [`migrationsSchema`](/docs/database/postgres#keep-the-migrations-table-in-a-schema).
 
 - A row that matches several folders stops the check.
-- When `cloudflare.migrationsTable` is `_hub_migrations`, ViteHub's Wrangler names are in that table too, so a row such as `0001_init.sql` can also be the Wrangler name of another folder. When the two readings give different folders, the check stops. A `_hub_migrations` row does not stop the check when every folder that it can match is already applied in another migrations table.
+- When `cloudflare.migrationsTable` is `_hub_migrations`, ViteHub keeps writing Wrangler file names to that table and records their exact folder names separately. An older row such as `0001_init.sql` may still match different folders as a NuxtHub name and as a Wrangler name. The check stops unless every candidate is already confirmed; another alias alone does not resolve the ambiguity. Verify which SQL ran and rename the ambiguous row to its exact folder name before retrying.
 - A renumbered name fails with `DATABASE_MIGRATION_CHECK_FAILED`. On Postgres, verify which SQL ran, then run the diagnostic's `UPDATE`.
 - A name with no folder does not block. `--dry-run` lists it as `Not in the migrations folder`.
 

@@ -1,5 +1,5 @@
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-import { findRenumbered, hubMigrationsTable, matchHubMigrations, matchLedger, matchRecordedNames, nameLedgerTables, toLedgerRow } from "./migration-ledger.ts"
+import { findRenumbered, hubMigrationIdentitiesTable, hubMigrationsTable, matchHubMigrations, matchLedger, matchRecordedNames, nameLedgerTables, toLedgerRow } from "./migration-ledger.ts"
 
 import type { LedgerMigration, NamedMigration } from "./migration-ledger.ts"
 
@@ -66,7 +66,7 @@ export function createD1QueryAt(url: string, token: string | undefined, fail: (p
  */
 export async function readD1LedgerOf(query: D1Query, database: string, migrationsTable: string, files: readonly NamedMigration[], migrations: readonly LedgerMigration[]): Promise<D1Ledger> {
   const nameTables = [migrationsTable, ...nameLedgerTables.filter(table => table !== migrationsTable)]
-  const candidates = [...nameTables, drizzleMigrationsTable]
+  const candidates = [...nameTables, drizzleMigrationsTable, hubMigrationIdentitiesTable]
   const tables = new Set((await query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${candidates.map(() => "?").join(", ")})`, candidates))
     .map(row => readRowValue(row, "name", 0)))
   const applied = new Map<string, string>()
@@ -97,7 +97,8 @@ export async function readD1LedgerOf(query: D1Query, database: string, migration
     for (const tag of match.applied) applied.set(tag, applied.get(tag) ?? drizzleMigrationsTable)
   }
   if (hubNames.length) {
-    const match = matchHubMigrations(new Map(hubNames.map(name => [name, [hubMigrationsTable]])), files.map(file => ({ ...file, database })), new Set(applied.keys()), "sqlite", migrationsTable === hubMigrationsTable)
+    const identities = tables.has(hubMigrationIdentitiesTable) ? await readHubMigrationIdentities(query) : undefined
+    const match = matchHubMigrations(new Map(hubNames.map(name => [name, [hubMigrationsTable]])), files.map(file => ({ ...file, database })), new Set(applied.keys()), "sqlite", migrationsTable === hubMigrationsTable, identities)
     if ("problem" in match) throw databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database, problem: match.problem })
     for (const tag of match.adopted) applied.set(tag, hubMigrationsTable)
   }
@@ -115,6 +116,10 @@ export async function readD1LedgerOf(query: D1Query, database: string, migration
   }
 }
 
+async function readHubMigrationIdentities(query: D1Query): Promise<Map<string, string>> {
+  return new Map((await query(`SELECT name, tag FROM ${hubMigrationIdentitiesTable}`)).map(row => [String(readRowValue(row, "name", 0)), String(readRowValue(row, "tag", 1))]))
+}
+
 /**
  * Applies the pending migrations like `wrangler d1 migrations apply --remote`. Each batch of files and their ledger rows
  * go in one request, so D1 rolls back all of them when one fails. When a batch fails because another process applied it
@@ -123,17 +128,26 @@ export async function readD1LedgerOf(query: D1Query, database: string, migration
 export async function applyD1MigrationFiles(
   query: D1Query,
   ledger: D1Ledger,
-  batches: ReadonlyArray<ReadonlyArray<{ name: string, sql: () => string }>>,
+  batches: ReadonlyArray<ReadonlyArray<{ name: string, sql: () => string, tag: string }>>,
   onApplied: (name: string) => void,
   onAdopted: (migration: AdoptedMigration) => void,
 ): Promise<void> {
   const table = quoteIdentifier(ledger.table)
-  const insert = (name: string) => `INSERT INTO ${table} (name) VALUES ('${name.replaceAll("'", "''")}');`
-  if (!ledger.exists || ledger.adopted.length) {
+  const shared = ledger.table === hubMigrationsTable
+  const writeIdentities = shared && (ledger.adopted.length > 0 || batches.some(batch => batch.some(file => !ledger.applied.has(file.name))))
+  const literal = (value: string) => `'${value.replaceAll("'", "''")}'`
+  const insert = ({ name, tag }: NamedMigration, adopt = false) => {
+    const row = `INSERT ${adopt ? "OR IGNORE " : ""}INTO ${table} (name) VALUES (${literal(name)});`
+    if (!shared) return row
+    const identity = adopt ? `SELECT ${literal(name)}, ${literal(tag)} WHERE changes() = 1` : `VALUES (${literal(name)}, ${literal(tag)})`
+    return `${row}\nINSERT INTO ${hubMigrationIdentitiesTable} (name, tag) ${identity} ON CONFLICT(name) DO UPDATE SET tag = excluded.tag;`
+  }
+  if (!ledger.exists || ledger.adopted.length || writeIdentities) {
     await query([
       // Wrangler creates the same table.
       ...ledger.exists ? [] : [`CREATE TABLE IF NOT EXISTS ${table} (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL);`],
-      ...ledger.adopted.map(migration => `INSERT OR IGNORE INTO ${table} (name) VALUES ('${migration.name.replaceAll("'", "''")}');`),
+      ...writeIdentities ? [`CREATE TABLE IF NOT EXISTS ${hubMigrationIdentitiesTable} (name TEXT PRIMARY KEY, tag TEXT NOT NULL);`] : [],
+      ...ledger.adopted.map(migration => insert(migration, true)),
     ].join("\n"), undefined, "write")
     for (const migration of ledger.adopted) onAdopted(migration)
   }
@@ -141,11 +155,12 @@ export async function applyD1MigrationFiles(
     const pending = batch.filter(file => !ledger.applied.has(file.name))
     if (!pending.length) continue
     try {
-      await query(pending.map(file => `${normalizeSqlLineEndings(file.sql())}\n;\n${insert(file.name)}`).join("\n"), undefined, "write")
+      await query(pending.map(file => `${normalizeSqlLineEndings(file.sql())}\n;\n${insert(file)}`).join("\n"), undefined, "write")
     }
     catch (error) {
       const listed = new Set((await query(`SELECT name FROM ${table}`)).map(row => String(readRowValue(row, "name", 0))))
-      if (pending.every(file => listed.has(file.name))) continue
+      const identities = shared ? await readHubMigrationIdentities(query) : undefined
+      if (pending.every(file => listed.has(file.name) && (!identities || identities.get(file.name) === file.tag))) continue
       throw error
     }
     for (const file of pending) onApplied(file.name)

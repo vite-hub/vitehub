@@ -209,7 +209,7 @@ export async function applyD1Migrations(
   onApplied: (name: string) => void,
   onAdopted: (migration: AdoptedMigration) => void,
 ): Promise<void> {
-  const batches = recordD1MigrationNames(migrationsDir).map(file => [{ name: file.name, sql: () => readFileSync(file.source, "utf8") }])
+  const batches = recordD1MigrationNames(migrationsDir).map(file => [{ name: file.name, sql: () => readFileSync(file.source, "utf8"), tag: file.tag }])
   await applyD1MigrationFiles(query, ledger, batches, onApplied, onAdopted)
 }
 
