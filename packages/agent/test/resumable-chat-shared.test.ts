@@ -34,10 +34,10 @@ type Handler = ReturnType<typeof createChannelChatRouteHandler>
 function createChatRequests() {
   const id = randomUUID()
   return (method: "DELETE" | "GET" | "POST", messageId = "message-1"): Request => {
-    const query = method === "GET" ? `?id=${id}` : method === "DELETE" ? `?id=${id}&messageId=${messageId}` : ""
+    const query = method === "GET" ? `?id=${id}` : method === "DELETE" ? `?id=${id}&submissionId=${messageId.replace("message", "submission")}` : ""
     return new Request(`https://example.com/_vitehub/agents/support/chat${query}`, {
       ...(method === "POST"
-        ? { body: JSON.stringify({ id, messageId, messages: [{ id: messageId, parts: [{ text: "hello", type: "text" }], role: "user" }] }) }
+        ? { body: JSON.stringify({ id, messageId, messages: [{ id: messageId, parts: [{ text: "hello", type: "text" }], role: "user" }], submissionId: messageId.replace("message", "submission") }) }
         : {}),
       headers: { "content-type": "application/json", "x-user": "user-1" },
       method,

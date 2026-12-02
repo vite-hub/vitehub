@@ -6,15 +6,16 @@ import { queueErrorDiagnostics, type QueueProviderOperation } from "./error-diag
 
 export type { QueueProviderOperation }
 
-export const cloudflareUnsupportedEnqueueOptions = ["idempotencyKey", "region", "retention"] as const
-export const localUnsupportedEnqueueOptions = ["contentType", "region", "retention"] as const
-export const postgresUnsupportedEnqueueOptions = localUnsupportedEnqueueOptions
+export const cloudflareUnsupportedEnqueueOptions = ["idempotencyKey", "region", "retention", "transaction"] as const
+export const localUnsupportedEnqueueOptions = ["contentType", "region", "retention", "transaction"] as const
+export const postgresUnsupportedEnqueueOptions = ["contentType", "region", "retention"] as const
+export const vercelUnsupportedEnqueueOptions = ["contentType", "transaction"] as const
 
 const unsupportedEnqueueOptions = {
   cloudflare: cloudflareUnsupportedEnqueueOptions,
   local: localUnsupportedEnqueueOptions,
   postgres: postgresUnsupportedEnqueueOptions,
-  vercel: ["contentType"],
+  vercel: vercelUnsupportedEnqueueOptions,
 } as const
 
 const removedEnqueueOptions = ["delaySeconds", "id", "retentionSeconds"] as const
@@ -22,6 +23,14 @@ const removedEnqueueOptions = ["delaySeconds", "id", "retentionSeconds"] as cons
 export function queueRemovedOptionsError(provider: QueueDriver, options?: object, items: readonly object[] = []): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
   const removed = removedEnqueueOptions.filter(name => (options && Object.hasOwn(options, name)) || items.some(item => Object.hasOwn(item, name)))
   if (removed.length) return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: formatQueueOptionNames(removed), provider })
+}
+
+export function queueBatchOptionsError(provider: QueueDriver, options: object | undefined, items: readonly object[]): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
+  const removed = queueRemovedOptionsError(provider, options, items)
+  if (removed) return removed
+  if ((options && Reflect.get(options, "transaction") !== undefined) || items.some(item => Reflect.get(item, "transaction") !== undefined)) {
+    return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: "`transaction`", provider })
+  }
 }
 
 /** Shared pre-dispatch option validation for provider clients and the test backend. */
