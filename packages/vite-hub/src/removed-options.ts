@@ -80,6 +80,7 @@ const viteHubOptionForms: Readonly<Record<keyof ViteHubOptions, ViteHubOptionFor
   systemd: "feature",
   trustProxy: "boolean",
   webContainer: "object",
+  webhooks: "object",
   workflow: "feature",
   workspace: "feature",
 }

@@ -17,6 +17,8 @@ export interface FormField {
   label: string
   description?: string
   required: boolean
+  /** Keep an empty text control when the UI allows it but the schema needs the key. */
+  preserveEmptyText?: true
   format?: "email" | "uri" | "date" | "date-time"
   /** The values of a choice, with their type. */
   options?: readonly (string | number)[]
@@ -179,7 +181,8 @@ function valibotField(name: string, entry: SchemaNode): FormField | undefined {
   }
   if (node.type === "string") {
     const format = action("email") ? "email" : action("url") ? "uri" : action("iso_date") ? "date" : action("iso_timestamp") ? "date-time" : undefined
-    return { ...base, type: "string", ...optional({ format, minLength: requirement("min_length"), maxLength: requirement("max_length") }) }
+    const preserveEmptyText = !required && !valibotOmittableKeys.has(entry.type)
+    return { ...base, type: "string", ...(preserveEmptyText ? { preserveEmptyText: true } : {}), ...optional({ format, minLength: requirement("min_length"), maxLength: requirement("max_length") }) }
   }
   return undefined
 }
@@ -249,7 +252,10 @@ export function formFields(source: FormSource): FormField[] {
   return fields
 }
 
-/** The value of a control, which is text, as the type of its field. `undefined` leaves the field out. */
+/**
+ * The value of a control, which is text, as the type of its field. `undefined` leaves the field out: an empty number,
+ * choice, or text whose key can be left out. Text that needs a key stays `""` when empty.
+ */
 export function decodeFieldValue(field: FormField, value: unknown): unknown {
   if (field.type === "boolean") {
     if (value === undefined || value === "" || value === "false") return false
@@ -261,7 +267,7 @@ export function decodeFieldValue(field: FormField, value: unknown): unknown {
     return option === undefined && value === "" ? undefined : option ?? value
   }
   if (field.type === "number" || field.type === "integer") return value === "" ? undefined : Number(value)
-  return value
+  return value === "" && !field.required && !field.preserveEmptyText ? undefined : value
 }
 
 /**

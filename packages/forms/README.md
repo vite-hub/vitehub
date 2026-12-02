@@ -38,7 +38,7 @@ For each `POST`, `handleFormRequest()`:
 
 A browser form without JavaScript, which sends form data and accepts HTML, gets a 303 back to its page with `?form=<name>.sent` or `?form=<name>.error`, such as `?form=contact.sent`.
 
-For the fields that `formFields()` reads, from a Valibot object or a schema with a Standard JSON Schema such as Zod, form data is decoded before validation: number inputs and numeric select choices become numbers, checked boolean fields become `true`, and omitted boolean fields become `false`. Empty number inputs and select placeholders become `undefined`. JSON keeps its input types.
+For the fields that `formFields()` reads, from a Valibot object or a schema with a Standard JSON Schema such as Zod, form data is decoded before validation: number inputs and numeric select choices become numbers, checked boolean fields become `true`, and omitted boolean fields become `false`. Empty number inputs and select placeholders become `undefined`. An empty text input is left out only if the schema allows the key to be absent. For example, Valibot `optional()` allows omission, but `nullable()` alone does not. When the key must be present, the schema checks the empty string. JSON keeps its input types.
 
 A field that no surface can draw, such as a date, stays as it is. Other fields still decode if the schema converter provides their field schemas. If the converter fails for the whole object and cannot skip the unsupported field, no fields are decoded. Valibot's `strictObject`, `looseObject`, and `objectWithRest` decode their named fields like `object`.
 
