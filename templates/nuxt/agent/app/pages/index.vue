@@ -2,7 +2,7 @@
 import { BookOpenIcon, GlobeIcon, MailIcon, NotebookPenIcon } from "@lucide/vue"
 import type { PromptInputMessage } from "@/components/ui/prompt-input"
 
-useSeoMeta({ title: "Agent", description: "A team assistant that searches your docs, keeps notes, reads pages, and checks email." })
+useSeoMeta({ title: "Agent", description: "A personal assistant that searches your docs, keeps notes, reads pages, and checks your email." })
 
 const draft = useState<PromptInputMessage | null>("draft", () => null)
 
