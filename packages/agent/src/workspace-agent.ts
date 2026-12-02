@@ -294,7 +294,9 @@ export function workspaceAgentUsesRegisteredDefinition(agent: unknown, name: str
     && Boolean((agent as RegisteredWorkspaceAgent)[registeredWorkspaceAgentNames]?.has(name))
 }
 
-export function workspaceAgentWithSourceRoot<Agent>(agent: Agent, sourceRootDir: string, colocatedInstructions?: string): Agent {
+const projectSourceRootSymbol = Symbol.for("vitehub.agent.projectSourceRoot")
+
+export function workspaceAgentWithSourceRoot<Agent>(agent: Agent, sourceRootDir: string, colocatedInstructions?: string, projectSourceRoot = false): Agent {
   if (!workspaceAgentOwnsWorkspaceDefinition(agent)) return agent
 
   // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
@@ -305,7 +307,8 @@ export function workspaceAgentWithSourceRoot<Agent>(agent: Agent, sourceRootDir:
   // SAFETY: The string and named-reference variants returned above, leaving owned Workspace options.
   const ownedWorkspace = asUnknownBoundary(workspace) as WorkspaceAgentWorkspaceOptions
 
-  const resolvedSourceRootDir = ownedWorkspace.sourceRootDir ?? workspaceAgent.sourceRootDir ?? sourceRootDir
+  const authoredSourceRootDir = ownedWorkspace.sourceRootDir ?? workspaceAgent.sourceRootDir
+  const resolvedSourceRootDir = authoredSourceRootDir ?? sourceRootDir
   // A Provider Driver writes the bundled Skills and instructions into its working directory itself.
   const storesBundledFiles = Reflect.get(workspaceAgent, baseAgentDriverKind) !== "provider"
   // SAFETY: withColocatedAgentSkills owns this symbol and stores only decoded Workspace source inputs.
@@ -323,12 +326,13 @@ export function workspaceAgentWithSourceRoot<Agent>(agent: Agent, sourceRootDir:
       ...ownedWorkspace,
       ...(Object.keys(sources).length ? { sources } : {}),
       sourceRootDir: resolvedSourceRootDir,
+      ...(projectSourceRoot && authoredSourceRootDir === undefined ? { [projectSourceRootSymbol]: sourceRootDir } : {}),
     },
   }
 
   const sourceDefaults: Record<string, WorkspaceSourceInput> = Object.fromEntries(Object.entries(sources).filter(([key, source]) => source !== ownedWorkspace.sources?.[key]))
-  // SAFETY: The object is constructed with the required sourceRootDir and optional source defaults immediately below.
-  const decoratedWorkspace = { sourceRootDir } as { sourceRootDir: string; sources?: Record<string, WorkspaceSourceInput> }
+  const decoratedWorkspace: { sourceRootDir: string, sources?: Record<string, WorkspaceSourceInput>, [projectSourceRootSymbol]?: string } = { sourceRootDir }
+  if (projectSourceRoot) decoratedWorkspace[projectSourceRootSymbol] = sourceRootDir
   if (Object.keys(sourceDefaults).length) decoratedWorkspace.sources = sourceDefaults
   const decoratedAgent = {
     ...workspaceAgent,
@@ -390,16 +394,20 @@ export function workspaceDefinitionFromOptions<
       staticAgentCapabilities(options.capabilities),
     )
   }
-  const { commit: _commit, materialize, ...workspace } = normalizeWorkspaceOptions(options.workspace)
+  const normalized = normalizeWorkspaceOptions(options.workspace)
+  const projectSourceRoot: unknown = Reflect.get(normalized, projectSourceRootSymbol)
+  Reflect.deleteProperty(normalized, projectSourceRootSymbol)
+  const { commit: _commit, materialize, ...workspace } = normalized
   const { mode: _mode, ...definition } = workspace
   assertWorkspaceDefinition(definition)
   const materialized = withDefaultMaterialize(workspace, materialize)
-  return withColocatedAgentInstructions(withCapabilityWorkspaceSources(
+  const resolved = withCapabilityWorkspaceSources(
     materialized.sources && usesProviderDriver(options)
       ? { ...materialized, sources: withSourceSkills(materialized.sources) }
       : materialized,
     staticAgentCapabilities(options.capabilities),
-  ), options)
+  )
+  return projectSourceRoot !== undefined && workspace.sourceRootDir === projectSourceRoot ? resolved : withColocatedAgentInstructions(resolved, options)
 }
 
 const workspaceMaterializeModes = new Set<unknown>(["build", "startup", "lazy", "none"] satisfies WorkspaceMaterializeMode[])
@@ -1623,6 +1631,9 @@ function readColocatedAgentInstructionsRaw<
   } | undefined
   const embeddedContent = embedded?.content ?? embedded?.source?.content
   if (typeof embeddedContent === "string" && embeddedContent.trim()) return embeddedContent.trim()
+
+  const workspace = normalizeWorkspaceOptions(options.workspace)
+  if (workspace.sourceRootDir === Reflect.get(workspace, projectSourceRootSymbol)) return undefined
 
   const fs = getNodeBuiltin("node:fs")
   const path = getNodeBuiltin("node:path")

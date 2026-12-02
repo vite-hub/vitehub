@@ -38,6 +38,7 @@
     "@vite-hub/realtime": "workspace:*",
     "@vite-hub/sandbox": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
+    "@vite-hub/source": "workspace:*",
     "@vite-hub/workflow": "workspace:*",
     "@vite-hub/workspace": "workspace:*",
     "@workflow/builders": "catalog:workflow",
