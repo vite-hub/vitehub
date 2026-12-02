@@ -82,8 +82,9 @@ export const viteHubPagePillStyles: string = `:host{all:initial;position:fixed;z
 :host([dragging]){transition:none;cursor:grabbing;user-select:none;-webkit-user-select:none}
 div{position:relative;box-sizing:border-box;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);overflow:auto;scrollbar-width:none;display:flex;flex-direction:var(--vitehub-pill-flow);align-items:center;gap:8px;padding:4px;border:1px solid var(--vitehub-pill-line);border-radius:12px;background:rgb(17 17 17/92%);pointer-events:auto;clip-path:${pillBar};transition:background-color 150ms ease-out}
 :host(:is([edge=left],[edge=right])) div{display:grid;grid-template-columns:auto 1fr;align-items:stretch;gap:8px 2px}
-:host([collapsed]) div{clip-path:${pillHexagon}}
-@media(hover:hover){:host([collapsed]) div:hover{background:rgb(38 38 38/94%)}}
+:host([collapsed]){filter:drop-shadow(0 0 .5px rgb(255 255 255/70%)) drop-shadow(0 0 .5px rgb(255 255 255/70%)) drop-shadow(0 8px 24px rgb(0 0 0/25%))}
+:host([collapsed]) div{clip-path:${pillHexagon};background:rgb(32 32 32/94%)}
+@media(hover:hover){:host([collapsed]) div:hover{background:rgb(52 52 52/94%)}}
 :host([dragging]) div{transition:none}
 ::slotted(*){flex-shrink:0;display:flex;flex-direction:var(--vitehub-pill-flow);align-items:center;gap:2px;transition:var(--vitehub-pill-fade)}
 :host(:is([edge=left],[edge=right])) ::slotted(*){grid-column:1/-1;align-items:stretch}
