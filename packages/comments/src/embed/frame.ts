@@ -90,6 +90,7 @@ function serve(origin: string, projectId: string): void {
   let port: MessagePort | undefined
   let notices: { room: string, token: string, leave: () => void } | undefined
   let subject: CommentSubject | undefined
+  let sessionRequests = 0
 
   function noticed(body: unknown): void {
     if (Reflect.get(Object(body), "type") === hostedCommentsEndedNotice.type) {
@@ -132,20 +133,25 @@ function serve(origin: string, projectId: string): void {
   const signedOut = (): Promise<CommentsSession> => hosted({ user: null, can: { read: false, comment: false, resolve: false }, realtime: false, content: false }, authorizeUrl)
 
   async function session(page: string): Promise<CommentsSession> {
-    if (!read(tokenKey)) {
+    const requestId = ++sessionRequests
+    const token = read(tokenKey)
+    if (!token) {
       void listen(undefined)
       return await signedOut()
     }
-    const request = createCommentsRestRequest({ route: `${base}/api`, headers, credentials: "omit" })
+    const isCurrent = () => requestId === sessionRequests && read(tokenKey) === token
+    const request = createCommentsRestRequest({ route: `${base}/api`, headers: { authorization: `Bearer ${token}` }, credentials: "omit" })
     try {
       const value = (await request<CommentsSession>(`/session?page=${encodeURIComponent(page)}`)).data
-      void listen(value)
+      if (isCurrent()) void listen(value)
       return await hosted(value, authorizeUrl)
     }
     catch (error) {
       if (Reflect.get(Object(error), "status") !== 401) throw error
-      write(tokenKey, undefined)
-      void listen(undefined)
+      if (isCurrent()) {
+        write(tokenKey, undefined)
+        void listen(undefined)
+      }
       return await signedOut()
     }
   }

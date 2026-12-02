@@ -3,9 +3,11 @@ import { fileURLToPath } from "node:url"
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
+import { H3Event } from "nitro/h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { encodeConsoleBase64url } from "@vite-hub/internal/console-signature"
+import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { createRestTransport } from "vite-hub/comments/client"
 import { hostedCommentNoticeRoom } from "vite-hub/comments/server"
 
@@ -13,7 +15,6 @@ import { authorizeHostedComments, handleHostedCommentsApi, hostedCommentsRealtim
 import { createConsoleProjectStore } from "../src/projects.ts"
 import { createConsoleSiteStore, sitePassCookie } from "../src/site-access.ts"
 
-import type { RealtimeRequestEvent } from "vite-hub/realtime"
 import type { ConsoleDatabase, ConsoleProject } from "../src/projects.ts"
 
 const { notices, deliveries } = vi.hoisted(() => ({
@@ -146,13 +147,16 @@ function embed(db: ConsoleDatabase, project: ConsoleProject, token: string) {
   })
 }
 
-async function joins(db: ConsoleDatabase, room: string, token: string | undefined, mode: "read" | "write" = "read"): Promise<string | false> {
-  const { identify, authorize } = hostedCommentsRealtime(() => db)
+async function joins(db: ConsoleDatabase, room: string, token: string | undefined, mode: "read" | "write" = "read", cloudflareEnv?: { DB: ConsoleDatabase }): Promise<string | false> {
+  const { identify, authorize } = hostedCommentsRealtime(() => {
+    if (cloudflareEnv) expect(getActiveCloudflareEnv()?.DB).toBe(db)
+    return db
+  })
   if (typeof authorize !== "function" || !identify) throw new TypeError("The hosted notice rooms identify and decide each join.")
   const query = token === undefined ? "" : `?${new URLSearchParams({ token })}`
   const request = new Request(`${consoleOrigin}/_vitehub/realtime/hosted-comments/${room.split("/").map(encodeURIComponent).join("/")}${query}`)
-  // SAFETY: the notice rooms read only the request, the room, and the mode.
-  const event = {} as RealtimeRequestEvent
+  if (cloudflareEnv) Object.assign(request, { runtime: { cloudflare: { env: cloudflareEnv } } })
+  const event = new H3Event(request)
   const user = await identify({ definition: "hosted-comments", request, event }) ?? null
   return user !== null && await authorize({ definition: "hosted-comments", documentId: room, mode, request, user, event }) && user.id
 }
@@ -497,6 +501,39 @@ describe("hosted Comments notices", () => {
     await vi.waitFor(() => expect(notices.length).toBeGreaterThanOrEqual(3))
     const changed = { definition: "hosted-comments", room: hostedCommentNoticeRoom(docs.id), body: { type: "comments", subject: { kind: "page", id: "/guide" } }, user: session }
     expect(notices).toEqual(notices.map(() => changed))
+  })
+
+  it("joins with the Durable Object upgrade's bindings without ambient bindings", async () => {
+    const { db, portal } = await setup()
+    const token = await signIn(db, portal, { userId: "u-ada" })
+    expect(getActiveCloudflareEnv()).toBeUndefined()
+    expect(await joins(db, hostedCommentNoticeRoom(portal.id), token, "read", { DB: db })).toEqual(expect.any(String))
+    expect(getActiveCloudflareEnv()).toBeUndefined()
+  })
+
+  it("checks many tokens and cleans up ended sessions within a fixed SQL budget", async () => {
+    const { db, client, portal, count, queries } = await setup()
+    const token = await signIn(db, portal, { userId: "u-ada" })
+    const session = await joins(db, hostedCommentNoticeRoom(portal.id), token)
+    await client.execute({
+      sql: `with recursive slots(n) as (select 1 union all select n + 1 from slots where n < 128)
+        insert into console_comment_sessions (id, project_id, user_id, challenge, token_hash, created_at, expires_at)
+        select 'live-' || n, project_id, user_id, challenge, 'live-' || n, created_at, expires_at
+          from console_comment_sessions cross join slots where id = ? and n <= 30
+        union all
+        select 'ended-' || n, project_id, user_id, challenge, 'ended-' || n, created_at, 0
+          from console_comment_sessions cross join slots where id = ?`,
+      args: [String(session), String(session)],
+    })
+    queries.mockClear()
+
+    expect((await call(db, portal.id, token, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Busy" } })).status).toBe(200)
+    await vi.waitFor(() => expect(notices).toHaveLength(159))
+    expect(notices.filter(notice => notice.user?.startsWith("ended-")).map(notice => notice.body)).toEqual(Array.from({ length: 128 }, () => ({ type: "ended" })))
+    expect(notices.find(notice => notice.user === session)?.body).toMatchObject({ type: "comments" })
+    expect(await count("console_comment_sessions")).toBe(31)
+    expect(queries.mock.calls.length).toBeLessThan(20)
+    expect(deliveries).toHaveBeenCalledTimes(2)
   })
 
   it("tells each open page of the project when one of its threads changes", async () => {

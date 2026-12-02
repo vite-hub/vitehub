@@ -25,6 +25,7 @@ export type {
   CommentsDefinition,
   CommentsGitHubAccess,
   CommentsPeople,
+  CommentsPeopleSearchContext,
   CommentsRateLimit,
   CommentsReadAttachmentContext,
   CommentsStoreAttachmentContext,

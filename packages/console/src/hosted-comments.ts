@@ -1,8 +1,10 @@
-import { eq } from "drizzle-orm"
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm"
 
 import { readBoundedHttpBody } from "@vite-hub/internal/http-request"
 import { operationInputJsonSchema, parseOperationInput, toOperationFailure } from "@vite-hub/internal/operations"
+import { getCloudflareEnv, runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { siteAccessRoles } from "@vite-hub/internal/site-token"
+import { authSqliteSchema } from "vite-hub/auth/schema"
 import { commentsRoleAllows, defineComments } from "vite-hub/comments"
 import { createCommentsHandler } from "vite-hub/comments/runtime"
 import { commentActions, commentsOperations, hostedCommentNoticeRoom, hostedCommentsChangeNotice, hostedCommentsEndedNotice, hostedCommentsNoticeDefinition, installComments } from "vite-hub/comments/server"
@@ -12,6 +14,7 @@ import { consoleErrorDiagnostics } from "./error-diagnostics.ts"
 import { renderHostedCommentsSignIn } from "./hosted-comments-page.ts"
 import { consoleHostedCommentTables } from "./hosted-comments-schema.ts"
 import {
+  consoleCommentSessions,
   endHostedCommentsSession,
   endHostedCommentsSessions,
   hostedCommentsSession,
@@ -19,7 +22,6 @@ import {
   isHostedCommentsSecret,
   isHostedCommentsVerifier,
   issueHostedCommentsCode,
-  hostedCommentsTokenSessions,
   redeemHostedCommentsCode,
 } from "./hosted-comments-session.ts"
 import { consoleProjects } from "./projects.ts"
@@ -28,7 +30,7 @@ import { consoleSiteGrants, createConsoleSiteStore, siteMember, sitePassCookie, 
 import type { Diagnostic } from "nostics"
 import type { CommentAction, CommentsUser, CommentSubject, CommentThread } from "vite-hub/comments"
 import type { CommentsCaller, CommentsDatabase } from "vite-hub/comments/server"
-import type { RealtimeDefinition } from "vite-hub/realtime"
+import type { RealtimeAuthorizeContext, RealtimePresenceDefinition, RealtimeUser } from "vite-hub/realtime"
 import type { HostedCommentsHolder, HostedCommentsSessionRow } from "./hosted-comments-session.ts"
 import type { ConsoleDatabase, ConsoleProject } from "./projects.ts"
 import type { ConsoleSiteGrantRow } from "./site-access.ts"
@@ -143,16 +145,15 @@ function readCookie(request: Request, name: string): string | undefined {
   return undefined
 }
 
-function grantRoles(projectId: string, grant: ConsoleSiteGrantRow, now: number): string[] | undefined {
-  if (grant.kind !== "comments" || grant.projectId !== projectId || grant.revokedAt !== null || grant.expiresAt <= now) return undefined
-  const roles = hostedCommentsRoles.filter(role => grant.roles.includes(role))
-  return roles.length ? roles : undefined
+async function grantPerson(db: ConsoleDatabase, project: HostedProject, grant: ConsoleSiteGrantRow, now: number): Promise<HostedCommentsPerson | undefined> {
+  if (grant.kind !== "comments" || grant.projectId !== project.id || grant.revokedAt !== null || grant.expiresAt <= now) return undefined
+  if (!await siteMember(db, project, grant.createdBy)) return undefined
+  const roles = hostedRolesOfGrant(grant.roles)
+  return roles.length ? { id: `guest:${grant.id}`, name: grant.name, roles, guest: true } : undefined
 }
 
-async function grantPerson(db: ConsoleDatabase, project: HostedProject, grant: ConsoleSiteGrantRow, now: number): Promise<HostedCommentsPerson | undefined> {
-  const roles = grantRoles(project.id, grant, now)
-  if (!roles || !await siteMember(db, project, grant.createdBy)) return undefined
-  return { id: `guest:${grant.id}`, name: grant.name, roles, guest: true }
+function hostedRolesOfGrant(roles: readonly string[]): string[] {
+  return hostedCommentsRoles.filter(role => roles.includes(role))
 }
 
 async function holderPerson(db: ConsoleDatabase, project: HostedProject, holder: HostedCommentsHolder, now: number): Promise<HostedCommentsPerson | undefined> {
@@ -412,16 +413,39 @@ async function mayRead(db: ConsoleDatabase, project: HostedProject, session: Hos
   return person && commentsRoleAllows(userOf(person), "read")
 }
 
+function hostedNoticeSessions(db: ConsoleDatabase, projectId: string) {
+  const { member, user } = authSqliteSchema
+  const session = consoleCommentSessions
+  const grant = consoleSiteGrants
+  const accessUser = sql`case when ${session.grantId} is null then ${session.userId} else ${grant.createdBy} end`
+  const membership = db.select({ id: member.id }).from(member)
+    .innerJoin(user, eq(user.id, member.userId))
+    .where(and(eq(member.organizationId, consoleProjects.teamId), eq(member.userId, accessUser)))
+  return db.select({
+    id: session.id,
+    expiresAt: session.expiresAt,
+    hasGrant: isNotNull(session.grantId).mapWith(Boolean),
+    grantExpiresAt: grant.expiresAt,
+    grantRoles: grant.roles,
+    member: sql`exists ${membership}`.mapWith(Boolean),
+  }).from(session)
+    .innerJoin(consoleProjects, eq(consoleProjects.id, session.projectId))
+    .leftJoin(grant, and(eq(grant.id, session.grantId), eq(grant.projectId, session.projectId), eq(grant.kind, "comments"), isNull(grant.revokedAt)))
+    .where(and(eq(session.projectId, projectId), isNotNull(session.tokenHash)))
+}
+
 async function notifyHostedSessions(db: ConsoleDatabase, projectId: string, thread: Pick<CommentThread, "subject">): Promise<void> {
-  const sessions = await hostedCommentsTokenSessions(db, projectId)
   const room = hostedCommentNoticeRoom(projectId)
-  const readers: string[] = []
   const ended: string[] = []
-  const now = Date.now()
-  for (const session of sessions) {
-    const roles = session.grant ? grantRoles(projectId, session.grant, now) : hostedCommentsRoles
-    if (!session.memberId || session.expiresAt <= now || !roles) ended.push(session.id)
-    else if (commentsRoleAllows({ id: session.id, name: "", role: roles.join(",") }, "read")) readers.push(session.id)
+  const readers: string[] = []
+  for (const session of await hostedNoticeSessions(db, projectId)) {
+    const expiresAt = Math.min(session.expiresAt, session.hasGrant ? session.grantExpiresAt ?? 0 : Infinity)
+    if (!session.member || expiresAt <= Date.now() || (session.hasGrant && !hostedRolesOfGrant(session.grantRoles ?? []).length)) {
+      ended.push(session.id)
+    }
+    else {
+      readers.push(session.id)
+    }
   }
   await Promise.all([
     readers.length && notifyRealtimeRoom(hostedCommentsNoticeDefinition, room, hostedCommentsChangeNotice(thread.subject), { user: readers }),
@@ -439,25 +463,28 @@ const joiningSessions = new WeakMap<Request, HostedCommentsSessionRow>()
  * checks the expiry and the pass or the membership of each session again. It ends a session that expired or lost
  * access and sends it `{ type: "ended" }` instead, so its page closes the socket and drops the token.
  */
-export function hostedCommentsRealtime(database: () => ConsoleDatabase, options: { now?: () => number } = {}): Extract<RealtimeDefinition, { document: false, identify: NonNullable<RealtimeDefinition["identify"]> }> {
+export function hostedCommentsRealtime(database: () => ConsoleDatabase, options: { now?: () => number } = {}): RealtimePresenceDefinition {
   const now = () => options.now?.() ?? Date.now()
   return {
     document: false,
     awareness: false,
     scope: "user",
-    async identify({ request }) {
+    async identify({ event, request }) {
       const token = new URL(request.url).searchParams.get("token")
-      const session = isHostedCommentsSecret(token) ? await hostedCommentsTokenSession(database(), { token, now: now() }) : undefined
+      if (!isHostedCommentsSecret(token)) return null
+      const session = await runWithActiveCloudflareEnv(getCloudflareEnv(event), () => hostedCommentsTokenSession(database(), { token, now: now() }))
       if (!session) return null
       joiningSessions.set(request, session)
       return { id: session.id }
     },
-    async authorize({ documentId, mode, request, user }) {
+    async authorize({ documentId, event, mode, request, user }: RealtimeAuthorizeContext<RealtimeUser>) {
       const session = joiningSessions.get(request)
       if (mode !== "read" || !session || user?.id !== session.id || roomProjectId(documentId) !== session.projectId) return false
-      const db = database()
-      const project = await projectOf(db, session.projectId)
-      return project !== undefined && await mayRead(db, project, session, now()) === true
+      return await runWithActiveCloudflareEnv(getCloudflareEnv(event), async () => {
+        const db = database()
+        const project = await projectOf(db, session.projectId)
+        return project !== undefined && await mayRead(db, project, session, now()) === true
+      })
     },
   }
 }
