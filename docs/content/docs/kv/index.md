@@ -124,7 +124,7 @@ Pick KV for flags, settings, or cursors read by key. Pick Database for tables, j
 - [Read the server API](/docs/kv/server-api)
 - [Compare hosts](/docs/kv/hosts)
 
-::agent-only{skill="kv"}
+::agent-only
 Use KV for small values addressed by a key, such as flags, cursors, short-lived state, or counters that do not require relational queries.
 
 Turn KV on with `vitehub add kv`. Where the host needs an explicit driver, such as Upstash on Netlify, pass it with `--option kv.driver=<driver>`. Keep key names and serialization in application code. KV operations are not a substitute for atomic Rate Limit enforcement or relational transactions.

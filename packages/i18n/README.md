@@ -70,6 +70,8 @@ export default defineEventHandler(() => ({
 }))
 ```
 
+Nitro's default cache keys for `swr`, `cache`, and `defineCachedHandler()` include the resolved locale through the `x-vitehub-locale` request header. If you pass `varies` to `defineCachedHandler()`, add that header to it. A custom `getKey` must include the resolved locale itself. Locale-dependent responses get `Vary: cookie, accept-language`. If a CDN or platform ISR cache does not honor these fields, configure it to key on the locale or bypass its cache for those routes.
+
 ## Translate
 
 ```sh

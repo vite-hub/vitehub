@@ -137,7 +137,7 @@ Pick Browser to render JavaScript pages or take screenshots. Pick Sandbox to run
 - [Read the server API](/docs/browser/server-api)
 - [Compare hosts](/docs/browser/hosts)
 
-::agent-only{skill="browser"}
+::agent-only
 Use Browser for provider-backed browser actions that need a remote session. Browser Definitions keep provider setup out of application code and make each run explicit.
 
 Check [Hosts](https://vitehub.dev/raw/docs/browser/hosts.md) before choosing a provider.

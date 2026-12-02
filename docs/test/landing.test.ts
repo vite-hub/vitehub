@@ -17,6 +17,7 @@ const homeMarkdown = readFileSync(resolve(import.meta.dirname, "../content/index
 
 describe("landing page", () => {
   it("offers the agent prompt first, then the package commands", () => {
+    expect(installOptions).not.toHaveProperty("skill");
     expect(installOptions.prompt.label).toBe("Prompt");
     expect(installOptions.prompt.text.length).toBeLessThanOrEqual(agentPromptMaxLength);
     expect(installOptions.prompt.text.match(/https?:\/\/[^\s,]+/g)).toEqual(["https://vitehub.dev"]);

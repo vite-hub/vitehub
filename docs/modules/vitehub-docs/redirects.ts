@@ -93,6 +93,7 @@ const movedLearningPages = new Map(Object.entries({
   "/docs/getting-started/concepts/definitions-and-discovery": "/docs/development/definition-discovery",
   "/docs/getting-started/concepts/vite-integrations-and-provider-output": "/docs/development/integrations-and-output",
   "/docs/getting-started/ai-resources/mcp-server": "/docs/console/mcp",
+  "/docs/getting-started/ai-resources/agent-instructions-skills": "/docs/getting-started/ai-resources",
 }));
 
 /** Diagnostic code pages that moved with their package to its own section. Published packages link to the old pages. */
@@ -481,7 +482,6 @@ export const docsLegacyFragmentRedirects = {
     "move-from-vitehubmcp": "/docs/console/migrate#move-from-the-mcp-of-the-app",
     "add-the-server-to-your-client": "/docs/console/mcp#connect-an-agent",
     "use-your-apps-through-the-console": "/docs/console/mcp#project-tools",
-    "use-the-server-with-the-skill": "/docs/console/mcp#use-it-with-the-vitehub-skill",
   },
   "/docs/console/skills": Object.fromEntries([
     "skill_file_missing",
@@ -553,6 +553,33 @@ export const docsLegacyFragmentRedirects = {
     "run-code-on-pull-request-comments-and-reviews": "/docs/agents/pull-request-triggers",
     "start-a-pull-request-trigger-from-server-code": "/docs/agents/pull-request-triggers",
     "publish-agent-activity-without-opening-a-chat": "/docs/agents/pull-request-triggers",
+  },
+  "/docs/forms/get-started": {
+    "write-the-form": "/docs/forms/get-started#define-the-form",
+    "read-it": "/docs/forms/get-started#read-and-triage-it",
+    "get-an-email": "/docs/forms/get-started#add-email-alerts",
+    "draw-the-form": "/docs/forms/get-started#render-the-form-in-vue",
+  },
+  "/docs/forms/inbox": {
+    "triage-in-the-console": "/docs/forms/inbox#browse-in-the-console",
+  },
+  "/docs/forms/limits-and-errors": {
+    forms_c0001: "/docs/forms/diagnostics/forms_c0001",
+    forms_b0001: "/docs/forms/diagnostics/forms_b0001",
+    forms_b0002: "/docs/forms/diagnostics/forms_b0002",
+    forms_r0001: "/docs/forms/diagnostics/forms_r0001",
+    forms_r0002: "/docs/forms/diagnostics/forms_r0002",
+  },
+  "/docs/forms/server-api": {
+    "protect-a-form": "/docs/forms/protect#require-sign-in",
+    "share-options": "/docs/forms/configure#share-options-between-forms",
+    "the-request": "/docs/forms/server-api#the-form-route",
+    "the-inbox": "/docs/forms/inbox",
+    "one-schema-on-every-surface": "/docs/forms/mcp-and-chat",
+  },
+  "/docs/forms/vue": {
+    submitform: "/docs/forms/client#submitform",
+    useformsubmit: "/docs/forms/vue#formisch-useformsubmit",
   },
 } satisfies Record<string, Record<string, string>>;
 

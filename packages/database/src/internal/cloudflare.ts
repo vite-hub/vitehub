@@ -3,7 +3,7 @@ import { isPlainObject } from "@vite-hub/internal/object"
 
 import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-import { resolveCloudflareD1BindingName, resolveCloudflareHyperdriveBindingName } from "./cloudflare-config.ts"
+import { resolveCloudflareD1BindingName } from "./cloudflare-config.ts"
 
 import type { CloudflareD1BindingConfig, DatabaseConfigValue, DatabaseOptions, ResolvedDBViteConfig } from "../types.ts"
 
@@ -147,7 +147,7 @@ export function resolveCloudflareD1Bindings(
 
   for (const name of config.databaseNames) {
     const database = config.databases[name]?.cloudflare
-    if (!database) continue
+    if (!database || config.definitionDefaults.cloudflareProjections[name]?.externalBinding) continue
     // HTTP-backed D1 Definitions use the HTTP runtime and are not emitted as
     // native Wrangler d1_databases bindings.
     if (database.http) continue
@@ -177,7 +177,7 @@ export function resolveCloudflareD1Bindings(
   return { d1Databases, missingDatabaseIds, unresolved }
 }
 
-function isRemoteLibsqlUrl(value: DatabaseConfigValue | undefined) {
+export function isRemoteLibsqlUrl(value: DatabaseConfigValue | undefined) {
   const url = resolveConfigValue(value)
   return typeof url === "string" && /^(?:libsql:|https?:\/\/|wss?:\/\/)/i.test(url)
 }

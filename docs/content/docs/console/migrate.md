@@ -230,7 +230,7 @@ If you already upgraded or **Disconnect** could not revoke the tokens, follow th
 3. Remove `@modelcontextprotocol/sdk` from the app if nothing else uses it.
 4. Connect again in the Console. When an MCP server needs a fixed OAuth callback, register `<console origin>/mcp-client/callback`, such as `https://console.vitehub.dev/mcp-client/callback`.
 
-Apps also stop serving the ViteHub skill at `/_vitehub/.well-known/skills`. Install it [from the Console](/docs/getting-started/ai-resources/agent-instructions-skills#install-from-the-console).
+Apps also stop serving the ViteHub skill at `/_vitehub/.well-known/skills`. ViteHub does not publish a skill anymore. See [AI resources](/docs/getting-started/ai-resources) for the docs MCP server and raw Markdown pages.
 
 ## Move from one-time links
 

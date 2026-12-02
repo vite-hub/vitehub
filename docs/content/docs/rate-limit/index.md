@@ -142,7 +142,7 @@ Pick Rate Limit for atomic request caps. Pick KV for settings or locks, not read
 - [Add your first rate limit](/docs/rate-limit/get-started)
 - [Read the Rate Limit server API](/docs/rate-limit/server-api)
 
-::agent-only{skill="rate-limit"}
+::agent-only
 Use Rate Limit to guard an action with an atomic counter and a defined window. Put identity derivation in the caller or Agent Capability.
 
 Choose a driver whose guarantees match the action. Memory is local to one process. On Node, the `kv` driver shares counts when KV uses Redis or Postgres; read the boot line that names the driver. Inspect `.vitehub/rate-limit/manifest.json` before a production deploy. Do not replace a Rate Limit with a KV read followed by a write.

@@ -123,7 +123,7 @@ Pick Source for read-only loaders and paged GET routes. Pick Workspace for writa
 - [Read the Source server API](/docs/source/server-api)
 - [Compare Source hosts](/docs/source/hosts)
 
-::agent-only{skill="source"}
+::agent-only
 Use Source to read files, records, or external resources through a typed, read-only loader. Sources provide context; they do not grant write authority.
 
 Choose the narrowest loader and scope its root, branch, or query. Validate source provenance and access before passing content to an Agent or route.

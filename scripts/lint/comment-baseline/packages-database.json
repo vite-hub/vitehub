@@ -1,5 +1,5 @@
 {
-  "packages/database/src/cli.ts": 59,
+  "packages/database/src/cli.ts": 58,
   "packages/database/src/config.ts": 53,
   "packages/database/src/connect.ts": 7,
   "packages/database/src/contributions.ts": 7,
@@ -43,7 +43,6 @@
   "packages/database/src/runtime/idempotency.ts": 8,
   "packages/database/src/runtime/leases.ts": 3,
   "packages/database/src/runtime/libsql-drizzle.ts": 1,
-  "packages/database/src/runtime/local-client.ts": 2,
   "packages/database/src/runtime/migrate-on-start.ts": 31,
   "packages/database/src/runtime/node-postgres.ts": 4,
   "packages/database/src/runtime/pglite.ts": 10,

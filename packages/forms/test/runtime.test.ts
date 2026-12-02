@@ -37,7 +37,7 @@ describe("discoverForms", () => {
 describe("renderFormsHandler", () => {
   it("imports only the services the app has", () => {
     const forms = [{ name: "contact", file: "/app/server/forms/contact.ts" }]
-    const imports = { runtime: "vite-hub/forms/runtime", operations: "vite-hub/forms/operations", database: "vite-hub/forms/database", databases: "@vite-hub/database/runtime/registry", email: "vite-hub/email", auth: "vite-hub/auth/server", standard: "vite-hub/runtime" }
+    const imports = { runtime: "vite-hub/forms/runtime", operations: "vite-hub/forms/operations", database: "vite-hub/forms/database", databases: "@vite-hub/database/runtime/registry", email: "vite-hub/email", auth: "#vitehub/auth/server", standard: "vite-hub/runtime" }
     const bare = renderFormsHandler(forms, { imports })
     expect(bare).not.toContain("useDatabase")
     expect(bare).not.toContain("email")
@@ -45,8 +45,10 @@ describe("renderFormsHandler", () => {
     const full = renderFormsHandler(forms, { imports, database: true, email: true, auth: true })
     expect(full).toContain("import { useDatabase } from \"@vite-hub/database/runtime/registry\"")
     expect(full).toContain("sendEmail: message => email.send(message),")
-    expect(full).toContain("import { useAuth } from \"vite-hub/auth/server\"")
-    expect(full).toContain("useAuth(request).api.getSession({ headers: request.headers })")
+    expect(full).toContain('import definition from "#vitehub/auth/definition"')
+    expect(full).toContain("...definition ? { session } : {},")
+    expect(full).toContain("withAnonymousAuthorization(() => true, (_, { user, session }) => user ? { user, session } : null, definition)")
+    expect(full).toContain("sendSessionCookies(request, await handler.fetch(request))")
     expect(full).not.toContain("checkRateLimit")
     const shared = renderFormsHandler(forms, { imports: { ...imports, rateLimit: "vite-hub/rate-limit" }, rateLimit: true })
     expect(shared).toContain("import { checkRateLimit } from \"vite-hub/rate-limit\"")
@@ -149,7 +151,7 @@ describe("createFormsHandler", () => {
 
   it("registers the submissions of a signed-in user for Auth deleteAccount", async () => {
     const app = {}
-    const handler = createFormsHandler({ forms: { contact }, memory: true, session: async () => ({ id: "user-1", email: "ana@example.com" }) })
+    const handler = createFormsHandler({ forms: { contact }, memory: true, session: async () => ({ user: { id: "user-1", email: "ana@example.com" }, session: {} }) })
     handler.registerUserData(app)
     expect((await handler.fetch(post("contact").request)).status).toBe(201)
     const forms = viteHubUserData(app).find(data => data.owner === "forms")
@@ -158,6 +160,27 @@ describe("createFormsHandler", () => {
     await forms!.delete("user-1")
     const [, listed] = await installedForms()!.inbox.list()
     expect(listed).toEqual([])
+  })
+
+  it("refuses `authorize: true` in an app without Auth", () => {
+    const admin = defineForm({ schema: v.object({ text: v.string() }), authorize: true })
+    expect(() => createFormsHandler({ forms: { admin }, memory: true })).toThrow(/has no Auth Definition.*server\/auth\.ts/)
+    expect(() => createFormsHandler({ forms: { admin }, memory: true, session: async () => null })).not.toThrow()
+  })
+
+  it("reads the session on the host request and authorizes with a separate body", async () => {
+    const { request } = post("contact")
+    const session = vi.fn(async () => ({ user: { id: "ada" }, session: {} }))
+    const authorize = vi.fn(async ({ request: bounded }: { request: Request }) => {
+      expect(bounded).not.toBe(request)
+      expect(await bounded.json()).toEqual({ message: "Hi" })
+      return true
+    })
+    const form = defineForm({ schema: contact.options.schema, authorize })
+    const handler = createFormsHandler({ forms: { contact: form }, memory: true, session })
+    expect((await handler.fetch(request)).status).toBe(201)
+    expect(session).toHaveBeenCalledExactlyOnceWith(request)
+    expect(authorize).toHaveBeenCalledOnce()
   })
 
   it("answers 503 without a Database or memory, and stores nothing", async () => {

@@ -1,47 +1,59 @@
 ---
 title: Forms limits and errors
-description: "Default and fixed limits of a form, plus the FORMS error codes and how to fix them."
+description: Default and fixed limits, error handling patterns, and FORMS diagnostic codes.
 navigation.title: Limits and errors
 navigation.order: 7
 icon: i-lucide-circle-alert
 ---
 
+Check default and fixed limits, see how Forms reports errors, and look up every `FORMS_*` diagnostic code.
+
 ## Limits
 
-Set `maxBytes` and `rateLimit` in `defineForm()` to change the body and message limits. The page path and selected text caps are fixed. Set `limit` in each `forms.list` call to change its page size.
+Change `maxBytes`, `rateLimit`, and `honeypot` in `defineForm()`. Metadata caps and the `Idempotency-Key` format are fixed. Pass `limit` to `forms.list` for page size.
 
-| Limit | Default |
-| --- | --- |
-| Body | 64 KB |
-| Messages from one address | 5 a minute |
-| Page path | 2,000 characters |
-| Selected text (`_anchor.exact`) | 1,000 characters |
-| `forms.list` page | 100, at most 500 |
+| Limit | Default or cap | Configurable |
+| --- | --- | --- |
+| Body size (`maxBytes`) | 64 KB, minimum 1,024 bytes | `defineForm()` |
+| Messages per address (`rateLimit`) | 5 per `1m`, minimum `limit` of 1 | `defineForm()` |
+| Page path (`_page`) | 2,000 characters | Fixed |
+| Anchor selector (`_anchor.selector`) | 500 characters | Fixed |
+| Selected text (`_anchor.exact`) | 1,000 characters | Fixed |
+| Anchor context (`_anchor.prefix`, `_anchor.suffix`) | 64 characters each | Fixed |
+| `forms.list` page (`limit`) | 100, range 1 to 500 | Call option |
+| Honeypot answer (`honeypot`) | `202 { ok: true }` (or `303` `?form=<name>.sent`), nothing stored | `defineForm()` |
+| `Idempotency-Key` header | UUID only (non-UUID answers `400`) | Fixed |
 
-The address is the peer address that the host reports, and an IPv6 address counts as its /64 network. Behind a reverse proxy, such as nginx, Caddy, or a Docker ingress, the peer is the proxy, so all visitors share one budget. Raise `rateLimit` there, or turn it off and limit at the proxy.
+See [Limit messages per address](/docs/forms/protect#limit-messages-per-address) for client address detection, reverse proxies, and multi-instance counting.
 
-Each server process counts messages in its own memory. On Cloudflare, each Worker isolate counts alone. When Rate Limit counts in a shared KV store, Forms counts there too, so all your Node instances share one budget. Turn on `rateLimit` and `kv` in `vitehub()`, with a Redis KV store or a Postgres Database. Forms then counts under the Rate Limit name `forms`, one counter for each form and address. If the store does not answer, Forms counts that message in memory and logs the error.
+## Handle errors
+
+Configuration, build, and schema-drawing checks throw diagnostics: `defineForm()`, build discovery, `formFields()`, `toElicitation()`, `toChatModal()`, and `AutoForm` schema checks.
+
+Runtime and client calls return `[error, data]` tuples instead of throwing: `submitForm()`, `checkForm()`, `readElicitation()`, `readChatModal()`, and the inbox methods (`list()`, `get()`, `setStatus()`).
+
+After `submitForm()`, show messages next to fields and keep the whole-form issues separately. Keep `error.message` for failures with no issues, including some HTTP `400` responses. See [Read errors](/docs/forms/client#read-errors) for the client error contract.
+
+```ts [app/lib/submit-contact.ts]
+import { fieldErrors, submitForm } from 'vite-hub/forms/client'
+
+export async function sendMessage(email: string, message: string) {
+  const [error, data] = await submitForm('contact', { email, message })
+  if (!error) return { id: data.id }
+
+  return {
+    code: error.code,
+    status: error.status,
+    fields: fieldErrors(error),
+    formIssues: error.issues.filter(issue => issue.path.length === 0).map(issue => issue.message),
+    message: error.message,
+    fix: error.fix,
+  }
+}
+```
 
 ## Errors
 
-A wrong `defineForm()` throws when you define it. The inbox returns `[error, data]`.
+Browse [Forms diagnostics](/docs/forms/diagnostics) to look up a build, runtime, or client error by code. Each code has its own page with fix steps.
 
-### FORMS_C0001
-
-The form is wrong: `schema` is not a Standard Schema, a limit is out of range, or a file of `server/forms/` does not default-export `defineForm()`. Fix the definition.
-
-### FORMS_B0001
-
-A file of `server/forms/` has a name that is not lowercase letters, digits, and dashes, or two files define the same form. Rename the file.
-
-### FORMS_B0002
-
-A build has forms that store messages, but the app has no Database, so the messages would be lost. Remove `database: false`, or set `store: false` with `notify` or `onSubmit` in each form that the error names. A development server keeps the messages in memory instead.
-
-### FORMS_R0001
-
-The Database could not read or write a message. Read `error.cause` for the Database error. A missing table has its own code, `FORMS_TABLES_MISSING`.
-
-### FORMS_R0002
-
-No message has that id. List the messages again.
+If the submission table is missing in production, [apply the migration to the deployed database](/docs/database/migrations#migrate-when-you-deploy), not just your local database. See [FORMS_TABLES_MISSING](/docs/forms/diagnostics/forms_tables_missing).

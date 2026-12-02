@@ -13,7 +13,7 @@ import {
 import type { RuntimeProcess, RuntimeSession } from "./internal/session.ts";
 import { shellQuote } from "./internal/shell-quote.ts";
 import { markBuiltInSandboxRuntime } from "./internal/runtime.ts";
-import { killOnAbort } from "./internal/abortable.ts";
+import { abortable, killOnAbort } from "./internal/abortable.ts";
 import { sandboxErrorDiagnostics } from "./error-diagnostics.ts"
 
 export type VercelSandboxSource =
@@ -63,13 +63,13 @@ const vercelSignalNames = ["SIGHUP", "SIGINT", "SIGQUIT", "SIGKILL", "SIGTERM", 
 export type VercelSandboxSignal = typeof vercelSignalNames[number] | number;
 
 export interface VercelSandboxCommand {
-  closeStdin(): Promise<void>;
+  closeStdin(options?: { abortSignal?: AbortSignal }): Promise<void>;
   kill(signal?: VercelSandboxSignal): Promise<void>;
   logs(options?: { signal?: AbortSignal }): AsyncIterable<{ data: string; stream: "stderr" | "stdout" }>;
-  stderr(): Promise<string>;
-  stdout(): Promise<string>;
-  wait(): Promise<{ exitCode: number }>;
-  writeStdin(data: Uint8Array): Promise<void>;
+  stderr(options?: { signal?: AbortSignal }): Promise<string>;
+  stdout(options?: { signal?: AbortSignal }): Promise<string>;
+  wait(options?: { signal?: AbortSignal }): Promise<{ exitCode: number }>;
+  writeStdin(data: Uint8Array, options?: { abortSignal?: AbortSignal }): Promise<void>;
 }
 
 export interface VercelSandboxInstance {
@@ -403,6 +403,32 @@ function createVercelSession(
       if (result.exitCode !== 0) throw sandboxErrorDiagnostics.SANDBOX_R0144({ message: result.stderr });
     },
     run,
+    async runWithInput(options, input) {
+      const process = await startCommand({ ...options, stdin: true });
+      const controller = new AbortController();
+      const signal = controller.signal;
+      const onAbort = () => controller.abort(options.abortSignal?.reason);
+      if (options.abortSignal?.aborted) onAbort();
+      else options.abortSignal?.addEventListener("abort", onAbort, { once: true });
+      try {
+        signal.throwIfAborted();
+        const [result] = await abortable(Promise.all([
+          collectProcessOutput({
+            stderr: () => process.stderr({ signal }),
+            stdout: () => process.stdout({ signal }),
+            wait: () => process.wait({ signal }),
+          }),
+          writeVercelInput(process, input, signal),
+        ]), signal);
+        return result;
+      } catch (error) {
+        controller.abort(error);
+        void process.kill("SIGKILL").catch(() => undefined);
+        throw error;
+      } finally {
+        options.abortSignal?.removeEventListener("abort", onAbort);
+      }
+    },
     async spawn(options) {
       const process = await startCommand(options);
       return killOnAbort(vercelProcess(process, options.stdin), options.abortSignal);
@@ -417,6 +443,18 @@ function createVercelSession(
       await instance.writeFiles([{ content, path }], { signal: abortSignal });
     },
   };
+}
+
+async function writeVercelInput(process: VercelSandboxCommand, input: Uint8Array, abortSignal: AbortSignal) {
+  try {
+    if (input.length) await process.writeStdin(input, { abortSignal });
+    await process.closeStdin({ abortSignal });
+  } catch (error) {
+    abortSignal.throwIfAborted();
+    const failure = error as { response?: { status?: number }; json?: { error?: { code?: string } } } | undefined;
+    const status = failure?.response?.status;
+    if (status !== 404 && !(status === 400 && failure?.json?.error?.code === "command_stdin_unavailable")) throw error;
+  }
 }
 
 function vercelProcess(process: VercelSandboxCommand, stdin: boolean | undefined): RuntimeProcess {
