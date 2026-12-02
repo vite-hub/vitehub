@@ -11,6 +11,5 @@ it("matches Auth mention suggestions without case sensitivity", async () => {
       },
     } }),
   }))
-  // The full record, so policies read its fields. Suggestions keep only the public ones.
-  expect(await users.search("an", 10, { user: null })).toEqual([{ id: "ana", name: "Ana", email: "private@example.test" }])
+  expect(await users.search("an", 10)).toEqual([{ id: "ana", name: "Ana", email: "private@example.test" }])
 })
