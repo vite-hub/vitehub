@@ -10,7 +10,7 @@ name: console image
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+  workflow_call:
   pull_request:
     branches: [main]
     paths:
@@ -27,7 +27,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: console-image-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -151,4 +151,10 @@ jobs:
           docker buildx imagetools create "${tags[@]}" "${sources[@]}"
         env:
           RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
-      - run: docker buildx imagetools inspect "$IMAGE:sha-${GITHUB_SHA::7}"
+      - name: Verify the image is publicly readable
+        run: |
+          docker logout ghcr.io
+          if ! docker buildx imagetools inspect "$IMAGE:sha-${GITHUB_SHA::7}"; then
+            echo '::error::Anonymous pull failed. For the first publication, make the Console package public in its GitHub package settings, then rerun the failed job.'
+            exit 1
+          fi

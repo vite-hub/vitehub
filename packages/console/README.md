@@ -204,13 +204,13 @@ Other paths answer with the Console page, built by `pnpm --filter vite-hub build
 
 The image `ghcr.io/vite-hub/console` runs the Console on Node with SQLite in `/data`. Tags: `latest` is the newest release, `0.7` and `0.7.0` are releases, `main` follows the main branch, and `sha-<commit>` is one commit. It runs as the `node` user and checks `GET /api/health`.
 
-The image takes its public URL when it starts, so one image serves any URL. Create each secret with `openssl rand -hex 32` and keep `VITEHUB_CONSOLE_SECRET` in a password manager: without it, the Console cannot open the private keys of the project links.
+The image takes its public URL when it starts, so one image serves any URL. Create each secret with `openssl rand -hex 32` and export it as `BETTER_AUTH_SECRET` or `VITEHUB_CONSOLE_SECRET` before running Docker. Keep `VITEHUB_CONSOLE_SECRET` in a password manager: without it, the Console cannot open the private keys of the project links.
 
 ```sh
 docker run -d --name vitehub-console --restart unless-stopped \
   -p 127.0.0.1:3000:3000 -v vitehub-console:/data \
   -e VITEHUB_PUBLIC_URL=https://console.example.com \
-  -e BETTER_AUTH_SECRET=<secret> -e VITEHUB_CONSOLE_SECRET=<secret> \
+  -e BETTER_AUTH_SECRET -e VITEHUB_CONSOLE_SECRET \
   ghcr.io/vite-hub/console:latest
 ```
 
@@ -223,6 +223,19 @@ docker build -f packages/console/Dockerfile -t vitehub-console .
 Inside the container, `localhost` refers to the container, not the host. To link an app on the host, use an HTTPS URL the container can reach, such as `https://app.example.com`, with a certificate the container trusts. If the app uses a private address, set `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. This setting does not allow plain HTTP to the host.
 
 To check an image, run `node scripts/host-smoke.mjs docker <image>` from this folder. It starts the image with only runtime variables and runs the host smoke checks, the env value checks, and a signed link from the Console to itself.
+
+#### Upgrade an existing Compose volume
+
+Older Compose images ran as root. Before starting the new image, stop the old Console, back up its volume, and give the `node` user ownership. Use the same Compose project and the same secrets to keep your data and project links. Run these commands from `packages/console` after pulling the new image with `docker compose pull console` (or building it with `docker compose build console`):
+
+```sh
+docker compose stop console &&
+  (umask 077; set -C; docker compose run --rm --no-deps --pull never -T --user 0:0 \
+    --entrypoint tar console -C /data -cf - . > "$HOME/console-data-backup.tar") &&
+  docker compose run --rm --no-deps --pull never --user 0:0 \
+    --entrypoint chown console -R node:node /data &&
+  docker compose up -d --no-build --pull never
+```
 
 ### VPS without Docker
 

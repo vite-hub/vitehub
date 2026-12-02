@@ -182,6 +182,12 @@ const hosts = {
         const script = "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.argv[1], { timeout: 10000 }); const text = process.env.SMOKE_SQL; try { process.stdout.write(JSON.stringify(/^\\s*select/i.test(text) ? db.prepare(text).all() : (db.exec(text), []))) } finally { db.close() }"
         return JSON.parse(await inside(["node", "-e", script, database], { SMOKE_SQL: text }))
       },
+      async upgradeVolume() {
+        const chown = owner => exec("docker", ["run", "--rm", "--user", "0:0", "--volume", `${name}:/data`, "--entrypoint", "chown", image, "-R", owner, "/data"])
+        await chown("0:0")
+        await exec("docker", ["run", "--rm", "--volume", `${name}:/data`, "--entrypoint", "test", image, "!", "-w", database])
+        await chown("node:node")
+      },
       extra: [
         ["keeps SQLite in the /data volume", () => inside(["test", "-f", database])],
         ["runs as a user that is not root", async () => {
@@ -322,6 +328,10 @@ try {
   print("\nEnv values off")
   failures.push(...await runChecks(envOffChecks, [base, ctx], print))
   await stopServer()
+  if (server.upgradeVolume) {
+    print("\nUpgrade a populated, root-owned SQLite volume")
+    await server.upgradeVolume()
+  }
   print("\nEnv values on, with canonical GitHub credentials")
   stopServer = await server.start({ VITEHUB_CONSOLE_ENV_KEY: envKey(), VITEHUB_CONSOLE_ENV_VALUES: "1", VITEHUB_AUTH_GITHUB_CLIENT_ID: "smoke-client", VITEHUB_AUTH_GITHUB_CLIENT_SECRET: "smoke-secret" })
   failures.push(...await runChecks([githubSignIn(true), ...envOnChecks], [base, ctx, server.sql], print))
