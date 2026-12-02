@@ -3,9 +3,7 @@ import { Button } from "@ui-sdk/vue/button";
 import { ref, watch } from "vue";
 
 import { renameAccountProject } from "../client/project-session";
-import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
 
 /**
  * Renames an app of the team in the Console. The link, its key, and the app stay the same. Without a name, the Console
@@ -52,13 +50,13 @@ async function save(): Promise<void> {
   >
     <template #body>
       <form id="vitehub-account-rename" class="grid gap-4" @submit.prevent="save">
-        <ConsoleField label="Name" :help="`Leave it empty to show ${reported}.`" :error="problem">
+        <UFormField label="Name" name="label" :help="`Leave it empty to show ${reported}.`" :error="problem">
           <!-- Nuxt UI hides the help while an error slot exists, so the slot is there only for an error. -->
           <template v-if="problem" #error="{ error }">
             <span role="alert">{{ error }}</span>
           </template>
-          <ConsoleInput v-model="name" :placeholder="reported" class="w-full" autofocus />
-        </ConsoleField>
+          <UInput v-model="name" :placeholder="reported" class="w-full" autofocus />
+        </UFormField>
       </form>
     </template>
     <template #footer>

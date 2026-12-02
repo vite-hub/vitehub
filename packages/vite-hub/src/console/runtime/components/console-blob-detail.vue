@@ -12,7 +12,6 @@ import type { ConsoleBlobObject } from "../client/blob-media";
 import type { ConsoleMediaFile } from "../client/media-library";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
-import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * The raw metadata of one Blob object, next to the Blob browser: what the store recorded, HTTP metadata, and custom
@@ -52,12 +51,12 @@ const customMetadata = computed(() => sorted(props.object?.customMetadata));
       <Icon :name="consoleMediaTypeIcons[type]" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
       <h2 class="min-w-0 flex-1 truncate text-sm font-semibold text-highlighted" :title="file.pathname">{{ file.name }}</h2>
       <!-- The list opens a file with a double click. This button is the keyboard and touch way to do the same. -->
-      <ConsoleTooltip text="Open in a new tab">
+      <UTooltip text="Open in a new tab">
         <Button :aria-label="`Open ${file.name} in a new tab`" data-variant="ghost" data-size="sm" data-square @click="emit('open')"><Icon name="i-lucide-arrow-up-right" data-slot="leadingIcon" /></Button>
-      </ConsoleTooltip>
-      <ConsoleTooltip text="Close" :kbds="['esc']">
+      </UTooltip>
+      <UTooltip text="Close" :kbds="['esc']">
         <Button aria-label="Close details" data-variant="ghost" data-size="sm" data-square @click="emit('close')"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
-      </ConsoleTooltip>
+      </UTooltip>
     </header>
     <div class="grid min-h-0 flex-1 content-start gap-6 overflow-y-auto p-4" @keydown.esc="emit('close')">
       <section class="grid gap-3" aria-label="File information">

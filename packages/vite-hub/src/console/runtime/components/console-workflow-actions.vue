@@ -9,10 +9,7 @@ import { useConsoleToast } from "../client/toast";
 import { CopyButton, Status } from "@vite-hub/ui";
 import ConsoleConfirm from "./console-confirm.vue";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
 import ConsoleSection from "./console-section.vue";
-import ConsoleTextarea from "./console-textarea.vue";
-import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   /** Console route that runs the `workflow.*` operations. */
@@ -118,7 +115,7 @@ async function resume(): Promise<void> {
 <template>
   <div v-if="canStart || canResume || workflowRuns.length" class="grid gap-6">
     <ConsoleSection v-if="canStart" :level="3" title="Start a run">
-      <ConsoleTextarea v-model="payloadText" :rows="5" textarea-class="font-mono" aria-label="Payload (JSON)" placeholder="Payload as JSON. Leave empty to start without one." />
+      <UTextarea v-model="payloadText" :rows="5" :ui="{ base: 'font-mono' }" aria-label="Payload (JSON)" placeholder="Payload as JSON. Leave empty to start without one." />
       <p v-if="startError" class="text-xs text-error" role="alert">{{ startError }}</p>
       <div class="flex justify-end">
         <Button data-variant="solid" data-size="sm" :disabled="starting" :aria-busy="starting || undefined" @click="start"><Icon v-if="starting" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-play" data-slot="leadingIcon" /><span data-slot="label">Start</span></Button>
@@ -130,31 +127,31 @@ async function resume(): Promise<void> {
         <li v-for="run in workflowRuns" :key="run.id" class="grid gap-2 py-2.5">
           <div class="flex min-w-0 items-center gap-2">
             <span class="min-w-0 truncate font-mono text-xs text-highlighted" :title="run.id">{{ run.id }}</span>
-            <ConsoleTooltip text="Copy run ID">
+            <UTooltip text="Copy run ID">
               <CopyButton class="-ms-1 me-auto" :value="run.id" aria-label="Copy run ID" size="xs" />
-            </ConsoleTooltip>
+            </UTooltip>
             <Status :label="statusOf(run).label" :tone="statusOf(run).tone" :pulse="statusOf(run).pending" />
-            <ConsoleTooltip text="Refresh">
+            <UTooltip text="Refresh">
               <Button aria-label="Refresh run" data-variant="ghost" data-size="xs" data-square :disabled="busyRun === run.id" :aria-busy="(busyRun === run.id) || undefined" @click="refresh(run)"><Icon v-if="busyRun === run.id" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-            </ConsoleTooltip>
-            <ConsoleTooltip v-if="isConsoleWorkflowRunActive(run.status)" text="Cancel run">
+            </UTooltip>
+            <UTooltip v-if="isConsoleWorkflowRunActive(run.status)" text="Cancel run">
               <Button aria-label="Cancel run" data-variant="ghost" data-color="error" data-size="xs" data-square :disabled="Boolean(busyRun)" @click="cancelTarget = run"><Icon name="i-lucide-square" data-slot="leadingIcon" /></Button>
-            </ConsoleTooltip>
+            </UTooltip>
           </div>
           <p v-if="run.error" class="text-xs text-error">{{ run.error }}</p>
           <div v-if="run.result" class="relative">
             <pre class="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-elevated p-3 pe-10 font-mono text-xs leading-5 text-toned"><code>{{ run.result }}</code></pre>
-            <ConsoleTooltip text="Copy result">
+            <UTooltip text="Copy result">
               <CopyButton class="absolute end-1.5 top-1.5" :value="run.result" aria-label="Copy result" size="xs" />
-            </ConsoleTooltip>
+            </UTooltip>
           </div>
         </li>
       </ul>
     </ConsoleSection>
 
     <ConsoleSection v-if="canResume" :level="3" title="Resume a signal">
-      <ConsoleInput v-model="signalToken" aria-label="Signal token" placeholder="Opaque signal token" input-class="font-mono" />
-      <ConsoleTextarea v-model="signalPayload" :rows="3" textarea-class="font-mono" aria-label="Signal payload (JSON)" placeholder="Payload as JSON. Optional." />
+      <UInput v-model="signalToken" aria-label="Signal token" placeholder="Opaque signal token" :ui="{ base: 'font-mono' }" />
+      <UTextarea v-model="signalPayload" :rows="3" :ui="{ base: 'font-mono' }" aria-label="Signal payload (JSON)" placeholder="Payload as JSON. Optional." />
       <p v-if="resumeError" class="text-xs text-error" role="alert">{{ resumeError }}</p>
       <div class="flex justify-end">
         <Button data-variant="outline" data-size="sm" :disabled="(!signalToken.trim()) || resuming" :aria-busy="resuming || undefined" @click="resume"><Icon v-if="resuming" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-corner-down-right" data-slot="leadingIcon" /><span data-slot="label">Resume</span></Button>

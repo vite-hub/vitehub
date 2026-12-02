@@ -8,7 +8,6 @@ import { useConsoleToast } from "../client/toast";
 
 import type { ConsoleMediaDetails, ConsoleMediaReference } from "../client/media";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
 
 /**
  * A Blob reference field, such as `image()` or `file()`, as a property value: a thumbnail and the file name, Replace and
@@ -137,7 +136,7 @@ const meta = computed(() => {
         <Button :aria-label="`Remove ${label.toLowerCase()}`" data-variant="ghost" data-size="xs" data-square @click="model = undefined"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
       </span>
     </div>
-    <ConsoleInput
+    <UInput
       v-if="kind === 'image' && picker.updateAlt && !missing"
       v-model="alt"
       class="w-full"

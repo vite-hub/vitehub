@@ -7,7 +7,6 @@ import { consoleMediaAccepts, consoleFolderName, rememberedConsoleMediaFolder } 
 import { useConsoleMediaUploads } from "../client/media-uploads";
 import { useConsoleToast } from "../client/toast";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
 import ConsoleMediaBrowser from "./console-media-browser.vue";
 
 import type { ConsoleMediaItem, ConsoleMediaRequest } from "../client/media";
@@ -177,7 +176,7 @@ defineExpose({ pick });
     <template #footer>
       <div class="flex w-full flex-wrap items-center gap-3">
         <template v-if="one && one.contentType.startsWith('image/')">
-          <ConsoleInput
+          <UInput
             v-model="alt"
             class="min-w-0 flex-1"
             :disabled="!access.write && Boolean(one.alt)"

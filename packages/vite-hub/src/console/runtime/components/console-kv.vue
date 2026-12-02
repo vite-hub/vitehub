@@ -17,12 +17,7 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
 import ConsoleConfirm from "./console-confirm.vue";
-import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
-import ConsoleSelect from "./console-select.vue";
-import ConsoleTextarea from "./console-textarea.vue";
-import ConsoleTooltip from "./console-tooltip.vue";
 
 interface KVListResponse {
   cursor?: string;
@@ -424,14 +419,14 @@ onBeforeUnmount(() => {
     <UDashboardPanel id="kv-value">
       <ConsolePageHeader title="KV" :description="stores.length > 1 ? undefined : selectedStore" :toggle="false">
         <template #right>
-                    <ConsoleTooltip text="Refresh keys">
+                    <UTooltip text="Refresh keys">
             <Button aria-label="Refresh keys" data-variant="ghost" data-size="sm" data-square :disabled="listLoading || valueLoading" :aria-busy="(listLoading || valueLoading) || undefined" @click="refresh"><Icon v-if="listLoading || valueLoading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-          </ConsoleTooltip>
+          </UTooltip>
         </template>
       </ConsolePageHeader>
       <ConsolePageToolbar v-if="stores.length > 1 || keys.length">
-        <ConsoleSelect v-if="stores.length > 1" v-model="selectedStore" class="w-40" :items="storeItems" aria-label="KV store" />
-        <ConsoleInput v-model="keyFilter" class="w-full sm:w-64" icon="i-lucide-search" placeholder="Filter loaded keys…" aria-label="Filter loaded keys" />
+        <USelect v-if="stores.length > 1" v-model="selectedStore" class="w-40" :items="storeItems" aria-label="KV store" />
+        <UInput v-model="keyFilter" class="w-full sm:w-64" icon="i-lucide-search" placeholder="Filter loaded keys…" aria-label="Filter loaded keys" />
         <span class="ms-auto text-xs text-muted tabular-nums" aria-live="polite">{{ keyFilter.trim() ? `${visibleKeys.length} of ${keyCount}` : keyCount }}</span>
       </ConsolePageToolbar>
 
@@ -439,7 +434,7 @@ onBeforeUnmount(() => {
       <div v-else class="flex min-h-0 flex-1 flex-col md:flex-row">
         <nav class="flex max-h-[40vh] min-h-0 shrink-0 flex-col overflow-y-auto border-b border-default p-2 md:max-h-none md:w-80 md:border-r md:border-b-0" aria-label="Keys">
           <template v-if="listLoading && !keys.length">
-            <div v-for="index in 8" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-8 rounded-md" />
+            <USkeleton v-for="index in 8" :key="index" class="my-0.5 h-8 rounded-md" />
           </template>
           <template v-else-if="visibleKeys.length">
             <button
@@ -458,7 +453,7 @@ onBeforeUnmount(() => {
             </button>
             <Button v-if="nextCursor" class="mt-1 self-start" data-variant="ghost" data-size="sm" :disabled="listLoading" :aria-busy="listLoading || undefined" @click="loadMore"><Icon v-if="listLoading" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Load more</span></Button>
           </template>
-          <ConsoleEmpty
+          <UEmpty
             v-else-if="keys.length"
             variant="naked"
             size="xs"
@@ -466,17 +461,17 @@ onBeforeUnmount(() => {
             :title="`No loaded keys match “${keyFilter.trim()}”`"
             description="The filter checks only the keys that loaded."
             :actions="[{ label: 'Clear filter', variant: 'ghost', onClick: clearKeyFilter }]"
-           />
-          <ConsoleEmpty v-else variant="naked" size="xs" icon="i-lucide-key-round" title="No keys yet" description="Keys show here when the application writes them." />
+          />
+          <UEmpty v-else variant="naked" size="xs" icon="i-lucide-key-round" title="No keys yet" description="Keys show here when the application writes them." />
         </nav>
 
         <section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Value">
           <div v-if="valueLoading && !selectedValue" class="grid gap-2 p-4" aria-busy="true">
-            <div data-slot="skeleton" aria-hidden="true" class="h-4 w-56" />
-            <div v-for="index in 6" :key="index" data-slot="skeleton" aria-hidden="true" class="h-3.5" :class="index % 2 ? 'w-2/3' : 'w-1/2'" />
+            <USkeleton class="h-4 w-56" />
+            <USkeleton v-for="index in 6" :key="index" class="h-3.5" :class="index % 2 ? 'w-2/3' : 'w-1/2'" />
           </div>
           <ConsoleState v-else-if="valueError" :error="valueError" title="Could not load this value" :retry="() => loadValue()" />
-          <ConsoleEmpty
+          <UEmpty
             v-else-if="selectedValue && !selectedValue.found"
             variant="naked"
             class="flex-1 py-16"
@@ -484,7 +479,7 @@ onBeforeUnmount(() => {
             title="This key no longer exists"
             description="Someone deleted it after the list loaded. Refresh to load the current keys."
             :actions="[{ label: 'Refresh', icon: 'i-lucide-refresh-cw', color: 'neutral', variant: 'outline', onClick: refresh }]"
-           />
+          />
           <template v-else-if="selectedValue">
             <header class="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b border-default px-4 py-2">
               <h2 class="min-w-0 flex-1 truncate font-mono text-xs font-medium text-highlighted" :title="selectedValue.key">
@@ -493,18 +488,18 @@ onBeforeUnmount(() => {
               <Status v-if="selectedValue.truncated" tone="warning" :label="`Truncated at ${consoleBytes(valueLimit)}`" />
               <span v-if="valueFormat" class="text-xs text-muted">{{ valueFormat }}</span>
               <template v-if="!editing">
-                <ConsoleTooltip :text="editable ? 'Edit value' : readOnly ? 'This access can only read KV' : reserved ? 'ViteHub keeps this key for itself' : 'Bytes and cut values are read only'">
+                <UTooltip :text="editable ? 'Edit value' : readOnly ? 'This access can only read KV' : reserved ? 'ViteHub keeps this key for itself' : 'Bytes and cut values are read only'">
                   <Button aria-label="Edit value" data-variant="ghost" data-size="sm" data-square :disabled="!editable" @click="startEdit"><Icon name="i-lucide-pencil" data-slot="leadingIcon" /></Button>
-                </ConsoleTooltip>
-                <ConsoleTooltip text="Delete key">
+                </UTooltip>
+                <UTooltip text="Delete key">
                   <Button aria-label="Delete key" data-variant="ghost" data-color="error" data-size="sm" data-square :disabled="reserved || readOnly" @click="removeOpen = true"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /></Button>
-                </ConsoleTooltip>
+                </UTooltip>
               </template>
             </header>
             <div v-if="editing" class="flex min-h-0 flex-1 flex-col gap-2 p-4">
-              <ConsoleTextarea v-model="editText" class="min-h-0 flex-1 items-stretch" :rows="12" textarea-class="font-mono" aria-label="Value" autofocus />
+              <UTextarea v-model="editText" class="min-h-0 flex-1 items-stretch" :rows="12" :ui="{ base: 'font-mono' }" aria-label="Value" autofocus />
               <div class="flex flex-wrap items-center gap-2">
-                <ConsoleInput v-model="editTtl" class="w-40" type="number" min="1" placeholder="No expiry" aria-label="Expires in seconds" />
+                <UInput v-model="editTtl" class="w-40" type="number" min="1" placeholder="No expiry" aria-label="Expires in seconds" />
                 <span class="text-xs text-muted">Expires in seconds</span>
               </div>
               <p v-if="selectedValue.expiry === 'unknown'" class="text-xs text-warning" role="status">
@@ -518,14 +513,14 @@ onBeforeUnmount(() => {
             </div>
             <pre v-else class="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-5 text-toned"><code>{{ selectedValue.value }}</code></pre>
           </template>
-          <ConsoleEmpty
+          <UEmpty
             v-else-if="!listLoading"
             variant="naked"
             class="flex-1 py-16"
             icon="i-lucide-database"
             :title="keys.length ? 'No key selected' : 'This store is empty'"
             :description="keys.length ? 'Choose a key to see its value.' : 'Keys show here when the application writes them.'"
-           />
+          />
         </section>
       </div>
     </UDashboardPanel>

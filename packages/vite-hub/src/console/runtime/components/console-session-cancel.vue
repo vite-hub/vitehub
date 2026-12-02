@@ -4,7 +4,6 @@ import { computed, ref, watch } from "vue";
 
 import { cancelConsoleInvocation } from "../client/invocation";
 import Icon from "./console-icon.vue";
-import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   apiBase: string;
@@ -77,7 +76,7 @@ async function cancelInvocation(): Promise<void> {
     :class="error ? 'text-error' : 'text-warning'"
     :title="error ?? notice"
   >{{ error ?? notice }}</span>
-  <ConsoleTooltip :text="label">
+  <UTooltip :text="label">
     <Button
       data-part="session-cancel"
       :aria-label="label"
@@ -91,5 +90,5 @@ async function cancelInvocation(): Promise<void> {
       <Icon v-if="pending" name="i-lucide-loader-circle" data-slot="spinner" />
       <Icon v-else name="i-lucide-circle-stop" data-slot="leadingIcon" />
     </Button>
-  </ConsoleTooltip>
+  </UTooltip>
 </template>

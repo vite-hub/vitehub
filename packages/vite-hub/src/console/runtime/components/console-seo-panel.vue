@@ -8,9 +8,6 @@ import { useConsoleMediaPicker } from "../client/media";
 import ConsolePropertyRow from "./console-property-row.vue";
 import ConsoleSchemaField from "./console-schema-field.vue";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
-import ConsoleSwitch from "./console-switch.vue";
-import ConsoleTextarea from "./console-textarea.vue";
 
 import type { ConsoleSeoFallbacks, ConsoleSeoHint } from "../client/documents";
 
@@ -141,12 +138,13 @@ const placeholderRows = computed(() => {
 
     <div v-show="open" :id="controlId('group')" class="grid gap-px">
       <ConsolePropertyRow icon="i-lucide-heading" label="Title" :control="controlId('title')" :error="error('title')">
-        <ConsoleInput
+        <UInput
           :id="controlId('title')"
           :model-value="text(values.title)"
           class="w-full"
           variant="ghost"
-          :invalid="Boolean(error('title'))"
+          :highlight="Boolean(error('title'))"
+          :color="error('title') ? 'error' : undefined"
           :disabled="disabled"
           :placeholder="fallbacks.title"
           :aria-invalid="error('title') ? 'true' : undefined"
@@ -158,21 +156,22 @@ const placeholderRows = computed(() => {
               {{ titleCount }}/{{ hint.title.recommended }}<span class="sr-only"> characters{{ titleLong ? ", longer than search results show" : "" }}</span>
             </span>
           </template>
-        </ConsoleInput>
+        </UInput>
       </ConsolePropertyRow>
 
       <ConsolePropertyRow icon="i-lucide-align-left" label="Description" :control="controlId('description')" :error="error('description')">
         <!-- The counter sits where the title's does, so both counts line up in one column. -->
         <div ref="descriptionBox" class="relative">
-          <ConsoleTextarea
+          <UTextarea
             :id="controlId('description')"
             :model-value="text(values.description)"
             class="w-full"
             variant="ghost"
             autoresize
             :rows="placeholderRows"
-            :invalid="Boolean(error('description'))"
-            textarea-class="pe-16"
+            :ui="{ base: 'pe-16' }"
+            :highlight="Boolean(error('description'))"
+            :color="error('description') ? 'error' : undefined"
             :disabled="disabled"
             :placeholder="fallbacks.description || 'Search engines pick text from the page'"
             :aria-invalid="error('description') ? 'true' : undefined"
@@ -195,7 +194,7 @@ const placeholderRows = computed(() => {
         @update:model-value="update('image', $event)"
       />
       <ConsolePropertyRow v-else icon="i-lucide-image" label="Social image" :control="controlId('image')" :error="error('image')">
-        <ConsoleInput
+        <UInput
           :id="controlId('image')"
           :model-value="text(values.image)"
           class="w-full"
@@ -207,7 +206,7 @@ const placeholderRows = computed(() => {
       </ConsolePropertyRow>
 
       <ConsolePropertyRow icon="i-lucide-link" label="Canonical URL" :control="controlId('canonical')" :error="error('canonical')">
-        <ConsoleInput
+        <UInput
           :id="controlId('canonical')"
           :model-value="text(values.canonical)"
           class="w-full font-mono"
@@ -220,7 +219,7 @@ const placeholderRows = computed(() => {
 
       <ConsolePropertyRow icon="i-lucide-eye-off" label="Hide from search" :control="controlId('noindex')" :error="error('noindex')">
         <span class="flex h-8 items-center px-2.5">
-          <ConsoleSwitch :id="controlId('noindex')" size="sm" :model-value="noindex" :disabled="disabled" @update:model-value="update('noindex', $event === true)" />
+          <USwitch :id="controlId('noindex')" size="sm" :model-value="noindex" :disabled="disabled" @update:model-value="update('noindex', $event === true)" />
         </span>
       </ConsolePropertyRow>
 

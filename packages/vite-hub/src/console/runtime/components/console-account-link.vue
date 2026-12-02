@@ -8,9 +8,7 @@ import { consoleLinkPrompt } from "../client/prompts/link";
 import ConsoleAccountLinkKind from "./console-account-link-kind.vue";
 import ConsoleAccountSnippet from "./console-account-snippet.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
-import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
 
 const open = defineModel<boolean>("open", { required: true });
 const props = defineProps<{ url?: string }>();
@@ -60,15 +58,16 @@ async function link(): Promise<void> {
   <UModal v-model:open="open" title="Link app" :description="description" :content="{ onOpenAutoFocus: focusDialogOnTouch }" :ui="{ content: 'vitehub-account-link' }">
     <template #body>
       <form id="vitehub-account-link" class="grid gap-4" @submit.prevent="link">
-        <ConsoleField :label="kind === 'app' ? 'App URL' : 'Site URL'" :error="problem">
+        <UFormField :label="kind === 'app' ? 'App URL' : 'Site URL'" name="url" :error="problem" :ui="{ error: problem ? undefined : 'mt-0' }">
+          <!-- Nuxt UI renders the error without a live region, so the message announces itself here. -->
           <template #error="{ error }">
             <span role="alert">{{ error }}</span>
           </template>
-          <ConsoleInput v-model="url" required type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" class="w-full" input-class="pointer-coarse:h-11" :autofocus="!touch" />
-        </ConsoleField>
-        <ConsoleField label="Name" hint="Optional">
-          <ConsoleInput v-model="label" :placeholder="host" class="w-full" input-class="pointer-coarse:h-11" />
-        </ConsoleField>
+          <UInput v-model="url" required type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" class="w-full" :ui="{ base: 'pointer-coarse:h-11' }" :autofocus="!touch" />
+        </UFormField>
+        <UFormField label="Name" name="label" hint="Optional">
+          <UInput v-model="label" :placeholder="host" class="w-full" :ui="{ base: 'pointer-coarse:h-11' }" />
+        </UFormField>
         <ConsoleAccountLinkKind v-model="kind" />
         <ConsoleCopyPrompt v-if="kind === 'app'" :prompt="prompt">
           <ConsoleAccountSnippet />
@@ -78,8 +77,8 @@ async function link(): Promise<void> {
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <Button data-variant="outline" data-size="sm" class="pointer-coarse:h-11" @click="open = false"><span data-slot="label">Cancel</span></Button>
-        <Button data-variant="solid" data-size="sm" type="submit" form="vitehub-account-link" :disabled="busy" :aria-busy="busy || undefined" class="pointer-coarse:h-11"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ kind === 'site' ? 'Register site' : 'Link app' }}</span></Button>
+        <Button class="pointer-coarse:h-11" data-variant="outline" data-size="sm" @click="open = false"><span data-slot="label">Cancel</span></Button>
+        <Button class="pointer-coarse:h-11" form="vitehub-account-link" data-variant="solid" data-size="sm" type="submit" :disabled="busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ kind === 'site' ? 'Register site' : 'Link app' }}</span></Button>
       </div>
     </template>
   </UModal>

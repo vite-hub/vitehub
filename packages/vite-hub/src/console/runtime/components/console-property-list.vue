@@ -1,6 +1,5 @@
 <script setup lang="ts" generic="T extends ConsoleProperty">
 import type { ConsoleProperty } from "./console-facts";
-import ConsoleEmpty from "./console-empty.vue";
 import ConsoleSection from "./console-section.vue";
 import ConsoleValue from "./console-value.vue";
 
@@ -37,6 +36,6 @@ defineSlots<{
         </dd>
       </div>
     </dl>
-    <ConsoleEmpty v-else variant="naked" size="sm" icon="i-lucide-list" :title="empty" :description="emptyDescription" />
+    <UEmpty v-else variant="naked" size="sm" icon="i-lucide-list" :title="empty" :description="emptyDescription" />
   </component>
 </template>

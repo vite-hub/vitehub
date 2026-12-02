@@ -27,12 +27,8 @@ import ConsoleWorkflowActions from "./console-workflow-actions.vue";
 import ConsoleValue from "./console-value.vue";
 import ConsoleWorkspaceBrowser from "./console-workspace-browser.vue";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
-import ConsoleEmpty from "./console-empty.vue";
 import ConsoleSection from "./console-section.vue";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
-import ConsoleSelect from "./console-select.vue";
-import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   agentsBase: string;
@@ -338,22 +334,22 @@ onBeforeUnmount(() => request?.abort());
       <template #header="{ collapsed }">
         <div v-if="!collapsed" class="vitehub-console__panel-title">
           <span class="min-w-0 flex-1 truncate">{{ sectionDetails.label }}</span>
-          <ConsoleTooltip text="Refresh">
+          <UTooltip text="Refresh">
             <Button aria-label="Refresh definitions" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDefinitions"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-          </ConsoleTooltip>
+          </UTooltip>
         </div>
-        <ConsoleTooltip v-else text="Refresh" side="right">
+        <UTooltip v-else text="Refresh" :content="{ side: 'right' }">
           <Button class="mx-auto" aria-label="Refresh definitions" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDefinitions"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-        </ConsoleTooltip>
+        </UTooltip>
       </template>
 
       <template #default="{ collapsed }">
         <nav class="vitehub-console__section-nav" :class="{ 'is-collapsed': collapsed }" :aria-label="itemsTitle">
           <template v-if="loading && !entries.length">
-            <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-11 rounded-md" />
+            <USkeleton v-for="index in 4" :key="index" class="my-0.5 h-11 rounded-md" />
           </template>
           <template v-else-if="entries.length">
-            <ConsoleInput
+            <UInput
               v-if="!collapsed"
               v-model="search"
               class="mb-1 w-full"
@@ -361,7 +357,7 @@ onBeforeUnmount(() => request?.abort());
               :placeholder="`Filter ${sectionDetails.label.toLowerCase()}…`"
               :aria-label="`Filter ${sectionDetails.label}`"
             />
-            <ConsoleEmpty
+            <UEmpty
               v-if="!visibleEntries.length"
               variant="naked"
               size="xs"
@@ -369,8 +365,8 @@ onBeforeUnmount(() => request?.abort());
               :title="`No match for “${search.trim()}”`"
               description="Try another name."
               :actions="[{ label: 'Clear filter', variant: 'ghost', onClick: clearSearch }]"
-             />
-            <ConsoleTooltip v-for="entry in visibleEntries" :key="entry.id" :text="entry.id" side="right" :disabled="!collapsed">
+            />
+            <UTooltip v-for="entry in visibleEntries" :key="entry.id" :text="entry.id" :content="{ side: 'right' }" :disabled="!collapsed">
               <button
                 type="button"
                 class="vitehub-console__section-link text-start"
@@ -385,16 +381,16 @@ onBeforeUnmount(() => request?.abort());
                   <span v-if="entry.detail && showEntryDetail" class="truncate text-xs font-normal text-dimmed">{{ entry.detail }}</span>
                 </span>
               </button>
-            </ConsoleTooltip>
+            </UTooltip>
           </template>
-          <ConsoleEmpty
+          <UEmpty
             v-else-if="!collapsed && !loading && !error"
             variant="naked"
             size="xs"
             :icon="sectionDetails.icon"
             :title="`No ${sectionDetails.label} Definitions yet`"
             :description="emptyPrompt ? undefined : 'Define one in the project, then reload the Console.'"
-           />
+          />
         </nav>
       </template>
     </UDashboardSidebar>
@@ -425,15 +421,15 @@ onBeforeUnmount(() => request?.abort());
             <Icon v-else name="i-lucide-play" data-slot="leadingIcon" />
             <span data-slot="label">Run now</span>
           </Button>
-          <ConsoleTooltip v-if="!catalogView" text="Refresh">
+          <UTooltip v-if="!catalogView" text="Refresh">
             <Button aria-label="Refresh records" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDefinitions"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-          </ConsoleTooltip>
+          </UTooltip>
         </template>
       </ConsolePageHeader>
 
       <!-- The toolbar shows while the records load, so the list does not move down when it arrives. -->
       <ConsolePageToolbar v-if="!catalogView && (records.length || (loading && !content))" width="page">
-        <ConsoleInput
+        <UInput
           v-model="search"
           :disabled="!records.length"
           class="w-full sm:w-64"
@@ -441,7 +437,7 @@ onBeforeUnmount(() => request?.abort());
           :placeholder="`Filter ${sectionDetails.label.toLowerCase()}…`"
           :aria-label="`Filter ${sectionDetails.label}`"
         />
-        <ConsoleSelect
+        <USelect
           v-for="column in filterColumns"
           :key="column.key"
           :model-value="columnFilters[column.key] ?? anyValue"
@@ -459,8 +455,8 @@ onBeforeUnmount(() => request?.abort());
       <p class="sr-only" role="status">{{ hasMounted && loading && !content ? "Loading…" : "" }}</p>
       <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div v-if="loading && !content" class="vitehub-console-page grid gap-3" aria-busy="true">
-          <div data-slot="skeleton" aria-hidden="true" class="h-4 w-40" />
-          <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="h-9 w-full" />
+          <USkeleton class="h-4 w-40" />
+          <USkeleton v-for="index in 5" :key="index" class="h-9 w-full" />
         </div>
         <template v-else-if="!catalogView">
           <ConsoleState v-if="error" :error="error" :title="`Couldn't load ${sectionDetails.label}`" :retry="loadDefinitions" />
@@ -474,15 +470,15 @@ onBeforeUnmount(() => request?.abort());
               :prompt="emptyPrompt"
               :docs="emptyDocs"
             />
-            <ConsoleEmpty
+            <UEmpty
               v-else-if="!records.length"
               variant="naked"
               class="py-16"
               :icon="sectionDetails.icon"
               :title="`No ${sectionDetails.label} yet`"
               description="Records show here when the application creates them."
-             />
-            <ConsoleEmpty
+            />
+            <UEmpty
               v-else-if="!visibleRecords.length"
               variant="naked"
               class="py-16"
@@ -490,7 +486,7 @@ onBeforeUnmount(() => request?.abort());
               :title="`No matching ${sectionDetails.label.toLowerCase()}`"
               :description="search.trim() ? `Nothing matches “${search.trim()}”.` : 'Nothing matches this filter.'"
               :actions="[{ label: 'Clear filters', color: 'neutral', variant: 'outline', onClick: clearRecordFilters }]"
-             />
+            />
             <section v-else class="overflow-x-auto rounded-lg border border-default" :aria-label="sectionDetails.label">
               <table class="w-full text-left text-[13px]">
                 <thead>
@@ -522,7 +518,7 @@ onBeforeUnmount(() => request?.abort());
                       <ConsoleValue v-else :value="row.cells[column.key] || ''" />
                     </td>
                     <td v-if="recordLinks" class="px-2 text-end">
-                      <ConsoleTooltip v-if="row.link" :text="row.link.label">
+                      <UTooltip v-if="row.link" :text="row.link.label">
                         <a
                           data-slot="button"
                           class="relative"
@@ -536,7 +532,7 @@ onBeforeUnmount(() => request?.abort());
                         >
                           <Icon name="i-lucide-arrow-up-right" data-slot="leadingIcon" />
                         </a>
-                      </ConsoleTooltip>
+                      </UTooltip>
                     </td>
                   </tr>
                 </tbody>
@@ -559,14 +555,14 @@ onBeforeUnmount(() => request?.abort());
           :prompt="emptyPrompt"
           :docs="emptyDocs"
         />
-        <ConsoleEmpty
+        <UEmpty
           v-else-if="!selectedDefinition"
           variant="naked"
           class="flex-1 py-16"
           :icon="sectionDetails.icon"
           title="No definition selected"
           :description="entries.length ? 'Choose one from the sidebar to see its metadata.' : 'Nothing to show yet.'"
-         />
+        />
         <ConsoleWorkspaceBrowser
           v-else-if="workspaceBrowser && workspaceFilesBase"
           class="min-h-0 flex-1"

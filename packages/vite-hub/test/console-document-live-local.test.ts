@@ -95,8 +95,9 @@ const stubs = {
   Button: ButtonStub,
   UDropdownMenu,
   UModal: true,
-  ConsoleTooltip: { template: "<slot />" },
+  UTooltip: { template: "<slot />" },
   UFieldGroup: { template: "<slot />" },
+  UEmpty: true, UFormField: true, UInputDate: true, UInputTime: true,
 }
 
 const wrappers: Array<{ unmount(): void }> = []

@@ -20,11 +20,8 @@ import ConsoleAccountSnippet from "./console-account-snippet.vue";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleAppLogo from "./console-app-logo.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
-import ConsoleEmpty from "./console-empty.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
-import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   status: Record<string, ConsoleAccountAppStatus>;
@@ -202,7 +199,7 @@ async function link(): Promise<void> {
       <Teleport v-if="manage" defer to="#vitehub-account-actions">
         <Button data-variant="solid" data-size="sm" @click="projects.linkOpen.value = true"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Link app</span></Button>
       </Teleport>
-      <ConsoleInput v-if="apps.length >= 8 || query" v-model="filter" type="search" icon="i-lucide-search" placeholder="Filter apps" aria-label="Filter apps" class="w-full sm:w-64" />
+      <UInput v-if="apps.length >= 8 || query" v-model="filter" type="search" icon="i-lucide-search" placeholder="Filter apps" aria-label="Filter apps" class="w-full sm:w-64" />
       <div v-if="shownRows.length" class="overflow-x-auto rounded-lg border border-default">
         <table class="vitehub-apps">
           <thead>
@@ -252,16 +249,16 @@ async function link(): Promise<void> {
               <td>
                 <span class="vitehub-apps__actions">
                   <span v-if="!phone" class="vitehub-apps__hover">
-                    <ConsoleTooltip v-if="commentsOf(row)" :text="commentLabel(row)">
+                    <UTooltip v-if="commentsOf(row)" :text="commentLabel(row)">
                       <a data-slot="button" data-size="sm" data-variant="ghost" :href="commentsOf(row)?.url" target="_blank" rel="noreferrer" :aria-label="commentLabel(row)">
                         <Icon name="i-lucide-message-square-plus" data-slot="leadingIcon" />
                         <span v-if="commentsOf(row)?.open" class="vitehub-apps__count">{{ commentsOf(row)?.open }}</span>
                       </a>
-                    </ConsoleTooltip>
+                    </UTooltip>
                     <a data-slot="button" data-size="sm" data-variant="ghost" :href="siteEntry(row.app)" target="_blank" rel="noopener" :aria-label="`Visit ${row.identity.host}`"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit</span></a>
                   </span>
                   <UDropdownMenu :items="appActions(row)" :content="{ align: 'end' }">
-                    <Button data-variant="ghost" data-size="sm" class="justify-center pointer-coarse:size-11" :aria-label="`More actions for ${row.identity.name}`"><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
+                    <Button class="justify-center pointer-coarse:size-11" :aria-label="`More actions for ${row.identity.name}`" data-variant="ghost" data-size="sm" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
                   </UDropdownMenu>
                 </span>
               </td>
@@ -269,7 +266,7 @@ async function link(): Promise<void> {
           </tbody>
         </table>
       </div>
-      <ConsoleEmpty
+      <UEmpty
         v-else
         variant="naked"
         class="py-16"
@@ -277,7 +274,7 @@ async function link(): Promise<void> {
         title="No matching apps"
         :description="`No app name or address contains “${filter.trim()}”.`"
         :actions="[{ label: 'Clear filter', color: 'neutral', variant: 'outline', onClick: () => { filter = ''; } }]"
-       />
+      />
       <ConsoleAccountUnlink v-if="unlinking" v-model:open="unlinkOpen" :project-id="unlinking.id" :name="name(unlinking)" />
       <ConsoleAccountRename v-if="renaming" v-model:open="renameOpen" :project-id="renaming.id" :label="renaming.label" :reported="reportedName(renaming)" />
     </section>
@@ -304,10 +301,10 @@ async function link(): Promise<void> {
                 <form class="grid gap-3" @submit.prevent="link">
                   <div class="grid gap-1.5">
                     <label for="vitehub-home-link-url" class="text-[13px] font-medium text-highlighted">{{ kind === 'site' ? 'Site URL' : 'App URL' }}</label>
-                    <ConsoleInput id="vitehub-home-link-url" v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="w-full" input-class="pointer-coarse:h-11" />
+                    <UInput id="vitehub-home-link-url" v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="w-full" :ui="{ base: 'pointer-coarse:h-11' }" />
                     <p v-if="problem" id="vitehub-home-link-problem" role="alert" class="text-[13px] text-error">{{ problem }}</p>
                   </div>
-                  <Button data-variant="solid" data-size="sm" type="submit" class="justify-center justify-self-start max-sm:w-full pointer-coarse:h-11" :disabled="busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-link" data-slot="leadingIcon" /><span data-slot="label">{{ kind === 'site' ? 'Register site' : 'Link app' }}</span></Button>
+                  <Button class="justify-center justify-self-start max-sm:w-full pointer-coarse:h-11" data-variant="solid" data-size="sm" type="submit" :disabled="busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-link" data-slot="leadingIcon" /><span data-slot="label">{{ kind === 'site' ? 'Register site' : 'Link app' }}</span></Button>
                 </form>
               </div>
             </template>

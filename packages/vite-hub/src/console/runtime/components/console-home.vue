@@ -300,17 +300,15 @@ onBeforeUnmount(() => {
                       <span class="shrink-0 text-muted">{{ build.commit.sha.slice(0, 7) }}</span>
                       <a
                         v-if="compareUrl"
-                        data-slot="button"
                         class="ms-auto -me-2 font-sans"
-                        title="Compare the live commit with the default branch on GitHub"
-                        data-variant="ghost"
-                        data-size="xs"
+                        data-slot="button"
                         :href="compareUrl"
                         target="_blank"
                         rel="noopener noreferrer"
-                      >
-                        <span data-slot="label">Compare</span>
-                      </a>
+                        data-variant="ghost"
+                        data-size="xs"
+                        title="Compare the live commit with the default branch on GitHub"
+                      ><span data-slot="label">Compare</span></a>
                     </dd>
                   </div>
                   <div v-if="build.commit?.message" class="vitehub-overview__detail">
@@ -326,7 +324,7 @@ onBeforeUnmount(() => {
                 <h2 id="console-home-activity" class="text-sm font-semibold text-highlighted">Recent activity</h2>
                 <ul class="vitehub-console__overview-list">
                   <li v-if="activityLoading" class="grid gap-2 px-2 py-1.5" aria-hidden="true">
-                    <div v-for="index in 3" :key="index" data-slot="skeleton" aria-hidden="true" class="h-7" />
+                    <USkeleton v-for="index in 3" :key="index" class="h-7" />
                   </li>
                   <template v-else>
                     <li v-if="recentSessions.error.value" class="vitehub-console__overview-row">
@@ -364,7 +362,7 @@ onBeforeUnmount(() => {
               </section>
 
               <div v-if="loading" class="vitehub-overview__primitives" aria-hidden="true">
-                <div v-for="index in skeletonRows" :key="index" data-slot="skeleton" aria-hidden="true" class="my-2 h-6" />
+                <USkeleton v-for="index in skeletonRows" :key="index" class="my-2 h-6" />
               </div>
               <section v-else-if="!availableSections.length" class="grid justify-items-start gap-1 rounded-lg border border-default p-4" aria-labelledby="console-home-start">
                 <h2 id="console-home-start" class="text-sm font-medium text-highlighted">Add your first primitive</h2>

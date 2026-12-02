@@ -5,7 +5,6 @@ import ConsoleAppCrumb from "./console-app-crumb.vue";
 import Icon from "./console-icon.vue";
 import ConsoleSessionCopyLink from "./console-session-copy-link.vue";
 import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
-import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   cost?: string;
@@ -60,7 +59,7 @@ defineEmits<{
     </template>
     <template #leading>
       <ConsoleSidebarTrigger />
-      <ConsoleTooltip text="Open sessions">
+      <UTooltip text="Open sessions">
         <Button
           data-part="mobile-session-navigation"
           class="md:hidden"
@@ -72,11 +71,11 @@ defineEmits<{
         >
           <Icon name="i-lucide-menu" data-slot="leadingIcon" />
         </Button>
-      </ConsoleTooltip>
+      </UTooltip>
     </template>
     <template #right>
       <ConsoleSessionCopyLink v-if="hasSelection" />
-      <ConsoleTooltip v-if="externalUrl && externalTarget" :text="externalTarget.label">
+      <UTooltip v-if="externalUrl && externalTarget" :text="externalTarget.label">
         <a
           data-slot="button"
           :aria-label="externalTarget.label"
@@ -89,9 +88,9 @@ defineEmits<{
         >
           <Icon v-if="externalTarget.icon" :name="externalTarget.icon" data-slot="leadingIcon" />
         </a>
-      </ConsoleTooltip>
+      </UTooltip>
       <slot name="actions" />
-      <ConsoleTooltip v-if="refreshable" text="Refresh session">
+      <UTooltip v-if="refreshable" text="Refresh session">
         <Button
           aria-label="Refresh session"
           data-variant="ghost"
@@ -104,9 +103,9 @@ defineEmits<{
           <Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" />
           <Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" />
         </Button>
-      </ConsoleTooltip>
+      </UTooltip>
       <!-- The last header button, as in an editor. The header spans the details panel, so the toggle keeps its place. -->
-      <ConsoleTooltip :text="hasSelection ? (detailsOpen ? 'Hide session details' : 'Show session details') : 'Select a session to inspect'">
+      <UTooltip :text="hasSelection ? (detailsOpen ? 'Hide session details' : 'Show session details') : 'Select a session to inspect'">
         <Button
           data-part="session-details-toggle"
           aria-label="Session details"
@@ -119,7 +118,7 @@ defineEmits<{
         >
           <Icon name="i-lucide-panel-right" data-slot="leadingIcon" />
         </Button>
-      </ConsoleTooltip>
+      </UTooltip>
     </template>
   </UDashboardNavbar>
 </template>

@@ -13,7 +13,6 @@ import { consoleSidebarOpen } from "../client/sidebar";
 import { useConsoleToast } from "../client/toast";
 import ConsoleAppLogo from "./console-app-logo.vue";
 import Icon from "./console-icon.vue";
-import ConsoleTooltip from "./console-tooltip.vue";
 
 // Only an `account` Console shows them, so they load with the Better Auth client.
 const ConsoleAccountLink = defineAsyncComponent(() => import("./console-account-link.vue"));
@@ -197,7 +196,7 @@ const label = computed(() => props.app
 
 <template>
   <template v-if="switcher">
-    <ConsoleTooltip :text="app ? 'Switch app or team' : 'Switch team or app'" side="right" :side-offset="10" :disabled="consoleSidebarOpen">
+    <UTooltip :text="app ? 'Switch app or team' : 'Switch team or app'" :content="{ side: 'right', sideOffset: 10 }" :disabled="consoleSidebarOpen">
       <button ref="tile" type="button" class="vitehub-app-tile" aria-haspopup="dialog" :aria-expanded="open" :aria-label="label" @click="show">
         <ConsoleAppLogo :app="tileView.identity" class="vitehub-app-tile__logo" />
         <span class="vitehub-app-tile__text">
@@ -206,7 +205,7 @@ const label = computed(() => props.app
         </span>
         <Icon name="i-lucide-chevrons-up-down" class="vitehub-app-tile__chevron" aria-hidden="true" />
       </button>
-    </ConsoleTooltip>
+    </UTooltip>
 
     <!-- A ui-sdk scope root. The dialog renders here, in the top layer, so the kit styles reach it. -->
     <div class="ui-sdk contents">
@@ -349,7 +348,7 @@ const label = computed(() => props.app
     <ConsoleTeamCreate v-if="creating" v-model:open="creating" />
   </template>
 
-  <ConsoleTooltip v-else-if="app" :text="app.name" side="right" :side-offset="10" :disabled="consoleSidebarOpen">
+  <UTooltip v-else-if="app" :text="app.name" :content="{ side: 'right', sideOffset: 10 }" :disabled="consoleSidebarOpen">
     <div class="vitehub-app-tile is-static">
       <ConsoleAppLogo :app="app" class="vitehub-app-tile__logo" />
       <span class="vitehub-app-tile__text">
@@ -357,7 +356,7 @@ const label = computed(() => props.app
         <span v-if="app.host && app.host !== app.name" class="vitehub-app-tile__host">{{ app.host }}</span>
       </span>
     </div>
-  </ConsoleTooltip>
+  </UTooltip>
 </template>
 
 <style>

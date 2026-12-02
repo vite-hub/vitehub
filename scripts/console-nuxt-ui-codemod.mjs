@@ -6,8 +6,6 @@ import { babelParse, parse } from "vue/compiler-sfc"
 const root = join(import.meta.dirname, "..")
 const consoleDir = join(root, "packages/vite-hub/src/console/runtime")
 const iconFile = join(consoleDir, "components/console-icon.vue")
-const tooltipFile = join(consoleDir, "components/console-tooltip.vue")
-const emptyFile = join(consoleDir, "components/console-empty.vue")
 
 const ELEMENT = 1
 const ATTRIBUTE = 6
@@ -18,7 +16,7 @@ const usage = `Moves Nuxt UI tags of the Console to ui-sdk parts and kit markup.
 
   node scripts/console-nuxt-ui-codemod.mjs <tag...> [--dry]
 
-Tags: UButton, UTooltip, USkeleton, UEmpty. A tag the codemod cannot map stays as it is and is listed with the reason.`
+Tags: UButton. A tag the codemod cannot map stays as it is and is listed with the reason.`
 
 const camel = name => name.replace(/-(\w)/g, (_, letter) => letter.toUpperCase())
 const pascal = name => camel(name).replace(/^\w/, letter => letter.toUpperCase())
@@ -131,8 +129,7 @@ function indentAt(source, offset) {
   return /^[ \t]*/.exec(source.slice(lineStart))[0]
 }
 
-function renderElement({ tag, attributes, children, multiline, indent, selfClosing }) {
-  if (selfClosing) return multiline && attributes.length ? `<${tag}\n${attributes.map(item => `${indent}  ${item}`).join("\n")}\n${indent}/>` : `<${tag}${attributes.map(item => ` ${item}`).join("")} />`
+function renderElement({ tag, attributes, children, multiline, indent }) {
   if (!multiline) return `<${tag}${attributes.map(item => ` ${item}`).join("")}>${children.join("")}</${tag}>`
   const inner = `${indent}  `
   const open = attributes.length ? `<${tag}\n${attributes.map(item => `${inner}${item}`).join("\n")}\n${indent}>` : `<${tag}>`
@@ -274,79 +271,8 @@ function buttonMapper(node, context) {
   return { tag: context.button(), attributes, children }
 }
 
-function tooltipMapper(node, context) {
-  const { props, rest } = readProps(node)
-  for (const prop of rest) {
-    if (prop.type === DIRECTIVE && prop.name === "bind") throw new Skip(prop.arg ? `dynamic \`${prop.loc.source}\`` : `\`${prop.loc.source}\` spreads props`)
-    if (prop.type === DIRECTIVE && !STRUCTURAL.has(prop.name)) throw new Skip(`\`${prop.loc.source}\` has no mapping`)
-  }
-  const attributes = rest.map(prop => prop.loc.source)
-  for (const [name, prop] of props) {
-    if (["text", "kbds", "disabled", "key", "class", ":class"].includes(name)) attributes.push(prop.source)
-    else if (name === "delayDuration") attributes.push(attribute("delay", { bound: true, code: prop.bound ? prop.code : prop.value }))
-    else if (name === "content") {
-      const match = prop.bound && /^\{\s*side:\s*'(top|right|bottom|left)'\s*(?:,\s*sideOffset:\s*(\d+)\s*)?\}$/.exec(prop.code)
-      if (!match) throw new Skip(`\`${prop.source}\` has no mapping`)
-      if (match[1] !== "bottom") attributes.push(`side="${match[1]}"`)
-      if (match[2]) attributes.push(`:side-offset="${match[2]}"`)
-    }
-    else throw new Skip(`\`${prop.source}\` has no mapping`)
-  }
-  for (const child of node.children) {
-    if (child.type === ELEMENT && child.tag === "template") throw new Skip(child.props.some(prop => prop.type === DIRECTIVE && prop.name === "slot") ? "a named slot has no mapping" : "a <template> child")
-  }
-  const elements = node.children.filter(child => child.type === ELEMENT)
-  const chained = elements.slice(1).every(child => child.props.some(prop => prop.type === DIRECTIVE && (prop.name === "else-if" || prop.name === "else")))
-  if (!elements.length || !chained || node.children.some(child => child.type === 2 && child.content.trim())) throw new Skip("the default slot is not one element")
-  return { tag: context.tooltip(), attributes, keepChildren: true }
-}
-
-function rejectDirectives(rest) {
-  for (const prop of rest) {
-    if (prop.type === DIRECTIVE && prop.name === "bind") throw new Skip(prop.arg ? `dynamic \`${prop.loc.source}\`` : `\`${prop.loc.source}\` spreads props`)
-    if (!(prop.type === DIRECTIVE && STRUCTURAL.has(prop.name))) throw new Skip(`\`${prop.loc.source}\` has no mapping`)
-  }
-}
-
-function skeletonMapper(node) {
-  const { props, rest } = readProps(node)
-  rejectDirectives(rest)
-  if (node.children.some(child => child.type !== 3 && !(child.type === 2 && !child.content.trim()))) throw new Skip("a skeleton with children")
-  const attributes = rest.map(prop => prop.loc.source)
-  for (const name of ["key", "ref"]) {
-    if (props.has(name)) attributes.push(props.get(name).source)
-    props.delete(name)
-  }
-  attributes.push("data-slot=\"skeleton\"", "aria-hidden=\"true\"")
-  for (const [name, prop] of props) {
-    if (!["class", ":class", "style"].includes(name)) throw new Skip(`\`${prop.source}\` has no mapping`)
-    attributes.push(prop.source)
-  }
-  return { tag: "div", attributes, children: [], selfClosing: true }
-}
-
-function emptyMapper(node, context) {
-  const { props, rest } = readProps(node)
-  rejectDirectives(rest)
-  for (const [name, prop] of props) {
-    if (["avatar", "ui", "loading", "as"].includes(name)) throw new Skip(`\`${prop.source}\` has no mapping`)
-    if (name === "variant" && !(!prop.bound && ["outline", "naked"].includes(prop.value))) throw new Skip(`\`${prop.source}\` has no mapping`)
-    if (name === "size" && !(!prop.bound && ["xs", "sm"].includes(prop.value))) throw new Skip(`\`${prop.source}\` has no mapping`)
-  }
-  for (const child of node.children) {
-    const slot = child.type === ELEMENT && child.tag === "template" && child.props.find(prop => prop.type === DIRECTIVE && prop.name === "slot")
-    if (slot) {
-      if (slot.exp) throw new Skip(`#${slot.arg?.content ?? "default"} takes slot props`)
-      if (!["description", "body", "actions"].includes(slot.arg?.content)) throw new Skip(`#${slot.arg?.content ?? "default"} slot has no mapping`)
-    }
-    else if (child.type !== 3 && !(child.type === 2 && !child.content.trim())) throw new Skip("the default slot has no mapping")
-  }
-  return { tag: context.empty(), attributes: node.props.map(prop => prop.loc.source), keepChildren: true }
-}
-
-const mappers = { UButton: buttonMapper, UTooltip: tooltipMapper, USkeleton: skeletonMapper, UEmpty: emptyMapper }
-const WRAPPERS = new Set(["UTooltip", "UEmpty"])
-const TRANSPARENT = new Set(["UTooltip", "ConsoleTooltip", "UDropdownMenu", "UPopover", "UContextMenu"])
+const mappers = { UButton: buttonMapper }
+const TRANSPARENT = new Set(["UTooltip", "UDropdownMenu", "UPopover", "UContextMenu"])
 const FIELD_GROUP = {
   horizontal: "not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]",
   vertical: "not-only:first:rounded-b-none not-only:last:rounded-t-none not-last:not-first:rounded-none focus-visible:z-[1]",
@@ -357,14 +283,12 @@ function importsOf(script) {
   return [...script.matchAll(pattern)].map(match => ({ end: match.index + match[0].length, source: match[1] ?? match[2], start: match.index, text: match[0] }))
 }
 
-function addImports(code, descriptor, wanted, iconImport, tooltipImport, emptyImport) {
+function addImports(code, descriptor, wanted, iconImport) {
   const block = descriptor.scriptSetup
   let script = block.content
   const additions = []
   if (wanted.button && !/import\s*\{[^}]*\bButton\b[^}]*\}\s*from\s*["']@ui-sdk\/vue\/button["']/.test(script)) additions.push({ source: "@ui-sdk/vue/button", text: `import { ${wanted.button === "Button" ? "Button" : `Button as ${wanted.button}`} } from "@ui-sdk/vue/button";` })
   if (wanted.icon && !iconImport.existing) additions.push({ source: iconImport.path, text: `import ${wanted.icon} from "${iconImport.path}";` })
-  if (wanted.tooltip && !tooltipImport.existing) additions.push({ source: tooltipImport.path, text: `import ${wanted.tooltip} from "${tooltipImport.path}";` })
-  if (wanted.empty && !emptyImport.existing) additions.push({ source: emptyImport.path, text: `import ${wanted.empty} from "${emptyImport.path}";` })
   const semicolons = importsOf(script).some(item => item.text.trimEnd().endsWith(";"))
   for (const addition of additions) {
     const text = semicolons ? addition.text : addition.text.replace(/;$/, "")
@@ -407,17 +331,11 @@ function transformFile(file, tags, report) {
   const names = scriptNames(descriptor)
   const iconPath = relative(dirname(file), iconFile).replace(/^(?!\.)/, "./")
   const existingIcon = new RegExp(`import\\s+(\\w+)\\s+from\\s*["']${iconPath.replaceAll(".", "\\.")}["']`).exec(names)
-  const tooltipPath = relative(dirname(file), tooltipFile).replace(/^(?!\.)/, "./")
-  const existingTooltip = new RegExp(`import\\s+(\\w+)\\s+from\\s*["']${tooltipPath.replaceAll(".", "\\.")}["']`).exec(names)
-  const emptyPath = relative(dirname(file), emptyFile).replace(/^(?!\.)/, "./")
-  const existingEmpty = new RegExp(`import\\s+(\\w+)\\s+from\\s*["']${emptyPath.replaceAll(".", "\\.")}["']`).exec(names)
   const wanted = {}
   const context = {
     source: code,
     button: () => (wanted.button ??= (/import\s*\{[^}]*\bButton\b[^}]*\}\s*from\s*["']@ui-sdk\/vue\/button["']/.test(names) || !/\bButton\b/.test(names) ? "Button" : "UiButton")),
     icon: () => (wanted.icon ??= existingIcon?.[1] ?? (/\bIcon\b/.test(names) ? "ConsoleIcon" : "Icon")),
-    tooltip: () => (wanted.tooltip ??= existingTooltip?.[1] ?? "ConsoleTooltip"),
-    empty: () => (wanted.empty ??= existingEmpty?.[1] ?? "ConsoleEmpty"),
   }
   if (!descriptor.scriptSetup) {
     for (const node of targets) report.skipped.push({ file, line: node.loc.start.line, tag: pascal(node.tag), reason: "the file has no <script setup>" })
@@ -427,24 +345,13 @@ function transformFile(file, tags, report) {
   const edits = []
   for (const node of targets) {
     const tag = pascal(node.tag)
-    if (targets.some(other => other !== node && !WRAPPERS.has(pascal(other.tag)) && other.loc.start.offset < node.loc.start.offset && other.loc.end.offset > node.loc.end.offset)) {
+    if (targets.some(other => other !== node && other.loc.start.offset < node.loc.start.offset && other.loc.end.offset > node.loc.end.offset)) {
       report.skipped.push({ file, line: node.loc.start.line, tag, reason: "inside another tag of this run; run the codemod again" })
       continue
     }
     try {
       const result = mappers[tag](node, context)
       const { selfClosing, end } = startTagEnd(node, code)
-      if (result.keepChildren) {
-        const close = code.lastIndexOf("</", node.loc.end.offset - 1)
-        const attributes = result.attributes.map(item => ` ${item}`).join("")
-        const open = code.slice(node.loc.start.offset, end).includes("\n")
-          ? `<${result.tag}${result.attributes.map(item => `\n${indentAt(code, node.loc.start.offset)}  ${item}`).join("")}\n${indentAt(code, node.loc.start.offset)}>`
-          : `<${result.tag}${attributes}>`
-        edits.push({ start: node.loc.start.offset, end, text: selfClosing ? `${open.slice(0, -1)} />` : open })
-        if (!selfClosing) edits.push({ start: close, end: node.loc.end.offset, text: `</${result.tag}>` })
-        report.converted[tag] = (report.converted[tag] ?? 0) + 1
-        continue
-      }
       const multiline = code.slice(node.loc.start.offset, end).includes("\n") || (!selfClosing && code.slice(end, node.loc.end.offset).includes("\n"))
       const text = renderElement({ ...result, multiline, indent: indentAt(code, node.loc.start.offset) })
       edits.push({ start: node.loc.start.offset, end: node.loc.end.offset, text })
@@ -458,9 +365,8 @@ function transformFile(file, tags, report) {
   if (!edits.length) return
   let next = code
   for (const edit of edits.sort((a, b) => b.start - a.start)) next = next.slice(0, edit.start) + edit.text + next.slice(edit.end)
-  const { descriptor: reparsed, errors } = parse(next, { filename: file })
-  if (errors.length) throw new Error(`Cannot rewrite ${relative(root, file)}: ${errors.join("; ")}`)
-  next = addImports(next, reparsed, wanted, { existing: Boolean(existingIcon), path: iconPath }, { existing: Boolean(existingTooltip), path: tooltipPath }, { existing: Boolean(existingEmpty), path: emptyPath })
+  const reparsed = parse(next, { filename: file }).descriptor
+  next = addImports(next, reparsed, wanted, { existing: Boolean(existingIcon), path: iconPath })
   if (!report.dry) writeFileSync(file, next)
   report.files.push(relative(root, file))
 }

@@ -11,7 +11,6 @@ import { useConsoleToast } from "../client/toast";
 import { consolePrimitives } from "../sections";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
 
 /**
@@ -95,7 +94,7 @@ function copyFailed(): void {
 
       <div v-else class="grid">
         <div class="px-4 pb-1 pt-4 sm:px-6">
-          <ConsoleInput
+          <UInput
             v-model="query"
             icon="i-lucide-search"
             placeholder="Filter"

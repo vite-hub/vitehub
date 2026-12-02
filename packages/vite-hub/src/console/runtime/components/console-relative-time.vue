@@ -22,7 +22,6 @@ function useNow() {
 import { computed, watch } from "vue";
 
 import { exactTimestamps, recentTimestamp } from "../client/format";
-import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * A relative time such as `just now`, `5m ago`, or `Oct 12`, with the exact UTC and local time in a tooltip (Geist
@@ -63,7 +62,7 @@ onBeforeUnmount(stopFast);
 </script>
 
 <template>
-  <ConsoleTooltip :delay="150">
+  <UTooltip :delay-duration="150" :content="{ side: 'bottom' }" :ui="{ content: 'h-auto' }">
     <time :datetime="value" class="tabular-nums">{{ prefix ? `${prefix} ${label}` : label }}</time>
     <template #content>
       <span v-if="exact" class="grid gap-0.5 py-1 text-xs tabular-nums">
@@ -71,5 +70,5 @@ onBeforeUnmount(stopFast);
         <span class="text-muted">{{ exact.local }}</span>
       </span>
     </template>
-  </ConsoleTooltip>
+  </UTooltip>
 </template>

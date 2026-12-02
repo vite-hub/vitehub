@@ -3,7 +3,6 @@ import { onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import type { AuthConsoleActivity } from "@vite-hub/auth/console";
 import { readAuthConsole } from "../client/auth-management";
 import ConsoleAuthEventList from "./console-auth-event-list.vue";
-import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleSection from "./console-section.vue";
@@ -60,7 +59,7 @@ onBeforeUnmount(() => controller?.abort());
     <template v-else-if="data">
       <!-- The event rows have their own inline padding, so the list spans the section. -->
       <ConsoleAuthEventList :events="data.events" compact class="-mx-4" />
-      <ConsoleEmpty v-if="!data.events.length" variant="naked" size="sm" icon="i-lucide-history" title="No events for this user" description="Sign-ins and admin actions on this user show here." />
+      <UEmpty v-if="!data.events.length" variant="naked" size="sm" icon="i-lucide-history" title="No events for this user" description="Sign-ins and admin actions on this user show here." />
     </template>
   </ConsoleSection>
 </template>

@@ -26,7 +26,7 @@ it("publishes Workspace types through the package contract", { timeout: 45_000 }
     }
     await symlink(resolve(packageRoot, "node_modules/drizzle-orm"), join(root, "node_modules/drizzle-orm"), "junction")
 
-    await execFileAsync(process.execPath, [tsc, "--build", join(root, "tsconfig.json"), join(root, "tsconfig.generated.json")], {
+    await execFileAsync(process.execPath, [tsc, "--build", root, join(root, "tsconfig.generated.json")], {
       timeout: 30_000,
       killSignal: "SIGKILL",
     })

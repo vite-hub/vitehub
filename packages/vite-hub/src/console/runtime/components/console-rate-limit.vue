@@ -9,7 +9,6 @@ import { querySelection, useConsoleQuery } from "../client/route-query";
 import { useConsoleToast } from "../client/toast";
 import ConsoleConfirm from "./console-confirm.vue";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
 import ConsoleSection from "./console-section.vue";
 
 /**
@@ -125,7 +124,7 @@ onBeforeUnmount(() => request?.abort());
 <template>
   <ConsoleSection :level="3" title="Live counter">
     <form class="flex flex-wrap items-center gap-2" @submit.prevent="peek">
-      <ConsoleInput
+      <UInput
         v-model="key"
         class="w-full sm:w-72"
         placeholder="Key, for example a client IP or user ID"

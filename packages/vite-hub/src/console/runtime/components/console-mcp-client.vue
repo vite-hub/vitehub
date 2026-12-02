@@ -7,14 +7,12 @@ import { useRoute, useRouter } from "vue-router";
 import { consoleMcpAccount, consoleMcpEndpoint, consoleMcpStatus, groupConsoleMcpConnections, requestConsoleMcp } from "../client/mcp-client";
 import { projectAppUrl } from "../client/project";
 import { rememberConsoleSection } from "../sections";
-import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMcpConnect from "./console-mcp-connect.vue";
 import ConsoleMcpConnectionView from "./console-mcp-connection.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
-import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleMcpConnection, ConsoleMcpOverview } from "../mcp-client";
 
@@ -138,16 +136,16 @@ onBeforeUnmount(() => request?.abort());
     <template #header="{ collapsed }">
       <div v-if="!collapsed" class="vitehub-console__panel-title">
         <span class="min-w-0 flex-1 truncate">MCP client</span>
-        <ConsoleTooltip text="Connect to a server">
+        <UTooltip text="Connect to a server">
           <Button aria-label="Connect to a server" data-variant="ghost" data-size="xs" data-square @click="connect()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /></Button>
-        </ConsoleTooltip>
+        </UTooltip>
       </div>
     </template>
 
     <template #default="{ collapsed }">
       <nav class="vitehub-console__section-nav" :class="{ 'is-collapsed': collapsed }" aria-label="MCP connections">
         <template v-if="loading && !overview">
-          <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-11 rounded-md" />
+          <USkeleton v-for="index in 4" :key="index" class="my-0.5 h-11 rounded-md" />
         </template>
         <template v-for="(group, index) in groups" v-else :key="group.url">
           <div v-if="collapsed && index > 0" class="vitehub-console__section-rule" />
@@ -155,7 +153,7 @@ onBeforeUnmount(() => request?.abort());
             <span class="min-w-0 truncate">{{ group.title }}</span>
             <span v-if="group.sameOrigin" class="vitehub-console__section-hint shrink-0">This app</span>
           </p>
-          <ConsoleTooltip v-for="connection in group.connections" :key="connection.id" :text="`${consoleMcpAccount(connection).primary} · ${consoleMcpStatus[connection.status].label}`" :disabled="!collapsed" side="right">
+          <UTooltip v-for="connection in group.connections" :key="connection.id" :text="`${consoleMcpAccount(connection).primary} · ${consoleMcpStatus[connection.status].label}`" :disabled="!collapsed" :content="{ side: 'right' }">
             <button
               type="button"
               class="vitehub-console__section-link is-detailed"
@@ -174,9 +172,9 @@ onBeforeUnmount(() => request?.abort());
                 <span class="sr-only">{{ consoleMcpStatus[connection.status].label }}</span>
               </template>
             </button>
-          </ConsoleTooltip>
+          </UTooltip>
           <!-- ViteHub MCP has one account: the Console session. -->
-          <ConsoleTooltip v-if="!(group.candidate?.auth === 'console' && group.connections.length)" :text="group.connections.length ? 'Add an account' : 'Connect'" :disabled="!collapsed" side="right">
+          <UTooltip v-if="!(group.candidate?.auth === 'console' && group.connections.length)" :text="group.connections.length ? 'Add an account' : 'Connect'" :disabled="!collapsed" :content="{ side: 'right' }">
             <button
               type="button"
               class="vitehub-console__section-link text-dimmed"
@@ -186,9 +184,9 @@ onBeforeUnmount(() => request?.abort());
               <Icon :name="group.connections.length ? 'i-lucide-user-plus' : 'i-lucide-plug'" class="vitehub-console__section-icon" aria-hidden="true" />
               <span v-if="!collapsed" class="truncate font-normal">{{ group.connections.length ? "Add an account" : "Connect" }}</span>
             </button>
-          </ConsoleTooltip>
+          </UTooltip>
         </template>
-        <ConsoleEmpty v-if="!collapsed && overview && !groups.length" variant="naked" size="xs" icon="i-lucide-server" title="No servers yet" description="Connect to an MCP server to see its tools here." />
+        <UEmpty v-if="!collapsed && overview && !groups.length" variant="naked" size="xs" icon="i-lucide-server" title="No servers yet" description="Connect to an MCP server to see its tools here." />
       </nav>
     </template>
   </UDashboardSidebar>
@@ -222,8 +220,8 @@ onBeforeUnmount(() => request?.abort());
       <main class="min-h-0 flex-1 overflow-auto">
         <ConsoleState v-if="error" :error="error" title="Couldn't load MCP connections" :retry="load" />
         <div v-else-if="loading && !overview" class="mx-auto grid w-full max-w-xl gap-3 p-6" aria-busy="true">
-          <div data-slot="skeleton" aria-hidden="true" class="h-6 w-56" />
-          <div data-slot="skeleton" aria-hidden="true" class="h-16 w-full" />
+          <USkeleton class="h-6 w-56" />
+          <USkeleton class="h-16 w-full" />
         </div>
         <ConsoleState
           v-else

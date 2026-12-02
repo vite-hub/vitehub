@@ -3,13 +3,12 @@ import { Button } from "@ui-sdk/vue/button";
 
 import { consoleSidebarOpen, toggleConsoleSidebar } from "../client/sidebar";
 import Icon from "./console-icon.vue";
-import ConsoleTooltip from "./console-tooltip.vue";
 
 /** The button at the start of the page header that opens and closes the sidebar, as in shadcn/ui. The `[` key does too. */
 </script>
 
 <template>
-  <ConsoleTooltip :text="consoleSidebarOpen ? 'Close sidebar' : 'Open sidebar'" :kbds="['[']">
+  <UTooltip :text="consoleSidebarOpen ? 'Close sidebar' : 'Open sidebar'" :kbds="['[']">
     <Button
       class="vitehub-sidebar-trigger"
       :aria-label="consoleSidebarOpen ? 'Close sidebar' : 'Open sidebar'"
@@ -21,7 +20,7 @@ import ConsoleTooltip from "./console-tooltip.vue";
     >
       <Icon name="i-lucide-panel-left" data-slot="leadingIcon" />
     </Button>
-  </ConsoleTooltip>
+  </UTooltip>
   <span class="vitehub-sidebar-trigger__rule" aria-hidden="true" />
 </template>
 

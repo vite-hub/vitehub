@@ -6,20 +6,20 @@ import { consoleDateTime, consoleInitials, consoleRelativeTime } from "../client
 import { grantSummary, inviteGuest, isSiteAccessProblem, openSite, phoneLink, qrCode, readSiteAccess, revokeInvite, revokeSession, usesConsoleSiteAccess } from "../client/site-access";
 import { useConsoleToast } from "../client/toast";
 import { rememberConsoleSection } from "../sections";
-import ConsoleCheckbox from "./console-checkbox.vue";
 import ConsoleConfirm from "./console-confirm.vue";
-import ConsoleField from "./console-field.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
-import ConsoleRadioGroup from "./console-radio-group.vue";
-import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleRequestError } from "../client/request";
 import type { SiteGrant, SiteInvite, SiteSession } from "../client/site-access";
 
+/**
+ * Site access: who the Console signs in to the app for the page tools. Members of the team open the site from here, or
+ * scan a QR code with a phone. Guests get a one-time link with a name and the roles a member picked; they never see the
+ * Console. Each browser with a Console pass is one row. Revoking it stops new sign-ins of that browser.
+ */
 defineProps<{
   agentsBase: string;
   definitionsBase: string;
@@ -65,6 +65,7 @@ const guestGrants = computed(() => grants.value.filter(grant => !grant.membersOn
 const members = computed(() => sessions.value.filter(pass => pass.kind === "member"));
 const guests = computed(() => sessions.value.filter(pass => pass.kind === "guest"));
 
+/** `now`, `5 minutes ago`, `3 hours ago`, then `3 days ago`: an app session lasts days after its last use, so days matter. `compact` gives `5m ago` and `3d ago`. */
 function lastUsed(pass: SiteSession, compact = false): string {
   const days = Math.floor((now.value - Date.parse(pass.lastSeenAt)) / 86_400_000);
   if (days >= 1) return compact ? `${days}d ago` : new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-days, "day");
@@ -80,6 +81,7 @@ function expiresIn(value: string): string {
   return hours >= 24 ? "Expires tomorrow" : `Expires in ${hours} ${hours === 1 ? "hour" : "hours"}`;
 }
 
+// Open site: the new tab is signed in as you, then opens the app's home page.
 const opening = ref(false);
 function showLinkError(cause: unknown, title: string): void {
   if (isSiteAccessProblem(cause)) linkError.value = { title, cause };
@@ -101,6 +103,7 @@ async function open(): Promise<void> {
   }
 }
 
+// Link a phone: a QR code of a link that lasts 10 minutes.
 const phoneOpen = ref(false);
 const phone = ref<{ url: string, expiresAt: string }>();
 const phoneLoading = ref(false);
@@ -127,9 +130,11 @@ async function linkPhone(): Promise<void> {
 watch(phoneOpen, (value) => {
   if (value) return;
   phone.value = undefined;
+  // The phone may have opened the link while the dialog was open.
   void load();
 });
 
+// Invite someone: a name, the grants, and how long the link stays open, then the link itself, once.
 const inviteOpen = ref(false);
 const inviteName = ref("");
 const inviteGrants = ref<string[]>([]);
@@ -144,6 +149,7 @@ const canInvite = computed(() => inviteName.value.trim().length > 0 && inviteGra
 function startInvite(): void {
   inviteError.value = undefined;
   inviteName.value = "";
+  // Most guests come to comment: they read and write.
   inviteGrants.value = guestGrants.value.filter(grant => grant.id === "comments-read" || grant.id === "comments-write").map(grant => grant.id);
   inviteDays.value = "7";
   invited.value = undefined;
@@ -179,6 +185,7 @@ async function copyInvite(): Promise<void> {
   if (!copied.value) toast.error("Couldn't copy the link. Select it and copy it yourself.");
 }
 
+// Revoke a browser or an open invite.
 const revoking = ref<{ kind: "session", session: SiteSession } | { kind: "invite", invite: SiteInvite }>();
 const revokeOpen = ref(false);
 const revokeBusy = ref(false);
@@ -241,8 +248,8 @@ onBeforeUnmount(() => {
   <UDashboardPanel id="site">
     <ConsolePageHeader title="Site access" :toggle="false">
       <template #right>
-        <Button data-variant="ghost" data-size="sm" data-compact @click="linkPhone"><Icon name="i-lucide-smartphone" data-slot="leadingIcon" /><span data-slot="label">Link phone</span></Button>
-        <Button data-variant="ghost" data-size="sm" data-compact :disabled="opening" :aria-busy="opening || undefined" @click="open"><Icon v-if="opening" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Open site</span></Button>
+        <Button data-compact data-variant="ghost" data-size="sm" @click="linkPhone"><Icon name="i-lucide-smartphone" data-slot="leadingIcon" /><span data-slot="label">Link phone</span></Button>
+        <Button data-compact data-variant="ghost" data-size="sm" :disabled="opening" :aria-busy="opening || undefined" @click="open"><Icon v-if="opening" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Open site</span></Button>
         <Button data-variant="solid" data-size="sm" :disabled="!guestGrants.length" @click="startInvite"><Icon name="i-lucide-user-plus" data-slot="leadingIcon" /><span data-slot="label">Invite</span></Button>
       </template>
     </ConsolePageHeader>
@@ -253,8 +260,8 @@ onBeforeUnmount(() => {
       </div>
       <ConsoleState v-if="error" :error="error" title="Couldn't load site access" :retry="load" />
       <div v-else-if="loading" class="vitehub-console-page grid gap-3" aria-busy="true">
-        <div data-slot="skeleton" aria-hidden="true" class="h-5 w-40" />
-        <div v-for="index in 3" :key="index" data-slot="skeleton" aria-hidden="true" class="h-14 w-full" />
+        <USkeleton class="h-5 w-40" />
+        <USkeleton v-for="index in 3" :key="index" class="h-14 w-full" />
       </div>
       <div v-else class="vitehub-console-page grid gap-8">
         <p class="text-pretty text-[13px] text-muted">
@@ -273,9 +280,9 @@ onBeforeUnmount(() => {
                 <span class="truncate text-[13px] font-medium text-highlighted">{{ pass.person.name }}</span>
                 <span class="text-pretty text-xs text-dimmed">{{ pass.device }}<template v-if="pass.kind === 'guest'"> · {{ grantSummary(pass.kind, pass.grants, grants) }}</template><span class="whitespace-nowrap sm:hidden"> · {{ lastUsed(pass, true) }}</span></span>
               </span>
-              <ConsoleTooltip :text="`Signed in ${consoleDateTime(pass.createdAt)}`">
+              <UTooltip :text="`Signed in ${consoleDateTime(pass.createdAt)}`">
                 <span class="shrink-0 text-xs tabular-nums text-dimmed max-sm:hidden">Used {{ lastUsed(pass) }}</span>
-              </ConsoleTooltip>
+              </UTooltip>
               <Button :aria-label="`Revoke ${pass.person.name} on ${pass.device}`" data-variant="ghost" data-size="xs" @click="askRevoke({ kind: 'session', session: pass })"><span data-slot="label">Revoke</span></Button>
             </li>
           </ul>
@@ -314,12 +321,12 @@ onBeforeUnmount(() => {
     <template #body>
       <form v-if="!invited" id="site-invite" class="grid gap-5" @submit.prevent="invite">
         <ConsoleState v-if="inviteError" compact :error="inviteError" title="Couldn't create the invite" />
-        <ConsoleField label="Name" help="Shown as the author of their comments. They don't type it." required>
-          <ConsoleInput v-model="inviteName" class="w-full" autocomplete="off" :maxlength="64" placeholder="Ana from design" autofocus />
-        </ConsoleField>
+        <UFormField label="Name" help="Shown as the author of their comments. They don't type it." required>
+          <UInput v-model="inviteName" class="w-full" autocomplete="off" :maxlength="64" placeholder="Ana from design" autofocus />
+        </UFormField>
         <fieldset class="grid gap-2">
           <legend class="mb-2 text-[13px] font-medium text-highlighted">What they can do</legend>
-          <ConsoleCheckbox
+          <UCheckbox
             v-for="grant in guestGrants"
             :key="grant.id"
             :model-value="inviteGrants.includes(grant.id)"
@@ -327,11 +334,11 @@ onBeforeUnmount(() => {
             :description="grant.description"
             @update:model-value="toggleGrant(grant.id, $event)"
           />
-          <ConsoleCheckbox :model-value="false" disabled label="Console" description="Members only." />
+          <UCheckbox :model-value="false" disabled label="Console" description="Members only." />
         </fieldset>
-        <ConsoleField label="The link works for">
-          <ConsoleRadioGroup v-model="inviteDays" :items="dayItems" orientation="horizontal" />
-        </ConsoleField>
+        <UFormField label="The link works for">
+          <URadioGroup v-model="inviteDays" :items="dayItems" orientation="horizontal" />
+        </UFormField>
       </form>
       <div v-else class="grid justify-items-center gap-4">
         <!-- uqr draws only rects in currentColor from the link, so the markup holds no input of a person. Cameras read dark
@@ -339,7 +346,7 @@ onBeforeUnmount(() => {
         <!-- eslint-disable-next-line vue/no-v-html -->
         <div class="size-48 rounded-lg bg-white p-2 text-black [&>svg]:size-full" role="img" :aria-label="`QR code of the invite link for ${invited.name}`" v-html="qrCode(invited.url)" />
         <div class="flex w-full gap-2">
-          <ConsoleInput :model-value="invited.url" readonly class="min-w-0 flex-1 font-mono" aria-label="Invite link" @focus="($event.target as HTMLInputElement).select()" />
+          <UInput :model-value="invited.url" readonly class="min-w-0 flex-1 font-mono" aria-label="Invite link" @focus="($event.target as HTMLInputElement).select()" />
           <Button data-variant="solid" data-size="sm" @click="copyInvite"><Icon :name="copied ? 'i-lucide-check' : 'i-lucide-copy'" data-slot="leadingIcon" /><span data-slot="label">{{ copied ? 'Copied' : 'Copy' }}</span></Button>
         </div>
         <p class="text-pretty text-center text-xs text-muted">
@@ -350,11 +357,11 @@ onBeforeUnmount(() => {
     <template #footer>
       <div class="flex w-full justify-end gap-2">
         <template v-if="!invited">
-          <Button data-color="neutral" data-variant="outline" data-size="sm" @click="inviteOpen = false"><span data-slot="label">Cancel</span></Button>
+          <Button data-variant="outline" data-size="sm" @click="inviteOpen = false"><span data-slot="label">Cancel</span></Button>
           <Button form="site-invite" data-variant="solid" data-size="sm" type="submit" :disabled="!canInvite || inviting" :aria-busy="inviting || undefined"><Icon v-if="inviting" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create link</span></Button>
         </template>
         <template v-else>
-          <Button data-color="neutral" data-variant="outline" data-size="sm" @click="startInvite"><span data-slot="label">Invite another</span></Button>
+          <Button data-variant="outline" data-size="sm" @click="startInvite"><span data-slot="label">Invite another</span></Button>
           <Button data-variant="solid" data-size="sm" @click="inviteOpen = false"><span data-slot="label">Done</span></Button>
         </template>
       </div>
@@ -364,8 +371,7 @@ onBeforeUnmount(() => {
   <UModal v-model:open="phoneOpen" title="Link phone" description="Scan the code with the phone's camera. The phone gets the page tools as you.">
     <template #body>
       <div class="grid justify-items-center gap-3">
-        <p class="sr-only" role="status">{{ phoneLoading || !phone ? 'Creating the QR code…' : '' }}</p>
-        <div v-if="phoneLoading || !phone" data-slot="skeleton" aria-hidden="true" class="size-52" />
+        <USkeleton v-if="phoneLoading || !phone" class="size-52" />
         <template v-else-if="phoneLeft > 0">
           <!-- eslint-disable-next-line vue/no-v-html -->
           <div class="size-52 rounded-lg bg-white p-2 text-black [&>svg]:size-full" role="img" aria-label="QR code of the link for your phone" v-html="qrCode(phone.url)" />

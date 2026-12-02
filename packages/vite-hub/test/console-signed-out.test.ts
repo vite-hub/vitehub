@@ -32,6 +32,10 @@ import { buttonLabel } from "./console-button"
 const slot = defineComponent({ setup: (_props, { slots }) => () => h("div", slots.default?.()) })
 const stubs: Record<string, Component> = {
   UDashboardNavbar: defineComponent({ props: { title: String }, setup: props => () => h("h1", props.title) }),
+  UEmpty: defineComponent({
+    props: { description: String, title: String },
+    setup: (props, { attrs, slots }) => () => h("div", attrs, [h("h2", props.title), slots.description?.() ?? props.description, slots.body?.()]),
+  }),
   UDashboardPanel: defineComponent({ setup: (_props, { slots }) => () => h("div", [slots.header?.(), slots.body?.()]) }),
   UDropdownMenu: defineComponent({
     props: { items: Array },
@@ -41,6 +45,7 @@ const stubs: Record<string, Component> = {
     })]),
   }),
   UIcon: defineComponent({ props: { name: String }, setup: props => () => h("span", { "data-icon": props.name }) }),
+  USkeleton: defineComponent({ setup: () => () => h("div", { "data-skeleton": "" }) }),
   UTooltip: slot,
   RouterLink: defineComponent({
     props: { to: Object },
@@ -176,7 +181,7 @@ describe("Console that the app refuses", () => {
     const base = "/rail/sections"
     const { app, buttons, root } = mount(ConsoleRail, { sectionsBase: base })
     try {
-      await vi.waitFor(() => expect(root.querySelector("[data-slot=skeleton]")).toBeNull())
+      await vi.waitFor(() => expect(root.querySelector("[data-skeleton]")).toBeNull())
       expect(buttons()).not.toContain("Retry loading primitives")
 
       mocks.requestConsole.mockResolvedValue({ sections: ["kv"] })
@@ -190,7 +195,7 @@ describe("Console that the app refuses", () => {
     mocks.requestConsole.mockRejectedValue(new ConsoleRequestError(503))
     const { app, buttons, root } = mount(ConsoleRail, { sectionsBase: "/rail-unavailable/sections" })
     try {
-      await vi.waitFor(() => expect(root.querySelector("[data-slot=skeleton]")).toBeNull())
+      await vi.waitFor(() => expect(root.querySelector("[data-skeleton]")).toBeNull())
       expect(buttons()).toContain("Retry loading primitives")
     }
     finally { app.unmount() }

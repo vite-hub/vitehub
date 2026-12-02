@@ -8,9 +8,7 @@ import { querySelection, useConsoleQuery } from "../client/route-query";
 import ConsoleAuthEventList from "./console-auth-event-list.vue";
 import ConsoleAuthEventSetup from "./console-auth-event-setup.vue";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
-import ConsoleSelect from "./console-select.vue";
 import ConsoleState from "./console-state.vue";
 
 const props = defineProps<{ enabled: boolean; revision: number }>();
@@ -104,14 +102,14 @@ onBeforeUnmount(() => controller?.abort());
   <div v-else class="flex min-h-0 flex-1 flex-col">
     <ConsolePageToolbar width="page">
       <form class="contents" @submit.prevent="filter(group, userInput)">
-        <ConsoleSelect
+        <USelect
           :model-value="group"
           :items="groups"
           aria-label="Event type group"
           class="w-40"
           @update:model-value="filter(String($event), userId)"
         />
-        <ConsoleInput
+        <UInput
           v-model="userInput"
           aria-label="Filter by subject user ID"
           placeholder="Subject user ID"

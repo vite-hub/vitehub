@@ -4,7 +4,6 @@ import { computed, ref, watch } from "vue";
 
 import { deleteConsoleInvocation, startConsoleAgentInvocation } from "../client/invocation";
 import Icon from "./console-icon.vue";
-import ConsoleTooltip from "./console-tooltip.vue";
 
 export type ConsoleSessionRerun =
   | { available: true; invokerProfileId?: string; prompt: string }
@@ -114,7 +113,7 @@ async function deleteInvocation(): Promise<void> {
     class="max-w-56 truncate text-xs text-error"
     :title="error"
   >{{ error }}</span>
-  <ConsoleTooltip :text="rerunLabel">
+  <UTooltip :text="rerunLabel">
     <Button
       data-part="session-rerun"
       :aria-label="rerunLabel"
@@ -126,13 +125,13 @@ async function deleteInvocation(): Promise<void> {
     >
       <Icon name="i-lucide-rotate-ccw" data-slot="leadingIcon" />
     </Button>
-  </ConsoleTooltip>
+  </UTooltip>
   <UPopover
     v-model:open="confirmOpen"
     :content="{ align: 'end', collisionPadding: 12 }"
     :ui="{ content: 'w-64 max-w-[calc(100vw-1.5rem)] p-3' }"
   >
-    <ConsoleTooltip :text="deleteLabel">
+    <UTooltip :text="deleteLabel">
       <Button
         data-part="session-delete"
         :aria-label="deleteLabel"
@@ -143,7 +142,7 @@ async function deleteInvocation(): Promise<void> {
       >
         <Icon name="i-lucide-trash-2" data-slot="leadingIcon" />
       </Button>
-    </ConsoleTooltip>
+    </UTooltip>
     <template #content>
       <div class="grid gap-3">
         <p class="text-sm">Delete this session and its usage record?</p>

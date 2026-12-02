@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputIncrement } from "@ui-sdk/vue/number-input";
-import { TagsInput, TagsInputInput, TagsInputItem, TagsInputItemDelete, TagsInputItemText } from "@vite-hub/kit/tags-input";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 
 import { consoleFieldValueIssue, consoleValueParts, consoleValueSummary } from "../client/schema-form";
@@ -8,16 +6,12 @@ import ConsoleMediaField from "./console-media-field.vue";
 import ConsolePropertyRow from "./console-property-row.vue";
 import ConsoleSchemaList from "./console-schema-list.vue";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
-import ConsoleSelect from "./console-select.vue";
-import ConsoleSwitch from "./console-switch.vue";
-import ConsoleTextarea from "./console-textarea.vue";
 
 import type { ConsoleSchemaField, ConsoleSchemaFieldKind } from "../client/schema-form";
 
 defineOptions({ name: "ConsoleSchemaField" });
 
-// Date fields carry the date, time and calendar parts. They load when a form has one.
+// Date fields carry the date fields and calendars of Reka UI. They load when a form has one.
 const ConsoleSchemaDateInput = defineAsyncComponent(() => import("./console-schema-date-input.vue"));
 
 /**
@@ -333,20 +327,21 @@ function updateChild(name: string, value: unknown): void {
     :missing="missing && !error"
     @focusout="validate"
   >
-    <ConsoleInput
+    <UInput
       v-if="field.kind === 'string'"
       :id="inputId"
       v-model="text"
       class="w-full"
       variant="ghost"
       placeholder="Empty"
-      :invalid="Boolean(error)"
+      :highlight="Boolean(error)"
+      :color="error ? 'error' : undefined"
       :disabled="disabled"
       :maxlength="field.maxLength"
       :aria-invalid="error ? 'true' : undefined"
       :aria-describedby="error ? `${inputId}-error` : undefined"
     />
-    <ConsoleTextarea
+    <UTextarea
       v-else-if="field.kind === 'text'"
       :id="inputId"
       v-model="text"
@@ -355,56 +350,44 @@ function updateChild(name: string, value: unknown): void {
       autoresize
       :rows="1"
       placeholder="Empty"
-      :invalid="Boolean(error)"
+      :highlight="Boolean(error)"
+      :color="error ? 'error' : undefined"
       :disabled="disabled"
       :maxlength="field.maxLength"
       :aria-invalid="error ? 'true' : undefined"
       :aria-describedby="error ? `${inputId}-error` : undefined"
       @keydown="onTextKeydown"
     />
-    <NumberInput
+    <UInputNumber
       v-else-if="field.kind === 'number' || field.kind === 'integer'"
-      v-model:value="number"
-      data-console="number-input"
+      :id="inputId"
+      v-model="number"
       class="group/number w-full max-w-48 tabular-nums"
-      :data-invalid="error ? '' : undefined"
-      :disabled="disabled || undefined"
+      variant="ghost"
+      placeholder="Empty"
+      orientation="vertical"
+      :highlight="Boolean(error)"
+      :color="error ? 'error' : undefined"
+      :disabled="disabled"
       :min="field.minimum"
       :max="field.maximum"
       :step="field.kind === 'integer' ? 1 : 0.01"
-    >
-      <NumberInputControl
-        :id="inputId"
-        data-console="number-control"
-        placeholder="Empty"
-        role="spinbutton"
-        :aria-valuenow="number ?? undefined"
-        :aria-valuemin="field.minimum"
-        :aria-valuemax="field.maximum"
-        :aria-invalid="error ? 'true' : undefined"
-      />
-      <span data-console="number-increment">
-        <NumberInputIncrement aria-label="Increment" class="opacity-0 group-hover/number:opacity-100 group-focus-within/number:opacity-100">
-          <Icon name="i-lucide-chevron-up" data-console="number-icon" />
-        </NumberInputIncrement>
-      </span>
-      <span data-console="number-decrement">
-        <NumberInputDecrement aria-label="Decrement" class="opacity-0 group-hover/number:opacity-100 group-focus-within/number:opacity-100">
-          <Icon name="i-lucide-chevron-down" data-console="number-icon" />
-        </NumberInputDecrement>
-      </span>
-    </NumberInput>
+      :increment="{ color: 'neutral', variant: 'link', size: 'xs', class: 'opacity-0 group-hover/number:opacity-100 group-focus-within/number:opacity-100' }"
+      :decrement="{ color: 'neutral', variant: 'link', size: 'xs', class: 'opacity-0 group-hover/number:opacity-100 group-focus-within/number:opacity-100' }"
+      :aria-invalid="error ? 'true' : undefined"
+    />
     <div v-else-if="field.kind === 'boolean'" class="flex h-8 items-center px-2.5">
-      <ConsoleSwitch :id="inputId" v-model="boolean" size="sm" :disabled="disabled" />
+      <USwitch :id="inputId" v-model="boolean" size="sm" :disabled="disabled" />
     </div>
-    <ConsoleSelect
+    <USelect
       v-else-if="field.kind === 'enum'"
       :id="inputId"
       v-model="enumValue"
       class="w-full max-w-64"
       variant="ghost"
       :items="enumItems"
-      :invalid="Boolean(error)"
+      :highlight="Boolean(error)"
+      :color="error ? 'error' : undefined"
       :disabled="disabled"
       :placeholder="field.required ? 'Choose…' : 'None'"
       :aria-invalid="error ? 'true' : undefined"
@@ -418,29 +401,18 @@ function updateChild(name: string, value: unknown): void {
       :disabled="disabled"
       :invalid="Boolean(error)"
     />
-    <TagsInput
+    <UInputTags
       v-else-if="field.kind === 'string-list'"
-      :value="list"
-      data-console="tags-input"
+      :id="inputId"
+      v-model="list"
       class="w-full"
-      :data-invalid="error ? '' : undefined"
-      :disabled="disabled || undefined"
-      @update:value="list = $event"
-    >
-      <TagsInputItem v-for="tag in list" :key="tag" :value="tag" data-console="tags-item">
-        <TagsInputItemText :value="tag">{{ tag }}</TagsInputItemText>
-        <TagsInputItemDelete :value="tag" data-console="tags-delete">
-          <Icon name="i-lucide-x" data-console="tags-delete-icon" />
-          <span class="sr-only">Remove</span>
-        </TagsInputItemDelete>
-      </TagsInputItem>
-      <TagsInputInput
-        :id="inputId"
-        data-console="tags-control"
-        :placeholder="list.length ? (disabled ? undefined : 'Add…') : 'Empty'"
-        :aria-invalid="error ? 'true' : undefined"
-      />
-    </TagsInput>
+      variant="ghost"
+      :highlight="Boolean(error)"
+      :color="error ? 'error' : undefined"
+      :disabled="disabled"
+      :placeholder="list.length ? (disabled ? undefined : 'Add…') : 'Empty'"
+      :aria-invalid="error ? 'true' : undefined"
+    />
     <ConsoleMediaField
       v-else-if="field.kind === 'blob'"
       v-model="model"
@@ -451,7 +423,7 @@ function updateChild(name: string, value: unknown): void {
       :label="field.label"
       :disabled="disabled"
     />
-    <ConsoleTextarea
+    <UTextarea
       v-else
       :id="inputId"
       :model-value="jsonText"

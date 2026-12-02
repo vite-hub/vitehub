@@ -29,16 +29,12 @@ import ConsoleAuthAction from "./console-auth-action.vue";
 import ConsoleAuthDetail from "./console-auth-detail.vue";
 import ConsoleAuthOverview from "./console-auth-overview.vue";
 import ConsoleAuthActivity from "./console-auth-activity.vue";
-import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleSection from "./console-section.vue";
 import Icon from "./console-icon.vue";
-import ConsoleInput from "./console-input.vue";
-import ConsoleSelect from "./console-select.vue";
-import ConsoleTooltip from "./console-tooltip.vue";
 const props = defineProps<{ sectionsBase: string }>();
 // The rail's Search button and Cmd+K open the search of the page. Its API routes sit next to the sections route.
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
@@ -266,9 +262,9 @@ onBeforeUnmount(() => {
             />
           </template>
           <template #right>
-            <ConsoleTooltip text="Refresh">
+            <UTooltip text="Refresh">
               <Button aria-label="Refresh Auth" data-variant="ghost" data-size="xs" data-square :disabled="loading" @click="refresh"><Icon name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-            </ConsoleTooltip>
+            </UTooltip>
           </template>
         </ConsolePageHeader>
         <div v-if="impersonating" class="border-b border-warning/25 bg-warning/10">
@@ -315,14 +311,14 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <ConsolePageToolbar v-if="page === 'users'" width="page">
-          <ConsoleInput
+          <UInput
             v-model="search"
             @update:model-value="offset = 0"
             aria-label="Search users by name or email"
             placeholder="Search name or email…"
             icon="i-lucide-search"
             class="min-w-48 flex-1 sm:max-w-72"
-          /><ConsoleSelect
+          /><USelect
             v-model="filter"
             @update:model-value="offset = 0"
             aria-label="Filter users"
@@ -619,7 +615,7 @@ onBeforeUnmount(() => {
             </ul>
           </ConsoleSection>
           <ConsoleSection :level="3" title="Pending invitations" :count="selectedOrg.invitationsTotal">
-            <ConsoleEmpty v-if="!selectedOrg.invitationsTotal" variant="naked" size="sm" icon="i-lucide-mail" title="No pending invitations" description="An invitation shows here until the person accepts it or it expires." />
+            <UEmpty v-if="!selectedOrg.invitationsTotal" variant="naked" size="sm" icon="i-lucide-mail" title="No pending invitations" description="An invitation shows here until the person accepts it or it expires." />
             <ul class="space-y-3">
               <li v-for="invitation in selectedOrg.invitations" :key="invitation.id" class="text-sm">
                 <p>

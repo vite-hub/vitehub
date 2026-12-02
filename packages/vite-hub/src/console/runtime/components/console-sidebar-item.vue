@@ -3,7 +3,6 @@ import { onMounted, useTemplateRef, watch } from "vue";
 
 import { consoleSidebarOpen } from "../client/sidebar";
 import Icon from "./console-icon.vue";
-import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * One row of the Console sidebar: an icon and a label, and a count such as open comments. It renders a link when it has
@@ -42,7 +41,7 @@ watch(() => props.current, reveal, { flush: "post" });
 </script>
 
 <template>
-  <ConsoleTooltip :text="label" :kbds="shortcut ? [...shortcut] : undefined" side="right" :side-offset="10" :disabled="consoleSidebarOpen">
+  <UTooltip :text="label" :kbds="shortcut ? [...shortcut] : undefined" :content="{ side: 'right', sideOffset: 10 }" :disabled="consoleSidebarOpen">
     <component
       :is="href ? 'a' : 'button'"
       ref="row"
@@ -60,5 +59,5 @@ watch(() => props.current, reveal, { flush: "post" });
       <span v-if="badge !== undefined" class="vitehub-sidebar__badge">{{ badge }}<span v-if="badgeLabel" class="sr-only"> {{ badgeLabel }}</span></span>
       <slot name="trailing" />
     </component>
-  </ConsoleTooltip>
+  </UTooltip>
 </template>
