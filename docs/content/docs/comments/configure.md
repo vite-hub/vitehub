@@ -600,7 +600,7 @@ export const comments = defineComments({
 })
 ```
 
-`people.search` gets the text after `@` and returns at most 20 people. Return full records for `canMention` and `authorize`; the browser gets only `id`, `name`, and `image`. A message keeps at most 20 mentions, as ids.
+`people.search` gets the text after `@`, a limit, and where the writer types: `{ user, thread?, subject? }`. It returns at most 20 people. Use the subject to list the people of that page or document first, so a large app does not fill the menu with people `canMention` then refuses. Return full records for `canMention` and `authorize`; the browser gets only `id`, `name`, and `image`. A message keeps at most 20 mentions, as ids.
 
 Suggestions keep a person whose name holds the text after `@` when accents and case do not count, so `@jose` keeps José. `foldName()` removes accents and case in the same way. Auth users and earlier authors are found with a database search that does not remove accents, so there `@jose` finds only names written without them. Give `people` to find them all.
 
