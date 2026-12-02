@@ -298,6 +298,7 @@ The build writes this deploy command to `.output/nitro.json`, one apply per D1 b
 npx wrangler d1 migrations apply DB --remote --config ./server/wrangler.json && npx wrangler deploy --config ./server/wrangler.json
 ```
 
+- **First deploy.** You can turn on `migrateOnDeploy` before the D1 database exists. `vitehub deploy` creates the database first, then the build adds the migration steps.
 - `vitehub deploy` runs this shape only, never prompts, and stops if a migration fails. Without the option, it stops with [`SETUP_DEPLOY_D1_MIGRATIONS_PENDING`](/docs/cli/diagnostics/setup_deploy_d1_migrations_pending).
 - `nitro deploy --prebuilt` and [Workers Builds](/docs/frameworks-hosts/cloudflare#workers-builds) ignore `nitro.json`. Put the migrate steps first yourself.
 - Wrangler records files in `d1_migrations`, which `migrate` reads too.

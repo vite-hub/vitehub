@@ -62,6 +62,7 @@ describe("Cloudflare D1 binding projections", () => {
       databaseName: "content-db",
     })).toEqual({
       bindingName: "DB",
+      missingDatabaseId: true,
       d1Database: {
         binding: "DB",
         database_name: "content-db",
@@ -76,6 +77,7 @@ describe("Cloudflare D1 binding projections", () => {
       databaseName: "blank-id-db",
     })).toEqual({
       bindingName: "DB_BLANK_ID",
+      missingDatabaseId: true,
       d1Database: { binding: "DB_BLANK_ID", database_name: "blank-id-db" },
     })
 
@@ -182,7 +184,7 @@ describe("Cloudflare D1 binding projections", () => {
       provisionState: { cloudflare: { d1: { default: " \t\n" } } },
     })
 
-    expect(result).toEqual({ bindingName: "DB", d1Database: { binding: "DB", database_name: "resource-db" } })
+    expect(result).toEqual({ bindingName: "DB", missingDatabaseId: true, d1Database: { binding: "DB", database_name: "resource-db" } })
   })
 
   it("writes a named D1 binding without an id, and reports a binding without a name", async () => {

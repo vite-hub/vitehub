@@ -330,6 +330,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   let updateMigrateOnDeploy: (() => void) | undefined
   let nitroOptions: DatabaseNitroHost["options"] | undefined
   let nitroMigrations: Array<{ binding: string, source: string, target: string }> = []
+  let missingD1Ids: string[] = []
   let managedD1Bindings: ReturnType<typeof resolveCloudflareD1Bindings>["d1Databases"] = []
   let providerOutput: ProviderOutputCatalog | undefined
   const siblingRuntimeGenerations = createProviderDeploymentOutputGenerationState()
@@ -465,7 +466,8 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       const wrangler = (nitroOptions.cloudflare ??= {}).wrangler ??= {}
       wrangler.hyperdrive = mergeCloudflareHyperdriveBindings(wrangler.hyperdrive, hyperdrive)
     }
-    const { d1Databases } = resolveCloudflareD1Bindings(runtimeConfig, { provisionState: readProvisionStateSync(resolved?.root ?? process.cwd()) })
+    const { d1Databases, missingDatabaseIds } = resolveCloudflareD1Bindings(runtimeConfig, { provisionState: readProvisionStateSync(resolved?.root ?? process.cwd()) })
+    missingD1Ids = missingDatabaseIds
     managedD1Bindings = d1Databases
     if (!d1Databases.length) return
     const bindings = d1Databases.map(binding => binding.migrations_dir
@@ -600,7 +602,12 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
           const database = resolvedOptions()
           // In Nuxt the Database module installs it.
           if (!database || !database.migrateOnDeploy || "nuxtHostResource" in database || !runtimeConfig) return
-          return { bindings: nitroMigrations.map(item => item.binding), config: runtimeConfig }
+          return {
+            bindings: nitroMigrations.map(item => item.binding),
+            config: runtimeConfig,
+            discovery: resolved != null && Reflect.get(resolved, "vitehubCliDiscovery") === true,
+            missingD1Ids,
+          }
         })
         hooks.hook("vitehub:bundle:rules", (rules) => {
           const rule = libsqlStartupRule(runtimeConfig, nitro.options.preset)

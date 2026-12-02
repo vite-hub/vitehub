@@ -35,6 +35,7 @@ export default defineDatabase({
 | --- | --- | --- |
 | `connection.url` | `DatabaseConfigValue` | Postgres URL for the app and the CLI. |
 | `connection.replicas` | `DatabaseConfigValue[]` | Read replica URLs. |
+| `connection.max` | `number` | Connection limit for each query pool. Defaults to 10. |
 | `cloudflare.binding` | `string` | Hyperdrive binding. Defaults to `HYPERDRIVE` or `HYPERDRIVE_<NAME>`. |
 | `cloudflare.hyperdriveId` | `DatabaseConfigValue` | Hyperdrive config id. A build-time value adds the Wrangler binding. |
 | `driver` | `'drizzle-postgres' \| 'node-postgres' \| 'pglite'` | The client. Defaults to postgres.js. |
@@ -117,6 +118,24 @@ Some features need a postgres.js, `pg`, or PGlite client:
 - Agent State and the Agent Invocation journal fail the build with [`AGENT_STATE_POSTGRES_DRIVER_UNSUPPORTED`](/docs/agents/diagnostics/agent_state_postgres_driver_unsupported) and [`AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED`](/docs/agents/diagnostics/agent_invocations_postgres_driver_unsupported) when they would use this Database. Keep Agent State in libSQL with `VITEHUB_AGENT_STATE_URL`.
 - Realtime does not use this Database as its bus. Set `REALTIME_POSTGRES_URL` for a Postgres bus.
 - Queue opens its own postgres.js client on the Database URL, so it needs `postgres` installed.
+
+### Limit the connections
+
+Each query pool opens at most 10 connections by default. Set `connection.max` to change that limit, for example on a small Postgres plan:
+
+```ts [server/databases/default.ts] fragment
+export default defineDatabase({
+  dialect: 'postgresql',
+  connection: { url: process.env.DATABASE_URL, max: 3 },
+  schema,
+})
+```
+
+- It works with postgres.js and with `driver: 'node-postgres'`.
+- Five server processes with `max: 3` can open up to 15 pooled connections to `connection.url`. Dedicated listeners and separate service pools do not count toward that limit.
+- Each replica in `connection.replicas` gets its own query pool with the same limit.
+- Inside a Cloudflare request, each query pool keeps its limit of 5 regardless of this setting. Hyperdrive pools connections to the origin database.
+- A value outside the whole-number range of 1 to 4,294,967,295 fails with [`DATABASE_INVALID_POOL_SIZE`](/docs/database/diagnostics/database_invalid_pool_size). The upper bound comes from the array used by postgres.js, not from your database. Choose a size your database can support.
 
 ### Keep the migrations table in a schema
 

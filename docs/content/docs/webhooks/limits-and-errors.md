@@ -24,7 +24,7 @@ Delivery is at least once. The receiver can get a delivery twice, for example wh
 
 A delivery fails when the receiver answers with a status that is not 2xx, does not answer in 10 seconds, or cannot be reached. A redirect is a failure too. The delivery then goes back to `pending`, `lastStatus` and `lastError` show why, and the Queue tries again. After 4 attempts it is `dead`. Fix the receiver, then call `redeliverWebhookDelivery()`.
 
-A `sending` delivery that a stopped server left behind becomes free again after 70 seconds, so the next wake of the Queue takes it.
+A `sending` delivery that a stopped server left behind becomes free again after 70 seconds, so the next wake of the Queue takes it. Every delivery has a wake from before its first post, member sends included. A member send with the same `key` also takes it over, so an app without Queue recovers it too.
 
 ## Errors
 
