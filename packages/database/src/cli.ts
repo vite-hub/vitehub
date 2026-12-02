@@ -23,7 +23,7 @@ import { resolveLocalSqlitePath } from "./runtime/local-path.ts"
 import { runsOnPglite } from "./runtime/postgres-env.ts"
 import { readOldMigrationsLayout } from "./internal/migrations-layout.ts"
 import { addStatementBreakpoints, isNoTransactionMigration, migrationParts, splitSqlStatements } from "./internal/migration-sql.ts"
-import { selectKeptTables, withKeptTables, withoutKeptTables } from "./internal/owned-tables.ts"
+import { postgresSnapshotDeltas, selectKeptTables } from "./internal/owned-tables.ts"
 
 import type { OldMigrationsLayout } from "./internal/migrations-layout.ts"
 
@@ -763,21 +763,11 @@ async function runDrizzleKit(
       await recordConvertedUniques(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), database: run.database.name, migrationsDir, projectRoot })
     }
     const foldersBefore = feature === "generate" && migrationsDir ? await listMigrationFolders(migrationsDir) : []
-    const kept = feature === "generate" && migrationsDir
-      ? await isolateKeptTables(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), migrationsDir, projectRoot })
+    const kit = { bin: drizzleKitBin, configFile: toConfigPath(projectRoot, configFile), database: run.database?.name ?? "default", projectRoot }
+    const protectedResult = feature === "generate" && migrationsDir && !args.includes("--custom")
+      ? await generateWithKeptTables(args, context, { ...kit, migrationsDir })
       : undefined
-    let result: number
-    try {
-      result = await runDrizzleKitWithConfig(feature, args, context, { bin: drizzleKitBin, configFile: kept?.configFile ?? toConfigPath(projectRoot, configFile), database: run.database?.name ?? "default", projectRoot })
-      if (kept && migrationsDir && result === 0) {
-        for (const folder of await listMigrationFolders(kept.out)) {
-          if (!foldersBefore.includes(folder)) await cp(join(kept.out, folder), join(migrationsDir, folder), { recursive: true })
-        }
-      }
-    }
-    finally {
-      if (kept) await rm(kept.dir, { force: true, recursive: true })
-    }
+    const result = protectedResult ?? await runDrizzleKitWithConfig(feature, args, context, kit)
     if (result !== 0) return result
     if (feature === "generate" && migrationsDir) {
       const { orderGeneratedMigrations } = await import("./internal/contributed-migrations.ts")
@@ -793,11 +783,6 @@ async function runDrizzleKit(
       const folder = (await listMigrationFolders(migrationsDir)).find(name => !foldersBefore.includes(name))
       const snapshot = await writeSchemaSnapshot(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), folder, migrationsDir, projectRoot })
       if (snapshot !== 0) return snapshot
-    }
-    if (kept && migrationsDir) {
-      await restoreKeptTables(migrationsDir, foldersBefore, kept.tables)
-      const names = kept.tables.flatMap(entity => entity.entityType === "tables" && entity.name ? [`"${entity.name}"`] : [])
-      context.stdout.write(`[vitehub] Database "${run.database?.name ?? "default"}": kept the ViteHub ${names.length === 1 ? "table" : "tables"} ${names.join(", ")} out of the schema diff, because the Database Definitions do not declare ${names.length === 1 ? "it" : "them"}.\n`)
     }
     if (feature === "generate" && migrationsDir && run.database) {
       // Contributed SQL goes after the migrations that Drizzle Kit just wrote, so their order never changes.
@@ -1188,54 +1173,120 @@ async function writeSchemaSnapshot(
   // Drizzle Kit writes each snapshot beside its migration, in `folder` for the custom migration.
   const target = join(migrationsDir, folder ?? "", "snapshot.json")
   const current = folder ? await readSchemaSnapshot(context, { bin, configFile, projectRoot }) : undefined
-  if (!current) {
+  if (current === undefined || !folder) {
     context.stderr.write(`[vitehub] drizzle-kit could not write the snapshot of the current Database Definitions for ${relative(projectRoot, target)}. See the drizzle-kit output above.\n`)
     return 1
   }
-  const copied = JSON.parse(await readFile(target, "utf8")) as { id: string, prevIds: string[] }
-  await writeFile(target, JSON.stringify({ ...current, id: copied.id, prevIds: copied.prevIds }, null, 2))
-  return 0
-}
-
-interface KeptTables {
-  configFile: string
-  dir: string
-  out: string
-  tables: SnapshotEntity[]
-}
-
-async function isolateKeptTables(
-  context: ViteHubCliContext,
-  { bin, configFile, migrationsDir, projectRoot }: { bin: string, configFile: string, migrationsDir: string, projectRoot: string },
-): Promise<KeptTables | undefined> {
-  const newest = (await listMigrationFolders(migrationsDir)).sort().reverse().map(folder => join(migrationsDir, folder, "snapshot.json")).find(existsSync)
-  if (!newest) return
-  const previous = (JSON.parse(await readFile(newest, "utf8")) as { ddl?: unknown }).ddl
-  if (!Array.isArray(previous) || !selectKeptTables(previous as SnapshotEntity[], []).length) return
-  const current = await readSchemaSnapshot(context, { bin, configFile, projectRoot })
-  if (current === undefined) return
-  const tables = selectKeptTables(previous as SnapshotEntity[], Array.isArray(current?.ddl) ? current.ddl as SnapshotEntity[] : [])
-  if (!tables.length) return
-  const dir = await mkdtemp(resolve(projectRoot, ".vitehub/database/kept-tables-"))
-  const out = join(dir, "out")
-  await cp(migrationsDir, out, { recursive: true })
-  for (const folder of await listMigrationFolders(out)) {
-    const file = join(out, folder, "snapshot.json")
-    if (!existsSync(file)) continue
-    const snapshot = JSON.parse(await readFile(file, "utf8")) as { ddl?: unknown }
-    if (Array.isArray(snapshot.ddl)) await writeFile(file, JSON.stringify({ ...snapshot, ddl: withoutKeptTables(snapshot.ddl as SnapshotEntity[], tables) }, null, 2))
+  try {
+    const copied = await readGenerationSnapshot(target)
+    const ddl = current ? snapshotDdl(current) : []
+    if (copied.type === "diff" && copied.dialect === "postgres") {
+      const previous = await reconstructPostgresSnapshot(bin, migrationsDir, copied.id)
+      await writeFile(target, JSON.stringify({ ...copied, deltas: postgresSnapshotDeltas(previous.ddl, ddl) }, null, 2))
+    }
+    else {
+      await writeFile(target, JSON.stringify({ ...copied, ...current, id: copied.id, prevIds: copied.prevIds, ddl }, null, 2))
+    }
+    return 0
   }
-  const config = join(dir, "drizzle.config.ts")
-  await writeFile(config, `import config from ${JSON.stringify(configFile)}\n\nexport default { ...config, out: ${JSON.stringify(out)} }\n`)
-  return { configFile: config, dir, out, tables }
+  catch (error) {
+    context.stderr.write(`[vitehub] Cannot refresh the schema snapshot: ${error instanceof Error ? error.message : String(error)}\n`)
+    return 1
+  }
 }
 
-async function restoreKeptTables(migrationsDir: string, foldersBefore: readonly string[], tables: readonly SnapshotEntity[]): Promise<void> {
-  for (const folder of await listMigrationFolders(migrationsDir)) {
-    const file = join(migrationsDir, folder, "snapshot.json")
-    if (foldersBefore.includes(folder) || !existsSync(file)) continue
-    const snapshot = JSON.parse(await readFile(file, "utf8")) as { ddl?: unknown }
-    if (Array.isArray(snapshot.ddl)) await writeFile(file, JSON.stringify({ ...snapshot, ddl: withKeptTables(snapshot.ddl as SnapshotEntity[], tables) }, null, 2))
+const originSnapshotId = "00000000-0000-0000-0000-000000000000"
+
+type GenerationSnapshot = Record<string, unknown> & { id: string, prevIds: string[] }
+
+async function readGenerationSnapshot(file: string): Promise<GenerationSnapshot> {
+  const snapshot: unknown = JSON.parse(await readFile(file, "utf8"))
+  if (!isRecord(snapshot) || typeof snapshot.id !== "string" || !Array.isArray(snapshot.prevIds) || !snapshot.prevIds.every(id => typeof id === "string")) {
+    throw new Error(`Unsupported migration snapshot: ${file}`)
+  }
+  return { ...snapshot, id: snapshot.id, prevIds: snapshot.prevIds }
+}
+
+function snapshotDdl(snapshot: Record<string, unknown>): SnapshotEntity[] {
+  if (!Array.isArray(snapshot.ddl)) throw new Error("Drizzle Kit did not return a full schema snapshot.")
+  return snapshot.ddl as SnapshotEntity[]
+}
+
+async function reconstructPostgresSnapshot(bin: string, out: string, id: string) {
+  const importer = createRequire(realpathSync(bin))
+  const { reconstruct } = await import(pathToFileURL(importer.resolve("drizzle-kit/api-postgres")).href) as typeof import("drizzle-kit/api-postgres")
+  const files = await Promise.all((await listMigrationFolders(out)).flatMap(folder => {
+    const file = join(out, folder, "snapshot.json")
+    return existsSync(file) ? [readGenerationSnapshot(file).then(snapshot => [folder, snapshot] as const)] : []
+  }))
+  return reconstruct(Object.fromEntries(files), id)
+}
+
+async function generateWithKeptTables(
+  args: string[],
+  context: ViteHubCliContext,
+  { bin, configFile, database, migrationsDir, projectRoot }: { bin: string, configFile: string, database: string, migrationsDir: string, projectRoot: string },
+): Promise<number | undefined> {
+  const folders = (await listMigrationFolders(migrationsDir)).filter(folder => existsSync(join(migrationsDir, folder, "snapshot.json"))).sort()
+  const latest = folders.at(-1)
+  if (!latest) return
+  let dir: string | undefined
+  try {
+    const history = await Promise.all(folders.map(folder => readGenerationSnapshot(join(migrationsDir, folder, "snapshot.json"))))
+    if (!history.some(snapshot => JSON.stringify(snapshot).includes("vitehub_"))) return
+    await mkdir(resolve(projectRoot, ".vitehub/database"), { recursive: true })
+    dir = await mkdtemp(resolve(projectRoot, ".vitehub/database/kept-tables-"))
+    const historyDir = join(dir, "history")
+    const diffDir = join(dir, "diff")
+    const config = join(dir, "drizzle.config.ts")
+    const configSource = (out: string) => `import config from ${JSON.stringify(resolve(projectRoot, configFile))}\n\nexport default { ...config, out: ${JSON.stringify(out)} }\n`
+    await cp(migrationsDir, historyDir, { recursive: true })
+    await writeFile(config, configSource(historyDir))
+    const result = await context.spawn(process.execPath, [bin, "generate", "--config", config, "--custom", "--name", "vitehub_predecessor"], {
+      cwd: projectRoot,
+      env: withDrizzleKitErrorExit(context.env ?? process.env),
+      stderr: "inherit",
+      stdout: "pipe",
+    })
+    const probe = (await listMigrationFolders(historyDir)).find(folder => folder.endsWith("_vitehub_predecessor") && !folders.includes(folder))
+    if (result.exitCode !== 0 || !probe) throw new Error("Drizzle Kit could not read the effective migration history.")
+    const parent = await readGenerationSnapshot(join(historyDir, probe, "snapshot.json"))
+    const postgres = parent.dialect === "postgres" && parent.type === "diff"
+    if (!postgres && parent.dialect !== "sqlite") throw new Error("Unsupported migration history format.")
+    const previous = postgres ? (await reconstructPostgresSnapshot(bin, historyDir, parent.id)).ddl : snapshotDdl(parent)
+    const current = await readSchemaSnapshot(context, { bin, configFile: resolve(projectRoot, configFile), projectRoot })
+    if (current === undefined) throw new Error("Drizzle Kit could not read the current Database Definitions.")
+    const kept = selectKeptTables(previous, current ? snapshotDdl(current) : [])
+    if (!kept.length) return
+    const protectedRows = new Set(kept)
+    const ddl = previous.filter(entity => !protectedRows.has(entity))
+    const root = { id: parent.id, prevIds: [originSnapshotId], version: parent.version, dialect: parent.dialect, ddl }
+    const baseline = postgres ? { ...root, type: "base", footprints: [] } : { ...root, renames: [] }
+    await mkdir(join(diffDir, latest), { recursive: true })
+    await writeFile(join(diffDir, latest, "snapshot.json"), JSON.stringify(baseline, null, 2))
+    await writeFile(config, configSource(diffDir))
+    const exit = await runDrizzleKitWithConfig("generate", args, context, { bin, configFile: config, database, projectRoot })
+    if (exit !== 0) return exit
+    for (const folder of (await listMigrationFolders(diffDir)).filter(folder => folder !== latest)) {
+      const file = join(diffDir, folder, "snapshot.json")
+      const generated = await readGenerationSnapshot(file)
+      if (generated.prevIds.length !== 1 || generated.prevIds[0] !== parent.id || (postgres && generated.type !== "diff")) {
+        throw new Error("Drizzle Kit did not generate against the protected predecessor.")
+      }
+      const snapshot = { ...generated, prevIds: parent.prevIds, ...(!postgres && { ddl: [...snapshotDdl(generated), ...kept] }) }
+      await writeFile(file, JSON.stringify(snapshot, null, 2))
+      await cp(join(diffDir, folder), join(migrationsDir, folder), { recursive: true, force: false, errorOnExist: true })
+    }
+    const names = kept.flatMap(entity => entity.entityType === "tables" && entity.name ? [`"${entity.name}"`] : [])
+    context.stdout.write(`[vitehub] Database "${database}": kept ${names.join(", ")} out of the schema diff because the Database Definitions do not declare ${names.length === 1 ? "it" : "them"}.\n`)
+    return 0
+  }
+  catch (error) {
+    context.stderr.write(`[vitehub] Database "${database}": cannot protect ViteHub tables: ${error instanceof Error ? error.message : String(error)}\n`)
+    return 1
+  }
+  finally {
+    if (dir) await rm(dir, { force: true, recursive: true })
   }
 }
 

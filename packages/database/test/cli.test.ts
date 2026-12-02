@@ -1,6 +1,6 @@
 import { execFile, spawn as spawnProcess } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { registerHooks } from "node:module"
 import { pathToFileURL } from "node:url"
 import { tmpdir } from "node:os"
@@ -62,13 +62,13 @@ function realSpawn(command: string, args: string[], options: { cwd?: string, env
   })
 }
 
-async function writeDrizzleProject(schema: string[]) {
+async function writeDrizzleProject(schema: string[], dialect = "sqlite") {
   const rootDir = await mkdtemp(join(import.meta.dirname, ".drizzle-generate-"))
   tempDirs.push(rootDir)
   await writeFile(join(rootDir, "schema.ts"), schema.join("\n"))
   await writeFile(join(rootDir, "drizzle.config.ts"), [
     "export default {",
-    "  dialect: 'sqlite',",
+    `  dialect: '${dialect}',`,
     "  out: './migrations',",
     "  schema: './schema.ts',",
     "  dbCredentials: { url: 'file:.vitehub/data/database/sqlite.db' },",
@@ -81,11 +81,11 @@ async function writeDrizzleProject(schema: string[]) {
 const pathWithProjectBin = [join(projectRoot, "node_modules", ".bin"), process.env.PATH].join(delimiter)
 const pathWithoutProjectBin = dirname(process.execPath)
 
-async function runRealDrizzleKit(rootDir: string, feature: "generate" | "migrate" = "generate", options: { args?: string[], path?: string, viteRoot?: string } = {}) {
+async function runRealDrizzleKit(rootDir: string, feature: "generate" | "migrate" = "generate", options: { args?: string[], dialect?: "sqlite" | "postgresql", path?: string, viteRoot?: string } = {}) {
   const stderr = { write: vi.fn() }
   const contributor = createDbCliContributor(undefined, () => ({
     databaseNames: ["default"],
-    databases: { default: { connection: { url: "file:.vitehub/data/database/sqlite.db" }, dialect: "sqlite", migrationsDir: join(rootDir, "migrations"), name: "default" } },
+    databases: { default: { connection: { url: "file:.vitehub/data/database/sqlite.db" }, dialect: options.dialect ?? "sqlite", migrationsDir: join(rootDir, "migrations"), name: "default" } },
     generatedDrizzleConfigFile: join(rootDir, "drizzle.config.ts"),
     rootDir,
   }) as unknown as ResolvedDBViteConfig)!
@@ -299,6 +299,79 @@ describe("DB CLI contributor", () => {
     expect(await migrationFolders(migrationsDir)).toHaveLength(2)
     expect(existsSync(join(rootDir, ".vitehub/database")) && (await readdir(join(rootDir, ".vitehub/database"))).length).toBeFalsy()
   }, 120_000)
+
+  it("keeps ViteHub tables added by an earlier SQLite sibling", async () => {
+    const imports = "import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'"
+    const table = (name: string) => `export const ${name} = sqliteTable('${name}', { id: integer().primaryKey() })`
+    const rootDir = await writeDrizzleProject([imports, table("notes")])
+    const migrationsDir = join(rootDir, "migrations")
+    const generate = (name: string) => runRealDrizzleKit(rootDir, "generate", { args: ["--name", name] })
+    await expect(generate("base")).resolves.toEqual({ exitCode: 0, stderr: "" })
+    await writeFile(join(rootDir, "schema.ts"), [imports, table("notes"), table("vitehub_comment_threads")].join("\n"))
+    await nextSecond()
+    await expect(generate("threads")).resolves.toEqual({ exitCode: 0, stderr: "" })
+    const sibling = (await migrationFolders(migrationsDir))[1]!
+    await rename(join(migrationsDir, sibling), join(rootDir, sibling))
+    await writeFile(join(rootDir, "schema.ts"), [imports, table("notes"), table("groups")].join("\n"))
+    await nextSecond()
+    await expect(generate("groups")).resolves.toEqual({ exitCode: 0, stderr: "" })
+    await rename(join(rootDir, sibling), join(migrationsDir, sibling))
+    await nextSecond()
+    await expect(generate("unchanged")).resolves.toEqual({ exitCode: 0, stderr: "" })
+    expect(await migrationFolders(migrationsDir)).toHaveLength(3)
+    await writeFile(join(rootDir, "schema.ts"), [imports, table("notes"), table("groups"), table("bookmarks")].join("\n"))
+    await expect(generate("merge")).resolves.toEqual({ exitCode: 0, stderr: "" })
+    const merge = join(migrationsDir, (await migrationFolders(migrationsDir))[3]!)
+    expect(await readFile(join(merge, "migration.sql"), "utf8")).toMatch(/^CREATE TABLE `bookmarks`[^]*;\s*$/)
+    const snapshot = JSON.parse(await readFile(join(merge, "snapshot.json"), "utf8")) as { prevIds: string[], ddl: unknown[] }
+    expect(snapshot.prevIds).toHaveLength(2)
+    expect(snapshot.ddl).toContainEqual({ entityType: "tables", name: "vitehub_comment_threads" })
+    await expect(generate("unchanged")).resolves.toEqual({ exitCode: 0, stderr: "" })
+    expect(await migrationFolders(migrationsDir)).toHaveLength(4)
+  }, 60_000)
+
+  it("keeps ViteHub tables and their enums across PostgreSQL delta snapshots", async () => {
+    const imports = "import { integer, pgEnum, pgTable } from 'drizzle-orm/pg-core'"
+    const table = (name: string) => `export const ${name} = pgTable('${name}', { id: integer().primaryKey() })`
+    const enumDefinition = "export const status = pgEnum('delivery_status', ['pending', 'sent'])"
+    const deliveries = "export const deliveries = pgTable('vitehub_webhook_deliveries', { status: status().notNull() })"
+    const rootDir = await writeDrizzleProject([imports, table("notes"), enumDefinition, deliveries], "postgresql")
+    const migrationsDir = join(rootDir, "migrations")
+    const generate = (name: string) => runRealDrizzleKit(rootDir, "generate", { dialect: "postgresql", args: ["--name", name] })
+    await expect(generate("base")).resolves.toEqual({ exitCode: 0, stderr: "" })
+    for (const [index, names] of [["notes", "bookmarks"], ["notes", "bookmarks", "groups"]].entries()) {
+      await writeFile(join(rootDir, "schema.ts"), [imports, ...names.map(table)].join("\n"))
+      await expect(generate(names.at(-1)!)).resolves.toEqual({ exitCode: 0, stderr: "" })
+      const folder = join(migrationsDir, (await migrationFolders(migrationsDir))[index + 1]!)
+      const sql = await readFile(join(folder, "migration.sql"), "utf8")
+      expect(sql).toContain(`CREATE TABLE "${names.at(-1)}"`)
+      expect(sql).not.toMatch(/DROP|delivery_status|vitehub_webhook_deliveries/)
+      expect(JSON.parse(await readFile(join(folder, "snapshot.json"), "utf8"))).toMatchObject({ type: "diff" })
+    }
+    await writeFile(join(rootDir, "schema.ts"), [imports, ...["notes", "bookmarks", "groups"].map(table), enumDefinition, deliveries].join("\n"))
+    await expect(generate("unchanged")).resolves.toEqual({ exitCode: 0, stderr: "" })
+    expect(await migrationFolders(migrationsDir)).toHaveLength(3)
+  }, 60_000)
+
+  it.each(["sqlite", "postgresql"] as const)("records an intentional ViteHub table drop in a %s custom snapshot", async (dialect) => {
+    const tableFactory = dialect === "sqlite" ? "sqliteTable" : "pgTable"
+    const imports = `import { integer, ${tableFactory} } from 'drizzle-orm/${dialect === "sqlite" ? "sqlite" : "pg"}-core'`
+    const table = `export const threads = ${tableFactory}('vitehub_comment_threads', { id: integer().primaryKey() })`
+    const rootDir = await writeDrizzleProject([imports, table], dialect)
+    const migrationsDir = join(rootDir, "migrations")
+    const generate = (...args: string[]) => runRealDrizzleKit(rootDir, "generate", { args, dialect })
+    await expect(generate()).resolves.toEqual({ exitCode: 0, stderr: "" })
+    await writeFile(join(rootDir, "schema.ts"), "export {}\n")
+    await nextSecond()
+    await expect(generate("--custom", "--schema-snapshot", "--name", "drop_threads")).resolves.toEqual({ exitCode: 0, stderr: "" })
+    const custom = join(migrationsDir, (await migrationFolders(migrationsDir))[1]!)
+    await writeFile(join(custom, "migration.sql"), "DROP TABLE vitehub_comment_threads;\n")
+    await writeFile(join(rootDir, "schema.ts"), [imports, table].join("\n"))
+    await nextSecond()
+    await expect(generate()).resolves.toEqual({ exitCode: 0, stderr: "" })
+    const recreate = join(migrationsDir, (await migrationFolders(migrationsDir))[2]!)
+    expect(await readFile(join(recreate, "migration.sql"), "utf8")).toMatch(/CREATE TABLE ["`]vitehub_comment_threads["`]/)
+  }, 60_000)
 
   it("rejects --schema-snapshot without --custom", async () => {
     const rootDir = await writeDrizzleProject(["export {}", ""])

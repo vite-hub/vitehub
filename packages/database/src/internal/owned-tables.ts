@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util"
+
 const ownedTablePrefix = "vitehub_"
 
 /** An entry of the `ddl` list of a Drizzle Kit 1.0 snapshot, as far as ViteHub reads it. */
@@ -6,6 +8,8 @@ export interface SnapshotEntity {
   name?: string
   schema?: string
   table?: string
+  type?: string
+  typeSchema?: string | null
 }
 
 function tableKey(schema: string | undefined, table: string): string {
@@ -29,23 +33,36 @@ function tableKeys(ddl: readonly SnapshotEntity[], owned = false): Set<string> {
 export function selectKeptTables<T extends SnapshotEntity>(previous: readonly T[], current: readonly SnapshotEntity[]): T[] {
   const declared = tableKeys(current)
   const kept = new Set([...tableKeys(previous, true)].filter(key => !declared.has(key)))
-  return previous.filter((entity) => {
+  const entities = previous.filter((entity) => {
     const key = ownerKey(entity)
     return key !== undefined && kept.has(key)
   })
+  const enumKeys = new Set(entities.flatMap(entity => entity.entityType === "columns" && entity.typeSchema && entity.type ? [tableKey(entity.typeSchema, entity.type)] : []))
+  const declaredEnums = new Set(current.flatMap(entity => entity.entityType === "enums" && entity.name ? [tableKey(entity.schema, entity.name)] : []))
+  const enums = previous.filter(entity => entity.entityType === "enums" && entity.name && enumKeys.has(tableKey(entity.schema, entity.name)) && !declaredEnums.has(tableKey(entity.schema, entity.name)))
+  const schemas = new Set([...entities, ...enums].map(entity => entity.schema))
+  const declaredSchemas = new Set(current.filter(entity => entity.entityType === "schemas").map(entity => entity.name))
+  return [...entities, ...enums, ...previous.filter(entity => entity.entityType === "schemas" && schemas.has(entity.name) && !declaredSchemas.has(entity.name))]
 }
 
-/** The snapshot entities without the tables of `kept`. */
-export function withoutKeptTables<T extends SnapshotEntity>(ddl: readonly T[], kept: readonly SnapshotEntity[]): T[] {
-  const keys = tableKeys(kept)
-  return ddl.filter((entity) => {
-    const key = ownerKey(entity)
-    return key === undefined || !keys.has(key)
-  })
+function postgresEntityKey(entity: SnapshotEntity & { grantor?: string, grantee?: string }): string {
+  const { entityType, schema, table, name, grantor, grantee, type } = entity
+  let parts: (string | undefined)[]
+  switch (entityType) {
+    case "schemas": case "roles": parts = [name]; break
+    case "tables": case "enums": case "indexes": case "sequences": case "views": case "procedures": parts = [schema, name]; break
+    case "columns": case "fks": case "pks": case "uniques": case "checks": case "policies": parts = [schema, table, name]; break
+    case "privileges": parts = [schema, table, grantor, grantee, type]; break
+    default: throw new Error(`Unsupported PostgreSQL snapshot entity: ${entityType}`)
+  }
+  return `${entityType}\0${JSON.stringify(parts)}`
 }
 
-/** The snapshot entities with the tables of `kept` added back, unless the snapshot has them already. */
-export function withKeptTables<T extends SnapshotEntity>(ddl: readonly T[], kept: readonly T[]): T[] {
-  const present = tableKeys(ddl)
-  return [...ddl, ...kept.filter(entity => !present.has(ownerKey(entity)!))]
+export function postgresSnapshotDeltas(previous: readonly SnapshotEntity[], current: readonly SnapshotEntity[]) {
+  const before = new Map(previous.map(entity => [postgresEntityKey(entity), entity]))
+  const after = new Map(current.map(entity => [postgresEntityKey(entity), entity]))
+  return [
+    ...[...before].filter(([key, entity]) => !isDeepStrictEqual(entity, after.get(key))).map(([key]) => ({ op: "drop", key })),
+    ...[...after].filter(([key, entity]) => !isDeepStrictEqual(entity, before.get(key))).map(([, row]) => ({ op: "create", row })),
+  ]
 }

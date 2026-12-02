@@ -110,7 +110,7 @@ pnpm vitehub database generate --hints '[{"type":"rename","kind":"column","from"
 
 ### Tables that ViteHub owns
 
-ViteHub packages name their tables `vitehub_<name>`, and some create them with their own SQL, such as the sends of [Comments](/docs/comments/send). When the newest `snapshot.json` has a `vitehub_` table that your Definitions do not declare, `generate` keeps it out of the diff: it writes no `DROP` or `ALTER` for it, and does not offer it as the old name of a rename. The new `snapshot.json` still lists the table. To remove such a table, write the `DROP TABLE` in a `--custom` migration.
+ViteHub packages name their tables `vitehub_<name>`, and some create them with their own SQL, such as the sends of [Comments](/docs/comments/send). When the migration history has a `vitehub_` table that your Definitions do not declare, `generate` keeps it out of the diff: it writes no `DROP` or `ALTER` for it, and does not offer it as the old name of a rename. The migration history still records the table. To remove such a table, use `generate --custom --schema-snapshot`, then write the `DROP TABLE` in the migration. `--schema-snapshot` records the current Definitions without automatic table protection, so keep every table you intend to retain in those Definitions for this command.
 
 ### Upgrade to Drizzle 1.0
 
