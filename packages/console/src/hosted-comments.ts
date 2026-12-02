@@ -27,7 +27,7 @@ import { consoleSiteGrants, createConsoleSiteStore, siteMember, sitePassCookie, 
 import type { Diagnostic } from "nostics"
 import type { CommentAction, CommentsUser, CommentSubject, CommentThread } from "vite-hub/comments"
 import type { CommentsCaller, CommentsDatabase } from "vite-hub/comments/server"
-import type { RealtimePresenceDefinition } from "vite-hub/realtime"
+import type { RealtimeDefinition } from "vite-hub/realtime"
 import type { HostedCommentsHolder, HostedCommentsSessionRow } from "./hosted-comments-session.ts"
 import type { ConsoleDatabase, ConsoleProject } from "./projects.ts"
 import type { ConsoleSiteGrantRow } from "./site-access.ts"
@@ -433,7 +433,7 @@ const joiningSessions = new WeakMap<Request, HostedCommentsSessionRow>()
  * checks the expiry and the pass or the membership of each session again. It ends a session that expired or lost
  * access and sends it `{ type: "ended" }` instead, so its page closes the socket and drops the token.
  */
-export function hostedCommentsRealtime(database: () => ConsoleDatabase, options: { now?: () => number } = {}): RealtimePresenceDefinition {
+export function hostedCommentsRealtime(database: () => ConsoleDatabase, options: { now?: () => number } = {}): Extract<RealtimeDefinition, { document: false, identify: NonNullable<RealtimeDefinition["identify"]> }> {
   const now = () => options.now?.() ?? Date.now()
   return {
     document: false,
