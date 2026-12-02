@@ -54,8 +54,9 @@ export async function listConsoleMcpConnections(db: ConsoleDatabase, userId: str
 }
 
 /**
- * Disconnect an MCP client from a person: delete their consent and tokens for it. When no one else uses the client, the
- * Console deletes it too, so the access tokens that it already holds stop working at once. Returns `false` when the
+ * Disconnect an MCP client from a person: delete their consent and tokens for it. The Auth refuses the access tokens
+ * that the person already holds, because the consent is gone, and a later reconnect does not bring them back. When no
+ * one else uses the client, the Console deletes it too. Returns `false` when the
  * person had no such connection.
  */
 export async function revokeConsoleMcpConnection(db: ConsoleDatabase, userId: string, clientId: string): Promise<boolean> {

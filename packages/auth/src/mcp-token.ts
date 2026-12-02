@@ -41,7 +41,7 @@ const mcpErrors = /*#__PURE__*/ defineErrors({
 })
 
 /** Why `verifyMcpRequest()` refused a token, in `error.data.reason` of `AUTH_MCP_TOKEN_INVALID`. */
-export const mcpTokenInvalidReasons = ["expired", "malformed", "wrong_resource", "no_keys", "sender_constrained", "user_gone", "not_allowed", "client_disabled", "session_ended"] as const
+export const mcpTokenInvalidReasons = ["expired", "malformed", "wrong_resource", "no_keys", "sender_constrained", "user_gone", "not_allowed", "client_disabled", "grant_revoked", "session_ended"] as const
 
 export type McpTokenInvalidReason = typeof mcpTokenInvalidReasons[number]
 
@@ -158,7 +158,9 @@ function banned(user: Record<string, unknown>): boolean {
 /**
  * Check the OAuth access token of an MCP request. The signing keys come from the Auth in-process, with no request to the
  * authorization server. The signature algorithm is pinned to the keys, and the issuer, the audience (the resource), and
- * the expiry are checked with 30 seconds of tolerance. The client must still be enabled and, when the token names a
+ * the expiry are checked with 30 seconds of tolerance. The client must still be enabled, the person must still have a
+ * consent for it that is not newer than the token (a disconnect deletes the consent, and a later reconnect makes a new one, so
+ * the old tokens stay refused), unless the client skips consent, and, when the token names a
  * session, that session must still exist and be unexpired, unless the person granted `offline_access`: that grant is for
  * use while they are signed out, and Better Auth's refresh grant copies the session of the first sign-in into every
  * access token it mints. Sender-constrained tokens, including DPoP-bound tokens, are rejected even when presented as
@@ -234,6 +236,11 @@ async function verifyToken(token: string, auth: McpOAuthAuth, state: McpOAuthSta
   if (policy && !await policy.allows(user as Parameters<typeof policy.allows>[0], `mcp:${user.id}`)) return refuse("not_allowed", "`access.policy` or `VITEHUB_MEMBERS` does not allow the user.", clientId)
   const client = clientId ? await context.adapter.findOne({ model: "oauthClient", where: [{ field: "clientId", value: clientId }] }) : undefined
   if (!clientId || !isRecord(client) || client.disabled) return refuse("client_disabled", "the OAuth client does not exist or is disabled.", clientId)
+  if (client.skipConsent !== true) {
+    const consent = await context.adapter.findOne({ model: "oauthConsent", where: [{ field: "clientId", value: clientId }, { field: "userId", value: user.id }] })
+    const grantedAt = isRecord(consent) && consent.createdAt instanceof Date ? Math.floor(consent.createdAt.getTime() / 1000) : undefined
+    if (grantedAt === undefined || typeof payload.iat !== "number" || payload.iat < grantedAt) return refuse("grant_revoked", "the person disconnected the client after it got the token, or has not granted it access.", clientId)
+  }
   const scope = payload.scope
   const scopes = typeof scope === "string" ? scope.split(/\s+/).filter(Boolean) : Array.isArray(scope) ? scope.filter((entry): entry is string => typeof entry === "string") : []
   if (typeof payload.sid === "string" && !scopes.includes("offline_access")) {

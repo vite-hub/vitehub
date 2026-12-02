@@ -91,7 +91,7 @@ async function revoke(): Promise<void> {
         </span>
       </li>
     </ul>
-    <ConsoleCopyPrompt v-else-if="connections" :prompt="prompt" />
+    <ConsoleCopyPrompt v-if="connections" :prompt="prompt" />
     <div v-if="loadProblem" role="alert" class="flex items-center gap-2 text-[13px] text-error">
       The MCP connections did not load.
       <span class="ui-sdk contents">
