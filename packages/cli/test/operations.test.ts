@@ -383,6 +383,33 @@ describe("generated operation commands", () => {
       expect(removed.stdout + removed.stderr).not.toContain("vhk_secret")
     })
 
+    it("reads the app Console from the config directory when Vite uses a separate root", async () => {
+      const cwd = await project()
+      const root = join(cwd, "frontend")
+      const configHome = join(cwd, "xdg")
+      await mkdir(root)
+      await mkdir(join(configHome, "vitehub"), { recursive: true })
+      await writeFile(join(cwd, "vite.config.ts"), `import { vitehub } from "vite-hub"; export default { root: "frontend", plugins: [vitehub({ console: { url: "${console}" } })] }`)
+      await writeFile(join(configHome, "vitehub", "credentials.json"), JSON.stringify({ version: 1, consoles: { [console]: { token: "vhk_secret" }, "https://console.vitehub.dev": { token: "vhk_other" } } }))
+      const fetch = consoleServer()
+      const read = await run(["reports", "list", "acme", "--url", app.url], { cwd, env: { XDG_CONFIG_HOME: configHome }, fetch, root })
+      expect(read.code, read.stderr).toBe(0)
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/${app.id}/_vitehub/rpc`])
+
+      fetch.mockClear()
+      const show = {
+        name: "show",
+        async run(_args: string[], context: ViteHubCliContext) {
+          const result = await callOperationFromCli({ consoleRoute: context.consoleRoute, env: context.env, fetch: context.fetch, rootDir: context.rootDir, url: app.url }, "reports.list", { team: "acme" })
+          return result.ok ? 0 : 1
+        },
+      }
+      const stderr = stream()
+      const code = await runViteHubCli({ args: ["reports", "show"], cwd, env: { XDG_CONFIG_HOME: configHome }, fetch: fetch as unknown as typeof globalThis.fetch, runtimeFeatures: [{ features: [show], name: "reports" }], stderr, stdout: stream() })
+      expect(code, stderr.output()).toBe(0)
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/${app.id}/_vitehub/rpc`])
+    })
+
     it("sends a package command on --url through the Console, as kv and blob commands call it", async () => {
       const fetch = consoleServer()
       const stdout = stream()

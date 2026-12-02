@@ -204,12 +204,22 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ dir }: { dir?: unknown }) => `${String(dir)} does not declare a supported Nuxt version. ViteHub needs Nitro 3, which runs on Nuxt 4.7 with the nitro package, or on Nuxt 5. ViteHub did not adopt it.`,
     },
     SETUP_DEPLOY_HOST_UNSUPPORTED: {
-      fix: "Set `host` in vitehub() to cloudflare, vercel, netlify, or deno, or start the Node server from `.output` yourself.",
-      why: ({ host }: { host?: unknown }) => `\`vitehub deploy\` has no upload for the ${String(host)} host.`,
+      fix: ({ host }: { host?: unknown }) => host === "node"
+        ? "Run the Node server yourself. A production build writes `.output/Dockerfile` by default. Run `docker build -t <name> .output`, then start the container with `docker run` as shown in the Dockerfile. Or run `node .output/server/index.mjs` directly. Then run `vitehub apps link <url>` with the public URL to link the app in the Console. To use `vitehub deploy` instead, set `host` in vitehub() to cloudflare, vercel, netlify, or deno."
+        : "Run `vitehub deploy --host <host>` with your intended provider: cloudflare, vercel, netlify, or deno.",
+      why: ({ host }: { host?: unknown }) => host === "unknown"
+        ? "`vitehub deploy` could not determine the host from the project config."
+        : `\`vitehub deploy\` has no upload for the ${String(host)} host.`,
     },
     SETUP_DEPLOY_CREDENTIALS_MISSING: {
       fix: ({ fix }: { host?: unknown, fix?: unknown }) => fix === undefined ? "Log in with the host CLI, such as `npx wrangler login`, or set the host token, such as CLOUDFLARE_API_TOKEN, VERCEL_TOKEN, NETLIFY_AUTH_TOKEN, or DENO_DEPLOY_TOKEN, then run the command again." : String(fix),
       why: ({ host }: { host?: unknown, fix?: unknown }) => `No ${String(host)} credentials were found in the environment or in the host CLI login.`,
+    },
+    SETUP_DEPLOY_D1_DATABASE_ID_MISSING: {
+      fix: ({ wranglerOwned }: { wranglerOwned?: boolean }) => wranglerOwned
+        ? "Set `database_id` to the ID of an existing D1 database in the Wrangler binding and rebuild before uploading a preview."
+        : "Run `vitehub deploy` with build and provisioning enabled. Or run `vitehub provision run --host cloudflare`, build again, then deploy.",
+      why: ({ bindings }: { bindings?: unknown }) => `The build output has no \`database_id\` for the D1 binding ${String(bindings)}. Nothing was deployed.`,
     },
     SETUP_DEPLOY_D1_MIGRATIONS_PENDING: {
       fix: ({ apply }: { apply?: unknown, binding?: unknown, migrations?: unknown }) => `Set \`database.migrateOnDeploy: true\` so that \`vitehub deploy\` applies them before the Worker deploys. Or run \`${String(apply)}\` in the build output folder, then deploy again.`,

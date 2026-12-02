@@ -1662,8 +1662,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       if (!enabled) {
         expect(availability.browser).toMatchObject({
           host: "node",
-          reason: "The Node host has no built-in Browser Provider.",
-          fix: "Set `browser: true` in vitehub() and set `BROWSER_CDP_URL` or `BROWSER_EXECUTABLE_PATH` where the server runs, or deploy with the Cloudflare host.",
+          reason: "vitehub() does not enable Browser.",
+          fix: "Set `browser: true` in vitehub().",
         })
       }
     }
@@ -2192,6 +2192,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     })
     expect(generated).toContain(`d1: { binding: "${binding ?? "DB"}",`)
     expect(replayed).toContain(`d1: { binding: "${binding ?? "DB"}",`)
+    expect(generated).toContain("defaultFileInCwd: true")
+    expect(replayed).toContain("defaultFileInCwd: true")
     await rm(`${srcDir}/.vitehub/provision.json`, { force: true })
     await application.runCloseHook()
   })
@@ -2265,9 +2267,9 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await application.runCloseHook()
   })
 
-  it("keeps a complete Nitro Wrangler D1 binding instead of naming a new D1", async () => {
+  it.each([undefined, "existing-id"])("keeps a named Nitro Wrangler D1 binding with ID %s instead of naming a new D1", async (databaseId) => {
     const application = createNuxt(false)
-    application.nuxt.options.nitro = { cloudflare: { wrangler: { d1_databases: [{ binding: "DB", database_id: "existing-id", database_name: "existing-db" }] } } }
+    application.nuxt.options.nitro = { cloudflare: { wrangler: { d1_databases: [{ binding: "DB", database_id: databaseId, database_name: "existing-db" }] } } }
     await viteHubNuxtModule({ host: "cloudflare", name: "My App", database: true }, application.nuxt)
 
     expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBeUndefined()
@@ -2473,7 +2475,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     }
   })
 
-  it("keeps libSQL for the Nuxt Agent journal with a libSQL Database on Cloudflare", async () => {
+  it("keeps the Nuxt Agent journal in memory with a libSQL Database on Cloudflare", async () => {
     const application = createNuxt(false)
     await viteHubNuxtModule({
       host: "cloudflare",
@@ -2483,7 +2485,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     }, application.nuxt)
 
     const generated = await generatedAgentJournal(application)
-    expect(generated).toContain("journal: { projectRoot: ")
+    expect(generated).toContain("defaultFileInCwd: true } }")
     expect(generated).not.toContain("cloudflare:workers")
     await application.runCloseHook()
   })
@@ -5170,6 +5172,16 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       cache: { driver: "fs-lite", base: "cache" },
       realtime: true,
       i18n: { locales: ["en", "fr"], workspace: "translations" },
+    })
+  })
+
+  it("rejects an inline `true` for Env even when the app configures Env with an object", async () => {
+    const { nuxt } = createNuxt()
+    Object.assign(nuxt.options, { vitehub: { env: {} } })
+    const inline = { host: "node", ["env"]: true } as unknown as Parameters<typeof viteHubNuxtModule>[0]
+    await expect(viteHubNuxtModule(inline, nuxt)).rejects.toMatchObject({
+      code: "VITE_HUB_INVALID_OPTION",
+      message: expect.stringContaining("must be `false` or an object of options"),
     })
   })
 

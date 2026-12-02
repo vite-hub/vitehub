@@ -41,7 +41,7 @@ import { checkDocsContent, docsAppPageLinks, docsContentLinkProblems, docsConten
 import { docsDevFilesModule, docsFilesModule } from "./files.ts"
 import { docsAppManifest, docsAppManifestSource, docsAppPanelSource, readDocsContent, resolveDocsSources } from "./manifest.ts"
 import { docsAppPath, docsIndexedPages, docsManifestPages, docsPageIcon, docsPageIndexed, docsRailIcon, docsRawPath, docsSectionIcon, isDocsPath, isDocsWorkspaceLayout, normalizeDocsBase, normalizeDocsPath, type DocsGroup, type DocsIcons, type DocsLink } from "./navigation.ts"
-import { docsContentSource } from "./agent-copy.ts"
+import { docsContentSource, docsReportDetails, docsReportUrl } from "./agent-copy.ts"
 import { docsMount, replacesDocsPage } from "./page.ts"
 import { docsRedirectError, docsRedirectProblems, docsRedirects, docsServerRoutes, type DocsRouteRule, type DocsServerRoute } from "./redirects.ts"
 import { docsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -139,6 +139,8 @@ export interface DocsModuleOptions {
   /**
    * More text for `/llms.txt`. `details` goes under the site description, such as rules for agents. `sections` adds
    * sections of links, `[{ title, description?, links: [{ title, href, description? }] }]`, before the sections of pages.
+   * `report` tells agents to draft an issue for the user when something does not work as written. It is on when `github`
+   * is set and points at its issues. `{ url }` names another tracker, and `false` turns it off.
    */
   llms?: DocsLlmsOptions
   /**
@@ -209,6 +211,7 @@ export interface DocsModuleOptions {
 export interface DocsLlmsOptions {
   details?: string
   sections?: ContentLlmsSection[]
+  report?: { url: string } | false
 }
 
 /** The site mark: `mask` fills `src` with the text color, else `src` shows as it is, and `dark` in dark mode. */
@@ -641,7 +644,11 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     const agentFile = addTemplate({
       filename: "docs/agent.mjs",
       write: true,
-      getContents: () => `export default ${JSON.stringify({ llms: { ...options.llms?.details ? { details: options.llms.details } : {}, ...options.llms?.sections ? { sections: options.llms.sections } : {} } })}\n`,
+      getContents: () => {
+        const report = docsReportUrl(options)
+        const details = [options.llms?.details?.trim(), report ? docsReportDetails(report) : undefined].filter(Boolean).join("\n\n")
+        return `export default ${JSON.stringify({ llms: { ...details ? { details } : {}, ...options.llms?.sections ? { sections: options.llms.sections } : {} }, report })}\n`
+      },
     }).dst
 
     // The manifest is data, not code: the server imports the whole manifest, and the app a copy with only the page
@@ -890,12 +897,14 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       filename: "docs/docs.css",
       write: true,
       getContents: (): string => [
-        // comark-ui's blocks style themselves in a `comark` layer. Naming the order first keeps Tailwind's base below it.
-        `@layer theme, base, comark, components, utilities;`,
+        // comark-ui styles its blocks in `comark`, and the kit styles the ViteHub UI parts in `kit`, both above Tailwind's
+        // base. Not in `ui-sdk`: ui-sdk puts a `<style>` with that layer first in `<head>`, so it always comes first.
+        `@layer theme, base, kit, comark, components, utilities;`,
         // Absolute paths, like the theme below: the app may not depend on either package, and Nuxt can read this
         // template from outside the app (a custom `buildDir`), where a bare name does not resolve.
         ...importsNuxtUi(nuxt.options.css, nuxt.options.alias, docsCss.dst) ? [] : [`@import "${stylesheet("tailwindcss")}";`, `@import "${stylesheet("@nuxt/ui")}";`],
         `@import "${scopedTheme?.dst ?? sharedTheme}";`,
+        `@import "${dependency("@vite-hub/kit/styles/default.scoped.css")}" layer(kit);`,
         `@import "${join(runtime, "theme/design.css")}";`,
         "",
       ].join("\n"),
@@ -1370,7 +1379,7 @@ function publicConfig(options: DocsModuleOptions, base: string, appBase: string)
  * so it can load before or after it.
  */
 function comarkStylesheet(): { css: string, names: string[] } {
-  const layers = "@layer theme, base, comark, components, utilities;"
+  const layers = "@layer theme, base, kit, comark, components, utilities;"
   const require = createRequire(import.meta.url)
   let ui: string
   try {
