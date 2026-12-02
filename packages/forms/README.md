@@ -40,6 +40,10 @@ A browser form without JavaScript, which sends form data and accepts HTML, gets 
 
 For the fields that `formFields()` reads, from a Valibot object or a schema with a Standard JSON Schema such as Zod, form data is decoded before validation: number inputs and numeric select choices become numbers, checked boolean fields become `true`, and omitted boolean fields become `false`. Empty number inputs and select placeholders become `undefined`. An empty text input is left out only if the schema allows the key to be absent. For example, Valibot `optional()` allows omission, but `nullable()` alone does not. When the key must be present, the schema checks the empty string. JSON keeps its input types.
 
+A field that no surface can draw, such as a date, stays as it is. Other fields still decode if the schema converter provides their field schemas. If the converter fails for the whole object and cannot skip the unsupported field, no fields are decoded. Valibot's `strictObject`, `looseObject`, and `objectWithRest` decode their named fields like `object`.
+
+An array of these values, such as a checkbox group or a `<select multiple>`, decodes too, although no surface draws it: each control sends the same `name`, one value becomes `[value]`, and no value of a required array becomes `[]`. Each item decodes like a field of its type.
+
 Two fields are not form data: `_page`, the app path of the form (default: the `Referer`), and `_anchor`, the part of the page that the sender pointed at: `{ selector, exact, prefix, suffix }`, the same text quote as a Comments text anchor, so `resolveAnchor({ kind: "text", ...anchor })` from `@vite-hub/comments/client` finds the sentence again.
 
 ## Services
@@ -105,7 +109,7 @@ import { ContactSchema } from "#shared/schemas"
 
 A string becomes a text, email, or url input, or a textarea when it is long or named like `message`. A number becomes a number input, a boolean a checkbox, and a picklist a select. `v.title()` sets the label.
 
-For your own markup, use a native `<form>` and `useFormAction()`. It sends the controls by their `name`, keeps the server error of each field in `errors`, moves focus to the first field with an error, and resets the form after a success. With ui-sdk, a `Field` shows the error of its control:
+For your own markup, use a native `<form>` and `useFormAction()`. It sends the controls by their `name`, keeps the server error of each field in `errors`, moves focus to the first field with an error, and resets the form after a success. For an array field, `errors[name]` shows the first item error under the shared control name, and `error.issues` keeps the item indexes. With ui-sdk, a `Field` shows the error of its control:
 
 ```vue fragment
 <script setup lang="ts">

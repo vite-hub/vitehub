@@ -13,7 +13,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createServer as createViteServer, normalizePath, resolveConfig, type ViteDevServer } from "vite"
 import { VITEHUB_FEATURES, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
+import { readProvisionStateSync, writeProvisionState } from "@vite-hub/internal/provision-state"
 
 import { supportsHostedDatabaseRuntime } from "../src/internal/vite-build.ts"
 import { checkDurability } from "@vite-hub/runtime/durability"
@@ -342,6 +342,49 @@ describe("hubDatabase", () => {
         "wrangler d1 migrations apply DB_ANALYTICS --remote --config .output/cloudflare worker/wrangler.json",
         "wrangler d1 migrations apply DB --remote --config .output/cloudflare worker/wrangler.json",
       ])
+    })
+
+    it.each([false, true])("defers D1 migrations only during CLI discovery (libSQL fallback: %s)", { timeout: 30_000 }, async (fallback) => {
+      const { nitro } = await import("nitro/vite")
+      const root = await createTempProject()
+      const deploy = "npx wrangler deploy --config ./server/wrangler.json"
+      await writeDefinition(root, "server/databases/default.ts", "notes", {
+        cloudflare: "binding: 'DB', databaseName: 'app',",
+        connection: fallback ? "url: 'libsql://database.example'," : undefined,
+      })
+
+      async function resolveDeploy(discovery = false) {
+        let instance: import("nitro/types").Nitro | undefined
+        const preset = { preset: "cloudflare_module" } as const
+        const config = {
+          configFile: false as const,
+          root,
+          ...(discovery ? { vitehubCliDiscovery: true } : {}),
+          ...(fallback ? { nitro: preset } : {}),
+          plugins: [hubDatabase({ migrateOnDeploy: true }), nitro({
+            ...(!fallback ? preset : {}),
+            compatibilityDate: "2026-10-01",
+            commands: { deploy },
+            modules: [{ setup(nitro) { instance = nitro } }],
+          })],
+        }
+        try {
+          await resolveConfig(config, "build")
+          return instance?.options.commands.deploy
+        }
+        finally {
+          await instance?.close()
+        }
+      }
+
+      expect(await resolveDeploy(true)).toBe(deploy)
+      await expect(resolveDeploy()).rejects.toMatchObject({
+        code: "DATABASE_MISSING_D1_RESOURCE",
+        why: expect.stringContaining("needs a D1 database ID"),
+      })
+
+      await writeProvisionState(root, { cloudflare: { d1: { default: "provisioned-database-id" } } })
+      expect(await resolveDeploy()).toBe(`npx wrangler d1 migrations apply DB --remote --config ./server/wrangler.json && ${deploy}`)
     })
 
     it("fails the build for another host or a database without a D1 binding", async () => {
