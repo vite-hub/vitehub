@@ -1,5 +1,6 @@
 import { globSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { findDocsPage } from "@vite-hub/docs";
 import { createDocsManifest, createDocsParser, toRawMarkdown } from "@vite-hub/docs/server";
 import { describe, expect, it } from "vitest";
 import { landingDemos } from "../app/utils/landing-demo";
@@ -65,6 +66,26 @@ describe("ViteHub raw Markdown", () => {
   it("points agents at the rendered page when a Capability has no generated contract", () => {
     const source = "::agent-capability-tools{name=\"missing\"}\n::";
     expect(expandCapabilityTools(source, {})).toBe("_Agent-visible tool contract is available on the rendered documentation page._");
+  });
+
+  it("rewrites landing demos and Capability tools through the raw Markdown option", async () => {
+    const manifest = await createDocsManifest({ dir: resolve(docsRoot, "content"), base: "/docs" });
+    const landing = findDocsPage(manifest, "/docs/database");
+    if (!landing) throw new Error("Database landing is missing from the docs manifest.");
+    const source = [
+      '::product-hero{tagline="Query SQL tables"}',
+      '  :landing-demo{name="database"}',
+      "::",
+      "",
+      '::agent-capability-tools{name="db" variant="read"}',
+      "::",
+    ].join("\n");
+    const raw = await config.docs?.rawMarkdown?.(source, landing.page);
+
+    expect(raw).toContain('::product-hero{tagline="Query SQL tables"}');
+    expect(raw).toContain("#### `db_query`");
+    expect(raw).not.toContain(":landing-demo");
+    expect(raw).not.toContain("::agent-capability-tools");
   });
 
   it("expands both landing examples and Capability tools through the docs options", async () => {
