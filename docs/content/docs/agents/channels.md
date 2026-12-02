@@ -274,7 +274,7 @@ export default defineAgent({
 })
 ```
 
-The Channel Driver follows the same rule as `extends`. A Driver of a different kind replaces the Agent Driver and keeps its `instructions`. A Driver of the same kind merges into the Agent Driver, so `teams({ driver: codexDriver({ reasoningEffort: 'medium' }) })` changes only the fields that it sets.
+The Channel Driver follows the same layering principle as `extends`. A Driver of a different kind replaces the Agent Driver and inherits its `instructions` if it accepts them. A Driver of the same kind merges into the Agent Driver, so `teams({ driver: codexDriver({ reasoningEffort: 'medium' }) })` changes only the fields that it sets.
 
 - Each Driver has its own capacity. Channels that get the same Driver object share one pool.
 - A thread stays with the provider that started it. When a thread moves to another provider, ViteHub starts a new session and sends the thread history.

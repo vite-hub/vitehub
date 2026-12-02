@@ -104,6 +104,40 @@ describe("Channel Driver", () => {
     expect(createAgentInspectionMetadata(agent).config?.channelDrivers?.support?.capacity).toMatchObject({ concurrency: 3, queue: { maxPending: 5 } })
   })
 
+  it("replaces a provider with a Channel model Driver and inherits instructions", () => {
+    const agent = defineAgent({
+      channels: { support: telegram({ driver: { model: "openai/gpt-5.4" } }) },
+      driver: codexDriver({ instructions: "Be brief.", model: "gpt-5.4" }),
+    })
+
+    const [{ agent: channelAgent }] = channelDriverAgents(agent)
+    expect(channelAgent).toHaveProperty("__vitehubAgentSettings.driver", { instructions: "Be brief.", model: "openai/gpt-5.4" })
+  })
+
+  it("merges capacity options for custom run Drivers", () => {
+    const agent = defineAgent({
+      channels: { support: telegram({ driver: { capacity: { concurrency: 3 }, run: () => "channel" } }) },
+      driver: { capacity: { concurrency: 1, queue: { maxPending: 5 } }, run: () => "agent" },
+    })
+
+    expect(createAgentInspectionMetadata(agent).config?.channelDrivers?.support?.capacity).toMatchObject({ concurrency: 3, queue: { maxPending: 5 } })
+  })
+
+  it("composes every Channel Driver with the Agent Driver, not with a sibling", () => {
+    const agent = defineAgent({
+      channels: {
+        codex: telegram({ driver: codexDriver({ reasoningEffort: "medium" }) }),
+        claude: telegram({ driver: claudeCodeDriver() }),
+      },
+      driver: codexDriver({ model: "gpt-5.4" }),
+    })
+
+    expect(createAgentInspectionMetadata(agent).config?.channelDrivers).toMatchObject({
+      claude: { provider: { provider: "claude-code" } },
+      codex: { provider: { model: "gpt-5.4", provider: "codex", reasoningEffort: "medium" } },
+    })
+  })
+
   it("rejects an external Channel Driver", () => {
     expect(() => defineAgent({
       channels: { support: telegram({ driver: "external" as never }) },

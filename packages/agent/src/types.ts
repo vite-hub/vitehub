@@ -3108,7 +3108,7 @@ export interface AgentChannelDefinition<TRuntimeConfig extends AgentRuntimeConfi
   capabilities?: readonly AgentCapabilityDefinition<TRuntimeConfig>[]
   /**
    * The Driver that runs the Invocations this Channel starts, such as `claudeCodeDriver({ model })`.
-   * It replaces the Agent Driver for those Invocations as a whole: no field is merged. When it sets no `instructions`, it uses the Agent's.
+   * A Driver of the same kind merges with the Agent Driver. A different kind replaces it and inherits instructions if it accepts them.
    */
   driver?: AgentDriver<TRuntimeConfig>
   /** Past messages that `replayChannel()` and `vitehub channels replay` send through a trigger. */
