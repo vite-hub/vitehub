@@ -373,7 +373,7 @@ describe("calls of the ViteHub MCP in the Console", () => {
     const store = createStore()
     setConnectionsRuntime({ definitions: { mail: mailConnection() }, store })
     const input = { name: "mail" }
-    const reader = { ...mcpCaller(), readOnly: true }
+    const reader: ConsoleCaller = { ...person, readOnly: true, surface: "mcp" }
     try {
       await expect(callAsMcp("connections.pending-sign-in", input, reader)).resolves.toMatchObject({ ok: true, value: null })
       await expect(callAsMcp("connections.connect", input)).resolves.toMatchObject({ error: { status: 409 }, ok: false })
