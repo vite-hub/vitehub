@@ -1,12 +1,13 @@
 import { parseDuration } from "vite-hub/runtime"
 import { defineWorkflow, type WorkflowProviderContext } from "vite-hub/workflow"
+import { RetryableError } from "workflow"
 
 import type { StepName } from "#shared/jobs"
 
 import checkout from "./01.checkout"
 import checks, { timeout as checksTimeout } from "./02.checks"
 import report from "./03.report"
-import digest from "./04.digest"
+import digest, { retries as digestRetries } from "./04.digest"
 
 interface Payload { runId: string }
 type Source = Awaited<ReturnType<typeof checkout>>
@@ -53,9 +54,14 @@ async function reportStep(input: Checked) {
 
 async function digestStep(input: Parameters<ReviewSteps["digest"]>[0]) {
   "use step"
-  return await digest(input)
+  try {
+    return await digest(input)
+  }
+  catch (error) {
+    throw new RetryableError(error instanceof Error ? error.message : String(error), { retryAfter: digestRetries.delay })
+  }
 }
-digestStep.maxRetries = 3
+digestStep.maxRetries = digestRetries.limit
 
 async function durableReview({ payload }: WorkflowProviderContext<Payload>) {
   "use workflow"
