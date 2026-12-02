@@ -26,7 +26,7 @@ import { consoleSiteGrants, createConsoleSiteStore, siteMember, sitePassCookie, 
 import type { Diagnostic } from "nostics"
 import type { CommentAction, CommentsUser, CommentSubject, CommentThread } from "vite-hub/comments"
 import type { CommentsDatabase } from "vite-hub/comments/server"
-import type { RealtimePresenceDefinition } from "vite-hub/realtime"
+import type { RealtimeAuthorizeContext, RealtimePresenceDefinition, RealtimeUser } from "vite-hub/realtime"
 import type { HostedCommentsHolder, HostedCommentsSessionRow } from "./hosted-comments-session.ts"
 import type { ConsoleDatabase, ConsoleProject } from "./projects.ts"
 import type { ConsoleSiteGrantRow } from "./site-access.ts"
@@ -367,7 +367,7 @@ export function hostedCommentsRealtime(database: () => ConsoleDatabase, options:
       joiningSessions.set(request, session)
       return { id: session.id }
     },
-    async authorize({ documentId, mode, request, user }) {
+    async authorize({ documentId, mode, request, user }: RealtimeAuthorizeContext<RealtimeUser>) {
       const session = joiningSessions.get(request)
       if (mode !== "read" || !session || user?.id !== session.id || roomProjectId(documentId) !== session.projectId) return false
       const db = database()
