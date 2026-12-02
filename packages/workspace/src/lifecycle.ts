@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { useWorkspaceAssets } from "./asset-registry.ts"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
 import { files as filesLoader } from "./loaders/files.ts"
-import { contentStreamChunks, normalizeWorkspacePath, sha256 } from "./core/path.ts"
+import { contentStreamChunks, normalizeWorkspacePath, readStoredFile, sha256 } from "./core/path.ts"
 import { workspaceError } from "./core/errors.ts"
 import { createSourceContext, normalizeWorkspaceSources, sourceMountIntersectsPath, type ResolvedWorkspaceSource } from "./sources/config.ts"
 import { withWorkspaceFileCheckpoint, readWorkspaceFileOwner, recordWorkspaceFileOwner, removeWorkspaceFileOwner, removeWorkspaceOwnedFile } from "./sources/file-ownership.ts"
@@ -515,7 +515,7 @@ async function syncRuntimeBuildAssets(definition: WorkspaceDefinition, store: Wo
     const sourceKey = typeof entry.metadata?.source === "string"
       ? entry.metadata.source
       : bundledSourceByPath.get(entry.path) || findBuildSourceForPath(entry.path, currentSources)?.key
-    const content = await assets.readFile(entry.path, { encoding: "binary" })
+    const content = await readStoredFile(assets, entry.path)
     abortSignal?.throwIfAborted()
     await store.writeFile(entry.path, {
       path: entry.path,

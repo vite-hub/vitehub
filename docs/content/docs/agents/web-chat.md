@@ -93,6 +93,10 @@ export default defineAgent({
 })
 ```
 
+With `resumable` on the route and `resume: true` in `useChat()`, `stop()` asks the server to abort the run. Closing the connection or leaving the chat view does not stop the run, so the client can resume the reply.
+
+Without `resumable`, `stop()` closes the connection. The server aborts the run if the host reports the disconnect by aborting the request signal or cancelling the response body. On Netlify Functions, a run can continue after the browser disconnects.
+
 Chat and webhook routes accept at most 1 MiB by default. `route.maxBodyBytes` lowers the limit, or raises it up to 10 MiB for larger JSON. ViteHub checks both `Content-Length` and the streamed bytes, so a chunked request cannot exceed the limit.
 
 If the shared route does not fit your rules, write your own with [`streamAgentTrigger()`](/docs/agents/triggers#consume-a-capability-trigger).
@@ -124,7 +128,9 @@ export default defineAgent({
 })
 ```
 
-The route drops a repeated submission from the same owner, replays the stream from its first byte, follows the live response, and keeps a completed one for `ttlMs`.
+The route keys each stream on a `submissionId`. `useChat()` sends a new one for each user action: a send, a regenerate, an edit, or an approval. The route drops a repeated request with the same `submissionId` from the same owner, replays the stream from its first byte, follows the live response, and keeps a completed one for `ttlMs`. `chat.stop()` sends a `DELETE` with the `submissionId` of the current action.
+
+A custom client must send a new `submissionId` for each user action, and reuse it when retrying that request. Send it in the `x-vitehub-submission-id` POST header (as `useChat()` does) or in the POST body. Use visible ASCII characters without spaces, such as a UUID. Replay responses expose the ID in the same header. To stop that submission, send it in the `submissionId` query parameter of `DELETE`. A resumable route refuses a POST or `DELETE` without it with `AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING`.
 
 `scope` sets where the streams live:
 

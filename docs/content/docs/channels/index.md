@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-send
 ---
 
-::product-hero{tagline="Receive webhooks with signature checks, dedupe and retry, and send messages from any server code, through one named Channel." hosts="Node, Docker, Cloudflare, Vercel" channels="Stripe, Slack, Teams, Your API" channel-mode="custom"}
-  :hero-figure{name="channels"}
+::product-hero{headline="Receive webhooks and send chat messages from one file." tagline="Verify signed webhooks and drop repeats in `server/channels`. Send to Slack, Teams, Discord, or Telegram." hosts="Node, Docker, Cloudflare, Vercel"}
+  :landing-demo{name="channels"}
 ::
 
 ::code-tree
@@ -107,31 +107,33 @@ export default defineConfig({
 :::
 ::
 
+## Pick it when
+
+Pick Channels for stored webhooks and chat. Pick Webhooks to send events, `verifyWebhook()` to check signatures, or Email.
+
 ::product-features
-  :::product-feature-item{title="One file for each connection" icon="i-lucide-file-code-2" to="/docs/channels/get-started"}
-  Add a file to `server/channels`. Its name is the Channel name for both directions.
+  :::product-feature-item{title="Verify and deduplicate webhooks" icon="i-lucide-webhook" to="/docs/channels/server-api#receive-webhooks"}
+  Inbound Channels need `@vite-hub/agent` and Agent State for retries. Vercel, Netlify, and Deno need `VITEHUB_AGENT_STATE_URL`.
   :::
 
-  :::product-feature-item{title="Webhooks that run once" icon="i-lucide-shield-check" to="/docs/channels/server-api#receive-webhooks"}
-  ViteHub checks the signature, stores the delivery, drops duplicates by delivery ID, and retries the target.
+  :::product-feature-item{title="Trigger handlers or Agents" icon="i-lucide-workflow" to="/docs/channels/server-api#start-a-trigger-from-code"}
+  Target handlers, Queues, Workflows, or Agents. `sendChannelTrigger()` needs a persistent server with SQLite or libSQL State.
   :::
 
-  :::product-feature-item{title="A target for each event" icon="i-lucide-route" to="/docs/channels/server-api#receive-webhooks"}
-  Send an event to a handler, a Queue, a Workflow, or the Agent that lists the Channel.
+  :::product-feature-item{title="Send without silent retries" icon="i-lucide-send" to="/docs/channels/server-api#send-through-a-chat-adapter"}
+  `useChannel().send()` returns `[error, receipt]`. Outbound-only skips `@vite-hub/agent`. `thread`, `idempotencyKey`, and `replace` need KV.
   :::
 
-  :::product-feature-item{title="Send from anywhere" icon="i-lucide-code-2" to="/docs/channels/server-api#send-a-message"}
-  `useChannel(name).send()` returns `[undefined, receipt]` or `[error, undefined]`.
-  :::
-
-  :::product-feature-item{title="Start a trigger from code" icon="i-lucide-timer" to="/docs/channels/server-api#start-a-trigger-from-code"}
-  A Schedule starts a Channel trigger with the same delivery rules, without a fake webhook.
-  :::
-
-  :::product-feature-item{title="Logs without message text" icon="i-lucide-activity" to="/docs/channels/server-api#send-a-message"}
-  Each send logs when it starts and ends. The logs leave out the message text and options.
+  :::product-feature-item{title="Log metadata, not text" icon="i-lucide-scroll-text" to="/docs/channels/server-api#send-a-message"}
+  Logs omit text and options. Scrub adapter errors. Secrets stay in Server Env. Agent routes have no live smoke.
   :::
 ::
+
+## Next
+
+- [Build a Channel](/docs/channels/get-started)
+- [Read the server API](/docs/channels/server-api)
+- [Add Agent tools](/docs/channels/agent-capability)
 
 ::agent-only{skill="channels"}
 A Channel is one connection to a platform, defined once in `server/channels/<name>.ts` with `defineChannel({ adapter, on })` from `vite-hub/channels`. Use it for both directions: inbound webhooks go to the `on` targets (a handler, a Queue or Workflow through a handler, or a `defineChannelTrigger()`), or to the Agent that lists the Channel in `defineAgent({ channels: ['name'] })`. Outbound messages go through `useChannel(name).send()` from any server code. `sendChannelTrigger(name, trigger, input)` starts a trigger from code, such as a Schedule, with the same delivery rules as a webhook.

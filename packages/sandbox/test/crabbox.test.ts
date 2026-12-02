@@ -85,6 +85,7 @@ describe("createCrabboxRuntime", () => {
         expect(sandbox.plan.workspace).toEqual({ state: "disposable", workDir: "workspace" })
         const session = await sandboxProvider(sandbox).createSession()
         const sessionRoot = dirname(session.defaultWorkingDirectory)
+        expect(session.workspaceTarget).toBe(join(sessionRoot, "workspace"))
         await expect(session.run({
           command: "git rev-parse HEAD",
           workingDirectory: join(sessionRoot, "workspace"),
@@ -789,6 +790,7 @@ describe("createCrabboxRuntime", () => {
         const sessionHost = sandboxProvider(sandbox)
       const session = await sessionHost.createSession()
       const cacheRoot = dirname(session.defaultWorkingDirectory)
+      expect(session.workspaceTarget).toBeUndefined()
 
       await session.writeTextFile({ content: "cache", path: "cache.txt" })
       await session.writeTextFile({ content: "CACHE", path: "cache.txt" })

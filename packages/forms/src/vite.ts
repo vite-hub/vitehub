@@ -99,7 +99,7 @@ const defaultImports: FormsImports = {
   database: "@vite-hub/forms/database",
   databases: "@vite-hub/database/runtime/registry",
   email: "@vite-hub/email",
-  auth: "@vite-hub/auth/server",
+  auth: "#vitehub/auth/server",
   standard: "@vite-hub/runtime",
   rateLimit: "@vite-hub/rate-limit",
 }
@@ -107,32 +107,39 @@ const defaultImports: FormsImports = {
 /** The generated `{ fetch }` route of every form. */
 export function renderFormsHandler(forms: readonly DiscoveredForm[], options: HubFormsOptions & { imports: FormsImports, memory?: boolean }): string {
   const { imports } = options
+  const auth = options.auth && imports.auth
   const lines = [
     `import { createFormsHandler } from ${JSON.stringify(imports.runtime)}`,
     ...imports.standard ? [`import { getStandardContext } from ${JSON.stringify(imports.standard)}`] : [],
     ...options.database && imports.databases ? [`import { useDatabase } from ${JSON.stringify(imports.databases)}`] : [],
     ...options.email && imports.email ? [`import { email } from ${JSON.stringify(imports.email)}`] : [],
-    ...options.auth && imports.auth ? [`import { useAuth } from ${JSON.stringify(imports.auth)}`] : [],
+    ...auth ? [
+      'import definition from "#vitehub/auth/definition"',
+      `import { sendSessionCookies, withAnonymousAuthorization } from ${JSON.stringify(auth)}`,
+    ] : [],
     ...options.rateLimit && imports.rateLimit ? [`import { checkRateLimit } from ${JSON.stringify(imports.rateLimit)}`] : [],
     ...forms.map((form, index) => `import form${index} from ${JSON.stringify(form.file)}`),
     "",
-    "export default createFormsHandler({",
+    ...auth ? [
+      "const session = definition && withAnonymousAuthorization(() => true, (_, { user, session }) => user ? { user, session } : null, definition)",
+      "const handler = createFormsHandler({",
+    ] : ["export default createFormsHandler({"],
     `  forms: { ${forms.map((form, index) => `${JSON.stringify(form.name)}: form${index}`).join(", ")} },`,
     ...options.database && imports.databases ? ["  useDatabase,"] : [],
     ...options.memory ? ["  memory: true,"] : [],
     ...options.email && imports.email ? ["  sendEmail: message => email.send(message),"] : [],
-    ...options.auth && imports.auth
-      ? [
-          "  session: async (request) => {",
-          "    const session = await useAuth(request).api.getSession({ headers: request.headers })",
-          "    const user = session?.user",
-          "    return user && typeof user.id === \"string\" ? { id: user.id, ...(user.name ? { name: user.name } : {}), ...(user.email ? { email: user.email } : {}) } : null",
-          "  },",
-        ]
-      : [],
+    ...auth ? ["  ...definition ? { session } : {},"] : [],
     ...imports.standard ? ["  context: (request) => getStandardContext(request),"] : [],
     ...options.rateLimit && imports.rateLimit ? ["  rateLimit: checkRateLimit,"] : [],
     "})",
+    ...auth ? [
+      "export default {",
+      "  ...handler,",
+      "  async fetch(request) {",
+      "    return sendSessionCookies(request, await handler.fetch(request))",
+      "  },",
+      "}",
+    ] : [],
     "",
   ]
   return lines.join("\n")

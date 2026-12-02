@@ -19,7 +19,7 @@ pnpm vitehub inspect definitions --json
 ```
 
 ```txt [Output]
-Rate Limits (rate-limit): 1
+Rate limits (rate-limit): 1
   checkout  server/api/checkout.post.ts  [require-rate-limit]
     Limit: 10
     Window: 1m

@@ -275,6 +275,8 @@ export interface SandboxSession {
   importWorkspace?(checkout: string, signal?: AbortSignal): Promise<void>;
   /** Install the workspace's dependencies inside the session instead of receiving the host's installed outputs. */
   refreshDependencies?(checkout: string, signal?: AbortSignal): Promise<void>;
+  /** Absolute directory a Workspace Session may empty and populate. Omit for caller-owned directories. */
+  readonly workspaceTarget?: string;
 }
 
 export interface ResolvedSandboxFile {
