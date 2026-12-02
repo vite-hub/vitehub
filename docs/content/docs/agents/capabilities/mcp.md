@@ -425,15 +425,17 @@ A server that fails during resolution or discovery is left out, and the run cont
 
 - A failure is any HTTP error from the server, a Connection that cannot authorize (`CONNECTIONS_NEEDS_RECONNECT`, `CONNECTIONS_NOT_CONNECTED`, `CONNECTIONS_PROVIDER_FAILED`, `CONNECTIONS_UNAVAILABLE`), recognized network errors, and bounded timeouts.
 - A failure has a `kind`:
-  - `credential`: HTTP 401 or 403, an `UnauthorizedError` from the MCP SDK, `CONNECTIONS_NEEDS_RECONNECT`, or `CONNECTIONS_NOT_CONNECTED`. The credential stays rejected until a person reconnects it. Inspection shows `Needs reconnecting`.
+  - `credential`: HTTP 401, an `UnauthorizedError` from the MCP SDK, `CONNECTIONS_NEEDS_RECONNECT`, or `CONNECTIONS_NOT_CONNECTED`. Reconnect the server. Inspection shows `Needs reconnecting`.
+  - `permission`: HTTP 403. Check the server permissions or scopes. Inspection shows `Access denied`.
   - `availability`: any other failure, such as 408, 429, 5xx, a network error, a timeout, `CONNECTIONS_PROVIDER_FAILED`, or `CONNECTIONS_UNAVAILABLE`. It can pass on its own. Inspection shows `Unavailable`.
-- Each failure adds an entry at `vitehub.mcp.warnings` in the input context, with server, phase, `kind`, and the HTTP status, Connection error code, and message when available. The message is at most 300 characters, without URL queries or bearer tokens. Inspection shows the same cause after the status, such as `Needs reconnecting (HTTP 401): Session expired`.
+- Each failure adds an entry at `vitehub.mcp.warnings` in the input context, with server, phase, `kind`, a ViteHub-authored summary, and the HTTP status and Connection error code when available. The warning never includes upstream error text. Inspection shows the reason and the status or code, such as `Needs reconnecting (HTTP 401)`.
 - Each failure also writes one JSON line to `console.warn` with `event: "mcp.server.left_out"` and the same fields.
 
 With `unavailableNotice: true`, the final chat reply gets one notice for each kind:
 
 ```md
 > ⚠️ crm needs to be reconnected in the Console, so I answered without its tools.
+> ⚠️ Access to billing was denied. Check its permissions or scopes. I answered without its tools.
 > ⚠️ analytics tools were temporarily unavailable. I answered with the remaining context.
 ```
 

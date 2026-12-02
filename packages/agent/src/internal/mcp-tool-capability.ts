@@ -155,13 +155,12 @@ async function assertMcpToolIntegrity(server: string, tools: Record<string, unkn
 function mcpFailureStatus(error: unknown): number | undefined {
   if (!isRuntimeRecord(error)) return undefined
   const sseStatus = error.name === "MCPClientError" && typeof error.message === "string"
-    ? /^MCP SSE Transport Error: (\d{3}) [^\r\n]*$/.exec(error.message)?.[1]
+    ? /^MCP SSE Transport Error: (\d{3}) /.exec(error.message)?.[1]
     : undefined
   const statusCode = Number(error.statusCode ?? error.status ?? sseStatus)
   return Number.isInteger(statusCode) && statusCode >= 400 && statusCode <= 599 ? statusCode : undefined
 }
 
-/** Connection errors about the account or the provider. A person fixes them in the Console, not in code. */
 const connectionAvailabilityCodes = new Set([
   "CONNECTIONS_NEEDS_RECONNECT",
   "CONNECTIONS_NOT_CONNECTED",
@@ -178,59 +177,34 @@ function connectionFailureCode(error: unknown, seen = new Set<unknown>()): strin
   return connectionFailureCode(error.cause, seen)
 }
 
-/**
- * A failure that leaves one server out of the Invocation instead of failing it: the server answered
- * with an HTTP error, including a rejected or expired credential, its Connection cannot authorize,
- * the network failed, or a bounded timer ran out. Cancellation, protocol, and configuration errors
- * still fail the Invocation.
- */
-function isMcpAvailabilityFailure(error: unknown, seen = new Set<unknown>()): boolean {
-  if (!isRuntimeRecord(error) || seen.has(error)) return false
+function mcpFailureKind(error: unknown, seen = new Set<unknown>()): McpFailureKind | undefined {
+  if (!isRuntimeRecord(error) || seen.has(error)) return undefined
   seen.add(error)
-  if (error.name === "AbortError") return false
-  // The SDK throws this after a 401 when OAuth requires user reauthorization, without a status.
-  if (error.name === "UnauthorizedError") return true
-  if (error.name === "MCPClientError" && typeof error.message === "string") {
-    if (/\baborted\b/.test(error.message) || typeof error.code === "number") return false
-    // The SDK has no structured timeout code for these two bounded timers.
-    if (/^(?:MCP client initialization|Request) timed out after \d+(?:\.\d+)?ms$/.test(error.message)) return true
+  if (error.name === "AbortError") return undefined
+  if (error.name === "UnauthorizedError") return "credential"
+  if (error.name === "MCPClientError" && typeof error.code === "number") return undefined
+  if (typeof error.code === "string" && connectionAvailabilityCodes.has(error.code)) {
+    return connectionCodesThatNeedSignIn.has(error.code) ? "credential" : "availability"
   }
-  if (typeof error.code === "string" && connectionAvailabilityCodes.has(error.code)) return true
-  if (mcpFailureStatus(error) !== undefined) return true
-  if (error.name === "TimeoutError") return true
-  if (typeof error.code === "string" && ["ECONNREFUSED", "ECONNRESET", "EPIPE", "ConnectionRefused", "ConnectionClosed", "FailedToOpenSocket", "ETIMEDOUT", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_SOCKET"].includes(error.code)) return true
-  if (error.cause !== undefined) return isMcpAvailabilityFailure(error.cause, seen)
-  return error.name === "TypeError" && error.message === "fetch failed"
-}
-
-function isMcpCredentialFailure(error: unknown, seen = new Set<unknown>()): boolean {
-  if (!isRuntimeRecord(error) || seen.has(error)) return false
-  seen.add(error)
-  if (typeof error.code === "string" && connectionAvailabilityCodes.has(error.code)) return connectionCodesThatNeedSignIn.has(error.code)
-  if (error.name === "UnauthorizedError") return true
   const status = mcpFailureStatus(error)
-  if (status === 401 || status === 403) return true
-  return isMcpCredentialFailure(error.cause, seen)
+  if (status === 401) return "credential"
+  if (status === 403) return "permission"
+  if (status !== undefined) return "availability"
+  if (error.name === "MCPClientError" && typeof error.message === "string") {
+    if (/\baborted\b/.test(error.message)) return undefined
+    if (/^(?:MCP client initialization|Request) timed out after \d+(?:\.\d+)?ms$/.test(error.message)) return "availability"
+  }
+  if (error.name === "TimeoutError") return "availability"
+  if (typeof error.code === "string" && ["ECONNREFUSED", "ECONNRESET", "EPIPE", "ConnectionRefused", "ConnectionClosed", "FailedToOpenSocket", "ETIMEDOUT", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_SOCKET"].includes(error.code)) return "availability"
+  if (error.cause !== undefined) return mcpFailureKind(error.cause, seen)
+  return error.name === "TypeError" && error.message === "fetch failed" ? "availability" : undefined
 }
 
-function mcpFailureKind(error: unknown): McpFailureKind | undefined {
-  if (!isMcpAvailabilityFailure(error)) return undefined
-  return isMcpCredentialFailure(error) ? "credential" : "availability"
-}
-
-const maxFailureMessageLength = 300
-
-function sanitizedMcpFailureMessage(error: unknown): string | undefined {
-  const message = isRuntimeRecord(error) && typeof error.message === "string" ? error.message : undefined
-  if (!message) return undefined
-  const sanitized = message
-    .replace(/\bhttps?:\/\/[^\s"'<>()]+/gi, url => sanitizeMetadataUrl(url))
-    .replace(/\b(Bearer|Basic)\s+[\w.~+/=-]+/gi, "$1 [redacted]")
-    .replace(/\b((?:access|refresh|id)?_?token|api[-_]?key|secret|password|code)=[^\s&"']+/gi, "$1=[redacted]")
-    .replace(/\s+/g, " ")
-    .trim()
-  return sanitized.length > maxFailureMessageLength ? `${sanitized.slice(0, maxFailureMessageLength - 1)}…` : sanitized
-}
+const mcpFailureMessages = {
+  availability: "The MCP server could not be reached or did not respond successfully.",
+  credential: "The MCP server needs to be reconnected.",
+  permission: "Check the MCP server permissions or scopes.",
+} satisfies Record<McpFailureKind, string>
 
 interface McpLeftOutServer {
   connection: boolean
@@ -240,7 +214,6 @@ interface McpLeftOutServer {
 function mcpLeftOutServer(server: string, phase: McpAvailabilityWarning["phase"], kind: McpFailureKind, error: unknown, connection: boolean): McpLeftOutServer {
   const statusCode = mcpFailureStatus(error)
   const code = connectionFailureCode(error)
-  const message = sanitizedMcpFailureMessage(error)
   return {
     connection: connection || code !== undefined,
     warning: {
@@ -249,15 +222,15 @@ function mcpLeftOutServer(server: string, phase: McpAvailabilityWarning["phase"]
       kind,
       ...(statusCode ? { statusCode } : {}),
       ...(code ? { code } : {}),
-      ...(message ? { message } : {}),
+      message: mcpFailureMessages[kind],
     },
   }
 }
 
-function mcpLeftOutStatus({ kind, statusCode, code, message }: McpAvailabilityWarning): string {
-  const label = kind === "credential" ? "Needs reconnecting" : "Unavailable"
+function mcpLeftOutStatus({ kind, statusCode, code }: McpAvailabilityWarning): string {
+  const label = kind === "credential" ? "Needs reconnecting" : kind === "permission" ? "Access denied" : "Unavailable"
   const reasons = [statusCode ? `HTTP ${statusCode}` : undefined, code].filter(Boolean)
-  return `${label}${reasons.length ? ` (${reasons.join(", ")})` : ""}${message ? `: ${message}` : ""}`
+  return `${label}${reasons.length ? ` (${reasons.join(", ")})` : ""}`
 }
 
 function recordMcpLeftOutServer(context: AgentCapabilityRuntimeContext, { warning }: McpLeftOutServer): void {
@@ -280,6 +253,7 @@ function recordMcpLeftOutServer(context: AgentCapabilityRuntimeContext, { warnin
 
 function defaultMcpUnavailableNotices(leftOut: McpLeftOutServer[]): string[] {
   const credential = leftOut.filter(server => server.warning.kind === "credential")
+  const permission = leftOut.filter(server => server.warning.kind === "permission")
   const availability = leftOut.filter(server => server.warning.kind === "availability")
   const notices: string[] = []
   if (credential.length) {
@@ -288,6 +262,11 @@ function defaultMcpUnavailableNotices(leftOut: McpLeftOutServer[]): string[] {
     notices.push(credential.length === 1
       ? `> ⚠️ ${names} needs to be reconnected${where}, so I answered without its tools.`
       : `> ⚠️ ${names} need to be reconnected${where}, so I answered without their tools.`)
+  }
+  if (permission.length) {
+    const names = permission.map(server => server.warning.server).join(", ")
+    const whose = permission.length === 1 ? "its" : "their"
+    notices.push(`> ⚠️ Access to ${names} was denied. Check ${whose} permissions or scopes. I answered without ${whose} tools.`)
   }
   if (availability.length) {
     notices.push(`> ⚠️ ${availability.map(server => server.warning.server).join(", ")} tools were temporarily unavailable. I answered with the remaining context.`)

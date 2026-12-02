@@ -87,6 +87,7 @@ describe("mcp capability", () => {
       Object.assign(new Error("Forbidden"), { status: 403 }),
       Object.assign(new Error("Bad request"), { statusCode: 400 }),
       Object.assign(new Error("MCP HTTP Transport Error: POSTing to endpoint (HTTP 401): Directus session expired"), { name: "MCPClientError", statusCode: 401 }),
+      Object.assign(new Error("MCP HTTP Transport Error: POSTing to endpoint (HTTP 503): request aborted"), { name: "MCPClientError", statusCode: 503 }),
       ...[400, 401, 403, 404, 405].map(status => Object.assign(new Error(`MCP SSE Transport Error: ${status} Request failed`), { name: "MCPClientError" })),
       ...["CONNECTIONS_NEEDS_RECONNECT", "CONNECTIONS_NOT_CONNECTED", "CONNECTIONS_PROVIDER_FAILED", "CONNECTIONS_UNAVAILABLE"].map(code => Object.assign(new Error("Connection failed"), { code })),
       new Error("MCP transport failed", { cause: Object.assign(new Error("Token mutation in progress"), { code: "CONNECTIONS_UNAVAILABLE" }) }),
@@ -782,8 +783,8 @@ describe("mcp capability", () => {
       "> ⚠️ airtable, posthog tools were temporarily unavailable. I answered with the remaining context.",
     ])
     expect(getMcpWarnings(defaultNotice.input)).toEqual([
-      { kind: "availability", message: "fetch failed", phase: "resolve", server: "airtable", statusCode: 503 },
-      { kind: "availability", message: "fetch failed", phase: "resolve", server: "posthog", statusCode: 503 },
+      { kind: "availability", message: "The MCP server could not be reached or did not respond successfully.", phase: "resolve", server: "airtable", statusCode: 503 },
+      { kind: "availability", message: "The MCP server could not be reached or did not respond successfully.", phase: "resolve", server: "posthog", statusCode: 503 },
     ])
     await defaultNotice.close()
 
@@ -835,11 +836,11 @@ describe("mcp capability", () => {
 
       expect(Object.keys(resolved.tools ?? {})).toEqual(["mcp_healthy_lookup"])
       expect(getMcpWarnings(resolved.input)).toEqual([
-        { kind: "credential", message: "Unauthorized", phase: "resolve", server: "oauth" },
-        { code: "CONNECTIONS_NEEDS_RECONNECT", kind: "credential", message: "Connection \"crm\" must be connected again.", phase: "resolve", server: "crm" },
-        { kind: "availability", message: "Service unavailable", phase: "resolve", server: "analytics", statusCode: 503 },
-        { kind: "credential", message: "MCP HTTP Transport Error: POSTing to endpoint https://mcp.example.com/mcp (HTTP 401): Directus session expired. Authorization: Bearer [redacted]", phase: "discovery", server: "expired", statusCode: 401 },
-        { kind: "availability", message: "Request timed out after 5ms", phase: "discovery", server: "search" },
+        { kind: "credential", message: "The MCP server needs to be reconnected.", phase: "resolve", server: "oauth" },
+        { code: "CONNECTIONS_NEEDS_RECONNECT", kind: "credential", message: "The MCP server needs to be reconnected.", phase: "resolve", server: "crm" },
+        { kind: "availability", message: "The MCP server could not be reached or did not respond successfully.", phase: "resolve", server: "analytics", statusCode: 503 },
+        { kind: "credential", message: "The MCP server needs to be reconnected.", phase: "discovery", server: "expired", statusCode: 401 },
+        { kind: "availability", message: "The MCP server could not be reached or did not respond successfully.", phase: "discovery", server: "search" },
       ])
       expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toEqual([
         "> ⚠️ oauth, crm, expired need to be reconnected, so I answered without their tools.",
@@ -849,16 +850,16 @@ describe("mcp capability", () => {
       // SAFETY: mcp() publishes its inspection state as a list of server records.
       const servers = (inspection?.state as { servers: Array<{ name: string, status: string }> } | undefined)?.servers ?? []
       expect(Object.fromEntries(servers.map(server => [server.name, server.status]))).toEqual({
-        oauth: "Needs reconnecting: Unauthorized",
-        crm: "Needs reconnecting (CONNECTIONS_NEEDS_RECONNECT): Connection \"crm\" must be connected again.",
-        analytics: "Unavailable (HTTP 503): Service unavailable",
-        expired: "Needs reconnecting (HTTP 401): MCP HTTP Transport Error: POSTing to endpoint https://mcp.example.com/mcp (HTTP 401): Directus session expired. Authorization: Bearer [REDACTED]",
-        search: "Unavailable: Request timed out after 5ms",
+        oauth: "Needs reconnecting",
+        crm: "Needs reconnecting (CONNECTIONS_NEEDS_RECONNECT)",
+        analytics: "Unavailable (HTTP 503)",
+        expired: "Needs reconnecting (HTTP 401)",
+        search: "Unavailable",
         healthy: "Resolved",
       })
       const lines = warn.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>)
       expect(lines).toEqual([
-        { event: "mcp.server.left_out", kind: "credential", message: "Unauthorized", phase: "resolve", server: "oauth" },
+        { event: "mcp.server.left_out", kind: "credential", message: "The MCP server needs to be reconnected.", phase: "resolve", server: "oauth" },
         expect.objectContaining({ code: "CONNECTIONS_NEEDS_RECONNECT", kind: "credential", server: "crm" }),
         expect.objectContaining({ kind: "availability", server: "analytics", statusCode: 503 }),
         expect.objectContaining({ kind: "credential", phase: "discovery", server: "expired", statusCode: 401 }),
@@ -866,6 +867,46 @@ describe("mcp capability", () => {
       ])
       expect(JSON.stringify(warn.mock.calls)).not.toMatch(/secret-/)
       await resolved.close()
+    }
+    finally {
+      warn.mockRestore()
+    }
+  })
+
+  it.each(["http", "sse"] as const)("keeps %s error bodies private and points 403 to permissions", async (type) => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { getMcpWarnings, mcp } = await import("../src/capabilities.ts")
+    const { getAgentTelemetryConfiguration, setAgentTelemetryConfiguration } = await import("../src/internal/agent-telemetry.ts")
+    const { createAgentInvocationContextStore } = await import("../src/invocation-context.ts")
+    const context = createAgentInvocationContextStore()
+    await setAgentTelemetryConfiguration(context, { capabilities: [{ id: "mcp" }], driver: { kind: "run" }, runtime: { name: "unknown" } })
+    const fetch = vi.fn(async () => Response.json({ api_key: "synthetic-test-secret" }, { status: 403 }))
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    try {
+      const resolved = await resolveAgentCapabilities({
+        capabilities: [mcp({
+          servers: { crm: { transport: { fetch, type, url: "https://example.com/mcp" } } },
+          unavailableNotice: true,
+        })],
+      }, runtime(), {}, undefined, "read", { context })
+      try {
+        const warnings = getMcpWarnings(resolved.input)
+        expect(fetch).toHaveBeenCalled()
+        expect(JSON.stringify(warnings)).not.toContain("synthetic-test-secret")
+        expect(JSON.stringify(warn.mock.calls)).not.toContain("synthetic-test-secret")
+        expect(warnings).toEqual([{
+          kind: "permission", message: "Check the MCP server permissions or scopes.", phase: "discovery", server: "crm", statusCode: 403,
+        }])
+        expect(warn.mock.calls).toEqual([[JSON.stringify({ event: "mcp.server.left_out", server: "crm", phase: "discovery", kind: "permission", statusCode: 403, message: "Check the MCP server permissions or scopes." })]])
+        const inspection = getAgentTelemetryConfiguration(context)?.value.capabilities?.find(item => item.id === "mcp")?.inspection
+        expect(inspection?.state).toMatchObject({ servers: [{ name: "crm", status: "Access denied (HTTP 403)" }] })
+        expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toEqual([
+          "> ⚠️ Access to crm was denied. Check its permissions or scopes. I answered without its tools.",
+        ])
+      }
+      finally {
+        await resolved.close()
+      }
     }
     finally {
       warn.mockRestore()
@@ -888,8 +929,8 @@ describe("mcp capability", () => {
         })],
       }, runtime(), {})
       expect(notice).toHaveBeenCalledWith(["crm", "analytics"], [
-        { kind: "credential", message: "Unauthorized", phase: "resolve", server: "crm", statusCode: 401 },
-        { kind: "availability", message: "Service unavailable", phase: "resolve", server: "analytics", statusCode: 503 },
+        { kind: "credential", message: "The MCP server needs to be reconnected.", phase: "resolve", server: "crm", statusCode: 401 },
+        { kind: "availability", message: "The MCP server could not be reached or did not respond successfully.", phase: "resolve", server: "analytics", statusCode: 503 },
       ])
       expect(resolved.input.context?.["vitehub.chat.final-reply.notices"]).toEqual(["Missing: crm, analytics"])
       await resolved.close()

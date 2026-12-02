@@ -116,19 +116,20 @@ export interface McpCapabilityOptions<
   inherit?: boolean
   /**
    * Append a notice to the final chat reply when a server is left out.
-   * `true` uses the default text: servers that need reconnecting and servers that were temporarily
-   * unavailable get separate lines. A function receives the left-out server names and their warnings.
+   * `true` uses the default text, with one line per failure kind.
+   * A function receives the left-out server names and their warnings.
    */
   unavailableNotice?: boolean | ((servers: string[], warnings: McpAvailabilityWarning[]) => string)
 }
 
 /**
  * Why a server was left out. `credential`: the server or its Connection rejected the credential
- * (HTTP 401 or 403, an SDK `UnauthorizedError`, `CONNECTIONS_NEEDS_RECONNECT`, or
- * `CONNECTIONS_NOT_CONNECTED`), so a person must reconnect it. `availability`: any other HTTP error,
+ * (HTTP 401, an SDK `UnauthorizedError`, `CONNECTIONS_NEEDS_RECONNECT`, or
+ * `CONNECTIONS_NOT_CONNECTED`), so a person must reconnect it. `permission`: HTTP 403, so a person
+ * should check permissions or scopes. `availability`: any other HTTP error,
  * a network failure, a timeout, or a Connection provider failure, which can pass on its own.
  */
-export type McpFailureKind = "availability" | "credential"
+export type McpFailureKind = "availability" | "credential" | "permission"
 
 /** One MCP server that was left out of an Invocation. Read the list with `getMcpWarnings(input)`. */
 export interface McpAvailabilityWarning {
@@ -138,6 +139,6 @@ export interface McpAvailabilityWarning {
   statusCode?: number
   /** The Connection error code, such as `CONNECTIONS_NEEDS_RECONNECT`, when the server's Connection failed. */
   code?: string
-  /** The error message, at most 300 characters, without URL queries or bearer tokens. */
+  /** A ViteHub-authored summary of the failure, without upstream error text. */
   message?: string
 }

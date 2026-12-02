@@ -19,7 +19,7 @@ import { isRecord } from "@vite-hub/internal/object"
 const mcpWarningSchema = v.object({
   phase: v.picklist(["discovery", "resolve"]),
   server: v.string(),
-  kind: v.optional(v.picklist(["availability", "credential"]), "availability"),
+  kind: v.optional(v.picklist(["availability", "credential", "permission"]), "availability"),
   statusCode: v.optional(v.pipe(v.number(), v.integer(), v.minValue(400), v.maxValue(599))),
   code: v.optional(v.string()),
   message: v.optional(v.pipe(v.string(), v.maxLength(300))),
