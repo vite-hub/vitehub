@@ -8,6 +8,7 @@ import {
   snapshotStream,
 } from "./internal/remote.ts";
 import type { RuntimeProcess, RuntimeSession } from "./internal/session.ts";
+import { writeCommandInput } from "./internal/command-input.ts";
 import { shellQuote } from "./internal/shell-quote.ts";
 import {
   cloudflareControlPlaneTimeout,
@@ -65,6 +66,7 @@ export interface CloudflareSandboxStub {
       cwd?: string;
       env?: Record<string, string | undefined>;
       id?: string;
+      stdin?: Uint8Array;
       timeout?: number;
     },
   ): Promise<{
@@ -216,13 +218,7 @@ function createCloudflareSession(
     { idempotent, signal, timeout = cloudflareControlPlaneTimeout }: { idempotent: boolean; signal?: AbortSignal; timeout?: number },
     run: () => Promise<T>,
   ) => withCloudflareRequest(operation, { idempotent, signal, timeout }, run);
-  const run = async (options: {
-    abortSignal?: AbortSignal;
-    command: string;
-    env?: Record<string, string>;
-    timeout?: number;
-    workingDirectory?: string;
-  }, idempotent = false) => {
+  const run = async (options: Parameters<RuntimeSession["run"]>[0], idempotent = false, input?: Uint8Array) => {
     const timeout = options.timeout ?? cloudflareExecTimeout;
     const execId = crypto.randomUUID();
     const executions: Array<ReturnType<CloudflareSandboxStub["exec"]>> = [];
@@ -233,6 +229,7 @@ function createCloudflareSession(
             cwd: options.workingDirectory ?? "/workspace",
             env: { ...baseEnv, ...options.env },
             id: execId,
+            ...(input === undefined ? {} : { stdin: input }),
             timeout,
           });
           executions.push(execution);
@@ -245,6 +242,14 @@ function createCloudflareSession(
     } finally {
       if (options.abortSignal?.aborted) await Promise.allSettled(executions);
     }
+  };
+  const startProcess = async (options: Parameters<NonNullable<RuntimeSession["spawn"]>>[0]) => {
+    options.abortSignal?.throwIfAborted();
+    return await request("startProcess", { idempotent: false }, async () => await stub.startProcess!(options.command, {
+      cwd: options.workingDirectory ?? "/workspace",
+      env: { ...baseEnv, ...options.env },
+      ...(options.stdin ? { stdin: true } : {}),
+    }));
   };
   return {
     defaultWorkingDirectory: "/workspace",
@@ -337,21 +342,31 @@ function createCloudflareSession(
       if (result.exitCode !== 0) throw sandboxErrorDiagnostics.SANDBOX_R0027({ message: result.stderr });
     },
     run,
+    async runWithInput(options, input) {
+      if (builtIn) return await run(options, false, input);
+      if (!stub.startProcess) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+      const deadline = AbortSignal.timeout(options.timeout ?? cloudflareExecTimeout);
+      const signal = options.abortSignal ? AbortSignal.any([options.abortSignal, deadline]) : deadline;
+      signal.throwIfAborted();
+      const starting = startProcess({ ...options, abortSignal: signal, stdin: true });
+      try {
+        const process = await abortable(starting, signal);
+        signal.throwIfAborted();
+        if (!process.stdin) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+        const [result] = await abortable(Promise.all([
+          process.waitForExit().then(async ({ exitCode }) => ({ ...await process.getLogs(), exitCode })),
+          writeCommandInput(process.stdin, input),
+        ]), signal);
+        return result;
+      } catch (error) {
+        void starting.then(process => process.kill("KILL")).catch(() => undefined);
+        throw error;
+      }
+    },
     ...(stub.startProcess
       ? {
-          async spawn(commandOptions: {
-            abortSignal?: AbortSignal;
-            command: string;
-            env?: Record<string, string>;
-            stdin?: boolean;
-            workingDirectory?: string;
-          }) {
-            commandOptions.abortSignal?.throwIfAborted();
-            const process = await request("startProcess", { idempotent: false }, async () => await stub.startProcess!(commandOptions.command, {
-              cwd: commandOptions.workingDirectory ?? "/workspace",
-              env: { ...baseEnv, ...commandOptions.env },
-              ...(commandOptions.stdin ? { stdin: true } : {}),
-            }));
+          async spawn(commandOptions: Parameters<NonNullable<RuntimeSession["spawn"]>>[0]) {
+            const process = await startProcess(commandOptions);
             const logs = stub.streamProcessLogs
               ? request("streamProcessLogs", { idempotent: true }, async () => await stub.streamProcessLogs!(process.id))
               : undefined;
