@@ -124,6 +124,11 @@ interface InternalWorkflowModuleOptions {
   workspaceRuntimeModule?: string
 }
 
+function workflowProjectRoot(config: ResolvedConfig): string {
+  const configured: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
+  return resolveViteHubProjectRoot(config.root, { projectRoot: typeof configured === "string" ? configured : undefined })
+}
+
 function resolveStringAliases(config: ResolvedConfig): Record<string, string> {
   return encodeProviderOutputAliases(config.resolve.alias)
 }
@@ -249,7 +254,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
     const build = scheduledBuildConfig(config)
     const workflowOptions = build?.workflow ?? workflow
     if (resolveWorkflow(workflowOptions)?.driver !== "vercel") return
-    const rootDir = resolveViteHubProjectRoot(config.root)
+    const rootDir = workflowProjectRoot(config)
     const aliases = await providerImportAliases(config)
     // SAFETY: The framework adds optional forwarded server directories to the active Vite configuration.
     const workflowServerDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? build?.serverDirs
@@ -276,7 +281,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       workspaceDependencies: internalOptions?.workspaceDependencyRuntimeImports,
     }, retainedServerDirs, internalOptions?.includeUserAppEntry, (config.plugins as AgentWorkflowRegistryPlugin[])
       .find(plugin => plugin.vitehub?.agent?.transformWorkflowRegistry)
-      ?.vitehub?.agent?.transformWorkflowRegistry, definitionRootDir, artifactDir ? resolve(artifactDir, "output") : undefined, retainedAgentInstructions, true)
+      ?.vitehub?.agent?.transformWorkflowRegistry, definitionRootDir, artifactDir ? resolve(artifactDir, "output") : undefined, retainedAgentInstructions, true, retainedSources?.resolve(rootDir) ?? rootDir, artifactDir ? { projectRoot: rootDir, sourcesDir: resolve(artifactDir, ".vitehub", "workflow", "sources") } : undefined)
     assertVercelWorkflowsRunNatively(artifacts.providerDefinitions)
     const retainedAliases = retainedSources ? retainProviderOutputAliases(aliases, retainedSources) : aliases
     const native = hasVercelNativeWorkflowEntry(rootDir, artifacts.providerDefinitions, retainedAliases, artifacts.vercelNativeFiles)
@@ -381,7 +386,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
   let vercelModuleTransform: VercelWorkflowModuleTransform | undefined
 
   async function prepareVercelNitroRegistry(config: ResolvedConfig): Promise<WorkflowVercelNitroRegistry> {
-    const rootDir = resolveViteHubProjectRoot(config.root)
+    const rootDir = workflowProjectRoot(config)
     const artifacts = await writeProviderEntries(rootDir, workflow, {
       agent: agentWorkflowModules(config.plugins),
       workflow: internalOptions.importBase,
@@ -389,7 +394,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       workspaceDependencies: internalOptions.workspaceDependencyRuntimeImports,
     }, serverDirs, internalOptions.includeUserAppEntry, (config.plugins as AgentWorkflowRegistryPlugin[])
       .find(plugin => plugin.vitehub?.agent?.transformWorkflowRegistry)
-      ?.vitehub?.agent?.transformWorkflowRegistry, config.root, undefined, undefined, true)
+      ?.vitehub?.agent?.transformWorkflowRegistry, config.root, undefined, undefined, true, rootDir)
     assertVercelWorkflowsRunNatively(artifacts.providerDefinitions)
     const native = hasVercelNativeWorkflowEntry(rootDir, artifacts.providerDefinitions, await providerImportAliases(config), artifacts.vercelNativeFiles)
     vercelModuleTransform = native ? await createVercelWorkflowModuleTransform(rootDir) : undefined
@@ -707,7 +712,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       if (!config || shouldSkipViteProviderBuild(config.command)) {
         return
       }
-      const rootDir = resolveViteHubProjectRoot(config.root)
+      const rootDir = workflowProjectRoot(config)
       // SAFETY: Vite plugin objects may expose ViteHub's optional agent extension, which the predicate reads defensively.
       const plugins = config.plugins as AgentWorkflowRegistryPlugin[]
       const generation = providerOutputGenerations.get(this)
@@ -731,7 +736,8 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         // SAFETY: createNitroConfig installs the named Rollup plugin when Nitro owns the Workflow classes.
         const nitro = Reflect.get(config, "nitro") as { rollupConfig?: { plugins?: Array<{ name?: string }> } } | undefined
         const cloudflareInNitro = nitro?.rollupConfig?.plugins?.some(plugin => plugin?.name === "vitehub-workflow-cloudflare-exports") ?? false
-        const retainedSources = (!outputs.cloudflare && !outputs.vercel) || nitroServer ? { resolve: (path: string) => path } : await retainProviderOutputSources({
+        const retainsSources = Boolean(outputs.cloudflare || outputs.vercel) && !nitroServer
+        const retainedSources = !retainsSources ? { resolve: (path: string) => path } : await retainProviderOutputSources({
           aliases: importAliases,
           artifactDir: resolve(artifactDir, "sources"),
           paths: [
@@ -756,7 +762,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
           workflow: internalOptions?.importBase,
           workspaceRuntime: internalOptions?.workspaceRuntimeModule,
           workspaceDependencies: internalOptions?.workspaceDependencyRuntimeImports,
-        }, retainedServerDirs, internalOptions?.includeUserAppEntry, transformRegistry, retainedDefinitionRoot, resolve(artifactDir, "output"), retainedAgentInstructions, Boolean(outputs.vercel && outputs.vercel.driver === "vercel"))
+        }, retainedServerDirs, internalOptions?.includeUserAppEntry, transformRegistry, retainedDefinitionRoot, resolve(artifactDir, "output"), retainedAgentInstructions, Boolean(outputs.vercel && outputs.vercel.driver === "vercel"), retainedSources.resolve(rootDir), retainsSources ? { projectRoot: rootDir, sourcesDir: resolve(artifactDir, "sources") } : undefined)
         stagedArtifactDirs.set(environment, artifactDir)
         contributeProviderDeploymentOutput(buildProviderOutput, {
           discard: async (failure) => {

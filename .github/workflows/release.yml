@@ -271,3 +271,11 @@ jobs:
             fi
             printf '%s\n' "$notes" | gh release create "$release_tag" "${args[@]}" --title "$release_tag" --notes-file -
           fi
+
+  publish-console:
+    needs: github-release
+    if: github.repository == 'vite-hub/vitehub' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/console-image.yml
