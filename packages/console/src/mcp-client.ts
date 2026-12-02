@@ -11,7 +11,7 @@ import type { OAuthClientMetadata } from "@modelcontextprotocol/sdk/shared/auth.
 import type { ConsoleMcpRecords, PendingAuthorization, StoredConnection } from "./mcp-client-records.ts"
 import type { ConsoleMcpCandidate, ConsoleMcpConnection, ConsoleMcpConnectResult, ConsoleMcpIdentity, ConsoleMcpListKind, ConsoleMcpOutcome, ConsoleMcpOverview, ConsoleMcpPage, ConsoleMcpServerInfo } from "./mcp-client-types.ts"
 
-const consoleMcpErrorCodes = ["CONSOLE_CONFLICT", "CONSOLE_MCP_AUTHORIZATION_FAILED", "CONSOLE_MCP_LIST_TOO_LONG", "CONSOLE_MCP_SIGNED_OUT", "CONSOLE_MCP_UNREACHABLE", "CONSOLE_NOT_FOUND", "CONSOLE_REQUEST_INVALID"] as const
+const consoleMcpErrorCodes = ["CONSOLE_CONFLICT", "CONSOLE_MCP_AUTHORIZATION_FAILED", "CONSOLE_MCP_LIST_TOO_LONG", "CONSOLE_MCP_SIGN_IN_NOT_SAVED", "CONSOLE_MCP_SIGNED_OUT", "CONSOLE_MCP_UNREACHABLE", "CONSOLE_NOT_FOUND", "CONSOLE_REQUEST_INVALID"] as const
 
 type ConsoleMcpErrorCode = typeof consoleMcpErrorCodes[number]
 type ConsoleMcpChallenge = ReturnType<typeof extractWWWAuthenticateParams>
@@ -251,6 +251,7 @@ function oauthProvider(scope: ConsoleMcpScope, connection: StoredConnection, onA
     saveTokens: (tokens) => {
       oauth.tokens = tokens
       oauth.receivedAt = Date.now()
+      oauth.revision = randomId(12)
     },
     state: () => pending().state,
     tokens: () => oauth.tokens,
@@ -424,6 +425,28 @@ async function save(scope: ConsoleMcpScope, connection: StoredConnection): Promi
   return !connectionRuntimes.get(connection.id)?.closing && scope.records.save(connection)
 }
 
+async function saveKeepingRotatedTokens(scope: ConsoleMcpScope, connection: StoredConnection, revisionWhenRead: string | undefined): Promise<boolean> {
+  if (await save(scope, connection)) return true
+  const oauth = connection.oauth
+  if (!oauth?.tokens || oauth.revision === revisionWhenRead) return false
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (connectionRuntimes.get(connection.id)?.closing) return false
+    const current = await scope.records.connection(connection.userId, connection.projectId, connection.id)
+    const stored = current?.oauth
+    if (!current || !stored || stored.pending || stored.revision !== revisionWhenRead) return false
+    if (!stored.tokens) {
+      current.status = connection.status
+      if (connection.error) current.error = connection.error
+      else delete current.error
+    }
+    stored.tokens = oauth.tokens
+    stored.revision = oauth.revision
+    if (oauth.receivedAt) stored.receivedAt = oauth.receivedAt
+    if (await save(scope, current)) return true
+  }
+  throw consoleMcpError(409, "CONSOLE_MCP_SIGN_IN_NOT_SAVED", "Other requests kept changing this MCP connection, so the Console could not save the sign-in that it refreshed. The MCP server may have run the call.")
+}
+
 async function owned(scope: ConsoleMcpScope): Promise<StoredConnection[]> {
   const connections = await scope.records.connections(scope.userId, scope.projectId)
   await Promise.all(connections.filter(connection => prune(connection)).map(connection => save(scope, connection)))
@@ -444,16 +467,17 @@ async function withConnection<T>(scope: ConsoleMcpScope, id: string, change: (co
     const connection = await connectionOf(scope, id)
     runtime.connection = connection
     const state = connection.oauth?.pending?.state
+    const revision = connection.oauth?.revision
     let value: T
     try {
       value = await change(connection)
       assertOpen(runtime)
     }
     catch (error) {
-      await save(scope, connection)
+      await saveKeepingRotatedTokens(scope, connection, revision)
       throw error
     }
-    if (!await save(scope, connection) && connection.oauth?.pending?.state !== state) throw consoleMcpError(409, "CONSOLE_CONFLICT", "Another request changed this MCP connection at the same time, so the sign-in was not saved. Try again.")
+    if (!await saveKeepingRotatedTokens(scope, connection, revision) && connection.oauth?.pending?.state !== state) throw consoleMcpError(409, "CONSOLE_CONFLICT", "Another request changed this MCP connection at the same time, so the sign-in was not saved. Try again.")
     return value
   })
 }
@@ -501,6 +525,7 @@ async function authorize(scope: ConsoleMcpScope, connection: StoredConnection, p
   const oauth = connection.oauth!
   oauth.pending = { expiresAt: Date.now() + pendingLifetimeMs, state: newState(connection), ...(prompt ? { prompt } : {}) }
   oauth.tokens = undefined
+  oauth.revision = randomId(12)
   const fetchFn = withTimeout(requestTimeoutMs, scope)
   try {
     const known = oauth.discovery?.resourceMetadataUrl

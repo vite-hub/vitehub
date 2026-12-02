@@ -152,6 +152,7 @@ export interface ClientRegistrations {
   forget: (key: string, clientId: string) => Promise<void>
   /** The client stored under `key`, if any. */
   stored: (key: string) => Promise<RegisteredClient | undefined>
+  usableStored: (key: string) => Promise<RegisteredClient | undefined>
 }
 
 /** Registered clients, sealed in the Connections secret store under `connections-client/<hash>`. */
@@ -215,6 +216,10 @@ export function clientRegistrations(options: { now: () => number, request: typeo
       }
     },
     stored: async key => (await read(key)).client,
+    async usableStored(key) {
+      const { client } = await read(key)
+      return usable(client) ? client : undefined
+    },
     async forget(key, clientId) {
       const current = await read(key)
       if (current.client?.clientId !== clientId || current.revision === null) return
