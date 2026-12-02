@@ -2,11 +2,11 @@ import { aiGatewayKeyCoolDownMs, coolDownAiGatewayKey, isChatGPTGateway } from "
 import { readAgentErrorProperty, toAgentPublicError } from "../agent-error.ts"
 import type { AiGatewayDefinition, ChatGPTGateway } from "@vite-hub/gateways"
 import type { StreamEvent } from "../messages.ts"
+import type { ResolvedAgentDriverGateway } from "./agent-gateway.ts"
 
 /** What one attempt tells its caller about the gateway key it used. */
 export interface GatewayKeyAttempt {
-  /** The label of the key this attempt uses, set once the gateway resolves. */
-  keyLabel?: string
+  gateway?: ResolvedAgentDriverGateway
   /** The label of the key that just failed. An attempt that selects it again must stop. */
   avoid?: string
   /** The error of the failed attempt, which an attempt on the same key rethrows. */
@@ -53,7 +53,7 @@ export async function* failOverGatewayKey(
     try {
       for await (const event of run(attempt)) {
         if (progressEvents.has(event.type)) progressed = true
-        if (event.type === "error" && !event.recoverable && !progressed && pooled && attempt.keyLabel) {
+        if (event.type === "error" && !event.recoverable && !progressed && pooled && attempt.gateway?.keyLabel) {
           withheld = event
           continue
         }
@@ -63,7 +63,7 @@ export async function* failOverGatewayKey(
       return
     }
     catch (error) {
-      const label = attempt.keyLabel
+      const label = attempt.gateway?.keyLabel
       const failedKey = pooled && !progressed && label && label !== attempt.avoid && isKeyFailure(error)
       if (failedKey) coolDownAiGatewayKey(gateway, label, failureResetsAt(error) ?? Date.now() + aiGatewayKeyCoolDownMs)
       if (!failedKey || attempt.avoid) {
@@ -73,7 +73,7 @@ export async function* failOverGatewayKey(
       }
       attempt.avoid = label
       attempt.previous = error
-      attempt.keyLabel = undefined
+      attempt.gateway = undefined
       previousEvent = withheld
     }
   }

@@ -3257,10 +3257,10 @@ async function* runProvider<
       gateway = await waitForProviderOperation(emulatedCodexGateway(resolverContext, { cwd: providerCwd, root: temporaryRoot.root }), effectiveSignal)
     }
     else if (options.gateway !== undefined) {
-      gateway = await waitForProviderOperation(resolveAgentDriverGateway(options.gateway, options.provider, resolverContext, options), effectiveSignal)
-      if (keyAttempt) {
-        keyAttempt.keyLabel = gateway.keyLabel
-        if (gateway.keyLabel && gateway.keyLabel === keyAttempt.avoid) throw keyAttempt.previous
+      gateway = keyAttempt?.gateway ?? await waitForProviderOperation(resolveAgentDriverGateway(options.gateway, options.provider, resolverContext, options), effectiveSignal)
+      if (keyAttempt && gateway.keyLabel) {
+        if (gateway.keyLabel === keyAttempt.avoid) throw keyAttempt.previous
+        keyAttempt.gateway = gateway
       }
       if (gateway.home) {
         if (!temporaryRoot) throw agentDiagnostics.AGENT_R0976({ message: `[vitehub] ${providerHarnessProfile(options.provider).displayName} reads its gateway configuration from a folder, which a Sandbox run cannot receive yet. Run the Agent without a Sandbox, or sign in inside the Sandbox and remove driver.gateway.` })

@@ -1225,7 +1225,8 @@ describe("Provider Agent Driver", () => {
     const launches = createProviderRuntime.mock.calls.length
     providerLaunchRetry.delaysMs = [1, 1]
     try {
-      const result = await createProviderAgentAdapter({
+      const adapter = createProviderAgentAdapter({
+        gateway: cliproxy({ apiKey: ["key-a", "key-b"], url: "https://proxy.example" }),
         launch: {
           args: ["-e", 'require("node:fs").writeSync(2, "failed to initialize sqlite state runtime\\n");process.exit(1)'],
           command: process.execPath,
@@ -1233,12 +1234,14 @@ describe("Provider Agent Driver", () => {
         provider: "codex",
         sessionLog,
         // SAFETY: This fixture supplies the minimal provider invocation context needed to exercise a relaunch.
-      }).generate(context(threadId) as never)
+      })
+      const result = await adapter.generate(context(threadId) as never)
 
       expect(result).toMatchObject({ text: "ready", sessionLog: logPath })
       expect(sessionLog).toHaveBeenCalledOnce()
       expect((await readFile(logPath, "utf8")).match(/"type":"meta"/g)).toHaveLength(1)
       expect(createProviderRuntime.mock.calls.length - launches).toBe(3)
+      expect(createProviderRuntime.mock.calls.slice(launches).map(([options]) => options.environment?.VITEHUB_GATEWAY_API_KEY)).toEqual(["key-a", "key-a", "key-a"])
       expect(warn).toHaveBeenCalledTimes(2)
       expect(warn.mock.calls[0]?.[1]).toBe("failed to initialize sqlite state runtime")
     }
