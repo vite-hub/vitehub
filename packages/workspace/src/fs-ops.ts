@@ -5,25 +5,25 @@ import { posix } from "node:path"
 import { resolveWorkspaceStoreTarget } from "./storage/target.ts"
 import { getWorkspaceReplacement, requireWorkspaceReplacement } from "./storage/replacement.ts"
 import { workspaceError } from "./core/errors.ts"
-import { contentToBytes, normalizeSafeWorkspacePath } from "./core/path.ts"
+import { contentToBytes, normalizeSafeWorkspacePath, readStoredFile } from "./core/path.ts"
 
 import type { Workspace, WorkspaceContent, WriteFileOptions } from "./core/types.ts"
 
 interface CopiedTree {
   directories: string[]
-  files: { content: Uint8Array, mediaType?: string, path: string }[]
+  files: { content: WorkspaceContent, mediaType?: string, path: string }[]
 }
 
 async function readTree(workspace: Workspace, from: string, to: string, type: "file" | "directory", mediaType?: string): Promise<CopiedTree> {
   if (type === "file") {
-    return { directories: [], files: [{ content: await workspace.readFile(from, { encoding: "binary" }), mediaType, path: to }] }
+    return { directories: [], files: [{ content: await readStoredFile(workspace, from), mediaType, path: to }] }
   }
   const entries = await workspace.list(from, { recursive: true })
   const target = (path: string) => posix.join(to, posix.relative(from, path))
   return {
     directories: [to, ...entries.filter(entry => entry.type === "directory").map(entry => target(entry.path))].sort((left, right) => left.length - right.length),
     files: await Promise.all(entries.filter(entry => entry.type === "file").map(async entry => ({
-      content: await workspace.readFile(entry.path, { encoding: "binary" }),
+      content: await readStoredFile(workspace, entry.path),
       mediaType: entry.mediaType,
       path: target(entry.path),
     }))),
@@ -108,7 +108,7 @@ export async function appendWorkspaceFile(workspace: Workspace, path: string, co
   path = normalizeSafeWorkspacePath(path, { allowReserved: true })
   await inAppendQueue(workspace, path, async () => {
     for (let attempt = 1; ; attempt++) {
-      const base = await workspace.exists(path) ? await workspace.readFile(path, { encoding: "binary" }) : undefined
+      const base = await workspace.exists(path) ? await readStoredFile(workspace, path) : undefined
       let conflict: { error: unknown } | undefined
       const options: AppendWriteOptions = { preservePath: true, [appendCondition]: { base, onConflict: error => { conflict = { error } } } }
       try {

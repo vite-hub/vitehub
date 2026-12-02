@@ -60,11 +60,13 @@ interface CloudflareD1BindingInput {
 interface ResolvedCloudflareD1Binding {
   bindingName: string
   d1Database?: CloudflareD1WranglerBinding
+  missingDatabaseId?: true
   unresolved?: CloudflareD1UnresolvedBinding
 }
 
 interface ResolvedCloudflareD1Bindings {
   d1Databases: CloudflareD1WranglerBinding[]
+  missingDatabaseIds: string[]
   unresolved: CloudflareD1UnresolvedBinding[]
 }
 
@@ -109,8 +111,9 @@ export function resolveCloudflareD1Binding(
   const databaseId = effectiveId?.trim() && !isPlaceholderCloudflareId(effectiveId) ? effectiveId : undefined
   const databaseName = resolveNonEmptyConfigValue(input.databaseName)
   const previewDatabaseId = resolveNonEmptyConfigValue(input.previewDatabaseId)
+  const missingId = databaseName && !databaseId ? { missingDatabaseId: true as const } : undefined
 
-  if (!databaseId && isRemoteLibsqlUrl(input.connectionUrl)) return { bindingName }
+  if (!databaseId && isRemoteLibsqlUrl(input.connectionUrl)) return { bindingName, ...missingId }
 
   if (!databaseName?.trim()) {
     return {
@@ -121,6 +124,7 @@ export function resolveCloudflareD1Binding(
 
   return {
     bindingName,
+    ...missingId,
     d1Database: {
       binding: bindingName,
       ...(databaseId ? { database_id: databaseId } : {}),
@@ -137,6 +141,7 @@ export function resolveCloudflareD1Bindings(
   options: ResolveCloudflareD1BindingsOptions = {},
 ): ResolvedCloudflareD1Bindings {
   const d1Databases: CloudflareD1WranglerBinding[] = []
+  const missingDatabaseIds: string[] = []
   const unresolved: CloudflareD1UnresolvedBinding[] = []
   const bindingDatabases = new Map<string, string>()
 
@@ -165,10 +170,11 @@ export function resolveCloudflareD1Bindings(
       bindingDatabases.set(projection.bindingName, name)
       d1Databases.push(projection.d1Database)
     }
+    if (projection.missingDatabaseId) missingDatabaseIds.push(name)
     if (projection.unresolved) unresolved.push(projection.unresolved)
   }
 
-  return { d1Databases, unresolved }
+  return { d1Databases, missingDatabaseIds, unresolved }
 }
 
 export function isRemoteLibsqlUrl(value: DatabaseConfigValue | undefined) {

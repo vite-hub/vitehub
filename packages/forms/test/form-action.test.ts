@@ -4,11 +4,13 @@ import { Input } from "@ui-sdk/vue/input"
 import * as v from "valibot"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createApp, defineComponent, h, nextTick, ref } from "vue"
+import { z } from "zod"
 
 import { createMemoryFormsStore, defineForm, handleFormRequest } from "../src/index.ts"
 import { FormHoneypot, formRoute, useFormAction } from "../src/vue.ts"
 
-import type { FormsStore } from "../src/index.ts"
+import type { StandardSchemaV1 } from "@standard-schema/spec"
+import type { Component } from "vue"
 
 const Contact = v.object({
   email: v.pipe(v.string(), v.email("Enter a valid email.")),
@@ -47,15 +49,16 @@ async function settle() {
   await nextTick()
 }
 
-function mount(store: FormsStore = createMemoryFormsStore()) {
+function mount(schema: StandardSchemaV1 = Contact, component: Component = ContactForm) {
+  const store = createMemoryFormsStore()
   const requests: Request[] = []
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input), location.origin), init)
     requests.push(request.clone())
-    return handleFormRequest("contact", defineForm({ schema: Contact }), request, { store })
+    return handleFormRequest("contact", defineForm({ schema }), request, { store })
   })
   const host = document.body.appendChild(document.createElement("div"))
-  const app = createApp(ContactForm)
+  const app = createApp(component)
   app.mount(host)
   unmount = () => {
     app.unmount()
@@ -82,6 +85,31 @@ function mount(store: FormsStore = createMemoryFormsStore()) {
 }
 
 describe("useFormAction", () => {
+  it("shows, focuses, and clears the first item error by the shared control name", async () => {
+    const schema = z.object({ emails: z.array(z.email({ error: "Enter a valid email." })) })
+    let action!: ReturnType<typeof useFormAction>
+    const ArrayForm = defineComponent({
+      setup() {
+        action = useFormAction("contact")
+        const control = () => h("input", { name: "emails", onInput: () => action.clear("emails") })
+        return () => h("form", { onSubmit: action.submit }, [
+          control(),
+          control(),
+          h("button", { type: "submit", "aria-busy": action.pending.value ? "true" : undefined }, "Send"),
+        ])
+      },
+    })
+    const { host, input, fill, submit } = mount(schema, ArrayForm)
+    host.querySelector("button")!.focus()
+    await fill({ emails: "invalid" })
+    await submit()
+    expect(action.error.value?.issues.map(issue => issue.path)).toEqual([["emails", 0], ["emails", 1]])
+    expect(action.errors.value).toEqual({ emails: "Enter a valid email." })
+    expect(document.activeElement).toBe(input("emails"))
+    await fill({ emails: "ada@example.com" })
+    expect(action.errors.value).toEqual({})
+  })
+
   it("shows each server error in the Field with the same name and focuses the first one", async () => {
     const { input, fill, submit, error } = mount()
     await fill({ email: "ada@example.com", seats: "12", message: "Hi" })

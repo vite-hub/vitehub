@@ -400,18 +400,21 @@ export async function getOpenWorkflowRuntime(config: ResolvedWorkflowOptions): P
   return resolved
 }
 
+const maximumRetryIntervalMs = 365 * 86_400_000
+
 function openWorkflowRetry(name: string, options: WorkflowStepOptions) {
   const { backoff, delay, limit } = resolveWorkflowStepOptions(name, options).retries
   // SAFETY: `resolveWorkflowStepOptions` accepted `delay`, so it is a valid duration.
-  const initial = toDurationMilliseconds(delay)!
+  const initial = Math.min(toDurationMilliseconds(delay)!, maximumRetryIntervalMs)
   const coefficient = backoff === "exponential" ? 2 : 1
+  const delayAfter = (attempt: number) => initial === 0 ? 0 : Math.min(initial * coefficient ** (attempt - 1), maximumRetryIntervalMs)
   const policy: RetryPolicy = {
     backoffCoefficient: coefficient,
     initialInterval: `${initial}ms`,
     maximumAttempts: limit + 1,
-    maximumInterval: `${initial * coefficient ** Math.max(limit - 1, 0)}ms`,
+    maximumInterval: `${delayAfter(Math.max(limit, 1))}ms`,
   }
-  return { limit, policy, delayAfter: (attempt: number) => initial * coefficient ** (attempt - 1) }
+  return { limit, policy, delayAfter }
 }
 
 const openWorkflowControlErrorNames: ReadonlySet<string> = new Set(["SleepSignal", "StaleExecutionBranchError", "StepError", "StepLimitExceededError"])

@@ -172,7 +172,7 @@ describe("createDocsManifest", () => {
     ["docs/start.md", "docs/start/index.md"],
     ["about.md", "about/index.md"],
   ])("rejects duplicate routes from %s and %s", async (first, second) => {
-    await expect(manifestOf({ [first]: "---\ntitle: First\n---\n# First", [second]: "---\ntitle: Second\n---\n# Second" })).rejects.toMatchObject({ code: "DOCS_CONTENT_INVALID" })
+    await expect(manifestOf({ [first]: "---\ntitle: First\n---\n# First", [second]: "---\ntitle: Second\n---\n# Second" })).rejects.toMatchObject({ code: "CONTENT_R0003" })
     await expect(manifestOf({ [first]: "---\ntitle: First\n---\n# First", [second]: "---\ntitle: Second\n---\n# Second" })).rejects.toThrow(new RegExp(`${first}.*${second}|${second}.*${first}`))
   })
 

@@ -1,5 +1,5 @@
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
-import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { installRequestStandardContext } from "@vite-hub/runtime/internal/h3"
 import { configuredConsoleOrigin } from "@vite-hub/runtime/internal/console"
 import { defineGrant } from "@vite-hub/runtime/internal/grant"
@@ -210,7 +210,7 @@ function respond<T>([error, data]: Result<T>): Response {
 function sameOrigin(request: Request): boolean {
   const origin = request.headers.get("origin")
   // Browsers send Origin on every cross-site POST and DELETE, so a request without one is not a cross-site page.
-  return !origin || origin === forwardedRequestOrigin(request)
+  return !origin || origin === applicationRequestOrigin(request)
 }
 
 function readPath(data: unknown, path: readonly string[]): unknown {
@@ -405,7 +405,7 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
    * the origin and the path, and gives the revision of the page subject.
    */
   async function checkContext(request: CommentsRequest, context: CommentContext, subject: CommentSubject): Promise<Result<{ context: CommentContext, revision?: number }, "COMMENTS_INVALID_INPUT">> {
-    const origin = forwardedRequestOrigin(request)
+    const origin = applicationRequestOrigin(request)
     let submitted: URL
     try {
       submitted = new URL(context.url)
@@ -519,7 +519,7 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
     const method = request.method
     const [, action, code] = parts
     if (method === "POST" && action === "pair" && !code) {
-      const [error, paired] = await service.pair(await readJson(request), forwardedRequestOrigin(request))
+      const [error, paired] = await service.pair(await readJson(request), applicationRequestOrigin(request))
       const reasons: Partial<Record<string, string>> = { COMMENTS_SEND_CODE_EXPIRED: "expired", COMMENTS_SEND_CODE_USED: "used", COMMENTS_SEND_CODE_REFUSED: "refused", COMMENTS_SEND_INSECURE: "insecure" }
       return error ? json({ error, reason: reasons[error.code] ?? "invalid" }, { status: status(error.code) }) : json({ data: paired })
     }
@@ -533,7 +533,7 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
     const caller = async (): Promise<CommentSendCaller | undefined> => {
       const subject = (await pageOf())?.subject
       if (!subject) return undefined
-      return { user, gate, subject, page: normalizeCommentPage(url.searchParams.get("page") ?? "/"), origin: forwardedRequestOrigin(request), route: pathname.slice(0, pathname.indexOf(commentsRoute) + commentsRoute.length) }
+      return { user, gate, subject, page: normalizeCommentPage(url.searchParams.get("page") ?? "/"), origin: applicationRequestOrigin(request), route: pathname.slice(0, pathname.indexOf(commentsRoute) + commentsRoute.length) }
     }
     if (action === "pair" && code && !parts[3]) {
       const who = { user, gate, subject: { kind: "page", id: "/" }, page: "/", origin: "", route: "" }
