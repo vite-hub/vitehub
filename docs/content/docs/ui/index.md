@@ -71,7 +71,7 @@ An Agent can reply with UI instead of text, such as an approval card. It writes 
 }
 ```
 
-A spec has no inputs of its own. To ask for values, a `Form` names a form from `@vite-hub/forms`, so one schema makes the web form, the MCP elicitation, and the Slack modal. [Agent UI](/docs/agents/ui) shows how to define the catalog, check a spec, and render it. See also [one schema on every surface](/docs/forms/server-api#one-schema-on-every-surface) and [Forms in Vue](/docs/forms/vue).
+A spec has no inputs of its own. To ask for values, a `Form` names a form from `@vite-hub/forms`, so one schema makes the web form, the MCP elicitation, and the Slack modal. [Agent UI](/docs/agents/ui) shows how to define the catalog, check a spec, and render it. See also [one schema in MCP and chat](/docs/forms/mcp-and-chat) and [Forms in Vue](/docs/forms/vue).
 
 ## Work the live page
 
