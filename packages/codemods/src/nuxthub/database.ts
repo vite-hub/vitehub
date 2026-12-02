@@ -108,7 +108,7 @@ export async function moveSchema(cwd: string, dialect: Dialect, options: HubData
   const skipped = () => {
     const value = (item: StaticValue) => item.kind === "env" ? `process.env[${JSON.stringify(item.name)}]` : JSON.stringify(item.value)
     if (options.hyperdriveId) result.followUps.push({ file: definitionFile, message: `No Definition was generated. Move hub.db.connection.hyperdriveId to cloudflare.hyperdriveId: ${value(options.hyperdriveId)} in your Database Definition. Keep cloudflare.binding: "POSTGRES" or rename the Hyperdrive binding to HYPERDRIVE.` })
-    if (options.migrationsSchema) result.followUps.push({ file: definitionFile, message: `No Definition was generated. Move hub.db.migrationsSchema to migrationsSchema: ${value(options.migrationsSchema)} in your Database Definition.` })
+    if (options.migrationsSchema) result.followUps.push({ file: definitionFile, message: `No Definition was generated. Move hub.db.migrationsSchema to migrationsSchema: ${JSON.stringify(options.migrationsSchema)} in your Database Definition.` })
     if (options.d1Http) result.followUps.push({ file: definitionFile, message: `No Definition was generated. Move hub.db.driver: "d1-http" to cloudflare: { http: true, databaseId: ${options.d1Http.databaseId ? value(options.d1Http.databaseId) : "process.env.CLOUDFLARE_D1_DATABASE_ID"} } in your Database Definition. Rename NUXT_HUB_CLOUDFLARE_ACCOUNT_ID to CLOUDFLARE_ACCOUNT_ID, NUXT_HUB_CLOUDFLARE_API_TOKEN to CLOUDFLARE_API_TOKEN, and NUXT_HUB_CLOUDFLARE_DATABASE_ID to CLOUDFLARE_D1_DATABASE_ID if using the implicit ID.` })
     return result
   }
@@ -209,7 +209,7 @@ export async function moveSchema(cwd: string, dialect: Dialect, options: HubData
     "",
     "export default defineDatabase({",
     ...(dialect === "postgresql" ? [`${indent}dialect: ${quoteString("postgresql", style)},`] : []),
-    ...(dialect === "postgresql" && options.migrationsSchema ? [`${indent}migrationsSchema: ${value(options.migrationsSchema)},`] : []),
+    ...(dialect === "postgresql" && options.migrationsSchema ? [`${indent}migrationsSchema: ${quoteString(options.migrationsSchema, style)},`] : []),
     ...(cloudflare.length ? [`${indent}cloudflare: {`, ...cloudflare.map(entry => `${indent}${indent}${entry},`), `${indent}},`] : []),
     // NuxtHub reads these variables, in this order, when hub.db sets no URL.
     ...(dialect === "postgresql" ? [`${indent}connection: {`, `${indent}${indent}url: process.env.POSTGRES_URL || process.env.POSTGRESQL_URL || process.env.DATABASE_URL,`, `${indent}},`] : []),

@@ -437,16 +437,24 @@ describe("nuxthub", () => {
       expect(messages(result)).toContainEqual(expect.stringContaining("migrateOnStart: false"))
     })
 
-    it.each([
-      ["'app_migrations'", "\"app_migrations\""],
-      ["process.env.MIGRATIONS_SCHEMA", "process.env.MIGRATIONS_SCHEMA"],
-    ])("carries hub.db.migrationsSchema %s into the Definition", async (input, output) => {
-      const result = await migrate(`migrations-schema-${output.length}`, {
-        "nuxt.config.ts": nuxtConfig(`{ dialect: 'postgresql', migrationsSchema: ${input} }`),
+    it("carries a literal hub.db.migrationsSchema into the Definition", async () => {
+      const result = await migrate("migrations-schema-literal", {
+        "nuxt.config.ts": nuxtConfig("{ dialect: 'postgresql', migrationsSchema: 'app_migrations' }"),
         "server/db/schema.ts": "export const tables = {}\n",
       })
-      expect(definitionOf(result)).toContain(`  dialect: "postgresql",\n  migrationsSchema: ${output},\n`)
+      expect(definitionOf(result)).toContain('  dialect: "postgresql",\n  migrationsSchema: "app_migrations",\n')
       expect(messages(result).join("\n")).not.toContain("hub.db also set")
+    })
+
+    it("reports an environment-backed migration schema instead of writing an invalid Definition", async () => {
+      const result = await migrate("migrations-schema-env", {
+        "nuxt.config.ts": nuxtConfig("{ dialect: 'postgresql', migrationsSchema: process.env.MIGRATIONS_SCHEMA, applyMigrationsDuringBuild: false }"),
+        "server/db/schema.ts": "export const tables = {}\n",
+      })
+      expect(definitionOf(result)).not.toContain("migrationsSchema:")
+      const report = messages(result).join("\n")
+      expect(report).toMatch(/process\.env\.MIGRATIONS_SCHEMA.*string literal.*_hub_migrations/)
+      expect(report).toContain("migrateOnStart: false")
     })
 
     it("keeps NuxtHub's Postgres migrations with the names that _hub_migrations lists", async () => {

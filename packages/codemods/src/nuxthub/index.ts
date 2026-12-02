@@ -38,6 +38,7 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, migrations
     const postgres = input.database.dialect === "postgresql"
     if (postgres) {
       followUps.push(
+        { message: "Before starting the ViteHub app, set vitehub: { database: { migrateOnStart: false } }. Keep startup migrations off until the dry run shows only new migrations." },
         { message: "Back up the existing database and stop the app. For local PGlite, use pgDump with NuxtHub's PGlite version on .data/db/pglite, include _hub_migrations, and restore into a fresh database at .vitehub/data/database/pglite. See https://pglite.dev/docs/upgrade." },
         ...(input.migrations?.followUps ?? []),
         { message: "Keep NuxtHub's migration files. The codemod only scans server/db/migrations/. Check hub.db.migrationsDirs, Nuxt layers, and hub:db:migrations:dirs hooks for additional history. Bring over the existing Postgres SQL with the names that _hub_migrations lists and preserve the Drizzle journal and snapshots in meta/. Reconcile these files in the migrations folder of your Database Definition without overwriting existing history. Move any leading -- nuxthub:no-transaction marker to the first line as -- vitehub:no-transaction. Do not write a baseline." },
@@ -56,7 +57,7 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, migrations
     // NuxtHub applied migrations during the build, except on D1. ViteHub never migrates during the build.
     if (input.database.migrationsDuringBuild && !input.d1) {
       followUps.push(postgres
-        ? { message: `NuxtHub applied migrations during the build. ViteHub applies Postgres migrations when a Node server starts, with database.migrateOnStart. Until the dry run shows only new migrations, set vitehub: { database: { migrateOnStart: false } }. On other hosts, run \`${run} vitehub database migrate\` before each deploy. See https://vitehub.dev/docs/database/migrations#migrate-when-the-server-starts.` }
+        ? { message: `NuxtHub applied migrations during the build. After you verify the migration history, you can turn startup migrations back on for your Node server. On other hosts, run \`${run} vitehub database migrate\` before each deploy. See https://vitehub.dev/docs/database/migrations#migrate-when-the-server-starts.` }
         : { message: `NuxtHub applied migrations during the build. ViteHub does not migrate SQLite on its own. Run \`${run} vitehub database migrate\` before each deploy, or set vitehub: { database: { migrateOnStart: true } } for a Node server. See https://vitehub.dev/docs/database/migrations#migrate-when-the-server-starts.` })
     }
   }

@@ -71,7 +71,7 @@ export interface HubDatabaseOptions {
   /** NuxtHub applied migrations during the build, the `applyMigrationsDuringBuild` default. */
   migrationsDuringBuild: boolean
   /** NuxtHub's Postgres `migrationsSchema`, the schema that holds `_hub_migrations`. */
-  migrationsSchema?: StaticValue
+  migrationsSchema?: string
 }
 
 function staticValue(node: Node): StaticValue | undefined {
@@ -101,8 +101,8 @@ function readDatabaseObject(object: ObjectExpression, dialect: Dialect): { optio
     consumed.add(migrations)
   }
   const migrationsSchema = dialect === "postgresql" ? property("migrationsSchema") : undefined
-  const schema = migrationsSchema && staticValue(migrationsSchema.value)
-  if (migrationsSchema && schema) {
+  const schema = migrationsSchema && literalValue(migrationsSchema.value)
+  if (migrationsSchema && typeof schema === "string" && schema.trim()) {
     options.migrationsSchema = schema
     consumed.add(migrationsSchema)
   }
@@ -151,8 +151,10 @@ function readDatabase(config: NuxtConfigFile, value: Node, notes: ConfigNote[]):
   const dialect = dialectProperty ? readDatabase(config, dialectProperty.value, notes) : "sqlite"
   const { consumed } = readDatabaseObject(object, dialect ?? "sqlite")
   const migrationsDirs = dialect === "postgresql" ? findProperty(object, "migrationsDirs") : undefined
-  const others = object.properties.filter(property => property !== dialectProperty && property !== migrationsDirs && !consumed.has(property))
+  const migrationsSchema = dialect === "postgresql" ? findProperty(object, "migrationsSchema") : undefined
+  const others = object.properties.filter(property => property !== dialectProperty && property !== migrationsDirs && property !== migrationsSchema && !consumed.has(property))
   if (migrationsDirs) notes.push({ path: ["database"], message: `Check the SQL and Drizzle metadata in hub.db.migrationsDirs (${optionText(config, migrationsDirs)}). Preserve that history in the migrations folder of your Database Definition.` })
+  if (migrationsSchema && !consumed.has(migrationsSchema)) notes.push({ path: ["database"], message: `hub.db.migrationsSchema was ${optionText(config, migrationsSchema.value)}. Before running any migration commands or starting the app, set migrationsSchema in the Database Definition to a string literal with the name of the schema that contains _hub_migrations. Check the schema for each deployment.` })
   if (others.length) {
     notes.push({ path: ["database"], message: `hub.db also set ${others.map(property => optionText(config, property)).join(", ")}. ViteHub reads the connection, the Cloudflare binding, and the Drizzle options from server/databases/default/index.ts. Move them there by hand. See https://vitehub.dev/docs/database/configure.` })
   }
