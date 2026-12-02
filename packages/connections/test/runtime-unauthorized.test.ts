@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { defineConnection } from "../src/definition.ts"
 import { createConnectionsRuntime } from "../src/runtime.ts"
@@ -18,22 +18,31 @@ const definition = defineConnection({
 }) as ConnectionOAuthDefinition
 
 interface Setup {
+  redirected?: boolean
+  timeoutMs?: number
   wwwAuthenticate?: string
   onUnauthorized?: (test: TestRuntime, count: number) => Promise<void>
 }
 
 function setup(options: Setup = {}): TestRuntime {
-  const test = createTestRuntime(definition)
+  const configured = options.timeoutMs === undefined ? definition : {
+    ...definition,
+    provider: { ...definition.provider, requests: { timeoutMs: options.timeoutMs } },
+  }
+  const test = createTestRuntime(configured)
   let unauthorized = 0
   const runtime = createConnectionsRuntime({
-    definitions: { mail: definition },
+    definitions: { mail: configured },
     fetch: async (input, init) => {
       const response = await test.provider.fetch(input, init)
       if (response.status !== 401) return response
       unauthorized += 1
       await options.onUnauthorized?.(result, unauthorized)
-      if (!options.wwwAuthenticate) return response
-      return new Response(response.body, { headers: { "www-authenticate": options.wwwAuthenticate }, status: 401 })
+      const challenged = options.wwwAuthenticate
+        ? new Response(response.body, { headers: { "www-authenticate": options.wwwAuthenticate }, status: 401 })
+        : response
+      if (options.redirected) vi.spyOn(challenged, "redirected", "get").mockReturnValue(true)
+      return challenged
     },
     now: () => test.now.value,
     store: test.store,
@@ -86,6 +95,18 @@ describe("a 401 after a forced refresh", () => {
     test.provider.tokenResponses.push({ body: { access_token: "access-2", expires_in: 3600 } })
     expect(await rejection(test.runtime.client("mail", {}).fetch(LABELS))).toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
     expect(await test.runtime.inspect("mail")).toMatchObject({ status: "reauth_required" })
+  })
+
+  it.each([undefined, 5000])("ignores invalid_token after a Fetch redirect (timeout: %s)", async (timeoutMs) => {
+    const test = setup({ redirected: true, timeoutMs, wwwAuthenticate: "Bearer error=\"invalid_token\"" })
+    await connect(test)
+    test.provider.valid.clear()
+    test.provider.tokenResponses.push({ body: { access_token: "access-2", expires_in: 3600 } })
+    const response = await test.runtime.client("mail", {}).fetch(LABELS)
+    expect(response.status).toBe(401)
+    expect(await response.json()).toEqual({ error: { message: "Invalid credentials" } })
+    expect(test.provider.calls.filter(call => call.url === LABELS).map(call => call.headers.get("authorization"))).toEqual(["Bearer access-token-secret-1", "Bearer access-2"])
+    expect(await test.runtime.inspect("mail")).toMatchObject({ status: "connected" })
   })
 
   it("keeps the Connection connected when the refresh returns the same token", async () => {

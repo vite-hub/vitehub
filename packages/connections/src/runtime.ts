@@ -824,7 +824,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
             const rejected = token.accessToken
             token = await refresh(context.name, context.definition, rejected, true)
             response = await call(token)
-            if (token.accessToken !== rejected && rejectsCredential(context.definition, providerRequest.url, response)) {
+            if (token.accessToken !== rejected && !scheduler.wasRedirected(response) && rejectsCredential(context.definition, providerRequest.url, response)) {
               const message = await providerMessage(response)
               if (await requireReconnect(context.name, token)) {
                 void response.body?.cancel().catch(() => undefined)
