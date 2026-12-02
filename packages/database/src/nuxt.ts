@@ -12,7 +12,8 @@ import { createNitroServerKit, mergeNitroExternal } from "@vite-hub/internal/nit
 import { isPlainObject as isRecord } from "@vite-hub/internal/object"
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
 
-import { mergeCloudflareD1Bindings, mergeCloudflareHyperdriveBindings, resolveCloudflareD1Binding, resolveCloudflareD1BindingName, resolveCloudflareD1Bindings, resolveCloudflareHyperdriveBindings } from "./internal/cloudflare.ts"
+import { mergeCloudflareD1Bindings, mergeCloudflareHyperdriveBindings, resolveCloudflareD1Binding, resolveCloudflareD1Bindings, resolveCloudflareHyperdriveBindings } from "./internal/cloudflare.ts"
+import { resolveCloudflareD1BindingName } from "./internal/cloudflare-config.ts"
 import { assertD1MigrationTargets, collapseGeneratedWranglerD1Bindings, writeManagedD1Bindings } from "./internal/wrangler-output.ts"
 import { copyD1MigrationFiles } from "./internal/d1-migrations.ts"
 import { libsqlStartupRule } from "./internal/bundle-startup.ts"
@@ -294,7 +295,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
         // CLI discovery also runs readiness hooks before its Provision Steps can create those resources.
         const building = !nuxtOptions.dev && !nuxtOptions._prepare && !nuxtOptions.vitehubCliDiscovery
         if (building && provider === "cloudflare" && d1?.unresolved && !findNitroConfigD1Binding(config, d1.bindingName)) {
-          throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ binding: d1.bindingName, databases: [d1.unresolved.database], missing: "`database.databaseName`" })
+          throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ binding: d1.bindingName, databases: [d1.unresolved.database], options: "database" })
         }
         if (building && provider === "cloudflare" && d1?.d1Database && !d1.d1Database.database_id) {
           const hostD1Binding = findNitroConfigD1Binding(config, d1.bindingName)
@@ -379,6 +380,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           else if (nodeD1Http && migrateOnStart && migratesOnStart) await installNitroMigrateOnStart(config, root, nodeD1Http, migrateOnStart, startDatabases, { localDatabases: localStartDatabases })
           // The D1 bindings whose migrations the build copies into the server output.
           const migratedBindings: string[] = []
+          const migrationCopies: Array<{ source: string, target: string }> = []
           if (provider === "cloudflare" && runtime) {
             mergeNitroConfigHyperdriveBindings(config, resolveCloudflareHyperdriveBindings(runtime))
             const { d1Databases, unresolved } = resolveCloudflareD1Bindings(runtime, { provisionState: readProvisionStateSync(provisionRoot) })
@@ -386,7 +388,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
               if (hasRemoteDefinitionRuntime(runtime.databases[binding.database]!)) continue
               if (d1 && binding.binding === d1.bindingName && runtime.definitionDefaults.cloudflareProjections[binding.database]?.resource === "inherited" && findNitroConfigD1Binding(config, d1.bindingName)) continue
               if (!building) continue
-              throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases: [binding.database], missing: "`cloudflare.databaseName`", unsetUrlEnv: unsetConnectionUrlEnv(runtime, [binding.database]) })
+              throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases: [binding.database], unsetUrlEnv: unsetConnectionUrlEnv(runtime, [binding.database]) })
             }
             const bindings = d1Databases.filter(binding => !(d1 && binding.binding === d1.bindingName && runtime.definitionDefaults.cloudflareProjections.default?.resource === "inherited"))
             const wrangler = ensureRecord(ensureRecord(config, "cloudflare"), "wrangler")
@@ -399,7 +401,6 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
             const inheritedSource = d1 && runtime.definitions.some(definition => definition.name === "default") && runtime.definitionDefaults.cloudflareProjections.default?.resource === "inherited"
               ? runtime.databases.default?.migrationsDir
               : undefined
-            const migrationCopies: Array<{ source: string, target: string }> = []
             if (d1 && inheritedSource) {
               const inheritedBinding = findNitroConfigD1Binding(config, d1.bindingName)
               if (inheritedBinding) {
@@ -417,9 +418,8 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
               migratedBindings.push(binding.binding)
             }
             assertD1MigrationTargets(merged, migrationCopies.map(copy => copy.target))
-            for (const copy of migrationCopies) installNitroCloudflareMigrations(config, copy.source, copy.target)
           }
-          if (provider === "cloudflare") installNitroCloudflareD1Output(config, managedD1Bindings)
+          if (provider === "cloudflare") installNitroCloudflareD1Output(config, managedD1Bindings, migrationCopies)
           if (building && resolvedOptions.migrateOnDeploy) installNitroMigrateOnDeploy(config, { bindings: migratedBindings, config: runtime })
           mergeNitroDatabaseRuntimeAlias(config, root, runtimeProvider)
           if (runtime) {
@@ -957,23 +957,6 @@ function installNitroPostgresShutdown(config: Record<string, unknown>) {
   config.modules = modules
 }
 
-function installNitroCloudflareMigrations(config: Record<string, unknown>, sourceDir: string, targetDir: string) {
-  const modules = Array.isArray(config.modules) ? [...config.modules] : []
-  modules.push((nitro: {
-    hooks: { hook: (name: "compiled", callback: () => Promise<void>) => void }
-    options: { output: { serverDir: string } }
-  }) => {
-    nitro.hooks.hook("compiled", async () => {
-      const outputDir = resolve(nitro.options.output.serverDir, targetDir)
-      if (resolve(outputDir).startsWith(`${resolve(nitro.options.output.serverDir, generatedNitroMigrationsDir)}${sep}`)) {
-        await rm(outputDir, { force: true, recursive: true })
-      }
-      await copyD1MigrationFiles(sourceDir, outputDir)
-    })
-  })
-  config.modules = modules
-}
-
 /** Puts the D1 migrations before the Cloudflare deploy command. Nitro checks the host when it builds. */
 function installNitroMigrateOnDeploy(config: Record<string, unknown>, target: { bindings: string[], config: ResolvedDBViteConfig | undefined }) {
   const modules = Array.isArray(config.modules) ? [...config.modules] : []
@@ -996,7 +979,7 @@ function installNitroBundleStartupRule(config: Record<string, unknown>, runtime:
   config.modules = modules
 }
 
-function installNitroCloudflareD1Output(config: Record<string, unknown>, bindings: Parameters<typeof writeManagedD1Bindings>[1]) {
+function installNitroCloudflareD1Output(config: Record<string, unknown>, bindings: Parameters<typeof writeManagedD1Bindings>[1], migrations: readonly { source: string, target: string }[]) {
   const modules = Array.isArray(config.modules) ? [...config.modules] : []
   modules.push((nitro: {
     hooks: { hook: (name: "compiled", callback: () => Promise<void>) => void }
@@ -1004,8 +987,15 @@ function installNitroCloudflareD1Output(config: Record<string, unknown>, binding
   }) => {
     nitro.hooks.hook("compiled", async () => {
       const { serverDir } = nitro.options.output
-      await collapseGeneratedWranglerD1Bindings(serverDir)
+      await collapseGeneratedWranglerD1Bindings(serverDir, migrations.map(copy => copy.target))
       await writeManagedD1Bindings(serverDir, bindings)
+      await Promise.all(migrations.map(async ({ source, target }) => {
+        const outputDir = resolve(serverDir, target)
+        if (outputDir.startsWith(`${resolve(serverDir, generatedNitroMigrationsDir)}${sep}`)) {
+          await rm(outputDir, { force: true, recursive: true })
+        }
+        await copyD1MigrationFiles(source, outputDir)
+      }))
     })
   })
   config.modules = modules

@@ -770,6 +770,7 @@ function createCrabboxSession(state: CrabboxSessionState, sessionId: string | un
     id: sessionId || randomUUID(),
     inspectionConcurrency: 1,
     ports: [0],
+    workspaceTarget: state.options.workspace ? undefined : posix.join(state.root, "workspace"),
     async destroy() {
       const currentDestroy = destroyPromise ??= (async () => {
         retryDestroy = false

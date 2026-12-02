@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { resolveDBViteConfig } from "../src/config.ts"
 import { createRuntimeEnvConfigValue } from "../src/config-value.ts"
-import { mergeCloudflareD1Bindings, resolveCloudflareD1Binding, resolveCloudflareD1Bindings, resolveDevRemoteConfig } from "../src/internal/cloudflare.ts"
+import { mergeCloudflareD1Bindings, resolveCloudflareD1Binding, resolveCloudflareD1Bindings } from "../src/internal/cloudflare.ts"
+import { resolveDevRemoteConfig } from "../src/internal/cloudflare-config.ts"
 
 const tempDirs: string[] = []
 

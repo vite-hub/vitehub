@@ -99,7 +99,7 @@ export function assertHostedDatabaseRuntimeResources(runtimeConfig: ResolvedDBVi
     if (opaqueNativeDatabases.length) {
       throw databaseErrorDiagnostics.DATABASE_OPAQUE_CLOUDFLARE_CONFIG({ databases: opaqueNativeDatabases })
     }
-    throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases: unprojectedNativeDatabases, missing: "a resolved `cloudflare.databaseName`", unsetUrlEnv: unsetConnectionUrlEnv(runtimeConfig, unprojectedNativeDatabases) })
+    throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases: unprojectedNativeDatabases, unsetUrlEnv: unsetConnectionUrlEnv(runtimeConfig, unprojectedNativeDatabases) })
   }
   resolveCloudflareD1Bindings(runtimeConfig)
 }
@@ -207,7 +207,7 @@ export function assertDefinitionD1Resources(runtimeConfig: ResolvedDBViteConfig,
   if (!databases.length) return
   // The implicit default Database has no Definition file, so it takes its D1 resource from the module options.
   const options = runtimeConfig.definitions.some(isImplicitDefaultDatabase) ? "database" : "cloudflare"
-  throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases, missing: `\`${options}.databaseName\``, unsetUrlEnv: unsetConnectionUrlEnv(runtimeConfig, databases) })
+  throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases, options, unsetUrlEnv: unsetConnectionUrlEnv(runtimeConfig, databases) })
 }
 
 export function unsetConnectionUrlEnv(runtimeConfig: ResolvedDBViteConfig, databases: readonly string[]) {

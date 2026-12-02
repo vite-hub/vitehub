@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { discoverDatabaseDefinitions, readStaticDatabaseSchema, resolveDBViteConfig } from "../src/config.ts"
 import { resolveConfigValue } from "../src/config-value.ts"
-import { resolveCloudflareD1Bindings, resolveRuntimeCloudflareConfig } from "../src/internal/cloudflare.ts"
+import { resolveCloudflareD1Bindings } from "../src/internal/cloudflare.ts"
+import { resolveRuntimeCloudflareConfig } from "../src/internal/cloudflare-config.ts"
 import { renderDatabaseConfigExpression } from "../src/internal/runtime-config-expression.ts"
 import { runtimeConfig } from "../src/runtime/definition-config.ts"
 

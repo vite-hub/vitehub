@@ -2237,6 +2237,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     })
     expect(generated).toContain(`d1: { binding: "${binding ?? "DB"}",`)
     expect(replayed).toContain(`d1: { binding: "${binding ?? "DB"}",`)
+    expect(generated).toContain("defaultFileInCwd: true")
+    expect(replayed).toContain("defaultFileInCwd: true")
     await rm(`${srcDir}/.vitehub/provision.json`, { force: true })
     await application.runCloseHook()
   })
@@ -2314,9 +2316,9 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await application.runCloseHook()
   })
 
-  it("keeps a complete Nitro Wrangler D1 binding instead of naming a new D1", async () => {
+  it.each([undefined, "existing-id"])("keeps a named Nitro Wrangler D1 binding with ID %s instead of naming a new D1", async (databaseId) => {
     const application = createNuxt(false)
-    application.nuxt.options.nitro = { cloudflare: { wrangler: { d1_databases: [{ binding: "DB", database_id: "existing-id", database_name: "existing-db" }] } } }
+    application.nuxt.options.nitro = { cloudflare: { wrangler: { d1_databases: [{ binding: "DB", database_id: databaseId, database_name: "existing-db" }] } } }
     await viteHubNuxtModule({ host: "cloudflare", name: "My App", database: true }, application.nuxt)
 
     expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBeUndefined()
@@ -2525,7 +2527,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     }
   })
 
-  it("keeps libSQL for the Nuxt Agent journal with a libSQL Database on Cloudflare", async () => {
+  it("keeps the Nuxt Agent journal in memory with a libSQL Database on Cloudflare", async () => {
     const application = createNuxt(false)
     await viteHubNuxtModule({
       host: "cloudflare",
@@ -2535,7 +2537,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     }, application.nuxt)
 
     const generated = await generatedAgentJournal(application)
-    expect(generated).toContain("journal: { projectRoot: ")
+    expect(generated).toContain("defaultFileInCwd: true } }")
     expect(generated).not.toContain("cloudflare:workers")
     await application.runCloseHook()
   })
