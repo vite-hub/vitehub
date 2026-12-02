@@ -6,6 +6,7 @@ import { throwAuthenticationProviderError } from "./errors.ts"
 import { getAuthRuntimeState } from "./runtime-state.ts"
 import { withSessionMarker } from "./session-marker.ts"
 import { withClientAddress } from "./client-address.ts"
+import { withEndpointRateLimits } from "./rate-limit-endpoints.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { authRequestEvent } from "./request.ts"
 
@@ -53,7 +54,7 @@ export function createBetterAuthOptions(definition: AuthDefinition): AuthBetterA
 export function createAuthenticationProvider<TAuth = ViteHubAuth>(options: AuthBetterAuthRuntimeOptions): TAuth {
   try {
     // SAFETY: callers pass the options of the Auth Definition that TAuth is inferred from.
-    return withSessionMarker(withClientAddress(betterAuth(options))) as TAuth
+    return withSessionMarker(withEndpointRateLimits(withClientAddress(betterAuth(options)))) as TAuth
   }
   catch (cause) {
     throwAuthenticationProviderError(cause, "get-auth-for-request")

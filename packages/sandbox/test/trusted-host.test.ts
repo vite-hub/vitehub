@@ -427,6 +427,23 @@ describe("createTrustedHostRuntime", () => {
     }
   });
 
+  it("closes stdin for exec() unless the caller passes input", async () => {
+    if (process.platform === "win32") return;
+    const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
+    const session = await sandbox.open();
+
+    try {
+      await expect(session.exec("cat", [], { timeout: 3_000 })).resolves.toMatchObject({ code: 0, stdout: "" });
+      await expect(session.exec("wc", ["-l"], { timeout: 3_000 })).resolves.toMatchObject({ code: 0, stdout: expect.stringMatching(/^\s*0\n$/) });
+
+      await expect(session.exec("cat", [], { stdin: "hello" })).resolves.toMatchObject({ code: 0, stdout: "hello" });
+      await expect(session.exec("wc", ["-l"], { stdin: new TextEncoder().encode("a\nb\n") })).resolves.toMatchObject({ stdout: expect.stringMatching(/^\s*2\n$/) });
+      await expect(session.exec("true", [], { stdin: "x".repeat(4 * 1024 * 1024) })).resolves.toMatchObject({ code: 0 });
+    } finally {
+      await session.close();
+    }
+  });
+
   it("closes completed command sessions idempotently", async () => {
     const sandbox = await resolveSandbox({ runtime: createTrustedHostRuntime() }, {});
     const session = await sandboxProvider(sandbox).createSession();

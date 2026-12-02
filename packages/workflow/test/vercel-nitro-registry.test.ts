@@ -135,8 +135,10 @@ async function runVercelFlow(root: string, use: (server: VercelFlowServer, inspe
   }
 }
 
-it("runs and inspects a generated Workflow through Nitro and the Vercel DevKit flow", { timeout: 60_000 }, async () => {
+it("runs a Vercel DevKit Workflow without replacing Nitro's server function", { timeout: 60_000 }, async () => {
   const root = await createApp({
+    ".vercel/output/functions/__server.func/index.mjs": "export default 'nitro'\n",
+    ".vercel/output/config.json": `${JSON.stringify({ routes: [{ dest: "/__server", src: "/(.*)" }], version: 3 })}\n`,
     "server/workflows/welcome.ts": [
       "import { defineWorkflow } from '@vite-hub/workflow'",
       "",
@@ -148,6 +150,16 @@ it("runs and inspects a generated Workflow through Nitro and the Vercel DevKit f
     "server/workflows/inline.ts": "import { createWorkflow } from '@vite-hub/workflow'\nexport default createWorkflow('inline', async () => 'inline')\n",
   })
   await runVercelFlow(root, async (server, inspectCompleted) => {
+    const outputRoot = join(root, ".vercel", "output")
+    await expect(readFile(join(outputRoot, "functions", "__server.func", "index.mjs"), "utf8")).resolves.toBe("export default 'nitro'\n")
+    expect(existsSync(join(outputRoot, "functions", "__workflow.func"))).toBe(false)
+    await expect(readFile(join(outputRoot, "config.json"), "utf8").then(JSON.parse)).resolves.toEqual({
+      routes: [
+        { dest: "/.well-known/workflow/v1/webhook/[token]", src: "^\\/\\.well-known\\/workflow\\/v1\\/webhook\\/([^\\/]+)$" },
+        { dest: "/__server", src: "/(.*)" },
+      ],
+      version: 3,
+    })
     await expect(server.start("inline")).rejects.toMatchObject({ code: "WORKFLOW_VERCEL_DISCOVERED_NOT_NATIVE" })
     const run = await server.start("welcome", "json")
     expect(run).toMatchObject({ id: expect.stringMatching(/^wrun_/), metadata: { workflow: "welcome" }, status: "queued" })
@@ -207,27 +219,6 @@ it.each(["vite", "nitro"])("gives a native entry in %s the ID of the native Work
   const context = pipeline === "vite" ? { environment: { config: { consumer: "server" } } } : {}
   const transformed = await transform.handler.call(context as never, definition, join(root, "server/workflows/onboard.ts"), { moduleType: "ts", ssr: pipeline === "nitro" })
   expect(transformed).toMatchObject({ code: expect.stringContaining("workflow//./server/workflows/onboard//durableOnboard") })
-})
-
-it("leaves Nitro's Vercel server function to Nitro", { timeout: 60_000 }, async () => {
-  const root = await createApp({ "server/workflows/welcome.ts": "export default async () => 'ok'\n" })
-  const outputRoot = join(root, ".vercel", "output")
-  const nitroServer = join(outputRoot, "functions", "__server.func", "index.mjs")
-  await mkdir(join(outputRoot, "functions", "__server.func"), { recursive: true })
-  await writeFile(nitroServer, "export default 'nitro'\n")
-  await writeFile(join(outputRoot, "config.json"), `${JSON.stringify({ routes: [{ dest: "/__server", src: "/(.*)" }], version: 3 })}\n`)
-
-  await generateWorkflowProviderOutputs({ clientOutDir: join(root, "dist"), hosting: "vercel", nitroServer: true, rootDir: root, workflow: {} })
-
-  await expect(readFile(nitroServer, "utf8")).resolves.toBe("export default 'nitro'\n")
-  expect(existsSync(join(outputRoot, "functions", "__workflow.func"))).toBe(false)
-  await expect(readFile(join(outputRoot, "config.json"), "utf8").then(JSON.parse)).resolves.toEqual({
-    routes: [
-      { dest: "/.well-known/workflow/v1/webhook/[token]", src: "^\\/\\.well-known\\/workflow\\/v1\\/webhook\\/([^\\/]+)$" },
-      { dest: "/__server", src: "/(.*)" },
-    ],
-    version: 3,
-  })
 })
 
 it("gives Nitro the Workflow DevKit webhook route of a native entry, because Nitro writes the Vercel config last", async () => {

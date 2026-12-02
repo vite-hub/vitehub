@@ -7,37 +7,39 @@ navigation.order: 1
 icon: i-lucide-plug
 ---
 
-::product-hero{tagline="Connect a Google account or an API key once, then call its API from your server without handling tokens." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
-  :hero-figure{name="connections"}
+::product-hero{headline="Call third-party APIs without managing tokens in code." tagline="Store encrypted OAuth grants or API keys. Call APIs with `useConnection()`. `google()` adds typed Gmail calls." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
+  :landing-demo{name="connections"}
 ::
+
+## Pick it when
+
+Pick Connections for OAuth grants or runtime API keys. Pick Auth for sign-in, or Env for static secrets.
 
 ::product-features
-  :::product-feature-item{title="Connect an account once" icon="i-lucide-plug" to="/docs/connections/get-started#connect-the-account"}
-  Sign in to the provider once. The app keeps the tokens encrypted in its database.
+  :::product-feature-item{title="Encrypt and refresh tokens" icon="i-lucide-key-round" to="/docs/connections/limits-and-errors#storage-and-security"}
+  Needs `VITEHUB_CONNECTIONS_KEY` and a database, hosted on Vercel, Netlify, and Deno. OAuth tokens refresh; `apiKey()` keys do not.
   :::
 
-  :::product-feature-item{title="Typed calls, fresh tokens" icon="i-lucide-code-2" to="/docs/connections/server-api#calls"}
-  `useConnection()` gives typed methods such as `gmail.users.labels.list()`. Tokens refresh before they expire.
+  :::product-feature-item{title="Lock tokens to origins" icon="i-lucide-shield-check" to="/docs/connections/configure#provider-origins"}
+  Unlisted origins fail and receive no credential.
   :::
 
-  :::product-feature-item{title="Decide who can read and write" icon="i-lucide-lock" to="/docs/connections/configure#access-rules"}
-  Rules allow reads and writes per caller. A caller without a rule is denied.
+  :::product-feature-item{title="Enforce access per caller" icon="i-lucide-lock" to="/docs/connections/configure#access-rules"}
+  Allow, deny, or require approval per caller; only Agents ask a person. An `access` map denies unlisted callers.
   :::
 
-  :::product-feature-item{title="Tokens go only to the right API" icon="i-lucide-shield-check" to="/docs/connections/configure#provider-origins"}
-  A request to any other address fails and gets no token.
-  :::
-
-  :::product-feature-item{title="API keys work too" icon="i-lucide-key-round" to="/docs/connections/configure#api-key-connections"}
-  Add an API key while the app runs, not in code. The same rules apply.
-  :::
-
-  :::product-feature-item{title="A record of each change" icon="i-lucide-history" to="/docs/connections/server-api#activity"}
-  Records writes, denied calls, and failures. Never stores tokens or request bodies.
+  :::product-feature-item{title="Audit activity without tokens" icon="i-lucide-history" to="/docs/connections/server-api#activity"}
+  Logs 14 days or 10,000 events, never tokens, headers, or bodies.
   :::
 ::
 
-::agent-only{skill="connections"}
+## Next
+
+- [Connect an account](/docs/connections/get-started)
+- [Configure providers](/docs/connections/configure)
+- [Read the server API](/docs/connections/server-api)
+
+::agent-only
 Use Connections when a person or application must connect a provider account with OAuth 2 or an API key, then call that provider through an explicit access policy.
 
 Connections require a Database and encryption key policy. Keep provider scopes and operation allowlists visible. A connected account is not automatically available to an Agent or route.

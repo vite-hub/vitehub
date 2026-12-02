@@ -131,7 +131,7 @@ Pick Queue for independent background jobs. Pick Schedule for clock triggers, or
 - [Read the Queue server API](/docs/queue/server-api)
 - [Compare Queue hosts](/docs/queue/hosts)
 
-::agent-only{skill="queue"}
+::agent-only
 Use Queue to send work to a consumer that can run after the request ends. Queue Definitions own consumer code, retries, and concurrency.
 
 Treat enqueue as a handoff. Make the job idempotent, keep payloads bounded, and choose retry behavior for the side effect. Queue configuration does not make a job exactly once.

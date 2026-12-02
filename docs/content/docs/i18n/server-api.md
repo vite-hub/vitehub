@@ -24,6 +24,12 @@ Each request gets its own locale. The server takes the first match of:
 
 A tag matches a configured locale with the same tag first, then with the same language. With `locales: ["en", "es", "pt-BR"]`, `es-MX` gets `es`, and `pt-PT` gets `pt-BR`. A tag with no match, such as `fr`, goes to the next step.
 
+## Cached pages and routes
+
+The server writes the locale that it picked to the `x-vitehub-locale` request header, over any value that the client sends. Nitro's default cache keys use that header, so routes with `swr` or `cache` and handlers from `defineCachedHandler()` keep a separate entry for each locale. A route rule that sets its own `cache.varies` gets the header too. If you pass `varies` to `defineCachedHandler()`, add `x-vitehub-locale` to it. If you supply a custom `getKey`, include the resolved locale in the key yourself.
+
+A response that reads the locale, translates a message, or comes from such a cache gets `Vary: cookie, accept-language`. If a CDN or platform ISR cache does not honor these `Vary` fields, configure it to key on the locale or bypass its cache for these routes.
+
 ## Translate in a route
 
 Call `t` in a route. You do not pass the event. Nitro 3 runs each request in an async context, and `t` reads the locale of the request that runs it. Code that a route calls, such as a function in `server/utils/`, also gets the locale of that request.

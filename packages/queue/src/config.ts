@@ -22,6 +22,9 @@ const knownDrivers = new Set(["cloudflare", "local", "postgres", "vercel"])
 /** The variable that overrides the connection of the postgres driver at runtime. */
 export const postgresQueueUrlVariable = "QUEUE_POSTGRES_URL"
 
+/** The variable that stops a server process of the postgres driver from running jobs. It still sends them. */
+export const queueWorkersVariable = "QUEUE_WORKERS"
+
 /** Default directory of the local driver, next to the KV `fs-lite` store in `.vitehub/data/kv`. */
 export const defaultLocalQueueBase = ".vitehub/data/queue"
 

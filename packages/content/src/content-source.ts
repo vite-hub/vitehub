@@ -7,6 +7,7 @@ import type { Source, SourceItem, SourceName, SourceRevision } from "@vite-hub/s
 
 import { withComarkFrontmatter } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
+import { addSourcePathLookup } from "./source-paths.ts"
 import { withContentSnapshot } from "./snapshots.ts"
 
 import type { ContentDocumentUrl, ContentMarkdownCopy } from "./documents.ts"
@@ -97,7 +98,7 @@ export interface ContentSourceReader {
   items(): Promise<ContentSourceItem[]>
 }
 
-export const parsedContentCacheVersion = 3
+export const parsedContentCacheVersion = 4
 
 function versionedContentCache(driver: CacheDriver): CacheDriver {
   const prefix = `vitehub-content-v${parsedContentCacheVersion}:`
@@ -456,6 +457,7 @@ export function createContentInstance(name: string, input: ContentSourceInput, o
   const source = commits ? getContentSourceFactory(adapted)?.create({ commits }) ?? adapted : adapted
   const cache = options.cache === false ? false : commits ? { ...options.cache, driver: memory() }
     : options.cache?.driver ? { ...options.cache, driver: versionedContentCache(options.cache.driver) } : options.cache
+  const sourceOptions = options
   const markdown = options.markdown
   const parsesFrontmatter = markdown?.registerDefaultPlugins !== false || markdown.plugins?.some(plugin => plugin.name === "frontmatter")
   options = {
@@ -471,7 +473,12 @@ export function createContentInstance(name: string, input: ContentSourceInput, o
   }
   const factory = getContentSourceFactory(source)
   const keys = () => contentSourceKeys(input)
-  if (!factory) return comarkContent(name, { ...options, source: snapshot ? withContentSnapshot(source, snapshot, keys) : source })
+  function create(source: ComarkContentSource | ParsedSource) {
+    const instance = comarkContent(name, { ...options, source })
+    addSourcePathLookup(instance, sourceOptions)
+    return instance
+  }
+  if (!factory) return create(snapshot ? withContentSnapshot(source, snapshot, keys) : source)
 
   // Each async load retains its own Source reader, including parsers that outlive a failed load.
   const loads = new AsyncLocalStorage<ComarkContentSource>()
@@ -501,7 +508,7 @@ export function createContentInstance(name: string, input: ContentSourceInput, o
     getItem: key => (loads.getStore() ?? currentSource).getItem(key),
     getItemRaw: key => (loads.getStore() ?? currentSource).getItemRaw(key),
   }
-  const instance = comarkContent(name, { ...options, source: snapshot ? withContentSnapshot(scopedSource, snapshot, keys) : commits ? commits.documents(scopedSource) : scopedSource })
+  const instance = create(snapshot ? withContentSnapshot(scopedSource, snapshot, keys) : commits ? commits.documents(scopedSource) : scopedSource)
   const init = instance.init.bind(instance)
   const refresh = instance.refresh.bind(instance)
   const get = instance.get.bind(instance)

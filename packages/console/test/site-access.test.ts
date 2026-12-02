@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({ db: undefined as unknown, user: null as { id: 
 
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
 vi.mock("vite-hub/auth/server", () => ({
+  checkAuthMember: async () => [undefined, undefined],
   withAuthorization: () => async () => Response.json({ message: "Unauthorized." }, { status: 401 }),
   withAnonymousAuthorization: (_authorize: unknown, handler: (request: Request, authorization: { user: { id: string } | null }) => Promise<Response>) => (request: Request) => handler(request, { user: state.user }),
 }))

@@ -1,5 +1,11 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 
+declare global {
+  namespace ViteHub {
+    interface AuthRegistry {}
+  }
+}
+
 /** Where a submission is in the owner's inbox. */
 export type FormStatus = "open" | "done" | "spam"
 
@@ -65,10 +71,30 @@ export interface FormNotify<TData> {
   email?: FormEmailNotify<TData>
 }
 
+/** The signed-in user of ViteHub Auth, with every field of the app's Auth Definition, such as `role`. */
+export type FormAuthUser = ViteHub.AuthRegistry extends { sessionResult: { user: infer TUser extends { id: string } } } ? TUser : Record<string, unknown> & { id: string }
+
+/** The Auth Session of the signed-in user. */
+export type FormAuthSession = ViteHub.AuthRegistry extends { sessionResult: { session: infer TSession extends object } } ? TSession : Record<string, unknown>
+
+/** The signed-in caller of a request, from ViteHub Auth. */
+export interface FormIdentity {
+  user: FormAuthUser
+  session: FormAuthSession
+}
+
+/** The input of `authorize`. A signed-out caller has `user` and `session` set to `null`. */
 export interface FormAuthorizeContext {
   request: Request
-  user: FormUser | null
+  user: FormAuthUser | null
+  session: FormAuthSession | null
 }
+
+/**
+ * Who may send a form. `true` requires sign-in. A callback decides each request, also for a signed-out caller: return
+ * `false` for 403 (401 when signed out), or a `Response` to answer with it.
+ */
+export type FormAuthorize = true | ((context: FormAuthorizeContext) => boolean | Response | Promise<boolean | Response>)
 
 export interface FormSubmitContext {
   request: Request
@@ -77,15 +103,15 @@ export interface FormSubmitContext {
 export interface DefineFormOptions<TSchema extends StandardSchemaV1> {
   /** Any Standard Schema with JSON output: plain objects, arrays, strings, finite numbers, booleans, or null. */
   schema: TSchema
-  /** Who may send. Default: anyone. */
-  authorize?: (context: FormAuthorizeContext) => boolean | Promise<boolean>
-  /** Default `{ limit: 5, window: "1m" }` for each sender address. `false` turns it off. */
-  rateLimit?: FormRateLimit | false
+  /** Who may send. Default: anyone. `true` requires sign-in with ViteHub Auth. */
+  authorize?: FormAuthorize
+  /** Default `{ limit: 5, window: "1m" }` for each sender address. `true` keeps the default. `false` turns it off. */
+  rateLimit?: FormRateLimit | boolean
   /**
    * A field that people leave empty and bots fill. A filled field gets a success answer and is not stored.
-   * Default `website`. `false` turns it off.
+   * Default `website`. `true` keeps the default. `false` turns it off.
    */
-  honeypot?: string | false
+  honeypot?: string | boolean
   /** Largest body in bytes. Default 64 KB. */
   maxBytes?: number
   /**
@@ -98,7 +124,9 @@ export interface DefineFormOptions<TSchema extends StandardSchemaV1> {
   notify?: FormNotify<StandardSchemaV1.InferOutput<TSchema>>
   /**
    * Runs after validation and before the submission is stored. Return a Response to answer with it and store nothing,
-   * for example a 404 when the reported page does not exist.
+   * for example a 404 when the reported page does not exist. For requests that accept JSON instead of HTML, h3
+   * `createError({ status })` and ViteHub errors answer with their status, such as 409 for `WORKSPACE_CONFLICT`.
+   * Other errors answer 500. For requests that accept HTML, the framework handles thrown errors.
    */
   onSubmit?: (submission: FormSubmission<StandardSchemaV1.InferOutput<TSchema>>, context: FormSubmitContext) => void | Response | Promise<void | Response>
 }
@@ -133,7 +161,8 @@ export interface FormEmailMessage {
 /** What a submission reads, writes, and sends. A framework integration passes them; tests pass fakes. */
 export interface FormServices {
   store?: FormsStore
-  identify?: (request: Request) => FormUser | null | Promise<FormUser | null>
+  /** Reads the caller from the bounded request. A `Response` stops the submission. */
+  identify?: (request: Request) => FormIdentity | Response | null | Promise<FormIdentity | Response | null>
   rateLimit?: (request: Request, key: string, policy: FormRateLimit) => Promise<FormRateLimitDecision>
   email?: (message: FormEmailMessage) => Promise<void>
   /** Keeps background work, such as a notification, alive after the response. */
