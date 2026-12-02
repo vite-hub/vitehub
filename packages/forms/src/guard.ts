@@ -1,4 +1,4 @@
-import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 
 import type { FormAnchor, FormRateLimit, FormRateLimitDecision } from "./types.ts"
 
@@ -82,7 +82,7 @@ function appPath(value: unknown, request: Request): string | null {
   const raw = typeof value === "string" ? value : request.headers.get("referer")
   if (!raw) return null
   try {
-    const origin = forwardedRequestOrigin(request)
+    const origin = applicationRequestOrigin(request)
     const url = new URL(raw, origin)
     if (url.origin !== origin) return null
     if (/(^|\.)(sent|error)$/.test(url.searchParams.get("form") ?? "")) url.searchParams.delete("form")
@@ -173,7 +173,7 @@ export async function guardRequest(request: Request, options: GuardRequestOption
   const kind = bodyKind(request)
   if (!kind) return [fail(415, "Send JSON or form data."), undefined]
   const origin = request.headers.get("origin")
-  if (origin && origin !== forwardedRequestOrigin(request) && !options.origins?.includes(origin)) return [fail(403, "This origin may not send this form."), undefined]
+  if (origin && origin !== applicationRequestOrigin(request) && !options.origins?.includes(origin)) return [fail(403, "This origin may not send this form."), undefined]
   const html = wantsPage(request, kind)
   const stop = (status: number, message: string, headers?: Record<string, string>): [Response, undefined] => [html ? back(request, appPath(undefined, request), "error", options.name) : fail(status, message, headers), undefined]
   const bytes = await readBytes(request, options.maxBytes ?? defaultMaxBytes)
