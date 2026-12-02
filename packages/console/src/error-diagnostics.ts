@@ -69,6 +69,11 @@ export const consoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Sign in again. For a token, connect again with a new one.",
       data: ({ status }: ConsoleMcpFailure) => ({ status }),
     },
+    CONSOLE_MCP_SIGN_IN_NOT_SAVED: {
+      why: ({ message }: ConsoleMcpFailure) => message,
+      fix: "Sign in to the MCP server again. The call may have run, so check its result on the server before you send it again.",
+      data: ({ status }: ConsoleMcpFailure) => ({ status }),
+    },
     CONSOLE_MCP_UNREACHABLE: {
       why: ({ message }: ConsoleMcpFailure) => message,
       fix: "Check that the server runs and that the URL is its Streamable HTTP endpoint, such as /mcp.",

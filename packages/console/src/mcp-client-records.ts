@@ -27,6 +27,8 @@ export interface StoredOAuth {
   /** When the tokens arrived, so `expires_in` becomes a date. */
   receivedAt?: number
   redirectUrl: string
+  /** A new id for each token write and each new sign-in. It stays when a failed refresh clears the tokens, so a retry can tell its own grant from a newer one. */
+  revision?: string
   tokens?: OAuthTokens
 }
 
@@ -80,6 +82,7 @@ const connectionSchema = z.object({
     discovery: z.custom<OAuthDiscoveryState>(value => value instanceof Object && typeof Reflect.get(value, "authorizationServerUrl") === "string").optional(),
     pending: z.object({ expiresAt: z.number(), prompt: z.literal("login").optional(), state: z.string(), url: optionalText, verifier: optionalText }).optional(),
     receivedAt: z.number().optional(),
+    revision: z.string().optional(),
     redirectUrl: z.string(),
     tokens: z.custom<OAuthTokens>(value => OAuthTokensSchema.safeParse(value).success).optional(),
   }).optional(),
