@@ -97,6 +97,8 @@ Use a fresh, isolated deployment. The test claims the owner and writes test acco
 3. In the shell that runs the test, set `VITEHUB_TEMPLATE_AGENT_CLAIM_CODE` to the unclaimed code (not the hash) and set `INBOX_WEBHOOK_SECRET` to the deployment's test secret. For a Cloudflare deployment, also set `VITEHUB_TEMPLATE_AGENT_BROWSER=1`.
 4. From the ViteHub repository root, run `node test/templates/run.mjs --template agent --url https://agent-test.example.com`.
 
+Run the URL smoke test on Cloudflare to verify that Browser Run returns page Markdown and blocks redirects to unlisted hosts. The repository's local Wrangler does not support Browser Run Quick Actions. `--mode cloudflare` checks the generated Browser binding and rejects unlisted URLs before navigation.
+
 ## Deploy
 
 Set `VITEHUB_SECRET` and `VITEHUB_ADMIN_CLAIM` on every host, then claim the owner on the deployed app.

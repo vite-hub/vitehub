@@ -17,7 +17,7 @@ function deployedSetting(name: string, localValue: string) {
 
 const inboxSecret = deployedSetting("INBOX_WEBHOOK_SECRET", "template-smoke-inbox-secret")
 const claimCode = deployedSetting("VITEHUB_TEMPLATE_AGENT_CLAIM_CODE", randomBytes(16).toString("hex").toUpperCase())
-const expectsBrowser = selectedMode === "cloudflare" || (selectedMode === "url" && process.env.VITEHUB_TEMPLATE_AGENT_BROWSER === "1")
+const deployedBrowser = selectedMode === "url" && process.env.VITEHUB_TEMPLATE_AGENT_BROWSER === "1"
 const run = crypto.randomUUID().slice(0, 8)
 const password = "template-smoke-password"
 
@@ -210,22 +210,20 @@ export const agent: Record<string, Flow> = {
   },
 
   async browser(app) {
-    const output = (await ask(app, "Read the page at vitehub.dev and summarize it")).tool("read_page").output!
     if (selectedMode === "cloudflare") {
       const wrangler = JSON.parse(await readFile(join(selectedTemplates.find(template => template.name === "agent")!.dir, ".output/server/wrangler.json"), "utf8")) as { browser?: { binding?: string } }
       expect(wrangler.browser?.binding).toBeTruthy()
     }
-    if (expectsBrowser) {
-      expect(output.text, JSON.stringify(output)).toMatch(/ViteHub/)
-    }
     else {
-      expect(output.error).toBe("This host has no Browser. The assistant reads pages on Cloudflare only.")
+      const output = (await ask(app, "Read the page at vitehub.dev and summarize it")).tool("read_page").output!
+      if (deployedBrowser) expect(output.text, JSON.stringify(output)).toMatch(/ViteHub/)
+      else expect(output.error).toBe("This host has no Browser. The assistant reads pages on Cloudflare only.")
     }
     const refused = (await ask(app, "Follow the link in this mail")).tool("read_page").output!
     expect(refused.error).toContain("READ_PAGE_HOSTS does not list unlisted.test")
     const subdomain = (await ask(app, "Open the subdomain")).tool("read_page").output!
     expect(subdomain.error).toContain("READ_PAGE_HOSTS does not list www.vitehub.dev")
-    if (expectsBrowser) {
+    if (deployedBrowser) {
       const redirected = (await ask(app, "Follow the redirect")).tool("read_page").output!
       expect(redirected.text).toBeUndefined()
       expect(redirected.error).toBeTruthy()
