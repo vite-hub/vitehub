@@ -1,0 +1,10 @@
+{
+  "hash": "a6536ea4212f5f2e",
+  "source": "Each new feedback message posts to FEEDBACK_WEBHOOK_URL, signed with FEEDBACK_WEBHOOK_SECRET.",
+  "text": "Cada mensaje nuevo se envía a FEEDBACK_WEBHOOK_URL, firmado con FEEDBACK_WEBHOOK_SECRET.",
+  "origin": "human",
+  "review": "edited",
+  "derived": "fresh",
+  "by": "maxi",
+  "updatedAt": "2026-11-28T15:08:47.910Z"
+}

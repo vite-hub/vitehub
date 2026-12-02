@@ -559,7 +559,7 @@ async function synthesizeWorkspaceFallbackFromEvidence(
   evidence: string[],
   usageCapture?: ReturnType<typeof createUsageCapture>,
 ) {
-  if (evidence.length === 0) return undefined
+  if (evidence.length === 0 || context.input.abortSignal?.aborted) return undefined
 
   const { generateText } = await loadAiSdk()
   const budgetLimits = context.executionBudget?.snapshot().limits

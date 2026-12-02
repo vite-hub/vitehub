@@ -5,6 +5,7 @@ import { messageDiagnostics } from "./message-diagnostics.ts"
 import { formatUnknownAgentMessage } from "./registry-error.ts"
 
 const agentTypeDiagnosticCodes = new Set([
+  "AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING",
   "AGENT_R1040",
   "AGENT_R1041",
   "AGENT_R1042",
@@ -4195,6 +4196,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ detail }: { detail: string }) => `The provider history could not be read: ${detail}`,
       fix: "Read `error.cause` for the provider error. Check the credentials of the Chat adapter of the Channel, then try again.",
     },
+    AGENT_CHANNELS_REFUSE_ALL_AUTHORS: {
+      why: ({ agent, capabilities }: { agent: string, capabilities: string }) => `The Agent ${agent} has chat Channels with ${capabilities}, which act with the owner's authority, but no access({ chat }) on those Channels. The affected Channels refuse every author.`,
+      fix: "Add `access({ chat: { resolve } })` as the first Agent Capability. Return `false` for authors that may not use the Agent, for example `resolve: ({ invoker }) => invoker?.id === 'slack:U0123456789'` for a Slack owner.",
+    },
     AGENT_CHANNELS_THREAD_UNKNOWN: {
       why: ({ thread }: { thread: string }) => `The Channel has no Invocation and no transcript for the thread ${thread}.`,
       fix: "Run `vitehub channels threads <agent> <channel>` to see the threads of the Channel.",
@@ -4807,6 +4812,10 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_RESUMABLE_CHAT_STREAM_FAILED: {
       why: "[vitehub] The resumable web chat stream with `scope: \"shared\"` failed before it started. The request that claimed it on another instance or tab failed first.",
       fix: "Read the error of the first request in the logs of the instance that ran it, fix that error, then send the message again.",
+    },
+    AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING: {
+      why: "[vitehub] A resumable web chat route keys each stream on the `submissionId` of one user action, such as a send, a regenerate, an edit or an approval. This request has no `submissionId`.",
+      fix: "Use `useChat()` from `vite-hub/agent/vue`. A custom client sends a new `submissionId` in the POST body or `x-vitehub-submission-id` header for each user action, reuses it on retries, and sends it in the `submissionId` query parameter of the DELETE that stops it.",
     },
     AGENT_ROUTE_NOT_STATIC: {
       why: ({ label }: { label: string }) => `[vitehub] Agent ${label} requires a static route path.`,
