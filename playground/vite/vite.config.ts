@@ -130,10 +130,10 @@ export default defineConfig(async ({ mode }) => {
       ...baseConfig,
       plugins: [hubEnv({
         define: {
-          __VITEHUB_PLAYGROUND_ENV__: env({ default: "enabled", mode: "build" }),
+          __VITEHUB_PLAYGROUND_ENV__: env({ default: "enabled" }),
         },
         public: {
-          appName: env({ default: "Vite playground", mode: "build" }),
+          appName: env({ default: "Vite playground" }),
         },
       })],
     }

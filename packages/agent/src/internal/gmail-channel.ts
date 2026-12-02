@@ -6,15 +6,19 @@ import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { acquireChannelStateLock } from "./channel-state.ts"
 import { redactCredentialText } from "./credential-redaction.ts"
+import type { agentEnvIdentity } from "./env-identity.ts"
 import { decodeText } from "./windows-1252.ts"
 import { isRuntimeRecord } from "./runtime-type.ts"
 
+import type { AgentConnectionClient } from "../capabilities/connection.ts"
 import type { ReplayChannelResult } from "../channel-replay.ts"
-import type { AgentChannelHistoryCollection, AgentChannelHistoryQuery, AgentChannelStateBinding } from "../types.ts"
+import type { AgentCallbackContext, AgentChannelHistoryCollection, AgentChannelHistoryQuery, AgentChannelStateBinding, AgentHostIdentity } from "../types.ts"
 import type { AgentChannelSkippedMessage, AgentChannelStatus } from "./channel-status.ts"
 import type { AgentChannelSyncPlan, AgentChannelSyncProvider } from "./channel-sync.ts"
 
 const gmailApiBaseUrl = "https://gmail.googleapis.com/gmail/v1/users/me/"
+type GmailConnectionHistoryFactory = (context: AgentCallbackContext & { [agentEnvIdentity]: AgentHostIdentity }) => AgentChannelHistoryCollection<GmailMessage>
+export const gmailConnectionHistory: WeakMap<AgentChannelHistoryCollection, GmailConnectionHistoryFactory> = new WeakMap()
 const googleTokenUrl = "https://oauth2.googleapis.com/token"
 const googleCertsUrl = "https://www.googleapis.com/oauth2/v3/certs"
 const googleIssuers = new Set(["https://accounts.google.com", "accounts.google.com"])
@@ -387,9 +391,47 @@ export function gmailClientFromSettings(settings: GmailSettings, fetchImpl?: typ
   const { clientId, clientSecret, refreshToken } = settings
   if (!clientId || !clientSecret || !refreshToken) {
     const missing = (["clientId", "clientSecret", "refreshToken"] as const).filter(key => !settings[key]).map(key => gmailEnvNames[key])
-    throw agentDiagnostics.AGENT_R0937({ message: `[vitehub] The Gmail Channel needs Google OAuth credentials. Set ${missing.join(", ")}, declare them in Server Env gmail, or pass gmail({ client }).` })
+    throw agentDiagnostics.AGENT_R0937({ message: `[vitehub] The Gmail Channel needs Google OAuth credentials. Set ${missing.join(", ")}, declare them in Server Env gmail, or pass gmail({ connection }) or gmail({ client }).` })
   }
   return createGmailOAuthClient({ clientId, clientSecret, refreshToken }, fetchImpl)
+}
+
+const connectionErrorStatus: Readonly<Record<string, number>> = {
+  CONNECTIONS_APPROVAL_REQUIRED: 403,
+  CONNECTIONS_DENIED: 403,
+  CONNECTIONS_NEEDS_RECONNECT: 401,
+  CONNECTIONS_NOT_CONNECTED: 401,
+  CONNECTIONS_ORIGIN_NOT_ALLOWED: 403,
+}
+
+const connectionErrorSchema = v.object({ code: v.pipe(v.string(), v.startsWith("CONNECTIONS_")), message: v.string() })
+
+/**
+ * Gmail client that calls Gmail REST through a Connection, which holds the Google grant and checks the access of the
+ * Agent. A Connection error becomes `AGENT_GMAIL_CONNECTION_FAILED` with the HTTP status it stands for, and a Gmail error
+ * answer becomes `AGENT_GMAIL_REQUEST_FAILED`, as with the OAuth client.
+ */
+export function createGmailConnectionClient(connection: Pick<AgentConnectionClient, "fetch">, name: string): GmailClient {
+  return async (request) => {
+    const label = `Gmail ${request.method} ${request.path.split("?")[0]}`
+    let response: Response
+    try {
+      response = await connection.fetch(requestUrl(request), {
+        ...(request.body ? { body: JSON.stringify(request.body), headers: { "content-type": "application/json" } } : {}),
+        method: request.method,
+        signal: withTimeout(),
+      })
+    }
+    catch (error) {
+      const parsed = v.safeParse(connectionErrorSchema, error)
+      if (!parsed.success) throw error
+      const status = connectionErrorStatus[parsed.output.code] ?? 503
+      throw Object.assign(agentDiagnostics.AGENT_GMAIL_CONNECTION_FAILED({ cause: error, connection: name, detail: parsed.output.message, request: label }), { status })
+    }
+    const body = await responseJson(response)
+    if (!response.ok) throw gmailRequestError(label, response.status, googleErrorMessage(body))
+    return body
+  }
 }
 
 async function gmailRequest<TSchema extends v.GenericSchema>(client: GmailClient, schema: TSchema, request: GmailRequest): Promise<v.InferOutput<TSchema>> {
@@ -1042,7 +1084,7 @@ function failureText(error: unknown): string {
 
 /** Authentication and rate limit errors concern the account, not the message, so they do not count as attempts. */
 function isMessageFailure(error: unknown): boolean {
-  if (isRuntimeDiagnostic(error) && error.code === "AGENT_GMAIL_OAUTH_REFRESH_FAILED") return false
+  if (isRuntimeDiagnostic(error) && (error.code === "AGENT_GMAIL_OAUTH_REFRESH_FAILED" || error.code === "AGENT_GMAIL_CONNECTION_FAILED")) return false
   const status = gmailErrorStatus(error)
   return status !== 401 && status !== 403 && status !== 429
 }

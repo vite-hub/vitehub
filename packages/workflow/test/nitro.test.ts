@@ -172,6 +172,30 @@ it.each([false, true])("preserves Nitro's Wrangler config while cleaning standal
   }
 })
 
+it("exports and binds the concurrency Durable Object from a Cloudflare Nitro entry", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-nitro-concurrency-"))
+  try {
+    const workflowsDir = join(rootDir, "server", "workflows")
+    await mkdir(workflowsDir, { recursive: true })
+    await writeFile(join(workflowsDir, "review.ts"), "export default defineWorkflow({ concurrency: 3, handler: async () => 'reviewed' })\n")
+
+    const nitro = await createCloudflareWorkflowNitroConfig({ nitro: { preset: "cloudflare-module" }, rootDir, workflow: {} })
+    // SAFETY: Cloudflare configuration creation above installs the Wrangler configuration.
+    expect((nitro.cloudflare as { wrangler: Record<string, unknown> }).wrangler).toMatchObject({
+      durable_objects: { bindings: [{ class_name: "ViteHubWorkflowConcurrency", name: "VITEHUB_WORKFLOW_CONCURRENCY" }] },
+      migrations: [{ new_sqlite_classes: ["ViteHubWorkflowConcurrency"], tag: "vitehub-workflow-concurrency-v1" }],
+    })
+    // SAFETY: Cloudflare configuration creation above installs the Rollup plugins array.
+    const plugin = (nitro.rollupConfig as { plugins: Array<Record<string, any>> }).plugins
+      .find(candidate => candidate.name === "vitehub-workflow-cloudflare-exports")!
+    const moduleId = plugin.resolveId.handler("virtual:vitehub-workflow-cloudflare-exports")
+    expect(plugin.load.handler(moduleId)).toContain(`export { ViteHubWorkflowConcurrency } from ${JSON.stringify(workflowRuntimeModule("cloudflare-concurrency"))}`)
+  }
+  finally {
+    await rm(rootDir, { force: true, recursive: true })
+  }
+})
+
 it("keeps the Nitro Cloudflare middleware after staged Workflow artifacts are published", async () => {
   const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-nitro-publish-"))
   try {

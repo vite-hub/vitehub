@@ -16,14 +16,14 @@ const services: Record<OptionalService, { label: string, ownerPlugin: string, fi
     ownerPlugin: "@vite-hub/browser/vite",
     fix: plan => plan.services.browser.supported
       ? "Set `browser: true` in vitehub()."
-      : "Deploy with the Cloudflare host and set `browser: true` in vitehub().",
+      : "Set `browser: true` in vitehub() and set `BROWSER_CDP_URL` where the server runs, or deploy with the Cloudflare host.",
   },
   realtime: {
     label: "Realtime",
     ownerPlugin: "@vite-hub/realtime/vite",
     fix: plan => plan.services.realtime.supported
       ? "Set `realtime: true` in vitehub()."
-      : "Deploy with the Cloudflare host and set `realtime: true` in vitehub().",
+      : "Deploy with the Cloudflare, Node, or Vercel host and set `realtime: true` in vitehub().",
   },
 }
 

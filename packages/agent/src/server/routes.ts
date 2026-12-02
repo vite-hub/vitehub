@@ -1,6 +1,6 @@
 import { releaseReconcileRun } from "../internal/github-reconcile-branch.ts"
 import { formatChannelCitationMessage, formatChannelCitationStream, formatChannelCitationText, transformChannelTextStream } from "../internal/channel-citations.ts"
-import { isChannelSimulated, isSimulatedChatAdapter } from "../internal/channel-simulation.ts"
+import { isChannelSimulated, isSimulatedChatAdapter, simulatedChatUserId } from "../internal/channel-simulation.ts"
 import { agentRecoverySweepGraceMs, startAgentRecoverySweep, type AgentRecoverySweep } from "./recovery-sweep.ts"
 import { isDurableAgentState, requireAtomicAgentStateLock, type AgentStateCacheMutation, type AtomicAgentStateLockAdapter } from "../internal/state-lock.ts"
 import { parseStandardSchema } from "@vite-hub/internal/http-request"
@@ -20,7 +20,7 @@ import { awaitAgentInvocationResult } from "../agent-invocation.ts"
 import type { AgentInvocationController } from "../agent-invocation.ts"
 import { appendLatestFinalText, hasTraceableStreamResult, isAsyncIterable, streamAgentOutputToEvents } from "../agent-output.ts"
 import { toAgentPublicError } from "../agent-error.ts"
-import { getAccessCapabilityOptions } from "../capabilities/access.ts"
+import { getAccessCapabilityOptions, holdsChannelAuthority } from "../capabilities/access.ts"
 import { assertChatDeliveryOptions, CHAT_FINISH_EXTENSION_CONTEXT_KEY, getChatCapabilityOptions, resolveChatErrorFallbackText } from "../chat-trigger.ts"
 import {
   chatMessageHookArgs,
@@ -35,7 +35,7 @@ import {
   uiMessagesToAgentMessages,
   withDriverTriggerHistoryDefaults,
 } from "../chat-message-input.ts"
-import { channelDeliveryFinishEffectsContextKey, normalizeCapabilities } from "../capability-runtime.ts"
+import { baseAgentCapabilitiesResolver, channelDeliveryFinishEffectsContextKey, normalizeCapabilities } from "../capability-runtime.ts"
 import { deliveryArtifactAttachments } from "../delivery-artifacts.ts"
 import { createAgentInvocationContextStore } from "../invocation-context.ts"
 import { withAgentInvocationResponseOwner } from "../internal/agent-invocation-response-owner.ts"
@@ -75,7 +75,7 @@ import {
 } from "../internal/channel-state.ts"
 import type { ReplayChannelResult } from "../channel-replay.ts"
 import type { ResolvedAgentTriggerInvocation } from "../trigger-runtime.ts"
-import { agentHttpError, toHttpErrorResponse, type AgentHttpError } from "../http-error.ts"
+import { agentHttpError, toHttpErrorResponse, withHttpStatus, type AgentHttpError } from "../http-error.ts"
 import { isWorkflowRun } from "../http-response.ts"
 import { messageChannelStateContextKey } from "../internal/channels.ts"
 import { acceptChannelFormAnswer, channelFormsOf, registerChannelForms } from "../internal/channel-forms.ts"
@@ -84,7 +84,7 @@ import { chatFinalReplyContextKey, chatFinishDeliveryRegistrarKey, chatFinishDir
 import type { ChatOmittedAttachment } from "../internal/input-attachments.ts"
 import type { ChatFinalReplyMode, ChatFinishDeliveryCallback, ChatFinishDeliveryCapture, ChatFinishDeliveryRegistrar } from "../internal/chat-finish-delivery.ts"
 import { createAgentChatApprovalCustody, resolveAgentChatApprovalTtl, withAgentChatApprovalGrant } from "../internal/chat-approvals.ts"
-import { agentChatInvocationIdHeader, defaultAgentWebhookRoute, resolveAgentRoutePath } from "../internal/routes.ts"
+import { agentChatInvocationIdHeader, agentChatSubmissionIdHeader, defaultAgentWebhookRoute, resolveAgentRoutePath } from "../internal/routes.ts"
 import { interruptedChatRetrySuffix, isChatReplyTargetId } from "../internal/chat-reply.ts"
 import { requireAtomicAgentStateQueue } from "../internal/state-queue.ts"
 import { isAmbiguousAgentWorkflowStartFailure } from "../internal/workflow-start.ts"
@@ -224,7 +224,8 @@ export interface AgentChannelWebhookRouteHandler {
    */
   declaredPathMatcher(request: Request, options?: AgentChannelWebhookRouteOptions): Promise<(pathname: string) => boolean>
   /** The Channels of the Agent that receive webhooks, with how long each keeps its history. For a trusted caller, such as the Console. */
-  channels(request: Request, options?: AgentChannelWebhookRouteOptions): Promise<AgentChannelInfo[]>
+  channels(request: Request, options?: AgentChannelWebhookRouteOptions, channel?: string): Promise<AgentChannelInfo[]>
+  channelIds(request: Request, options?: AgentChannelWebhookRouteOptions): Promise<string[]>
   /**
    * Read one thread of a Channel as a conversation: the provider messages, the durable transcripts, and the Invocations
    * that answered, stitched in time order. It checks nothing about the caller, so only trusted code may call it, but
@@ -363,6 +364,7 @@ export interface AgentChannelChatRouteInputOptions {
 export interface AgentChannelChatRouteResumableRequestBody {
   id: string
   messageId?: string
+  submissionId?: string
 }
 
 export interface AgentChannelChatRouteResumableContext<
@@ -620,12 +622,13 @@ async function resolveWebhookSecret(
   return value
 }
 
-function getAgentCapabilities(agent: unknown): AgentCapabilityDefinition[] {
+function getAgentCapabilities(agent: unknown, channelId?: string): AgentCapabilityDefinition[] {
   if (!isRecord(agent)) return []
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-  const definition = agent as AgentDefinitionWithCapabilities
+  const definition = agent as AgentDefinitionWithCapabilities & Pick<AgentDefinition, "channels">
   const capabilities = definition.capabilities || definition.__vitehubWorkspaceAgentOptions?.capabilities
-  return normalizeCapabilities(Array.isArray(capabilities) ? capabilities : undefined)
+  const channelCapabilities = channelId ? definition.channels?.[channelId]?.capabilities : undefined
+  return normalizeCapabilities([...(Array.isArray(capabilities) ? capabilities : []), ...(channelCapabilities || [])])
 }
 
 // The Driver kind that defineAgent() stores on each Agent Definition.
@@ -5879,6 +5882,7 @@ async function isChatMessageAuthorized(
   message: ChatSdkMessage,
   input: AgentRunInput,
   run: AgentRunMetadata | undefined,
+  simulated: boolean,
   messageContext?: MessageContext,
 ): Promise<AgentInvoker | undefined> {
   const invocationContext = createAgentInvocationContextStore(input.context)
@@ -5892,14 +5896,18 @@ async function isChatMessageAuthorized(
     run,
   )
   if (derivedInvoker) markDerivedChatTriggerInvoker(invoker, derivedInvoker)
-  for (const accessOptions of getAccessCapabilityOptions(getAgentCapabilities(agent))) {
-    if (!accessOptions.chat) continue
-    const result = await accessOptions.chat.resolve({
+  const capabilities = getAgentCapabilities(agent, run?.channelId || registration.channelId)
+  const chatAccess = getAccessCapabilityOptions(capabilities).flatMap(options => options.chat ? [options.chat] : [])
+  const resolvesCapabilities = isRecord(agent) && typeof Reflect.get(agent, baseAgentCapabilitiesResolver) === "function"
+  if (!chatAccess.length && (resolvesCapabilities || holdsChannelAuthority(capabilities))) return
+  for (const chat of chatAccess) {
+    const result = await chat.resolve({
       ...context,
       invoker,
       input: accessChatInput(thread, message, messageContext),
       provider: chatRegistrationOrigin(registration),
       request: context.request,
+      simulated,
       webhook: registration,
     })
     if (result === false) return
@@ -6037,6 +6045,7 @@ async function admitChatSdkMessage(
   options: AgentChatOptions | undefined,
   delivery: AgentChannelDeliveryTracker,
   state: { keyPrefix: string; state: StateAdapter },
+  simulated: boolean,
   messageContext?: MessageContext,
   historyThroughCurrent = false,
   inlineKey?: string,
@@ -6069,7 +6078,7 @@ async function admitChatSdkMessage(
     createChatMessageTriggerInput(options || {}, input).input,
     input.run,
   )
-  const invoker = await isChatMessageAuthorized(agent, context, registration, thread, message, authorizationInput, input.run, messageContext)
+  const invoker = await isChatMessageAuthorized(agent, context, registration, thread, message, authorizationInput, input.run, simulated, messageContext)
   if (!invoker) {
     await recordChannelDeliveryEvidence(delivery, { reason: "unauthorized", type: "rejected" })
     return
@@ -6476,6 +6485,7 @@ async function handleChatSdkMessage(
   deliveryKind: AgentMessageDeliveryKind,
   options: AgentChatOptions | undefined,
   state: { keyPrefix: string; state: StateAdapter; workflowCustodySupported?: boolean; reconciliationWaitUntil?: AgentWaitUntil },
+  simulated: boolean,
     messageContext?: MessageContext,
     maximumInvocationDeadline?: number,
     historyThroughCurrent = false,
@@ -6518,7 +6528,7 @@ async function handleChatSdkMessage(
   try {
     if (inlineScope) inlineKey = `${await resolveWebhookStateBackendId(state.state)}:${inlineScope}`
     const admission = admitted || await admitChatSdkMessage(
-      agent, context, registration, thread, message, deliveryKind, options, delivery, state,
+      agent, context, registration, thread, message, deliveryKind, options, delivery, state, simulated,
       messageContext, historyThroughCurrent, inlineKey,
     )
     if (!admission) return
@@ -6658,7 +6668,7 @@ async function handleChatSdkMessage(
                     await recordChannelDeliveryEvidence(delivery, { error: channelDeliveryError(error), type: "failed" })
                     return
                   }
-                  await handleChatSdkMessage(agent, context, registration, sourceThread, message, deliveryKind, options, state, messageContext, maximumInvocationDeadline, true, durableSteerScope)
+                  await handleChatSdkMessage(agent, context, registration, sourceThread, message, deliveryKind, options, state, simulated, messageContext, maximumInvocationDeadline, true, durableSteerScope)
                 })()
                 fallbacks.set(deliveryId, fallback)
               }
@@ -7635,6 +7645,7 @@ async function handleChatSdkMessages(
   messageContext?: MessageContext,
   maximumInvocationDeadline?: number,
 ): Promise<void> {
+  const simulated = isSimulatedChatAdapter(adapter)
   const serial = chatSdkOption<string>(options, "concurrency") === "serial"
   const durableSteerScope = chatSdkOption<string>(options, "concurrency") === "steer" ? await chatSdkLockKey(adapter, thread.id, options) : undefined
   const burst = chatSteerBurst(options) !== undefined
@@ -7700,7 +7711,7 @@ async function handleChatSdkMessages(
           const admission = await admitChatSdkMessage(
             agent, withAgentChannelDelivery(context, admittedDelivery), registration,
             observeChatThread(queuedThread, admittedDelivery), queuedMessage, deliveryKind,
-            options, admittedDelivery, state, undefined, true,
+            options, admittedDelivery, state, simulated, undefined, true,
           )
           if (!admission) continue
           accepted.push({ message: queuedMessage, thread: queuedThread, delivery: admittedDelivery, kind: deliveryKind, admission })
@@ -7717,6 +7728,7 @@ async function handleChatSdkMessages(
           deliveryKind,
           options,
           state,
+          simulated,
           individualMessages ? undefined : messageContext,
           maximumInvocationDeadline,
           individualMessages,
@@ -7749,6 +7761,7 @@ async function handleChatSdkMessages(
         latest.kind,
         options,
         state,
+        simulated,
         { skipped: accepted.slice(0, -1).map(item => item.message), totalSinceLastHandler: accepted.length },
         maximumInvocationDeadline,
         !burst,
@@ -8933,6 +8946,7 @@ export type AgentChannelChatRouteBody = {
   messages?: unknown
   run?: unknown
   session?: unknown
+  submissionId?: string
   timeout?: unknown
   trigger?: string
   triggerHistory?: AgentChatMessageTriggerInput["triggerHistory"]
@@ -8983,6 +8997,13 @@ function optionalBodyString(value: unknown, label: string): string | undefined {
   if (typeof value !== "string") throw createRouteBodyError(`${label} must be a string when provided.`)
   const trimmed = value.trim()
   return trimmed || undefined
+}
+
+function requireChatSubmissionId(value: unknown): string {
+  const id = optionalBodyString(value, "submissionId")
+  if (!id) throw withHttpStatus(agentDiagnostics.AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING(), 400)
+  if (!/^[!-~]+$/.test(id)) throw createRouteBodyError("submissionId must contain only visible ASCII characters without spaces.")
+  return id
 }
 
 function validateAgentChannelChatRouteBody(body: AgentChannelChatRouteBody): AgentChannelChatRouteBody & { messages: UIMessage[] } {
@@ -9116,11 +9137,62 @@ function agentChatFetchErrorResponse(error: unknown): Response {
   return toHttpErrorResponse(error, isAgentTypeDiagnostic(error) ? 400 : 500)!
 }
 
+function cancelChatRunWithClient(request: Request): { signal: AbortSignal, track(response: Response): Response } {
+  const run = new AbortController()
+  let settled = false
+  const cancel = (reason: unknown) => {
+    if (settled) return
+    settled = true
+    request.signal.removeEventListener("abort", onRequestAbort)
+    run.abort(reason ?? new DOMException("The web chat client stopped reading the reply.", "AbortError"))
+  }
+  const onRequestAbort = () => cancel(request.signal.reason)
+  if (request.signal.aborted) onRequestAbort()
+  else request.signal.addEventListener("abort", onRequestAbort, { once: true })
+  const finish = () => {
+    settled = true
+    request.signal.removeEventListener("abort", onRequestAbort)
+  }
+  return {
+    signal: run.signal,
+    track(response) {
+      if (!response.body) {
+        finish()
+        return response
+      }
+      const reader = response.body.getReader()
+      return new Response(new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const chunk = await reader.read()
+            if (!chunk.done) return controller.enqueue(chunk.value)
+            finish()
+            controller.close()
+          }
+          catch (error) {
+            finish()
+            controller.error(error)
+          }
+        },
+        async cancel(reason) {
+          cancel(reason)
+          await reader.cancel(reason).catch(() => undefined)
+        },
+      }), {
+        headers: response.headers,
+        status: response.status,
+        statusText: response.statusText,
+      })
+    },
+  }
+}
+
 export function createChannelChatRouteHandler(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
   options: AgentChannelChatRouteHandlerOptions = {},
 ): AgentChannelChatRouteHandler {
   const routeOptions = resolveAgentChannelChatRouteHandlerOptions(agent, options)
+  const processResumable = routeOptions.resumable?.scope === "process"
   const resumableCustody = routeOptions.resumable
     ? createResumableChatCustody<AgentChannelChatRouteResumableContext>(routeOptions.resumable, {
         journal: () => isRecord(agent) ? agent.invocations : undefined,
@@ -9138,11 +9210,8 @@ export function createChannelChatRouteHandler(
         const searchParams = new URL(request.url).searchParams
         const id = optionalBodyString(searchParams.get("id") || undefined, "id")
         if (!id) throw createRouteBodyError("Resumable agent chat requires an id query parameter.")
-        const messageId = optionalBodyString(searchParams.get("messageId") || undefined, "messageId")
-        if (request.method === "DELETE" && !messageId) {
-          throw createRouteBodyError("Cancelling resumable agent chat requires a messageId query parameter.")
-        }
-        const body = { id, ...(messageId ? { messageId } : {}) }
+        const submissionId = optionalBodyString(searchParams.get("submissionId") || undefined, "submissionId")
+        const body = { id, ...(submissionId ? { submissionId } : {}) }
         const agentIdentity = routeAgentIdentity(handlerOptions)
         const agentName = agentIdentity?.name || "agent"
         const auth = await routeOptions.admission?.authenticate?.({
@@ -9170,7 +9239,7 @@ export function createChannelChatRouteHandler(
           },
         )
         if (request.method === "DELETE") {
-          await session.stop(messageId!)
+          await session.stop(requireChatSubmissionId(submissionId))
           return new Response(null, { status: 204 })
         }
         return await session.latest() || new Response(null, { status: 204 })
@@ -9189,6 +9258,9 @@ export function createChannelChatRouteHandler(
       })
       if (auth === false) throw createRouteError(401, "Agent chat route request was not admitted.")
       const body = await parseAgentChannelChatRouteAdmissionBody(parsed.body, routeOptions.admission?.body)
+      const submissionId = resumableCustody
+        ? requireChatSubmissionId(request.headers.get(agentChatSubmissionIdHeader) ?? parsed.body.submissionId)
+        : undefined
       let context = createRuntimeContext(
         createRuntimeRequest(request, captured.bytes),
         undefined,
@@ -9225,18 +9297,31 @@ export function createChannelChatRouteHandler(
             chatId: optionalBodyString(body.id, "id") || "default",
           })
         : undefined
-      const admittedInput = mergeAgentChannelChatRouteInput(trustedInput, await routeOptions.admission?.context?.(inputContext))
-      let triggerInput = mergeAgentChannelChatRouteInput(admittedInput, await routeOptions.mapInput?.({ ...inputContext, input: admittedInput }))
-      triggerInput = { ...triggerInput, currentMessage }
-      if (resumableSession) {
-        const claim = await resumableSession.claim(resumableMessageId || "default")
+      if (processResumable && resumableSession && submissionId) {
+        const claim = await resumableSession.claim(submissionId)
         if (claim.kind === "existing") return await claim.response
         resumableClaim = claim
-        if (claim.signal) {
-          triggerInput = {
-            ...triggerInput,
-            abortSignal: triggerInput.abortSignal ? AbortSignal.any([triggerInput.abortSignal, claim.signal]) : claim.signal,
-          }
+      }
+      const admittedInput = mergeAgentChannelChatRouteInput(trustedInput, await routeOptions.admission?.context?.(inputContext))
+      let triggerInput = mergeAgentChannelChatRouteInput(admittedInput, await routeOptions.mapInput?.({ ...inputContext, input: admittedInput }))
+      if (processResumable) resumableClaim?.signal?.throwIfAborted()
+      triggerInput = { ...triggerInput, currentMessage }
+      const runCancellation = resumableSession ? undefined : cancelChatRunWithClient(request)
+      if (runCancellation) {
+        triggerInput = {
+          ...triggerInput,
+          abortSignal: triggerInput.abortSignal ? AbortSignal.any([triggerInput.abortSignal, runCancellation.signal]) : runCancellation.signal,
+        }
+      }
+      if (resumableSession && submissionId && !resumableClaim) {
+        const claim = await resumableSession.claim(submissionId)
+        if (claim.kind === "existing") return await claim.response
+        resumableClaim = claim
+      }
+      if (resumableClaim?.signal) {
+        triggerInput = {
+          ...triggerInput,
+          abortSignal: triggerInput.abortSignal ? AbortSignal.any([triggerInput.abortSignal, resumableClaim.signal]) : resumableClaim.signal,
         }
       }
       const chatOptions = getChannelChatOptions(agent, routeOptions.channelId, getAgentChatOptions(agent)) || {}
@@ -9343,6 +9428,7 @@ export function createChannelChatRouteHandler(
         type: "invocation.started",
         runId: triggerInput.run?.runId,
       })
+      if (processResumable) resumableClaim?.signal?.throwIfAborted()
       let result = await runWithRuntimeCloudflareEnv(
         context,
         async () =>
@@ -9356,9 +9442,10 @@ export function createChannelChatRouteHandler(
       if (triggerInput.run?.runId) {
         response = withAgentChatInvocationId(response, await agentInvocationId(triggerInput.run.runId, agentName))
       }
-      if (!resumableClaim) return response
+      if (!resumableClaim) return runCancellation ? runCancellation.track(response) : response
       return await resumableClaim.complete(response, {
         messageId: resumableMessageId,
+        submissionId,
         runId: triggerInput.run?.runId,
         waitUntil: promise => context.waitUntil(promise),
       })
@@ -9369,6 +9456,7 @@ export function createChannelChatRouteHandler(
           error: channelDeliveryError(error),
         })
       }
+      if (processResumable && resumableClaim?.signal?.aborted) return new Response(null, { status: 204 })
       return agentChatFetchErrorResponse(error)
     }
   }
@@ -9813,7 +9901,9 @@ async function simulatedChannelPageResponse(
   const channelId = match?.registration.channelId
   const channel = channelId ? channels[channelId] : undefined
   if (!match || !channelId || !isRuntimeRecord(channel) || typeof channel.kind !== "string" || !isChannelSimulated(channel.kind)) return undefined
-  const { renderChannelSimulatorPage } = await import("../internal/channel-simulator/page.ts")
+  const { isSimulatorPlatform, renderSimulatorPage } = await import("@vite-hub/channels/simulator")
+  const platform = channel.kind
+  if (!isSimulatorPlatform(platform)) return undefined
   const route = new URL(request.url).pathname
   // The other Channels share the route and differ in the webhook selector. Declared paths and aliases need not share
   // that shape, so they link only themselves.
@@ -9825,12 +9915,12 @@ async function simulatedChannelPageResponse(
     ? []
     : simulatedChannels(agent).flatMap(channel => {
         const registration = registrations.find(match => match.registration.channelId === channel.id)?.registration
-        return registration ? [{ ...channel, route: [...segments.slice(0, index), encodeURIComponent(registration.id || registration.provider), ...segments.slice(index + 1)].join("/") }] : []
+        if (!registration || !isSimulatorPlatform(channel.kind)) return []
+        const href = [...segments.slice(0, index), encodeURIComponent(registration.id || registration.provider), ...segments.slice(index + 1)].join("/")
+        return [{ current: channel.id === channelId, href, name: channel.id === channel.kind ? undefined : channel.id, platform: channel.kind }]
       })
-  const page = renderChannelSimulatorPage(channel.kind, { agent: routeAgentIdentity(options)?.name || "agent", channel: channelId, channels: links, route })
-  return page === undefined
-    ? undefined
-    : new Response(page, { headers: { "cache-control": "no-store", "content-type": "text/html; charset=utf-8" } })
+  const page = renderSimulatorPage({ agent: routeAgentIdentity(options)?.name || "agent", links, platform, route, user: simulatedChatUserId })
+  return new Response(page, { headers: { "cache-control": "no-store", "content-type": "text/html; charset=utf-8" } })
 }
 
 export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRouteRuntimeContext>): AgentChannelWebhookRouteHandler {
@@ -10273,7 +10363,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
           }
           const executionAgent: AgentInput<ViteAgentRouteRuntimeContext> = prepared.agent ?? agent
           const runInput = prepared.input
-          const runContext = withAgentChannelDelivery(
+          const deliveryRunContext = withAgentChannelDelivery(
             createRuntimeContext(
               request,
               invocation.run,
@@ -10285,6 +10375,9 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             ),
             channelDelivery,
           )
+          const runContext = deliveryClaimKey
+            ? { ...deliveryRunContext, [queuedAgentInvocation]: { reopenFailed: true, retryPending: false } }
+            : deliveryRunContext
           await recordChannelDeliveryEvidence(channelDelivery, {
             type: "accepted",
             runId: invocation.run?.runId,
@@ -10306,6 +10399,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
           })
           const task = dispatchGate.then(async (accepted) => {
             if (!accepted) return
+            let ran = false
             try {
               let durableHandoff = false
               await runWithRuntimeCloudflareEnv(runContext, async () => {
@@ -10338,8 +10432,10 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
                     } as never,
                   )
                   if (!isWorkflowRun(result) || result.status === "completed") {
+                    ran = true
                     await runContext.flushWaitUntil?.()
                   } else if (result.status === "queued" || result.status === "running") {
+                    ran = true
                     durableHandoff = true
                     await recordChannelDeliveryEvidence(channelDelivery, {
                       type: "queued",
@@ -10363,6 +10459,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
               })
             } catch (error) {
               await releaseAgentChannelStateCommit(stateCommit)
+              if (!ran && deliveryClaimKey && webhookState) await webhookState.state.delete(deliveryClaimKey)
               await settleChannelDeliveryInvocation(channelDelivery, "failed", "failed", {
                 error: channelDeliveryError(error),
                 runId: invocation.run?.runId,
@@ -10527,7 +10624,20 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
     })
   }
   handler.declaredPathMatcher = createDeclaredWebhookPathMatcher(agent)
-  handler.channels = async (request, handlerOptions = {}) => {
+  handler.channelIds = async (request, handlerOptions = {}) => {
+    const context = createRuntimeContext(
+      request,
+      undefined,
+      await resolveRuntimeWaitUntil(handlerOptions.waitUntil),
+      handlerOptions.cloudflare,
+      handlerOptions.runtime,
+      handlerOptions.capabilities,
+      routeAgentIdentity(handlerOptions),
+    )
+    return await runWithRuntimeCloudflareEnv(context, async () => (await agentWebhookRegistrations(agent, context))
+      .map(({ registration }) => registration.channelId || registration.id || registration.provider))
+  }
+  handler.channels = async (request, handlerOptions = {}, channel) => {
     const context = createRuntimeContext(
       request,
       undefined,
@@ -10543,7 +10653,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       const agentName = routeAgentIdentity(handlerOptions)?.name
       for (const { registration, trigger } of await agentWebhookRegistrations(agent, context)) {
         const id = registration.channelId || registration.id || registration.provider
-        if (channels.has(id)) continue
+        if ((channel !== undefined && channel !== id) || channels.has(id)) continue
         const chatOptions = getChannelChatOptions(agent, registration.channelId, getAgentChatOptions(agent))
         const state = await resolveChatState(chatOptions, context, registration, handlerOptions)
         const custom = Boolean(agentChannelOptions(agent)[id]?.history)

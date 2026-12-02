@@ -192,7 +192,7 @@ function resolveFrom(context: PluginContext, specifier: string, request: Resolve
   })
 }
 
-function createResolvedAliasPlugin(aliases: Record<string, string> | undefined, aliasResolveDir: string, workingDir: string, resolveEntryPackageAliases = true): Plugin | undefined {
+export function createResolvedAliasPlugin(aliases: Record<string, string> | undefined, aliasResolveDir: string, workingDir: string, resolveEntryPackageAliases = true): Plugin | undefined {
   const entries = Object.entries(aliases || {})
   if (!entries.length) return
   const resolvedEntries = Promise.all(entries.map(async ([encodedSpecifier, replacement]) => {

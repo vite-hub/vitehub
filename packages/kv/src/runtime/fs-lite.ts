@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { link, lstat, mkdir, mkdtemp, opendir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
+import { link, lstat, mkdir, mkdtemp, opendir, readFile, readdir, rename, rm, stat, unlink, writeFile } from "node:fs/promises"
 import { basename, join, relative, resolve, sep } from "node:path"
 
 import createDriver from "unstorage/drivers/fs-lite"
@@ -15,6 +15,8 @@ const layoutRecord = /^\.unstorage-tmp-vitehub-layout-v1(?:-\d+)?$/
 const layoutRecordName = ".unstorage-tmp-vitehub-layout-v1"
 const layoutMarkerName = ".unstorage-tmp-vitehub-record"
 const keyPrefix = "key-"
+const canonicalInteger = /^(?:0|-?[1-9]\d{0,15})$/
+const lockRetries = { retries: 100, minTimeout: 20, maxTimeout: 100 }
 
 function fileName(key: string): string {
   return keyPrefix + key.replace(/[%:]/g, encodeURIComponent)
@@ -87,7 +89,7 @@ async function migrateKeys(root: string): Promise<string> {
       await rm(temporary, { force: true })
     }
   }
-  const release = await lock(layout, { lockfilePath: join(layout, "lock"), retries: { retries: 100, minTimeout: 20, maxTimeout: 100 } })
+  const release = await lock(layout, { lockfilePath: join(layout, "lock"), retries: lockRetries })
   try {
     for (const candidate of candidates) {
       if (candidate !== layout) await rm(candidate, { force: true, recursive: true })
@@ -128,6 +130,70 @@ async function migrateKeys(root: string): Promise<string> {
   }
 }
 
+interface LockedTask {
+  mode: "batch" | "single"
+  runAndReturnSettle(): Promise<() => void>
+  fail(error: unknown): void
+}
+
+const maxTasksPerLock = 100
+const folderQueues = new Map<string, LockedTask[]>()
+
+function queueUnderFolderLock<T>(layout: string, operation: () => Promise<T>, mode: LockedTask["mode"] = "batch"): Promise<T> {
+  return new Promise<T>((resolveTask, rejectTask) => {
+    const task: LockedTask = {
+      mode,
+      runAndReturnSettle: async () => {
+        try {
+          const value = await operation()
+          return () => resolveTask(value)
+        }
+        catch (error) {
+          return () => rejectTask(error)
+        }
+      },
+      fail: rejectTask,
+    }
+    const queue = folderQueues.get(layout)
+    if (queue) {
+      queue.push(task)
+      return
+    }
+    const created = [task]
+    folderQueues.set(layout, created)
+    void drainFolderQueue(layout, created)
+  })
+}
+
+async function drainFolderQueue(layout: string, queue: LockedTask[]): Promise<void> {
+  while (queue.length) {
+    let count = 1
+    if (queue[0]?.mode === "batch") {
+      while (count < maxTasksPerLock && queue[count]?.mode === "batch") count++
+    }
+    const tasks = queue.splice(0, count)
+    let release: () => Promise<void>
+    try {
+      release = await lock(layout, { lockfilePath: join(layout, "lock"), retries: lockRetries })
+    }
+    catch (error) {
+      for (const task of tasks) task.fail(error)
+      continue
+    }
+    const settles: (() => void)[] = []
+    for (const task of tasks) settles.push(await task.runAndReturnSettle())
+    try {
+      await release()
+    }
+    catch (error) {
+      for (const task of tasks) task.fail(error)
+      continue
+    }
+    for (const settle of settles) settle()
+  }
+  folderQueues.delete(layout)
+}
+
 function ttlMilliseconds(ttl: number): number {
   if (!Number.isFinite(ttl) || ttl <= 0) throw kvErrorDiagnostics.KV_INVALID_TTL()
   const ms = Math.ceil(ttl * 1000)
@@ -157,11 +223,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     return Number.isSafeInteger(expiresAt) ? expiresAt : undefined
   }
 
-  async function synchronized<T>(operation: () => Promise<T>): Promise<T> {
-    const release = await lock(layout, { lockfilePath: join(layout, "lock"), retries: { retries: 100, minTimeout: 20, maxTimeout: 100 } })
-    try { return await operation() }
-    finally { await release() }
-  }
+  const synchronized = <T>(operation: () => Promise<T>): Promise<T> => queueUnderFolderLock(layout, operation)
 
   async function writeExpiry(key: string, expiresAt: number | undefined): Promise<void> {
     if (expiresAt === undefined) {
@@ -210,7 +272,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     await rm(expiryPath(key), { force: true })
     await removeItem?.(fileName(key), operationOptions)
   }
-  driver.clear = async (base = "") => {
+  driver.clear = (base = "") => queueUnderFolderLock(layout, async () => {
     const entries = await readdir(root).catch((error: unknown) => {
       if (hasCode(error, "ENOENT")) return []
       throw error
@@ -222,7 +284,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
         await rm(expiryPath(key), { force: true })
       }
     }
-  }
+  }, "single")
   const hasLiveItem: typeof driver.hasItem = async (key, operationOptions) => {
     if (!await hasItem(fileName(key), operationOptions)) return false
     if (!await live(key)) return false
@@ -254,6 +316,47 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     finally {
       await rm(temporary, { force: true })
     }
+  }
+
+  async function readLiveText(key: string): Promise<string | null> {
+    if (!await live(key)) return null
+    const value: unknown = await getItem(fileName(key), {})
+    if (value instanceof Error) throw value
+    return typeof value === "string" ? value : null
+  }
+  async function deleteKey(key: string): Promise<void> {
+    await unlink(join(root, fileName(key)))
+    await rm(expiryPath(key), { force: true })
+  }
+  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This implements the caller-typed driver read, like getItem().
+  driver.getAndDeleteItem = async <T = unknown>(key: string): Promise<T | null> => {
+    const text = await readLiveText(key)
+    if (text === null) return null
+    await deleteKey(key)
+    // SAFETY: The KV runtime decodes the stored text into the caller's type, as it does for getItem().
+    return text as T
+  }
+  driver.incrementItem = async (key, ttl) => {
+    const expiresAt = Date.now() + ttlMilliseconds(ttl)
+    const text = await readLiveText(key)
+    const counter = text === null ? 0 : canonicalInteger.test(text) ? Number(text) : Number.NaN
+    if (!(counter >= Number.MIN_SAFE_INTEGER - 1 && counter < Number.MAX_SAFE_INTEGER)) throw kvErrorDiagnostics.KV_INVALID_COUNTER()
+    const next = counter + 1
+    const temporary = join(root, `.unstorage-tmp-${randomUUID()}`)
+    try {
+      await writeFile(temporary, String(next))
+      if (text === null) await writeExpiry(key, expiresAt)
+      await rename(temporary, join(root, fileName(key)))
+    }
+    finally {
+      await rm(temporary, { force: true })
+    }
+    return next
+  }
+  driver.deleteIfEqualsItem = async (key, expected) => {
+    if (await readLiveText(key) !== expected) return false
+    await deleteKey(key)
+    return true
   }
 
   async function* walk(): AsyncGenerator<string | undefined> {
@@ -303,7 +406,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     }
     return { keys, cursor: await continuations.retain(iterator) }
   }
-  for (const name of ["getItem", "getItemRaw", "getMeta", "hasItem", "setItem", "setItemRaw", "removeItem", "clear", "setIfAbsentItem"] as const) {
+  for (const name of ["getItem", "getItemRaw", "getMeta", "hasItem", "setItem", "setItemRaw", "removeItem", "setIfAbsentItem", "getAndDeleteItem", "incrementItem", "deleteIfEqualsItem"] as const) {
     const operation = driver[name]
     if (operation) {
       // SAFETY: Each wrapper preserves the original method's arguments and result.

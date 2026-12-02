@@ -25,9 +25,12 @@ const setupCodes = [
   "VITE_HUB_B0022",
   "VITE_HUB_B0023",
   "VITE_HUB_B0024",
+  "VITE_HUB_BROWSER_PROVIDER_FROM_ENV",
   "VITE_HUB_C0003",
   "VITE_HUB_C0004",
+  "VITE_HUB_DATABASE_PLUGIN_CONFLICT",
   "VITE_HUB_HOST_PROVIDER_CONFLICT",
+  "VITE_HUB_INVALID_OPTION",
   "VITE_HUB_MCP_AUTH_MISSING",
   "VITE_HUB_PUBLIC_URL_INVALID",
   "VITE_HUB_R0001",
@@ -43,7 +46,6 @@ const setupCodes = [
   "VITE_HUB_R0084",
   "VITE_HUB_R0085",
   "VITE_HUB_R0087",
-  "VITE_HUB_R0088",
   "VITE_HUB_R0089",
   "VITE_HUB_R0120",
   "VITE_HUB_R0121",
@@ -61,12 +63,13 @@ const setupCodes = [
   "VITE_HUB_R0141",
   "VITE_HUB_R0142",
   "VITE_HUB_R0144",
+  "VITE_HUB_UNKNOWN_OPTION",
 ] as const
 
 describe("vitehub() setup errors", () => {
   it("give each setup code a fix and its own docs page", () => {
     for (const code of setupCodes) {
-      const error = viteHubErrorDiagnostics[code]({ binding: "CACHE", detected: "vercel", driver: "fs-lite", existing: "a", host: "cloudflare", message: "m", requested: "b", required: "node", value: "\"x\"", variable: "VERCEL" })
+      const error = viteHubErrorDiagnostics[code]({ binding: "CACHE", detected: "vercel", driver: "fs-lite", existing: "a", form: "feature", host: "cloudflare", key: "k", message: "m", requested: "b", required: "node", suggestion: "", where: "w", value: "\"x\"", variable: "VERCEL" })
       expect(error.fix, code).toMatch(/\S/)
       expect(error.docs, code).toBe(`https://vitehub.dev/docs/development/diagnostics/${code.toLowerCase()}`)
     }

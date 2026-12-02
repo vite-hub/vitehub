@@ -8,14 +8,15 @@ import type { AgentPresetConfig, AgentPresetOptions, ConfiguredAgentDefinition }
 export type { AgentPresetConfig, AgentPresetOptions, ConfiguredAgentDefinition } from "./agent-presets.ts"
 import { invocationUsageWithAuxiliaryCalls } from "./internal/auxiliary-usage.ts"
 import { hasChatMessageHeaders, stripEchoedChatMessageMetadata } from "./internal/chat-message-header.ts"
-import { agentLayerMetadata, agentLayerParents, createConfiguredAgentDefinition, rememberAgentLayerOptions, resolveAgentLayerOptions } from "./agent-layers.ts"
+import { agentLayerMetadata, createConfiguredAgentDefinition, rememberAgentLayerOptions, resolveAgentLayerOptions } from "./agent-layers.ts"
 import { readDiscoveredAgentIdentity, readDiscoveredAgentName } from "./internal/discovered-agent-name.ts"
+import { agentParentNames } from "./internal/agent-definition-identity.ts"
 import { agentHostCapabilities } from "./internal/host-capabilities.ts"
 import { agentDefinitionSourceSymbol } from "./internal/agent-definition-source.ts"
 import { asUnknownBoundary, isRuntimeObject, isRuntimeRecord } from "./internal/runtime-type.ts"
 import agentRegistry, { loadAgentHost } from "#vitehub/agent/registry"
 import { acquireAgentCapacity, configureAgentCapacity, inspectAgentCapacity } from "./internal/agent-capacity.ts"
-import { normalizeAgentDriver, normalizeAgentDriverCapacity } from "./internal/agent-driver.ts"
+import { assertProviderExecutionOptions, normalizeAgentDriver, normalizeAgentDriverCapacity } from "./internal/agent-driver.ts"
 import { providerAgentRuntime } from "./internal/provider-driver-runtime.ts"
 import type { ProviderAgentRuntimeLoader } from "./internal/provider-driver-runtime.ts"
 import { createAgentHealthHandler } from "./health.ts"
@@ -37,7 +38,7 @@ import { agentInvocationInputSupport, sendAgentInvocationInput } from "./interna
 import { agentInvocationCancellationDriver, isAgentInvocationAbortError, markAgentInvocationCancellationFailure } from "./internal/invocation-cancellation.ts"
 import type { AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
 import { withAgentInvocationResponseOwner } from "./internal/agent-invocation-response-owner.ts"
-import { installAgentChannelItemReservation } from "./internal/channel-item-reservation.ts"
+import { channelItemRetryFailure, installAgentChannelItemReservation, type RetryableChannelItemContext } from "./internal/channel-item-reservation.ts"
 import {
   createReactionDeliveryEffectIntent,
   defineFinishEffect,
@@ -54,6 +55,7 @@ import { withAgentRuntimeMemo } from "./runtime/context.ts"
 import { installAgentRunners, type RunAgentInlineOptions } from "./internal/agent-run.ts"
 import { agentRunError, type AgentErrorCode } from "./run-errors.ts"
 import type { Result } from "@vite-hub/runtime"
+import type { UIMessage, UIMessageStreamOnEndCallback } from "ai"
 import { agentTelemetryWorkspaceSources, getAgentTelemetryConfiguration, observeAgentWorkspaceRevision, safeAgentTelemetryMetadata, setAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { getAgentInvocationRecoveryWorkflowName } from "@vite-hub/internal/agent-workflow"
@@ -111,6 +113,7 @@ import {
   applyCapabilityToolTransforms,
   applyOutputRenderers,
   assertInvocationCapabilities,
+  baseAgentCapabilitiesResolver,
   createAgentInvocationExtensions,
   normalizeCapabilities,
   resolveAgentCapabilities,
@@ -124,7 +127,7 @@ import type { AgentCapabilityRegistries, AgentFinishDeliveryReminder, Capability
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import { readProviderStatusError } from "./internal/provider-status-error.ts"
 import { isResponse } from "./internal/response.ts"
-import { cancellableAsyncIterableSource, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, isUIMessageStreamResult, normalizeUiMessageStream, normalizeUIMessageStreamResponse, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
+import { cancellableAsyncIterableSource, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, isUIMessageStreamResult, normalizeUiMessageStream, normalizeUIMessageStreamResponse, trackUIMessageStreamFinish, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
 import {
   applyAgentToolPolicies,
   withAgentToolStepReporting,
@@ -205,6 +208,28 @@ import type {
   ClaudeCodeDriverOptions,
   CodexDriver,
   CodexDriverOptions,
+  GeminiDriver,
+  AntigravityDriver,
+  OpenCodeDriver,
+  CursorDriver,
+  GrokDriver,
+  PiDriver,
+  KimiDriver,
+  KiroDriver,
+  FxDriver,
+  MuseDriver,
+  AcpDriver,
+  GeminiDriverOptions,
+  AntigravityDriverOptions,
+  OpenCodeDriverOptions,
+  CursorDriverOptions,
+  GrokDriverOptions,
+  PiDriverOptions,
+  KimiDriverOptions,
+  KiroDriverOptions,
+  FxDriverOptions,
+  MuseDriverOptions,
+  AcpDriverOptions,
   AgentDriverContribution,
   AgentDriverKind,
   CustomAgentDriver,
@@ -349,6 +374,17 @@ export type {
   BuiltInAgentDriverName,
   ClaudeCodeDriver,
   CodexDriver,
+  GeminiDriver,
+  AntigravityDriver,
+  OpenCodeDriver,
+  CursorDriver,
+  GrokDriver,
+  PiDriver,
+  KimiDriver,
+  KiroDriver,
+  FxDriver,
+  MuseDriver,
+  AcpDriver,
   AgentCapabilityHandle,
   AgentCapabilityContext,
   AgentCapabilityDefinition,
@@ -589,6 +625,19 @@ export type {
   ClaudeCodeDriverOptions,
   CodexDriverOptions,
   CodexReasoningEffort,
+  GeminiDriverOptions,
+  AntigravityDriverOptions,
+  OpenCodeDriverOptions,
+  CursorDriverOptions,
+  GrokDriverOptions,
+  PiDriverOptions,
+  KimiDriverOptions,
+  KiroDriverOptions,
+  FxDriverOptions,
+  MuseDriverOptions,
+  AcpDriverOptions,
+  OpenAICompatibleAgentDriverOptions,
+  SignInAgentDriverOptions,
   CodexReasoningSummary,
   CodexWorkspaceWriteAccess,
   CustomAgentDriver,
@@ -645,7 +694,6 @@ const baseAgentDefinitionStatus = Symbol.for("vitehub.baseAgentDefinitionStatus"
 const baseAgentOutput = Symbol.for("vitehub.baseAgentOutput")
 const baseAgentData = Symbol.for("vitehub.baseAgentData")
 const baseAgentIntercept = Symbol.for("vitehub.baseAgentIntercept")
-const baseAgentCapabilitiesResolver = Symbol.for("vitehub.baseAgentCapabilitiesResolver")
 type WorkspaceSourceNames<TWorkspace> =
   TWorkspace extends { sources: infer TSources }
     ? Extract<keyof NonNullable<TSources>, string>
@@ -904,21 +952,6 @@ interface DefaultAgentWorkflowRuntimeBinding extends AgentWorkflowRuntimeBinding
   discoveryDefault: true
 }
 
-/**
- * Names of the Agents that a registered Agent Definition extends, nearest first. Connection access rules
- * fall back to theirs. An inline Definition that is not discovered under `server/agents/` gets none.
- */
-function agentParentNames(agent: object, name: string): string[] {
-  if (!readDiscoveredAgentName(agent)) return []
-  const names: string[] = []
-  for (const parent of agentLayerParents(agent)) {
-    const explicitName: unknown = Reflect.get(parent, "name")
-    const parentName = typeof explicitName === "string" && explicitName ? explicitName : readDiscoveredAgentName(parent)
-    if (parentName && parentName !== name && !names.includes(parentName)) names.push(parentName)
-  }
-  return names
-}
-
 function withAgentIdentityOwner<TRuntimeConfig extends AgentRuntimeConfig>(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
   context: IdentityRuntimeContext<TRuntimeConfig>,
@@ -1132,10 +1165,15 @@ export async function portableAgentWorkflowInput<CALL_OPTIONS>(input: AgentRunIn
   return cloneWorkflowJsonValue(workflowInput) as AgentRunInput<CALL_OPTIONS>
 }
 
-async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>, context: AgentRuntimeContext<TRuntimeConfig>): Promise<AgentInvocationJournal<TRuntimeConfig> | undefined> {
+async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>, context: AgentRuntimeContext<TRuntimeConfig> & RetryableChannelItemContext): Promise<AgentInvocationJournal<TRuntimeConfig> | undefined> {
   if (!agent.invocations) return
   await loadAgentHost()
-  const journal = await bindAgentInvocations(agent.invocations, { ...context, run: { ...context.run, runId: context.run?.runId || createTraceId(), annotations: pendingAgentInvocationAnnotations(context.run?.annotations) } }, { agentName: agentInvocationName(agent, context), enforcement: "strict", recoverPending: true })
+  const journal = await bindAgentInvocations(agent.invocations, { ...context, run: { ...context.run, runId: context.run?.runId || createTraceId(), annotations: pendingAgentInvocationAnnotations(context.run?.annotations) } }, {
+    agentName: agentInvocationName(agent, context),
+    enforcement: "strict",
+    recoverPending: true,
+    ...(context[channelItemRetryFailure] ? { reopenFailed: "retry-pending" } : {}),
+  })
   if (journal?.claimStatus !== "owned") {
     if (journal?.claimStatus === "conflict") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
     throw agentDiagnostics.AGENT_INVOCATION_CLAIM_UNAVAILABLE()
@@ -2127,6 +2165,7 @@ async function callChannelMessageMethod<
 export { inspectAgentTools } from "./tool-inspection.ts"
 export { defineCapability } from "./capability-runtime.ts"
 export { agentWithSkills } from "./internal/colocated-agent-skills.ts"
+export type { AgentSkillFiles } from "./internal/colocated-agent-skills.ts"
 export { activeProviderSandbox, agentSettings, recordProviderCheckout, withoutForgeAccess } from "./composition.ts"
 export type { ProviderSandboxSession } from "./composition.ts"
 export type { AgentWebhookVerificationResult, ResolvedAgentTriggerHandledInvocation, ResolvedAgentTriggerInvocation, ResolvedAgentTriggerInvocationResult } from "./trigger-runtime.ts"
@@ -2295,6 +2334,7 @@ function defineBaseAgent<
     hasWorkspace: false,
   })
   // Capabilities and Channels that contribute a Workspace reach this point through createWorkspaceAgentDefinition.
+  if (driver.kind === "provider") assertProviderExecutionOptions(driver.provider, { ...driver, sandbox })
   if (sandbox !== undefined) validateAgentSandbox(sandbox, driver, { hasWorkspace: Boolean(workspace) })
   const modelGateway = driver.kind === "model" ? driver.gateway : undefined
   const inheritedModel: AgentModelResolver<TRuntimeConfig> | undefined = driver.kind === "model"
@@ -2315,6 +2355,7 @@ function defineBaseAgent<
       : driver.kind === "provider"
           ? await (providerAdapter ??= driver.runtime().then(module => module.createProviderAgentAdapter<CALL_OPTIONS, TRuntimeConfig>({
             sandbox,
+            agentId: driver.agentId,
             credentialProfile: driver.credentialProfile,
             credentials: driver.credentials,
             cwd: driver.cwd,
@@ -2330,6 +2371,7 @@ function defineBaseAgent<
             reasoningEffort: driver.reasoningEffort,
             reasoningSummary: driver.reasoningSummary,
             requirements: driver.requirements,
+            sessionLog: driver.sessionLog,
             sessionStorePath: driver.sessionStorePath,
             toolchain: driver.toolchain,
             workspaceWrite: driver.workspaceWrite,
@@ -2380,12 +2422,13 @@ function defineBaseAgent<
     ...(normalizedCapabilities.length ? { capabilities: normalizedCapabilities } : {}),
     async status(context, statusOptions) {
       const checkedAt = new Date().toISOString()
-      if (driver.kind !== "provider") return { agent: name ?? "agent", checkedAt, stale: false, readiness: "unsupported" }
-      if (sandbox) return { agent: name ?? "agent", checkedAt, stale: false, readiness: "unsupported", reason: "Provider inspection inside an Agent Sandbox is not supported." }
+      const agentName = name ?? context.agentIdentity?.name ?? "agent"
+      if (driver.kind !== "provider") return { agent: agentName, checkedAt, stale: false, readiness: "unsupported" }
+      if (sandbox) return { agent: agentName, checkedAt, stale: false, readiness: "unsupported", reason: "Provider inspection inside an Agent Sandbox is not supported." }
       const { inspectAgentProvider } = await driver.runtime()
       return inspectAgentProvider(driver, {
         ...createAgentCallbackContext(withAgentIdentityOwner(definition, context)),
-        agentIdentity: { name: name ?? context.agentIdentity?.name ?? "agent" },
+        agentIdentity: { name: agentName },
         context: createAgentInvocationContextStore(),
         purpose: "inspection",
         abortSignal: statusOptions?.abortSignal,
@@ -2683,6 +2726,64 @@ export function claudeCodeDriver<TOutput = unknown>(
   options: ClaudeCodeDriverOptions<TOutput> = {},
 ): ClaudeCodeDriver<unknown, TOutput> {
   return { ...options, kind: "claude-code", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/**
+ * Run the Agent with Gemini CLI over ACP. ViteHub installs the CLI from the ACP registry unless `providerSettings.binaryPath` names an installed copy.
+ * With a gateway, set `model` to a model the gateway serves. Needs a Node.js host.
+ */
+export function geminiDriver<TOutput = unknown>(options: GeminiDriverOptions<TOutput> = {}): GeminiDriver<unknown, TOutput> {
+  return { ...options, kind: "gemini", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with Antigravity, which signs in to its own service. Needs a Node.js host. */
+export function antigravityDriver<TOutput = unknown>(options: AntigravityDriverOptions<TOutput> = {}): AntigravityDriver<unknown, TOutput> {
+  return { ...options, kind: "antigravity", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with OpenCode. With a gateway, set `model` to a model the gateway serves. Needs a Node.js host. */
+export function opencodeDriver<TOutput = unknown>(options: OpenCodeDriverOptions<TOutput> = {}): OpenCodeDriver<unknown, TOutput> {
+  return { ...options, kind: "opencode", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with Cursor, which signs in with `CURSOR_API_KEY`. Needs a Node.js host. */
+export function cursorDriver<TOutput = unknown>(options: CursorDriverOptions<TOutput> = {}): CursorDriver<unknown, TOutput> {
+  return { ...options, kind: "cursor", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with Grok, which signs in to its own service. Needs a Node.js host. */
+export function grokDriver<TOutput = unknown>(options: GrokDriverOptions<TOutput> = {}): GrokDriver<unknown, TOutput> {
+  return { ...options, kind: "grok", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with Pi. With a gateway, set `model` to a model the gateway serves. Needs a Node.js host. */
+export function piDriver<TOutput = unknown>(options: PiDriverOptions<TOutput> = {}): PiDriver<unknown, TOutput> {
+  return { ...options, kind: "pi", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with Kimi Code over ACP. With a gateway, set `model` to a model the gateway serves. Needs a Node.js host. */
+export function kimiDriver<TOutput = unknown>(options: KimiDriverOptions<TOutput> = {}): KimiDriver<unknown, TOutput> {
+  return { ...options, kind: "kimi", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with Kiro, which signs in to its own service. Needs a Node.js host. */
+export function kiroDriver<TOutput = unknown>(options: KiroDriverOptions<TOutput> = {}): KiroDriver<unknown, TOutput> {
+  return { ...options, kind: "kiro", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with FX, which signs in to its own service. Needs a Node.js host. */
+export function fxDriver<TOutput = unknown>(options: FxDriverOptions<TOutput> = {}): FxDriver<unknown, TOutput> {
+  return { ...options, kind: "fx", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with Muse, which signs in to its own service. Needs a Node.js host. */
+export function museDriver<TOutput = unknown>(options: MuseDriverOptions<TOutput> = {}): MuseDriver<unknown, TOutput> {
+  return { ...options, kind: "muse", [providerAgentRuntime]: loadProviderAgentRuntime }
+}
+
+/** Run the Agent with any agent in the ACP registry, such as `acpDriver({ agentId: "cline" })`. The agent signs in to its own service. Needs a Node.js host. */
+export function acpDriver<TOutput = unknown>(options: AcpDriverOptions<TOutput>): AcpDriver<unknown, TOutput> {
+  return { ...options, kind: "acp", [providerAgentRuntime]: loadProviderAgentRuntime }
 }
 
 type AgentInvokerProfileOf<TOptions> = "invoker" extends keyof TOptions
@@ -2986,7 +3087,7 @@ export interface DefineAgent {
       TData,
       TIntercept,
       TDataInput
-    >, "hooks"> = Omit<WorkspaceAgentOptions<
+    >, "hooks" | "driver"> = Omit<WorkspaceAgentOptions<
       TRuntimeConfig,
       Name,
       CALL_OPTIONS,
@@ -2998,7 +3099,7 @@ export interface DefineAgent {
       TData,
       TIntercept,
       TDataInput
-    >, "hooks">,
+    >, "hooks" | "driver">,
   >(
     options: TOptions & { channels?: TChannels, hooks?: AgentDefinitionHooks<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, AgentChannelMessageOf<TChannels>, TData>, capabilities?: AgentCapabilitiesOption<TRuntimeConfig, Name, CALL_OPTIONS, TCapabilities>, driver: CustomAgentDriver<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput>, data?: StandardSchemaV1<TDataInput, TData>, intercept?: AgentInterceptHandler<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TData, TIntercept> } & ValidateWorkspaceAgentOptions<TOptions>,
   ): ConfiguredAgentWorkspace<WorkspaceAgentDefinition<TRuntimeConfig, Name, CALL_OPTIONS, AgentInvokerProfileOf<TOptions>, AgentCapabilitiesInvocationContextValues<TCapabilities>, AgentCapabilitiesOption<TRuntimeConfig, Name, CALL_OPTIONS, TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, TDataInput, TData, TOutput, AgentInterceptOutput<TIntercept>>, TOptions["workspace"], TCapabilities, ChannelOptionsInput<TOptions, TChannels>>
@@ -3025,7 +3126,7 @@ export interface DefineAgent {
       TData,
       TIntercept,
       TDataInput
-    >, "hooks"> = Omit<WorkspaceAgentOptions<
+    >, "hooks" | "driver"> = Omit<WorkspaceAgentOptions<
       TRuntimeConfig,
       Name,
       CALL_OPTIONS,
@@ -3037,7 +3138,7 @@ export interface DefineAgent {
       TData,
       TIntercept,
       TDataInput
-    >, "hooks">,
+    >, "hooks" | "driver">,
   >(
     options: TOptions & { channels?: TChannels, hooks?: AgentDefinitionHooks<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, AgentChannelMessageOf<TChannels>, TData>, capabilities?: AgentCapabilitiesOption<TRuntimeConfig, Name, CALL_OPTIONS, TCapabilities>, driver: AgentDriver<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TOutput>, data?: StandardSchemaV1<TDataInput, TData>, intercept?: AgentInterceptHandler<TRuntimeConfig, CALL_OPTIONS, AgentCapabilitiesInvocationContextValues<TCapabilities>, TData, TIntercept> } & ValidateWorkspaceAgentOptions<TOptions>,
   ): ConfiguredAgentWorkspace<WorkspaceAgentDefinition<TRuntimeConfig, Name, CALL_OPTIONS, AgentInvokerProfileOf<TOptions>, AgentCapabilitiesInvocationContextValues<TCapabilities>, AgentCapabilitiesOption<TRuntimeConfig, Name, CALL_OPTIONS, TCapabilities>, TOutput | AgentInterceptOutput<TIntercept>, TDataInput, TData, TOutput, AgentInterceptOutput<TIntercept>>, TOptions["workspace"], TCapabilities, ChannelOptionsInput<TOptions, TChannels>>
@@ -3431,9 +3532,50 @@ export async function runAgentTrigger<
   triggerId: string,
   input: TInput,
 ): Promise<Response | AgentRunResult | unknown> {
-  return await runAgentTriggerWith<TRuntimeConfig, TInput, CALL_OPTIONS>(runAgentWithContext, agent, createResolvedRuntimeContext(context), triggerId, input)
+  return await runAgentTriggerWith<TRuntimeConfig, TInput, CALL_OPTIONS>(runAgentWithContext, agent, createResolvedRuntimeContext(await withAgentHostCapabilities(context)), triggerId, input)
 }
 
+export interface StreamAgentTriggerOptions<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+> {
+  onInvocation?: (invocation: ResolvedAgentTriggerInvocation<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void>
+  output?: "events" | "ui-message-stream"
+}
+
+export interface StreamAgentTriggerUIMessageStreamOptions<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+  TMessage extends UIMessage = UIMessage,
+> extends StreamAgentTriggerOptions<TRuntimeConfig, CALL_OPTIONS> {
+  output?: "ui-message-stream"
+  originalMessages?: TMessage[]
+  onFinish?: UIMessageStreamOnEndCallback<TMessage>
+}
+
+export function streamAgentTrigger<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  TInput = unknown,
+  CALL_OPTIONS = unknown,
+>(
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
+  context: AgentRuntimeContext<TRuntimeConfig>,
+  triggerId: string,
+  input: TInput,
+  options: StreamAgentTriggerOptions<TRuntimeConfig, CALL_OPTIONS> & { output: "events" },
+): Promise<Response | AsyncIterable<StreamEvent>>
+export function streamAgentTrigger<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  TInput = unknown,
+  CALL_OPTIONS = unknown,
+  TMessage extends UIMessage = UIMessage,
+>(
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
+  context: AgentRuntimeContext<TRuntimeConfig>,
+  triggerId: string,
+  input: TInput,
+  options?: StreamAgentTriggerUIMessageStreamOptions<TRuntimeConfig, CALL_OPTIONS, TMessage>,
+): Promise<Response>
 export async function streamAgentTrigger<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   TInput = unknown,
@@ -3443,12 +3585,44 @@ export async function streamAgentTrigger<
   context: AgentRuntimeContext<TRuntimeConfig>,
   triggerId: string,
   input: TInput,
-  options: {
-    onInvocation?: (invocation: ResolvedAgentTriggerInvocation<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void>
-    output?: "events" | "ui-message-stream"
-  } = {},
-): Promise<Response | AsyncIterable<StreamEvent> | unknown> {
-  return await streamAgentTriggerWith<TRuntimeConfig, TInput, CALL_OPTIONS>(streamAgentInlineWithContext, agent, createResolvedRuntimeContext(context), triggerId, input, options)
+  options: StreamAgentTriggerOptions<TRuntimeConfig, CALL_OPTIONS> & Omit<StreamAgentTriggerUIMessageStreamOptions<TRuntimeConfig, CALL_OPTIONS>, "output"> = {},
+): Promise<Response | AsyncIterable<StreamEvent>> {
+  const output = options.output ?? "ui-message-stream"
+  return await streamAgentTriggerWith<TRuntimeConfig, TInput, CALL_OPTIONS, Response | AsyncIterable<StreamEvent>>(
+    async (executionAgent, executionContext, runInput, runOptions) => {
+      const result = await streamAgentInlineWithContext(executionAgent, executionContext, runInput, runOptions)
+      if (output === "events") return isResponse(result) ? result : toAgentEventStream(result)
+      if (options.onFinish) {
+        const response = isResponse(result) ? result : undefined
+        const stream = isUIMessageStreamResponse(response) ? uiMessageStreamFromResponse(response)
+          : result instanceof ReadableStream ? result
+            : isAsyncIterable(result) ? ReadableStream.from(result) : undefined
+        if (stream) {
+          const headers = new Headers(response?.headers)
+          headers.delete("content-length")
+          headers.delete("content-encoding")
+          return createAgentUIMessageStreamResponse({
+            headers,
+            status: response?.status,
+            statusText: response?.statusText,
+            stream: await trackUIMessageStreamFinish(stream, options.originalMessages, options.onFinish, runInput.abortSignal),
+          })
+        }
+      }
+      return toUIMessageStreamResponse(result)
+    },
+    agent,
+    createResolvedRuntimeContext(await withAgentHostCapabilities(context)),
+    triggerId,
+    input,
+    { onInvocation: options.onInvocation, output },
+  )
+}
+
+async function withAgentHostCapabilities<TRuntimeConfig extends AgentRuntimeConfig>(context: AgentRuntimeContext<TRuntimeConfig>): Promise<AgentRuntimeContext<TRuntimeConfig>> {
+  await loadAgentHost()
+  const hostCapabilities = agentHostCapabilities()
+  return hostCapabilities ? { ...context, capabilities: { ...hostCapabilities, ...context.capabilities } } : context
 }
 
 function hasCustomRun<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS>(
@@ -4595,11 +4769,15 @@ async function createAgentInvocationContext<
           run: context.run,
         })
       : []
+    const agentCapabilities = definition?.capabilities || []
+    const accessSource = agentCapabilities[0]?.id === "access" ? agentCapabilities : channelCapabilities
+    const leadingAccess = accessSource[0]?.id === "access" ? accessSource.slice(0, 1) : []
     // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
     const resolvedCapabilityDefinitions = normalizeCapabilities([
+      ...leadingAccess,
       ...invocationResolvedCapabilities,
-      ...(definition?.capabilities || []),
-      ...channelCapabilities,
+      ...(accessSource === agentCapabilities && leadingAccess.length ? agentCapabilities.slice(1) : agentCapabilities),
+      ...(accessSource === channelCapabilities && leadingAccess.length ? channelCapabilities.slice(1) : channelCapabilities),
       ...normalizedInvocationCapabilities,
     ]) as AgentCapabilityDefinition<TRuntimeConfig>[]
     failureTelemetry = agentCapabilityTelemetry(resolvedCapabilityDefinitions)
@@ -7111,6 +7289,7 @@ type AgentInvocationExecutionOptions =
     holdCapacity?: boolean
     onCapacityBypass?: () => void
     onFinish?: (outcome: AgentInvocationFinishOutcome) => void
+    onSessionLog?: (path: string) => void
     tools?: AgentToolSet
     capabilities?: readonly AgentCapabilityDefinition[]
   }
@@ -7430,6 +7609,12 @@ async function executeAgentInvocationWithCapacityLease<
       return { result: { ...finished } }
     }
     return { result: finished }
+  }
+
+  if (options.onSessionLog && !customRun && definition && baseAgentDriverKind in definition
+    && definition[baseAgentDriverKind] === "provider"
+    && isRuntimeRecord(result) && typeof result.sessionLog === "string") {
+    options.onSessionLog(result.sessionLog)
   }
 
   if (options.kind === "run"
@@ -8425,6 +8610,7 @@ async function executeAgentInvocation<
   const inheritedClaim = (context as AgentRuntimeContext & { [inheritedAgentInvocationClaim]?: string })[inheritedAgentInvocationClaim]
   // SAFETY: The webhook queue installs this private attempt metadata on its runtime context.
   const queuedAttempt = (context as AgentRuntimeContext & { [queuedAgentInvocation]?: { reopenFailed: boolean, retryPending: boolean } })[queuedAgentInvocation]
+  const retryChannelItemFailure = (context as RetryableChannelItemContext)[channelItemRetryFailure]
   // SAFETY: Only the Agent Workflow handler installs this private boolean marker.
   const workflowAttempt = (context as AgentRuntimeContext & { [agentWorkflowExecutionContextKey]?: boolean })[agentWorkflowExecutionContextKey] === true
   // SAFETY: hasAgentDefinition validated the object before this internal contract assertion.
@@ -8460,6 +8646,7 @@ async function executeAgentInvocation<
         ...(exclusive || inheritedClaim ? { enforcement: "strict" } : {}),
         ...(inheritedClaim ? { replaceClaimToken: inheritedClaim } : {}),
         ...(queuedAttempt ? { reopenFailed: queuedAttempt.reopenFailed, retryPending: queuedAttempt.retryPending } : {}),
+        ...(retryChannelItemFailure ? { retryPending: retryChannelItemFailure } : {}),
       })
       : undefined
     // An earlier attempt reached the Driver. A claimed replay keeps its handoff conflict below while another owner holds the claim.
@@ -8636,6 +8823,7 @@ async function runAgentInlineWithContext<
     renderOutput: options.output !== "raw",
     tools: options.tools,
     capabilities: options.capabilities,
+    onSessionLog: options.onSessionLog,
   }) as TOutput
 }
 
@@ -8835,13 +9023,15 @@ export async function runAgent<
   try {
     await loadAgentHost()
     runtime = createInvocationRuntimeContext<TRuntimeConfig>(options.runtimeContext, options.schedule)
+    let sessionLog: string | undefined
     const output = await runAgentInlineWithContext(agent, runtime.context, invocationInput, {
       capabilities: options.capabilities,
+      onSessionLog: path => { sessionLog = path },
       tools: options.tools,
     })
     const result = await toPublicAgentRunResult<TOutput>(output)
     await runtime.flushWaitUntil()
-    return [undefined, result]
+    return [undefined, sessionLog === undefined ? result : { ...result, sessionLog }]
   }
   catch (error) {
     // Finish owned background work without replacing the invocation's original failure.

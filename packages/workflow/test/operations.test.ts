@@ -166,7 +166,12 @@ describe("workflow operations", () => {
   })
 
   it("asks for the Workflow name of a run the runtime did not start", async () => {
-    expect(await call("workflow.get", { runId: "wrun_elsewhere" })).toMatchObject({ code: "WORKFLOW_RUN_UNKNOWN", ok: false, status: 400 })
+    expect(await call("workflow.get", { runId: "wrun_elsewhere" })).toMatchObject({
+      code: "WORKFLOW_RUN_UNKNOWN",
+      message: expect.stringContaining("needs the Workflow name to read run wrun_elsewhere"),
+      ok: false,
+      status: 400,
+    })
   })
 
   it("fails with WORKFLOW_DISABLED when the app disables Workflow", async () => {

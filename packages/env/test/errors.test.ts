@@ -104,7 +104,7 @@ describe("Env errors", () => {
       name: "ViteHubError",
     })
 
-    const buildError = await resolveEnvEntries({ siteUrl: env({ mode: "build", source: env.source("SITE_URL") }) }, {
+    const buildError = await resolveEnvEntries({ siteUrl: env({ source: env.source("SITE_URL") }) }, {
       context: createSourceContext({ env: {}, mode: "build", rootDir: "/app" }),
       exposure: "build public",
       section: "env.public",
@@ -160,7 +160,7 @@ describe("Env errors", () => {
     }
 
     const gitError = await resolveEnvEntries({
-      branch: env({ mode: "build", source: env.gitBranch() }),
+      branch: env({ source: env.gitBranch() }),
     }, input).then(() => undefined, error => error)
 
     expect(gitError).toMatchObject({
@@ -176,7 +176,7 @@ describe("Env errors", () => {
     }
     const hostilePath = "https://user:token@example.com/private/package.json"
     const packageError = await resolveEnvEntries({
-      name: env({ mode: "build", source: env.packageJson(hostilePath) }),
+      name: env({ source: env.packageJson(hostilePath) }),
     }, input).then(() => undefined, error => error)
 
     expect(packageError).toMatchObject({
@@ -201,7 +201,7 @@ describe("Env errors", () => {
       throw abort
     }
     await expect(resolveEnvEntries({
-      branch: env({ mode: "build", source: env.gitBranch() }),
+      branch: env({ source: env.gitBranch() }),
     }, input)).rejects.toBe(abort)
 
     const existing = new ViteHubError("ENV_SOURCE_FAILED", "Custom Env source failure.", { details: { source: "git:branch" } })
@@ -209,16 +209,16 @@ describe("Env errors", () => {
       throw existing
     }
     await expect(resolveEnvEntries({
-      branch: env({ mode: "build", source: env.gitBranch() }),
+      branch: env({ source: env.gitBranch() }),
     }, input)).rejects.toBe(existing)
 
     const custom = new Error("application-owned custom resolver failure")
     await expect(resolveEnvEntries({
-      custom: env({ mode: "build", source: env.custom("private:vault", () => Promise.reject(custom)) }),
+      custom: env({ source: env.custom("private:vault", () => Promise.reject(custom)) }),
     }, input)).rejects.toBe(custom)
 
     const missingCustom = await resolveEnvEntries({
-      custom: env({ mode: "build", source: env.custom("git:branch", () => undefined) }),
+      custom: env({ source: env.custom("git:branch", () => undefined) }),
     }, input).then(() => undefined, error => error)
     expect(missingCustom).toMatchObject({
       code: "ENV_REQUIRED_MISSING",
@@ -229,7 +229,7 @@ describe("Env errors", () => {
   it("omits hostile declaration paths from the public shape", () => {
     const hostileKey = "https://user:token@example.com"
     const error = capture(() => validateEnvConfigShape({
-      public: { [hostileKey]: env() },
+      public: { [hostileKey]: env({ secret: true }) },
     }, "vite"))
 
     expect(error).toMatchObject({

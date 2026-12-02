@@ -173,10 +173,13 @@ function readStandaloneChannelPaths(file: string, name: string): { inbound: bool
  * is one Channel named after the folder, and its other files are helpers.
  */
 export function discoverStandaloneChannels(rootDir: string, serverDirs = [resolve(rootDir, "server")]): StandaloneChannel[] {
-  const modules = mergeDefinitions("channel", discoverServerChannelModules(serverDirs), discoverChannelDefinitions({ rootDir, serverDirs }))
+  const registry = discoverChannelDefinitions({ rootDir, serverDirs })
+  const registryNames = new Set(registry.map(channel => channel.name))
+  const modules = mergeDefinitions("channel", discoverServerChannelModules(serverDirs), registry)
   return modules.flatMap((module) => {
     const read = readStandaloneChannelPaths(module.handler, module.name)
-    return read ? [{ agent: `channel-${module.name}`, handler: module.handler, inbound: read.inbound, name: module.name, paths: read.paths }] : []
+    if (!read && !registryNames.has(module.name)) return []
+    return [{ agent: `channel-${module.name}`, handler: module.handler, inbound: read?.inbound ?? false, name: module.name, paths: read?.paths ?? [] }]
   })
 }
 

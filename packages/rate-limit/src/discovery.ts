@@ -420,6 +420,7 @@ export function extractRateLimitDeclarations(file: string, source: string): Rate
       const id = staticId.trim()
       const sourceLocation = location(source, call.start)
       declarations.push({
+        guard,
         name: id,
         policy: staticPolicy(call, guard, scopes, file, source),
         source: { file, ...sourceLocation },

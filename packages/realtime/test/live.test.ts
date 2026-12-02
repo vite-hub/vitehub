@@ -613,7 +613,7 @@ describe("identity and authorization", () => {
     identify?: (context: RealtimeRequestContext) => RealtimeUser | null
   } = {}) {
     return liveDefinition(memory.adapter, {}, {
-      authorize: extra.authorize ?? (({ documentId, mode, user }) => {
+      authorize: extra.authorize ?? (({ documentId, mode, user }: RealtimeAuthorizeContext) => {
         if (documentId === "secret") return user?.id === "ana"
         return mode === "read" || user?.id !== "viewer"
       }),
@@ -1038,7 +1038,7 @@ describe("adapter seams for live documents", () => {
         const id = request.headers.get("x-user")
         return id ? { id, name: id.toUpperCase() } : null
       },
-      authorize: ({ mode, user }) => mode === "read" || user?.id !== "viewer",
+      authorize: ({ mode, user }: RealtimeAuthorizeContext) => mode === "read" || user?.id !== "viewer",
     }))
 
     const ana = await server.connect("page", { headers: { "x-user": "ana" } })

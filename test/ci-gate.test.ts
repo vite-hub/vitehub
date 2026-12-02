@@ -295,6 +295,7 @@ fi
     "package-tests-success",
     "typecheck",
     "ui-sdk",
+    "registry",
     "service-tests",
     "agent-codex-emulator",
     "codemods-node-22",

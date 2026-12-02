@@ -58,14 +58,20 @@ that owns stop signals gets `SIGTERM` or `SIGINT`, ViteHub runs every registered
 in parallel and keeps HTTP open. Each drain gets the shared budget from
 `VITEHUB_SHUTDOWN_DRAIN_MS` (default 0) and an `AbortSignal` that aborts when the
 budget ends. A drain that does not settle 15 seconds after the budget ends is
-reported as `timeout`. Then the server closes HTTP, Nitro runs its `close` hooks
-for up to 10 seconds, and the process exits once with code 0. Give the host a
-termination grace period longer than the budget plus 25 seconds. The Node, Bun, and
+reported as `timeout`. Then the server closes HTTP, ViteHub waits until Nitro's
+`close` hooks end, and the releases from `onShutdownRelease(name, release)` run
+for up to 5 seconds. Releases close what the drains and `close` hooks still use,
+such as the Postgres clients of the Database package. Registering a release also
+makes ViteHub handle stop signals. Then the process exits once with code 0. If server
+close fails, ViteHub logs the error and exits with code 1 without running releases.
+Give the host a termination grace period longer than the budget plus 25 seconds plus
+the time the `close` hooks take. The Node, Bun, and
 Deno server presets own stop signals. In development, during prerender, on
 serverless and Cloudflare hosts, and when the server's graceful shutdown is off,
 ViteHub does not handle signals; the drains run when the Nitro app calls its
-`close` hooks. `shutdownState()` (also `process.__vitehubShutdown`) shows the
-registered drains, the signal, and each drain result. The logs have the events
+`close` hooks, and releases do not run. `shutdownState()` (also
+`process.__vitehubShutdown`) shows the registered drains and releases, the signal,
+and each drain result. The logs have the events
 `shutdown.draining`, `shutdown.drained`, and `shutdown.exited`.
 
 ## Get a first result
@@ -347,7 +353,7 @@ On libSQL, pass `{ dialect: 'sqlite', query: async (sql, args) => (await client.
 
 The SQL store keeps leases in the `vitehub_leases` table and creates it when it is missing. Each operation is one statement. Acquire is one `INSERT ... ON CONFLICT ("key") DO UPDATE ... WHERE expires_at <= now RETURNING`, so of many processes that acquire one key at the same time, exactly one gets it. Expiry uses the clock of the Database, not the clocks of the hosts. Postgres and SQLite 3.35 or later work. The store deletes expired rows at most once a minute.
 
-There is no KV lease store yet. A KV lease store needs atomic compare-and-delete for `release()` and atomic compare-and-set with a TTL for `renew()` on every KV driver it supports, so it can check the holder in the same step. These are follow-ups. The `fs-lite` driver also ignores the TTL, so a lease on it would never expire.
+There is no KV lease store yet. A KV lease store needs atomic compare-and-delete for `release()` and atomic compare-and-set with a TTL for `renew()` on every KV driver it supports, so it can check the holder in the same step. These are follow-ups.
 
 On SQLite, a statement that fails with `SQLITE_BUSY` because another process holds the lock runs again for up to 5 seconds, without blocking the event loop. Contention gives a `null` lease, not `RUNTIME_LEASE_FAILED`.
 
@@ -384,6 +390,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.vitehub_leases TO lease_app
 | `@vite-hub/runtime`      | Context, capability, policy, approval, trace, lease, diagnostic, error, execution-authority, public URL, and host binding APIs |
 | `@vite-hub/runtime/operations` | `defineOperation()`, operation and plugin contribution types |
 | `@vite-hub/runtime/durability` | The `Durability` contract that each primitive reports, the boot table, and the instance check |
+| `@vite-hub/runtime/event-loop` | `watchEventLoop()`, which logs when a Node process stops running its event loop |
 | `@vite-hub/runtime/internal/node` | Node process observations, reconciliation, and graceful-drain lifecycle primitives                  |
 | `@vite-hub/runtime/internal/shutdown` | Shared host shutdown: drain registration, stop signal handling, and shutdown state            |
 

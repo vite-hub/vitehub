@@ -50,7 +50,7 @@ The model says the options cannot express the text. Show a message and let the p
 
 ### DECISIONS_R0005
 
-The gateway request failed. For known, client-safe gateway diagnostics, the `message` gives the reason, such as a missing or rejected API key or a missing `advocaat` package, and `fix` gives the gateway fix when it has one. Other custom, provider, model, or abort failures use a generic message. The `cause` keeps the original error for server-side inspection; do not send it to the client. See [AI gateways](/docs/gateways/limits-and-errors#errors).
+The gateway request failed. A missing API key gives this error only in production. In dev and tests, `resolve()` answers by word match with the warning [`DECISIONS_KEYLESS_WORD_MATCH`](/docs/choices/diagnostics/decisions_keyless_word_match). For known, client-safe gateway diagnostics, the `message` gives the reason, such as a missing or rejected API key or a missing `advocaat` package, and `fix` gives the gateway fix when it has one. Other custom, provider, model, or abort failures use a generic message. The `cause` keeps the original error for server-side inspection; do not send it to the client. See [AI gateways](/docs/gateways/limits-and-errors#errors).
 
 ### DECISIONS_R0006
 

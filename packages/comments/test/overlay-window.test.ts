@@ -7,7 +7,7 @@ import { commentsButton, openList, press, serveComments, type } from "./overlay-
 import type { ElementAnchor } from "../src/types.ts"
 
 vi.mock("@vite-hub/realtime/client", () => ({
-  connectRealtimeRoom: vi.fn(() => ({ onUpdate: vi.fn(), onChange: vi.fn(), notify: vi.fn(), setLocal: vi.fn(), destroy: vi.fn(), people: () => [], states: () => new Map() })),
+  connectRealtimeRoom: vi.fn(() => ({ onUpdate: vi.fn(), onChange: vi.fn(), onNotice: vi.fn(), notify: vi.fn(), setLocal: vi.fn(), destroy: vi.fn(), people: () => [], states: () => new Map() })),
 }))
 
 const ada = { id: "ada", name: "Ada Lovelace" }
@@ -72,20 +72,27 @@ describe("the Comments list in the pill's window", () => {
     await vi.waitFor(() => expect(shadow.querySelector(`[data-slot="comment-thread"][aria-label="Comment ${thread!.n}"]`)?.textContent).toContain("Client navigation link"))
   })
 
-  it("shows CommentPanel with the page as its title, and follows navigation", async () => {
+  it("names CommentPanel after the page without a heading or composer, and follows navigation", async () => {
     await site()
     const { panel } = await openPanel()
-    await vi.waitFor(() => expect(panel.querySelector('[data-slot="comment-panel-title"]')!.textContent).toBe("/"))
+    const section = () => panel.querySelector('[data-slot="comment-panel"]')
+    await vi.waitFor(() => expect(section()!.getAttribute("aria-label")).toBe("/"))
     expect(panel.querySelector('[data-slot="comment-panel-empty"]')!.textContent).toBe("No open comments.")
+    expect(panel.querySelector('[data-slot="comment-panel-title"]')).toBeNull()
+    expect(panel.querySelector('[data-slot="comment-panel-composer"]')).toBeNull()
     history.pushState(null, "", "/next")
-    await vi.waitFor(() => expect(panel.querySelector('[data-slot="comment-panel-title"]')!.textContent).toBe("/next"))
+    await vi.waitFor(() => expect(section()!.getAttribute("aria-label")).toBe("/next"))
   })
 
-  it("is dark like the pill on light and dark pages", async () => {
+  it("follows the page theme, and the window follows it too", async () => {
     await site()
-    const { panel } = await openPanel()
-    expect(panel.querySelector("style")!.textContent).toContain("color-scheme: dark")
-    expect(panel.querySelector("style")!.textContent).toContain("--ui-bg: #0a0a0a")
+    const { window: pageWindow, panel } = await openPanel()
+    const panelHost = panel.host as HTMLElement
+    expect(panel.querySelector("style")!.textContent).toContain("color-scheme: light")
+    expect([panelHost.classList.contains("dark"), pageWindow.style.colorScheme]).toEqual([false, "light"])
+    document.querySelector("vitehub-comments")!.classList.add("dark")
+    await vi.waitFor(() => expect([panelHost.classList.contains("dark"), pageWindow.style.colorScheme]).toEqual([true, "dark"]))
+    expect(pageWindow.shadowRoot!.querySelector(".expand")).toBeNull()
   })
 
   it("keeps an open thread and its reply draft while the window is hidden", async () => {
@@ -122,10 +129,19 @@ describe("the Comments list in the pill's window", () => {
     await type(input, "Sent reply")
     press(input, "Enter")
     await vi.waitFor(() => expect(panel.querySelectorAll('[data-slot="comment-reply"]')).toHaveLength(2))
-    expect((await comments.get(thread!.id))[1]!.messages.map(message => message.body)).toEqual(["Original comment", "Sent reply"])
+    await vi.waitFor(async () => expect((await comments.get(thread!.id))[1]!.messages.map(message => message.body)).toEqual(["Original comment", "Sent reply"]))
     await vi.waitFor(() => expect(panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="Reply"]')!.value).toBe(""))
     document.querySelector("vitehub-pill")!.shadowRoot!.querySelector<HTMLButtonElement>("button[aria-label=\"Turn off ViteHub tools\"]")!.click()
     expect(window.confirm).not.toHaveBeenCalled()
+  })
+
+  it("turns comment mode on from a ?vitehub=comments link and leaves a clean address", async () => {
+    await site(true)
+    history.replaceState(null, "", "/?vitehub=comments&tab=2")
+    await loadViteHubPageTools({ load: () => import("../src/overlay/index.ts") })
+    const bar = document.querySelector("vitehub-pill")!.querySelector<HTMLElement>("vitehub-tool[slot=comments]")!
+    await vi.waitFor(() => expect(commentsButton(bar)?.textContent).toBe("Click anywhere"))
+    expect(location.pathname + location.search).toBe("/?tab=2")
   })
 
   it("starts the Comments tool from a ?comment=<n> link after exit and opens that thread", async () => {
@@ -139,6 +155,7 @@ describe("the Comments list in the pill's window", () => {
       await vi.waitFor(() => expect(document.querySelector("vitehub-comments")).not.toBeNull())
       const shadow = document.querySelector("vitehub-comments")!.shadowRoot!
       await vi.waitFor(() => expect(shadow.querySelector(`[data-slot="comment-thread"][aria-label="Comment ${thread!.n}"]`)?.textContent).toContain("Linked comment"))
+      await vi.waitFor(() => expect(location.search).toBe(""))
     }
     finally {
       document.cookie = "vitehub-tools=; max-age=0"

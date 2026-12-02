@@ -36,7 +36,7 @@ Use the web platform before JavaScript, and JavaScript before a dependency.
 
 **Clipboard.** Copy with `navigator.clipboard` or CopyButton. `document.execCommand("copy")` stays only in CopyButton's fallback for pages that are not a secure context.
 
-**Overlays.** Follow rule 6 in [docs/DESIGN.md](docs/DESIGN.md): Vue overlays use Nuxt UI, and plain-DOM code uses the native popover, `<dialog>`, and anchor positioning.
+**Overlays.** Follow rule 6 in [docs/DESIGN.md](docs/DESIGN.md): Vue overlays use ui-sdk, and plain-DOM code uses the native popover, `<dialog>`, and anchor positioning.
 
 **Known exceptions.** Remove each one when its reason goes away.
 
@@ -59,7 +59,7 @@ Name a new catalog code `<PREFIX>_<WHAT_FAILED>`, such as `AUTH_FORWARD_AUTH_INC
 Read the nearest package README. Trace a contract change from configuration through generated output, runtime behavior, and consumers, on every affected host, provider, and configuration form. Pick focused checks with [CONTRIBUTING.md](CONTRIBUTING.md#verify-the-changed-behavior); run the repository-wide `vp run verify` only when the task needs it. CI must not be the first check of your change.
 
 - Run `corepack pnpm exec vp check --no-fmt <changed files>` on lintable files, and the `typecheck` and `test` scripts of each changed package. They build their workspace dependencies first.
-- Run Doctor on the lines your branch changes: `git fetch origin main && corepack pnpm exec vp run doctor:typescript`. The `doctor` CI job fails on any finding. A finding on a line you changed is yours to fix. Fix it in the code. Suppress one only when the code is correct, with `doctor-disable-next-line <rule-id> -- <reason>` and a reason true for that line only. Doctor's agent instructions are in `node_modules/vite-doctor/docs/skills/doctor/SKILL.md`.
+- Run Doctor on the lines your branch changes: `git fetch origin main && corepack pnpm exec vp run doctor:typescript`. The `doctor` CI job fails on any finding. A finding on a line you changed is yours to fix. Fix it in the code. Suppress one only when the code is correct, with `doctor-disable-next-line <rule-id> -- <reason>` and a reason true for that line only.
 
 ## Pull requests
 

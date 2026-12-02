@@ -324,13 +324,23 @@ describe("contributed Schedules on every host", () => {
     await resolvePlugin(plugin, root, plugins)
     const registry = {}
     const invalidateModule = vi.fn()
+    const send = vi.fn()
 
-    await (plugin.handleHotUpdate as (context: Record<string, unknown>) => Promise<unknown>)({
+    const hotUpdate = plugin.hotUpdate as (this: object, context: object) => void
+    hotUpdate.call({
+      environment: {
+        config: { consumer: "server" },
+        hot: { send },
+        moduleGraph: { getModuleById: (id: string) => id === "\0#vitehub/schedule/registry" ? registry : undefined, invalidateModule },
+      },
+    }, {
       file: definition,
-      server: { config: { root }, moduleGraph: { getModuleById: () => registry, invalidateModule } },
+      server: { config: { root } },
+      type: "update",
     })
 
     expect(invalidateModule).toHaveBeenCalledWith(registry)
+    expect(send).toHaveBeenCalledWith({ type: "full-reload" })
   })
 })
 
@@ -387,7 +397,7 @@ describe("contributed Schedule inspection", () => {
     const { root } = await createRoot({ file: false })
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "zone.ts"), "export default defineSchedule({ cron: '0 9 * * *', timeZone: 'Mars/Olympus', handler: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "range.ts"), "export default defineSchedule({ cron: '99 9 * * *', timeZone: 'Europe/Madrid', handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "range.ts"), "export default defineSchedule({ cron: '0 9 * JAN *', timeZone: 'Europe/Madrid', handler: () => {} })\n", "utf8")
     await writeFile(join(root, "server", "schedules", "days.ts"), "export default defineSchedule({ cron: '0 9 1 * 1', timeZone: 'Europe/Madrid', handler: () => {} })\n", "utf8")
     await writeFile(join(root, "server", "schedules", "computed.ts"), "export default defineSchedule({ cron: every, handler: () => {} })\n", "utf8")
 
@@ -398,14 +408,14 @@ describe("contributed Schedule inspection", () => {
       expect(labels(name)).toContain("Cron")
       expect(labels(name)).not.toContain("Host cron (UTC)")
     }
-    expect(labels("computed")).toEqual(["Kind"])
+    expect(labels("computed")).toEqual(["Kind", "Manual"])
   })
 
   it("names manual runs with the word of the detail panel", async () => {
     const { root } = await createRoot({ file: false })
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "manual.ts"), "export default defineSchedule({ cron: '0 9 * * *', manual: true, handler: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "hosted.ts"), "export default defineSchedule({ cron: '0 9 * * *', handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "hosted.ts"), "export default defineSchedule({ cron: '0 9 * * *', manual: false, handler: () => {} })\n", "utf8")
 
     const records = await inspectScheduleConsoleRecords({ projectRoot: root, rootDir: root, serverRootDir: root })
     const record = (name: string) => records.find(entry => entry.id === `definition:${name}`)!
@@ -413,5 +423,14 @@ describe("contributed Schedule inspection", () => {
     expect(record("manual").cells.manual).toBe("Enabled")
     expect(record("manual").fields).toContainEqual({ label: "Manual", value: "Enabled" })
     expect(record("hosted").cells.manual).toBe("Disabled")
+  })
+
+  it("enables manual runs for a Definition with cron that does not set manual", async () => {
+    const { root } = await createRoot({ file: false })
+    await mkdir(join(root, "server", "schedules"), { recursive: true })
+    await writeFile(join(root, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 9 * * *', handler: () => {} })\n", "utf8")
+
+    const records = await inspectScheduleConsoleRecords({ projectRoot: root, rootDir: root, serverRootDir: root })
+    expect(records.find(entry => entry.id === "definition:daily")?.cells.manual).toBe("Enabled")
   })
 })

@@ -1,10 +1,13 @@
-import { workspaceError } from "../core/errors.ts"
+import type { AsyncLocalStorage } from "node:async_hooks"
+
+import { isWorkspaceConflict, workspaceError, workspaceSourceReadOnlyError } from "../core/errors.ts"
 import { defaultWorkspaceHistoryRef, historyConflict, normalizeHistoryRef, rejectHistoryHead } from "../core/history.ts"
-import { copyJsonFileMetadata } from "../core/file-metadata.ts"
+import { assertPublicFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { contentStreamToBytes, contentToBytes, decodeFile, isExcludedWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
 import { searchText } from "../core/search.ts"
+import { appendCondition, type AppendWriteOptions } from "../fs-ops.ts"
 import { createSourceContext, normalizeWorkspaceSources, sourceMountContainsPath, sourceMountIntersectsPath, workspaceSourceRequestDescriptorPath } from "./config.ts"
 import { readWorkspaceFileOwner } from "./file-ownership.ts"
 import { prepareWorkspaceSource } from "./preparation.ts"
@@ -24,6 +27,8 @@ import {
 import { resolveWorkspacePath } from "./resolver.ts"
 import { readWorkspaceSourceSyncState, sourceSyncMetaKey } from "./sync-state.ts"
 import { withWorkspaceStoreMutation } from "../storage/mutation.ts"
+import { createMemoryWorkspaceStore } from "../storage/memory.ts"
+import { prepareWorkspaceReplacement, replaceStorePath, type ReplaceWorkspacePath } from "../storage/replacement.ts"
 
 import type {
   GlobOptions,
@@ -38,6 +43,7 @@ import type {
   WorkspaceFile,
   WorkspaceSearchHit,
   WorkspaceSearchQuery,
+  WorkspaceMaterializeSourcesProgressEvent,
   WorkspaceMaterializeSourcesResult,
   WorkspaceRebaseOptions,
   WorkspaceSourceItem,
@@ -46,14 +52,6 @@ import type {
   WorkspaceStoreHistory,
   WriteFileOptions,
 } from "../core/types.ts"
-
-function assertPublicFileMetadata(path: string, metadata: Record<string, unknown> | undefined) {
-  metadata = copyJsonFileMetadata(path, metadata)
-  if (metadata && Object.hasOwn(metadata, "source")) {
-    throw workspaceError(`[vitehub] Invalid Workspace metadata for ${path}. metadata.source is reserved for Source materialization.`)
-  }
-  return metadata
-}
 
 /**
  * Proof that one Source view checked one normalized Workspace path for writes.
@@ -75,6 +73,7 @@ class WorkspaceSourceWriteGrant {
 export type { WorkspaceSourceWriteGrant }
 
 export interface WorkspaceSourceView {
+  replacePath: ReplaceWorkspacePath
   requireHistoryGrants(history: WorkspaceStoreHistory, apply?: WorkspaceStoreHistory["commit"]): (grants: readonly WorkspaceSourceWriteGrant[], options: Parameters<WorkspaceStoreHistory["commit"]>[0]) => ReturnType<WorkspaceStoreHistory["commit"]>
   readFile<TOptions extends ReadFileOptions | undefined = undefined>(path: string, options?: TOptions): Promise<ReadFileResult<TOptions>>
   writeFile(path: string, content: WorkspaceContent, options?: WriteFileOptions): Promise<string>
@@ -115,7 +114,67 @@ interface MaterializationState {
   pendingBySource: Map<string, PendingMaterialization>
 }
 
+interface MaterializationProgressScope {
+  materialize(sourceKey: string): Promise<void>
+  state: MaterializationState
+  selected: ReadonlySet<string>
+  started: ReadonlySet<string>
+  active: boolean
+  preview?: WorkspaceStore
+}
+
+function createMaterializationPreview(base: WorkspaceStore): WorkspaceStore {
+  const memory = createMemoryWorkspaceStore()
+  const removed = new Set<string>()
+  const metadataKeys = new Set<string>()
+  const isRemoved = (path: string) => [...removed].some(parent => path === parent || path.startsWith(`${parent}/`))
+  function merge(baseEntries: WorkspaceEntry[], previewEntries: WorkspaceEntry[]) {
+    const entries = new Map(baseEntries.filter(entry => !isRemoved(entry.path)).map(entry => [entry.path, entry]))
+    for (const entry of previewEntries) entries.set(entry.path, entry)
+    return [...entries.values()].sort((left, right) => left.path.localeCompare(right.path))
+  }
+
+  return {
+    async readFile(path) {
+      return await memory.readFile(path) ?? (isRemoved(path) ? undefined : await base.readFile(path))
+    },
+    writeFile: memory.writeFile.bind(memory),
+    async list(path, options) {
+      return merge(await base.list(path, options), await memory.list(path, options))
+    },
+    async glob(pattern, options) {
+      return merge(await base.glob(pattern, options), await memory.glob(pattern, options))
+    },
+    async stat(path) {
+      return await memory.stat(path) ?? (isRemoved(path) ? undefined : await base.stat(path))
+    },
+    mkdir: memory.mkdir.bind(memory),
+    async rm(path, options) {
+      await memory.rm(path, options)
+      removed.add(path)
+    },
+    snapshot: memory.snapshot.bind(memory),
+    diff: memory.diff.bind(memory),
+    async getMeta(key) {
+      return await (metadataKeys.has(key) ? memory.getMeta?.(key) : base.getMeta?.(key))
+    },
+    async setMeta(key, value, capability) {
+      await memory.setMeta?.(key, value, capability)
+      metadataKeys.add(key)
+    },
+  }
+}
+
 const materializationByStore = new WeakMap<WorkspaceStore, WeakMap<WorkspaceDefinition, MaterializationState>>()
+let materializationProgressScopes: AsyncLocalStorage<MaterializationProgressScope> | undefined
+
+function materializationProgressStorage() {
+  if (materializationProgressScopes) return materializationProgressScopes
+  const Storage = globalThis.process?.getBuiltinModule?.("node:async_hooks")?.AsyncLocalStorage
+  if (!Storage) return
+  materializationProgressScopes = new Storage<MaterializationProgressScope>()
+  return materializationProgressScopes
+}
 
 export async function invalidateWorkspaceSourceMaterialization(definition: WorkspaceDefinition, store: WorkspaceStore, sourceKeys: Iterable<string>): Promise<void> {
   const state = materializationByStore.get(store)?.get(definition)
@@ -133,7 +192,10 @@ export async function invalidateWorkspaceSourceMaterialization(definition: Works
 
 async function waitForMaterialization<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return await pending
-  signal.throwIfAborted()
+  if (signal.aborted) {
+    pending.catch(() => {})
+    throw signal.reason
+  }
   let removeAbortListener = () => {}
   const aborted = new Promise<never>((_resolve, reject) => {
     const onAbort = () => reject(signal.reason)
@@ -152,7 +214,8 @@ async function waitForMaterialization<T>(pending: Promise<T>, signal?: AbortSign
 export function createWorkspaceSourceView(definition: WorkspaceDefinition, store: WorkspaceStore, options: { reuseStartupSnapshots?: boolean } = {}): WorkspaceSourceView {
   const sourceContext = createSourceContext(definition, undefined, store)
   const allSources = normalizeWorkspaceSources(definition.sources)
-  const sources = allSources.filter(source => !source.requestOnly && (source.materialize === "lazy" || source.materialize === "startup"))
+  const mountSources = allSources.filter(source => source.materialize === "lazy" || source.materialize === "startup")
+  const sources = mountSources.filter(source => !source.requestOnly)
   const syncSources = allSources.filter(source => source.sync)
   const descriptorSources = allSources.filter(source => source.requestDescriptor)
   const writePolicy = createWorkspaceWritePolicy(definition)
@@ -176,6 +239,15 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
   const reusedStartupSources = new Set<string>()
   const uncachedMaterializedSources = new Set<string>()
 
+  function activeProgressScope() {
+    const scope = materializationProgressStorage()?.getStore()
+    if (scope?.active && scope.state === materializationState) return scope
+  }
+
+  function readStore() {
+    return activeProgressScope()?.preview ?? store
+  }
+
   function getSourceContext(source: { key: string, mountPath: string }) {
     let context = sourceContexts.get(source.key)
     if (!context) {
@@ -183,14 +255,6 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       sourceContexts.set(source.key, context)
     }
     return context
-  }
-
-  function isLazySourcePath(path: string) {
-    return sources.some(source => sourceMountContainsPath(source, path))
-  }
-
-  function isSyncSourceMountPath(path: string) {
-    return syncSources.some(source => source.mountPath && sourceMountContainsPath(source, path))
   }
 
   function descriptorSourceForPath(path: string) {
@@ -296,7 +360,10 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     }
     let pending = prepareBySource.get(sourceKey)
     if (!pending) {
-      pending = prepareWorkspaceSource(source.source, getSourceContext(source)).then(() => undefined)
+      pending = prepareWorkspaceSource(source.source, getSourceContext(source)).then(() => undefined, (error) => {
+        prepareBySource.delete(sourceKey)
+        throw error
+      })
       prepareBySource.set(sourceKey, pending)
     }
     await pending
@@ -344,18 +411,59 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
           reusedStartupSources.delete(source.key)
         }
       }
+      const control = {
+        isCurrent,
+        async mutate<T>(mutation: () => Promise<T>) {
+          options.abortSignal?.throwIfAborted()
+          return await trackMutation(mutation)
+        },
+        async checkpoint<T>(mutation: () => Promise<T>) {
+          return await trackMutation(mutation)
+        },
+      }
+      const onProgress = options.onProgress
+      const progressStorage = onProgress ? materializationProgressStorage() : undefined
+      const startedSources = new Set<string>()
+      const selectedKeys = new Set(selectedSources.map(source => source.key))
+      const operationOptions = onProgress && progressStorage
+        ? {
+            ...options,
+            async onProgress(event: WorkspaceMaterializeSourcesProgressEvent) {
+              startedSources.add(event.source)
+              const nestedBySource = new Map<string, Promise<WorkspaceMaterializeSourcesResult>>()
+              const progressScope: MaterializationProgressScope = {
+                active: true,
+                state: materializationState,
+                selected: selectedKeys,
+                started: startedSources,
+                async materialize(sourceKey) {
+                  const preview = progressScope.preview ??= createMaterializationPreview(store)
+                  let nested = nestedBySource.get(sourceKey)
+                  if (!nested) {
+                    nested = materializeWorkspaceSources(definition, preview, { abortSignal: options.abortSignal, sources: [sourceKey] })
+                    nestedBySource.set(sourceKey, nested)
+                  }
+                  try {
+                    if ((await nested).sources.some(source => source.status !== "ready")) nestedBySource.delete(sourceKey)
+                  }
+                  catch (error) {
+                    nestedBySource.delete(sourceKey)
+                    throw error
+                  }
+                },
+              }
+              try {
+                await progressStorage.run(progressScope, async () => await onProgress(event))
+              }
+              finally {
+                progressScope.active = false
+              }
+            },
+          }
+        : options
       let result: WorkspaceMaterializeSourcesResult
       try {
-        result = await waitForMaterialization(materializeWorkspaceSources(definition, store, options, {
-          isCurrent,
-          async mutate(operation) {
-            options.abortSignal?.throwIfAborted()
-            return await trackMutation(operation)
-          },
-          async checkpoint(operation) {
-            return await trackMutation(operation)
-          },
-        }), options.abortSignal)
+        result = await waitForMaterialization(materializeWorkspaceSources(definition, store, operationOptions, control), options.abortSignal)
       }
       catch (error) {
         if (options.abortSignal?.aborted && mutations.size) await Promise.allSettled(mutations)
@@ -404,6 +512,11 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       : verifyRootOwnership || source.mountPath || !sources.some(item => !item.mountPath && item.materialize === "lazy") ? "workspace" : false
     const isUncachedLazySource = source.materialize === "lazy" && source.cache === false
     const pending = pendingBySource.get(sourceKey)
+    const progress = activeProgressScope()
+    if (progress && (progress.selected.has(sourceKey) || pending)) {
+      if (!progress.started.has(sourceKey)) await progress.materialize(sourceKey)
+      return
+    }
     if (pending?.fullSource) {
       try {
         await pending.promise
@@ -449,7 +562,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
         if (!usesLiveProvider(source)) await ensureMaterialized(source.key, true, { directory: normalized })
       }
     }
-    const storeEntries = isDescriptorPath(normalized) ? [] : await store.list(path, options)
+    const storeEntries = isDescriptorPath(normalized) ? [] : await readStore().list(path, options)
     const result = new Map<string, WorkspaceEntry>(storeEntries.map(entry => [entry.path, entry]))
     for (const entry of descriptorPathEntries(path, options)) {
       if (!isExcludedWorkspacePath(entry.path, options.exclude)) result.set(entry.path, entry)
@@ -485,7 +598,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       }
       else if (sourceMountContainsPath(source, path) || !source.mountPath && normalized) {
         await ensureMaterialized(source.key)
-        for (const entry of await store.list(path, options)) result.set(entry.path, entry)
+        for (const entry of await readStore().list(path, options)) result.set(entry.path, entry)
       }
       else if (!normalized && !result.has(source.mountPath)) {
         result.set(source.mountPath, { path: source.mountPath, type: "directory" })
@@ -521,7 +634,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       await ensureMaterialized(source.key)
     }
 
-    const results: WorkspaceSearchHit[] = await searchMaterializedStore(store, {
+    const results: WorkspaceSearchHit[] = await searchMaterializedStore(readStore(), {
       ...query,
       paths: storePaths.filter(Boolean).length ? storePaths.filter(Boolean) : undefined,
       limit,
@@ -561,7 +674,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
         continue
       }
       await ensureMaterialized(source.key)
-      results.push(...await searchMaterializedStore(store, {
+      results.push(...await searchMaterializedStore(readStore(), {
         ...query,
         paths,
         limit: limit - results.length,
@@ -570,12 +683,6 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     }
 
     return dedupeHits(results).slice(0, limit)
-  }
-
-  function assertWritableStorePath(path: string, workspacePath: string, type: "source" | "store") {
-    if (type === "source" || isLazySourcePath(workspacePath)) {
-      throw workspaceError(`[vitehub] Source-backed workspace paths are read-only: ${path}.`)
-    }
   }
 
   async function previousStat(path: string) {
@@ -592,16 +699,17 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
   async function readOwnedRootStartupFile(path: string, sourceKey?: string) {
     // Only a root startup Source can own the file. Check the owner record before any content read.
     if (!sources.some(source => !source.mountPath && source.materialize === "startup")) return
-    const owner = await readWorkspaceFileOwner(store, path)
+    const sourceStore = readStore()
+    const owner = await readWorkspaceFileOwner(sourceStore, path)
     if (owner?.workspace !== definition.name || !owner.digest) return
-    if (sourceKey && owner.source !== sourceKey) return
+    if (sourceKey !== undefined && owner.source !== sourceKey) return
     const source = sources.find(source => !source.mountPath && source.materialize === "startup" && source.key === owner.source)
     if (!source) return
-    if ((await store.stat(path))?.type !== "file") return
-    const file = await store.readFile(path)
+    if ((await sourceStore.stat(path))?.type !== "file") return
+    const file = await sourceStore.readFile(path)
     if (!file) return
-    if (file.metadata?.source && (file.metadata.workspaceSourceOwner !== definition.name || file.metadata.source !== owner.source)) return
-    const snapshot = await readCurrentSourceSnapshot(store, definition.name, source)
+    if (typeof file.metadata?.source === "string" && (file.metadata.workspaceSourceOwner !== definition.name || file.metadata.source !== owner.source)) return
+    const snapshot = await readCurrentSourceSnapshot(sourceStore, definition.name, source)
     if (snapshot?.status !== "ready" || !Object.hasOwn(snapshot.items || {}, path)) return
     if (await sha256(file.content) === owner.digest) return file
   }
@@ -614,77 +722,70 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
         if (await readOwnedRootStartupFile(path, source.key)) return source
       }
       else {
-        const file = await store.stat(path)
+        const file = await readStore().stat(path)
         if (file?.metadata?.source === source.key) return source
       }
     }
   }
 
-  async function isSourceBackedStorePath(path: string) {
-    if (!allSources.length) return false
-    // A missing sidecar must not release ownership recorded by the current Source.
+  async function assertNoSourceClaims(path: string, workspacePath: string, claims: Set<string>) {
+    if (!allSources.length) return
+    const fileOwner = (file: WorkspaceFile | null | undefined) => allSources.find(source => source.key === file?.metadata?.source)
+    const current = await store.stat(workspacePath)
+    const owner = current?.type === "file" ? fileOwner(await store.readFile(workspacePath)) : undefined
+    if (owner) throw workspaceSourceReadOnlyError(path, owner.key)
+    if (claims.size > 1) throw workspaceSourceReadOnlyError(path)
+
+    const matches = (item: string) => !workspacePath || item === workspacePath || item.startsWith(`${workspacePath}/`)
     for (const source of allSources) {
+      if (claims.has(source.key)) continue
       const snapshot = await readCurrentSourceSnapshot(store, definition.name, source)
-      if (Object.keys(snapshot?.items || {}).some(item => item === path || !path || item.startsWith(`${path}/`))) return true
+      if (Object.keys(snapshot?.items ?? {}).some(matches)) claims.add(source.key)
+      else if (source.sync && store.getMeta) {
+        const state = readWorkspaceSourceSyncState(await store.getMeta(sourceSyncMetaKey(source.key, definition.name)))
+        if (Object.keys(state?.paths ?? {}).some(matches)) claims.add(source.key)
+      }
+      if (claims.size > 1) throw workspaceSourceReadOnlyError(path)
     }
-    const file = await store.readFile(path)
-    if (typeof file?.metadata?.source === "string" && allSources.some(source => source.key === file.metadata?.source)) return true
-    const stat = await store.stat(path)
-    if (stat?.type !== "directory") return false
-    const entries = await store.list(path, { recursive: true })
-    for (const entry of entries) {
-      if (entry.type !== "file") continue
-      const child = await store.readFile(entry.path)
-      if (typeof child?.metadata?.source === "string" && allSources.some(source => source.key === child.metadata?.source)) return true
+
+    if (current?.type === "directory") {
+      for (const entry of await store.list(workspacePath, { recursive: true })) {
+        if (entry.type !== "file") continue
+        const childOwner = fileOwner(await store.readFile(entry.path))
+        if (childOwner) claims.add(childOwner.key)
+        if (claims.size > 1) break
+      }
     }
-    return false
+    if (claims.size) throw workspaceSourceReadOnlyError(path, claims.size === 1 ? [...claims][0] : undefined)
   }
 
-  async function isSyncedStatePath(path: string) {
-    if (!store.getMeta) return false
+  function assertWritableDescriptorPath(path: string, workspacePath: string) {
+    if (isDescriptorPath(workspacePath)) throw workspaceSourceReadOnlyError(path, descriptorSourceForPath(workspacePath)?.key)
+  }
+
+  function sourceMountClaims(workspacePath: string, includeRequestOnly: boolean) {
+    const claims = new Set((includeRequestOnly ? mountSources : sources)
+      .filter(source => sourceMountContainsPath(source, workspacePath) || !source.requestOnly && typeof source.livePaths?.[workspacePath] === "string")
+      .map(source => source.key))
     for (const source of syncSources) {
-      const state = readWorkspaceSourceSyncState(await store.getMeta(sourceSyncMetaKey(source.key, definition.name)))
-      if (!state) continue
-      if (state.paths[path]) return true
-      if (Object.keys(state.paths).some(item => item.startsWith(`${path}/`))) return true
+      if (source.mountPath && sourceMountContainsPath(source, workspacePath)) claims.add(source.key)
     }
-    return false
+    return claims
   }
 
-  // This check runs inside the Store mutation queue. It must not materialize
-  // Sources because materialization uses the same queue.
   async function assertWritableCurrentPath(path: string) {
-    if (isDescriptorPath(path)) {
-      throw workspaceError(`[vitehub] Source-backed workspace paths are read-only: ${path}.`)
-    }
-    const resolution = resolveWorkspacePath(definition, path)
-    if (resolution.type === "source" || isLazySourcePath(resolution.workspacePath)
-      || isSyncSourceMountPath(resolution.workspacePath)
-      || await isSyncedStatePath(resolution.workspacePath)
-      || await isSourceBackedStorePath(resolution.workspacePath)) {
-      throw workspaceError(`[vitehub] Source-backed workspace paths are read-only: ${path}.`)
-    }
-  }
-
-  async function assertWritableResolvedStorePath(path: string, workspacePath: string, type: "source" | "store") {
-    assertWritableStorePath(path, workspacePath, type)
-    await materializeRootSourceForPath(workspacePath)
-    if (isSyncSourceMountPath(workspacePath) || await isSyncedStatePath(workspacePath) || await isSourceBackedStorePath(workspacePath)) {
-      throw workspaceError(`[vitehub] Source-backed workspace paths are read-only: ${path}.`)
-    }
+    assertWritableDescriptorPath(path, path)
+    const { workspacePath } = resolveWorkspacePath(definition, path)
+    await assertNoSourceClaims(path, workspacePath, sourceMountClaims(workspacePath, false))
   }
 
   async function assertWritablePath(path: string) {
-    if (isDescriptorPath(normalizeWorkspacePath(path))) {
-      throw workspaceError(`[vitehub] Source-backed workspace paths are read-only: ${path}.`)
-    }
+    assertWritableDescriptorPath(path, normalizeWorkspacePath(path))
     const resolution = resolveWorkspacePath(definition, path)
-    if (isDescriptorPath(resolution.workspacePath)
-      || allSources.some(source => (source.materialize === "lazy" || source.materialize === "startup")
-        && sourceMountContainsPath(source, resolution.workspacePath))) {
-      throw workspaceError(`[vitehub] Source-backed workspace paths are read-only: ${path}.`)
-    }
-    await assertWritableResolvedStorePath(path, resolution.workspacePath, resolution.type)
+    assertWritableDescriptorPath(path, resolution.workspacePath)
+    const claims = sourceMountClaims(resolution.workspacePath, true)
+    if (!claims.size) await materializeRootSourceForPath(resolution.workspacePath)
+    await assertNoSourceClaims(path, resolution.workspacePath, claims)
     return resolution
   }
 
@@ -729,10 +830,8 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
         if (!grant || writeGrants.get(grant) !== normalizedPath) {
           throw workspaceError(`[vitehub] Workspace rebase to take remote ${path} requires a Source write grant for that path.`)
         }
-        if (allSources.some(source => (source.materialize === "lazy" || source.materialize === "startup")
-          && sourceMountIntersectsPath(source, normalizedPath))) {
-          throw workspaceError(`[vitehub] Source-backed workspace paths are read-only: ${path}.`)
-        }
+        const claims = new Set(mountSources.filter(source => sourceMountIntersectsPath(source, normalizedPath)).map(source => source.key))
+        if (claims.size) await assertNoSourceClaims(path, normalizedPath, claims)
       }
       await withWorkspaceStoreMutation(store, async () => {
         for (const grant of grants) await assertWritableCurrentPath(grant.path)
@@ -744,7 +843,20 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
   const grantedStore = {
     mkdir: requireWriteGrant(async (path, options?: MkdirOptions) => await store.mkdir(path, options)),
     rm: requireWriteGrant(async (path, options?: RmOptions) => await store.rm(path, options)),
-    writeFile: requireWriteGrant(async (path, file: Omit<WorkspaceFile, "path">, ifDigest?: string | null) => {
+    writeFile: requireWriteGrant(async (path, file: Omit<WorkspaceFile, "path">, options?: AppendWriteOptions) => {
+      const append = options?.[appendCondition]
+      if (append && store.writeFileConditional) {
+        const base = append.base
+        const digest = base === undefined ? null : await (store.history?.digest?.(contentToBytes(base)) ?? sha256(base))
+        try {
+          return await store.writeFileConditional(path, { ...file, path }, digest)
+        }
+        catch (error) {
+          if (isWorkspaceConflict(error)) append.onConflict(error)
+          throw error
+        }
+      }
+      const ifDigest = options?.ifDigest
       if (ifDigest === undefined) return await store.writeFile(path, { ...file, path })
       if (!store.writeFileConditional) throw workspaceError("[vitehub] This Workspace Store does not support conditional writes.")
       await store.writeFileConditional(path, { ...file, path }, ifDigest)
@@ -752,6 +864,21 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
   }
 
   return {
+    replacePath: prepareWorkspaceReplacement({
+      name: definition.name,
+      policy: writePolicy,
+      stat: previousStat,
+      grant: grantWritablePath,
+      check: assertWritableCurrentPath,
+    }, async (replacement, check) => {
+      const replace = store[replaceStorePath]
+      if (!replace && replacement.removeTree) throw workspaceError("[vitehub] This Workspace Store does not support safe tree replacement.")
+      await withWorkspaceStoreMutation(store, async () => {
+        await check?.()
+        if (replace) await replace.call(store, replacement)
+        else await store.writeFile(replacement.path, replacement.files[0]!)
+      })
+    }),
     requireHistoryGrants(history, apply = options => history.commit(options)) {
       return async (grants, options) => {
         return await withWorkspaceStoreMutation(store, async () => {
@@ -838,10 +965,10 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
         if (shouldRefreshCachedLazy) {
           await ensureMaterialized(resolution.sourceKey)
         }
-        const file = await store.readFile(resolution.workspacePath)
+        const file = await readStore().readFile(resolution.workspacePath)
         if (file) return decodeFile(file.content, options)
         await ensureMaterialized(resolution.sourceKey, true, resolution.workspacePath)
-        return await readResolvedSourceFile(resolution, store, sourceContext, options)
+        return await readResolvedSourceFile(resolution, readStore(), sourceContext, options)
       }
       await materializeRootStartupSources(false)
       const startupFile = await readOwnedRootStartupFile(resolution.workspacePath)
@@ -852,7 +979,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
           await ensureMaterialized(source.key, true)
         }
       }
-      const file = await store.readFile(resolution.workspacePath)
+      const file = await readStore().readFile(resolution.workspacePath)
       if (!file) throw workspaceError(`[vitehub] Workspace file does not exist: ${path}.`)
       return decodeFile(file.content, options)
     },
@@ -877,7 +1004,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
           content: input.content ?? content,
           mediaType: input.mediaType,
           metadata: assertPublicFileMetadata(input.path, input.metadata),
-        }, options?.ifDigest)
+        }, options)
         await writePolicy.after(input)
         return grant.path
       }
@@ -898,7 +1025,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       const result = new Map<string, WorkspaceEntry>()
       // The descriptor directory is virtual and reserved by backing Stores.
       if (cwd !== ".vitehub/sources") {
-        for (const entry of await store.glob(patterns, options)) {
+        for (const entry of await readStore().glob(patterns, options)) {
           if (matches(entry.path)) result.set(entry.path, entry)
         }
       }
@@ -930,24 +1057,24 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
           return result
         }
         if (resolution.source.materialize === "startup") await ensureMaterialized(resolution.sourceKey)
-        const stored = await store.stat(resolution.workspacePath)
+        const stored = await readStore().stat(resolution.workspacePath)
         if (stored) return stored
         if (resolution.source.materialize === "startup" && (completedSources.has(resolution.sourceKey) || reusedStartupSources.has(resolution.sourceKey))) {
           throw workspaceError(`[vitehub] Workspace path does not exist: ${path}.`)
         }
         await ensureMaterialized(resolution.sourceKey)
-        const result = await statVirtualSourcePath(resolution.source, resolution.workspacePath, store, getSourceContext(resolution.source))
+        const result = await statVirtualSourcePath(resolution.source, resolution.workspacePath, readStore(), getSourceContext(resolution.source))
         if (!result) throw workspaceError(`[vitehub] Workspace path does not exist: ${path}.`)
         return result
       }
       await materializeRootStartupSources()
-      let result = await store.stat(resolution.workspacePath)
+      let result = await readStore().stat(resolution.workspacePath)
       if (!result) {
         if (!resolution.workspacePath && sources.some(source => !source.mountPath && usesLiveProvider(source))) {
           return { path: "", type: "directory" }
         }
         await materializeRootSourceForPath(resolution.workspacePath)
-        result = await store.stat(resolution.workspacePath)
+        result = await readStore().stat(resolution.workspacePath)
       }
       if (!result) throw workspaceError(`[vitehub] Workspace path does not exist: ${path}.`)
       return result
@@ -965,16 +1092,16 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
           return Boolean(liveSourceStat(resolution.source, resolution.workspacePath))
         }
         if (resolution.source.materialize === "startup") await ensureMaterialized(resolution.sourceKey)
-        if (await store.stat(resolution.workspacePath)) return true
+        if (await readStore().stat(resolution.workspacePath)) return true
         if (resolution.source.materialize === "startup" && (completedSources.has(resolution.sourceKey) || reusedStartupSources.has(resolution.sourceKey))) return false
         await ensureMaterialized(resolution.sourceKey)
-        return Boolean(await statVirtualSourcePath(resolution.source, resolution.workspacePath, store, getSourceContext(resolution.source)))
+        return Boolean(await statVirtualSourcePath(resolution.source, resolution.workspacePath, readStore(), getSourceContext(resolution.source)))
       }
       await materializeRootStartupSources()
-      if (await store.stat(resolution.workspacePath)) return true
+      if (await readStore().stat(resolution.workspacePath)) return true
       if (!resolution.workspacePath && sources.some(source => !source.mountPath && usesLiveProvider(source))) return true
       await materializeRootSourceForPath(resolution.workspacePath)
-      return Boolean(await store.stat(resolution.workspacePath))
+      return Boolean(await readStore().stat(resolution.workspacePath))
     },
     async mkdir(path, options) {
       const requested = await grantWritablePath(path)
@@ -1017,7 +1144,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     for (const [path, entry] of result) {
       if (!isWithinLiveSourceMount(source, path) || allowed.has(path)) continue
       if (entry.type === "file") {
-        const file = await store.readFile(path)
+        const file = await readStore().readFile(path)
         if (file?.metadata?.source === source.key) result.delete(path)
         continue
       }

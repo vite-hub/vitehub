@@ -9,7 +9,7 @@ import * as v from "valibot"
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 import { z } from "zod"
 
-import { isWorkspaceConflict, useWorkspace } from "@vite-hub/workspace"
+import { isWorkspaceConflict, registerWorkspacePlugin, useWorkspace } from "@vite-hub/workspace"
 import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 import { defineCollectionHandler } from "@vite-hub/source/server"
@@ -18,7 +18,7 @@ import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { file as blobFile, image as blobImage } from "@vite-hub/blob"
 import { documents, optional, singleton } from "../src/collections.ts"
-import { defineContent, file, image, seo } from "../src/index.ts"
+import { defineContent, file, image, renderContentHtml, seo } from "../src/index.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { ContentAuthorize, ContentDocument } from "../src/index.ts"
@@ -82,6 +82,96 @@ async function rejection(promise: Promise<unknown>): Promise<any> {
 }
 
 describe("document collections", { timeout: 30_000 }, () => {
+  it("get() returns the parsed nodes that renderContentHtml() renders, on draft and published", async () => {
+    const { content, posts } = await setup()
+    await posts.save("hello", hello)
+    const draft = (await posts.get("hello", { ref: "draft" }))!
+    expect(draft.nodes).toEqual(expect.arrayContaining([expect.arrayContaining(["h1"])]))
+    expect(await renderContentHtml(draft)).toContain("<p>First post.</p>")
+    await content.publish()
+    const published = (await posts.get("hello"))!
+    expect(await renderContentHtml(published)).toContain(">Hello</h1>")
+    const page = await posts.list()
+    expect(page.items[0]).not.toHaveProperty("nodes")
+    await expect(renderContentHtml(page.items[0]!)).rejects.toMatchObject({ code: "CONTENT_RENDER_NODES_MISSING" })
+  })
+
+  it("keeps a first --- line in a body without fields through save, get, and save", async () => {
+    const workspace = await historyWorkspace()
+    const content = defineContent({ workspace, collections: { notes: documents({ path: "notes/*.md", fields: { summary: optional(v.string()) } }) }, logger: false })
+    cleanup.push(() => content.dispose())
+    const notes = content.collection("notes")
+    const body = "---\n\nFirst paragraph.\n\n---\n\nSecond paragraph.\n"
+    const first = await notes.save("rule", { data: {}, body })
+    expect(first.body).toBe(body)
+    const read = (await notes.get("rule", { ref: "draft" }))!
+    expect(read.body).toBe(body)
+    const again = await notes.save("rule", { data: read.data, body: read.body }, { ifDigest: read.digest })
+    expect(again.digest).toBe(first.digest)
+    expect((await notes.get("rule", { ref: "draft" }))!.body).toBe(body)
+    const history = useWorkspace(workspace as never, { mode: "write" }).history
+    const head = await history.head({ ref: "draft" })
+    await history.commit({ ref: "draft", ifHead: head!.id, changes: { put: { "notes/later.md": "---\n---\nIntro\n---\nMore\n" } } })
+    expect((await notes.get("later", { ref: "draft" }))!.body).toBe("Intro\n---\nMore\n")
+  })
+
+  it("renders a body that starts with --- with only the author's thematic break", async () => {
+    const workspace = await historyWorkspace()
+    const content = defineContent({ workspace, collections: { notes: documents({ path: "notes/*.md", fields: { summary: optional(v.string()) } }) }, logger: false })
+    cleanup.push(() => content.dispose())
+    const notes = content.collection("notes")
+    await notes.save("rule", { data: {}, body: "---\n\n# Rule\n" })
+    const rule = (await notes.get("rule", { ref: "draft" }))!
+    expect((rule.nodes ?? []).map(node => Array.isArray(node) ? node[0] : node).filter(tag => tag === "hr" || tag === "h1")).toEqual(["hr", "h1"])
+    const html = await renderContentHtml(rule)
+    expect(html.match(/<hr\b/g)).toHaveLength(1)
+    expect(html).toMatch(/<h1\b[^>]*>Rule<\/h1>/)
+  })
+
+  it("parses the selected file like a path read and reuses nodes for its digest", async () => {
+    const workspace = await historyWorkspace()
+    const post = vi.fn()
+    const content = defineContent({
+      workspace,
+      collections: { posts: documents({ path: "posts/**/*.md", fields }) },
+      logger: false,
+      markdown: {
+        preset: false,
+        plugins: [{
+          name: "subtitle",
+          post(state) {
+            post()
+            if (typeof state.tree.frontmatter.subtitle === "string") state.tree.nodes.unshift(["p", {}, state.tree.frontmatter.subtitle])
+          },
+        }],
+      },
+      hooks: { "file:parsed": ({ file }) => {
+        if (file && !file.meta.partial) file.nodes.push(["p", {}, "Edited by the team"])
+      } },
+    })
+    cleanup.push(() => content.dispose())
+    const posts = content.collection("posts")
+    const history = useWorkspace(workspace as never, { mode: "write" }).history
+    const text = "---\ntitle: Hello\ndate: 2026-10-14\nsubtitle: From the file\n---\n\n[link](https://example.test"
+    const revision = await history.commit({ ref: "draft", ifHead: null, changes: { put: { "posts/hello.md": text } } })
+    await content.publish()
+    const path = await content.get("/posts/hello")
+    expect(path?.nodes).toContainEqual(["p", {}, "From the file"])
+    expect(path?.nodes).toContainEqual(["p", {}, "Edited by the team"])
+    post.mockClear()
+    const document = await posts.get("hello")
+    expect(document?.data).not.toHaveProperty("subtitle")
+    expect(document?.nodes).toEqual(path?.nodes)
+    expect((await posts.get("hello"))?.nodes).toEqual(path?.nodes)
+    expect(post).toHaveBeenCalledTimes(1)
+
+    await posts.save("hello", { ...hello, body: "New draft" })
+    const draft = (await posts.get("hello", { ref: "draft" }))!
+    expect(await renderContentHtml(draft)).toContain("<p>New draft</p>")
+    expect((await posts.get("hello", { revision: revision.id }))?.nodes).toEqual(path?.nodes)
+    expect(post).toHaveBeenCalledTimes(2)
+  })
+
   it("saves validated documents to the draft ref and reads them back", async () => {
     const { posts } = await setup()
     const saved = await posts.save("hello", hello, { ifDigest: null })
@@ -94,7 +184,7 @@ describe("document collections", { timeout: 30_000 }, () => {
       digest: expect.stringMatching(/^[a-f0-9]{64}$/),
     })
     expect(await posts.get("hello")).toBeNull()
-    expect(await posts.get("hello", { ref: "draft" })).toEqual(saved)
+    expect(await posts.get("hello", { ref: "draft" })).toEqual({ ...saved, nodes: expect.any(Array) })
     expect(await posts.status("hello")).toEqual({ collection: "posts", id: "hello", state: "draft", draft: saved.digest, published: null })
   })
 
@@ -231,6 +321,14 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect((await posts.status()).map(entry => entry.id)).toEqual(["a", "b", "c", "d", "seed"])
   })
 
+  it("saves 50 different documents at the same time", async () => {
+    const { posts } = await setup()
+    const ids = Array.from({ length: 50 }, (_, index) => `post-${String(index).padStart(2, "0")}`)
+    const results = await Promise.allSettled(ids.map(id => posts.save(id, { ...hello, data: { ...hello.data, title: id } })))
+    expect(results.filter(result => result.status === "rejected")).toEqual([])
+    expect((await posts.status()).map(entry => entry.id)).toEqual(ids)
+  })
+
   it("starts an empty draft from published content on the first save", async () => {
     const { posts, workspace } = await setup()
     const facade = useWorkspace(workspace as never, { mode: "write" })
@@ -240,6 +338,21 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect(await posts.status()).toEqual([expect.objectContaining({ id: "new", state: "draft" }), expect.objectContaining({ id: "old", state: "published" })])
     expect(await (await facade.history.open((await facade.history.head({ ref: "draft" }))!.id)).readFile("readme.md")).toBe("Site")
   })
+
+  it("lets a draft seed hook save another document", async () => {
+    const { posts, workspace } = await setup()
+    const { history } = useWorkspace(workspace as never, { mode: "write" })
+    await history.commit({ ref: "published", ifHead: null, files: { "posts/old.md": "---\ntitle: Old\ndate: 2026-01-01\n---\n" } })
+    cleanup.push(registerWorkspacePlugin(workspace, {
+      id: "save-after-seed",
+      hooks: { "write:after": async ({ ref, path }) => {
+        if (ref === "draft" && path === "posts/old.md") await posts.save("from-hook", hello)
+      } },
+    }))
+
+    await posts.save("new", hello)
+    expect((await posts.list({ ref: "draft" })).items.map(item => item.id)).toEqual(["from-hook", "new", "old"])
+  }, 5_000)
 
   it("keeps the draft revision when the saved content is unchanged", async () => {
     const { posts } = await setup()

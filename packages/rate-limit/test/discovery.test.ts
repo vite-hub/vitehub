@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { discoverRateLimitDeclarations, extractRateLimitDeclarations } from "../src/discovery.ts"
+import { inspectRateLimitDefinitions } from "../src/inspect.ts"
 
 const roots: string[] = []
 
@@ -23,6 +24,7 @@ describe("Rate Limit declarations", () => {
     ].join("\n")
 
     expect(extractRateLimitDeclarations(file, source)).toEqual([{
+      guard: "requireRateLimit",
       name: "image-upload",
       policy: { enforcement: "best-effort", failure: "deny", limit: 5, window: "1m" },
       source: { column: 9, file, line: 3 },
@@ -336,6 +338,19 @@ describe("Rate Limit declarations", () => {
     ].join("\n")
 
     expect(extractRateLimitDeclarations("default-parameter.ts", source)).toMatchObject([{ name: "default-parameter" }])
+  })
+
+  it("labels each inspected Rate Limit with the guard that declares it", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-inspect-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "api"), { recursive: true })
+    await writeFile(join(root, "server", "api", "og.ts"), 'import { checkRateLimit } from "vite-hub/rate-limit"\ncheckRateLimit(event, "og", { limit: 1, window: "1m" })\n')
+    await writeFile(join(root, "server", "api", "login.ts"), 'import { requireRateLimit } from "vite-hub/rate-limit"\nrequireRateLimit(event, "login", { limit: 1, window: "1m" })\n')
+
+    expect(inspectRateLimitDefinitions({ projectRoot: root, rootDir: root }).map(({ name, source }) => ({ name, source }))).toEqual([
+      { name: "login", source: "require-rate-limit" },
+      { name: "og", source: "check-rate-limit" },
+    ])
   })
 
   it("deduplicates policies with equivalent windows", async () => {

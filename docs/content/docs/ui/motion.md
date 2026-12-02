@@ -6,7 +6,7 @@ navigation.group: Parts
 icon: i-lucide-sparkles
 ---
 
-Most motion in `@vite-hub/ui` needs no code. The motion layer moves a control by its role: a press squashes a button, a switch knob travels, a tab indicator slides, a tooltip rises, the chevron of a `<details>` or an `aria-expanded` control turns. A sidebar that sets `data-motion-panel` follows a spring to its new width when it opens. The parts on this page are for changes that only your component knows about: a label, a count, or an icon that changes with state, a list that changes, work that runs, files that a person drags in, and a delete that can be undone. The rules behind them are in [docs/design/motion.md](https://github.com/vite-hub/vitehub/blob/main/docs/design/motion.md).
+Most motion in `@vite-hub/ui` needs no code. The motion layer moves controls by their element and role: a pointer press squashes a compact native button, a switch knob travels, a tab indicator slides, a tooltip rises, and the chevron of a `<details>` or an `aria-expanded` control turns. A sidebar that sets `data-motion-panel` follows a spring to its new width when it opens. The parts on this page are for changes that only your component knows about: a label, a count, or an icon that changes with state, a list that changes, work that runs, files that a person drags in, and a delete that can be undone. The rules behind them are in [docs/design/motion.md](https://github.com/vite-hub/vitehub/blob/main/docs/design/motion.md).
 
 ::example{name="MotionExample" height=8}
 ::
@@ -38,19 +38,24 @@ Use `RollNumber` for a count. Only the digits that change roll, up when the coun
 </template>
 ```
 
-Use `SwapIcon` for an icon that says what happened. Set `exit` and `enter` with the new name: an arrow can leave the way it points, and a check or a spinner draws its stroke:
+Use `SwapIcon` for an icon that says what happened. `name` is the key of the swap, and the default slot draws the icon for each name. Set `exit` and `enter` with the new name: an arrow can leave the way it points, and a check or a spinner draws its stroke:
 
 ```vue
 <template>
-  <SwapIcon :name="saved ? 'i-lucide-check' : 'i-lucide-save'" :enter="saved ? 'draw' : undefined" />
+  <SwapIcon :name="saved ? 'i-lucide-check' : 'i-lucide-save'" :enter="saved ? 'draw' : undefined" v-slot="{ name }">
+    <UIcon :name="name" />
+  </SwapIcon>
 </template>
 ```
 
-Use `MotionList` in place of `<TransitionGroup>`. Render keyed items in its slot: neighbors spring to their new place, a new item grows from `origin` (the row it duplicates) or from its slot, and a removed item folds away:
+Use `MotionList` in place of `<TransitionGroup>`. Render keyed items in its slot: neighbors spring to their new place, a new item grows from `origin` (the row it duplicates) or from its slot, and a removed item folds away. It renders a `<div>`. Use the `#render` slot for another element:
 
 ```vue
 <template>
-  <MotionList tag="ul">
+  <MotionList>
+    <template #render="{ props, children }">
+      <ul v-bind="props"><component :is="children" /></ul>
+    </template>
     <li v-for="file in files" :key="file.id">{{ file.name }}</li>
   </MotionList>
 </template>
@@ -61,7 +66,7 @@ Use `Progress` for work that runs, `DropField` for files that a person drags in,
 ```vue
 <template>
   <Progress :value="upload.progress" :done="upload.done" label="Upload cover.png" />
-  <DropField accept="image/*" multiple @files="upload" />
+  <DropField accept="image/*" multiple @select="({ files }) => upload(files)" />
   <HoldToDelete :commit="() => removeFile(file.id)" @delete="hidden = true" @undo="hidden = false" />
 </template>
 ```
@@ -70,9 +75,42 @@ Use `Progress` for work that runs, `DropField` for files that a person drags in,
 
 Some motion comes from attributes, with no part:
 
+- `data-motion-press` on any element makes it squash on a pointer press. `data-motion-press="icon"` squashes only its icon. `data-motion-press="none"` turns press squash off on an element or a subtree.
 - `data-motion-appear="<trigger>"` on an element that appears next to its trigger, such as a bubble next to a pin, makes it come out of the trigger as a tooltip does. The value selects the trigger around the element or next to it.
 - `data-motion-chevron` on an element in a `<summary>` or in a control with `aria-expanded` turns it with a spring when the control opens or closes, as the layer does with an icon there. Set its angle for each state in CSS, with no transition.
 - `data-leaving="true"` on a mark that the page removes a moment later folds a copy of it away.
+
+### Press squash
+
+By default, only compact native buttons squash on a pointer press: a `<button>` or an `<input>` of type `button`, `submit`, or `reset`. The control must have no `role` or `role="button"`, be under 48px high, and be at most four times as wide as it is high. Links, tabs, radios, options, menu items, `<summary>`, checkboxes, wide buttons, and `[role="button"]` on other elements stay still.
+
+At its settled pressed scale, the control shrinks by at most 6px along its longer side in untransformed layout. The spring can briefly squash farther. An icon-only control squashes its icon by 15% and keeps its background still. Space and Enter do not squash controls; a switch still grows its knob on a key press.
+
+Use `data-motion-press` to opt another element in, `data-motion-press="icon"` to squash only its icon, or `data-motion-press="none"` to keep a button or a subtree still. An element's own `data-motion-press` beats `"none"` on an ancestor, and an opt-in does not pass down to children. `data-motion="none"` turns off all motion in a subtree.
+
+```vue
+<template>
+  <a href="/deploy" style="display: inline-flex" data-motion-press>Deploy</a>
+  <a href="/next" data-motion-press="icon">
+    <UIcon name="i-lucide-arrow-right" />
+    Next
+  </a>
+  <nav data-motion-press="none">
+    <UButton label="Overview" />
+    <UButton label="Publish" data-motion-press />
+  </nav>
+</template>
+```
+
+To change which controls squash across the page, pass `motion.press` to `createViteHubUI()`. `"buttons"` is the default, `"opt-in"` squashes only elements with `data-motion-press`, and `"all"` squashes every control role. An app that omits `motion.press` leaves the page's current mode unchanged. Pass `motion: false` to skip installing the motion layer.
+
+```ts
+import { createApp } from "vue";
+import { createViteHubUI } from "vite-hub/ui";
+
+const app = createApp({});
+app.use(createViteHubUI({ motion: { press: "opt-in" } }));
+```
 
 ## Animation
 
@@ -92,18 +130,17 @@ Each part continues from where it is when its value changes again in the middle 
 
 ### MorphText
 
-Renders `as` with `data-slot="morph-text"`.
+Renders a `span` with `data-slot="morph-text"`. Use the `#render` slot for another element: it gets `props` to bind and the text as `children`.
 
 #### Props
 
 | Prop   | Type     | Default  | Description                                  |
 | ------ | -------- | -------- | -------------------------------------------- |
 | `text` | `string` | Required | The text. A new text morphs letter by letter. |
-| `as`   | `string` | `"span"` | The element to render.                       |
 
 ### RollNumber
 
-Renders `as` with `data-slot="roll-number"` and tabular numbers.
+Renders a `span` with `data-slot="roll-number"` and tabular numbers. Use the `#render` slot for another element.
 
 #### Props
 
@@ -112,30 +149,28 @@ Renders `as` with `data-slot="roll-number"` and tabular numbers.
 | `value`  | `number`                    | Required | The number. The direction of the roll follows it.                  |
 | `format` | `(value: number) => string` |          | Turns the number into its text, such as `n => n.toLocaleString()`. |
 | `text`   | `string`                    |          | The text of `value` when the app formats it already. It wins over `format`. |
-| `as`     | `string`                    | `"span"` | The element to render.                                             |
 
 ### SwapIcon
 
-Renders a `span` with `data-slot="swap-icon"` that holds a `UIcon`, or the default slot, for each icon. `class` goes to each icon.
+Renders a `span` with `data-slot="swap-icon"` that holds the default slot for each icon. The slot gets `{ name, spin }` and draws the icon, such as `<UIcon :name="name" />`.
 
 #### Props
 
 | Prop    | Type                                                        | Default  | Description                                       |
 | ------- | ----------------------------------------------------------- | -------- | ------------------------------------------------- |
-| `name`  | `string`                                                    | Required | The icon. A new name swaps the icon.              |
+| `name`  | `string`                                                    | Required | The key of the icon. A new name swaps the icon.   |
 | `exit`  | `"blur" \| "left" \| "right" \| "up" \| "down"`             |          | How the old icon leaves. It blurs out by default. |
 | `enter` | `"blur" \| "draw" \| "left" \| "right" \| "up" \| "down"`   |          | How the new icon comes in. A spinner draws by default, other icons blur in. |
 | `spin`  | `boolean`                                                   | `false`  | The icon turns, as a spinner does.                |
 
 ### MotionList
 
-Renders `tag` with the items of its default slot.
+Renders a `div` with `data-slot="motion-list"` and the items of its default slot. Use the `#render` slot for a `ul` or an `ol`.
 
 #### Props
 
 | Prop     | Type                                                  | Default | Description                                                     |
 | -------- | ----------------------------------------------------- | ------- | --------------------------------------------------------------- |
-| `tag`    | `string`                                              | `"div"` | The element of the list, such as `ul` or `ol`.                  |
 | `origin` | `(item: HTMLElement) => Element \| null \| undefined` |         | Where a new item comes from, such as the row that it duplicates. |
 | `target` | `() => Element \| null \| undefined`                  |         | Where a removed item goes, such as the trash.                   |
 
@@ -167,9 +202,9 @@ Renders a `label` with `data-slot="drop-field"` around a native file input. The 
 
 #### Events
 
-| Event   | Payload  | Description                          |
-| ------- | -------- | ------------------------------------ |
-| `files` | `File[]` | Files were dropped or picked.        |
+| Event    | Payload             | Description                   |
+| -------- | ------------------- | ----------------------------- |
+| `select` | `{ files: File[] }` | Files were dropped or picked. |
 
 ### HoldToDelete
 
@@ -188,12 +223,18 @@ Renders a `button` with `data-slot="hold-to-delete"`. Hold it to delete. A click
 
 #### Events
 
-| Event    | Payload             | Description                                           |
-| -------- | ------------------- | ----------------------------------------------------- |
-| `delete` | None                | The hold finished. Hide the item.                     |
-| `undo`   | None                | Undo was pressed, or `commit` failed. Show the item again. |
-| `error`  | `unknown`           | `commit` failed.                                      |
-| `state`  | `HoldToDeleteState` | The state of the button changed.                      |
+| Event           | Payload              | Description                                           |
+| --------------- | -------------------- | ----------------------------------------------------- |
+| `delete`        | None                 | The hold finished. Hide the item.                     |
+| `undo`          | None                 | Undo was pressed, or `commit` failed. Show the item again. |
+| `error`         | `{ error: unknown }` | `commit` failed.                                      |
+| `change`        | `{ status: HoldToDeleteStatus }` | The phase of the button changed: `idle`, `holding`, `leaving`, `undo`, or `committing`. |
+
+#### Slots
+
+| Slot   | Description                                              |
+| ------ | -------------------------------------------------------- |
+| `icon` | The icon in the button. The default is a trash can.        |
 
 ## Related
 

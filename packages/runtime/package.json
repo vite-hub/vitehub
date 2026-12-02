@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/runtime",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Shared runtime context, capability, policy, approval, and tracing primitives for ViteHub.",
   "keywords": [
     "approvals",
@@ -36,6 +36,11 @@
       "types": "./dist/durability.d.ts",
       "import": "./dist/durability.js",
       "default": "./dist/durability.js"
+    },
+    "./event-loop": {
+      "types": "./dist/event-loop.d.ts",
+      "import": "./dist/event-loop.js",
+      "default": "./dist/event-loop.js"
     },
     "./internal/console": {
       "types": "./dist/internal/console.d.ts",

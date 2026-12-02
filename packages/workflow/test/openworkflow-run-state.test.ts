@@ -14,6 +14,7 @@ beforeEach(() => {
   failCreateUser = false
   setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
   setWorkflowRuntimeRegistry({
+    stamped: async () => ({ handler: () => ({ at: new Date(0) }) }),
     "onboard-user": async () => ({
       handler: async (context: Parameters<typeof createWorkflowSteps>[0] & { payload: unknown }) => {
         const steps = createWorkflowSteps(context, [
@@ -44,6 +45,15 @@ async function runWorker(): Promise<void> {
   await worker.tick()
   await worker.stop()
 }
+
+it("reads serialized Dates in a completed run's payload and result", async () => {
+  const started = await unwrap(startWorkflow("stamped", { at: new Date(0) }, { id: "stamped-once" }))
+  await runWorker()
+
+  const storedValue = { at: "1970-01-01T00:00:00.000Z" }
+  const run = await unwrap(getWorkflowRun("stamped", started.id))
+  expect(run).toMatchObject({ payload: storedValue, result: storedValue, status: "completed" })
+})
 
 it("reports the payload, times, and steps that OpenWorkflow stores", async () => {
   const startedAt = Date.now()

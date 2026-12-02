@@ -82,9 +82,12 @@ export interface DatabaseIntegrationOptions {
    * Applies pending migrations when a Node server build starts, before it handles requests. It uses the ledger and
    * data loss check of `vitehub database migrate`, and a failed migration stops the server.
    *
-   * Unset, Postgres databases of a Node build migrate on start and other databases do not. Postgres migrations hold an
-   * advisory lock, so several instances can start together. `true` also migrates local SQLite files, one server
-   * process per file. `false` turns it off.
+   * Unset, a Node build migrates its Postgres databases and the SQLite databases whose `connection.url` is a literal
+   * `file:` URL, such as the default local file. Postgres migrations hold an advisory lock, so several instances can
+   * start together; run one server process per SQLite file. `true` migrates every database. `false` turns it off.
+   *
+   * The development server also migrates its local databases, a SQLite file or PGlite, when it starts. It logs a
+   * migration that fails or loses data and keeps running. `false` turns this off too.
    */
   migrateOnStart?: boolean | {
     /** Apply migrations that drop tables or columns or delete rows. */
@@ -119,6 +122,8 @@ export interface DatabaseDefinitionOptions<
   cloudflare?: CloudflareD1BindingConfig
   connection?: DatabaseConnectionConfig
   dialect?: "sqlite"
+  /** Only Postgres keeps its migration ledger in a schema. */
+  migrationsSchema?: never
   name?: string
   /**
    * Relations between tables, from Drizzle's `defineRelations(schema, r => ({ ... }))`. They type and run
@@ -142,6 +147,12 @@ export interface CloudflareHyperdriveConfig {
 }
 
 export interface PostgresConnectionConfig {
+  /**
+   * The connection limit for each Postgres query pool: one for `url` and one per replica.
+   * A whole number from 1 to 4,294,967,295. Defaults to 10, or 5 inside a Cloudflare request regardless of this setting.
+   * Applies to postgres.js and node-postgres. Dedicated listeners and separate service pools do not count toward it.
+   */
+  max?: number
   url?: DatabaseConfigValue
   /**
    * Read replica URLs, like `[process.env.DATABASE_REPLICA_URL]`. `db.$replica` sends a query to one of them, picked at
@@ -153,11 +164,15 @@ export interface PostgresConnectionConfig {
 /**
  * The client of a Postgres Database. Without `driver`, ViteHub uses postgres.js.
  *
+ * - `drizzle-postgres` uses Drizzle's own driver from `drizzle-orm/postgres`, so the app needs no driver package.
+ *   `db.$client` is its `Pool`. It runs on Node only: a Cloudflare build fails with it (drizzle-orm#6735). KV and
+ *   Agent State or Agent Invocations on its Database fail the build, because they need a postgres.js, `pg`, or PGlite
+ *   client.
  * - `node-postgres` uses the `pg` package and its `Pool`. Install `pg` in the app. `db.$client` is the Pool.
  * - `pglite` runs the Database on PGlite, a Postgres that runs in the Node process, in `vite dev`, app tests, and
  *   `vitehub database migrate`. It ignores `connection.url` and the PG* variables. A production build fails with it.
  */
-export type PostgresDatabaseDriver = "node-postgres" | "pglite"
+export type PostgresDatabaseDriver = "drizzle-postgres" | "node-postgres" | "pglite"
 
 export interface PostgresDatabaseDefinitionOptions<
   TSchema extends Record<string, unknown> = Record<string, unknown>,
@@ -168,6 +183,11 @@ export interface PostgresDatabaseDefinitionOptions<
   dialect: "postgresql"
   /** Without it, a Database that has no URL or PG* variables still runs on PGlite in development. */
   driver?: PostgresDatabaseDriver
+  /**
+   * The schema of Drizzle's migration ledger, `__drizzle_migrations`, instead of `drizzle`. ViteHub creates it only on PGlite.
+   * NuxtHub's `_hub_migrations` in this schema counts too.
+   */
+  migrationsSchema?: string
   name?: string
   /** Relations between tables, from Drizzle's `defineRelations()`. See `DatabaseDefinitionOptions.relations`. */
   relations?: TRelations
@@ -184,6 +204,7 @@ export interface PostgresDatabaseDefinition<
   connection?: PostgresConnectionConfig
   dialect: "postgresql"
   driver?: PostgresDatabaseDriver
+  migrationsSchema?: string
   name: string
   relations: TRelations
   schema: TSchema
@@ -217,7 +238,14 @@ export type MergeDatabaseRelations<TSchema extends Record<string, unknown>, TPar
 export type RuntimePostgresDatabase<
   TSchema extends Record<string, unknown>,
   TRelations extends AnyRelations = SchemaRelations<TSchema>,
+  TClient = unknown,
 > = PgAsyncDatabase<PgQueryResultHKT, TRelations> & {
+  /**
+   * The client of the driver: the `sql` function of postgres.js, a `pg` Pool for `driver: "node-postgres"`, a Drizzle
+   * Postgres Pool for `driver: "drizzle-postgres"`, or a PGlite instance for `driver: "pglite"`. In development, the
+   * type also permits PGlite when the connection can be absent.
+   */
+  readonly $client: TClient
   /**
    * The database on one read replica of `connection.replicas`, picked at random for each read. It is the primary
    * database when there are no replicas, or when Hyperdrive or PGlite serves the database. Writes belong on `db`.
@@ -297,6 +325,8 @@ export interface RuntimeDrizzleDatabaseConfig {
 
 export interface CloudflareD1Projection {
   binding?: string
+  defaultDatabaseName?: string
+  externalBinding?: true
   provisionedId?: string
   /** A non-literal Definition value may enable read replication at runtime. */
   readReplication?: "opaque"
@@ -317,6 +347,8 @@ export interface ResolvedDrizzleDatabaseConfig extends RuntimeDrizzleDatabaseCon
   /** Postgres Definitions only. */
   hyperdrive?: ResolvedCloudflareHyperdriveConfig
   migrationsDir: string
+  /** Postgres Definitions only. */
+  migrationsSchema?: string
   mode: "default" | "named"
   orm: "drizzle"
 }
@@ -343,6 +375,10 @@ export interface ResolvedDBViteConfig {
 export type DatabaseOptions = false | DatabaseIntegrationOptions & Partial<DatabaseRuntimeD1Options> & {
   connection?: DatabaseConnectionConfig
 }
+
+export type DatabaseBuildOptions = DatabaseOptions & (false | {
+  defaultD1?: { name: string, externalBindings: string[] }
+})
 
 /** Options that only the Database Nuxt bridge sets on the Vite integration. */
 export interface NuxtDatabaseViteOptions {

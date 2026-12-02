@@ -7,7 +7,7 @@ import type { CallExpression, Expression, Node, ObjectExpression, ScannedModule 
 
 import { assertAuthPages } from "./access-pages.ts"
 import { accessRouteSyntaxError } from "./application-path.ts"
-import { discoverAuthAbilities, discoverAuthDefinition } from "./discovery.ts"
+import { discoverAuthAbilities, discoverProjectAuthDefinition } from "./discovery.ts"
 import { normalizeAuthBasePath } from "./shared.ts"
 
 import type {
@@ -534,7 +534,7 @@ function readAuthAccessRoute(entry: Expression | undefined, index: number): Reso
     throw authErrorDiagnostics.AUTH_C0010({ message: `\`defineAuth()\` access.routes[${index}] must be an inline route string or route object.` })
   }
 
-  assertOnlyObjectKeys(routeObject, new Set(["authorize", "method", "route"]), `access.routes[${index}]`)
+  assertOnlyObjectKeys(routeObject, new Set(["authorize", "method", "role", "route"]), `access.routes[${index}]`)
 
   const resolvedRoute = readStaticRouteProperty(routeObject, "route", `access.routes[${index}].route`)
   if (!resolvedRoute) {
@@ -543,11 +543,12 @@ function readAuthAccessRoute(entry: Expression | undefined, index: number): Reso
   assertLiteralAccessRoute(resolvedRoute, `access.routes[${index}].route`)
 
   const method = readStaticStringProperty(routeObject, "method", `access.routes[${index}].method`)
-  const authorize = readObjectEntries(routeObject).find(entry => entry.key === "authorize")
+  const keys = readObjectEntries(routeObject).map(entry => entry.key)
   const resolved: ResolvedAuthAccessRoute = {
     route: resolvedRoute,
   }
-  if (authorize) resolved.authorize = true
+  if (keys.includes("authorize")) resolved.authorize = true
+  if (keys.includes("role")) resolved.role = true
   if (method) resolved.method = method
   return resolved
 }
@@ -713,15 +714,25 @@ function assertAuthStorageConfig(body: ObjectExpression | undefined, callback: b
   }
 }
 
+/**
+ * Whether the Auth Definition of the project keeps users in the app Database with `authDatabase()`. ViteHub turns the
+ * Database on for it, as it does for Connections.
+ */
+export function usesAuthDatabase(project: Parameters<typeof discoverProjectAuthDefinition>[0]): boolean {
+  return Boolean(resolveAuthViteConfig(undefined, project.viteRoot ?? project.projectRoot, project)?.tables)
+}
+
 export function resolveAuthViteConfig(
   options?: AuthOptions,
   rootDir: string = process.cwd(),
-  discovery: { serverDirs?: string[] } = {},
+  discovery: { projectRoot?: string, serverDirs?: readonly string[] } = {},
 ): ResolvedAuthViteConfig | undefined {
   if (options === false) return
 
-  const definition = discoverAuthDefinition(rootDir, discovery)
-  if (!definition) return
+  const found = discoverProjectAuthDefinition({ projectRoot: discovery.projectRoot ?? rootDir, viteRoot: rootDir, serverDirs: discovery.serverDirs })
+  if (!found) return
+  const { definition } = found
+  rootDir = found.rootDir
 
   const definitionObject = readDefinitionObjectBody(definition.handler)
   if (typeof definitionObject === "undefined") {
@@ -732,7 +743,7 @@ export function resolveAuthViteConfig(
   assertAuthStorageConfig(body, definitionObject.callback, definitionObject.authDatabase)
   const basePath = normalizeAuthBasePath(readStaticStringProperty(body, "basePath", "basePath"))
 
-  const abilities = discoverAuthAbilities(rootDir, discovery)
+  const abilities = discoverAuthAbilities(rootDir, { serverDirs: discovery.serverDirs?.slice() })
   const publicRoutes = readAuthAccessPublicConfig(body)
   const components = readAuthComponentsConfig(body)
   return {

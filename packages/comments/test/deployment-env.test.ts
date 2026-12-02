@@ -10,7 +10,7 @@ const names = (entries: ReturnType<typeof commentsDeploymentEnv>) => entries.map
 describe("commentsDeploymentEnv", () => {
   it("names the GitHub sign-in, VITEHUB_SECRET, and Forge credentials of an app without Auth, all optional", () => {
     const entries = commentsDeploymentEnv({}, { host: "node" })
-    const { webhookSecret: _webhookSecret, ...forge } = forgeEnv.github
+    const { webhookSecret: _webhookSecret, baseUrl: _baseUrl, ...forge } = forgeEnv.github
     expect(names(entries)).toEqual([
       [githubLoginEnv.clientId],
       [githubLoginEnv.clientSecret],

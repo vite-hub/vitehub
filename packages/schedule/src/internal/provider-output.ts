@@ -14,7 +14,7 @@ import { createNodeFunctionConfig, createVercelConfigJson } from "@vite-hub/inte
 import { writeRuntimeRegistryFile } from "@vite-hub/internal/definition-catalog"
 import { findDefaultExportCall, findProperty, scanModule, staticString } from "@vite-hub/internal/build/scan-module"
 
-import { discoverScheduleDefinitions } from "../discovery.ts"
+import { assertStaticScheduleCron, discoverScheduleDefinitions } from "../discovery.ts"
 import { getVercelSchedulePath } from "../integrations/vercel.ts"
 import { utcCronForTimeZone } from "./time-zone-cron.ts"
 import { cronWithWeekdayNames } from "../runtime/due.ts"
@@ -181,6 +181,11 @@ export function validateProviderCron(cron: string, scheduleName: string): void {
   }
 }
 
+function validateDefinitionProviderCron(cron: string, definition: DiscoveredScheduleDefinition, overrides?: ScheduleCronOverrides): void {
+  if (!isProviderCron(cron) && !(overrides && Object.hasOwn(overrides, definition.name))) assertStaticScheduleCron(definition.handler)
+  validateProviderCron(cron, definition.name)
+}
+
 /** Reads the `cron` option of a `defineSchedule()` call. Returns `undefined` when it is missing or not a static string. */
 export function readStaticScheduleCronOption(file: string): string | undefined {
   const definition = findDefaultExportCall(scanModule(readFileSync(file, "utf8"), file), ["defineSchedule"])
@@ -242,7 +247,7 @@ export function readTimeZoneCrons(definitions: DiscoveredScheduleDefinition[], o
       throw scheduleErrorDiagnostics.SCHEDULE_R0003({ message: `Schedule "${definition.name}" declares timeZone ${JSON.stringify(timeZone)}, which is not an IANA time zone, such as "Europe/Madrid".` })
     }
     const cron = readStaticScheduleCron(definition.handler, definition.name)
-    validateProviderCron(cron, definition.name)
+    validateDefinitionProviderCron(cron, definition)
     const utcCron = utcCronForTimeZone(cron, timeZone)
     if (utcCron !== undefined) crons[definition.name] = utcCron
   }
@@ -504,7 +509,7 @@ export async function readDefinitionCrons(definitions: DiscoveredScheduleDefinit
   for (const [name, cron] of Object.entries(overrides ?? {})) {
     if (crons.has(name)) crons.set(name, cron)
   }
-  for (const [name, cron] of crons) validateProviderCron(cron, name)
+  for (const definition of definitions) validateDefinitionProviderCron(crons.get(definition.name)!, definition, overrides)
   return crons
 }
 

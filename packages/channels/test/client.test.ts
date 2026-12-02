@@ -6,6 +6,29 @@ import { createChannel, defineChannel, useChannel } from "../src/index.ts"
 import { setChannelRuntimeRegistry } from "../src/runtime/state.ts"
 
 describe("createChannel", () => {
+  it("prints one readable line per delivery in development", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {})
+    vi.stubEnv("NODE_ENV", "development")
+    try {
+      const sent = createChannel("release", { adapter: { kind: "slack", send: async () => ({ id: "m-1\r\nqueued" }) } })
+      await sent.send("Build finished.")
+      const error = "provider unavailable\nretry later"
+      const failing = createChannel("alerts", { adapter: { kind: "slack", send: async () => { throw new Error(error) } } })
+      await failing.send("Build finished.")
+      expect(info.mock.calls.map(([line]) => String(line).replace(/delivery [^)]+/, "delivery <id>"))).toEqual([
+        "[channels] release: sent with slack, message m-1 queued (delivery <id>)",
+        "[channels] alerts: slack send failed (delivery <id>): provider unavailable retry later",
+      ])
+      vi.stubEnv("NODE_ENV", "production")
+      await failing.send("Build finished.")
+      expect(JSON.parse(String(info.mock.lastCall?.[0]))).toMatchObject({ event: "outbound.failed", error })
+    }
+    finally {
+      vi.unstubAllEnvs()
+      info.mockRestore()
+    }
+  })
+
   it("preserves provider errors from another realm", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {})
     const failure = runInNewContext("Object.assign(new Error('provider unavailable'), { code: 'RATE_LIMIT', cause: new Error('quota reached') })")
@@ -319,6 +342,23 @@ describe("createChannel", () => {
       expect(error?.code).toBe("CHANNEL_DEFINITION_FAILED")
       expect(error?.cause).toHaveProperty("message", expect.stringContaining('No Channel Definition was discovered for "missing"'))
       expect(receipt).toBeUndefined()
+    }
+    finally {
+      setChannelRuntimeRegistry(undefined)
+    }
+  })
+
+  it("sends through a Channel that an Agent defines inline when no Channel file has the name", async () => {
+    const send = vi.fn(() => ({ id: "inline-1" }))
+    const loadAgentChannel = vi.fn(async (name: string) => name === "slack" ? { kind: "slack", send } : undefined)
+    setChannelRuntimeRegistry({}, loadAgentChannel)
+    try {
+      const [error, receipt] = await useChannel("slack" as string).send("Deploy finished.", { recipient: { user: "U1" } })
+      expect(error).toBeUndefined()
+      expect(receipt).toMatchObject({ id: "inline-1", channel: "slack" })
+      expect(send).toHaveBeenCalledWith("Deploy finished.", { recipient: { user: "U1" } })
+      const [missing] = await useChannel("teams" as string).send("Deploy finished.")
+      expect(missing?.cause).toHaveProperty("message", expect.stringContaining('No Channel Definition was discovered for "teams", and no Agent defines it inline'))
     }
     finally {
       setChannelRuntimeRegistry(undefined)

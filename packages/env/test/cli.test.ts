@@ -47,17 +47,17 @@ function feature(name: "check" | "list", inspect?: (input: EnvCliInspectInput) =
 
 const healthy: ServerEnvInspection = {
   entries: [
-    { masked: true, path: "env.server.apiToken", required: true, source: "env", status: "available" },
-    { masked: false, path: "env.server.region", required: true, source: "env", status: "defaulted" },
-    { masked: false, path: "env.server.label", required: false, source: "env", status: "missing" },
-    { masked: true, path: "env.server.remote", provider: "vault", required: true, source: "provider", status: "available" },
+    { secret: true, hasDefault: false, path: "env.server.apiToken", required: true, source: "env", status: "available" },
+    { secret: false, path: "env.server.region", hasDefault: true, required: true, source: "env", status: "defaulted" },
+    { secret: false, hasDefault: false, path: "env.server.label", required: false, source: "env", status: "missing" },
+    { secret: true, hasDefault: false, path: "env.server.remote", provider: "vault", required: true, source: "provider", status: "available" },
   ],
 }
 
 const broken: ServerEnvInspection = {
   entries: [
-    { masked: true, path: "env.server.apiToken", required: true, source: "env", status: "missing" },
-    { masked: false, path: "env.server.label", required: false, source: "env", status: "missing" },
+    { secret: true, hasDefault: false, path: "env.server.apiToken", required: true, source: "env", status: "missing" },
+    { secret: false, hasDefault: false, path: "env.server.label", required: false, source: "env", status: "missing" },
   ],
 }
 
@@ -70,11 +70,11 @@ describe("env CLI", () => {
   })
 
   it("treats only failing loadServerEnv() conditions as blocking", () => {
-    expect(isBlockingServerEnvEntry({ masked: false, required: false, source: "env", status: "missing" })).toBe(false)
-    expect(isBlockingServerEnvEntry({ masked: false, required: true, source: "env", status: "missing" })).toBe(true)
-    expect(isBlockingServerEnvEntry({ masked: false, required: false, source: "env", status: "invalid" })).toBe(true)
-    expect(isBlockingServerEnvEntry({ masked: false, required: false, source: "provider", status: "error" })).toBe(true)
-    expect(isBlockingServerEnvEntry({ masked: false, required: true, source: "env", status: "defaulted" })).toBe(false)
+    expect(isBlockingServerEnvEntry({ secret: false, hasDefault: false, required: false, source: "env", status: "missing" })).toBe(false)
+    expect(isBlockingServerEnvEntry({ secret: false, hasDefault: false, required: true, source: "env", status: "missing" })).toBe(true)
+    expect(isBlockingServerEnvEntry({ secret: false, hasDefault: false, required: false, source: "env", status: "invalid" })).toBe(true)
+    expect(isBlockingServerEnvEntry({ secret: false, hasDefault: false, required: false, source: "provider", status: "error" })).toBe(true)
+    expect(isBlockingServerEnvEntry({ secret: false, hasDefault: false, required: true, source: "env", status: "defaulted" })).toBe(false)
   })
 
   it("prints a status table and passes the selected stage", async () => {
@@ -512,6 +512,21 @@ describe("vitehub env list --url", () => {
     expect(output.stdout).toContain("Server Env (app: https://app.example.com)")
     expect(output.stdout).toContain("apiToken  missing !  host env  yes       yes")
     expect(output.stdout).toContain("1 of 1 variables would make loadServerEnv() fail.")
+  })
+
+  it("asks the app through the Console after vitehub login", async () => {
+    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-env-list-url-"))
+    roots.push(rootDir)
+    const calls: string[] = []
+    const { context } = captureContext(rootDir)
+    context.consoleRoute = async () => ({ authorization: "Bearer vhk_secret", target: "https://console.example.com/p/a1" })
+    context.fetch = async (url, init) => {
+      const call = readOperationRpcCall(JSON.parse(String(init?.body)))!
+      calls.push(`${String(url)} ${call.m} ${new Headers(init?.headers).get("authorization")}`)
+      return Response.json({ i: call.i, r: { entries: [], ok: true }, t: "s" })
+    }
+    expect(await feature("list").run(["--url", "https://app.example.com"], context)).toBe(0)
+    expect(calls).toEqual(["https://console.example.com/p/a1/_vitehub/rpc env.inspect Bearer vhk_secret"])
   })
 
   it("refuses --stage with --url", async () => {

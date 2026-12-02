@@ -425,8 +425,16 @@ describe("Forge capability", () => {
     const access = vi.fn(async () => ({ token: "identity-token" }))
     const set = await tools(forge(base), { runtimeContext: { [forgeAccessKey]: access } as never })
     await run(set, "read_thread", { number: 1 })
-    expect(access).toHaveBeenCalledWith(expect.anything(), { repository: "acme/app", signal: undefined })
+    expect(access).toHaveBeenCalledWith(expect.anything(), { repository: "acme/app", baseUrl: undefined, signal: undefined })
     expect(requests.at(-1)?.options.auth).toEqual({ type: "token", token: "identity-token" })
+  })
+
+  it("uses Server Env at the Server Env GitHub base, not a GitHub.com forge access", async () => {
+    vi.stubEnv("VITEHUB_GITHUB_BASE_URL", "https://github.example.test/api/v3")
+    const access = vi.fn(async () => ({ token: "identity-token" }))
+    const set = await tools(forge(base), { runtimeContext: { [forgeAccessKey]: access } as never })
+    await run(set, "read_thread", { number: 1 })
+    expect(requests.at(-1)?.options).toMatchObject({ baseUrl: "https://github.example.test/api/v3", auth: { type: "token", token: "github-token" } })
   })
 
   it("reads Server Env with the stable capability context on every tool call", async () => {

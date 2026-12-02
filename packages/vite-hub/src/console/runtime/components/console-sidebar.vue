@@ -17,7 +17,6 @@ withDefaults(defineProps<{
   /** Where the brand row leads: the apps of the team, or the Overview of the only app. */
   homeHref: string;
   homeLabel: string;
-  team?: string;
   /** Show the Search row. Pages without a search palette, such as the pages of a team, turn it off. */
   search?: boolean;
 }>(), { search: true });
@@ -68,7 +67,6 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
           <template #trailing>
             <span class="vitehub-sidebar__brand-text" aria-hidden="true">
               <span class="vitehub-sidebar__brand-name">ViteHub</span>
-              <span v-if="team" class="vitehub-sidebar__brand-team">{{ team }}</span>
             </span>
           </template>
         </ConsoleSidebarItem>
@@ -76,7 +74,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
 
       <ConsoleSidebarItem v-if="search" class="vitehub-sidebar__search" label="Search" icon="i-lucide-search" :shortcut="['meta', 'k']" @click="emit('search')">
         <template #trailing>
-          <UKbd value="meta" size="sm" class="vitehub-sidebar__fade" /><UKbd value="k" size="sm" class="vitehub-sidebar__fade" />
+          <UKbd value="meta" size="sm" class="vitehub-sidebar__fade pointer-coarse:hidden" /><UKbd value="k" size="sm" class="vitehub-sidebar__fade pointer-coarse:hidden" />
         </template>
       </ConsoleSidebarItem>
 
@@ -253,14 +251,6 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
   font-weight: 600;
 }
 
-.vitehub-sidebar__brand-team {
-  color: var(--ui-text-dimmed);
-  font-size: 0.75rem;
-  font-weight: 400;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* Open, Search looks like a field. Collapsed, it is one more icon. */
 .vitehub-sidebar[data-open] .vitehub-sidebar__search {
   background: var(--background);
@@ -348,6 +338,15 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
 @media (pointer: coarse) {
   .vitehub-sidebar__item {
     height: 2.75rem;
+    overflow: visible;
+    position: relative;
+  }
+
+  .vitehub-sidebar__item::after {
+    content: "";
+    inset-block: 0;
+    inset-inline: -0.28125rem;
+    position: absolute;
   }
 }
 </style>

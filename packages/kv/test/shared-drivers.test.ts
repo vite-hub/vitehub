@@ -3,11 +3,14 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { PGlite } from "@electric-sql/pglite"
 import { createClient } from "@libsql/client"
 import { Redis } from "ioredis"
+import pg from "pg"
 import postgres from "postgres"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
+import { createCloudflareD1HttpResolver } from "../../database/src/runtime/d1-http.ts"
 import { normalizeKVOptions } from "../src/config.ts"
 import { kvResult } from "../src/errors.ts"
 import { kvTable } from "../src/runtime/database.ts"
@@ -38,16 +41,21 @@ function track(storage: RuntimeStorage): RuntimeStorage {
   return storage
 }
 
-const databaseStores = (count: number, client: () => object) => {
+const postgresConnectionUrl = Symbol.for("vitehub.database.postgres.connection-url")
+const postgresDatabase = (client: object, url = "postgres://localhost/app") => ({ $client: client, [postgresConnectionUrl]: () => url })
+
+const databaseStores = (count: number, client: () => object, database: (client: object) => object = client => ({ $client: client })) => {
   const namespace = `test-${randomUUID()}`
   const store: ResolvedKVStoreConfig = { driver: "database", database: "default", namespace }
   return Promise.all(Array.from({ length: count }, async () => {
-    const db = { $client: client() }
+    const db = database(client())
     return track(createHostedKVStorage({ store }, "default", async () => ({ default: { db } })))
   }))
 }
 
 let sqliteRoot: string
+let sharedPglite: PGlite | undefined
+let sharedPgPool: pg.Pool | undefined
 beforeAll(async () => {
   sqliteRoot = await mkdtemp(join(tmpdir(), "vitehub-kv-database-"))
   cleanups.push(() => rm(sqliteRoot, { force: true, recursive: true }))
@@ -65,6 +73,24 @@ const targets: Target[] = [
       })
     },
   },
+  {
+    name: "fs-lite",
+    async stores(count) {
+      const store: ResolvedKVStoreConfig = { driver: "fs-lite", base: join(sqliteRoot, randomUUID()) }
+      return Array.from({ length: count }, () => track(createHostedKVStorage({ store })))
+    },
+  },
+  {
+    name: "database on PGlite",
+    stores(count) {
+      if (!sharedPglite) {
+        sharedPglite = new PGlite()
+        cleanups.push(() => sharedPglite!.close())
+      }
+      const client = sharedPglite
+      return databaseStores(count, () => client, postgresDatabase)
+    },
+  },
   ...postgresUrl
     ? [{
         name: "database on Postgres",
@@ -74,6 +100,17 @@ const targets: Target[] = [
           cleanups.push(() => sql.end())
           return sql
         }),
+      }, {
+        name: "database on node-postgres",
+        options: server,
+        stores(count: number) {
+          if (!sharedPgPool) {
+            sharedPgPool = new pg.Pool({ connectionString: postgresUrl, max: 4 })
+            cleanups.push(() => sharedPgPool!.end())
+          }
+          const pool = sharedPgPool
+          return databaseStores(count, () => pool, client => postgresDatabase(client, postgresUrl))
+        },
       }]
     : [],
   ...redisUrl
@@ -88,6 +125,18 @@ const targets: Target[] = [
       }]
     : [],
 ]
+
+it("rejects D1 over HTTP before sending SQL", async () => {
+  const request = vi.fn(async () => Response.json({ success: true, result: [] }))
+  const getDatabase = createCloudflareD1HttpResolver({
+    name: "default",
+    cloudflare: { databaseId: "test", http: { authToken: "test", url: "https://d1.example.com/query" } },
+  }, {}, request)
+  const [storage] = await databaseStores(1, getDatabase, database => database)
+
+  await expect(storage!.clear()).rejects.toMatchObject({ code: "KV_DATABASE_UNAVAILABLE" })
+  expect(request).not.toHaveBeenCalled()
+})
 
 for (const target of targets) describe(target.name, { ...target.options }, () => {
   it("reads, writes, lists, and clears keys", async () => {
@@ -191,7 +240,7 @@ for (const target of targets) describe(target.name, { ...target.options }, () =>
     await storage!.setItem("top", Number.MAX_SAFE_INTEGER)
     await storage!.setItem("almost", Number.MAX_SAFE_INTEGER - 1)
 
-    if (target.name.startsWith("database")) {
+    if (target.name !== "redis") {
       const [error, value] = await kvResult("increment", "default", () => storage!.incrementItem!("text", 30))
       expect(value).toBeUndefined()
       expect(error?.code).toBe("KV_OPERATION_FAILED")

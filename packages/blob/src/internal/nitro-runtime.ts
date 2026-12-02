@@ -98,7 +98,7 @@ export function renderBlobRuntimeModule(file: string, blobConfig: false | Resolv
   ]
   if (selectedDriverModules.length > 0) {
     imports.push(`import { checkBlobDriverHealth, checkBlobStorageHealth, createBlobStorage, createLazyBlobMedia, handleBlobMultipartUpload, handleBlobUpload, blobStoreMode, readonlyBlobStorage, registerBlobStorageHealthCheck } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("storage")))}`)
-    imports.push(`import { blobResult, unknownBlobStoreError } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("errors")))}`)
+    imports.push(`import { blobStoreResult, unknownBlobStoreError } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("errors")))}`)
   }
   for (const driverModule of selectedDriverModules) {
     const driverImport = driverImports[driverModule]
@@ -237,7 +237,7 @@ export function renderBlobRuntimeModule(file: string, blobConfig: false | Resolv
           "",
           "async function resolveGeneratedBlobStorage(name, operation) {",
           "  resolveBlobStoreConfig(name)",
-          "  return blobResult(operation, name, async () => createGeneratedBlobStorage(name))",
+          "  return blobStoreResult(operation, name, async () => createGeneratedBlobStorage(name))",
           "}",
           "",
           "function createLazyGeneratedBlobStorage(name) {",

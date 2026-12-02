@@ -282,6 +282,8 @@ The word gateway knows only the exact labels and aliases. A real decision model 
 
 Set the API key in your server environment, and restart the dev server. Keep the key out of browser code and out of Git. Each request can cost money.
 
+Without the key, `typesafe()` still answers in dev, by word match, and prints the warning `DECISIONS_KEYLESS_WORD_MATCH`. In production, a missing key is an error. See [Run with no API key](/docs/choices/server-api#run-with-no-api-key).
+
 ```bash [commands/typesafe-key]
 export TYPESAFE_API_KEY=your-key
 pnpm dev

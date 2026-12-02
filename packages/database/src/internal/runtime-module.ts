@@ -57,7 +57,7 @@ export function renderDatabaseRuntimeModule(options: RenderDatabaseRuntimeModule
     "    get: (_, property) => {",
     "      const target = resolve()",
     "      const value = Reflect.get(target, property, target)",
-    "      return bindMethods && typeof value === \"function\" ? value.bind(target) : value",
+    "      return bindMethods && property !== \"$client\" && typeof value === \"function\" ? value.bind(target) : value",
     "    },",
     "    getOwnPropertyDescriptor: (_, property) => {",
     "      const descriptor = Reflect.getOwnPropertyDescriptor(resolve(), property)",

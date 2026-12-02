@@ -158,7 +158,6 @@ export function envSchema(
     const segments = safePath(mapped, field, publicField);
     const declaration = descriptorVariable(descriptor(field), {
       ...(field.default !== undefined ? { default: field.default } : { optional: !field.required }),
-      mode: publicField ? "build" : "runtime",
       secret: field.sensitive,
       source: env.source(field.key, { canonical: false }),
     });

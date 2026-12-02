@@ -266,7 +266,7 @@ describe("vitehub env --to github", () => {
     expect(await ghCalls()).toEqual([["auth", "token", "--hostname", "github.com"]])
 
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
-    const app = await authorizations({ VITEHUB_GITHUB_APP_ID: "123", VITEHUB_GITHUB_APP_OWNER: "acme", VITEHUB_GITHUB_INSTALLATION_ID: "456", VITEHUB_GITHUB_PRIVATE_KEY: privateKey.export({ format: "pem", type: "pkcs8" }).toString() })
+    const app = await authorizations({ VITEHUB_GITHUB_BASE_URL: "https://github.example.test/api/v3", VITEHUB_GITHUB_APP_ID: "123", VITEHUB_GITHUB_APP_OWNER: "acme", VITEHUB_GITHUB_INSTALLATION_ID: "456", VITEHUB_GITHUB_PRIVATE_KEY: privateKey.export({ format: "pem", type: "pkcs8" }).toString() })
     expect(app.result.stderr, JSON.stringify(app.result.json)).not.toContain("ghs_app_installation")
     expect(app.result.json.error, JSON.stringify(app.result.json)).toBeUndefined()
     expect(app.auth).toBe("Bearer ghs_app_installation")

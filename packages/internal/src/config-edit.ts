@@ -14,11 +14,13 @@ export interface ViteHubConfigSite {
   form: ConfigForm
   /** Byte range of the options object. Absent when the call or tuple has no options. */
   options?: { start: number, end: number }
+  consoleUrl?: string
   keys: Readonly<Record<string, ConfigValue>>
   /** True when a spread can supply keys that are not in `keys`. */
   spread: boolean
   /** Top-level Nuxt options used to locate server discovery directories. */
   nuxt?: { keys: Readonly<Record<string, ConfigValue>>, spread: boolean }
+  viteRoot?: string | false
 }
 export type LocateResult = { ok: true, site: ViteHubConfigSite } | { ok: false, reason: ManualReason, line?: number }
 export type ConfigEdit = { op: "set", key: string, value: JsonValue } | { op: "delete", key: string }
@@ -27,7 +29,6 @@ export type EditResult = { ok: true, code: string } | { ok: false, reason: Manua
 type Member = ObjectProperty | ObjectMethod | SpreadElement
 type Failure = { ok: false, reason: ManualReason, line?: number }
 
-/** Where the options live, so an edit can add or remove them. */
 type Container =
   | { kind: "call", node: CallExpression }
   | { kind: "tuple", node: ArrayExpression, head: Node }
@@ -39,7 +40,6 @@ interface Located {
   object?: ObjectExpression
   container: Container
   program: File
-  /** Nuxt's top-level defaults, below the module tuple's options. */
   defaults?: Located
 }
 
@@ -82,7 +82,6 @@ function importedNamespaces(program: File, source: string): Set<string> {
   return namespaces
 }
 
-/** The default export, following an identifier to its top-level `const`. */
 function defaultExport(program: File): Node | undefined {
   const exported = program.program.body.find(statement => statement.type === "ExportDefaultDeclaration")
   let declaration: Node | undefined = exported?.type === "ExportDefaultDeclaration" ? exported.declaration : undefined
@@ -108,6 +107,16 @@ function unwrap(node: Node): Node {
     current = current.expression
   }
   return current
+}
+
+function knownProperty(properties: ObjectExpression["properties"], name: string) {
+  for (let index = properties.length - 1; index >= 0; index--) {
+    const member = properties[index]!
+    if (member.type === "SpreadElement") return
+    const key = keyName(member.key, member.computed)
+    if (key === undefined) return
+    if (key === name) return member.type === "ObjectProperty" && !member.shorthand ? unwrap(member.value) : undefined
+  }
 }
 
 function literalOf(node: Node): { value: JsonValue } | undefined {
@@ -196,7 +205,6 @@ function locateVite(code: string, program: File): Located | Failure {
   if (conditional) return fail("dynamic-options", conditional)
   const [call, second] = calls
   if (!call) {
-    // A call outside the export may reach it through a binding. Do not claim it is absent.
     let factored: CallExpression | undefined
     walk(program, (node) => {
       if (isViteHubCall(node)) factored = node
@@ -206,7 +214,17 @@ function locateVite(code: string, program: File): Located | Failure {
   if (second) return fail("multiple-vitehub", second)
   const argument = call.arguments[0]
   if (argument && (argument.type === "SpreadElement" || argument.type === "ArgumentPlaceholder")) return fail("dynamic-options", argument)
-  return siteFor(code, "vite-call", argument, { kind: "call", node: call }, program)
+  const located = siteFor(code, "vite-call", argument, { kind: "call", node: call }, program)
+  if ("ok" in located) return located
+  const exported = unwrap(root)
+  const config = exported.type === "CallExpression" && exported.arguments[0] ? unwrap(exported.arguments[0]) : exported
+  if (config.type !== "ObjectExpression") return { ...located, site: { ...located.site, viteRoot: false } }
+  const keys = readKeys(code, config)
+  const value = "ok" in keys ? undefined : keys.keys.root
+  const viteRoot = "ok" in keys || keys.spread || (value && (value.kind !== "literal" || typeof value.value !== "string"))
+    ? false
+    : value?.value
+  return { ...located, site: { ...located.site, ...(typeof viteRoot === "string" || viteRoot === false ? { viteRoot } : {}) } }
 }
 
 function findMember(object: ObjectExpression, name: string): ObjectProperty | undefined {
@@ -272,7 +290,6 @@ function locateNuxtOptions(code: string, program: File, root: ObjectExpression, 
   if ("ok" in located || !keyProperty) return located
   const defaults = siteFor(code, "nuxt-config-key", keyProperty.value, { kind: "key" }, program)
   if ("ok" in defaults) return defaults
-  // The runtime shallowly merges top-level options first, then the tuple options.
   const merged = readKeys(code, { properties: [...(defaults.object?.properties ?? []), ...(located.object?.properties ?? [])] })
   if ("ok" in merged) return merged
   return { ...located, defaults, site: { ...located.site, ...merged } }
@@ -294,8 +311,6 @@ function parse(code: string): File | Failure {
 function locate(file: string, code: string): Located | Failure {
   const program = parse(code)
   if ("ok" in program) return program
-  // CommonJS can hide both the plugin binding and the exported configuration.
-  // Leave it manual until the scanner can model require/module.exports safely.
   let commonjs: Node | undefined
   walk(program, (node) => {
     if (node.type !== "AssignmentExpression" || node.left.type !== "MemberExpression") return
@@ -309,7 +324,11 @@ function locate(file: string, code: string): Located | Failure {
 /** Finds the ViteHub options in a `vite.config` or `nuxt.config` file without evaluating it. */
 export function locateViteHubConfig(file: string, code: string): LocateResult {
   const located = locate(file, code)
-  return "ok" in located ? located : { ok: true, site: located.site }
+  if ("ok" in located) return located
+  const options = knownProperty([...(located.defaults?.object?.properties ?? []), ...(located.object?.properties ?? [])], "console")
+  const url = options?.type === "ObjectExpression" ? knownProperty(options.properties, "url") : undefined
+  const value = url && literalOf(url)?.value
+  return { ok: true, site: typeof value === "string" ? { ...located.site, consoleUrl: value } : located.site }
 }
 
 function propertyKey(name: string, style: CodeStyle): string {
@@ -347,12 +366,10 @@ function skipBlanks(code: string, position: number): number {
   return cursor
 }
 
-/** Adds `text` (a `key: value` pair) as the last member of `object`, copying the sibling layout. */
 function appendMember(output: MagicString, code: string, object: ObjectExpression, text: string, style: CodeStyle): void {
   appendItem(output, code, object, object.properties.at(-1), text, style, " ")
 }
 
-/** Adds `text` as the last item of the object or array `list`, after `last`, copying the sibling layout. */
 function appendItem(output: MagicString, code: string, list: Node, last: Node | undefined, text: string, style: CodeStyle, pad: string): void {
   const closing = end(list) - 1
   if (!last) {
@@ -367,7 +384,6 @@ function appendItem(output: MagicString, code: string, list: Node, last: Node | 
   const afterComma = trailing ? afterLast + 1 : end(last)
   const lineBreak = lineBreakAfter(code, afterComma)
   if (lineBreak >= closing) {
-    // The closing brace shares the line with the last member.
     output.appendLeft(afterComma, trailing ? ` ${text},` : `, ${text}`)
     return
   }
@@ -376,18 +392,15 @@ function appendItem(output: MagicString, code: string, list: Node, last: Node | 
   output.appendLeft(lineBreak, `${newline}${indentAt(code, start(last)) || style.indent}${text}${trailing ? "," : ""}`)
 }
 
-/** Removes `member` from `object`, with the separator that the append added. */
 function removeMember(output: MagicString, code: string, object: ObjectExpression, member: Member): void {
   const index = object.properties.indexOf(member)
   const previous = index > 0 ? object.properties[index - 1] : undefined
-  // A comment on the line of the previous member belongs to that member.
   const own = previous
     ? { ...member, leadingComments: (member.leadingComments ?? []).filter(comment => (comment.start ?? 0) > lineBreakAfter(code, end(previous))) }
     : member
   const [from, to] = listItemRemoval(code, own)
   output.remove(from, to)
   const isLast = index === object.properties.length - 1
-  // listItemRemoval takes the comma before an inline last member, but not before a last member on its own line.
   if (isLast && previous && code[from] !== "," && code[skipBlanks(code, end(member))] !== ",") {
     const comma = skipBlanks(code, end(previous))
     if (code[comma] === ",") output.remove(comma, comma + 1)
@@ -431,7 +444,6 @@ function applyEdit(code: string, located: Located, edit: ConfigEdit): string | F
           const comma = skipBlanks(code, to)
           if (code[comma] === ",") {
             to = comma + 1
-            // appendMember inserts this prefix before an empty object's existing comments.
             if (code.slice(start(object) + 1, from) === " ") from = start(object) + 1
           }
           output.remove(from, to)
@@ -469,7 +481,6 @@ function applyEdit(code: string, located: Located, edit: ConfigEdit): string | F
     else output.overwrite(start(match), end(match), text)
     return output.toString()
   }
-  // A spread after the key can override it, so the key moves after the spread.
   for (const old of matches) removeMember(output, code, object, old)
   appendMember(output, code, object, text, style)
   return output.toString()
@@ -528,7 +539,6 @@ export function insertViteHubConfig(file: string, code: string, options: { reado
 
   const property = findMember(root, key)
   if (property) {
-    // Later members can replace the array at runtime, even if the inserted call is still in the syntax tree.
     for (const member of root.properties.slice(root.properties.indexOf(property) + 1)) {
       if (member.type === "SpreadElement") return fail("spread", member)
       const name = keyName(member.key, member.computed)

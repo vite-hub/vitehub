@@ -21,13 +21,24 @@ host-neutral. Cloudflare details stay in the config and generated output.
 | Sandbox | Cloudflare Sandbox |
 | Workflow | Cloudflare Workflows |
 | Workspace | `memory` Store unless you select Cloudflare Artifacts |
-| Browser | Browser Run. It requires this host. |
+| Browser | Browser Run. Node uses local Chromium, and Vercel uses `BROWSER_CDP_URL`. |
 | Email | Cloudflare Email for `email: true`. |
 | Workers Logs | `observability: { enabled: true }` in `wrangler.json` |
 
 The app name comes from `vitehub({ name })`, then `WRANGLER_CI_OVERRIDE_NAME`
 in Workers Builds, then the `package.json` name. It is also the Worker name
 unless `nitro.cloudflare.wrangler.name` is set.
+
+When `.vitehub/link.json` links the app to a Cloudflare project, the build
+uses the exact linked Worker name. Default resource names use the project
+name, or the resource scope that `vitehub deploy` saved on the first deploy.
+This keeps the same R2 bucket, default D1 database, and Queues when you change
+`name`. Workers Builds uses `WRANGLER_CI_OVERRIDE_NAME` ahead of the link.
+
+If an older link has no `resourceScope` and your existing resources use a name
+that differs from the linked Worker, set their names explicitly before you
+deploy (for example, set `blob.bucketName` and `queue.namePrefix`). Changing
+a resource name does not migrate its data.
 
 ## Workers Logs
 
@@ -52,6 +63,28 @@ the project `wrangler.json`. ViteHub then leaves the key as you wrote it.
 | Credentials | Provider env vars for provisioning, or runtime secrets through Server Env. |
 | Runtime context | Runtime Host Context from the host integration, not global app state. |
 | Agent state | Agent state provider configuration when you select Cloudflare state. |
+
+## Install Wrangler
+
+`vitehub deploy`, `vitehub provision`, and the Cloudflare guides use Wrangler,
+the Cloudflare CLI. Install it in the project:
+
+```bash [Terminal]
+pnpm add -D wrangler
+```
+
+pnpm 11 and later stop this install with `ERR_PNPM_IGNORED_BUILDS`, because
+`workerd` and `esbuild` have build scripts that pnpm did not approve. Wrangler
+works without these scripts. Before you install, set them to `false` in
+`allowBuilds`, and create the file when the app has none:
+
+```yaml [pnpm-workspace.yaml]
+allowBuilds:
+  esbuild: false
+  workerd: false
+```
+
+In a pnpm workspace, edit the `pnpm-workspace.yaml` at the workspace root.
 
 ## Configure the host
 
@@ -112,9 +145,11 @@ Keep `host: 'cloudflare'` in development too. With the Vite configurations above
 
 In plain Vite, select the `miniflare` runner with `NITRO_DEV_RUNNER=miniflare` or `nitro.devServer.runner: 'miniflare'` to use the native modules in workerd. The `cloudflare-module` Nitro preset already selects Miniflare for `vite dev`. This runner selection does not remove the stubs in Nuxt.
 
+Browser Definitions need `browser: { remote: true }` in Miniflare. To use local Chromium, set `nitro.devServer.runner` to `node-worker` instead.
+
 workerd does not get the variables of your shell. It reads the Wrangler `vars` and the `.dev.vars` or `.env` files. ViteHub adds each `VITEHUB_*` shell variable, such as `VITEHUB_AGENT_STATE_URL`, to the Wrangler `vars` in development, so the server reads it in `process.env` and `env`. If Nitro selects an environment defined in inline Wrangler config, ViteHub adds the values to that environment's `vars`. A value in `.dev.vars` or `.env` wins. Put other variables in those files.
 
-D1 metadata belongs to each Database Definition, because a Vite app can have several Named Databases.
+A Database Definition that names no D1 database uses the D1 database `<app name>-db`. `vitehub deploy` creates it before the first build. To use another D1 database, set it in the Definition, because a Vite app can have several Named Databases.
 
 ```ts [src/database.ts] fragment
 import { defineDatabase } from 'vite-hub/database'
@@ -233,6 +268,20 @@ A required secret Server Env declaration that reads exactly one variable name go
 
 With the default `VITEHUB_` prefix, a declaration reads two names: `env({ secret: true, source: env.source('EXECUTOR_API_KEY') })` reads `VITEHUB_EXECUTOR_API_KEY`, then `EXECUTOR_API_KEY`. Either one works at runtime, so Wrangler cannot require one of them, and the build leaves it out. To get `secrets.required`, set `env: { prefix: false }`, or use a source equal to the canonical name. See [Variable names](/docs/env/configure#variable-names).
 
+### Secrets in a local preview
+
+Run `pnpm wrangler dev` from the app root after the build. Wrangler follows Nitro's generated redirect to `.output/server/wrangler.json` and still looks for `.dev.vars` or `.env` in the app root.
+
+If you pass `--config .output/server/wrangler.json`, Wrangler looks in `.output/server` instead. A required secret from the root `.env` can then fail with `ENV_REQUIRED_MISSING`. From the app root, pass the original `.env` by absolute path so Wrangler expands references like `${APP_ORIGIN}` without copying secrets into the build output:
+
+```bash [Terminal]
+pnpm wrangler dev --config .output/server/wrangler.json --env-file "$PWD/.env"
+```
+
+When the config sets `secrets.required`, Wrangler only loads local file keys that are listed there or already declared in `vars`. This applies with or without `--env-file`. A fallback name such as `GITHUB_TOKEN` can be missing even when it is in `.env`.
+
+If the list filters out a key your app needs, copy `wrangler.json` to `wrangler.preview.json` in `.output/server` so relative paths still work. Remove `secrets.required` (and the `secrets` block if empty) from the copy, including from the selected environment if you use `--env`. Run the command above with `--config .output/server/wrangler.preview.json`. Use this copy only for local preview and leave the deployment config unchanged. See [Cloudflare's local development guidance](https://developers.cloudflare.com/workers/configuration/secrets/#local-development-with-secrets).
+
 ### Worker vars from Server Env
 
 Set `cloudflare: { vars: true }` to write the non-secret Server Env values that are set when you build to `vars` in `.output/server/wrangler.json`:
@@ -332,7 +381,7 @@ Workers Builds runs the deploy command set on the Worker. `nitro deploy --prebui
 npx wrangler deploy --config .output/server/wrangler.json
 ```
 
-With `database: { migrateOnDeploy: true }`, apply the pending D1 migrations first, once for each D1 binding. When a migration fails, `&&` stops the command and the Worker does not deploy. See [Migrate when you deploy](/docs/database/configure#migrate-when-you-deploy).
+With `database: { migrateOnDeploy: true }`, apply the pending D1 migrations first, once for each D1 binding. When a migration fails, `&&` stops the command and the Worker does not deploy. See [Migrate when you deploy](/docs/database/migrations#migrate-when-you-deploy).
 
 Create each D1 database before the first deploy and give the Workers Builds API token D1 Write access (D1 Edit in the dashboard). For a named Wrangler environment, pass the same `--env` value to every migration command and to `wrangler deploy`.
 

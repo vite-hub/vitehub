@@ -55,16 +55,16 @@ describe("built-in deployment plans", () => {
       supported: true,
     })
     expect(() => assertDeploymentService(resolveDeploymentPlan("deno"), "sandbox")).toThrow(
-      'The "deno" host cannot provide sandbox',
+      'The "deno" host cannot provide `sandboxTask`',
     )
   })
   it("says which presets provide Browser and Realtime", () => {
     const presets = ["cloudflare", "deno", "netlify", "node", "vercel"] as const
     expect(Object.fromEntries(presets.map(preset => [preset, resolveDeploymentPlan(preset).services.browser.supported]))).toEqual({
-      cloudflare: true, deno: false, netlify: false, node: false, vercel: false,
+      cloudflare: true, deno: false, netlify: false, node: true, vercel: true,
     })
     expect(Object.fromEntries(presets.map(preset => [preset, resolveDeploymentPlan(preset).services.realtime.supported]))).toEqual({
-      cloudflare: true, deno: false, netlify: false, node: true, vercel: false,
+      cloudflare: true, deno: false, netlify: false, node: true, vercel: true,
     })
   })
   it("keeps legacy hosting detection limited to hosted providers", () => {

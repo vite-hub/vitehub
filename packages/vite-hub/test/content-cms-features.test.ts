@@ -74,6 +74,36 @@ it("turns the Database on for the comments option without server/comments.ts", a
   expect(resolveCmsPresetFeatures({}, { projectRoot: root })).toEqual({})
 })
 
+it("turns the Database on for authDatabase() in server/auth.ts unless auth is false", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-auth-database-"))
+  roots.push(root)
+  await mkdir(join(root, "server"))
+  await writeFile(join(root, "server/auth.ts"), `import { defineAuth } from 'vite-hub/auth'
+import { authDatabase } from 'vite-hub/auth/database'
+export default defineAuth({ database: authDatabase(), emailAndPassword: { enabled: true } })`)
+  expect(resolveCmsPresetFeatures({ auth: true }, { projectRoot: root })).toEqual({ auth: true, database: true })
+  expect(resolveCmsPresetFeatures({ auth: false }, { projectRoot: root })).toEqual({ auth: false })
+  const selected = async (auth: boolean) => {
+    const config = await resolveConfig({
+      root,
+      configFile: false,
+      plugins: withCmsPresetPlugins({ auth, database: undefined }, resolved => resolved.database ? [{ name: "database-service" }] : []),
+    }, "build")
+    return config.plugins.some(plugin => plugin.name === "database-service")
+  }
+  expect(await selected(true)).toBe(true)
+  expect(await selected(false)).toBe(false)
+})
+
+it("leaves the Database off for server/auth.ts without authDatabase()", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-auth-memory-"))
+  roots.push(root)
+  await mkdir(join(root, "server"))
+  await writeFile(join(root, "server/auth.ts"), `import { defineAuth } from 'vite-hub/auth'
+export default defineAuth({ database: 'memory' })`)
+  expect(resolveCmsPresetFeatures({ auth: true }, { projectRoot: root })).toEqual({ auth: true })
+})
+
 it("leaves the Database off for server/comments.ts with comments: false", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-comments-off-"))
   roots.push(root)

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { expectJson, type PrimitiveRow } from "./row.ts"
+import { expectJson, nitroWorkerUnavailable, type PrimitiveRow } from "./row.ts"
 import { migrateDatabase } from "./storage.ts"
 
 const placeholderD1Id = "00000000-0000-0000-0000-000000000000"
@@ -53,14 +53,14 @@ export const content: PrimitiveRow[] = [
 
         export default defineEventHandler(async () => {
           const document = await content.get("/intro")
-          return { path: document?.path ?? null, nodes: document?.nodes.slice(0, 2) ?? null }
+          return { path: document?.path ?? null, nodes: document?.nodes.slice(0, 3) ?? null }
         })
       `,
     },
     async probe({ fetch }) {
       await expectJson(await fetch("/api/primitives/content"), {
         path: "/intro",
-        nodes: [["h1", { id: "hello-from-content" }, "Hello from Content"], ["p", {}, "This page came from a local Source."]],
+        nodes: [["typeset-styles", {}], ["h1", { id: "hello-from-content" }, "Hello from Content"], ["p", {}, "This page came from a local Source."]],
       })
     },
   },
@@ -114,7 +114,14 @@ export const content: PrimitiveRow[] = [
         publishedBefore: false,
         published: [{ collection: "posts", id, change: "add" }],
       })
-      const response = await fetch(`/api/content/get/posts/${id}`)
+      const path = `/api/content/get/posts/${id}`
+      const deadline = Date.now() + 30_000
+      let response = await fetch(path)
+      while (nitroWorkerUnavailable(mode, response) && Date.now() < deadline) {
+        await response.body?.cancel()
+        await new Promise(resolve => setTimeout(resolve, 500))
+        response = await fetch(path)
+      }
       const body = await readText(response)
       expectEqual((JSON.parse(body) as { data: unknown }).data, { title: `Post ${id}` }, `/api/content/get/posts/${id} data`)
     },
@@ -157,8 +164,19 @@ export const content: PrimitiveRow[] = [
     },
     async probe({ fetch, mode }) {
       const key = `${mode}-${crypto.randomUUID()}`
-      await expectJson(await fetch(`/api/primitives/workspace?key=${key}`, { body: `# Draft ${key}\n`, method: "PUT" }), { added: ["added"] })
-      await expectJson(await fetch(`/api/primitives/workspace?key=${key}`), { source: "# Workspace sample\n", draft: `# Draft ${key}\n`, listed: true })
+      const path = `/api/primitives/workspace?key=${key}`
+      const draft = `# Draft ${key}\n`
+      async function fetchDraftWhenWorkerIsReady(init?: RequestInit) {
+        const deadline = Date.now() + 30_000
+        for (;;) {
+          const response = await fetch(path, init)
+          if (!nitroWorkerUnavailable(mode, response) || Date.now() >= deadline) return response
+          await response.body?.cancel()
+          await new Promise(resolve => setTimeout(resolve, 500))
+        }
+      }
+      await expectJson(await fetchDraftWhenWorkerIsReady({ body: draft, method: "PUT" }), { added: ["added"] })
+      await expectJson(await fetchDraftWhenWorkerIsReady(), { source: "# Workspace sample\n", draft, listed: true })
     },
   },
   {

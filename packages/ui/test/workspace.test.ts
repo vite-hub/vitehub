@@ -205,14 +205,14 @@ describe("WorkspaceShell", () => {
         terminal: () => h("p", "terminal"),
       },
     });
-    // The strip is Nuxt UI's UTabs, which loads on first render. It selects a tab on mouse down, as reka-ui does.
+    // The strip is the ui-sdk UTabs, which loads on first render.
     await vi.waitFor(() => expect(wrapper.findAll("[role='tab']")).toHaveLength(3), { timeout: 5_000 });
     const tabs = wrapper.findAll("[role='tab']");
     expect(tabs.map(tab => tab.text())).toEqual(["Preview", "Terminal", "Connect"]);
     expect(wrapper.get("[data-tab='terminal']").attributes()).toHaveProperty("inert");
     expect(wrapper.get("[data-tab='preview']").attributes()).not.toHaveProperty("inert");
 
-    await tabs[1]?.trigger("mousedown", { button: 0 });
+    await tabs[1]?.trigger("click");
     expect(wrapper.emitted("update:tab")).toEqual([["terminal"]]);
     expect(wrapper.get("[data-tab='preview']").attributes()).toHaveProperty("inert");
 
@@ -332,10 +332,10 @@ describe("WorkspacePreview", () => {
     const wrapper = mount(WorkspacePreview, { props: { url: "https://abc.webcontainer.io" } });
     const frame = wrapper.get("iframe").element;
     expect(wrapper.get("[aria-label='Desktop']").attributes("aria-pressed")).toBe("true");
-    expect(wrapper.find(".vh-device-frame[data-on]").exists()).toBe(false);
+    expect(wrapper.find('[data-slot="device-frame"][data-on]').exists()).toBe(false);
 
     await wrapper.get("[aria-label='Phone']").trigger("click");
-    expect(wrapper.get(".vh-device-frame__page").attributes("style")).toContain("width: 390px");
+    expect(wrapper.get('[data-slot="device-frame-page"]').attributes("style")).toContain("width: 390px");
     expect(wrapper.find("[role='toolbar']").exists()).toBe(false);
     expect(wrapper.get("iframe").element).toBe(frame);
     expect(wrapper.emitted("update:device")).toEqual([["phone"]]);
@@ -346,7 +346,7 @@ describe("WorkspacePreview", () => {
     await nextTick();
     expect(next.get("[aria-label='Phone']").attributes("aria-pressed")).toBe("true");
     await next.setProps({ device: "tablet" });
-    expect(next.get(".vh-device-frame__page").attributes("style")).toContain("width: 768px");
+    expect(next.get('[data-slot="device-frame-page"]').attributes("style")).toContain("width: 768px");
     next.unmount();
   });
 

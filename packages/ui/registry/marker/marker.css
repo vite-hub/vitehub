@@ -1,0 +1,66 @@
+@layer components {
+  /* Marker: a quiet line in a conversation or a log, such as "Explored 4 files". MarkerSeparator puts it between two lines. */
+  :is([data-slot="marker"], [data-slot="marker-separator"]) {
+    align-items: center;
+    color: var(--vh-muted);
+    display: flex;
+    font-size: 0.875rem;
+    gap: 0.5rem;
+    line-height: 1.25rem;
+    min-height: 1rem;
+    position: relative;
+    text-align: left;
+    width: 100%;
+  }
+
+  :is([data-slot="marker"], [data-slot="marker-separator"]) :is(svg, .iconify):not([class*="size-"]),
+  [data-slot="marker-icon"] {
+    flex-shrink: 0;
+    height: 1rem;
+    width: 1rem;
+  }
+
+  :is(a[data-slot="marker"], [data-slot="marker-content"] > a) {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  @media (hover: hover) {
+    :is(a[data-slot="marker"], [data-slot="marker-content"] > a):hover {
+      color: var(--vh-highlighted);
+    }
+  }
+
+  [data-slot="marker-separator"]::before,
+  [data-slot="marker-separator"]::after {
+    background: var(--vh-border);
+    content: "";
+    flex: 1;
+    height: 1px;
+    min-width: 0;
+  }
+
+  [data-slot="marker-separator"]::before {
+    margin-right: 0.25rem;
+  }
+
+  [data-slot="marker-separator"]::after {
+    margin-left: 0.25rem;
+  }
+
+  [data-slot="marker"][data-variant="outline"] {
+    border-bottom: 1px solid var(--vh-border);
+    padding-bottom: 0.5rem;
+  }
+
+  [data-slot="marker-content"] {
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+
+  [data-slot="marker-separator"] [data-slot="marker-content"] {
+    flex: none;
+    text-align: center;
+  }
+}

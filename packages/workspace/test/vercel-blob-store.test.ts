@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BlobNotFoundError, BlobServiceNotAvailable } from "@vercel/blob"
+import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
+import { useWorkspace } from "../src/core/use-tools.ts"
+import { createWorkspaceSourceResolutionFacade } from "../src/sources/resolution.ts"
+import type { WritableWorkspaceFacade } from "../src/core/use.ts"
 import { checkGlobCwd, seedGlobCwdStore } from "./glob-cwd-checks.ts"
 
 declare global {
@@ -72,6 +76,7 @@ const vercelBlobModule = {
 globalThis.__vitehubWorkspaceImportVercelBlobPeer = async () => vercelBlobModule
 
 afterEach(() => {
+  resetWorkspaceRegistry()
   blobMock.clear()
   blobMock.del.mockClear()
   blobMock.get.mockClear()
@@ -83,6 +88,45 @@ afterEach(() => {
 })
 
 describe("Vercel Blob workspace store", () => {
+  it("serializes append calls with equivalent paths through a Source resolution facade", async () => {
+    process.env.BLOB_READ_WRITE_TOKEN = "token"
+    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
+    const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "append-alias")
+    const definition = registerWorkspace("append-alias", { store })
+    const base = useWorkspace("append-alias", { mode: "write" })
+    const invocation = { context: { entries: () => new Map<string, unknown>().entries(), get: () => undefined, has: () => false, toJSON: () => ({}) } }
+    const resolved = (await createWorkspaceSourceResolutionFacade(base, definition, { invocation, overlay: true })).workspace as WritableWorkspaceFacade
+
+    await Promise.all([
+      resolved.fs.appendFile("logs/current.txt", "first\n"),
+      resolved.fs.appendFile("logs\\current.txt", "second\n"),
+    ])
+
+    await expect(resolved.fs.readFile("logs/current.txt")).resolves.toBe("first\nsecond\n")
+  })
+
+  it("keeps the file and its descendants on a refused write, then clears stale descendants on success", async () => {
+    process.env.BLOB_READ_WRITE_TOKEN = "token"
+    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
+    const { createWorkspace } = await import("../src/core/workspace.ts")
+    const { copyWorkspacePath } = await import("../src/fs-ops.ts")
+    const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
+    const workspace = createWorkspace({ name: "docs", store })
+    await workspace.writeFile("docs", "old root", { metadata: { tag: "keep" } })
+    await workspace.writeFile("docs/old.md", "old child")
+    await workspace.writeFile("draft", "new root")
+
+    blobMock.put.mockRejectedValueOnce(new BlobServiceNotAvailable())
+    await expect(copyWorkspacePath(workspace, "draft", "docs", true)).rejects.toThrow()
+    await expect(workspace.readFile("docs")).resolves.toBe("old root")
+    await expect(workspace.readFile("docs/old.md")).resolves.toBe("old child")
+    await expect(workspace.stat("docs")).resolves.toMatchObject({ metadata: { tag: "keep" } })
+
+    await copyWorkspacePath(workspace, "draft", "docs", true)
+    await expect(workspace.readFile("docs")).resolves.toBe("new root")
+    await expect(workspace.exists("docs/old.md")).resolves.toBe(false)
+  })
+
   it("calls the Vercel SDK without a token when the project has BLOB_STORE_ID", async () => {
     process.env.BLOB_STORE_ID = "store_1"
     const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
@@ -468,6 +512,19 @@ describe("Vercel Blob workspace store", () => {
     await expect(store.readFile("docs/readme.md")).resolves.toBeUndefined()
   })
 
+  it("rejects conditional removal with recovery advice that preserves the precondition", async () => {
+    process.env.BLOB_READ_WRITE_TOKEN = "token"
+    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
+    const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
+
+    await store.writeFile("draft.md", { path: "draft.md", content: "new draft" })
+    await expect(store.rm("draft.md", { ifDigest: "reviewed-digest" })).rejects.toMatchObject({
+      code: "WORKSPACE_CONFLICT",
+      fix: expect.stringContaining("Use a Store that supports conditional removal"),
+    })
+    await expect(store.readFile("draft.md")).resolves.toMatchObject({ content: expect.any(Uint8Array) })
+  })
+
   it("removes a file and its descendants when recursive removal targets both", async () => {
     process.env.BLOB_READ_WRITE_TOKEN = "token"
     const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
@@ -577,9 +634,9 @@ describe("Vercel Blob workspace store", () => {
       token: "********",
     }, "docs")
 
-    await expect(store.writeFile("../x", { path: "../x", content: "x" })).rejects.toThrow("Workspace path escapes")
-    await expect(store.readFile(".vitehub/snapshots/x.json")).rejects.toThrow("Workspace path escapes")
-    await expect(store.stat(".git/config")).rejects.toThrow("Workspace path escapes")
+    await expect(store.writeFile("../x", { path: "../x", content: "x" })).rejects.toThrow("[vitehub] The Workspace path ")
+    await expect(store.readFile(".vitehub/snapshots/x.json")).rejects.toThrow("[vitehub] The Workspace path ")
+    await expect(store.stat(".git/config")).rejects.toThrow("[vitehub] The Workspace path ")
   })
 
   it("synthesizes immediate directories below a listing prefix", async () => {

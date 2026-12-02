@@ -85,6 +85,7 @@ describe("createCrabboxRuntime", () => {
         expect(sandbox.plan.workspace).toEqual({ state: "disposable", workDir: "workspace" })
         const session = await sandboxProvider(sandbox).createSession()
         const sessionRoot = dirname(session.defaultWorkingDirectory)
+        expect(session.workspaceTarget).toBe(join(sessionRoot, "workspace"))
         await expect(session.run({
           command: "git rev-parse HEAD",
           workingDirectory: join(sessionRoot, "workspace"),
@@ -161,6 +162,7 @@ describe("createCrabboxRuntime", () => {
       const sandbox = await resolveSandbox({ runtime: createCrabboxRuntime({ profile: "babysitter" }), cwd: workspace }, {})
       const session = await sandbox.open()
       try {
+        await expect(session.exec("cat", [], { stdin: "input" })).rejects.toMatchObject({ code: "SANDBOX_EXEC_STDIN_UNSUPPORTED" })
         const child = await session.spawn!("sh", ["-c", "while read -r line; do printf 'got:%s\\n' \"$line\"; done"])
         const writer = child.stdin!.getWriter()
         await writer.write(new TextEncoder().encode("one\ntwo\n"))
@@ -789,6 +791,7 @@ describe("createCrabboxRuntime", () => {
         const sessionHost = sandboxProvider(sandbox)
       const session = await sessionHost.createSession()
       const cacheRoot = dirname(session.defaultWorkingDirectory)
+      expect(session.workspaceTarget).toBeUndefined()
 
       await session.writeTextFile({ content: "cache", path: "cache.txt" })
       await session.writeTextFile({ content: "CACHE", path: "cache.txt" })

@@ -266,7 +266,7 @@ describe("documentation snippet check", () => {
     const label = "vite.config.ts"
     const declarations = await generatedDeclarations([{
       code: `import { env, hubEnv } from "@vite-hub/env/vite"
-export default { plugins: [Promise.resolve([hubEnv({ public: { appName: env({ default: "Acme", mode: "build" }) } })])] }`,
+export default { plugins: [Promise.resolve([hubEnv({ public: { appName: env({ default: "Acme" }) } })])] }`,
       file: join(pageRoot, label), fragment: false, label, line: 1, page: "env-page.md", pageRoot,
     }])
 
@@ -277,7 +277,7 @@ export default { plugins: [Promise.resolve([hubEnv({ public: { appName: env({ de
   it.each(["function", "async function", "promise"])("resolves a %s Vite config before generating Env declarations", async (form) => {
     const pageRoot = join(repoRoot, "docs/.snippets/resolved-env-page")
     const label = "vite.config.ts"
-    const config = '{ plugins: [hubEnv({})], env: { public: { appName: env({ default: "Acme", mode: "build" }) } } }'
+    const config = '{ plugins: [hubEnv({})], env: { public: { appName: env({ default: "Acme" }) } } }'
     const callback = `({ command, mode, isSsrBuild, isPreview }) => {
   if (command !== "serve" || mode !== "development" || isSsrBuild !== false || isPreview !== false) throw new Error("Unexpected ConfigEnv")
   return ${config}
@@ -326,7 +326,7 @@ export default { plugins: [Promise.resolve([hubEnv({ public: { appName: env({ de
     const snippet = (label: string, code: string) => ({ code, file: join(pageRoot, label), fragment: false, label, line: 1, page: "mixed-env-page.md", pageRoot })
     const configs = [
       snippet("valid/vite.config.ts", `import { env } from "@vite-hub/env/vite"
-export default { env: { public: { appName: env({ default: "Acme", mode: "build" }) } } }`),
+export default { env: { public: { appName: env({ default: "Acme" }) } } }`),
       snippet("invalid/vite.config.ts", `${failure}\nexport default { env: { public: {} } }`),
     ]
     const declarations = await generatedDeclarations(failedFirst ? configs.toReversed() : configs)
@@ -589,8 +589,8 @@ useDatabase('default').db.query.users.findMany({ with: { comments: true } })`),
   })
 
   it.each([
-    ["vite.config.ts", "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\nimport { env } from 'vite-hub/env'\nexport default defineConfig({ plugins: [vitehub({ host: 'node', env: { public: { appName: env({ default: 'Acme', mode: 'build' }) }, server: { github: { token: env({ secret: true }) } } } })] })"],
-    ["nuxt.config.ts", "import { env } from 'vite-hub/env'\nexport default defineNuxtConfig({ modules: ['vite-hub/nuxt'], vitehub: { host: 'node', env: { public: { appName: env({ default: 'Acme', mode: 'build' }) }, server: { github: { token: env({ secret: true }) } } } } })"],
+    ["vite.config.ts", "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\nimport { env } from 'vite-hub/env'\nexport default defineConfig({ plugins: [vitehub({ host: 'node', env: { public: { appName: env({ default: 'Acme' }) }, server: { github: { token: env({ secret: true }) } } } })] })"],
+    ["nuxt.config.ts", "import { env } from 'vite-hub/env'\nexport default defineNuxtConfig({ modules: ['vite-hub/nuxt'], vitehub: { host: 'node', env: { public: { appName: env({ default: 'Acme' }) }, server: { github: { token: env({ secret: true }) } } } } })"],
   ])("types the Env values that the page's %s declares", async (label, config) => {
     const pageRoot = join(repoRoot, "docs/.snippets/env-page")
     const snippet = (label: string, code: string) => ({ code, file: join(pageRoot, label), fragment: false, label, line: 1, page: "env-page.md", pageRoot })

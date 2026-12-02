@@ -10,6 +10,35 @@ navigation.kind: Guides
 
 The AI emulator (`@emulators/ai`) is a local server that speaks the OpenAI and Anthropic model APIs. It answers from rules that you write, not from a model. Turn it on, and your Agents run in dev and tests with no AI key. The Agent files do not change, and no request goes to a real provider.
 
+Without a key and without the emulator, a model Driver returns [`AGENT_MODEL_GATEWAY_UNAUTHENTICATED`](/docs/agents/diagnostics/agent_model_gateway_unauthenticated).
+
+## Fall back without a key
+
+When the emulator packages are installed and `AI_GATEWAY_API_KEY` is not set, `vite dev` starts the emulator with its default answers. You set no option and no condition in your config or Agent files:
+
+- A model ID without a key answers from the emulator. Install the adapter for your model ID: `@ai-sdk/openai` for `openai/*`, `@ai-sdk/anthropic` for `anthropic/*`, or `@ai-sdk/openai-compatible` for other IDs.
+- Fallback does not set `VITEHUB_MODELS=emulate`. A model with its own `apiKey`, a Cloudflare key binding, or a Vercel OIDC token calls its gateway. Set `AI_GATEWAY_API_KEY` and restart dev to use the AI Gateway.
+- A production build never falls back. A model without a key returns `AGENT_MODEL_GATEWAY_UNAUTHENTICATED` with the fix.
+- `agent.models.emulate: false` turns the fallback off. Set `agent.models.emulate` to write your own rules, as below.
+- Name a tool in the prompt to run it, for example `Use feedback_stats.` See [Call a tool](#call-a-tool).
+- Run `pnpm vitehub agent emulator` from another terminal in the project to view the emulator URL, rules, and calls.
+
+## Call a tool
+
+When your prompt names a tool of the Agent, the emulator calls that tool. It builds the arguments from the tool input schema, so the same prompt gives the same arguments on each run. After the tool runs, the answer is `Received the result of <tool>.`
+
+```bash [Terminal]
+pnpm vitehub agent dev --agent assistant --prompt 'How many reports are open? Use feedback_stats.'
+```
+
+```txt [Output]
+Received the result of feedback_stats.
+```
+
+- The name must stand as a whole word: `feedback_stats` matches, `feedback_statistics` does not. When the prompt names two tools, the first one wins.
+- A prompt that names no tool gets the default answer, which repeats the prompt.
+- A rule that matches the prompt answers first. Write a rule when the tool needs exact arguments or the answer must use the tool result.
+
 ## Turn it on in dev
 
 Install the emulator packages, and `@ai-sdk/openai` for the `openai/*` model ID below:

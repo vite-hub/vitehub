@@ -8,6 +8,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/queue/diagnostics",
   codes: {
     // Runtime errors.
+    QUEUE_JOB_TIMEOUT: {
+      why: ({ queue, timeout }: { queue: string, timeout: string }) => `A "${queue}" job ran longer than its timeout of ${timeout}. ViteHub aborted the job's signal and failed this attempt.`,
+      fix: "Make the handler finish sooner, or set a longer `timeout` in `defineQueue()`. Pass `job.signal` to `fetch()` and other calls, so they stop when the attempt times out. A handler that ignores the signal keeps running and can overlap the retry.",
+    },
     QUEUE_PROVIDER_FAILED: {
       why: ({ operation, provider }: { operation: QueueProviderOperation, provider: QueueDriver }) => `The ${provider} queue provider failed during ${operation}.`,
       fix: "Read `error.cause` for the provider error. Retry when the provider is available again. Pass `idempotencyKey` on Vercel so that a retry does not enqueue the job two times.",
@@ -16,13 +20,23 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "The Vercel queue provider accepted the job, but returned an invalid `messageId`.",
       fix: "Do not send the job again without an `idempotencyKey`, because the provider can have it. Check the installed `@vercel/queue` version.",
     },
+    QUEUE_TRANSACTION_DATABASE_MISMATCH: {
+      why: ({ reason }: { reason: "database" | "driver" | "scope" }) => ({
+        database: "The transaction runs on another database or cannot reach the Queue jobs table. ViteHub sent nothing.",
+        driver: "`transaction` is not a Drizzle transaction from a ViteHub Postgres Database on postgres.js or node-postgres. ViteHub sent nothing.",
+        scope: "The transaction callback has already ended. ViteHub sent nothing.",
+      }[reason]),
+      fix: "Await the send inside `db.transaction()` on the ViteHub Database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. Pass the callback's `tx` to the send.",
+    },
     QUEUE_UNSUPPORTED_OPTION: {
       why: ({ options, provider }: { options: string, provider: QueueDriver }) => `The ${provider} queue provider does not support the enqueue option ${options}.`,
       fix: ({ options }: { options: string, provider: QueueDriver }) => options.includes("Seconds`")
         ? "Rename `delaySeconds` to `delay` and `retentionSeconds` to `retention`, and write the time as a duration: `{ delay: \"60s\" }` in place of `{ delaySeconds: 60 }`. `vitehub migrate` renames them."
         : options.includes("`id`")
           ? "Remove `id`. ViteHub generates the message ID. To deduplicate sends, pass `idempotencyKey` on a provider that supports it."
-          : "Remove the option for this provider. The enqueue options table on the Queue Server API page shows which provider supports each option.",
+          : options.includes("`transaction`")
+            ? "Remove `transaction`. Only `sendQueue()` and `send()` on the postgres provider accept it, because they save the job in the same Postgres database. `deferQueue()` sends after the response, when the transaction has ended."
+            : "Remove the option for this provider. The enqueue options table on the Queue Server API page shows which provider supports each option.",
     },
 
     // Provider cause errors.
@@ -54,7 +68,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_JOBS_UNAVAILABLE: {
       why: ({ driver }: { driver: string }) => `The ${driver} queue driver does not let the app read its jobs. Only the local and postgres drivers store jobs that ViteHub can list.`,
-      fix: "Run the app with `vite dev`, which runs every job in the dev server, or on a Node server with the local or postgres driver. Read hosted jobs in the Cloudflare or Vercel dashboard.",
+      fix: "Run the app with its dev server (`nuxt dev` or `vite dev`), which runs every job in the dev server, or on a Node server with the local or postgres driver. Read hosted jobs in the Cloudflare or Vercel dashboard.",
     },
     QUEUE_JOB_DUPLICATE: {
       why: "A newer pending or running job has the idempotency key of this dead job, so the dead job cannot run again.",
@@ -129,8 +143,12 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
         : "Add a Default Database with `dialect: 'postgresql'` and build again, or set `QUEUE_POSTGRES_URL` on the server to the Postgres URL of the jobs.",
     },
     QUEUE_RUNTIME_NOT_INSTALLED: {
-      why: "The Queue runtime has no client factory. The generated server output installs it.",
-      fix: "Set `queue` in `vitehub()`, or add `hubQueue()` to the Vite plugins when you use `@vite-hub/queue` alone. Then build the app and run the built server.",
+      why: "The Queue runtime is not installed yet. The generated server plugin installs it when the server starts, so code that runs before that plugin cannot send or read `provider`.",
+      fix: "Read `provider` and send inside a request handler or a hook, not at the top level of a module or a Nitro plugin. If the error stays, set `queue` in `vitehub()`, or add `hubQueue()` to the Vite plugins when you use `@vite-hub/queue` alone. Then build the app and run the built server.",
+    },
+    QUEUE_VERCEL_LOCAL_BROKER_INVALID: {
+      why: "`VERCEL_QUEUE_BASE_URL` selects a local Vercel Queue broker, but the value is not an absolute HTTP or HTTPS URL, or `VERCEL_QUEUE_TOKEN` is not set.",
+      fix: "Set both variables to the values of the local broker, as the Vercel CLI does. To send to Vercel Queues, remove `VERCEL_QUEUE_BASE_URL`.",
     },
     QUEUE_VERCEL_SDK_INVALID: {
       why: "`@vercel/queue` does not have the client API that ViteHub uses.",
@@ -139,6 +157,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     QUEUE_VERCEL_SDK_UNAVAILABLE: {
       why: "`@vercel/queue` or `@vercel/functions` cannot be loaded.",
       fix: "Add `@vercel/queue` and `@vercel/functions` to the app dependencies. Read `error.cause` for the import error.",
+    },
+    QUEUE_WORKERS_INVALID: {
+      why: "`QUEUE_WORKERS` is set, and its value is not `true` or `false`.",
+      fix: "Set `QUEUE_WORKERS=false` on a server process that sends jobs but must not run them, or remove the variable. Workers run by default.",
     },
 
     // Definition and build errors.
@@ -163,8 +185,8 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Rename or remove one of the two Queue Definitions that the message lists. Each Queue name must have one file or one plugin contribution.",
     },
     QUEUE_INVALID_CONFIG: {
-      why: "`queue` must be a plain object or `false`.",
-      fix: "Pass an object, for example `queue: { driver: 'cloudflare' }`.",
+      why: "Queue options must be a plain object or `false`. Only `vitehub()` accepts `queue: true`.",
+      fix: "In `vitehub()`, set `queue: true` for the default driver, `queue: { driver: 'cloudflare' }` to choose a driver, or `queue: false` to turn Queue off. Call `hubQueue()` for the default driver in a standalone app, pass a plain object to choose a driver, or pass `false` to turn Queue off.",
     },
     QUEUE_INVALID_DEFINITION: {
       why: ({ reason }: { reason: string }) => reason,
@@ -201,6 +223,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     QUEUE_RENAMED_PROVIDER_KEY: {
       why: ({ value }: { value: string }) => `\`queue.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so Queue would not use the driver you chose.`,
       fix: ({ value }: { value: string }) => `Set \`queue: { driver: ${value} }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`,
+    },
+    QUEUE_RETRIES_LIMIT_INVALID: {
+      why: ({ where }: { where: string }) => `${where}: The Cloudflare build must read the Queue Definition from a default-exported object literal or a direct call to \`defineQueue\`. Set \`retries.limit\` to a whole number from 0 to 100 in that object. The build cannot read variables, spreads, or computed keys in \`retries\`.`,
+      fix: "Write `retries` as an object directly in `export default defineQueue({ ... })`, with `limit` as a whole number from 0 to 100, such as `retries: { limit: 5 }`.",
     },
   },
 })

@@ -5,6 +5,7 @@ import { messageDiagnostics } from "./message-diagnostics.ts"
 import { formatUnknownAgentMessage } from "./registry-error.ts"
 
 const agentTypeDiagnosticCodes = new Set([
+  "AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING",
   "AGENT_R1040",
   "AGENT_R1041",
   "AGENT_R1042",
@@ -457,6 +458,7 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_OBSERVABILITY_INSTALLED",
   "AGENT_OBSERVABILITY_MAX_PENDING_INVALID",
   "AGENT_OPENAPI_CONNECTION_BODY_INVALID",
+  "AGENT_OPENCODE_SERVER_GATEWAY_UNSUPPORTED",
   "AGENT_PAPERCUTS_BACKEND_MISSING",
   "AGENT_PAPERCUTS_CLI_INVALID",
   "AGENT_PAPERCUTS_DEDUPE_INVALID",
@@ -476,6 +478,8 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_PRESET_OPTION_UNSUPPORTED",
   "AGENT_PRESET_UNKNOWN",
   "AGENT_QUEUED_INPUT_NOT_JSON",
+  "AGENT_SKILL_DELIVERY_UNSUPPORTED",
+  "AGENT_SKILL_FILE_PATH_INVALID",
   "AGENT_SKILL_NAME_INVALID",
   "AGENT_SLACK_CONNECTOR_ADAPTER_MISSING",
   "AGENT_TASK_AGENT_NAME_MISSING",
@@ -2189,7 +2193,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_R0476: {
       ...dynamicError,
-      fix: "Set driver.sessionStorePath to a non-empty file path, or remove it.",
+      fix: "Set driver.sessionStorePath or driver.sessionLog to a non-empty file path, or remove it.",
     },
     AGENT_R0477: {
       ...dynamicError,
@@ -2245,15 +2249,15 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_R0490: {
       ...dynamicError,
-      fix: "Set driver to codexDriver(), claudeCodeDriver(), or a custom { model }, { run }, or { ask } driver object. The only string Driver is \"external\", for an Agent that runs outside the app.",
+      fix: "Set driver to a provider Driver such as codexDriver(), claudeCodeDriver(), or geminiDriver(), or a custom { model }, { run }, or { ask } driver object. The only string Driver is \"external\", for an Agent that runs outside the app.",
     },
     AGENT_R0491: {
       ...dynamicError,
-      fix: "Set driver to codexDriver(), claudeCodeDriver(), or a custom { model }, { run }, or { ask } driver object.",
+      fix: "Set driver to a provider Driver such as codexDriver(), claudeCodeDriver(), or geminiDriver(), or a custom { model }, { run }, or { ask } driver object.",
     },
     AGENT_R0492: {
       ...dynamicError,
-      fix: "Create the provider Driver with codexDriver() or claudeCodeDriver() from vite-hub/agent, and do not set driver.kind yourself.",
+      fix: "Create the provider Driver with its factory from vite-hub/agent, such as codexDriver() or acpDriver({ agentId }), and do not set driver.kind yourself. Only acpDriver() takes agentId.",
     },
     AGENT_R0493: {
       ...dynamicError,
@@ -2329,7 +2333,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_R0511: {
       ...dynamicError,
-      fix: "Check --url and the Console key in VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>. The message shows the HTTP status. A retry helps only for network errors and 5xx.",
+      fix: "Without --url, start the dev server of this project. With --url, check the app URL, check that the app sets `console` in `vitehub()`, and set VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> to the private key of its VITEHUB_CONSOLE_KEY_<NAME>. The message shows the HTTP status. A retry helps only for network errors and 5xx.",
     },
     AGENT_R0512: {
       ...dynamicError,
@@ -3632,7 +3636,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_R0976: {
       ...dynamicError,
-      fix: "Use a gateway that serves this Driver, set its baseURL for the Driver, or use chatgpt() only with codexDriver() or a model-backed Driver, as the message shows.",
+      fix: "Use a gateway that serves this Driver, set its baseURL for the Driver, set driver.model when the message asks for it, remove driver.gateway from a Driver that signs in to its own service, or use chatgpt() only with codexDriver() or a model-backed Driver, as the message shows.",
     },
     AGENT_R0979: {
       ...dynamicError,
@@ -4017,8 +4021,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Pass the sequence of the last observation that you read, or 0 to read all observations. Convert a value from a query string with Number() first.",
     },
     AGENT_R1040: {
-      why: ({ provider }: { provider: unknown }) => `[vitehub] Unknown session provider ${JSON.stringify(provider)}. Use "codex" or "claude-code".`,
-      fix: 'Pass "codex" or "claude-code" as the session provider.',
+      why: ({ provider, known }: { provider: unknown, known?: boolean }) => known
+        ? `[vitehub] The session file is not a provider runtime event log.`
+        : `[vitehub] Unknown session provider ${JSON.stringify(provider)}. Use a harness id such as "codex", "claude-code", "gemini", or "opencode".`,
+      fix: 'Pass a log written by an external T3 provider runtime build that supports eventLogPath (such as commit 1ee7ef6dd80eba8b9678a8e9696728389f5ea8c2), or a native Codex or Claude Code session file with "codex" or "claude-code".',
     },
     AGENT_R1041: {
       why: "[vitehub] importAgentSession() needs agentName and runId.",
@@ -4135,6 +4141,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "Channel history export could not resolve the configured Chat adapter.",
       fix: "Configure the Chat adapter of the Channel, such as its bot token, so that ViteHub can read the provider history.",
     },
+    AGENT_CHANNELS_AGENT_REQUIRED: {
+      why: ({ agents, channel }: { agents: string, channel: string }) => `More than one Agent hosts Channel ${channel}: ${agents}.`,
+      fix: "Pass the Agent before the Channel, such as `vitehub channels deliveries <agent> <channel>`.",
+    },
     AGENT_CHANNELS_CURSOR_INVALID: {
       why: "The cursor is not valid.",
       fix: "Pass the `nextCursor` of the previous page, or omit the cursor to read the first page.",
@@ -4165,10 +4175,11 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Give the Agent a State that can read lists: libSQL with `VITEHUB_AGENT_STATE_URL` or `agent.providers.state`, or a Cloudflare Durable Object State (`agent.providers.state.driver: \"cloudflare\"`). The generated webhook route installs the reader when the server starts.",
     },
     AGENT_CHANNELS_NOT_FOUND: {
-      why: ({ agent, channel, problem }: { agent?: string, channel?: string, problem: "agent" | "channel" | "history" | "unknown" }) => ({
+      why: ({ agent, channel, problem }: { agent?: string, channel?: string, problem: "agent" | "channel" | "history" | "outbound" | "unknown" }) => ({
         agent: `The app has no Agent named ${agent} with Channels.`,
         channel: `The Agent ${agent} has no Channel ${channel}.`,
         history: `Channel ${channel} has its own history collection and no per-thread conversation.`,
+        outbound: `Channel ${channel} only sends messages, so it has no deliveries, threads, or status.`,
         unknown: `Unknown Channel ${channel}.`,
       })[problem],
       fix: "Run `vitehub channels list` to see the Agents and the Channels that keep conversations, and pass one of their names.",
@@ -4184,6 +4195,10 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_CHANNELS_PROVIDER_FAILED: {
       why: ({ detail }: { detail: string }) => `The provider history could not be read: ${detail}`,
       fix: "Read `error.cause` for the provider error. Check the credentials of the Chat adapter of the Channel, then try again.",
+    },
+    AGENT_CHANNELS_REFUSE_ALL_AUTHORS: {
+      why: ({ agent, capabilities }: { agent: string, capabilities: string }) => `The Agent ${agent} has chat Channels with ${capabilities}, which act with the owner's authority, but no access({ chat }) on those Channels. The affected Channels refuse every author.`,
+      fix: "Add `access({ chat: { resolve } })` as the first Agent Capability. Return `false` for authors that may not use the Agent, for example `resolve: ({ invoker }) => invoker?.id === 'slack:U0123456789'` for a Slack owner.",
     },
     AGENT_CHANNELS_THREAD_UNKNOWN: {
       why: ({ thread }: { thread: string }) => `The Channel has no Invocation and no transcript for the thread ${thread}.`,
@@ -4327,7 +4342,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_CONNECTOR_RECIPIENT_MISSING: {
       why: ({ label }: { label: string }) => `[vitehub] ${label} send requires a recipient.`,
-      fix: "Pass `recipient` to `send(message, { recipient })`, such as a channel thread ID or `user:<id>`.",
+      fix: "Pass `recipient` to `send(message, { recipient })`, such as a channel thread ID or `{ user: '<id>' }` for a direct message.",
     },
     AGENT_CONNECTOR_REPLACE_INVALID: {
       why: ({ label }: { label: string }) => `[vitehub] ${label} replace requires the idempotency key of an earlier send and its own idempotencyKey.`,
@@ -4369,8 +4384,8 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Pass the Agent, the Channel, and the thread to `vitehub agent conversations export <agent> <channel> <thread>`, and only the options that `vitehub agent conversations export --help` lists. Add `--output <directory>` when you pass `--media`.",
     },
     AGENT_CONVERSATIONS_EXPORT_DEV_SERVER_MISSING: {
-      why: ({ root }: { root: string }) => `No dev server is running for ${root}. Start \`vite dev\` or pass --url <origin>.`,
-      fix: "Start `vite dev` in the app, or pass `--url <origin>` of a running app to `vitehub agent conversations export`.",
+      why: ({ root }: { root: string }) => `No dev server is running for ${root}.`,
+      fix: "Start the dev server of the app (`nuxt dev` or `vite dev`), or pass `--url <origin>` of a running app to `vitehub agent conversations export`.",
     },
     AGENT_CONVERSATIONS_EXPORT_OUTPUT_EXISTS: {
       why: ({ directory }: { directory: string }) => `The output directory already exists: ${directory}`,
@@ -4476,6 +4491,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ status }: { status: number }) => `Google OAuth certificates request failed with HTTP ${status}.`,
       fix: "Check that the server can reach https://www.googleapis.com/oauth2/v3/certs. A retry helps when Google was only unavailable.",
     },
+    AGENT_GMAIL_CONNECTION_FAILED: {
+      why: ({ connection, detail, request }: { connection: string, detail: string, request: string }) => `${request} through Connection "${connection}" failed: ${detail}`,
+      fix: "Follow the fix of the Connection error in `error.cause`. Connect the Connection again when it is not connected or needs a reconnect. When it denies the call, give the Agent's actor `agent:<name>` the rule `{ read: true, write: [\"fetch\"], approve: false }` in the `access` of the Connection Definition. Agent writes ask for approval by default, and a Channel cannot wait for one.",
+    },
     AGENT_GMAIL_DISPATCH_FAILED: {
       why: ({ count }: { count: number }) => `Gmail message dispatch failed for ${count} message(s); saved for retry.`,
       fix: "Read the failed Invocations of the Gmail Channel for the cause. The messages are saved, and the next poll retries them.",
@@ -4494,7 +4513,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_GMAIL_REQUEST_FAILED: {
       why: ({ reason, request, status }: { reason?: string, request: string, status: number }) => `${request} failed with HTTP ${status}${reason ? `: ${reason}` : ""}.`,
-      fix: "Read the HTTP status and the Google error in the message. For 401 or 403, check the Gmail OAuth client, refresh token, and scopes in Server Env `gmail`. For 429 or a 5xx status, try again later.",
+      fix: "Read the HTTP status and the Google error in the message. For 401 or 403, check the Gmail OAuth client, refresh token, and scopes in Server Env `gmail`, or the scopes of the Connection grant. For 429 or a 5xx status, try again later.",
     },
     AGENT_GMAIL_SYNC_BUSY: {
       why: "Gmail mailbox synchronization is already running; retry polling after it completes.",
@@ -4652,6 +4671,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "[vitehub] OpenAPI requests through a Connection require a string body. Serialize the request hook body before dispatch.",
       fix: "Return a string body from the OpenAPI request hook, such as `JSON.stringify(body)`, when the request goes through a Connection.",
     },
+    AGENT_OPENCODE_SERVER_GATEWAY_UNSUPPORTED: {
+      why: "[vitehub] OpenCode cannot apply driver.gateway to an attached server, because the server already has its own providers.",
+      fix: "Remove `providerSettings.serverUrl` so `opencodeDriver({ gateway, model })` starts its own server with the gateway, or remove `gateway` and configure the provider on the attached server.",
+    },
     AGENT_PAPERCUTS_BACKEND_MISSING: {
       why: "[vitehub] papercuts() requires a report callback or backend.",
       fix: "Pass `report` or `backend` to `papercuts()`, such as `papercuts({ backend: posthogPapercuts({ apiKey }) })`.",
@@ -4790,9 +4813,27 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "[vitehub] The resumable web chat stream with `scope: \"shared\"` failed before it started. The request that claimed it on another instance or tab failed first.",
       fix: "Read the error of the first request in the logs of the instance that ran it, fix that error, then send the message again.",
     },
+    AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING: {
+      why: "[vitehub] A resumable web chat route keys each stream on the `submissionId` of one user action, such as a send, a regenerate, an edit or an approval. This request has no `submissionId`.",
+      fix: "Use `useChat()` from `vite-hub/agent/vue`. A custom client sends a new `submissionId` in the POST body or `x-vitehub-submission-id` header for each user action, reuses it on retries, and sends it in the `submissionId` query parameter of the DELETE that stops it.",
+    },
     AGENT_ROUTE_NOT_STATIC: {
       why: ({ label }: { label: string }) => `[vitehub] Agent ${label} requires a static route path.`,
       fix: "Use a fixed path without `:name`, `[name]`, `*`, `?`, or `#`, such as `/hooks/github`, as each key of `vitehub({ agent: { routes: { aliases } } })`.",
+    },
+    AGENT_SESSION_LOG_MULTIPLE_SESSIONS: {
+      why: "[vitehub] A provider runtime event log must contain one session per file.",
+      fix: "Set eventLogPath to a fresh path for each T3 session. If sessions were appended to one file, import one session's meta line and events at a time.",
+    },
+    AGENT_SKILL_DELIVERY_UNSUPPORTED: {
+      why: ({ provider }: { provider: string }) => `[vitehub] ${provider} cannot load Agent-owned Skills.`,
+      fix: "Use Codex or Claude Code for bundled Skills, set driver.gateway on Gemini CLI or Kimi Code so they read the Skills from their private Home, or install the Skills in the harness's native Skills directory instead.",
+    },
+    AGENT_SKILL_FILE_PATH_INVALID: {
+      why: ({ name, path }: { name: string, path?: string }) => path === undefined
+        ? `[vitehub] Skill "${name}" has no SKILL.md.`
+        : `[vitehub] Skill "${name}" has an invalid file path "${path}".`,
+      fix: "Pass each Skill folder to `agentWithSkills(agent, skills)` as files by relative path, such as `{ 'SKILL.md': content, 'references/checklist.md': checklist }`, with forward slashes and no `.` or `..` segments.",
     },
     AGENT_SKILL_NAME_INVALID: {
       why: ({ name }: { name: string }) => `[vitehub] Invalid Skill name "${name}". Use letters, digits, ".", "_", or "-".`,
@@ -4805,6 +4846,10 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_STATE_ATOMIC_LOCK_MISSING: {
       why: "[vitehub] This operation requires State with atomic lease-fenced cache mutations (mutateWithLock).",
       fix: "Use an Agent State provider that has `mutateWithLock()`, such as SQLite, libSQL, or the Cloudflare State.",
+    },
+    AGENT_STATE_DATABASE_NOT_POSTGRES: {
+      why: ({ database }: { database: string }) => `[vitehub] Agent State cannot use the "${database}" Database because it does not run on Postgres. Agent State in a Database needs Postgres.`,
+      fix: "Set `dialect: \"postgresql\"` in the Database Definition, or keep Agent State in libSQL with VITEHUB_AGENT_STATE_URL.",
     },
     AGENT_STATE_FILE_URL_UNSUPPORTED: {
       why: ({ url }: { url: string }) => `[vitehub] Agent State cannot open the file: URL ${url} in workerd, which has no file system. Nitro's \`miniflare\` dev runner and Cloudflare Workers run in workerd.`,
@@ -4821,6 +4866,18 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_STATE_MIGRATE_DATABASE_MISSING: {
       why: ({ path }: { path: string }) => `No Agent State database exists at ${path}. vitehub agent state migrate does not create one.`,
       fix: "Pass `--url` with the `file:` URL or path of the Agent State database that the app used, such as the `url` of the old `messages.state`.",
+    },
+    AGENT_STATE_POSTGRES_DRIVER_UNSUPPORTED: {
+      why: ({ database }: { database: string }) => `[vitehub] The Postgres Database "${database}" uses a client that Agent State cannot use. Agent State runs on postgres.js, a node-postgres Pool, and PGlite.`,
+      fix: "Run the Database on the default postgres.js driver, `driver: \"node-postgres\"`, or `driver: \"pglite\"`, or keep Agent State in libSQL with VITEHUB_AGENT_STATE_URL.",
+    },
+    AGENT_STATE_POSTGRES_VALUE_UNSUPPORTED: {
+      why: ({ type }: { type: string }) => `[vitehub] Postgres Agent State cannot bind a ${type} parameter. It binds strings, numbers, booleans, bigints, and null.`,
+      fix: "Convert the value before you pass it to `extension().execute()`, for example a Date to `date.getTime()` or an object to `JSON.stringify(value)`.",
+    },
+    AGENT_STATE_POSTGRES_WEBHOOK_RECORD_INVALID: {
+      why: "Postgres Agent State found a webhook queue record with an invalid payload or settlement key.",
+      fix: "Check that all instances using the State tables run the same ViteHub version. If a queue record was modified outside ViteHub, restore it from a known-good backup.",
     },
     AGENT_STATE_URL_NOT_VISIBLE_AT_BUILD: {
       why: ({ host }: { host: "vercel" | "netlify" }) => `VITEHUB_AGENT_STATE_URL is not visible to this ${host === "vercel" ? "Vercel" : "Netlify"} build, and agent.providers.state sets no URL. If the deployed function also lacks it, Agent State fails with AGENT_R0893.`,
@@ -4919,6 +4976,10 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_WEBHOOK_STATE_SCOPE_INVALID: {
       why: ({ id }: { id: string }) => `[vitehub] Webhook registration "${id}" stateScope must be a non-empty string.`,
       fix: "Set `stateScope` of the webhook registration to a non-empty string, or omit it.",
+    },
+    AGENT_WEBHOOK_UNVERIFIED: {
+      why: ({ message }: { message?: string }) => message ?? "The shared webhook check could not verify the request's secret or signature.",
+      fix: "For `signature: 'bearer'`, send `Authorization: Bearer <secret>` by default. If `secretHeader` changes the header name, keep the `Bearer` prefix. For other checks, send the raw secret in the configured header or sign the body as `signature` requires. Use the value of the server variable named by `secret`. Set `secret: false` only for a webhook that needs no verification.",
     },
     AGENT_WORKFLOW_REPLAY_UNSAFE: {
       why: ({ reason }: { reason: "The acknowledged Workflow run is unavailable" | "Workflow dispatch acknowledgement is unknown" | "Workflow dispatch identity changed" }) => `${reason}; replay cannot safely submit this Invocation again.`,
@@ -5086,6 +5147,16 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_GMAIL_CHANNEL_EXPECTED: {
       why: ({ method }: { method: "gmailChannelStatus" | "gmailClient" | "pollGmailChannel" | "syncGmailChannel" }) => `[vitehub] ${method}() expects a Channel from gmail().`,
       fix: "Pass the Channel that `gmail()` returns to the function that the message names.",
+    },
+    AGENT_GMAIL_CONNECTION_AGENT_UNRESOLVED: {
+      why: ({ agents, connection }: { agents: string, connection: string }) => agents
+        ? `[vitehub] More than one Agent uses the gmail({ connection: ${JSON.stringify(connection)} }) Channel: ${agents}. A Gmail call outside a push, a poll, or an Invocation needs one Agent to act as.`
+        : `[vitehub] No Agent of the app uses the gmail({ connection: ${JSON.stringify(connection)} }) Channel, so no Agent can call the Connection.`,
+      fix: "Add the Channel to the `channels` of exactly one Agent. Give each other Agent its own `gmail()` Channel.",
+    },
+    AGENT_GMAIL_CONNECTION_HOST_MISSING: {
+      why: ({ connection }: { connection: string }) => `[vitehub] gmail({ connection: ${JSON.stringify(connection)} }) needs the Agent routes of the app in the same process, because the app's Connections runtime holds the Google grant in its Database. \`vitehub channels sync\` and other code outside the app has none.`,
+      fix: "Run the call in the app, such as `syncGmailChannel(channel, { apply: true })` from a server route, an Operation, or a Schedule.",
     },
     AGENT_GMAIL_LABEL_MISSING: {
       why: ({ name }: { name: string }) => `[vitehub] Gmail label "${name}" does not exist. Declare it in gmail({ labels }) or create it in Gmail.`,

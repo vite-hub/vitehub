@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { VITEHUB_PREPARE } from "@vite-hub/internal/build/vite"
 import type { ViteHubHost } from "@vite-hub/internal/deployment"
@@ -15,17 +15,18 @@ import { vitehub } from "../src/index.ts"
 
 const hosts: ViteHubHost[] = ["cloudflare", "deno", "netlify", "node", "vercel"]
 
-/** The error code of each feature that `vitehub()` checks, and when it checks. */
 const checks: Partial<Record<FeatureId, { code: string, at: "vitehub" | "config" }>> = {
-  browser: { at: "vitehub", code: "VITE_HUB_R0088" },
   email: { at: "config", code: "VITE_HUB_R0089" },
   queue: { at: "config", code: "INTERNAL_R0002" },
   rateLimit: { at: "config", code: "INTERNAL_R0002" },
   sandboxTask: { at: "config", code: "INTERNAL_R0002" },
 }
 
-/** Features whose owner package checks the host during the Nitro build, not `vitehub()`. */
 const ownerChecked: FeatureId[] = ["realtime"]
+
+const warned: Partial<Record<FeatureId, string>> = {
+  browser: "VITE_HUB_BROWSER_PROVIDER_FROM_ENV",
+}
 
 function isCallable(value: unknown): value is CallableFunction {
   return typeof value === "function"
@@ -76,7 +77,7 @@ describe("feature catalog host checks", () => {
   it("throws the existing code for every unsupported cell of the catalog", () => {
     for (const id of featureIds) {
       for (const host of hosts) {
-        if (featureSupport(id, host).level !== "unsupported" || ownerChecked.includes(id)) continue
+        if (featureSupport(id, host).level !== "unsupported" || ownerChecked.includes(id) || warned[id]) continue
         const check = checks[id]
         expect(check, `${id} on ${host} has no vitehub() check`).toBeDefined()
         expect(() => build(host, { [id]: true }), `${id} on ${host}`).toThrow(expect.objectContaining({ code: check?.code }))
@@ -84,8 +85,30 @@ describe("feature catalog host checks", () => {
     }
   })
 
+  it("warns and keeps building Browser on a host that finds its provider at runtime", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      for (const [id, code] of Object.entries(warned) as [FeatureId, string][]) {
+        for (const host of hosts) {
+          warn.mockClear()
+          expect(() => build(host, { [id]: true }), `${id} on ${host}`).not.toThrow()
+          const native = featureSupport(id, host).level === "native"
+          expect(warn.mock.calls.some(([message]) => String(message).includes(code)), `${id} on ${host}`).toBe(!native)
+        }
+      }
+      vi.stubEnv("BROWSER_CDP_URL", "wss://browser.example/devtools")
+      warn.mockClear()
+      build("netlify", { browser: true })
+      expect(warn.mock.calls.some(([message]) => String(message).includes("VITE_HUB_BROWSER_PROVIDER_FROM_ENV"))).toBe(false)
+    }
+    finally {
+      warn.mockRestore()
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("builds every native cell of the checked features", () => {
-    for (const id of Object.keys(checks) as FeatureId[]) {
+    for (const id of [...Object.keys(checks), ...Object.keys(warned)] as FeatureId[]) {
       for (const host of hosts) {
         if (featureSupport(id, host).level !== "native") continue
         expect(() => build(host, { [id]: true }), `${id} on ${host}`).not.toThrow()
@@ -100,8 +123,57 @@ describe("feature catalog host checks", () => {
       if (featureSupport("email", host).level !== "explicit") continue
       expect(() => build(host, { email: true }), host).toThrow(expect.objectContaining({ code: "VITE_HUB_R0089" }))
     }
-    expect(featureSupport("blob", "deno").level).toBe("explicit")
-    expect(() => build("deno", { blob: true })).toThrow(expect.objectContaining({ code: "INTERNAL_R0002" }))
+  })
+
+  it("names the S3 bucket option and how to disable Blob on Deno", () => {
+    expect(() => build("deno", { blob: true })).toThrow(expect.objectContaining({
+      code: "INTERNAL_R0002",
+      fix: expect.stringMatching(/Set `blob: \{ driver: "s3", bucket: "my-bucket" \}`.*or set `blob: false`/),
+    }))
+  })
+
+  it.each([{}, { blob: false }] as const)("names the Blob import to remove on Deno with %j", (options) => {
+    const plugin = findPlugin(vitehub({ host: "deno", ...options }), "vite-hub/deployment-host")
+    const hook = plugin.resolveId
+    const handler = isCallable(hook) ? hook : hook?.handler
+    if (!isCallable(handler)) throw new TypeError("Expected a callable resolveId hook.")
+    expect(() => Reflect.apply(handler, undefined, ["vite-hub/blob"])).toThrow(expect.objectContaining({
+      code: "INTERNAL_R0002",
+      fix: expect.stringContaining("or remove the `vite-hub/blob` import"),
+    }))
+  })
+
+  it("gives a fix for discovered Queue when the CLI overrides the config host", async () => {
+    const projectRoot = await mkdtemp(join(tmpdir(), "queue-host-"))
+    try {
+      await mkdir(join(projectRoot, "server/queues"), { recursive: true })
+      await writeFile(join(projectRoot, "server/queues/welcome.ts"), "export default defineQueue({ handler() {} })\n")
+      const cwd = vi.spyOn(process, "cwd").mockReturnValue(projectRoot)
+      vi.stubEnv("VITEHUB_HOST", "netlify")
+      vi.stubEnv("VITEHUB_HOST_SOURCE", "cli")
+      try {
+        expect(() => build("cloudflare", {})).toThrow(expect.objectContaining({
+          code: "INTERNAL_R0002",
+          message: expect.stringContaining('The "netlify" host cannot provide `queue`'),
+          fix: expect.stringContaining('Build for "cloudflare", "node", or "vercel", or set `queue: false`.'),
+        }))
+        expect(() => build("cloudflare", { queue: false })).not.toThrow()
+      }
+      finally {
+        cwd.mockRestore()
+        vi.unstubAllEnvs()
+      }
+    }
+    finally {
+      await rm(projectRoot, { recursive: true, force: true })
+    }
+  })
+
+  it("tells sandboxTask: true on Netlify to choose Vercel Sandbox or a host with a default driver", () => {
+    expect(() => build("netlify", { sandboxTask: true })).toThrow(expect.objectContaining({
+      code: "INTERNAL_R0002",
+      fix: expect.stringMatching(/Set `sandboxTask: \{ driver: "vercel" \}`.*Build for "cloudflare", "node", or "vercel"/),
+    }))
   })
 
   it("allows email: true during Nuxt type preparation on every host", () => {

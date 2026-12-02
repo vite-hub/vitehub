@@ -19,6 +19,7 @@ icon: i-lucide-code-2
 | `@vite-hub/realtime/client/browser.js` | The same client as one prebuilt ES module, for a script on [another site](#from-another-site) that has no bundler. |
 | `refreshRealtimeDocument` from `vite-hub/realtime/server` | Tell a document's open room that its stored copy changed. |
 | `requestRealtimeRoom` from `vite-hub/realtime/server` | Ask the one browser in a room and wait for its answer ([Requests to a browser](#requests-to-a-browser)). |
+| `notifyRealtimeRoom` from `vite-hub/realtime/server` | Tell every browser in a room that something changed ([Notices to every browser](#notices-to-every-browser)). |
 | `isRealtimeAvailable` from `vite-hub/realtime/server` | Check if this build has a room driver ([Builds without Realtime](/docs/realtime/configure#builds-without-realtime)). |
 | `workspaceDocument` from `vite-hub/realtime/server` | The Workspace document adapter, to wrap or combine. |
 | `blobDocument` from `vite-hub/realtime/server` | A document adapter that stores each document as one Blob file ([Blob documents](#blob-documents)). |
@@ -323,7 +324,7 @@ Each definition must say who can use its rooms. Set `authorize: true` or `author
 | `identify({ request, event, definition })` | Finds the user for each WebSocket and HTTP request. Return `null` for anonymous. Replaces the ViteHub Auth session. |
 | `origins({ origin, request, event, definition })` | Lets a page on another origin connect, such as a script that sites load from your app. Return `true` to accept `origin`. Other origins get 403 unless the definition uses the Auth trusted-origin policy described below. Behind a TLS-terminating proxy, the app origin uses the first `X-Forwarded-Proto` and `X-Forwarded-Host` values. A cross-site handshake carries cookies too, so `identify` and `authorize` must then trust only what the page sends, such as a ticket in `params`. With `authorize: true` and no `identify`, `origins` is an error: use the Auth trusted-origin policy instead. See [From another site](#from-another-site). |
 | `authorize: true` | Requires an identified user (else 401). Without `identify`, the user is the ViteHub Auth session, and the Auth trusted-origin policy applies. |
-| `authorize({ request, event, user, documentId, mode })` | Called with `mode: 'read'` on every request, and `mode: 'write'` on connections, saves, and checkpoints. Return `true` to allow. Any other result denies, `undefined` too. It runs for signed-out callers too, with `user: null`: return `false` for them when the rooms need sign-in. A denied read answers 401 without a user, else 403. Without `identify`, Realtime reads the ViteHub Auth session for a request from the app origin, or from an Auth-trusted origin when there is no `origins` hook. A request from another origin accepted by `origins`, or a request without an `Origin` header, gets `user: null`. A connection denied write is read-only: the server closes it with `4403` if it sends a change. `documentId` is `null` for the Workspace event channel. |
+| `authorize({ request, event, user, documentId, mode })` | Called with `mode: 'read'` on every request, and `mode: 'write'` on connections, saves, and checkpoints. Return `true` to allow. Any other result denies, `undefined` too. It runs for signed-out callers too, with `user: null`: return `false` for them when the rooms need sign-in. A denied read answers 401 without a user, else 403. Without `identify`, Realtime reads the ViteHub Auth session for a request from the app origin, or from an Auth-trusted origin when there is no `origins` hook. A request from another origin accepted by `origins`, or a request without an `Origin` header, gets `user: null`. `user` has every field of the Auth session user, the same fields as the `user` of `requireAuth(event)`, such as `role` from the `admin()` plugin: `authorize: ({ user, mode }) => mode === 'read' \|\| user?.role?.split(',').includes('owner') === true`. With `identify`, the callback gets its result unchanged and types it as `RealtimeUser`. Narrow extra fields before you use them. Presence, room holds, and checkpoints get only `id`, `name`, `email`, and `image`. A connection denied write is read-only: the server closes it with `4403` if it sends a change. `documentId` is `null` for the Workspace event channel. |
 
 `event` is the H3 event of the WebSocket upgrade or HTTP request (`RealtimeRequestEvent`, an `H3Event`), so you can pass it to your own helpers that take an `H3Event`. Read the request and its cookies from `event['~standard'].req`, the platform bindings from `event['~standard'].runtime`, and the H3 event context from `event.context`. See [Standard Context](/docs/runtime/context#standard-context).
 
@@ -478,6 +479,28 @@ const [error, answer] = await requestRealtimeRoom('tabs', tab, { want: 'title' }
 `user: null` asks the anonymous room. A request without `user` returns `REALTIME_ROOM_REFUSED`. A tab joins with the identity it has when it connects, so a tab that signs in reaches its new scope after it reconnects. The [page bridge](/docs/agents/capabilities/page) keeps its rooms this way.
 
 [Room request errors](/docs/realtime/limits-and-errors#room-request-errors) lists every code.
+
+### Notices to every browser
+
+Server code can tell every browser in a room of a presence definition that something changed, and not wait for an answer. Use it when the server changes data that open pages show, so they load it again:
+
+```ts fragment
+import { notifyRealtimeRoom } from 'vite-hub/realtime/server'
+
+await notifyRealtimeRoom('tabs', tab, { type: 'orders' })
+```
+
+The browser reads it with `onNotice()`:
+
+```ts fragment
+room.onNotice(() => void loadOrders())
+```
+
+- Every browser in the room gets the notice. A room without a browser drops it.
+- It needs no `requests: true`, and it never throws.
+- Set `awareness: false` on a presence definition when its rooms should carry notices without sharing presence or cursors.
+- On Cloudflare the notice goes to the Durable Object that holds the rooms. With Redis or Postgres it also reaches browsers on the other instances.
+- A definition with `scope: "user"` needs `{ user }`, as with requests.
 
 ### From another site
 

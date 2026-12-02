@@ -93,6 +93,7 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/realtime/client/browser.js",
   // Message utilities stay available on the standalone Agent package.
   "@vite-hub/agent/messages",
+  "@vite-hub/agent/state/postgres",
   // Importing native CLI sessions is a standalone journal integration.
   "@vite-hub/agent/sessions",
   // The Console reads the hashed entry names of the prebuilt Console app.
@@ -119,6 +120,13 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/docs/runnable",
   // Pages read these as text with `?raw`. A `vite-hub` CSS facade would give its own `@import` line, not the rules.
   "@vite-hub/ui/comment-marks.css",
+  "@vite-hub/ui/comment-send.css",
+  "@vite-hub/ui/diffs",
+  "@vite-hub/ui/file-tree",
+  "@vite-hub/ui/highlight",
+  "@vite-hub/ui/editor",
+  "@vite-hub/ui/markdown",
+  "@vite-hub/ui/message-parts",
   "@vite-hub/web-container/vue",
   "@vite-hub/workspace/source-metadata",
 ]);
@@ -813,13 +821,7 @@ describe("framework package contract", () => {
       // The ViteHub Console serves the Console segment of the pill and the account menu from these built files.
       expect(existsSync(`${packageRoot}/dist/console/runtime/page-tool/page-tool.js`)).toBe(true);
       expect(existsSync(`${packageRoot}/dist/console/runtime/page-tool/account.js`)).toBe(true);
-      // The ViteHub Console serves these skills to `npx skills add <console>`.
-      const skillsDir = `${packageRoot}/dist/console-skills`;
       expect(existsSync(`${packageRoot}/dist/console/runtime/public`)).toBe(false);
-      const skillsIndex: { skills: Array<{ name: string, files: string[] }> } = JSON.parse(readFileSync(`${skillsDir}/index.json`, "utf8"));
-      expect(skillsIndex.skills.map((skill) => skill.name)).toEqual(["vitehub"]);
-      for (const file of skillsIndex.skills[0].files) expect(existsSync(`${skillsDir}/vitehub/${file}`), file).toBe(true);
-      expect(skillsIndex.skills[0].files).toContain("SKILL.md");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

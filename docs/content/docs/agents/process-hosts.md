@@ -116,7 +116,7 @@ The drain route does not give authorization. Protect it with the same host polic
 On a persistent server, ViteHub finishes Agent work on `SIGTERM` and `SIGINT`, then exits, with no code from you. Each package registers its drain once, and all drains run in parallel with one shared time budget. On the first signal, ViteHub:
 
 1. Runs every drain while HTTP stays up, so webhooks still reach durable queues:
-   - `agent.webhook-queues` stops the webhook queues. Active deliveries and [early-answered](/docs/agents/channels#answer-slow-webhooks-early) admissions get the budget, and the next process replays what did not finish. A stopped delivery's Invocation stays `running` until the replay finishes it, or ends `failed` if the queue does not run it again.
+   - `agent.webhook-queues` stops the webhook queues. Active deliveries and [early-answered](/docs/agents/channel-webhooks#answer-slow-webhooks-early) admissions get the budget, and the next process replays what did not finish. A stopped delivery's Invocation stays `running` until the replay finishes it, or ends `failed` if the queue does not run it again.
    - `agent.chat` waits for inline Chat Invocations. One that runs past the budget posts a restart notice with the `HOST_RESTARTED` error, and the next process retries each message once.
    - `agent.process-host` and `agent.process-hosts` close [process hosts](#recover-and-drain).
    - `agent.preparation` stops Workspace preparation, `agent.discord-gateway` the Discord Gateway, and `schedule` the Schedule Process Runtime.
@@ -190,7 +190,7 @@ A discovered Agent with a process host, such as the [Babysitter](/docs/presets/b
 - Each server checks the Lease every 5 seconds. The holder renews it, and it lasts 25 seconds. During graceful shutdown the holder forwards new deliveries and renews the Lease until its host drains. If the holder crashes, another server starts the host within about 30 seconds.
 - The holder stops its host when it cannot renew the Lease before the Lease ends. It counts this time on its own monotonic clock, and the Lease ends on the Database clock, so the server clocks do not need to agree.
 - The new holder fails the inline Invocations that the old holder left running, as a restarted host does. It does not run them again. An inline Invocation runs at most once.
-- A server that waits keeps each webhook delivery for the host in Agent State and answers `202`. The holder hands the deliveries to its host at its next Lease check. Use shared Agent State, such as remote libSQL, so that the holder can read them.
+- A server that waits keeps each webhook delivery for the host in Agent State and answers `202`. The holder hands the deliveries to its host at its next Lease check. Use shared Agent State, such as a Postgres Default Database or remote libSQL, so that the holder can read them.
 - `VITEHUB_INSTANCE_ID` names the server in the Lease. `GET /_vitehub/host/health` reports `role: "holder"` or `role: "standby"` with the `holder` for each Agent.
 
 Without a Database, every server runs its own host, and the server logs a warning. The `agent-process-host` line of the boot Durability report shows which mode the server uses.

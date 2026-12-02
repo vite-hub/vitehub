@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 
-import { resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { normalizeNitroPreset } from "@vite-hub/internal/deployment"
 import { createDirectoryDefinitionSource, discoverDefinitions, writeFileIfChanged, writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { mcpPublicRouteNeedsSignedAuth } from "@vite-hub/internal/feature-inputs"
@@ -46,6 +46,8 @@ export type McpVitePlugin = Plugin & {
 export const MCP_VITE_PLUGIN_NAME = "@vite-hub/mcp/vite"
 
 const generatedDir = ".vitehub/nitro/mcp"
+const handlerModuleId = "#vitehub/mcp/handler"
+const mergeNoExternal = createNoExternalAddition("@vite-hub/mcp")
 const toolName = /^[\w.-]{1,128}$/
 
 /** Lists the tool files in `mcp/tools/` of each server directory. */
@@ -279,7 +281,19 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
         writeFileIfChangedSync(discoveryFile, renderDiscovery(imports))
         kit.addHandler({ handler: discoveryFile, middleware: true, route: "/**" }, "start")
       }
+      const alias = kit.config.alias && typeof kit.config.alias === "object" ? kit.config.alias : {}
+      kit.config.alias = { ...alias, [handlerModuleId]: handlerFile() }
       ;(config as { nitro?: unknown }).nitro = kit.config
+    },
+    configEnvironment(name, config) {
+      if (!isServerEnvironment(name, config)) return
+      return { resolve: { noExternal: mergeNoExternal(config.resolve?.noExternal) } }
+    },
+    resolveId: {
+      filter: { id: /^#vitehub\/mcp\/handler$/ },
+      handler(id) {
+        if (id === handlerModuleId) return handlerFile()
+      },
     },
     configureServer(server) {
       const refresh = (file: string) => {

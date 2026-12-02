@@ -5,15 +5,18 @@ import type { EnvSchemaModuleReference, EnvValueSchema } from "../types.ts"
 
 export interface RuntimeEnvEntry {
   default?: unknown
+  description?: string
   required: boolean
   schema?: EnvValueSchema
   schemaModule?: EnvSchemaModuleReference
   secret: boolean
+  sourcePatterns?: Record<string, string>
   source: { canonical?: string | false, kind: "env", label: string, name: string, names?: string[] }
 }
 
 export interface RuntimeProviderEntry {
   default?: unknown
+  description?: string
   required: boolean
   schema?: EnvValueSchema
   schemaModule?: EnvSchemaModuleReference

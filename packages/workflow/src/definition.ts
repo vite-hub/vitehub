@@ -3,7 +3,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import type { WorkflowDefinition } from "./types.ts"
 import { workflowErrorDiagnostics } from "./error-diagnostics.ts"
 
-const workflowDefinitionKeys: ReadonlySet<string> = new Set(["handler", "native", "rootStep"])
+const workflowDefinitionKeys: ReadonlySet<string> = new Set(["concurrency", "handler", "native", "rootStep"])
 
 /**
  * Defines a Workflow from one object: `defineWorkflow({ handler, ...options })`. The file path is the Workflow name.
@@ -39,6 +39,11 @@ export function defineWorkflow<TPayload = undefined, TResult = unknown>(definiti
 
   if (definition.native !== undefined && typeof definition.native !== "function") {
     throw workflowErrorDiagnostics.WORKFLOW_C0016({ message: "`defineWorkflow()` native entry must be a workflow handler." })
+  }
+
+  const concurrency: unknown = definition.concurrency
+  if (concurrency !== undefined && (typeof concurrency !== "number" || !Number.isSafeInteger(concurrency) || concurrency < 1)) {
+    throw workflowErrorDiagnostics.WORKFLOW_CONCURRENCY_INVALID({ value: typeof concurrency === "string" ? JSON.stringify(concurrency) : String(concurrency) })
   }
 
   return definition

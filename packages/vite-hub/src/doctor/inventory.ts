@@ -49,7 +49,7 @@ export type DiscoveredFile = {
   file: string
   /** Step files of a folder Workflow, relative to the project root. */
   steps?: string[]
-  /** Whether a Schedule Definition sets `manual: true`. */
+  /** False when a Schedule Definition sets `manual: false`. */
   manual?: boolean
   /** Relative imports of the Definition file, relative to the project root and without an extension. */
   imports?: string[]

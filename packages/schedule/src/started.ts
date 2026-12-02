@@ -10,7 +10,7 @@ import { startedScheduleErrors } from "./started-errors.ts"
 import type { Result } from "@vite-hub/runtime"
 import type { StartedScheduleRuntime } from "./runtime/state.ts"
 import type { StartedScheduleErrorCode } from "./started-errors.ts"
-import type { StartedSchedule, StartScheduleOptions } from "./types.ts"
+import type { DynamicScheduleName, StartableScheduleName, StartedSchedule, StartScheduleOptions } from "./types.ts"
 
 const optionKeys = new Set(["at", "cron", "payload", "timeZone"])
 
@@ -122,6 +122,9 @@ async function fromStore<T>(work: () => Promise<T>): Promise<Result<T, StartedSc
  * occurrence of `cron` in `timeZone` until `cancelSchedule()`. The store keeps it across restarts and deploys. The handler
  * receives `payload` as `context.payload`.
  */
+export function startSchedule(name: StartableScheduleName, options: StartScheduleOptions): Promise<Result<StartedSchedule, StartedScheduleErrorCode>>
+/** Starts the Schedule Definition without `cron` with a name that the code reads at runtime. */
+export function startSchedule<TName extends string>(name: DynamicScheduleName<TName>, options: StartScheduleOptions): Promise<Result<StartedSchedule, StartedScheduleErrorCode>>
 export async function startSchedule(name: string, options: StartScheduleOptions): Promise<Result<StartedSchedule, StartedScheduleErrorCode>> {
   const [missing, runtime] = requireRuntime()
   if (missing) return [missing, undefined]

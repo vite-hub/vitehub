@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises"
 import { dirname, relative, resolve } from "node:path"
 
-import { createNoExternalAddition, generatedViteHubWatchIgnoredAddition, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, generatedViteHubWatchIgnoredAddition, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
@@ -10,7 +10,7 @@ import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 
 import { assertNoCachedAccessRoutes } from "./access-route-cache.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
-import { resolveAuthViteConfig } from "./config.ts"
+import { resolveAuthViteConfig, usesAuthDatabase } from "./config.ts"
 import { authDeploymentEnv } from "./deployment-env.ts"
 import { authMemoryDatabaseError } from "./database-options.ts"
 import { authAbilitiesCandidates, discoverAuthClient, discoverAuthDefinitions } from "./discovery.ts"
@@ -31,7 +31,8 @@ import type {
   ResolvedAuthViteConfig,
 } from "./types.ts"
 
-export { resolveAuthViteConfig }
+export { resolveAuthViteConfig, usesAuthDatabase }
+export { discoverProjectAuthDefinition } from "./discovery.ts"
 
 export const AUTH_ABILITIES_ID = "#vitehub/auth/abilities"
 export const AUTH_CLIENT_ID = "#vitehub/auth/client"
@@ -159,6 +160,7 @@ export function createAuthNitroConfig(plugin: AuthVitePlugin, options: {
 }
 
 interface InternalAuthModuleOptions {
+  databaseDisabled?: boolean
   importBase?: string
 }
 
@@ -209,8 +211,7 @@ function renderAuthServerModule(options: { importBase?: string } = {}): string {
   return [
     `export * from ${JSON.stringify(serverImport)}`,
     `export { default } from ${JSON.stringify(serverImport)}`,
-    // Webhooks reads `findVerifiedAuthUserId` to find the verified owner of a member endpoint.
-    `export { createAuthAccessHandler, findVerifiedAuthUserId } from ${JSON.stringify(privateAuthImport(importBase, "internal/server"))}`,
+    `export { createAuthAccessHandler, findVerifiedAuthUserId, sendSessionCookies } from ${JSON.stringify(privateAuthImport(importBase, "internal/server"))}`,
     "",
   ].join("\n")
 }
@@ -296,6 +297,7 @@ function renderAuthServerTypes(importBase: string = authPackageName): string {
     `  export { default } from ${JSON.stringify(serverImport)}`,
     `  export const createAuthAccessHandler: typeof import(${JSON.stringify(privateAuthImport(importBase, "internal/server"))}).createAuthAccessHandler`,
     `  export const findVerifiedAuthUserId: typeof import(${JSON.stringify(privateAuthImport(importBase, "internal/server"))}).findVerifiedAuthUserId`,
+    `  export const sendSessionCookies: typeof import(${JSON.stringify(privateAuthImport(importBase, "internal/server"))}).sendSessionCookies`,
     "}",
     "",
   ].join("\n")
@@ -376,6 +378,7 @@ function mergeNitroAuthHandler(value: unknown, config: ResolvedAuthViteConfig | 
         }]
       : []),
   ]
+  kit.addPlugin(ownModule(import.meta.url, "runtime/client-request-plugin"), "start")
   for (const handler of authHandlers) kit.addHandler(handler)
   // SAFETY: The kit preserves the Nitro config object shape while adding only Nitro handlers.
   const merged = kit.config as NitroConfig
@@ -414,10 +417,18 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
   let serverDirs: string[] | undefined
   let serverEnv = false
 
+  function readViteAuthConfig(config: Pick<UserConfig, "root"> & { [VITEHUB_PROJECT_ROOT]?: string }) {
+    const root = resolve(config.root ?? process.cwd())
+    const projectRoot = config[VITEHUB_PROJECT_ROOT]
+    return resolveAuthViteConfig(options, root, {
+      projectRoot: projectRoot ? resolve(projectRoot) : resolveViteHubProjectRoot(root),
+      serverDirs,
+    })
+  }
+
   function refreshRuntimeConfig(): ResolvedAuthViteConfig | undefined {
     if (!resolved) return
-    runtimeConfig = resolveAuthViteConfig(options, resolved.root, { serverDirs })
-    runtimeConfig ??= resolveAuthViteConfig(options, resolveViteHubProjectRoot(resolved.root), { serverDirs })
+    runtimeConfig = readViteAuthConfig(resolved)
     resetAuth()
     return runtimeConfig
   }
@@ -435,9 +446,10 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       async databases(context) {
         const authOptions = options
         if (authOptions === false) return []
-        const root = context.projectRoot ?? context.root
-        const discovery = { serverDirs: context.serverDirs?.slice() ?? serverDirs }
-        const config = resolveAuthViteConfig(authOptions, root, discovery) ?? resolveAuthViteConfig(authOptions, resolveViteHubProjectRoot(root), discovery)
+        const config = resolveAuthViteConfig(authOptions, context.root, {
+          projectRoot: context.projectRoot ?? resolveViteHubProjectRoot(context.root),
+          serverDirs: context.serverDirs ?? serverDirs,
+        })
         if (!config?.tables) return []
         const { database, schema } = config.tables
         const schemaModule = resolve(config.rootDir, generatedAuthSchema)
@@ -476,8 +488,10 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
     config(config, env) {
       const configRoot = config.root || process.cwd()
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
-      const authConfig = resolveAuthViteConfig(options, configRoot, { serverDirs })
-        ?? resolveAuthViteConfig(options, resolveViteHubProjectRoot(configRoot), { serverDirs })
+      const authConfig = readViteAuthConfig(config)
+      if (authConfig?.tables && internalOptions.databaseDisabled) {
+        throw authErrorDiagnostics.AUTH_DATABASE_DISABLED({ definition: relative(configRoot, authConfig.definition.handler) })
+      }
       // Integrations such as the Nuxt module call this hook without a Vite environment.
       const dev = env?.command === "serve"
       const nitro = mergeNitroAuthHandler((config as { nitro?: unknown }).nitro, authConfig, dev)

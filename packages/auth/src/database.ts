@@ -44,7 +44,7 @@ export function authDatabase(name: string = "default"): AuthAppDatabase {
     assertAuthDatabaseNames(options)
     const entry = Object.hasOwn(databases, name) ? databases[name] : undefined
     if (!entry || !Object.hasOwn(entry.schema, "user")) {
-      throw authErrorDiagnostics.AUTH_R0019({ message: `[vitehub] \`authDatabase(${JSON.stringify(name)})\` found no Better Auth tables in the ${JSON.stringify(name)} Database. Pass \`authDatabase()\` inline as the \`database\` of \`defineAuth()\` so that Auth adds them, enable the Database integration, and run \`vitehub database generate\`. \`vitehub inspect definitions --kind database\` lists the tables of each Database.` })
+      throw authErrorDiagnostics.AUTH_R0019({ message: `[vitehub] \`authDatabase(${JSON.stringify(name)})\` found no Better Auth tables in the ${JSON.stringify(name)} Database. Pass \`authDatabase()\` inline as the \`database\` of \`defineAuth()\` so that Auth adds them, then run \`vitehub database generate\` and \`vitehub database migrate\`. \`vitehub inspect definitions --kind database\` lists the tables of each Database.` })
     }
     assertAuthDatabaseSchema(options, entry.schema, name)
     return drizzleAdapter(entry.db, { provider: is(entry.db, PgAsyncDatabase) ? "pg" : "sqlite", schema: entry.schema })(options)

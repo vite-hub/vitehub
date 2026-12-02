@@ -2,7 +2,7 @@
   "name": "zod3-schema-app",
   "private": true,
   "devDependencies": {
-    "vite-hub": "^<version>",
+    "vite-hub": ">=0.6.2 <1",
     "zod": "^3.25.0"
   }
 }

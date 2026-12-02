@@ -37,4 +37,16 @@ it("returns [error, data] from the Workflow calls", () => {
   expectTypeOf(cancelWorkflow).returns.resolves.toEqualTypeOf<Result<WorkflowRun<unknown, unknown>, WorkflowResultErrorCode>>()
   expectTypeOf(resumeWorkflow).returns.resolves.toEqualTypeOf<Result<WorkflowSignalResult, WorkflowResultErrorCode>>()
   expectTypeOf<ReturnType<WorkflowHandle<{ message: string }, string>["start"]>>().resolves.toEqualTypeOf<Result<WorkflowRun<{ message: string }, string>, WorkflowResultErrorCode>>()
+  expectTypeOf<ReturnType<WorkflowHandle<{ message: string }, string>["getRun"]>>().resolves.toEqualTypeOf<Result<WorkflowRun<{ message: string }, string>, WorkflowResultErrorCode>>()
+  expectTypeOf<ReturnType<WorkflowHandle<{ message: string }, string>["cancel"]>>().resolves.toEqualTypeOf<Result<WorkflowRun<{ message: string }, string>, WorkflowResultErrorCode>>()
+})
+
+it("types stored handle values separately from start arguments", () => {
+  type Handle = WorkflowHandle<{ at: Date }, { at: Date }>
+  type Stored = { at: Date | string | null }
+  expectTypeOf<Parameters<Handle["start"]>[0]>().toEqualTypeOf<{ at: Date }>()
+  expectTypeOf<ReturnType<Handle["start"]>>().resolves.toEqualTypeOf<Result<WorkflowRun<Stored, Stored>, WorkflowResultErrorCode>>()
+  expectTypeOf<ReturnType<Handle["getRun"]>>().resolves.toEqualTypeOf<Result<WorkflowRun<Stored, Stored>, WorkflowResultErrorCode>>()
+  expectTypeOf<ReturnType<Handle["cancel"]>>().resolves.toEqualTypeOf<Result<WorkflowRun<Stored, Stored>, WorkflowResultErrorCode>>()
+  expectTypeOf<ReturnType<WorkflowHandle<void, Response>["getRun"]>>().resolves.toEqualTypeOf<Result<WorkflowRun<void, Response>, WorkflowResultErrorCode>>()
 })

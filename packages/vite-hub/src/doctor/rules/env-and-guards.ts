@@ -198,7 +198,7 @@ function literalSecret(node: unknown): boolean {
   return value !== undefined && value.trim().length > 0
 }
 
-const gatewayPresets = ["anthropic", "cliproxy", "cloudflare", "defineAiGateway", "litellm", "ollama", "openai", "openrouter", "typesafe", "vercel"]
+const gatewayPresets = ["alibaba", "anthropic", "cliproxy", "cloudflare", "deepseek", "defineAiGateway", "google", "litellm", "minimax", "moonshot", "ollama", "openai", "openrouter", "typesafe", "vercel", "zai"]
 
 export const noLiteralCredentials: DoctorRule = createRule({
   meta: {
@@ -557,7 +557,7 @@ export const noAgentConnectionActor: DoctorRule = createRule({
     const r = resolver(ctx)
     return {
       CallExpression(node) {
-        if (!isExport(r.callee(node), ["connections/server"], "useConnection")) return
+        if (!isExport(r.callee(node), ["connections", "connections/server"], "useConnection")) return
         const actor = objectProperty(callArguments(node)[1], "actor")
         const value = stringValue(actor?.value)
         if (!actor || !value?.startsWith("agent:")) return

@@ -11,13 +11,17 @@ In `vite dev` without a `console` option, the app serves the Operations endpoint
 
 ## Turn off signatures in development
 
-A dev server with `console: true` and no `VITEHUB_CONSOLE_KEY_<NAME>` answers unsigned calls from this machine, so you can keep `console: true` in every environment:
+::copy-prompt
+Allow unsigned calls only in local development: keep production settings and existing Console options, enable the Console there if needed, and test an unsigned read the local policy allows. Follow https://vitehub.dev/docs/console/development#turn-off-signatures-in-development
+::
+
+A dev server with the Console enabled and no `VITEHUB_CONSOLE_KEY_<NAME>` answers unsigned calls from this machine. Keep any existing `console` options. For example, if the app has KV and its policy allows reads, run:
 
 ```bash [Terminal]
 pnpm vitehub kv list
 ```
 
-Once the dev server has a key in its environment, it takes only signed calls, like a deployment. You can also set `console: { auth: false }` for development only; a production build refuses it.
+Once the dev server has a key in its environment, it takes only signed calls by default, like a deployment. You can also set `console.auth` to `false` in development only, without replacing the other Console options. A production build refuses it.
 
 The dev server prints a warning at startup when it listens beyond loopback, as with `--host`. An unsigned call must come from the app origin, or send `x-vitehub-console: 1` with no `Origin` header. Otherwise it gets `403` with `CONSOLE_ORIGIN_REJECTED`, so browsers on other origins cannot call it.
 
@@ -32,6 +36,10 @@ While the endpoint takes unsigned calls, a request gets `403` with `CONSOLE_LOOP
 | Forwarding headers | Any of `Forwarded`, `Via`, `X-Forwarded-*`, `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `X-Cluster-Client-IP`, `CDN-Loop`, `CF-*`, `Fly-Client-IP`, `Fastly-Client-IP`, `X-Vercel-Forwarded-For`, `Ngrok-*` or `Tailscale-*` is present. |
 
 ## Share a development server
+
+::copy-prompt
+Make this dev server take only signed Console calls before I share it through a tunnel or proxy: remove `console.auth` and set a `VITEHUB_CONSOLE_KEY_<NAME>` in its environment. Follow https://vitehub.dev/docs/console/development#share-a-development-server
+::
 
 A tunnel or reverse proxy on this machine, such as `cloudflared`, `ngrok`, `tailscale serve`, `ssh -R` or Caddy, also connects from `127.0.0.1`, and an unsigned dev server trusts whoever reaches it. To share one, remove `console.auth` and set a `VITEHUB_CONSOLE_KEY_<NAME>` on it so it takes only [signed calls](/docs/console/signed-requests#sign-calls-to-a-development-server).
 

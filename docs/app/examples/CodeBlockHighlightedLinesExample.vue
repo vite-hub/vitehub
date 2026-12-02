@@ -19,7 +19,7 @@ const highlighted = [2, 3];
         <CodeBlockLine
           v-for="(line, index) in code.split('\n')"
           :key="index"
-          :variant="highlighted.includes(index) ? 'highlighted' : 'default'"
+          :kind="highlighted.includes(index) ? 'highlighted' : undefined"
         >{{ line }}</CodeBlockLine>
       </CodeBlockContent>
     </CodeBlock>

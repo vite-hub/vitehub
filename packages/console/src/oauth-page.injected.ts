@@ -139,6 +139,7 @@ async function main() {
   }
   $("#redirect").hidden = false;
   const answer = accept => async () => leave(await post("/oauth2/consent", { accept }), "The agent did not get an answer. Start again from your agent.");
+  buttons.classList.add("pair");
   button("Deny", answer(false), true);
   button("Allow", answer(true));
 }

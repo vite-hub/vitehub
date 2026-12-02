@@ -97,8 +97,10 @@ vi.mock("@vite-hub/internal/build/deployment-plan-output", async importOriginal 
   finalizeDeploymentPlanOutput: integrationMocks.finalizeDeploymentPlanOutput,
 }))
 vi.mock("@vite-hub/auth/vite", () => ({
+  discoverProjectAuthDefinition: () => undefined,
   hubAuth: integrationMocks.hubAuth,
   resolveAuthViteConfig: integrationMocks.resolveAuthViteConfig,
+  usesAuthDatabase: () => false,
 }))
 vi.mock("@vite-hub/blob/vite", async () => ({
   hasS3BlobEnv: (await vi.importActual<typeof import("../../blob/src/config.ts")>("../../blob/src/config.ts")).hasS3BlobEnv,
@@ -106,7 +108,11 @@ vi.mock("@vite-hub/blob/vite", async () => ({
   resolveBlobViteConfig: integrationMocks.resolveBlobViteConfig,
 }))
 vi.mock("@vite-hub/browser/vite", () => ({ hubBrowser: integrationMocks.hubBrowser }))
-vi.mock("@vite-hub/channels/vite", () => ({ findWebhookChannel: () => undefined, hubChannels: integrationMocks.hubChannels }))
+vi.mock("@vite-hub/channels/vite", () => ({
+  discoverChannelDefinitions: () => [],
+  findWebhookChannel: () => undefined,
+  hubChannels: integrationMocks.hubChannels,
+}))
 vi.mock("@vite-hub/database/vite", async importOriginal => ({
   ...await importOriginal<typeof import("@vite-hub/database/vite")>(),
   hubDatabase: integrationMocks.hubDatabase,
@@ -172,7 +178,6 @@ function pluginNames(plugins: PluginOption[]): string[] {
   return (plugins.flat() as Plugin[]).filter(plugin => !isIncludedNitroPlugin(plugin)).map(plugin => plugin.name)
 }
 
-/** Names of the plugins that Vite keeps for an app without `server/content.ts`. */
 function appliedPluginNames(plugins: PluginOption[]): string[] {
   // SAFETY: vitehub() returns concrete plugins, and the included Nitro plugins as one nested list.
   return (plugins.flat() as Plugin[]).filter(plugin => !isIncludedNitroPlugin(plugin)).filter(plugin => plugin.apply === undefined
@@ -207,7 +212,6 @@ function dependencyResolver() {
   return filteredResolveId(dependencyPlugin({ host: "node", blob: true }))
 }
 
-/** Skips the hook for an id that its filter rejects, as Rolldown and Vite do. */
 function matchesIdFilter(hook: unknown, id: unknown): boolean {
   const filter = isRuntimeRecord(hook) ? hook.filter : undefined
   if (!isRuntimeRecord(filter) || !("id" in filter)) return true
@@ -260,7 +264,6 @@ function pluginAliasEntries(plugin: Plugin): { find: RegExp, replacement: string
   })
 }
 
-/** The plugin's aliases by the one specifier each pattern matches. */
 function pluginAliases(plugin: Plugin): Record<string, string> {
   return Object.fromEntries(pluginAliasEntries(plugin).map(({ find, replacement }) => [find.source.slice(1, -1).replace(/\\(.)/g, "$1"), replacement]))
 }
@@ -278,7 +281,6 @@ function dependencyPlugin(options: Parameters<typeof vitehub>[0] = { host: "node
 
 const missingPackage = "@vite-hub/test-missing-package"
 
-/** The specifiers that Node resolves while `run` runs. */
 function packageLookups(run: () => void): string[] {
   const lookups: string[] = []
   const hooks = registerHooks({
@@ -464,6 +466,11 @@ describe("vitehub", () => {
     expect(getResolvedFeatureOptions(config, "queue")).toEqual({ cache: true, namePrefix: "jobs-app-", driver: "cloudflare" })
   })
 
+  it("leaves a `queue` option that is not `true`, `false`, or an object for Queue to reject", async () => {
+    const config = await applyDeploymentConfig({ name: "jobs-app", host: "cloudflare", queue: "cloudflare" as never })
+    expect(getResolvedFeatureOptions(config, "queue")).toBeUndefined()
+  })
+
   it("does not install console plugins when explicitly disabled", () => {
     expect(pluginNames(vitehub({ console: false, host: "node" }))).not.toEqual(expect.arrayContaining([
       "vite-hub/console",
@@ -480,7 +487,7 @@ describe("vitehub", () => {
     await expect(callHook(plugin.config, [{}, { command: "build", mode: "production" }]))
       .rejects.toMatchObject({ code: "VITE_HUB_B0022" })
     await expect(callHook(plugin.config, [{}, { command: "serve", mode: "development" }]))
-      .resolves.toBeUndefined()
+      .resolves.toEqual({ define: { __VITEHUB_APP_BASE_URL__: JSON.stringify("/") } })
   })
 
   it("derives Console KV registration from the resolved Vite KV configuration", async () => {
@@ -640,7 +647,7 @@ describe("vitehub", () => {
   })
 
   it("adds no Auth owner for the Console alone", () => {
-    expect(pluginNames(vitehub({ console: true, host: "node" }))).not.toContain("@vite-hub/auth/vite")
+    expect(appliedPluginNames(vitehub({ console: true, host: "node" }))).not.toContain("@vite-hub/auth/vite")
   })
 
   it("omits implicitly disabled Netlify Workflow from the standalone Console", async () => {
@@ -717,12 +724,12 @@ describe("vitehub", () => {
   })
 
   it("keeps coherent defaults and opt-in integrations", () => {
-    // Database, Blob, and Workspace are in the list for the `cms` preset, which turns them on when it is used.
     expect(pluginNames(vitehub({ host: "node" }))).toEqual(expect.arrayContaining(["@vite-hub/database/vite", "@vite-hub/blob/vite", "@vite-hub/workspace/vite"]))
     expect(appliedPluginNames(vitehub({ host: "node" }))).toEqual([
       "vite-hub/doctor",
       "vite-hub/hints",
       "@vite-hub/markdown-template/vite",
+      "vite-hub/trust-proxy-env",
       "vite-hub/deployment-settings",
       "vite-hub/deployment-host",
       "vite-hub/deployment-output",
@@ -731,13 +738,15 @@ describe("vitehub", () => {
       "vite-hub/vitest-inline",
       "vite-hub/drizzle-build-check",
       "vite-hub/forge-build-check",
+      "vite-hub/forge-server-env",
       "vite-hub/database-disabled",
       "vite-hub/unavailable-services",
       "vite-hub/dependencies",
       "vite-hub/error-log",
+      "vite-hub/result-error",
       "vite-hub/evlog-bridge",
       "vite-hub/request-policy",
-      "@vite-hub/env/vite",
+      "vite-hub/env-start-check",
       "vite-hub/stale-chunk-reload",
       "vite-hub/operations",
       "@vite-hub/connections/types-cleanup",
@@ -755,10 +764,14 @@ describe("vitehub", () => {
       "vite-hub/skills",
       "vite-hub/durability/nitro",
       "vite-hub/durability",
+      "vite-hub/event-loop/nitro",
+      "vite-hub/event-loop",
       "vite-hub/nitro-cache-bypass",
       "vite-hub/types",
+      "@vite-hub/env/vite",
       "vite-hub/nitro-order",
       "vite-hub/nitro-order/run",
+      "vite-hub/database-owner",
       "vite-hub/definition-features-root",
     ])
 
@@ -780,6 +793,7 @@ describe("vitehub", () => {
       "vite-hub/doctor",
       "vite-hub/hints",
       "@vite-hub/markdown-template/vite",
+      "vite-hub/trust-proxy-env",
       "vite-hub/agent-channel-env",
       "vite-hub/deployment-settings",
       "vite-hub/deployment-host",
@@ -793,6 +807,7 @@ describe("vitehub", () => {
       "vite-hub/miniflare-dev-env",
       "vite-hub/drizzle-build-check",
       "vite-hub/forge-build-check",
+      "vite-hub/forge-server-env",
       "vite-hub/workspace-shell",
       "vite-hub/unavailable-services",
       "vite-hub/cloudflare-sh-syntax",
@@ -800,9 +815,10 @@ describe("vitehub", () => {
       "vite-hub/cloudflare-redirects-file",
       "vite-hub/dependencies",
       "vite-hub/error-log",
+      "vite-hub/result-error",
       "vite-hub/evlog-bridge",
       "vite-hub/request-policy",
-      "@vite-hub/env/vite",
+      "vite-hub/env-start-check",
       "vite-hub/stale-chunk-reload",
       "vite-hub/setup-dev",
       "vite-hub/operations",
@@ -833,8 +849,10 @@ describe("vitehub", () => {
       "vite-hub/skills",
       "vite-hub/nitro-cache-bypass",
       "vite-hub/types",
+      "@vite-hub/env/vite",
       "vite-hub/nitro-order",
       "vite-hub/nitro-order/run",
+      "vite-hub/database-owner",
       "vite-hub/definition-features-root",
     ])
     expect((vitehub({ host: "node" }).flat() as Plugin[]).filter(isIncludedNitroPlugin).map(plugin => plugin.name)).toContain("nitro:main")
@@ -853,10 +871,12 @@ describe("vitehub", () => {
     })
 
     expect(integrationMocks.hubAuth).toHaveBeenLastCalledWith(undefined, {
+      databaseDisabled: false,
       importBase: "vite-hub/auth",
     })
     expect(integrationMocks.hubAgent).toHaveBeenLastCalledWith({
       kvImport: "vite-hub/kv",
+      postgresStateDatabase: true,
       processDiscordGateway: true,
       providerImportAliases: {
         "@vite-hub/kv/runtime/redis-driver": expect.stringMatching(/packages\/vite-hub\/(?:src|dist)\/internal\/disabled-redis-driver\.(?:ts|js)$/),
@@ -890,15 +910,12 @@ describe("vitehub", () => {
     expect(integrationMocks.hubEmail).toHaveBeenLastCalledWith({
       driver: "resend",
       hosting: "cloudflare-module",
-      // Generated template types augment the facade module that the app imports.
       importBase: "vite-hub/email",
       runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]internal[\\/]server\.js$/),
       workflowDriver: undefined,
     })
     expect(integrationMocks.hubChannels).toHaveBeenLastCalledWith(undefined)
-    // hubKV() infers the driver itself, so `vite dev` can keep the store local.
     expect(integrationMocks.hubKV).toHaveBeenCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "cloudflare-module" })
-    // With `kv` unset, the list also has the KV case for a `github()` Content Source.
     expect(integrationMocks.hubKV).toHaveBeenLastCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "node-server" })
     expect(integrationMocks.hubSandboxTask).toHaveBeenLastCalledWith({
       driver: "cloudflare",
@@ -979,18 +996,17 @@ describe("vitehub", () => {
 
     integrationMocks.hubQueue.mockClear()
     expect(pluginNames(vitehub({ host: "vercel", queue: true }))).toContain("@vite-hub/queue/vite")
-    expect(integrationMocks.hubQueue).toHaveBeenLastCalledWith({ driver: "vercel" }, { databaseImport: "vite-hub/database/drizzle", importBase: "vite-hub/queue" })
+    expect(integrationMocks.hubQueue).toHaveBeenLastCalledWith({ driver: "vercel" }, { databaseImport: "@vite-hub/database/runtime/registry", importBase: "vite-hub/queue" })
     expect(pluginNames(vitehub({ host: "cloudflare", queue: true }))).toContain("@vite-hub/queue/vite")
-    expect(integrationMocks.hubQueue).toHaveBeenLastCalledWith({ driver: "cloudflare" }, { databaseImport: "vite-hub/database/drizzle", importBase: "vite-hub/queue" })
+    expect(integrationMocks.hubQueue).toHaveBeenLastCalledWith({ driver: "cloudflare" }, { databaseImport: "@vite-hub/database/runtime/registry", importBase: "vite-hub/queue" })
     vitehub({ host: "cloudflare", queue: { cache: true, binding: "JOBS" } })
-    expect(integrationMocks.hubQueue).toHaveBeenLastCalledWith({ binding: "JOBS", cache: true, driver: "cloudflare" }, { databaseImport: "vite-hub/database/drizzle", importBase: "vite-hub/queue" })
-    // Node leaves the driver to Queue, which picks `postgres` with a Postgres Default Database, else `local`.
+    expect(integrationMocks.hubQueue).toHaveBeenLastCalledWith({ binding: "JOBS", cache: true, driver: "cloudflare" }, { databaseImport: "@vite-hub/database/runtime/registry", importBase: "vite-hub/queue" })
     expect(pluginNames(vitehub({ host: "node", queue: true }))).toContain("@vite-hub/queue/vite")
-    expect(integrationMocks.hubQueue).toHaveBeenLastCalledWith({}, { databaseImport: "vite-hub/database/drizzle", importBase: "vite-hub/queue" })
+    expect(integrationMocks.hubQueue).toHaveBeenLastCalledWith({}, { databaseImport: "@vite-hub/database/runtime/registry", importBase: "vite-hub/queue" })
     vitehub({ host: "node", queue: { cache: false } })
-    expect(integrationMocks.hubQueue).toHaveBeenLastCalledWith({ cache: false }, { databaseImport: "vite-hub/database/drizzle", importBase: "vite-hub/queue" })
+    expect(integrationMocks.hubQueue).toHaveBeenLastCalledWith({ cache: false }, { databaseImport: "@vite-hub/database/runtime/registry", importBase: "vite-hub/queue" })
     vitehub({ host: "node", queue: { driver: "postgres" } })
-    expect(integrationMocks.hubQueue).toHaveBeenLastCalledWith({ driver: "postgres" }, { databaseImport: "vite-hub/database/drizzle", importBase: "vite-hub/queue" })
+    expect(integrationMocks.hubQueue).toHaveBeenLastCalledWith({ driver: "postgres" }, { databaseImport: "@vite-hub/database/runtime/registry", importBase: "vite-hub/queue" })
     expect(() => vitehub({ host: "vercel", queue: { driver: "postgres" } })).toThrow("works with the \"node\" host only")
 
     integrationMocks.hubRateLimit.mockClear()
@@ -1070,11 +1086,9 @@ describe("vitehub", () => {
     [{ rateLimit: true }, ["rateLimit"]],
     [{ host: "cloudflare", sandboxTask: true }, ["sandboxTask"], { sandboxTask: ["@cloudflare/sandbox"] }],
     [{ workflow: true }, ["workflow"]],
-    // The Vercel providers of Queue and Workflow load the Vercel SDKs.
     [{ host: "vercel", workflow: true }, ["workflow"], { workflow: ["@vercel/functions"] }],
     [{ host: "vercel", queue: true }, ["queue"], { queue: ["@vercel/queue", "@vercel/functions"] }],
     [{ host: "vercel", workflow: { driver: "openworkflow" } }, ["workflow"]],
-    // Agents run inline. They use Workflow only when the app sets `workflow`.
     [{ agent: true }, ["agent"]],
     [{ agent: true, workflow: true }, ["agent", "workflow"]],
     [{ host: "netlify", agent: { invocations: false } }, ["agent"]],
@@ -1129,7 +1143,6 @@ describe("vitehub", () => {
   })
 
   it("keeps the Workspace Shell loader only when the app installs the Shell package", async () => {
-    // vite-hub resolves its own development dependencies here, so only the app root can tell the two apps apart.
     const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-shell-"))
     try {
       for (const installed of [false, true]) {
@@ -1194,11 +1207,10 @@ describe("vitehub", () => {
   })
 
   it("treats auth: false and email: false as omitted", () => {
-    integrationMocks.hubAuth.mockClear()
     integrationMocks.hubEmail.mockClear()
 
-    expect(pluginNames(vitehub({ auth: false, email: false, host: "node" }))).toEqual(pluginNames(vitehub({ host: "node" })))
-    expect(integrationMocks.hubAuth).not.toHaveBeenCalled()
+    expect(appliedPluginNames(vitehub({ auth: false, email: false, host: "node" }))).toEqual(appliedPluginNames(vitehub({ host: "node" })))
+    expect(appliedPluginNames(vitehub({ auth: false, host: "node" }))).not.toContain("@vite-hub/auth/vite")
     expect(integrationMocks.hubEmail).not.toHaveBeenCalled()
   })
 
@@ -1214,8 +1226,8 @@ describe("vitehub", () => {
 
     vitehub({ host: "vercel", schedule: true, workflow: true })
 
-    expect(integrationMocks.hubSchedule).toHaveBeenLastCalledWith(expect.objectContaining({
-      providerOutput: "standalone",
+    expect(integrationMocks.hubSchedule).toHaveBeenLastCalledWith(expect.not.objectContaining({
+      providerOutput: expect.anything(),
     }))
     expect(integrationMocks.hubWorkflow).toHaveBeenLastCalledWith({}, expect.objectContaining({
       hosting: "vercel",
@@ -1414,7 +1426,6 @@ describe("vitehub", () => {
   })
 
   it.each(generatedOwnerPackageCases)("classifies generated import %s as %s", async (name, access) => {
-    // Owner packages such as @vite-hub/presets export only subpaths, so import the first public entry.
     const specifier = ownerPackageImportSpecifier(name)
     // SAFETY: This resolver does not read the Vite plugin context or resolve options in these cases.
     const resolved = await dependencyResolver().call(pluginContext, specifier, "\0#vitehub/env/server", pluginResolveOptions)
@@ -1505,7 +1516,6 @@ describe("vitehub", () => {
       "@vite-hub/kv/runtime/upstash-driver": expect.stringMatching(/packages\/vite-hub\/(?:src|dist)\/internal\/disabled-upstash-driver\.(?:ts|js)$/),
     })
 
-    // Inferred Node stores keep their build-selected driver; Redis is explicit.
     vitehub({ agent: true, host: "node", kv: { driver: "redis" } })
     expect(providerAliasesFromCall(integrationMocks.hubAgent.mock.calls.at(-1))).not.toHaveProperty("@vite-hub/kv/runtime/redis-driver")
 
@@ -1565,7 +1575,6 @@ describe("vitehub", () => {
     await callHook(plugin.config, [config, { command: "build", mode: "production" }])
     expect(config.nitro).toMatchObject({ preset: nitroPreset })
     if (preset === "cloudflare") {
-      // workerd refuses to start a Worker whose entry exports a shared value, such as a number.
       expect(config.nitro).toMatchObject({ wasm: { lazy: true }, rollupConfig: { preserveEntrySignatures: "strict" } })
     }
     else {
@@ -1750,7 +1759,6 @@ describe("vitehub", () => {
     // SAFETY: The preset config hook populated Nitro commands and modules above.
     const nitroConfig = config.nitro as { cloudflare?: { deployConfig?: boolean }, commands?: Record<string, unknown>, modules: unknown[] }
     callHook(output.configResolved, [{ command: "build", nitro: nitroConfig }])
-    // Nitro applies the cloudflare-module preset defaults before modules run.
     const nitro = {
       hooks: { beforeEach: vi.fn(), hook: vi.fn() },
       options: {
@@ -1797,7 +1805,6 @@ describe("vitehub", () => {
       {},
       `/app/.output/${serverDir}`,
     )
-    // Apply Nitro's deploy --prebuilt rewrite, then check the arguments Wrangler receives from the shell.
     const command = commands.deploy.replace(/([\s:])\.\/(\S*)/g, "$1.output/$2")
     const result = spawnSync("sh", ["-c", 'npx() { printf "%s\\n" "$@"; }\n' + command], { encoding: "utf8" })
 
@@ -2167,16 +2174,13 @@ describe("vitehub", () => {
   })
 
   it("keeps Blob disabled until requested and rejects unsupported presets", () => {
-    integrationMocks.hubBlob.mockClear()
     expect(appliedPluginNames(vitehub({ host: "node" }))).not.toContain("@vite-hub/blob/vite")
     expect(pluginNames(vitehub({ host: "node", blob: false }))).not.toContain("@vite-hub/blob/vite")
     expect(pluginNames(vitehub({ host: "deno" }))).not.toContain("@vite-hub/blob/vite")
-    // Only the `cms` preset case of the default list builds Blob, once without and once with KV for `github()` Sources.
-    expect(integrationMocks.hubBlob).toHaveBeenCalledTimes(2)
     // SAFETY: The explicit Deno preset installs the named deployment plugin.
     const deployment = vitehub({ host: "deno", blob: true }).find(candidate => (candidate as Plugin).name === "vite-hub/deployment-host") as Plugin
-    expect(() => callHook(deployment.resolveId, ["vite-hub/blob", "/app/server/api.ts"])).toThrow("cannot provide blob")
-    expect(() => callHook(deployment.resolveId, [fileURLToPath(import.meta.resolve("vite-hub/blob")), "/app/server/api.ts"])).toThrow("cannot provide blob")
+    expect(() => callHook(deployment.resolveId, ["vite-hub/blob", "/app/server/api.ts"])).toThrow("cannot provide `blob`")
+    expect(() => callHook(deployment.resolveId, [fileURLToPath(import.meta.resolve("vite-hub/blob")), "/app/server/api.ts"])).toThrow("cannot provide `blob`")
     expect(() => callHook(deployment.resolveId, ["vite-hub/blob/client", "/app/server/api.ts"])).not.toThrow()
 
     const dependency = dependencyPlugin({ host: "deno" })
@@ -2215,12 +2219,12 @@ describe("vitehub", () => {
     for (const host of ["node", "netlify"] as const) {
       expect(pluginNames(vitehub({ host, sandboxTask: { driver: "vercel", runtime: "node22" } }))).toContain("@vite-hub/sandbox/task/vite")
       expect(integrationMocks.hubSandboxTask).toHaveBeenLastCalledWith(expect.objectContaining({ driver: "vercel", runtime: "node22" }))
-      // The host selects nothing, so the build config keeps no host Sandbox options and the plugin options apply.
       const config = await applyDeploymentConfig({ host, sandboxTask: { driver: "vercel", runtime: "node22" } })
       expect(getResolvedFeatureOptions(config, "sandboxTask")).toBeUndefined()
     }
-    await expect(applyDeploymentConfig({ host: "node", sandboxTask: true })).rejects.toMatchObject({ code: "INTERNAL_R0002" })
-    await expect(applyDeploymentConfig({ host: "node", sandboxTask: { name: "box" } })).rejects.toMatchObject({ code: "INTERNAL_R0002" })
+    await expect(applyDeploymentConfig({ host: "netlify", sandboxTask: true })).rejects.toMatchObject({ code: "INTERNAL_R0002" })
+    await expect(applyDeploymentConfig({ host: "netlify", sandboxTask: { name: "box" } })).rejects.toMatchObject({ code: "INTERNAL_R0002" })
+    expect(getResolvedFeatureOptions(await applyDeploymentConfig({ host: "node", sandboxTask: true }), "sandboxTask")).toEqual({ driver: "container" })
     expect(() => vitehub({ host: "node", sandboxTask: { driver: "cloudflare" } })).toThrow(expect.objectContaining({ code: "VITE_HUB_SANDBOX_DRIVER_HOST_UNSUPPORTED" }))
     expect(() => vitehub({ host: "cloudflare", sandboxTask: { driver: "vercel" } })).not.toThrow()
   })
@@ -2248,15 +2252,12 @@ describe("vitehub", () => {
     await expect(applyDeploymentConfig({ host: "node", rateLimit: true }, {}, "build")).resolves.toMatchObject({
       [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } },
     })
-    // ViteHub selected kv, so a KV store that cannot share counts falls back to memory with a warning.
     await expect(applyDeploymentConfig({ kv: true, host: "node", rateLimit: true }, {}, "build")).resolves.toMatchObject({
       [VITEHUB_FEATURES]: { rateLimit: { driver: "kv", memoryFallback: true } },
     })
-    // An explicit kv driver gets no fallback, so the Rate Limit build fails on such a store.
     const explicit = await applyDeploymentConfig({ kv: true, host: "node", rateLimit: { driver: "kv" } }, {}, "build")
     expect(explicit).toMatchObject({ [VITEHUB_FEATURES]: { rateLimit: { driver: "kv" } } })
     expect(explicit).not.toMatchObject({ [VITEHUB_FEATURES]: { rateLimit: { memoryFallback: true } } })
-    // An explicit driver wins, and the dev server counts in memory.
     await expect(applyDeploymentConfig({ kv: true, host: "node", rateLimit: { driver: "memory" } }, {}, "build")).resolves.toMatchObject({
       [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } },
     })
@@ -2264,14 +2265,27 @@ describe("vitehub", () => {
       [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } },
     })
 
-    // Off Node, no KV store has a shared atomic increment that ViteHub selects.
-    for (const preset of ["cloudflare", "vercel"] as const) {
-      expect(() => vitehub({ kv: true, host: preset, rateLimit: { driver: "kv" } })).toThrow(expect.objectContaining({ code: "VITE_HUB_R0144" }))
-    }
+    expect(() => vitehub({ kv: true, host: "cloudflare", rateLimit: { driver: "kv" } })).toThrow(expect.objectContaining({ code: "VITE_HUB_R0144" }))
 
     integrationMocks.hubRateLimit.mockClear()
     vitehub({ kv: true, host: "node", rateLimit: true })
     expect(integrationMocks.hubRateLimit).toHaveBeenLastCalledWith(expect.objectContaining({ kvImport: "vite-hub/kv", driver: "kv", memoryFallback: true }))
+  })
+
+  it("counts Vercel Rate Limits in the KV store that `rateLimit: true` turns on", async () => {
+    await expect(applyDeploymentConfig({ host: "vercel", rateLimit: true }, {}, "build")).resolves.toMatchObject({
+      [VITEHUB_FEATURES]: { rateLimit: { driver: "kv" } },
+    })
+    const config = await applyDeploymentConfig({ host: "vercel", rateLimit: true }, {}, "build")
+    expect(config).not.toMatchObject({ [VITEHUB_FEATURES]: { rateLimit: { memoryFallback: true } } })
+
+    integrationMocks.hubKV.mockClear()
+    integrationMocks.hubRateLimit.mockClear()
+    vitehub({ host: "vercel", rateLimit: true })
+    expect(integrationMocks.hubKV).toHaveBeenCalled()
+    expect(integrationMocks.hubRateLimit).toHaveBeenLastCalledWith(expect.objectContaining({ kvImport: "vite-hub/kv", driver: "kv" }))
+    vitehub({ host: "vercel", kv: true, rateLimit: { driver: "kv" } })
+    expect(() => vitehub({ host: "vercel", kv: false, rateLimit: true })).toThrow(expect.objectContaining({ code: "VITE_HUB_R0144", message: expect.stringContaining("kv is false") }))
   })
 
   it("uses the nearest package name for the deployment identity", async () => {
@@ -2316,6 +2330,54 @@ describe("vitehub", () => {
     }
   })
 
+  it("names the Cloudflare resources after the linked project when the app sets another name", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-linked-"))
+    await writeFile(join(root, "package.json"), JSON.stringify({ name: "shop" }))
+    await mkdir(join(root, ".vitehub"))
+    await writeFile(join(root, ".vitehub/link.json"), JSON.stringify({
+      default: "cloudflare",
+      schemaVersion: 2,
+      targets: { cloudflare: { account: { id: "acc-1" }, linkedAt: "2026-11-28T00:00:00.000Z", project: { name: "shop-live" }, verified: true } },
+    }))
+
+    try {
+      const config = await applyDeploymentConfig(
+        { name: "shop-renamed", host: "cloudflare", blob: true, queue: true, rateLimit: true, sandboxTask: true },
+        { root },
+      )
+      expect(config).toMatchObject({
+        [VITEHUB_FEATURES]: { blob: { bucketName: "shop-live" }, queue: { namePrefix: "shop-live-" }, rateLimit: { namespace: "shop-live" }, sandboxTask: { name: "shop-live-sandbox" } },
+        nitro: { cloudflare: { wrangler: { name: "shop-live" } } },
+      })
+
+      const node = await applyDeploymentConfig({ name: "shop-renamed", host: "node", rateLimit: true }, { root })
+      expect(getResolvedFeatureOptions(node, "rateLimit")).toMatchObject({ namespace: "shop-renamed" })
+    }
+    finally {
+      await rm(root, { recursive: true })
+    }
+  })
+
+  it("uses the CLI project link for a nested Vite root and keeps the exact Worker name", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-linked-"))
+    const frontend = join(root, "frontend")
+    const worker = `shop--${"a".repeat(46)}`
+    try {
+      await mkdir(frontend)
+      await mkdir(join(root, ".vitehub"))
+      await writeFile(join(frontend, "package.json"), JSON.stringify({ name: "shop-renamed" }))
+      await writeFile(join(root, ".vitehub/link.json"), JSON.stringify({ schemaVersion: 1, host: "cloudflare", project: { name: worker } }))
+      vi.stubEnv("VITEHUB_LINK_ROOT", root)
+      const config = await applyDeploymentConfig({ host: "cloudflare", blob: true }, { root: frontend })
+      expect(config.nitro).toMatchObject({ cloudflare: { wrangler: { name: worker } } })
+      expect(getResolvedFeatureOptions(config, "blob")).toMatchObject({ bucketName: `shop-${"a".repeat(43)}` })
+    }
+    finally {
+      vi.unstubAllEnvs()
+      await rm(root, { recursive: true })
+    }
+  })
+
   describe("Cloudflare Workers Builds deployment identity", () => {
     const previousProviderName = process.env.WRANGLER_CI_OVERRIDE_NAME
 
@@ -2326,6 +2388,22 @@ describe("vitehub", () => {
     afterEach(() => {
       if (previousProviderName === undefined) delete process.env.WRANGLER_CI_OVERRIDE_NAME
       else process.env.WRANGLER_CI_OVERRIDE_NAME = previousProviderName
+    })
+
+    it("uses the Workers Builds override ahead of the link even with a matching explicit name", async () => {
+      const root = await mkdtemp(join(tmpdir(), "vitehub-linked-"))
+      try {
+        await mkdir(join(root, ".vitehub"))
+        await writeFile(join(root, "package.json"), JSON.stringify({ name: "shop" }))
+        await writeFile(join(root, ".vitehub/link.json"), JSON.stringify({ schemaVersion: 1, host: "cloudflare", project: { name: "shop-live" } }))
+        process.env.WRANGLER_CI_OVERRIDE_NAME = "shop-preview"
+        const config = await applyDeploymentConfig({ name: "shop-preview", host: "cloudflare", blob: true }, { root })
+        expect(config.nitro).toMatchObject({ cloudflare: { wrangler: { name: "shop-preview" } } })
+        expect(getResolvedFeatureOptions(config, "blob")).toMatchObject({ bucketName: "shop-preview" })
+      }
+      finally {
+        await rm(root, { recursive: true })
+      }
     })
 
     it("uses the connected Worker for every Cloudflare resource default", async () => {
@@ -2451,7 +2529,6 @@ describe("vitehub", () => {
     )
   })
 
-  // Nitro resolves without Vite's `module` condition; Better Auth's @opentelemetry/semantic-conventions then ships whole.
   it("resolves the module export condition in Cloudflare builds", () => {
     const settings = (host: ViteHubOptions["host"]) =>
       // SAFETY: The explicit host installs the named deployment plugin.
@@ -2473,7 +2550,7 @@ describe("vitehub", () => {
 
     // SAFETY: The explicit Deno preset installs the named deployment plugin.
     const unsupported = vitehub({ host: "deno", queue: true }).find(candidate => (candidate as Plugin).name === "vite-hub/deployment-host") as Plugin
-    expect(() => callHook(unsupported.config, [{}, { command: "build", mode: "production" }])).toThrow("cannot provide queue")
+    expect(() => callHook(unsupported.config, [{}, { command: "build", mode: "production" }])).toThrow("cannot provide `queue`")
 
     // SAFETY: The explicit Node preset installs the named deployment plugin.
     const nodeQueue = vitehub({ host: "node", queue: true }).find(candidate => (candidate as Plugin).name === "vite-hub/deployment-host") as Plugin
@@ -2517,9 +2594,9 @@ describe("vitehub", () => {
     for (const host of ["cloudflare", "netlify", "vercel", "deno"] as const) {
       vitehub({ host, schedule: true })
       expect(integrationMocks.hubSchedule, host).toHaveBeenLastCalledWith(expect.not.objectContaining({ runtime: expect.anything() }))
-      if (host === "vercel" || host === "deno") {
-        expect(integrationMocks.hubSchedule, host).toHaveBeenLastCalledWith(expect.objectContaining({ providerOutput: "standalone" }))
-      }
+      expect(integrationMocks.hubSchedule, host).toHaveBeenLastCalledWith(host === "deno"
+        ? expect.objectContaining({ providerOutput: "standalone" })
+        : expect.not.objectContaining({ providerOutput: expect.anything() }))
     }
   })
 
@@ -2531,10 +2608,24 @@ describe("vitehub", () => {
     expect(() => callHook(plugin.config, [{}, { command: "serve", mode: "development" }])).not.toThrow()
   })
 
-  it("composes Browser for Cloudflare and rejects unsupported presets", () => {
+  it("composes Browser on every host and warns where the provider comes from the runtime env", () => {
     const plugins = vitehub({ browser: { binding: "AUTOMATION_BROWSER" }, host: "cloudflare" })
     expect(pluginNames(plugins)).toContain("@vite-hub/browser/vite")
     expect(integrationMocks.hubBrowser).toHaveBeenLastCalledWith({ binding: "AUTOMATION_BROWSER" })
-    expect(() => vitehub({ browser: true, host: "node" })).toThrow("requires the Cloudflare host")
+    expect(pluginNames(vitehub({ browser: true, host: "node" }))).toContain("@vite-hub/browser/vite")
+    expect(pluginNames(vitehub({ browser: true, host: "vercel" }))).toContain("@vite-hub/browser/vite")
+
+    vi.stubEnv("BROWSER_CDP_URL", "")
+    vi.stubEnv("BROWSER_EXECUTABLE_PATH", "")
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      expect(pluginNames(vitehub({ browser: true, host: "netlify" }))).toContain("@vite-hub/browser/vite")
+      expect(integrationMocks.hubBrowser).toHaveBeenLastCalledWith(undefined)
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("VITE_HUB_BROWSER_PROVIDER_FROM_ENV"))
+    }
+    finally {
+      warn.mockRestore()
+      vi.unstubAllEnvs()
+    }
   })
 })

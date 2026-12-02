@@ -183,10 +183,12 @@ export interface SandboxExecOptions {
   cwd?: string;
   env?: Readonly<Record<string, string>>;
   signal?: AbortSignal;
+  /** Input for the command. Without it, the command reads an empty, closed stdin. */
+  stdin?: string | Uint8Array;
   timeout?: number;
 }
 
-export interface SandboxSpawnOptions extends SandboxExecOptions {
+export interface SandboxSpawnOptions extends Omit<SandboxExecOptions, "stdin"> {
   /**
    * Keep process input open and expose it as `SandboxProcess.stdin`.
    * The `vercel` and `cloudflare` runtimes forward input only when this is set, because a command that reads stdin then waits for the caller to close it.
@@ -275,6 +277,8 @@ export interface SandboxSession {
   importWorkspace?(checkout: string, signal?: AbortSignal): Promise<void>;
   /** Install the workspace's dependencies inside the session instead of receiving the host's installed outputs. */
   refreshDependencies?(checkout: string, signal?: AbortSignal): Promise<void>;
+  /** Absolute directory a Workspace Session may empty and populate. Omit for caller-owned directories. */
+  readonly workspaceTarget?: string;
 }
 
 export interface ResolvedSandboxFile {

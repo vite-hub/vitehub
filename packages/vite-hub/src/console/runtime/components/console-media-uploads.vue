@@ -35,7 +35,10 @@ const title = computed(() => {
       <p class="min-w-0 flex-1 truncate text-[13px] font-medium text-highlighted" aria-live="polite">{{ title }}</p>
       <UButton v-if="!uploads.pending.value" variant="ghost" size="xs" icon="i-lucide-x" aria-label="Close uploads" @click="uploads.clear()" />
     </header>
-    <MotionList tag="ul" class="max-h-64 overflow-y-auto py-1">
+    <MotionList class="max-h-64 overflow-y-auto py-1">
+      <template #render="{ props, children }">
+        <ul v-bind="props"><component :is="children" /></ul>
+      </template>
       <li v-for="entry in entries" :key="entry.id" class="grid gap-1 px-3 py-1.5">
         <div class="flex min-w-0 items-center gap-2">
           <Icon

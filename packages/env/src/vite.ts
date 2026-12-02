@@ -9,12 +9,13 @@ import { readViteHubSecret } from "@vite-hub/internal/secret"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import {
+  collectServerEnv,
   createNoExternalAddition,
   createViteHubEnvImportAliases,
   isServerEnvironment,
+  PACKAGE_SERVER_ENV_FIELD,
   resolveViteHubProjectRoot,
   VITEHUB_ENV_PUBLIC_ID,
-  VITEHUB_ENV_SERVER,
   VITEHUB_ENV_SERVER_ID,
   viteHubEnvAmbientTypesPath,
   viteHubEnvDescriptionModulePath,
@@ -29,7 +30,9 @@ import { loadEnv } from "vite"
 import { createEnvCliContributor } from "./cli.ts"
 import { formatDiagnostics } from "./core/diagnostics.ts"
 import { env, runtimeValueSchema } from "./core/declarations.ts"
-import { createRuntimeRegistry, createSourceContext, resolveBuildConfig, resolveEnvEntries, validateEnvConfigShape } from "./core/resolve.ts"
+import { createRuntimeRegistry, createSourceContext, markBuiltInServerEnv, markPackageServerEnv, resolveBuildConfig, resolveEnvEntries, validateEnvConfigShape } from "./core/resolve.ts"
+
+export { deploymentServerEnvRegistry } from "./core/resolve.ts"
 import { parseSchema } from "./schema.ts"
 import {
   isRuntimeEnvEntry as isEnvEntry,
@@ -95,15 +98,36 @@ function isDeclarationGroup(value: unknown): value is EnvRuntimeConfigOptions {
     && Reflect.get(Object(value), "kind") !== "env-variable"
 }
 
+function mergeDeclarationGroups(base: EnvRuntimeConfigOptions, overrides: EnvRuntimeConfigOptions): EnvRuntimeConfigOptions {
+  return {
+    ...base,
+    ...Object.fromEntries(Object.entries(overrides).map(([key, value]) => {
+      const inherited = Object.hasOwn(base, key) ? base[key] : undefined
+      return [key, isDeclarationGroup(inherited) && isDeclarationGroup(value) ? mergeDeclarationGroups(inherited, value) : value]
+    })),
+  }
+}
+
+function declarePackageFields(value: unknown): unknown {
+  if (!isDeclarationGroup(value)) return value
+  if (value.kind === PACKAGE_SERVER_ENV_FIELD) {
+    const names: unknown = value.names
+    const description: unknown = value.description
+    if (!Array.isArray(names) || !names.every(name => typeof name === "string") || typeof description !== "string") return value
+    const sourcePatterns = isDeclarationGroup(value.sourcePatterns)
+      ? Object.fromEntries(Object.entries(value.sourcePatterns).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+      : undefined
+    return markPackageServerEnv(env({ optional: true, secret: value.secret === true, source: env.source(names, { canonical: false }), description }), sourcePatterns)
+  }
+  return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, declarePackageFields(field)]))
+}
+
 function resolveDeclarations(options: EnvDeclarations, config: object): EnvDeclarations | undefined {
-  const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER)
+  const contributed: unknown = declarePackageFields(collectServerEnv(config))
   let server = options.server
   if (isDeclarationGroup(contributed)) {
-    server = { ...contributed }
-    for (const [key, value] of Object.entries(options.server ?? {})) {
-      const base = server[key]
-      server[key] = isDeclarationGroup(base) && isDeclarationGroup(value) ? { ...base, ...value } : value
-    }
+    markBuiltInServerEnv(contributed)
+    server = mergeDeclarationGroups(contributed, options.server ?? {})
   }
   if (!options.define && !options.public && !server) return undefined
   return {
@@ -188,8 +212,7 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
     assertConfiguredProviders(registry, resolveProviderModules(options.providers, root))
     await prepareEnvGeneratedTypes(root, packageRoot, declarations?.public, registry, runtimeImports, resolveSchemaModules(registry, root))
   }
-  const resolveState = async (config: UserConfig, mode: string, developmentSecret?: string, developmentSecretGenerated?: boolean, developmentSecretEnvKey?: string) => {
-    const envConfig = resolveDeclarations(options, config)
+  const resolveState = async (config: UserConfig, envConfig: EnvDeclarations | undefined, mode: string, developmentSecret?: string, developmentSecretGenerated?: boolean, developmentSecretEnvKey?: string) => {
     const projectRoot = resolveProjectRoot(config.root || process.cwd())
     const providerModules = resolveProviderModules(options.providers, projectRoot)
     if (!envConfig) {
@@ -266,7 +289,6 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
     },
     vitehub: {
       cli: () => createEnvCliContributor({ resolveProjectRoot }),
-      // The Console, `vitehub env list --url <app>`, and agents run these on the signed RPC endpoint of the app.
       operations: [{ export: "envOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).envOperations, module: operationsModule }],
     },
     configEnvironment(name, config) {
@@ -286,7 +308,7 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
         if (developmentSecretEnvKey) process.env[developmentSecretEnvKey] = developmentSecret
       }
       const envConfig = resolveDeclarations(options, config)
-      const { defineValues, state } = await resolveState(config, env.mode, developmentSecret, developmentSecretGenerated, developmentSecretEnvKey)
+      const { defineValues, state } = await resolveState(config, envConfig, env.mode, developmentSecret, developmentSecretGenerated, developmentSecretEnvKey)
       buildPublicConfig = state.publicConfig
       serverRegistry = state.serverRegistry
       const configStateId = String(++configStateSequence)
@@ -671,6 +693,22 @@ function createPublicEnvModuleTypes(publicTypes: Record<string, string>): string
   ].join("\n")
 }
 
+/** Keep only the source metadata that a server startup presence check needs. */
+export function serverEnvStartCheckRegistry(registry: EnvRuntimeRegistry): EnvRuntimeRegistry {
+  const entries: [string, EnvRuntimeRegistryValue][] = []
+  for (const [key, entry] of Object.entries(registry)) {
+    if (isEnvEntry(entry)) {
+      if (entry.required && entry.default === undefined) {
+        entries.push([key, { required: true, secret: entry.secret, source: { ...entry.source, serializable: true } }])
+      }
+    } else if (!isProviderEntry(entry) && !isLiteralEntry(entry)) {
+      const nested = serverEnvStartCheckRegistry(entry as EnvRuntimeRegistry)
+      if (Object.keys(nested).length) entries.push([key, nested])
+    }
+  }
+  return Object.fromEntries(entries)
+}
+
 function createServerEnvModule(
   serverRegistry: EnvRuntimeRegistry,
   runtimeImports: Required<EnvRuntimeImportSpecifiers>,
@@ -835,17 +873,11 @@ function createViteTypes(
 function createServerEnvInspectionTypes(indent: number): string[] {
   const prefix = " ".repeat(indent)
   return [
-    `${prefix}export interface ServerEnvDescriptionEntry { path?: string; names?: readonly string[]; source: "env" | "literal" | "provider"; provider?: string; secret: boolean; required: boolean; hasDefault: boolean; type?: string }`,
+    `${prefix}export interface ServerEnvDescriptionEntry { path?: string; description?: string; names?: readonly string[]; source: "env" | "literal" | "provider"; provider?: string; secret: boolean; required: boolean; hasDefault: boolean; type?: string }`,
     `${prefix}export interface ServerEnvDescription { entries: readonly ServerEnvDescriptionEntry[] }`,
     `${prefix}export function describeServerEnv(): ServerEnvDescription`,
-    `${prefix}export interface ServerEnvInspectionEntry {`,
-    `${prefix}  masked: boolean`,
-    `${prefix}  names?: readonly string[]`,
+    `${prefix}export interface ServerEnvInspectionEntry extends ServerEnvDescriptionEntry {`,
     `${prefix}  name?: string`,
-    `${prefix}  path?: string`,
-    `${prefix}  provider?: string`,
-    `${prefix}  required: boolean`,
-    `${prefix}  source: "env" | "literal" | "provider"`,
     `${prefix}  status: "available" | "defaulted" | "error" | "invalid" | "missing"`,
     `${prefix}  via?: "canonical" | "conventional"`,
     `${prefix}  conflict?: true`,

@@ -1,0 +1,34 @@
+@layer components {
+  :is([data-slot="code-view"], [data-slot="file-diff"], [data-slot="file-view"], [data-slot="multi-file-diff"], [data-slot="patch-diff"], [data-slot="unresolved-file"]) {
+    box-sizing: content-box;
+    --diffs-addition-base: var(--vh-success);
+    --diffs-bg: var(--vh-bg);
+    --diffs-bg-addition: color-mix(in oklab, var(--vh-success) 12%, var(--vh-bg));
+    --diffs-bg-addition-emphasis: color-mix(in oklab, var(--vh-success) 22%, var(--vh-bg));
+    --diffs-bg-buffer: var(--vh-bg-muted);
+    --diffs-bg-context: var(--vh-bg);
+    --diffs-bg-context-gutter: color-mix(in oklab, var(--vh-bg-muted) 72%, var(--vh-bg));
+    --diffs-bg-deletion: color-mix(in oklab, var(--vh-error) 12%, var(--vh-bg));
+    --diffs-bg-deletion-emphasis: color-mix(in oklab, var(--vh-error) 22%, var(--vh-bg));
+    --diffs-bg-separator: var(--vh-bg-muted);
+    --diffs-deletion-base: var(--vh-error);
+    --diffs-fg: var(--vh-text);
+    --diffs-fg-conflict-marker: var(--vh-muted);
+    --diffs-fg-number: var(--vh-dimmed);
+    --diffs-font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    --diffs-font-size: 0.8125rem;
+    --diffs-header-font-family: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
+    --diffs-modified-base: var(--vh-info);
+    background: var(--vh-bg);
+    border: 1px solid var(--vh-border);
+    border-radius: var(--vh-radius);
+    color: var(--vh-text);
+    display: block;
+    min-height: 4rem;
+    overflow: hidden;
+  }
+
+  [data-slot="code-view"] {
+    min-height: 12rem;
+  }
+}

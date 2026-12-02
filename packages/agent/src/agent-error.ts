@@ -4,6 +4,7 @@ import {
 } from "@vite-hub/runtime"
 
 import { isRuntimeObject } from "./internal/runtime-type.ts"
+import { findGatewayAuthenticationError } from "./run-errors.ts"
 
 interface NormalizedAgentError {
   message: string
@@ -313,13 +314,17 @@ function quotaExhausted(...messages: unknown[]): AgentPublicError {
   return publicError("PROVIDER_QUOTA_EXHAUSTED", "AI provider quota is exhausted.", details)
 }
 
+function providerAuthenticationFailed(): AgentPublicError {
+  return publicError("PROVIDER_AUTHENTICATION_FAILED", "AI provider credentials were rejected.")
+}
+
 function aiSdkProviderPublicError(error: unknown): AgentPublicError | undefined {
   const retry = readAgentErrorProperty(error, "name") === "AI_RetryError"
     ? readAgentErrorProperty(error, "lastError")
     : error
   const name = readAgentErrorProperty(retry, "name")
-  if (name === "AI_LoadAPIKeyError") {
-    return publicError("PROVIDER_AUTHENTICATION_FAILED", "AI provider credentials were rejected.")
+  if (name === "AI_LoadAPIKeyError" || findGatewayAuthenticationError(retry)) {
+    return providerAuthenticationFailed()
   }
   if (name !== "AI_APICallError") return
 
@@ -340,7 +345,7 @@ function aiSdkProviderPublicError(error: unknown): AgentPublicError | undefined 
   ].includes(code)
 
   if (status === 401 || status === 403 && !quota) {
-    return publicError("PROVIDER_AUTHENTICATION_FAILED", "AI provider credentials were rejected.")
+    return providerAuthenticationFailed()
   }
   if (status === 402 || quota) {
     return quotaExhausted(readAgentErrorProperty(nested, "message"), readAgentErrorProperty(retry, "message"))
@@ -369,6 +374,12 @@ const chatgptGatewayDiagnosticCodes = new Set([
 /** A diagnostic message that starts with its code, so a client can find the documented fix. */
 export function diagnosticErrorText(code: string, message: string): string {
   return message.startsWith(code) ? message : `${code}: ${message}`
+}
+
+export function aiGatewayAuthenticationDiagnostic(error: unknown): string | undefined {
+  if (!findGatewayAuthenticationError(error)) return
+  const failure = providerAuthenticationFailed()
+  return diagnosticErrorText(failure.code, failure.error)
 }
 
 export function chatgptGatewayDiagnostic(error: unknown): string | undefined {
@@ -415,7 +426,9 @@ function emulationPublicError(error: unknown): AgentPublicError | undefined {
 /** The failure inside a `runAgent()` error. Its own code only says that the run failed or stopped. */
 function runFailureCause(error: unknown): unknown {
   const code = readAgentErrorProperty(error, "code")
-  return code === "AGENT_RUN_FAILED" || code === "AGENT_RUN_CANCELLED" ? readAgentErrorProperty(error, "cause") : error
+  return code === "AGENT_RUN_FAILED" || code === "AGENT_RUN_CANCELLED" || code === "AGENT_MODEL_GATEWAY_UNAUTHENTICATED"
+    ? readAgentErrorProperty(error, "cause")
+    : error
 }
 
 export function toAgentPublicError(failure: unknown, context: AgentPublicErrorContext): AgentPublicError {

@@ -6,7 +6,7 @@ import { captureMarked } from "../src/overlay/marker.ts"
 import { pageTools, press, serveComments, startOverlay, tool, type } from "./overlay-harness.ts"
 
 vi.mock("@vite-hub/realtime/client", () => ({
-  connectRealtimeRoom: vi.fn(() => ({ states: () => new Map(), people: () => [], onUpdate: vi.fn(), onChange: vi.fn(), notify: vi.fn(), setLocal: vi.fn(), destroy: vi.fn() })),
+  connectRealtimeRoom: vi.fn(() => ({ states: () => new Map(), people: () => [], onUpdate: vi.fn(), onChange: vi.fn(), onNotice: vi.fn(), notify: vi.fn(), setLocal: vi.fn(), destroy: vi.fn() })),
 }))
 // Happy DOM draws no pixels, so the screenshot is a stand-in. The browser test takes a real one.
 vi.mock("../src/overlay/marker.ts", async importOriginal => ({
@@ -58,6 +58,17 @@ function stroke(points: Array<[number, number]>) {
 }
 
 describe("Highlight in the Comments segment", () => {
+  it("shows Highlight inline when it is the only tool, in both modes", async () => {
+    const { bar } = await site()
+    expect(tool(bar, "Highlight")!.closest("#vitehub-comments-more")).toBeNull()
+    expect(bar.shadowRoot!.querySelector("[data-action=more-tools]")).toBeNull()
+    press(document.body, "c")
+    await vi.waitFor(() => expect(tool(bar, "All comments on this page")).not.toBeNull())
+    expect(tool(bar, "Comment on the whole page")).toBeNull()
+    expect(tool(bar, "Highlight")!.closest("#vitehub-comments-more")).toBeNull()
+    expect(bar.shadowRoot!.querySelector("[data-action=more-tools]")).toBeNull()
+  })
+
   it("cancels Highlight on navigation and waits for permission on the new page", async () => {
     const { bar } = await site()
     tool(bar, "Highlight")!.click()

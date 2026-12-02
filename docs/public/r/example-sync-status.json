@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-sync-status",
+  "type": "registry:block",
+  "title": "Sync status example",
+  "description": "Every sync state, and a custom label.",
+  "registryDependencies": [
+    "@vitehub/sync-status"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-sync-status/SyncStatusExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { SyncStatus, SyncStatusIndicator, SyncStatusLabel } from \"../sync-status/index.ts\";\n</script>\n\n<template>\n  <div data-slot=\"example-sync-status\" style=\"display: flex; flex-direction: column; gap: 0.5rem\">\n    <SyncStatus status=\"loading\" />\n    <SyncStatus status=\"synchronizing\" />\n    <SyncStatus status=\"synchronized\" />\n    <SyncStatus status=\"error\" />\n    <SyncStatus status=\"synchronized\">\n      <SyncStatusIndicator />\n      <SyncStatusLabel>Saved 2 min ago</SyncStatusLabel>\n    </SyncStatus>\n  </div>\n</template>\n"
+    }
+  ]
+}

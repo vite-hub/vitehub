@@ -257,7 +257,7 @@ describe("env.schemaFrom()", () => {
   it("rejects env.schemaFrom() outside generated Server Env", async () => {
     expect(() => createRuntimeRegistry({ value: env({ schema: env.schemaFrom("./env.schema.ts", "apiUrl") }) }, { path: "email.options" }))
       .toThrow(expect.objectContaining({ code: "ENV_DECLARATION_INVALID" }))
-    await expect(resolveEnvEntries({ value: env({ mode: "build", schema: env.schemaFrom("./env.schema.ts") }) }, {
+    await expect(resolveEnvEntries({ value: env({ schema: env.schemaFrom("./env.schema.ts") }) }, {
       context: createSourceContext({ env: { VITEHUB_VALUE: "x" }, mode: "build", rootDir: root }),
       exposure: "build public",
       section: "env.public",

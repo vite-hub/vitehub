@@ -8,7 +8,7 @@ export default defineNuxtConfig({
     host: "node",
     env: {
       public: {
-        appUrl: env({ mode: "build", source: env.source("NUXT_PUBLIC_APP_URL") }),
+        appUrl: env({ source: env.source("NUXT_PUBLIC_APP_URL") }),
       },
       server: {
         nodeEnv: env.enum(["development", "production"], { default: "development", source: env.source("NODE_ENV") }),

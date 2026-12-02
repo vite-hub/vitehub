@@ -109,12 +109,15 @@ const appRoutes = [
 ]
 
 const plugins = [
+  "@vite-hub/auth/dist/runtime/client-request-plugin.js",
   "@vite-hub/kv/dist/runtime/nitro-plugin.js",
   "app/.vitehub/nitro/agent/invocations.mjs",
   "app/.vitehub/nitro/blob/plugin.ts",
   "app/.vitehub/nitro/comments/plugin.mjs",
   "app/.vitehub/nitro/durability/plugin.mjs",
+  "app/.vitehub/nitro/env-start-check.mjs",
   "app/.vitehub/nitro/error-log.mjs",
+  "app/.vitehub/nitro/event-loop/plugin.mjs",
   "app/.vitehub/nitro/request-policy.mjs",
   "app/.vitehub/nitro/schedule/plugin.ts",
   "app/.vitehub/nitro/standard-context.mjs",

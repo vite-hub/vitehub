@@ -11,7 +11,8 @@ import { normalizeQueueOptions } from "../src/config.ts"
 import { queueErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { closeLocalQueues, startLocalQueue, useLocalQueueEngine } from "../src/internal/runtime/local-client.ts"
 import { missingQueueDefinitionError, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
-import { createLocalQueueClient, createLocalQueueEngine, localQueueDeadLimit, localQueueDeliveryRules, localQueueMaxAttempts } from "../src/providers/local.ts"
+import { createLocalQueueClient, createLocalQueueEngine as newLocalQueueEngine, localQueueDeadLimit, localQueueDeliveryRules } from "../src/providers/local.ts"
+import { defaultQueueRetries } from "../src/internal/retries.ts"
 import { dynamicQueue } from "../src/runtime/client.ts"
 import { createQueueClient } from "../src/runtime/create-client.ts"
 import { listQueues } from "../src/runtime/operations.ts"
@@ -21,10 +22,17 @@ import type { QueueDefinition, QueueJob } from "../src/types.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
-  return { ...actual, rm: vi.fn(actual.rm), writeFile: vi.fn(actual.writeFile) }
+  return { ...actual, readFile: vi.fn(actual.readFile), rm: vi.fn(actual.rm), writeFile: vi.fn(actual.writeFile) }
 })
 
 let base: string
+const engines = new Set<ReturnType<typeof newLocalQueueEngine>>()
+
+function createLocalQueueEngine(options: Parameters<typeof newLocalQueueEngine>[0]) {
+  const engine = newLocalQueueEngine(options)
+  engines.add(engine)
+  return engine
+}
 
 beforeEach(async () => {
   base = await mkdtemp(join(tmpdir(), "vitehub-queue-local-"))
@@ -34,6 +42,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   closeLocalQueues()
+  for (const engine of engines) engine.close()
+  engines.clear()
   setQueueRuntimeConfig(undefined)
   setQueueRuntimeRegistry(undefined)
   vi.restoreAllMocks()
@@ -45,6 +55,8 @@ async function storedJobs() {
   return await Promise.all(names.map(async name => JSON.parse(await readFile(join(base, name), "utf8")) as { attempts: number, state: string, error?: { code?: string } }))
 }
 
+const defaultMaxAttempts = defaultQueueRetries.limit + 1
+
 function engineFor(definitions: Record<string, QueueDefinition>, retryDelayMs = () => 0) {
   return createLocalQueueEngine({
     base,
@@ -52,6 +64,12 @@ function engineFor(definitions: Record<string, QueueDefinition>, retryDelayMs = 
     missing: missingQueueDefinitionError,
     retryDelayMs,
   })
+}
+
+function gate<T = void>() {
+  let release!: (value: T) => void
+  const promise = new Promise<T>(resolve => { release = resolve })
+  return { promise, release }
 }
 
 function install(definitions: Record<string, QueueDefinition>) {
@@ -113,6 +131,31 @@ describe("local queue delivery", () => {
     await vi.waitFor(() => expect(events).toEqual(["enter", "handler", "leave"]))
   })
 
+  it("fails the run scope when the handler's HTTP response or its timeout fails the attempt", async () => {
+    const failed: unknown[] = []
+    registerRunScope(async (run) => {
+      try {
+        await run()
+      }
+      catch (error) {
+        failed.push(error)
+        throw error
+      }
+    })
+    const engine = engineFor({
+      retry: { handler: () => new Response(null, { status: 503 }) },
+      stuck: { handler: () => new Promise(() => {}), timeout: "50ms" },
+    }, () => 60_000)
+
+    await engine.enqueue("retry", [{ id: "retry-1", payload: {} }])
+    await engine.enqueue("stuck", [{ id: "stuck-1", payload: {} }])
+
+    await vi.waitFor(() => expect(failed).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: 503 }),
+      expect.objectContaining({ code: "QUEUE_JOB_TIMEOUT" }),
+    ])))
+  })
+
   it("runs the Queue Definition after sendQueue() accepts the job", async () => {
     const handler = vi.fn(async (_job: QueueJob) => {})
     install({ welcome: { handler } })
@@ -122,7 +165,7 @@ describe("local queue delivery", () => {
     expect(error).toBeUndefined()
     expect(result).toEqual({ messageId: expect.stringMatching(/^queue_/), status: "queued" })
     await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce())
-    expect(handler).toHaveBeenCalledWith({ attempts: 1, id: result?.messageId, payload: { at: "1970-01-01T00:00:00.000Z", email: "ada@example.com" } })
+    expect(handler).toHaveBeenCalledWith({ attempts: 1, id: result?.messageId, payload: { at: "1970-01-01T00:00:00.000Z", email: "ada@example.com" }, signal: expect.any(AbortSignal) })
     await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
   })
 
@@ -137,7 +180,7 @@ describe("local queue delivery", () => {
   it("waits for delay", async () => {
     const handler = vi.fn(async () => {})
     install({ welcome: { handler } })
-    const queue = await dynamicQueue.use("welcome")
+    const queue = dynamicQueue.use("welcome")
 
     const started = Date.now()
     await queue.send({}, { delay: "300ms" })
@@ -157,7 +200,7 @@ describe("local queue delivery", () => {
       expect((await engine.status()).queues.welcome).toEqual({ dead: 1, pending: 0, running: 0 })
       expect(await storedJobs()).toEqual([expect.objectContaining({ attempts: 4, state: "dead" })])
     }, { timeout: 5_000 })
-    expect(handler).toHaveBeenCalledTimes(localQueueMaxAttempts)
+    expect(handler).toHaveBeenCalledTimes(defaultMaxAttempts)
     expect(handler.mock.calls.map(([job]) => job.attempts)).toEqual([1, 2, 3, 4])
   }, 10_000)
 
@@ -178,6 +221,23 @@ describe("local queue delivery", () => {
     await engine.enqueue("gone", [{ id: "job-1", payload: {} }])
 
     await vi.waitFor(async () => expect((await engine.status()).queues.gone?.dead).toBe(1))
+  })
+
+  it("fails an attempt at its timeout, aborts the signal, and runs the next job", async () => {
+    const ran: unknown[] = []
+    let aborted: unknown
+    const handler = (job: QueueJob) => {
+      if (job.payload !== "stuck") return void ran.push(job.payload)
+      job.signal.addEventListener("abort", () => { aborted = job.signal.reason })
+      return new Promise(() => {})
+    }
+    const engine = engineFor({ welcome: { handler, timeout: "50ms" } }, () => 60_000)
+
+    await engine.enqueue("welcome", [{ id: "stuck", payload: "stuck" }, { id: "next", payload: "next" }])
+
+    await vi.waitFor(() => expect(ran).toEqual(["next"]))
+    expect(aborted).toMatchObject({ code: "QUEUE_JOB_TIMEOUT" })
+    expect(await storedJobs()).toEqual([expect.objectContaining({ attempts: 1, error: expect.objectContaining({ code: "QUEUE_JOB_TIMEOUT" }), state: "pending" })])
   })
 
   it("runs one job at a time unless the definition sets concurrency", async () => {
@@ -211,7 +271,7 @@ describe("local queue durability", () => {
     const second = engineFor({ welcome: { handler } })
     expect((await second.status()).queues.welcome).toEqual({ dead: 0, pending: 1, running: 0 })
 
-    await vi.waitFor(() => expect(handler).toHaveBeenCalledWith({ attempts: 1, id: "job-1", payload: { email: "ada@example.com" } }))
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledWith({ attempts: 1, id: "job-1", payload: { email: "ada@example.com" }, signal: expect.any(AbortSignal) }))
     await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
   })
 
@@ -248,10 +308,9 @@ describe("local queue durability", () => {
     if (state === "pending") error.stack = undefined
     const options = {
       base,
-      load: async () => ({ handler: async () => { throw error } }),
+      load: async () => ({ handler: async () => { throw error }, retries: { limit: state === "dead" ? 0 : 3 } }),
       missing: missingQueueDefinitionError,
       retryDelayMs: () => 60_000,
-      rules: { ...localQueueDeliveryRules.local, maxAttempts: state === "dead" ? 1 : 4 },
     }
     const first = createLocalQueueEngine({ ...options, development: true })
     try {
@@ -291,9 +350,8 @@ describe("local queue durability", () => {
     const first = createLocalQueueEngine({
       base,
       development: true,
-      load: async () => ({ handler: async () => { throw error } }),
+      load: async () => ({ handler: async () => { throw error }, retries: { limit: 0 } }),
       missing: missingQueueDefinitionError,
-      rules: { ...localQueueDeliveryRules.local, maxAttempts: 1 },
     })
     try {
       await first.enqueue("welcome", [{ id: "job-1", payload: {} }])
@@ -362,6 +420,73 @@ describe("local queue client", () => {
 })
 
 describe("local queue inspection", () => {
+  it("reserves dead jobs and their keys against concurrent retries and sends", async () => {
+    const handler = vi.fn<(job: QueueJob) => unknown>(() => { throw new Error("offline") })
+    const engine = engineFor({ welcome: { handler } })
+    await engine.enqueue("welcome", [{ id: "dead", idempotencyKey: "same", payload: "original" }])
+    await vi.waitFor(async () => expect((await engine.jobs())[0]?.state).toBe("dead"))
+    const entered = gate()
+    const write = gate()
+    const delivery = gate()
+    const delivered = gate<unknown>()
+    handler.mockImplementation(async (job) => {
+      delivered.release(job.payload)
+      await delivery.promise
+    })
+    const actual = (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).writeFile
+    vi.mocked(writeFile).mockImplementationOnce(async (path, data, options) => {
+      entered.release()
+      await write.promise
+      return actual(path, data, options)
+    })
+    const first = engine.retryDead("welcome")
+    await entered.promise
+    const readCount = vi.mocked(readFile).mock.calls.length
+    const second = engine.retryDead("welcome")
+    const sent = engine.enqueue("welcome", [{ delaySeconds: 3600, id: "duplicate", idempotencyKey: "same", payload: "duplicate" }])
+    const results = Promise.all([first, second, sent])
+    try {
+      await setImmediate()
+      write.release()
+      await expect(results).resolves.toEqual([{ retried: 1, skipped: [] }, { retried: 0, skipped: [] }, ["dead"]])
+      await expect(delivered.promise).resolves.toBe("original")
+      expect(vi.mocked(readFile).mock.calls.length).toBeGreaterThan(readCount)
+    }
+    finally {
+      write.release()
+      delivery.release()
+      await results.catch(() => {})
+    }
+    await vi.waitFor(async () => expect(await readdir(base)).toEqual([]))
+  })
+
+  it("retries every dead job of a queue and skips a dead job whose idempotency key a live job or a newer dead job holds", async () => {
+    let fail = true
+    const ran: unknown[] = []
+    const handler = (job: QueueJob) => {
+      if (fail) throw new Error("boom")
+      ran.push(job.payload)
+    }
+    const engine = engineFor({ other: { handler }, welcome: { handler } })
+    const dead = async (count: number) => vi.waitFor(async () => expect((await engine.status()).queues.welcome?.dead).toBe(count))
+
+    await engine.enqueue("welcome", [{ id: "plain", payload: "plain" }, { id: "held", idempotencyKey: "held", payload: "held" }, { id: "old", idempotencyKey: "twice", payload: "old" }])
+    await dead(3)
+    await engine.enqueue("welcome", [{ id: "new", idempotencyKey: "twice", payload: "new" }])
+    await dead(4)
+    await engine.enqueue("other", [{ id: "other", payload: "other" }])
+    await vi.waitFor(async () => expect((await engine.status()).queues.other?.dead).toBe(1))
+    await engine.enqueue("welcome", [{ delaySeconds: 3600, id: "live", idempotencyKey: "held", payload: "live" }])
+
+    fail = false
+    const result = await engine.retryDead("welcome")
+    expect({ ...result, skipped: result.skipped.toSorted() }).toEqual({ retried: 2, skipped: ["held", "old"] })
+    await vi.waitFor(() => expect(ran.toSorted()).toEqual(["new", "plain"]))
+    expect((await engine.jobs()).map(job => [job.id, job.state]).toSorted()).toEqual([["held", "dead"], ["live", "pending"], ["old", "dead"], ["other", "dead"]])
+    await expect(engine.retryDead("welcome")).resolves.toEqual({ retried: 1, skipped: ["held"] })
+    await vi.waitFor(() => expect(ran).toContain("old"))
+  })
+
   it("shows a job as running until its dead state is in the job file", async () => {
     let fail = true
     const engine = engineFor({ welcome: { handler: async () => { if (fail) throw new Error("SMTP down") } } })
@@ -473,7 +598,7 @@ describe("local queue review regressions", () => {
     let failures = 0
     vi.mocked(writeFile).mockImplementation(async (path, data, options) => {
       const job = JSON.parse(String(data)) as { attempts: number, state: string }
-      if (job.state === "pending" && job.attempts > 0 && failures < localQueueMaxAttempts + 1) {
+      if (job.state === "pending" && job.attempts > 0 && failures < defaultMaxAttempts + 1) {
         failures++
         throw new Error("ENOSPC: no space left on device")
       }
@@ -483,7 +608,7 @@ describe("local queue review regressions", () => {
     await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
 
     await vi.waitFor(() => expect(handler).toHaveBeenCalledWith(expect.objectContaining({ attempts: 1 })), { timeout: 5_000 })
-    expect(failures).toBe(localQueueMaxAttempts + 1)
+    expect(failures).toBe(defaultMaxAttempts + 1)
     await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
     engine.close()
   })
@@ -504,7 +629,7 @@ describe("local queue review regressions", () => {
   })
 
   it("does not run a job again that stopped the process on its last attempt", async () => {
-    for (let attempt = 1; attempt <= localQueueMaxAttempts; attempt++) {
+    for (let attempt = 1; attempt <= defaultMaxAttempts; attempt++) {
       const stuck = vi.fn(() => new Promise(() => {}))
       const engine = engineFor({ welcome: { handler: stuck } })
       if (attempt === 1) await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
@@ -517,7 +642,7 @@ describe("local queue review regressions", () => {
     const last = engineFor({ welcome: { handler } })
 
     await vi.waitFor(async () => expect((await last.status()).queues.welcome).toEqual({ dead: 1, pending: 0, running: 0 }))
-    await vi.waitFor(async () => expect(await storedJobs()).toEqual([expect.objectContaining({ attempts: localQueueMaxAttempts, error: expect.objectContaining({ message: "[vitehub] The process stopped during the last attempt of this job." }), state: "dead" })]))
+    await vi.waitFor(async () => expect(await storedJobs()).toEqual([expect.objectContaining({ attempts: defaultMaxAttempts, error: expect.objectContaining({ message: "[vitehub] The process stopped during the last attempt of this job." }), state: "dead" })]))
     expect(handler).not.toHaveBeenCalled()
   })
 
@@ -637,12 +762,11 @@ describe("local queue review regressions", () => {
 describe("local queue delivery with hosted provider rules", () => {
   const causeMessage = (error: { cause?: unknown } | undefined) => error?.cause instanceof Error ? error.cause.message : undefined
 
-  function rulesEngine(rules: "cloudflare" | "local" | "vercel", definitions: Record<string, QueueDefinition>, retryDelayMs?: () => number) {
+  function rulesEngine(rules: "cloudflare" | "local" | "vercel", definitions: Record<string, QueueDefinition>) {
     return createLocalQueueEngine({
       base,
       load: async name => definitions[name],
       missing: missingQueueDefinitionError,
-      ...(retryDelayMs ? { retryDelayMs } : {}),
       rules: localQueueDeliveryRules[rules],
     })
   }
@@ -699,20 +823,24 @@ describe("local queue delivery with hosted provider rules", () => {
     }
   })
 
-  it("follows the Cloudflare defaults: 4 attempts, a retry at once, and a kept dead job", async () => {
+  it.each(["cloudflare", "local", "vercel"] as const)("follows retries of the Queue Definition with %s rules, then keeps a dead job", async (rules) => {
     const handler = vi.fn(async (_job: QueueJob) => { throw new Error("SMTP down") })
-    const engine = rulesEngine("cloudflare", { welcome: { handler } })
+    const engine = rulesEngine(rules, { welcome: { handler, retries: { backoff: "constant", delay: "20ms", limit: 2 } } })
 
-    await engine.enqueue("welcome", [{ id: "job-1", payload: { email: "ada@example.com" } }])
-
-    await vi.waitFor(async () => expect((await engine.status()).queues.welcome?.dead).toBe(1), { timeout: 500 })
-    expect(handler.mock.calls.map(([job]) => job.attempts)).toEqual([1, 2, 3, 4])
-    expect(await engine.job("job-1")).toMatchObject({ attempts: 4, payload: { email: "ada@example.com" }, state: "dead" })
+    try {
+      await engine.enqueue("welcome", [{ id: "job-1", payload: { email: "ada@example.com" } }])
+      await vi.waitFor(async () => expect((await engine.status()).queues.welcome).toEqual({ dead: 1, pending: 0, running: 0 }), { timeout: 5_000 })
+      expect(handler.mock.calls.map(([job]) => job.attempts)).toEqual([1, 2, 3])
+      expect(await engine.job("job-1")).toMatchObject({ attempts: 3, payload: { email: "ada@example.com" }, state: "dead" })
+    }
+    finally {
+      engine.close()
+    }
   })
 
-  it("waits longer after each failed write of the job file, also with the Cloudflare retry at once", async () => {
+  it.each(["0s", "12h"] as const)("retries job file writes independently of the handler delay %s", async (delay) => {
     const handler = vi.fn(async () => {})
-    const engine = rulesEngine("cloudflare", { welcome: { handler } })
+    const engine = rulesEngine("cloudflare", { welcome: { handler, retries: { delay } } })
     const actual = (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).writeFile
     let failures = 0
     vi.mocked(writeFile).mockImplementation(async (path, data, options) => {
@@ -725,7 +853,7 @@ describe("local queue delivery with hosted provider rules", () => {
     try {
       await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
       await new Promise(resolve => setTimeout(resolve, 300))
-      expect(failures).toBeGreaterThan(0)
+      expect(failures).toBeGreaterThan(1)
       expect(failures).toBeLessThan(10)
       expect(handler).not.toHaveBeenCalled()
     }
@@ -736,7 +864,8 @@ describe("local queue delivery with hosted provider rules", () => {
   })
 
   it("rejects what Cloudflare rejects, with the Cloudflare provider in the error", async () => {
-    const client = createLocalQueueClient(rulesEngine("cloudflare", { welcome: { handler: async () => {} } }), "welcome")
+    const engine = rulesEngine("cloudflare", { welcome: { handler: async () => {} } })
+    const client = createLocalQueueClient(engine, "welcome")
 
     const [unsupported] = await client.send({}, { idempotencyKey: "once" })
     expect(unsupported).toMatchObject({ code: "QUEUE_UNSUPPORTED_OPTION", why: "The cloudflare queue provider does not support the enqueue option `idempotencyKey`." })
@@ -756,9 +885,10 @@ describe("local queue delivery with hosted provider rules", () => {
     expect(causeMessage(batch)).toBe("Cloudflare accepts up to 100 jobs in one `sendBatch()`, got 101.")
     const [bytes] = await client.sendBatch([{ body: "x".repeat(100 * 1024) }, { body: "x".repeat(100 * 1024) }, { body: "x".repeat(100 * 1024) }])
     expect(causeMessage(bytes)).toContain("bytes in one `sendBatch()`")
+    await vi.waitFor(async () => expect(await readdir(base)).toEqual([]))
   })
 
-  it("follows the Vercel defaults: a retry after 60 seconds and no attempt limit", async () => {
+  it("retries after the default 10 seconds with Vercel rules", async () => {
     const handler = vi.fn(async (_job: QueueJob) => { throw new Error("SMTP down") })
     const engine = rulesEngine("vercel", { welcome: { handler } })
 
@@ -767,7 +897,7 @@ describe("local queue delivery with hosted provider rules", () => {
 
     await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce())
     await vi.waitFor(async () => expect((await engine.jobs())[0]).toMatchObject({ attempts: 1, error: { message: "[vitehub] Queue Delivery failed." }, state: "pending" }))
-    expect(Date.parse((await engine.jobs())[0]!.availableAt)).toBeGreaterThanOrEqual(before + 60_000)
+    expect(Date.parse((await engine.jobs())[0]!.availableAt)).toBeGreaterThanOrEqual(before + 10_000)
   })
 
   it("keeps the message and stack of a plain Error in development, in the job and in the log", async () => {
@@ -785,17 +915,6 @@ describe("local queue delivery with hosted provider rules", () => {
     await vi.waitFor(async () => expect((await engine.jobs())[0]?.error).toEqual({ message: "SMTP down", name: "Error", stack: error.stack }))
     engine.close()
     expect(console.error).toHaveBeenCalledWith("[vitehub:queue] Queue Delivery failed.", expect.objectContaining({ error: { message: "SMTP down", name: "Error", stack: error.stack } }))
-  })
-
-  it("keeps retrying with Vercel rules past the Cloudflare limit", async () => {
-    const handler = vi.fn(async (_job: QueueJob) => { throw new Error("SMTP down") })
-    const engine = rulesEngine("vercel", { welcome: { handler } }, () => 0)
-
-    await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
-
-    await vi.waitFor(() => expect(handler.mock.calls.length).toBeGreaterThan(localQueueMaxAttempts + 2))
-    engine.close()
-    await vi.waitFor(async () => expect((await engine.status()).queues.welcome).toEqual({ dead: 0, pending: 1, running: 0 }))
   })
 
   it("expires a Vercel job at the end of its retention", async () => {

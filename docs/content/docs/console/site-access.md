@@ -18,8 +18,8 @@ With `console.authorize`, a member needs the `site` section. The result’s `gra
 | Action | What it does |
 | --- | --- |
 | **Open site** | Opens the app in a new tab, signed in as you. |
-| **Link a phone** | Shows a QR code, valid for 10 minutes, that signs the phone in as you. |
-| **Invite someone** | Makes a link for a guest with the name that their comments show and the roles that you pick, such as **Write comments**. It works once, in one browser, for 1, 7 or 30 days. |
+| **Link phone** | Shows a QR code, valid for 10 minutes, that signs the phone in as you. |
+| **Invite** | Makes a link for a guest with the name that their comments show and the roles that you pick, such as **Write comments**. It works once, in one browser, for 1, 7 or 30 days. |
 
 A member gets the `console` role, which shows the **Console** segment of the Comments pill, and the page tool roles allowed by `grants` (every page tool when `grants` is omitted). Without `console.authorize`, a member keeps the roles in their token and gets any new roles from the app's current page tools on the next request. Turning off the Comments overlay does not remove signed Comments API permissions. With `authorize`, only the roles in the token apply until the Console signs the next one. A guest gets the roles that you picked, such as the `comments-read`, `comments-write`, `comments-resolve` and `comments-delete` roles that [Comments checks](/docs/comments/configure#roles-from-site-access). A guest never gets the **Console** segment or into the Console.
 
@@ -40,6 +40,12 @@ The app refuses a token for another app, for another browser, an expired token, 
 | --- | --- |
 | `site.access` | Returns the Site access of the caller: `write`, which follows write access to the `site` section, and `roles`, the page tool roles that the caller gets and may give guests. The Console calls it before it signs a token. |
 
+### Use HTTPS or a localhost name
+
+Site access needs HTTPS or a localhost name. The browser keeps the `Secure` cookies only on an `https://` origin, or on `http://localhost`, `http://<name>.localhost`, `http://127.0.0.1`, and `http://[::1]`. On another plain `http://` origin, such as `http://192.168.0.43:3000` on a LAN, `/_vitehub/site` refuses the visit with `403` and `CONSOLE_SITE_ORIGIN_INSECURE` and sets no cookie. To open the app from a phone or another computer, serve it over HTTPS, for example through a tunnel, and set `vitehub({ publicUrl })` to that URL.
+
+The Console does not create guest invites or phone codes for a LAN HTTP app. It refuses existing links without using them. Signed Console operations and Hosted Comments invites do not use this Site access flow.
+
 ## Impersonation and Content preview
 
 A draft preview needs your app's origin to render, and impersonation needs it to set the session cookie, but the Console runs on another origin. So they use the route and the token of [Site access](#how-the-app-checks-a-visit), with the kind `preview` or `impersonate`. The app keeps no state and needs no store for them, and an app without Comments takes them too.
@@ -59,6 +65,10 @@ The app refuses a token for another app, for another browser, of another kind, a
 
 ## Link to the Console
 
+::copy-prompt
+Use `hostedConsoleUrl()` from `vite-hub/runtime` where this app links to one of its Console pages. Follow https://vitehub.dev/docs/console/site-access#link-to-the-console
+::
+
 ```ts
 import { hostedConsoleUrl } from 'vite-hub/runtime'
 
@@ -74,11 +84,13 @@ The link opens that page of your team's app with that URL, or Home when your tea
 
 Put `/_vitehub` after the app address to open the app in the Console. The rest of the path and the query select the Console page: `https://app.example.com/_vitehub/agents/support?tab=trace` opens `/agents/support?tab=trace` of this app in the Console, and `https://app.example.com/_vitehub` opens the project overview. For an app below a base path, `https://app.example.com/portal/_vitehub` opens the project `https://app.example.com/portal`.
 
-The route answers `303` with a link to `/open` on the Console set by `console.url`, or `https://console.vitehub.dev` by default. It gives no access, because the Console checks the person and the team when it opens. When you set `vitehub({ publicUrl })`, a build answers only on those origins, and another hostname of the same deployment gets `404`. An app origin that the Console cannot open, such as `http:` on a LAN address, gets `404` too.
+An app with the Comments pill goes back to the page instead: [Comments](/docs/comments) through Site access, and an app without Comments that the Console links through [Hosted Comments](/docs/comments/configure#add-hosted-comments). There, `https://app.example.com/_vitehub/recetas/alioli` opens `/recetas/alioli?vitehub`, and `https://app.example.com/_vitehub` opens the page of the `Referer` on the same origin, else `/`. If no more specific handler serves a reserved path such as `/_vitehub/agents`, the fallback opens the Console in an app with Hosted Comments and answers `404` in an app with Comments. Open the Console from the pill.
+
+Otherwise, the route answers `303` with a link to `/open` on the Console set by `console.url`, or `https://console.vitehub.dev` by default. It gives no access, because the Console checks the person and the team when it opens. When you set `vitehub({ publicUrl })`, a build answers only on those origins, and another hostname of the same deployment gets `404`. An app origin that the Console cannot open, such as `http:` on a LAN address, gets `404` too.
 
 ## The Console segment of the Comments pill
 
-With `console` set and [Comments](/docs/comments) on, the Comments pill gets a **Console** segment. It opens the configured Console in a new tab, at the Content document that the page shows through [`contentField()`](/docs/content/server-api#field-addresses) attributes, or at the project overview. An app without Comments has no pill and adds no script to its pages. Open its Console from `/_vitehub` or from the Console.
+With `console` set and [Comments](/docs/comments) on, the Comments pill gets a **Console** segment. It opens the configured Console in a new tab, at the Content document that the page shows through [`contentField()`](/docs/content/server-api#field-addresses) attributes, or at the project overview. An app without Comments that the Console links gets the [Hosted Comments](/docs/comments/configure#add-hosted-comments) pill of the Console. An app with `comments: false`, or without Console keys, has no pill and adds no script to its pages. Open its Console from `/_vitehub` or from the Console.
 
 The segment grants nothing, because the Console checks the person and the team when it opens. The pill still hides it from the app's other users:
 
@@ -92,6 +104,10 @@ The pill shows only when the page has a hint: `?vitehub` in the URL, the `vitehu
 When you set `vitehub({ publicUrl })`, a build shows the pill only on that origin. Another hostname of the same deployment, such as a domain that serves user uploads, gets no pill, and `/_vitehub` and the page tools route answer `404` there. Other ViteHub routes, such as `/_vitehub/rpc`, Realtime, Channels, and webhooks, answer on every hostname. A `localhost` or `127.0.0.1` host and a development server always get the pill.
 
 ### Content Security Policy
+
+::copy-prompt
+Add the Console origin from `console.url` to the `script-src` of this app's Content Security Policy, unless the policy uses a nonce. Follow https://vitehub.dev/docs/console/site-access#content-security-policy
+::
 
 The configured Console serves the segment script at `/page/<version>/page-tool.js`. The app serves no Console file. If your Content Security Policy uses an origin list, add the origin from `console.url` to `script-src`. For the default Console:
 

@@ -7,6 +7,10 @@ const dynamicError = {
 export const mcpErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/mcp/diagnostics",
   codes: {
+    MCP_APP_SERVER_MISSING: {
+      why: "appMcp() connects an Agent to the app MCP server, but this build has no app MCP server.",
+      fix: "Set `mcp: true` in `vitehub()` and add a tool file to `server/mcp/tools/`. Run the Agent in the app server, not in a script outside the build.",
+    },
     MCP_B0001: { ...dynamicError, fix: "Set `mcp.route` and `mcp.publicRoute` in `vitehub()` to two different paths without a query or `//`, such as `mcp: { route: \"/mcp/account\", publicRoute: \"/mcp\" }`." },
     MCP_B0002: { ...dynamicError, fix: "Rename the file of `server/mcp/tools/` that the message names, or move it out of its subfolder, so that the tool name has 1 to 128 letters, digits, `_`, `-`, or `.`." },
     MCP_B0003: {
@@ -25,6 +29,10 @@ export const mcpErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     MCP_ELICITATION_HOST_UNSUPPORTED: {
       why: ({ host, tool }: { host: string, tool: string }) => `The MCP tool ${tool} asks the person for input, but the app runs on ${host}. There, the answer of the client can reach another server instance than the waiting tool call.`,
       fix: "Deploy the MCP server as one Node, Bun, or Deno server process. Or take the values as tool arguments.",
+    },
+    MCP_EVAL_RUN_INVALID: {
+      ...dynamicError,
+      fix: "Pass `readMcpEvalRun()` the `--out` folder of a model run, with the `run.json` and `results.jsonl` that `runMcpEval()` wrote. Run the eval again when a file is missing or was changed.",
     },
   },
 })

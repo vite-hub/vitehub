@@ -81,17 +81,32 @@ Do not add the `comments()` plugin next to `vitehub()`. The dev server and the b
 
 ### Add Hosted Comments
 
+::copy-prompt
+Add ViteHub Hosted Comments to this site, and ask me for the project ID from the Console when you need it. Follow https://vitehub.dev/docs/comments/configure#add-hosted-comments
+::
+
 Hosted Comments works on any site that can load a script. The Console signs reviewers in and stores threads in its database. The embed runs entirely in the browser.
+
+Use Hosted Comments or the app's own Comments on a page, not both. When the app's Comments start, Hosted Comments stay off or stop after you send or discard any draft and pending sends finish. The browser console shows `COMMENTS_HOSTED_CONFLICT`. To use the Hosted Comments script on a connected app with its own Comments API, set `comments: { overlay: false }`. This turns off the app's overlay but keeps its Comments API. Add the script tag manually as shown below.
+
+A ViteHub app that the Console links and that has no app Comments gets Hosted Comments without a script tag. Its pages get a short inline loader, which loads `hosted-comments.js` only with `?vitehub`, `?comment`, a sign-in code, or an earlier pill in the tab. The loader uses the Console-generated `VITEHUB_CONSOLE_KEY_CONSOLE_<ID>` variables to find the project at the app's public URL, including its base path. If multiple teams link the same app URL, choose a team in the pill; the choice stays in that tab. `/_vitehub` and `/_vitehub/<page>` send the browser back to the page with `?vitehub`. The pill links to the selected project in the Console, or offers a Console link if the key no longer matches. CLI and CI signing keys alone do not enable the pill.
+
+The app needs no Comments, Database, or project ID. Set `comments: false` to turn the pill off; `/_vitehub` then opens the Console. A prerendered page gets the loader only when the build has the Console-generated variables, because a static page does not reach the server. A development server, and a host that is not the `publicUrl`, get no loader.
+
+To add the script manually:
 
 1. In the Console, open **Apps** > **Link app**, select **Hosted Comments only**, and enter the site's URL. For a connected app, open **Settings** > **Connection** > **Hosted Comments**.
 2. Copy the script into the HTML at the registered URL and on the pages you want to review. The registered page completes sign-in for the review tab.
 
 ```html
 <script type="module" src="https://console.vitehub.dev/hosted-comments.js"
-  data-vitehub-comments="PROJECT_ID"></script>
+  data-vitehub-comments="PROJECT_ID"
+  data-vitehub-repo="OWNER/NAME"></script>
 ```
 
-Use the project ID from the Console. If your site sets a Content Security Policy, allow the Console origin in `script-src` and `frame-src`, and allow inline styles in `style-src`: the embed adds its styles inside its shadow root.
+Use the project ID from the Console. `data-vitehub-repo` is optional: it is the GitHub repository that **Open in T3 Code** opens. If your site sets a Content Security Policy, allow the Console origin in `script-src`, `frame-src`, and `connect-src`, and allow inline styles in `style-src`: the embed adds its styles inside its shadow root.
+
+For automatic injection, also authorize the inline loader. ViteHub uses the page's script nonce when one is available. Without a nonce, add `'sha256-QN3vOPFNF4N34TjoyRt7mEGXSq1o76L7o2kIzzmWCUA='` to the directive that governs script elements (`script-src-elem` if set, otherwise `script-src`). If you cannot add a nonce or hash, use the explicit script tag above. That tag does not need the inline loader.
 
 Open the site with `?vitehub` and choose **Comments** to sign in. Team members can start threads, reply, and resolve them. Hosted Comments starts with its own thread history. Confirming an unlink permanently deletes that project's hosted threads and replies.
 
@@ -455,7 +470,7 @@ export default defineConfig({
 })
 ```
 
-Build for Workers and deploy:
+Build for Workers and deploy. With pnpm 11 or later, first [set the Wrangler builds in `allowBuilds`](/docs/frameworks-hosts/cloudflare#install-wrangler).
 
 ```bash [commands/deploy]
 pnpm add -D wrangler
@@ -498,7 +513,7 @@ export const comments = defineComments({
 
 ViteHub reads the name without running the file, so write it as a string literal. The build fails with `DATABASE_INVALID_CONTRIBUTION_TARGET` when the named Database does not exist, or when there are several Databases and none is named `default`. The tables use SQLite, so the Database must be SQLite, libSQL, or D1.
 
-`vitehub({ comments: { database: 'team' } })` names it without the file. Run `vitehub database generate` and `vitehub database migrate` after you add `server/comments.ts`, turn on the `comments` option, or change `database`. See [Apply migrations](/docs/database/configure#apply-migrations).
+`vitehub({ comments: { database: 'team' } })` names it without the file. Run `vitehub database generate` and `vitehub database migrate` after you add `server/comments.ts`, turn on the `comments` option, or change `database`. See [Apply migrations](/docs/database/migrations#apply-migrations).
 
 ## Upgrade to one model
 
@@ -663,7 +678,7 @@ Copy the ownership records with the files when you back up Blob storage. Uploads
 
 ## Turn comment mode on and off
 
-Comments is a ViteHub page tool, a tool that runs on your app's pages. Comment mode starts after a person signs in with ViteHub Auth, or on a page with the `?vitehub` query, such as `https://example.com/pricing?vitehub`. `?vitehub=comments` does the same.
+Comments is a ViteHub page tool, a tool that runs on your app's pages. The page tools start after a person signs in with ViteHub Auth, or on a page with the `?vitehub` query, such as `https://example.com/pricing?vitehub`. `?vitehub=comments` also turns comment mode on, or opens the thread list for a person who may only read. The Console's **Comment on site** opens this link. Once the tools start, the loader removes `?vitehub` from the address.
 
 1. The page loads the page tools loader, which calls `GET /_vitehub/page/tools`.
 2. That route runs each page tool's visitor check. Comments allows the overlay when `authorize` allows `read`, or to offer GitHub sign-in or account switching. The sign-in prompt grants no access to threads.
@@ -673,7 +688,13 @@ The cookie is only a hint. Every API request checks access again.
 
 The Comments toolbar is one segment of the ViteHub tools pill at the bottom of the page. The pill's **×** button, **Turn off ViteHub tools**, turns all page tools off: it sets `vitehub-tools=0` and removes the query and the pill.
 
-**Comments** shows the number of open threads. For people who may comment, it turns comment mode on and then says **Click anywhere**. Beside it, **Whole page** starts a comment on the page itself, **All comments** opens the list of the page's threads, and **×** turns comment mode off. For people who may only read, **Comments** opens the list.
+**Comments** shows the number of open threads. For people who may comment, it turns comment mode on and then says **Click anywhere**. A second click turns comment mode off. The eye beside it hides or shows the pins, as <kbd>Shift</kbd> <kbd>C</kbd> does. For people who may only read, **Comments** opens the list.
+
+Outside comment mode, the segment shows **Comments**, the eye, **Copy prompt**, and **+**. In comment mode, it shows **Click anywhere**, the eye, **All comments**, **Copy prompt**, and **+**. **All comments** opens the list of the page's threads. **Copy prompt** shows only when the page has open threads.
+
+**+** holds **Highlight**, which draws on the page, and **Edit**, which changes text when the app has Content. **+** shows these tools and turns into **×**, which hides them again. When only one of them is available, the segment shows it in place of **+**. **Edit** opens these tools by itself, so you can see that it is on.
+
+Comments on the page itself live in the island at the top center of the screen, not in the pill. It shows how many whole-page threads are open. In comment mode it also says **Comment on the whole page**, and a click opens a box for one. When the pill sits at the top edge, the island moves under it. The eye hides the island with the pins.
 
 With [presence](/docs/comments/hosts#in-a-vitehub-app), the segment also shows the faces of the other people on the page. Each person shows once. When a person has the page open in several tabs, their face says so, such as "Grace Hopper · 2 tabs". You never see your own face. When your app shows its own list of people, turn the faces and cursors off. Threads still update live:
 
@@ -721,12 +742,15 @@ export default defineConfig({
 
 | Key | Action |
 | --- | --- |
-| <kbd>C</kbd> | Turn comment mode on or off, as **Comments** does. While it is on, a click anywhere starts a thread, and the segment shows **Whole page**, **All comments**, and **×**. |
+| <kbd>C</kbd> | Turn comment mode on or off, as **Comments** does. While it is on, a click anywhere starts a thread, the island at the top offers a comment on the whole page, and the segment shows **All comments**. |
+| <kbd>Shift</kbd> <kbd>C</kbd> | Hide or show the pins and the island, as the eye does. When the key hides them, a note says **Comments hidden. Press Shift+C to show them.** |
 | <kbd>B</kbd> | Turn **Highlight** on or off. While it is on, a drag draws with the marker. With another tip in hand, <kbd>B</kbd> takes the marker. |
 | <kbd>P</kbd>, <kbd>A</kbd>, <kbd>T</kbd> | With **Highlight** on, take the pen, the arrow, or the text tip. |
 | <kbd>E</kbd> | Turn **Edit** on or off, when the app has Content. |
 | <kbd>Esc</kbd> | Close the open thread, or turn comment mode, **Highlight**, and **Edit** off. In a label, put the label down. |
 | <kbd>Enter</kbd> | Send the comment. <kbd>Shift</kbd> <kbd>Enter</kbd> starts a new line. With **Highlight** on, comment on the ink. In a label, put the label down. |
+
+With the pill open, letter shortcuts that Comments handles do not reach the page's `window` bubble listeners. When you fold the pill to its mark, the letter keys such as <kbd>C</kbd>, <kbd>B</kbd>, and <kbd>E</kbd> go to the page, also while a mode is on, so a page with its own <kbd>C</kbd> keeps it. <kbd>Esc</kbd> still turns the mode off, and <kbd>Shift</kbd> <kbd>C</kbd> works in both states.
 
 **Highlight** draws on the page. Pick a tip and one of four colors, draw on the page, and select **Done**. A comment opens at once on the area that the ink covers, and the overlay takes a picture of the screen with the ink on it in the background. The picture goes with the comment: one sent before the picture is ready shows as sending and goes out with it. The ink stays on the page while you write. The page does not scroll while you draw, and <kbd>Cmd</kbd> <kbd>Z</kbd> or <kbd>Ctrl</kbd> <kbd>Z</kbd> takes back the last stroke or label. The picture uploads like any attachment, so it needs attachments: the Blob store of the app or a [`storeAttachment`](#attach-files) hook. When the page cannot be drawn as a picture, for example because an image from another origin blocks it, the comment marks the area without one.
 
@@ -737,7 +761,7 @@ export default defineConfig({
 | Arrow | An arrow from where the drag starts to where it ends. Its shaft bows a little, and <kbd>Shift</kbd> draws it straight. |
 | Text | A click types a label there. A click on a label edits it, a drag moves it, and a label with no words goes. <kbd>Cmd</kbd> <kbd>Enter</kbd> or <kbd>Ctrl</kbd> <kbd>Enter</kbd> puts the label down and comments on the ink. |
 
-When Comments is on, every HTML page gets the page tools bootstrap, a short inline script before `</body>`. It is the same for every visitor, so the page keeps its cache headers. It loads the loader only with a hint: the `?vitehub` query, `vitehub-tools=1`, or the [Auth session marker](/docs/auth/configure#session-marker-cookie) of someone who just signed in. Without a hint, the page makes no request. With the hint, the server instead adds `<script type="module" src="/_vitehub/page/assets/loader.js?v=22">` and sends `cache-control: private, no-store`. The loader imports the overlay only for people the session route allows. With an application base such as `/portal/`, the loader and session URLs start with `/portal/_vitehub/page/`. Paths under `/_vitehub` and `/api` never get the page tools.
+When Comments is on, every HTML page gets the page tools bootstrap, a short inline script before `</body>`. It is the same for every visitor, so the page keeps its cache headers. It loads the loader only with a hint: the `?vitehub` query, `vitehub-tools=1`, or the [Auth session marker](/docs/auth/configure#session-marker-cookie) of someone who just signed in. Without a hint, the page makes no request. With the hint, the server instead adds `<script type="module" src="/_vitehub/page/assets/loader.js?v=25">` and sends `cache-control: private, no-store`. The loader imports the overlay only for people the session route allows. With an application base such as `/portal/`, the loader and session URLs start with `/portal/_vitehub/page/`. Paths under `/_vitehub` and `/api` never get the page tools.
 
 - Nitro 3 apps, including Nuxt 5, get the script from the server response.
 - A single-page app whose `index.html` Vite serves or builds gets the bootstrap in `index.html`.
@@ -751,7 +775,7 @@ ViteHub registers these routes below the part of the base that Nitro does not ad
 
 A prerendered site needs no extra route. Its pages have the bootstrap, so a Nuxt app on Cloudflare Workers can serve them as static assets, without `assets.run_worker_first`. Only the session route and Comments API run in the Worker.
 
-A thread link, `<page>?comment=<n>`, also loads the page tools, opens Comments, and opens that thread, even when resolved. `onMention` gets this link.
+A thread link, `<page>?comment=<n>`, also loads the page tools, opens Comments, and opens that thread, even when resolved. When the thread is open, the overlay removes `?comment` from the address. `onMention` gets this link.
 
 The overlay is a custom element with a shadow root, so your CSS and its CSS stay apart. It uses the Console's comment parts from [`@vite-hub/ui`](/docs/ui/comments): pins, threads, the composer with `@` mentions and files, and `CommentPanel` as the thread list. Files go through the `comments.upload` checks, so they need Blob or `storeAttachment`.
 
@@ -859,7 +883,7 @@ App mentions and thread numbers stay plain text on GitHub: `@ada` does not notif
 
 ## Triage in the Console
 
-The Comments section of the [Console](/docs/console) lists the 500 threads with the newest activity, open first: first comment, page, author, replies, status, and last activity. Select a thread to read its comments, with the page context below. **Open on page** opens its `?vitehub=comments#comment-<id>` link in a new tab. Reply and resolve on the page, where the context is.
+The Comments section of the [Console](/docs/console) lists the 500 threads with the newest activity, open first: first comment, page, author, replies, status, and last activity. Select a thread to read its comments, with the page context below. **Open on page** opens its `?comment=<n>` link in a new tab. Reply and resolve on the page, where the context is.
 
 `vitehub inspect` lists the Comments route, the `comments` Realtime Definition when presence runs, and the tables in the Database.
 
@@ -867,12 +891,26 @@ The Comments section of the [Console](/docs/console) lists the 500 threads with 
 
 Connect the Agent to the [ViteHub MCP](/docs/console/mcp) of the Console. It runs the Comments operations of your app, such as `comments.threads` and `comments.reply`: it lists open threads, reads their page context and source files, and changes the code. Then it resolves every thread that it handled with one `comments.resolve` call, each with a reply that says what changed, such as the commit or a link, so the threads leave the page. It acts as you, and `authorize` applies to each call. The `page` filter takes a path such as `/pricing` or a full URL of the page. When `authorize` hides threads, the list says how many and why, and `hidden` counts them.
 
-A Console team member who opens the app through Site access sees **Copy prompt** when the page has open threads and their Console MCP access allows `comments.get`. The prompt identifies the linked app and team and names the exact threads in the pill. It asks the Agent to resolve them only if the member's MCP access allows `comments.resolve`; otherwise the Agent reports the fixes for the member to review. Site access guests do not see the button. Build the same text with `commentsAgentPrompt({ url, threadIds, mcp, project, resolve })` from `vite-hub/comments/client`, where `project` is the linked app's `{ id, teamId, url }`.
+Each open thread has **Open in T3 Code** and **Copy** in its header. **All comments** opens the list in a window that follows the light or dark theme of the page. Under the window's title, one row holds the **Open** and **Resolved** filters, **Copy prompt**, and **Open in T3 Code**. In a narrow window, **Open in T3 Code** shows only its icon. **Copy** and **Open in T3 Code** give the same prompt: the page URL, the text and replies of each thread, the element, the version, and the URLs of its files. Every person who may read the comments gets them. When the person is a Console team member whose MCP access allows `comments.get`, the prompt also tells the Agent to check the linked app and team and read the threads through the ViteHub MCP. It asks the Agent to resolve them only if that access allows `comments.resolve`. For other people, it asks the Agent to report what it changed.
+
+**Copy prompt** in the pill and in the list copies the same text, for all the open threads of the page. For a Console team member with that MCP access, it copies a short prompt instead of the thread text:
+
+```txt
+I left 2 comments on https://docs.acme.dev/pricing
+In the ViteHub Console, open app "Acme Docs" (docs.acme.dev) through the ViteHub MCP (https://console.vitehub.dev/mcp/account): find it with list_apps (id: prj_1, team team_1; if it is missing, ask me to switch team), then call read_operation with the app id, operation "comments.get", and input { threadId } for each ID in ["thr_1","thr_2"].
+Fix each comment, then resolve it with run_operation, the app id, operation "comments.resolve", and input { threadId, reply }. Say what you changed in the reply.
+```
+
+The app name is the label of the app in the Console, else the name that the app reports. Without a name, the prompt uses the domain. Other people get the full text, as **Copy** gives for one thread. Build the text with `commentsPagePrompt({ url, threads, agent })` from `@vite-hub/comments/client`.
+
+**Open in T3 Code** opens `https://app.t3.codes/new` with the prompt, and with `repo=owner/name` when Comments knows the GitHub repository of the app: `forge.repository`, else the repository of the build. On a Hosted Comments site, add `data-vitehub-repo="owner/name"` to the script tag. A link is at most 8,000 characters. A long prompt keeps its steps: first its messages and anchors get shorter, then each thread keeps only its ID and a short title. With MCP access, the link can keep just the IDs and instructions. If the link still does not fit, use **Copy** or **Copy prompt**. Build the full text with `commentsAgentPrompt({ url, threads, agent })` and the link with `commentsT3CodeLink(input, repository)` from `@vite-hub/comments/client`. The link function returns `undefined` when no link fits. `agent` is `{ mcp, project, resolve }`, where `project` is the linked app's `{ id, teamId, url, name? }`.
 
 ```txt [Prompt]
-Fix the 2 open ViteHub comments on https://app.example.com/portal/pricing
-In the ViteHub MCP (https://console.vitehub.dev/mcp/account), use list_apps to verify team team-1 and app https://app.example.com/portal (id: app-1). If the team is different, ask me to switch to that team in the Console; if the app is missing, ask me to check the link. Only after both match, call read_operation with the app id, operation "comments.get", and input { threadId } for each ID in ["thread-1","thread-2"].
-After each fix, use run_operation with the app id, operation "comments.resolve", and input { threadId, reply }. In the reply, say what changed.
+Fix this comment on https://app.example.com/portal/pricing
+"The title wraps on a phone. Keep it on one line." — Max, on main > h1 (version 4)
+Files: https://app.example.com/_vitehub/comments/files/f_8k2
+In the ViteHub MCP (https://console.vitehub.dev/mcp/account), use list_apps to verify team team-1 and app https://app.example.com/portal (id: app-1). If the team is different, ask me to switch to that team in the Console; if the app is missing, ask me to check the link. Only after both match, call read_operation with the app id, operation "comments.get", and input { threadId } for thread thread-1.
+When the fix is live, use run_operation with the app id, operation "comments.resolve", and input { threadId, reply }. In the reply, say what you changed.
 ```
 
 To hand the comments over without a paste, turn on [Send](/docs/comments/send): it posts them to your Agent's thread through a signed webhook.

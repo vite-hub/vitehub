@@ -35,7 +35,7 @@ export async function serveComments(options: DefineCommentsOptions = {}, handler
 }
 
 /** A pill segment and the page tools context that the loader gives the Comments tool. */
-export function pageTools(options: { open?: boolean } = {}) {
+export function pageTools(options: { open?: boolean, linked?: boolean } = {}) {
   const pill = document.createElement("vitehub-pill")
   const bar = document.createElement("vitehub-tool")
   bar.slot = "comments"
@@ -47,7 +47,8 @@ export function pageTools(options: { open?: boolean } = {}) {
     tool: { id: "comments", label: "Comments", icon: "i-lucide-message-square-text", script: "/overlay.js" },
     bar,
     signal: controller.signal,
-    open: options.open ?? false,
+    open: options.open ?? options.linked ?? false,
+    linked: options.linked ?? false,
     exit: vi.fn(),
     onOpen: vi.fn(),
     beforeExit: vi.fn(),
@@ -56,7 +57,7 @@ export function pageTools(options: { open?: boolean } = {}) {
     createWindow: vi.fn(() => {
       windowBody = document.createElement("div")
       document.body.append(windowBody)
-      return { body: windowBody, show: vi.fn(), hide: vi.fn(), destroy: vi.fn() }
+      return { body: windowBody, show: vi.fn(), hide: vi.fn(), destroy: vi.fn(), syncColorScheme: vi.fn() }
     }),
   }
   return {
@@ -96,6 +97,13 @@ export async function openList(bar: HTMLElement) {
   if (!tool(bar, "All comments on this page")) tool(bar, "Comment on the page (C)")!.click()
   await vi.waitFor(() => expect(tool(bar, "All comments on this page")).not.toBeNull())
   tool(bar, "All comments on this page")!.click()
+}
+
+export async function wholePage(bar: HTMLElement, root: ParentNode = document.querySelector("vitehub-comments")!.shadowRoot!) {
+  const trigger = () => root.querySelector<HTMLButtonElement>('[data-slot="comment-page-island-trigger"]')
+  if (!tool(bar, "Stop commenting (C)")) tool(bar, "Comment on the page (C)")!.click()
+  await vi.waitFor(() => expect(trigger()).not.toBeNull())
+  trigger()!.click()
 }
 
 /** Types into a composer textarea the way a person does: the value, the caret, then `input`. Vue renders before the next key. */

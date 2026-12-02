@@ -1,7 +1,8 @@
-import { agentJournalStateUrl, defaultDatabaseD1Binding, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
+import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
 import { applyCacheStorage, resolveCacheStorage, type CacheOptions } from "./cache-storage.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { invariant } from "@vite-hub/internal/invariant"
+import { isPlainObject } from "@vite-hub/internal/object"
 import { basename, dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -11,9 +12,10 @@ import { defaultServerConditions, loadEnv } from "vite"
 
 import type { HubCommentsOptions } from "@vite-hub/comments/vite"
 import { describeServerEnv } from "@vite-hub/env/server"
-import { hubEnv } from "@vite-hub/env/vite"
+import { deploymentServerEnvRegistry, hubEnv } from "@vite-hub/env/vite"
 import { hubBundle } from "@vite-hub/bundle/vite"
 import { hubSource } from "@vite-hub/source/vite"
+import { parsePublicOrigin } from "@vite-hub/runtime/internal/public-url"
 import { viteHubHintsPlugin } from "@vite-hub/internal/hints"
 import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { collapseWranglerConfigFile, defaultCloudflareCompatibilityDate } from "@vite-hub/internal/build/cloudflare"
@@ -21,22 +23,23 @@ import { collectDeploymentEnv, describeDeploymentPlanOutput, finalizeDeploymentP
 import type { DeploymentDeployManifest, DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
 import { denoServerPackagesPlugin, finalizeDenoDeploymentOutput, type DenoServerPackages } from "@vite-hub/internal/build/deno-runtime-packages"
 import { nitroCacheBypass } from "@vite-hub/internal/build/nitro-cache-bypass"
-import { createNativePackageLoading, createNoExternalAddition, generatedViteHubWatchIgnoredAddition, getDeploymentHost, isProductionBuild, isServerEnvironment, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, setResolvedFeatureOptions, VITEHUB_DEPLOYMENT_HOST, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, workerdDependencyConfig, type ViteHubProviderImportContributor } from "@vite-hub/internal/build/vite"
+import { cloudflareResourceScope, createNativePackageLoading, createNoExternalAddition, generatedViteHubWatchIgnoredAddition, getDeploymentHost, getResolvedFeatureOptions, isProductionBuild, isServerEnvironment, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, setResolvedFeatureOptions, VITEHUB_DEPLOYMENT_HOST, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, workerdDependencyConfig, type ViteHubProviderImportContributor } from "@vite-hub/internal/build/vite"
 import type { ViteHubCliContributingPlugin } from "@vite-hub/internal/cli"
 import { findProviderHostConflict, hostFromNitroPreset, normalizeNitroPreset, resolveBuildHost, resolveDeploymentPlan } from "@vite-hub/internal/deployment"
 import { formatDiagnostic } from "nostics"
 
 import { viteHubTypesPlugin } from "./internal/types.ts"
-import { assertEmailBuildDriver, assertFeatureSupported, assertHostService, defaultEmailDriver } from "./internal/feature-support.ts"
+import { assertEmailBuildDriver, assertHostService, browserProviderWarning, defaultEmailDriver } from "./internal/feature-support.ts"
 import type { HostSelectedService } from "./internal/feature-support.ts"
 import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPackageInstalled, isPackageInstalledInApp, optionalFeaturePackages, requireOptionalOwner } from "./internal/optional-owners.ts"
 import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
-import { featureOptionsResolved, withCmsPresetPlugins } from "./internal/cms-preset-features.ts"
+import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsPresetPlugins } from "./internal/cms-preset-features.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
-import { assertNoRemovedViteHubOptions } from "./removed-options.ts"
+import { assertViteHubOptions } from "./removed-options.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { disabledRedisDriver, disabledUpstashDriver, hasRedisStore, hasUpstashStore, redisDriverSpecifier, upstashDriverSpecifier } from "./internal/kv-runtime.ts"
 import { generatedModules } from "./internal/generated-modules.ts"
+import { readLinkedProject } from "./internal/linked-project.ts"
 import { agentChannelEnvPlugin } from "./agent-channel-env.ts"
 import { agentInvocationsVitePlugin } from "./agent-invocations-vite.ts"
 import { devDefinesVitePlugin } from "./dev-defines-vite.ts"
@@ -44,13 +47,15 @@ import { vitestInlinePlugin } from "./vitest-inline.ts"
 import { cloudflareNodeDevPlugin } from "./cloudflare-node-dev.ts"
 import { miniflareDevEnvPlugin } from "./miniflare-dev-env.ts"
 import { forgeBuildCheckPlugin } from "./internal/forge-build-check.ts"
+import { forgeServerEnvPlugin } from "./internal/forge-server-env.ts"
 import { drizzleBuildCheckPlugin } from "./internal/drizzle-build-check.ts"
-import { errorLogVitePlugin } from "./error-log-vite.ts"
+import { errorLogVitePlugin, resultErrorVitePlugin } from "./error-log-vite.ts"
 import { evlogBridgeVitePlugin } from "./evlog-bridge-vite.ts"
 import { defaultHealthRoute, healthVitePlugin, type HealthOptions } from "./health-vite.ts"
 import { resolveDeployManifest, writeIndexNowKeyFile, type DeployOptions } from "./deploy-options.ts"
 import { viteHubSeoPlugin, type SeoOptions } from "./seo/vite.ts"
-import { requestPolicyVitePlugin, type SameOriginWritesOptions } from "./request-policy-vite.ts"
+import { envStartCheckVitePlugin } from "./env-start-check-vite.ts"
+import { requestPolicyVitePlugin, trustProxyEnvPlugin, type SameOriginWritesOptions } from "./request-policy-vite.ts"
 import { resolveSecurityPolicy, type SecurityOptions } from "./security-vite.ts"
 import { redirectsVitePlugin, resolveRedirectsPolicy, type RedirectsOptions } from "./redirects-vite.ts"
 import { staleChunkReloadVitePlugin } from "./stale-chunk-reload.ts"
@@ -61,7 +66,7 @@ import { cloudflareShSyntaxPlugin } from "./cloudflare-sh-syntax.ts"
 import { cloudflareRedirectsFileVitePlugin } from "./cloudflare-redirects-vite.ts"
 import { cloudflareEntryExportsModule } from "./cloudflare-entry-exports.ts"
 import { unavailableServicesPlugin } from "./unavailable-services.ts"
-import { operationsCheckPlugin } from "./operations-check.ts"
+import { appOperationsPlugin } from "./app-operations.ts"
 import { setupDevPlugin } from "./setup-dev.ts"
 import { consoleDeploymentEnv, consoleInvocationRootPlugin, consoleVitePlugin, resolveConsoleOptions, type ConsoleOptions } from "./console/vite.ts"
 import { cloudflareExportConditions, type ViteHubHost } from "./deployment.ts"
@@ -75,6 +80,7 @@ import { viteHubTaskPlugin } from "./task/vite.ts"
 import { viteHubCachePlugin } from "./cache/vite.ts"
 import { viteHubServedSkillsPlugin } from "./skills/vite.ts"
 import { viteHubDurabilityPlugin } from "./durability/vite.ts"
+import { viteHubEventLoopPlugin, type EventLoopWarningOptions } from "./event-loop-vite.ts"
 import { browserErrorsVitePlugin } from "./browser-errors-vite.ts"
 import { logsVitePlugin } from "./logs-vite.ts"
 import { observabilityVitePlugin, type LogsOptions, type ObservabilityOptions } from "./observability-vite.ts"
@@ -105,7 +111,7 @@ import type { WebContainerOptions } from "@vite-hub/web-container/vite"
 import type { WorkflowOptions } from "@vite-hub/workflow"
 import type { WorkspaceOptions } from "@vite-hub/workspace"
 import type { I18nOptions } from "@vite-hub/i18n"
-import type { PublicUrlConfig } from "@vite-hub/runtime"
+import type { Duration, PublicUrlConfig } from "@vite-hub/runtime"
 import type { QueueOptions } from "@vite-hub/queue"
 import type { Plugin, PluginOption, ResolvedConfig, UserConfig } from "vite"
 import type { DoctorPluginApi } from "vite-doctor/extension"
@@ -117,6 +123,7 @@ export type { ConsoleOptions } from "./console/vite.ts"
 export type { RedirectsOptions } from "./redirects-vite.ts"
 export type { LogsOptions, ObservabilityEvlogOptions, ObservabilityOptions } from "./observability-vite.ts"
 export type { HealthOptions } from "./health-vite.ts"
+export type { EventLoopWarningOptions } from "./event-loop-vite.ts"
 export type { DeployOptions } from "./deploy-options.ts"
 export type { SeoOptions } from "./seo/vite.ts"
 export type { SameOriginWritesOptions } from "./request-policy-vite.ts"
@@ -345,6 +352,7 @@ const frameworkDependencyIds = [/^[^./\0]/, new RegExp(`^${escapeRegExp(fileURLT
 const blobImports = new RegExp(`^(?:${["vite-hub/blob", frameworkProviderImportAliases["vite-hub/blob"]].filter(id => id !== undefined).map(escapeRegExp).join("|")})$`)
 const disabledWorkspaceBlobId = "\0vite-hub/workspace-blob-disabled"
 const blobUnavailableMessage = "[vitehub] Blob is unavailable for this host. Configure an explicit Blob store before using Blob APIs or Agent Capabilities."
+const devRpcRuntimeSections: ReadonlySet<string> = new Set(["agents", "env", "schedules"])
 
 function workspaceStoreEntry() {
   return isPackageInstalled("@vite-hub/workspace") ? fileURLToPath(import.meta.resolve("@vite-hub/workspace/blob-database")).replace(/\\/g, "/") : undefined
@@ -518,6 +526,12 @@ export interface ViteHubNodeOptions {
    * `VITEHUB_INSTANCES` overrides it when the server starts. Default: 1.
    */
   instances?: number
+  /**
+   * Logs when the event loop stops running for `afterMs`, such as on a synchronous call to a stalled disk: while it is
+   * blocked, with the state of the main thread on Linux, and again when it runs. `false` turns it off. Default: on,
+   * after 10 000 ms. The dev server never logs it.
+   */
+  eventLoopWarning?: false | EventLoopWarningOptions
 }
 
 export interface ViteHubOptions {
@@ -537,8 +551,10 @@ export interface ViteHubOptions {
   /**
    * Public origin of the deployed application, such as `https://agents.example.com`.
    * Console links, GitHub activity links, telemetry session links, the Auth base URL, and Connections OAuth callbacks use it.
-   * A function receives each discovered Agent name. Builds only; `vite dev` uses the request origin.
-   * Server code reads it with `resolvePublicUrl()` from `vite-hub/runtime`. A string is also the default `--url` of
+   * A function receives each discovered Agent name. Builds only; `vite dev` uses the request origin. When the build
+   * sets none, the server reads `VITEHUB_PUBLIC_URL` when it runs, so one build, such as a Docker image, serves any URL.
+   * Server code reads it with `resolvePublicUrl()` from `vite-hub/runtime`. Outside a request, it can fall back to
+   * `VERCEL_URL` in production and preview deployments. A string is also the default `--url` of
    * `vitehub channels sync` and `channels history`, and on the `cloudflare` host it adds the custom-domain route
    * unless the app configures Worker routing.
    */
@@ -556,7 +572,8 @@ export interface ViteHubOptions {
    * the first `X-Forwarded-Proto` value is `https` and the server sees `http:`, the request URL becomes `https:` before
    * any middleware or route runs, so URLs built from the request start with `https://`. On the Node host only, the client
    * address becomes the last `X-Forwarded-For` value, which the proxy adds. It never reads `X-Forwarded-Host`.
-   * Turn it on only when a proxy that you run sets the trusted headers. Default: `false`.
+   * Turn it on only when a proxy that you run sets the trusted headers. Set `VITEHUB_TRUST_PROXY=1` on the server, such
+   * as with `docker run -e`, to turn it on for one deployment without a rebuild. Default: `false`.
    */
   trustProxy?: boolean
   /**
@@ -698,11 +715,12 @@ export interface ViteHubOptions {
    */
   docker?: boolean
   /**
-   * Sandbox Tasks in `server/sandbox-tasks/` and `*.sandbox-task.ts` files. Each run starts an isolated Cloudflare or
-   * Vercel Sandbox. `true` uses the Sandbox of the host. An object sets the driver options, such as
-   * `{ driver: "cloudflare", keepAlive: true, migrationTag: "v2" }` or `{ driver: "vercel", networkPolicy: "deny-all" }`.
-   * `driver: "vercel"` also works on hosts without a Sandbox, such as `node`, with Vercel credentials. `vite dev` runs
-   * each task as a local process with no isolation; `remote: true` uses the provider's Sandbox in dev too.
+   * Sandbox Tasks in `server/sandbox-tasks/` and `*.sandbox-task.ts` files. Each run starts an isolated Sandbox:
+   * Cloudflare Sandbox on `cloudflare`, Vercel Sandbox on `vercel`, and a Docker container on `node`. `true` uses the
+   * Sandbox of the host. An object sets the driver options, such as `{ driver: "cloudflare", keepAlive: true }`,
+   * `{ driver: "vercel", networkPolicy: "deny-all" }`, or `{ driver: "container", image: "node:24-bookworm" }`.
+   * `driver: "vercel"` also works on `node` and `netlify` with Vercel credentials. `vite dev` runs each task in a local
+   * Docker container on every host; `remote: true` uses the host's Sandbox in dev too.
    */
   sandboxTask?: boolean | ViteHubSandboxTaskOptions
   schedule?: boolean | ScheduleOptions
@@ -712,6 +730,12 @@ export interface ViteHubOptions {
    * `/robots.txt` that names it unless the app has its own. URLs start with `publicUrl`, else the request origin.
    */
   seo?: SeoOptions
+  /**
+   * Webhooks of `server/webhooks/` and member endpoints. `retention` sets how long finished deliveries stay in the
+   * Database: `{ sent: "7 days", dead: "30 days" }` by default. `sent` also covers cancelled and inbox deliveries, and
+   * `false` keeps that kind. Pending and sending deliveries always stay.
+   */
+  webhooks?: { retention?: { sent?: Duration | false, dead?: Duration | false } }
   workflow?: boolean | WorkflowOptions
   workspace?: boolean | WorkspaceOptions
 }
@@ -726,19 +750,26 @@ export type ViteHubSandboxTaskOptions = Exclude<SandboxTaskOptions, false>
  * The Sandbox driver of the app, or undefined when Sandbox Tasks are off or the host has no Sandbox. An explicit
  * `driver` wins over the host's Sandbox. Cloudflare Sandbox needs the Cloudflare host for its Container binding.
  */
-export function resolveSandboxTaskDriver(sandboxTask: ViteHubOptions["sandboxTask"], plan: DeploymentPlan): "cloudflare" | "vercel" | undefined {
+export function resolveSandboxTaskDriver(sandboxTask: ViteHubOptions["sandboxTask"], plan: DeploymentPlan): "cloudflare" | "container" | "vercel" | undefined {
   if (!sandboxTask) return
   const driver = sandboxTask === true ? undefined : sandboxTask.driver
   if (driver === "cloudflare" && plan.host !== "cloudflare") {
     throw viteHubErrorDiagnostics.VITE_HUB_SANDBOX_DRIVER_HOST_UNSUPPORTED({ message: `[vitehub] sandboxTask.driver "cloudflare" works with the "cloudflare" host only, because Cloudflare Sandbox needs the Container and Durable Object binding of a Worker. The "${plan.host}" host cannot provide them.` })
   }
+  if (driver === "container" && plan.host !== "node") {
+    throw viteHubErrorDiagnostics.VITE_HUB_SANDBOX_DRIVER_HOST_UNSUPPORTED({ message: `[vitehub] sandboxTask.driver "container" works with the "node" host only, because it starts Docker containers on the server. The "${plan.host}" host has no Docker daemon. \`vite dev\` uses Docker on every host without this option.` })
+  }
   if (driver) return driver
   return plan.services.sandbox.supported ? plan.services.sandbox.driver : undefined
 }
 
+function queueConfigObject(queue: ViteHubOptions["queue"]): Exclude<QueueOptions, false> | undefined {
+  if (queue === true || queue === false || queue === undefined) return undefined
+  return isPlainObject(queue) ? queue : undefined
+}
+
 /** The local and Postgres drivers run only on the Node host. */
-function assertNodeQueueDriver(queue: ViteHubOptions["queue"], host: ViteHubHost): void {
-  const driver = queue && queue !== true ? queue.driver : undefined
+function assertNodeQueueDriver(driver: string | undefined, host: ViteHubHost): void {
   if ((driver === "local" || driver === "postgres") && host !== "node") {
     throw viteHubErrorDiagnostics.VITE_HUB_R0141({ message: `[vitehub] queue.driver "${driver}" works with the "node" host only. The "${host}" host uses its own Queue. Remove queue.driver, or use the "node" host.` })
   }
@@ -757,10 +788,6 @@ function normalizeDeploymentName(value: string | undefined): string | undefined 
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "") || undefined
-}
-
-function cloudflareResourceScope(name: string): string {
-  return name.slice(0, 48).replace(/-+$/g, "")
 }
 
 function cloudflareR2BucketName(name: string): string {
@@ -782,7 +809,7 @@ function packageName(root?: string): string | undefined {
   }
 }
 
-function resolveDeploymentIdentity(
+export function resolveDeploymentIdentity(
   root: string | undefined,
   configuredName: string | undefined,
   workersBuildsName?: string,
@@ -806,6 +833,15 @@ function resolveDeploymentIdentity(
     name: normalizeDeploymentName(basename(resolve(process.cwd(), root || "."))) || "vitehub",
     source: "root",
   }
+}
+
+export function resolveCloudflareNames(identity: DeploymentIdentity, projectRoot: string, workersBuildsName: string | undefined): { worker: string | undefined, resourceScope: string } {
+  const worker = workersBuildsName?.trim()
+  if (worker) return { worker, resourceScope: identity.name }
+  const linked = readLinkedProject(projectRoot, "cloudflare")
+  if (!linked) return { worker: undefined, resourceScope: identity.name }
+  const linkedScope = linked.name === cloudflareResourceScope(identity.name) ? identity.name : linked.name
+  return { worker: linked.name, resourceScope: normalizeDeploymentName(linked.resourceScope ?? linkedScope) ?? identity.name }
 }
 
 function requiredCloudflareSecretNames(registry: EnvRuntimeRegistry): string[] {
@@ -834,7 +870,7 @@ function requiredCloudflareSecretNames(registry: EnvRuntimeRegistry): string[] {
 
 /** The host variable names of each env-backed Server Env declaration, for `deployment.json`. Never values. */
 function deploymentEnvEntries(registry: EnvRuntimeRegistry): DeploymentEnvEntry[] {
-  return describeServerEnv(registry).entries.flatMap(entry => entry.source === "env" && entry.names
+  return describeServerEnv(deploymentServerEnvRegistry(registry)).entries.flatMap(entry => entry.source === "env" && entry.names
     ? [{ ...(entry.path ? { path: entry.path } : {}), names: entry.names, required: entry.required, secret: entry.secret, hasDefault: entry.hasDefault }]
     : [])
 }
@@ -1072,9 +1108,9 @@ function assertNoProviderKey(options: ViteHubOptions): void {
  */
 function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { driver: "cloudflare" | "kv" | "memory", memoryFallback?: true } {
   const configured = options.rateLimit && options.rateLimit !== true ? options.rateLimit.driver : undefined
-  // Only Node has a KV store with a shared atomic increment that ViteHub selects. Cloudflare KV has none.
-  if (configured === "kv" && plan.host !== "node") {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: `[vitehub] rateLimit.driver "kv" works with the "node" host only. The "${plan.host}" host uses its own Rate Limit. Remove rateLimit.driver, or use the "node" host.` })
+  // Node and Vercel have a KV store with a shared atomic increment (Redis, Postgres, or Upstash). Cloudflare KV has none.
+  if (configured === "kv" && plan.host !== "node" && plan.host !== "vercel") {
+    throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: `[vitehub] rateLimit.driver "kv" works with the "node" and "vercel" hosts only. The "${plan.host}" host uses its own Rate Limit. Remove rateLimit.driver, or use the "node" or "vercel" host.` })
   }
   // An app that sets the driver chooses it itself, also when the host has another one.
   const explicit = explicitRateLimitDriver(options.rateLimit)
@@ -1174,7 +1210,7 @@ function deploymentPlugins(
         filter: { id: blobImports },
         handler(source) {
           if (!blobEnabled && (source === "vite-hub/blob" || source === frameworkProviderImportAliases["vite-hub/blob"])) {
-            assertHostService(plan, "blob")
+            assertHostService(plan, "blob", "vite-hub/blob")
             throw viteHubErrorDiagnostics.VITE_HUB_R0079({ message: "[vitehub] Blob is disabled but the application imports " + JSON.stringify(source) + "." })
           }
         },
@@ -1189,15 +1225,28 @@ function deploymentPlugins(
           for (const service of requestedServices) assertHostService(plan, service)
           // The dev server keeps manual runs working without a wake owner.
           if (building && plan.host === "node") assertNodeScheduleWake(options.schedule)
+          const workersBuildsName = plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined
           const identity = resolveDeploymentIdentity(
             typeof config.root === "string" ? config.root : undefined,
             options.name,
-            plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined,
+            workersBuildsName,
           )
-          const name = identity.name
-          if (requestedServices.includes("queue") && plan.services.queue.supported) {
-            const configuredQueue = options.queue && options.queue !== true ? options.queue : undefined
-            // Queue infers the Node driver from the resolved Default Database.
+          const root = resolve(config.root ?? process.cwd())
+          const projectRoot: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
+          const cloudflareNames = plan.host === "cloudflare"
+            ? resolveCloudflareNames(identity, typeof projectRoot === "string" && projectRoot ? resolve(projectRoot) : resolveViteHubProjectRoot(root), workersBuildsName)
+            : undefined
+          const name = cloudflareNames?.resourceScope ?? identity.name
+          const resolvedDatabase = getResolvedFeatureOptions<Exclude<DatabaseOptions, false> & { nuxtHostResource?: true, nuxtServerDirs?: string[] }>(config, "database")
+          const nuxtHostBinding = resolvedDatabase?.nuxtHostResource && resolvedDatabase.binding !== undefined
+          if (cloudflareNames && options.database && !nuxtHostBinding) {
+            const database = resolvedDatabase ?? (options.database === true ? {} : options.database)
+            const databaseRoot = resolve(root, database.projectRoot ?? ".")
+            const externalBindings = explicitWranglerD1Bindings(Reflect.get(config, "nitro"), readProjectWranglerConfig(root))
+            setResolvedFeatureOptions(config, "database", withCloudflareD1Default(database, name, () => usesOnlyPostgresDatabases(databaseRoot, resolvedDatabase?.nuxtServerDirs), externalBindings))
+          }
+          const configuredQueue = queueConfigObject(options.queue)
+          if (requestedServices.includes("queue") && plan.services.queue.supported && (options.queue === true || configuredQueue)) {
             const driver = configuredQueue?.driver ?? (plan.host === "node" ? undefined : plan.services.queue.driver)
             const namePrefix = configuredQueue && "namePrefix" in configuredQueue ? configuredQueue.namePrefix : undefined
             setResolvedFeatureOptions(config, "queue", {
@@ -1246,7 +1295,8 @@ function deploymentPlugins(
             if (building) nitro.modules = [...(Array.isArray(nitro.modules) ? nitro.modules : []), cloudflareEntryExportsModule]
             const cloudflare = cloneRecord(nitro.cloudflare)
             const wrangler = cloneRecord(cloudflare.wrangler)
-            if (typeof wrangler.name !== "string") wrangler.name = cloudflareResourceScope(name)
+            if (cloudflareNames?.worker) wrangler.name = cloudflareNames.worker
+            else if (typeof wrangler.name !== "string") wrangler.name = cloudflareResourceScope(name)
             // Nitro reads the project wrangler file from its root, which is the Vite root. Its keys lose to this config.
             const project = readProjectWranglerConfig(resolve(config.root ?? process.cwd()))
             // Workers keep no logs without `observability`. An explicit value in either config wins, also `enabled: false`.
@@ -1322,6 +1372,7 @@ function deploymentPlugins(
                   drainMs: agentDrainMs(options.agent),
                   ...(options.health ? { healthRoute: options.health === true ? defaultHealthRoute : options.health.route ?? defaultHealthRoute } : {}),
                   name,
+                  ...(resolveSandboxTaskDriver(options.sandboxTask, plan) === "container" ? { dockerSandbox: true } : {}),
                 }
               : undefined
             const viteRoot = resolve(config.root ?? process.cwd())
@@ -1330,7 +1381,7 @@ function deploymentPlugins(
               if (plan.host !== "cloudflare" || !options.cloudflare?.vars || !envPlugin) return []
               // Read the build environment the way the Env plugin does, so `.env.development` never applies.
               const buildEnv = { ...loadAllEnv(loadEnv, environment.mode, envPlugin.api.resolveProjectRoot(viteRoot)), ...process.env }
-              return cloudflareServerEnvVars(envPlugin.api.getServerEnvRegistry(), buildEnv)
+              return cloudflareServerEnvVars(deploymentServerEnvRegistry(envPlugin.api.getServerEnvRegistry()), buildEnv)
             }
             const deploy = resolveDeployManifest({ deploy: options.deploy, health: options.health, publicUrl: typeof options.publicUrl === "string" ? normalizePublicUrl(options.publicUrl) : undefined })
             if (deploy?.indexNow) {
@@ -1506,14 +1557,9 @@ function hostBlobOptions(
 }
 
 function normalizePublicUrl(value: string): string {
-  const url = URL.canParse(value) ? new URL(value) : undefined
-  // WHATWG URL parsing drops empty userinfo, so inspect the original authority
-  // to reject credential syntax such as `https://@host` as well.
-  const authority = value.trim().match(/^[a-z][a-z\d+.-]*:\/\/([^/?#]*)/i)?.[1]
-  if (!url || !["http:", "https:"].includes(url.protocol) || url.pathname !== "/" || url.search || url.hash || url.username || url.password || authority?.includes("@")) {
-    throw viteHubErrorDiagnostics.VITE_HUB_PUBLIC_URL_INVALID({ value: JSON.stringify(value) })
-  }
-  return url.origin
+  const origin = parsePublicOrigin(value)
+  if (!origin) throw viteHubErrorDiagnostics.VITE_HUB_PUBLIC_URL_INVALID({ value: JSON.stringify(value) })
+  return origin
 }
 
 const addRuntimeNoExternal = createNoExternalAddition("@vite-hub/runtime")
@@ -1526,10 +1572,12 @@ function publicUrlPlugin(publicUrl: ViteHubOptions["publicUrl"], signedConsole: 
     // `channels sync` and `channels history` use one public origin as their default `--url`.
     ...(typeof publicUrl === "string" ? { vitehub: { cli: () => ({ namespaces: [], publicUrl: normalizePublicUrl(publicUrl) }) } } : {}),
     config(config, { command }) {
-      // Signed Node requests need a configured deployment origin in development too.
-      if (publicUrl === undefined || (command !== "build" && !signedConsole)) return
+      // A development server uses the request origin, never `VITEHUB_PUBLIC_URL`, unless a signed Console needs the configured one.
+      const development = command !== "build"
+      if (publicUrl === undefined && !development) return
       let resolved: PublicUrlConfig
-      if (typeof publicUrl === "function") {
+      if (publicUrl === undefined || (development && !signedConsole)) resolved = {}
+      else if (typeof publicUrl === "function") {
         const root = resolveViteHubProjectRoot(config.root ?? process.cwd())
         // SAFETY: ViteHub hosts add this private server-directory symbol before plugins read the config.
         const serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
@@ -1589,6 +1637,12 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   // the one enabled by Connections) are provisioned and bound like explicit
   // D1 configurations.
   if (plan.host === "cloudflare" && options.database === true) options = { ...options, database: { driver: "cloudflare" } }
+  if (plan.host === "vercel" && options.rateLimit && !explicitRateLimitDriver(options.rateLimit)) {
+    if (options.kv === false) {
+      throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: "[vitehub] Rate Limit on the \"vercel\" host counts in KV, but kv is false. Remove kv: false, or set rateLimit.driver to \"memory\" for counts in one function instance only." })
+    }
+    if (!options.kv) options = { ...options, kv: true }
+  }
   if (options.agent && options.agent !== true && options.agent.runtime === "deno" && plan.host === "deno") {
     throw viteHubErrorDiagnostics.VITE_HUB_R0087({ message: "[vitehub] The \"deno\" host cannot deploy the Agent Deno runtime because its generated server is outside the deployed Nitro entrypoint. Use the host's Nitro runtime or compose an explicit Deno Agent deployment." })
   }
@@ -1603,12 +1657,14 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       throw viteHubErrorDiagnostics.VITE_HUB_R0132({ message: "[vitehub] agent.invocations requires Nitro-hosted Agents. Netlify and Deno Agent output are not supported. Set agent.invocations to false and configure invocations on each Agent Definition." })
     }
   }
-  assertFeatureSupported("browser", plan.host, options)
+  const browserWarning = browserProviderWarning(plan.host, options.browser)
+  if (browserWarning) console.warn(formatDiagnostic(browserWarning))
   const sandboxTaskDriver = resolveSandboxTaskDriver(options.sandboxTask, plan)
   const sandboxTaskEnabled = sandboxTaskDriver !== undefined
   const blobEnabled = Boolean(options.blob) && (plan.services.blob.supported || hasExplicitBlobStore(options.blob))
-  const configuredQueue = options.queue && options.queue !== true ? options.queue : undefined
-  assertNodeQueueDriver(options.queue, plan.host)
+  const queueEnabled = options.queue !== undefined && options.queue !== false
+  const configuredQueue = queueConfigObject(options.queue)
+  assertNodeQueueDriver(configuredQueue?.driver, plan.host)
   const observability = options.observability === true ? {} : options.observability || undefined
   const { browserErrors, ...observabilityOptions } = observability ?? {}
   const logs = options.logs === true ? {} : options.logs || undefined
@@ -1631,7 +1687,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ["i18n", options.i18n],
     // `cache: { driver: "kv" }` stores the cache in KV.
     ["kv", options.kv || (options.cache && options.cache !== true && options.cache.driver === "kv")],
-    ["queue", options.queue && plan.services.queue.supported],
+    ["queue", queueEnabled && plan.services.queue.supported],
     ["rateLimit", options.rateLimit],
     ["mcp", options.mcp],
     ["realtime", options.realtime],
@@ -1655,7 +1711,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   const plugins: unknown[] = [doctorPlugin(), viteHubHintsPlugin(), ...markdownTemplateVite ? [markdownTemplateVite.hubMarkdownTemplate()] : []]
   const requestedServices: HostSelectedService[] = []
   if (options.blob !== undefined && options.blob !== false && !hasExplicitBlobStore(options.blob)) requestedServices.push("blob")
-  if (options.queue) requestedServices.push("queue")
+  if (queueEnabled) requestedServices.push("queue")
   // An app that sets `rateLimit.driver` chooses the driver itself, so the host does not need to provide one.
   if (options.rateLimit && !explicitRateLimitDriver(options.rateLimit)) requestedServices.push("rateLimit")
   // The host selects the Sandbox, unless an explicit driver is not the host's own, such as Vercel Sandbox on Node.
@@ -1682,14 +1738,8 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
           ...options.env?.runtimeImports,
         },
       })
+  if (envPlugin) plugins.push(trustProxyEnvPlugin())
   if (options.agent && envPlugin) {
-    // Read the root and declarations after ordinary config hooks. The pre plugin's
-    // post config hook declares Channel Env before this registry hook runs.
-    const configHook = envPlugin.config
-    if (configHook) envPlugin.config = {
-      order: "post",
-      handler: "handler" in configHook ? configHook.handler : configHook,
-    }
     plugins.push(agentChannelEnvPlugin({ simulate: typeof options.agent === "object" && options.agent.channels?.simulate === true }))
   }
   plugins.push(...deploymentPlugins(plan, requestedServices, blobEnabled, manifestServices, options, envPlugin))
@@ -1701,6 +1751,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (plan.host === "cloudflare") plugins.push(cloudflareNodeDevPlugin())
   plugins.push(miniflareDevEnvPlugin())
   plugins.push(drizzleBuildCheckPlugin(), forgeBuildCheckPlugin())
+  if (envPlugin) plugins.push(forgeServerEnvPlugin())
   const providerImportAliases: Record<string, string> = {}
   const configuredKV = options.kv && options.kv !== true ? options.kv : undefined
   // hubKV() gets the preset only when `kv` is enabled; through the cache alone, it infers the host from env.
@@ -1736,9 +1787,10 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (logs) plugins.push(logsVitePlugin(logs))
   if (browserErrors) plugins.push(browserErrorsVitePlugin())
   if (!evlogRegistered || observabilityOptions.evlog?.enabled === false) plugins.push(errorLogVitePlugin())
+  plugins.push(resultErrorVitePlugin())
   plugins.push(evlogBridgeVitePlugin())
   const security = resolveSecurityPolicy(options.security)
-  if (options.trustProxy || options.sameOriginWrites || security) plugins.push(requestPolicyVitePlugin(host, options, security))
+  plugins.push(requestPolicyVitePlugin(host, options, security))
   if (options.health) {
     const resolvedKV = options.kv && kvVite ? kvVite.resolveKVViteConfig(configuredKV, { hosting: kvHosting }).kv : false
     plugins.push(healthVitePlugin(options.health === true ? {} : options.health, {
@@ -1747,7 +1799,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       blob: blobStoreNames,
     }))
   }
-  if (envPlugin) plugins.push(envPlugin)
+  if (envPlugin) plugins.push(envStartCheckVitePlugin(plan.host, () => envPlugin.api.getServerEnvRegistry()))
   const redirects = resolveRedirectsPolicy(options.redirects)
   if (redirects) plugins.push(redirectsVitePlugin(redirects))
   if (options.webContainer) plugins.push(requireOptionalOwner(ownerModules.webContainerVite, "webContainer").webContainerVitePlugin(options.webContainer))
@@ -1770,7 +1822,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   } satisfies Record<string, false | string>
 
   plugins.push(setupDevPlugin())
-  plugins.push(operationsCheckPlugin())
+  plugins.push(appOperationsPlugin())
   if (configuredConsole || devOperationsOnly) {
     const invocationRootState = {}
     const consolePlugin = consoleVitePlugin({
@@ -1819,9 +1871,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       workspaceDiscoveryRoot: options.workspace && options.workspace !== true ? options.workspace.projectRoot : undefined,
       invocationRootState,
       operationSections: devOperationsOnly ? consoleSections : undefined,
-      // The dev-only RPC lists no sections, so it starts no Agent journal or other Console state.
-      // Schedules is the exception: `vitehub schedule run` runs only the manual Schedules that its section installs.
-      sections: devOperationsOnly ? consoleSections.filter(section => section === "schedules") : consoleSections,
+      sections: devOperationsOnly ? consoleSections.filter(section => devRpcRuntimeSections.has(section)) : consoleSections,
     })
     if (devOperationsOnly) consolePlugin.apply = "serve"
     plugins.push(consolePlugin)
@@ -1833,6 +1883,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       // `true` comes from `server/auth.ts`. `hubAuth()` fails for the removed object form with its move fix.
       options.auth === true ? undefined : options.auth,
       {
+        databaseDisabled: options.database === false,
         importBase: "vite-hub/auth",
       },
     ))
@@ -1851,18 +1902,19 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     // The generated plugin installs the journal, with the Console on or off, so the Console only reads it.
     const { invocations: _invocations, ...agentOptions } = options.agent === true ? {} : options.agent
     if (defaultInvocations !== false || options.database) {
-      plugins.push(agentInvocationsVitePlugin({
+      plugins.push(afterApplicationConfig(agentInvocationsVitePlugin({
         database: Boolean(options.database),
         default: defaultInvocations,
         host: plan.host,
-        resolveD1Binding: (root, serverDirs) => defaultDatabaseD1Binding(plan.host, options.database, { implicitDefault: true, root, serverDirs }),
+        resolveD1Binding: (config, root, serverDirs) => defaultDatabaseD1Binding(plan.host, getResolvedFeatureOptions(config, "database") ?? options.database, { implicitDefault: true, root, serverDirs }),
         stateUrl: agentJournalStateUrl(options),
-      }))
+      })))
     }
     plugins.push(requireOptionalOwner(ownerModules.agentVite, "agent").hubAgent({
       ...agentOptions,
       channelProjectRoot: typeof options.channels === "object" ? options.channels.projectRoot : undefined,
       kvImport: "vite-hub/kv",
+      postgresStateDatabase: plan.host === "node" && Boolean(options.database),
       processDiscordGateway: plan.host === "node",
       providerImportAliases,
       runtimeCapabilityImports: {
@@ -1904,10 +1956,11 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     plugins.push(requireOptionalOwner(kvVite, "kv").hubKV(configuredKV, { ...(kvHosting ? { hosting: kvHosting } : {}), databaseImport: "@vite-hub/database/runtime/registry" }))
   }
   else if (kvVite) plugins.push(kvVite.hubKVOptionalPeerResolver())
-  if (options.queue && plan.services.queue.supported) {
+  if (queueEnabled && plan.services.queue.supported) {
     const driver = configuredQueue?.driver ?? (plan.host === "node" ? undefined : plan.services.queue.driver)
-    // SAFETY: The driver is the host's Queue driver or the app's own `queue.driver`.
-    plugins.push(afterApplicationConfig(requireOptionalOwner(queueVite, "queue").hubQueue({ ...configuredQueue, ...(driver ? { driver } : {}) } as QueueOptions, { databaseImport: "vite-hub/database/drizzle", importBase: "vite-hub/queue" })))
+    const queueOptions = options.queue === true || configuredQueue ? { ...configuredQueue, ...(driver ? { driver } : {}) } : options.queue
+    // SAFETY: The driver is the host's Queue driver or the app's own `queue.driver`. hubQueue() rejects a value of another shape.
+    plugins.push(afterApplicationConfig(requireOptionalOwner(queueVite, "queue").hubQueue(queueOptions as QueueOptions, { databaseImport: "@vite-hub/database/runtime/registry", importBase: "vite-hub/queue" })))
   }
   if (options.i18n) {
     // SAFETY: ViteHub adds the public import path of its re-exports to the public i18n options.
@@ -1966,7 +2019,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       ...(options.name ? { namespace: options.name } : {}),
       ...(options.realtime === true ? {} : options.realtime),
       // The Postgres bus borrows the client of a Postgres Default Database.
-      databaseImport: "vite-hub/database/drizzle",
+      databaseImport: "@vite-hub/database/runtime/registry",
       importBase: "vite-hub/realtime",
       // Content edits Markdown documents live, and Comments shows who is on a page, where Realtime has a room authority.
       // Other hosts keep one Content editor at a time and show comments without presence. Agents get a room for each
@@ -1991,8 +2044,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   }
   if (options.schedule) {
     plugins.push(requireOptionalOwner(ownerModules.scheduleVite, "schedule").hubSchedule({
-      // Vercel cron jobs and Deno.cron call entries outside the Nitro server.
-      ...(plan.host === "vercel" || plan.host === "deno" ? { providerOutput: "standalone" as const } : {}),
+      ...(plan.host === "deno" ? { providerOutput: "standalone" as const } : {}),
       ...scheduleOptionsForHost(plan.host, options.schedule),
       databaseImport: "vite-hub/database",
       importBase: "vite-hub/schedule",
@@ -2023,7 +2075,10 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       assertGitHubStoreAvailable: () => assertFeaturePackages(["forge"]),
     } as WorkspaceOptions))
   }
-  if (options.seo?.sitemap || options.seo?.robots) plugins.push(viteHubSeoPlugin(options.seo, typeof options.publicUrl === "string" ? normalizePublicUrl(options.publicUrl) : undefined))
+  if (options.seo?.sitemap || options.seo?.robots) {
+    const sitemapTrailingSlash = host === "netlify" || host === "vercel" ? undefined : redirects?.trailingSlash
+    plugins.push(viteHubSeoPlugin(options.seo, typeof options.publicUrl === "string" ? normalizePublicUrl(options.publicUrl) : undefined, sitemapTrailingSlash))
+  }
   const sourcePlugin = hubSource({
     ...options.seo?.sitemap || options.seo?.robots ? { appSeo: { sitemap: Boolean(options.seo.sitemap), robots: options.seo.robots !== false } } : {},
     auth: options.auth
@@ -2061,7 +2116,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       database: "vite-hub/forms/database",
       databases: "@vite-hub/database/runtime/registry",
       email: "vite-hub/email",
-      auth: "vite-hub/auth/server",
       standard: "vite-hub/runtime",
       rateLimit: "vite-hub/rate-limit",
     },
@@ -2096,6 +2150,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (ownerModules.webhooksVite) plugins.push(ownerModules.webhooksVite.hubWebhooks({
     database: Boolean(options.database),
     queue: Boolean(options.queue) && plan.services.queue.supported,
+    retention: options.webhooks?.retention,
     imports: {
       ...options.auth ? { auth: "#vitehub/auth/server" } : {},
       runtime: "vite-hub/webhooks/runtime",
@@ -2116,15 +2171,23 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   plugins.push(viteHubServedSkillsPlugin())
   // A Node server prints where each primitive keeps its state, and fails at boot when several instances would split it.
   if (plan.host === "node") plugins.push(viteHubDurabilityPlugin(options.node))
+  if (plan.host === "node" && options.node?.eventLoopWarning !== false) plugins.push(viteHubEventLoopPlugin(options.node?.eventLoopWarning))
   // Lets request-scoped checks, such as Content preview, keep a request out of Nitro's cache.
   plugins.push(nitroCacheBypass())
   plugins.push(viteHubTypesPlugin({
-    additionalProjectRoots: options.connections && options.connections !== true && options.connections.projectRoot ? [options.connections.projectRoot] : [],
-    disabledTypeFiles: [...workflowEnabled ? [] : ["workflow.d.ts"], ...blobEnabled ? [] : ["types/blob.d.ts"]],
+    additionalProjectRoots: [options.connections, options.schedule]
+      .flatMap(feature => feature && feature !== true && feature.projectRoot ? [feature.projectRoot] : []),
+    disabledTypeFiles: [
+      ...options.agent ? [] : ["types/agents.d.ts"],
+      ...workflowEnabled ? [] : ["workflow.d.ts"],
+      ...options.schedule ? [] : ["schedule.d.ts"],
+      ...blobEnabled ? [] : ["types/blob.d.ts"],
+    ],
     prepareSources: sourcePlugin.api.prepareSources,
   }))
   // Nitro is the host output. These plugins run its config hooks after ViteHub's, whether `vitehub()` includes Nitro
   // or the app adds `nitro()` itself.
+  if (envPlugin) plugins.push(afterApplicationConfig(envPlugin))
   plugins.push(...nitroOrderPlugins())
   // SAFETY: Each branch above contributes Vite-compatible plugins or nested plugin options.
   return plugins as PluginOption[]
@@ -2135,19 +2198,23 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
  * are, because Nuxt runs its own Nitro, so it never loads `nitro/vite`.
  */
 export function viteHubPlugins(options: ViteHubOptions, reportVersionError = true): PluginOption[] {
-  assertNoRemovedViteHubOptions(options, "`vitehub()`")
+  assertViteHubOptions(options, "`vitehub()`")
   // Wrap each plugin list before the CMS preset variants switch between them, so every selected variant prints.
   const create = (resolved: ViteHubOptions) => withCmsPresetPlugins(withComments(resolved), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError)))
   // A framework integration that knows the project root, such as Nuxt, resolves the Definition features itself.
   if (featureOptionsResolved(options)) return create(options)
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
-  const rootPlugin = (validate?: () => void) => withPrintedDiagnostics(definitionFeaturesRootPlugin(options, project, validate))
+  const earlyOptions = { ...options, database: false as const }
+  const rootPlugin = (rootOptions = earlyOptions, validate?: () => void) => withPrintedDiagnostics(definitionFeaturesRootPlugin(rootOptions, project, validate))
+  const build = (configured: ViteHubOptions) => configured.auth === undefined
+    ? [...withAuthDefinitionPlugins(configured, create), rootPlugin({ ...earlyOptions, auth: false })]
+    : [...create(configured), rootPlugin()]
   try {
-    const resolved = resolveDefinitionFeatures(options, project)
-    if (resolved !== options) return [...create(resolved), rootPlugin()]
+    const resolved = resolveDefinitionFeatures(earlyOptions, project)
+    if (resolved !== earlyOptions) return build({ ...resolved, database: options.database })
   }
   catch (error) {
-    return [rootPlugin(() => { throw error })]
+    return [rootPlugin(earlyOptions, () => { throw error })]
   }
-  return [...create(options), rootPlugin()]
+  return build(options)
 }

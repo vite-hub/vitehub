@@ -47,9 +47,9 @@ export default defineAuth({
 
 When the deployment sets [`VITEHUB_SECRET`](/docs/env/app-secret), you need no Better Auth secret. Without `secret`, `secrets`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_SECRETS`, or `AUTH_SECRET`, Auth signs with `deriveSecret('vitehub:auth')`.
 
-- Auth reads `VITEHUB_SECRET` from the process environment and the request's Cloudflare bindings.
-- A configured Better Auth secret always wins.
-- With no secret at all, Better Auth uses a development default and throws in production.
+- Auth reads `VITEHUB_SECRET`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_SECRETS`, and `AUTH_SECRET` from the process environment and the request's Cloudflare bindings.
+- A configured Better Auth secret takes precedence over `VITEHUB_SECRET`.
+- Without a configured secret, Better Auth can use its development default on a development server. A production build or server fails Auth requests with `AUTH_SECRET_MISSING`, even without `NODE_ENV=production`.
 - A root secret shorter than 32 characters throws `AUTH_R0016`.
 - Rotating `VITEHUB_SECRET` signs out every session.
 
@@ -175,7 +175,7 @@ export default defineAuth(({ env, requestOrigin }) => ({
 | Callback input | Value |
 | --- | --- |
 | `env` | Typed Server Env, when the Env Vite integration is registered. `vitehub()` registers it by default. |
-| `requestOrigin` | The current request's origin. With [`advanced.trustedProxyHeaders`](#behind-a-proxy-that-ends-tls), the origin the client used. Same-origin apps need no separate auth URL variable. |
+| `requestOrigin` | The current request's origin. With [`advanced.trustedProxyHeaders`](#behind-a-proxy-that-ends-tls), the origin the client used. When `VITEHUB_PUBLIC_URL` or `vitehub({ publicUrl })` sets one public origin, that origin. Same-origin apps need no separate auth URL variable. |
 | `request` | The current request headers and URL, if there is a request. |
 
 Without a `baseURL`, Auth uses `vitehub({ publicUrl })`. It uses the request origin only when `publicUrl` is unset. When Nitro serves the app below a path, such as Nuxt `app.baseURL: '/app/'`, Auth routes and OAuth callbacks live below it, such as `/app/api/auth`. Set `baseURL` to an origin only, because Better Auth ignores `basePath` when `baseURL` has a path. Each Auth request or route guard runs the Definition callback once (twice with proxy trust, below). Each new request gets fresh options. Requests with equal options share one Better Auth instance, and all guards of one request share one session lookup. A change to a variable that the instance uses, such as `VITEHUB_SECRET`, `BETTER_AUTH_SECRET`, `VITEHUB_ADMINS`, or `VITEHUB_MEMBERS`, gives a new instance on the next request. A callback that creates plugins or adapters on each call, other than `authDatabase()`, gets a new instance on each request. Create them outside the callback when they do not depend on the request.
@@ -199,6 +199,8 @@ Turn it on only when a proxy you run sets these headers. Without one, a client c
 ::
 
 The callback first runs with the request URL's origin. If proxy trust is then on and the forwarded origin differs, they run again with that origin. If that run turns trust off, Auth drops the forwarded values and proxy trust. By default, Auth checks each request's `Origin` against the final `baseURL`.
+
+Auth keeps the `Origin` check on in dev, in tests, and in production. A `POST` that carries the session cookie, and every sign-in or sign-up `POST` that sends an `Origin`, answers `403` with `INVALID_ORIGIN` when the `Origin` is not `baseURL` or in `trustedOrigins`. Better Auth turns this check off when `TEST` or `NODE_ENV=test` is set, but Auth does not, so a server that a Vitest run starts checks the `Origin` as production does. To turn the check off, set `advanced.disableOriginCheck: true`.
 
 ## Sessions without a database
 
@@ -315,7 +317,7 @@ When a user deletes the account, this happens in order:
 | Owner | Rows that Auth deletes |
 | --- | --- |
 | [Comments](/docs/comments) | The messages of the user. A thread with no message left goes too. A thread that the user started keeps the replies of other people, without the user's name and image. A thread that the user resolved forgets who resolved it. |
-| [Forms](/docs/forms) | The submissions that the user sent while signed in. |
+| [Forms](/docs/forms/protect#what-is-stored-about-the-sender) | The submissions that the user sent while signed in. |
 | Auth | Each row of a Better Auth table with a field that references the user, and matching `apikey` rows in `deleteAccount.userApiKeyConfigIds`. An organization and its API keys stay, also when the user was its last member. |
 
 Set `deleteAccount: { userApiKeyConfigIds: ['personal'] }` if `apiKey()` uses the database and the `personal` configuration references users. Use `'default'` for an unnamed user-owned configuration. Do not list organization-owned configurations: Better Auth does not expose their ownership to Auth, and a user and an organization can have the same ID. With no IDs listed, Auth leaves API keys alone.
@@ -372,11 +374,19 @@ export default defineAuth({
 })
 ```
 
+Install Database, and Drizzle Kit to write the migration of the tables. Then generate and apply it:
+
+```bash pm
+pnpm add @vite-hub/database
+pnpm add -D drizzle-kit@1.0.0-rc.6
+```
+
 ```bash [Terminal]
 pnpm vitehub database generate
 pnpm vitehub database migrate
 ```
 
+- `authDatabase()` turns the Database on. You do not set `database` in `vitehub()`. `database: false` with `authDatabase()` fails the build with `AUTH_DATABASE_DISABLED`.
 - `authDatabase()` uses the `default` Database. For a Named Database, pass its name, such as `authDatabase('content')`. Write the call inline in `defineAuth()`, in the object or the object the callback returns, so the Vite integration can read it.
 - Keep one unconditional Database target. A callback must return one object with the inline call. Branches cannot pick another target. Other runtime options still work.
 - The tables use text IDs and references. Use Better Auth's default ID generator or a custom function that returns strings. `advanced.database.generateId` values `serial`, `uuid`, and `false` need another adapter and your own schema. `authDatabase()` rejects them with `AUTH_C0053`.
@@ -386,7 +396,29 @@ pnpm vitehub database migrate
 - Model and field remapping (`modelName`, `fields`, `fieldName`) fails with `AUTH_C0056`. Each table keeps its Better Auth key.
 - Without the tables, the adapter fails with `AUTH_R0019`. It never falls back to the in-memory store.
 
-If you upgrade an existing app and want to keep the Admin columns, add `admin()` before running `vitehub database generate`. Otherwise, the generated migration drops those columns and `vitehub database migrate` refuses to apply it by default. If you intend to drop them, review the generated SQL and follow the [data-loss migration instructions](/docs/database/configure#apply-migrations).
+If you upgrade an existing app and want to keep the Admin columns, add `admin()` before running `vitehub database generate`. Otherwise, the generated migration drops those columns and `vitehub database migrate` refuses to apply it by default. If you intend to drop them, review the generated SQL and follow the [data-loss migration instructions](/docs/database/migrations#apply-migrations).
+
+### Deploy to Cloudflare D1
+
+A Cloudflare build keeps the tables in D1, and it needs the name and the ID of the D1 database. Without a Database Definition, the `default` Database has no D1 ID, and the build fails with `DATABASE_MISSING_D1_RESOURCE`. Create the database, then name it in a Database Definition. `schema: {}` is enough when the Database has only the Auth tables:
+
+```bash [Terminal]
+pnpm wrangler d1 create app-db
+```
+
+```ts [server/databases/default.ts]
+import { defineDatabase } from 'vite-hub/database'
+
+export default defineDatabase({
+  cloudflare: {
+    databaseId: process.env.CLOUDFLARE_D1_DATABASE_ID,
+    databaseName: process.env.CLOUDFLARE_D1_DATABASE_NAME,
+  },
+  schema: {},
+})
+```
+
+Set both variables before you build. To let ViteHub create the database, set only `databaseName` and run `pnpm vitehub provision run --host cloudflare`. Then generate the migration, build, and apply it with Wrangler, as [Use Cloudflare D1](/docs/guides/cloudflare-d1#generate-and-apply-the-d1-migration) shows.
 
 ### Add fields and plugin tables
 
@@ -475,7 +507,7 @@ A manual host that turns requests into plain Web `Request` objects must call the
 
 ## Give the first admin role
 
-Set `VITEHUB_ADMINS` to the social accounts that get the admin role, separated by commas. Each entry is `<provider>:<account id>`, the pair that Better Auth stores in the `account` table:
+Set `VITEHUB_ADMINS` to the social accounts and emails that get the admin role, separated by commas. An account entry is `<provider>:<account id>`, the pair that Better Auth stores in the `account` table:
 
 ```bash [Terminal]
 VITEHUB_ADMINS=github:22072217 pnpm dev
@@ -487,11 +519,15 @@ When a listed account signs in, or is linked to a user, the user gets the first 
 
 On Cloudflare, store it as a Worker variable or secret, for example `pnpm exec wrangler secret put VITEHUB_ADMINS`. Without `admin()` in `plugins`, Auth fails with `AUTH_C0051`.
 
-`VITEHUB_ADMINS` takes no emails. An email and password sign-up does not prove that the person owns the email, so the first person to sign up with the admin's email would get the role. An email entry fails with `AUTH_C0058`, and the removed `VITEHUB_ADMIN_EMAILS` fails with `AUTH_C0057`.
+An email entry, such as `ada@example.com`, matches only a verified email. An email and password sign-up does not prove that the person owns the email, so the user gets the role when they open the verification link of [`emailVerification`](https://www.better-auth.com/docs/concepts/email#email-verification), or sign in with a provider that verified the email. Write the email without a prefix: `email:ada@example.com` fails with `AUTH_C0058`. The removed `VITEHUB_ADMIN_EMAILS` fails with `AUTH_C0057`.
+
+```bash [Terminal]
+VITEHUB_ADMINS=github:22072217,ada@example.com pnpm dev
+```
 
 ### Claim the admin role with a code
 
-An app with only email and password sign-in has no social account to list. Create a one-time claim code instead:
+An app with only email and password sign-in and no email verification has no account or verified email to list. Create a one-time claim code instead:
 
 ```bash [Terminal]
 $ vitehub auth claim
@@ -525,7 +561,7 @@ VITEHUB_MEMBERS=github:22072217,ada@example.com,@acme.com,github-org:acme pnpm d
 | `@acme.com` | Users with a verified email at this domain. Subdomains do not match. |
 | `github-org:acme` | Active members of this GitHub organization. Auth adds the `read:org` scope to the GitHub provider. |
 
-The accounts in `VITEHUB_ADMINS` and users with the admin role of `admin()` can always sign in.
+The accounts and verified emails in `VITEHUB_ADMINS` and users with the admin role of `admin()` can always sign in.
 
 - Auth refuses to create a user that no entry lets in, so a refused sign-up leaves no row. A refused request answers `403` with the code [`AUTH_NOT_MEMBER`](/docs/auth/diagnostics/auth_not_member). An OAuth sign-in redirects to its `errorCallbackURL` with `?error=AUTH_NOT_MEMBER`.
 - An email that is not verified does not count. With email and password sign-in, turn on `emailAndPassword.requireEmailVerification`, so the person signs in after they open the link.
@@ -690,7 +726,7 @@ It reads only the request URL and headers, so a Fetchable route's Request, H3's 
 - The OAuth client, which must still exist and be enabled.
 - The session, when the token names one in `sid`. It must still exist and be unexpired, so sign-out ends access. A token with the `offline_access` scope skips this: the person allowed access while signed out, and the client keeps it until its refresh token expires or the client is disabled or deleted.
 
-A token opens only the resource at the request's origin and path. To accept it on the app API too, call [`requireCaller(event)`](/docs/auth/server-api#tell-a-person-from-an-agent) there: it accepts a session or a token. `resource` takes one resource or a list. Errors are `AUTH_MCP_TOKEN_MISSING` and `AUTH_MCP_TOKEN_INVALID`. See [Limits and errors](/docs/auth/limits-and-errors#auth_mcp_token_missing).
+A token opens only the resource at the request's origin and path. With [`advanced.trustedProxyHeaders`](#behind-a-proxy-that-ends-tls), the origin is the forwarded one, for this check and for `serveMcpOAuthDiscovery()`, as for `requireCaller()`. To accept it on the app API too, call [`requireCaller(event)`](/docs/auth/server-api#tell-a-person-from-an-agent) there: it accepts a session or a token. `resource` takes one resource or a list. Errors are `AUTH_MCP_TOKEN_MISSING` and `AUTH_MCP_TOKEN_INVALID`. See [Limits and errors](/docs/auth/limits-and-errors#auth_mcp_token_missing).
 
 ### Delete abandoned registrations
 

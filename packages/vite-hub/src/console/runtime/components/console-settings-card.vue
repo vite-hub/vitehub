@@ -1,19 +1,13 @@
 <script setup lang="ts">
 import { useId } from "vue";
 
-/**
- * One setting: a title, a short description, the value or its control, and a footer that says where the value comes
- * from, with the action on the right. A danger card has a red border.
- */
 const props = defineProps<{
   title: string;
   description?: string;
   danger?: boolean;
-  /** The id of the title, for a page that moves focus to it, such as after a row of the card is removed. */
   headingId?: string;
 }>();
 
-// `useId` runs on every render path, so the ids of the other cards stay stable.
 const generated = useId();
 const id = props.headingId ?? generated;
 </script>
@@ -63,6 +57,22 @@ const id = props.headingId ?? generated;
   color: var(--foreground);
   font-family: var(--font-mono);
   font-size: 0.78125rem;
+}
+
+@media (max-width: 40rem) {
+  .vitehub-settings-card__body {
+    padding: 1rem;
+  }
+
+  .vitehub-settings-card__footer {
+    align-items: flex-start;
+    flex-direction: column;
+    padding-inline: 1rem;
+  }
+
+  .vitehub-settings-card__footer > span:empty {
+    display: none;
+  }
 }
 
 .vitehub-settings-card[data-danger] {

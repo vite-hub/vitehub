@@ -294,6 +294,14 @@ describe("Agent Sandbox environment", () => {
     })
   })
 
+  it("names a file-named Agent by its identity in an unsupported status", async () => {
+    const agent = defineAgent({ driver: { run: () => ({ text: "ok" }) } })
+    expect(await agent.status?.({ agentIdentity: { name: "support" }, runtime: "unknown", memo: vi.fn(), waitUntil: vi.fn() })).toMatchObject({
+      agent: "support",
+      readiness: "unsupported",
+    })
+  })
+
   it("identifies runtimes that share the ViteHub network", () => {
     expect(sandboxSharesHostNetwork("trusted-host")).toBe(true)
     expect(sandboxSharesHostNetwork({ kind: "trusted-host" })).toBe(true)

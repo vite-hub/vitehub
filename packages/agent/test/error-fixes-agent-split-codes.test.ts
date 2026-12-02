@@ -41,6 +41,8 @@ const codes = [
   "AGENT_GMAIL_AGENT_AMBIGUOUS",
   "AGENT_GMAIL_AGENT_MISSING",
   "AGENT_GMAIL_CHANNEL_EXPECTED",
+  "AGENT_GMAIL_CONNECTION_AGENT_UNRESOLVED",
+  "AGENT_GMAIL_CONNECTION_HOST_MISSING",
   "AGENT_GMAIL_LABEL_MISSING",
   "AGENT_GMAIL_OPTIONS_INVALID",
   "AGENT_GMAIL_POLL_HOST_MISSING",
@@ -61,7 +63,7 @@ const codes = [
 ] as const
 
 const params = {
-  action: "queue tasks", agents: "a, b", busyTimeoutMs: 1, channel: "c", channelId: "c", detail: "d", flag: "--max-size", id: "i", kind: "gitlab",
+  action: "queue tasks", agents: "a, b", busyTimeoutMs: 1, channel: "c", channelId: "c", connection: "google", detail: "d", flag: "--max-size", id: "i", kind: "gitlab",
   label: "l", liveBytes: 1, location: "l", message: "m", method: "enqueueChannelTask", name: "n", option: "message", status: 500,
   table: "t", target: "task", task: "t", trigger: "t", triggers: "t", volumes: ["v"],
 } as const

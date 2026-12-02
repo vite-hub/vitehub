@@ -1,12 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
+import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { sql } from "drizzle-orm";
 import { integer, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { Miniflare } from "miniflare";
 
 import { consoleState } from "../src/console/internal.ts";
 import {
   consoleDatabaseRequestQuery,
+  consoleSchemaLayout,
+  consoleSchemaLines,
+  consoleSchemaTableHeight,
   parseConsoleDatabase,
 } from "../src/console/runtime/components/console-database-model.ts";
 import { browseConsoleDatabase } from "../src/database/console/database.get.ts";
@@ -64,6 +69,38 @@ beforeEach(async () => {
 });
 
 describe("Console database inspection", () => {
+  it.each(["sqlite", "d1"])("orders tied rows by an unshadowed rowid on %s", async (driver) => {
+    const worker = driver === "d1" ? new Miniflare({ d1Databases: ["DB"], modules: true, script: "export default {}" }) : undefined;
+    try {
+      const client = worker ? undefined : createClient({ url: "file::memory:" });
+      if (client) clients.push(client);
+      const db = worker ? drizzleD1(await worker.getD1Database("DB")) : drizzle({ client: client! });
+      const tickets = sqliteTable("tickets", { rowid: text("ROWID"), id: integer("id"), key: text("key").primaryKey() });
+      await db.run(sql`create table tickets (ROWID text, id integer, key text primary key)`);
+      await db.run(sql`insert into tickets (ROWID, id) values ('same', 3), ('same', 1), ('same', 2)`);
+      installConsoleDatabase("/project", { default: { db, schema: { tickets } } }, ["default"]);
+      const ids = [];
+      for (let offset = 0; offset < 3; offset++) {
+        const page = await browseConsoleDatabase({ direction: "desc", limit: 1, offset, sort: "rowid", table: "tickets" });
+        ids.push(page.rows[0]?.id?.value);
+      }
+      expect(ids).toEqual(["2", "1", "3"]);
+    } finally {
+      await worker?.dispose();
+    }
+  });
+
+  it("keeps primary key order on a SQLite table without rowid", async () => {
+    const client = createClient({ url: "file::memory:" });
+    clients.push(client);
+    const tickets = sqliteTable("tickets", { status: text("status"), id: integer("id").primaryKey() });
+    await client.execute("create table tickets (status text, id integer primary key) without rowid");
+    await client.execute("insert into tickets values ('open', 3), ('open', 1), ('open', 2)");
+    installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema: { tickets } } }, ["default"]);
+    const page = await browseConsoleDatabase({ limit: 2, sort: "status", table: "tickets" });
+    expect(page.rows.map(row => row.id?.value)).toEqual(["1", "2"]);
+  });
+
   it("serves local table and row operations with Setup-only navigation", async () => {
     installConsoleSections("/project", ["setup", "databases"], ["setup"]);
     installConsoleDatabase("/project", { default: await database() }, ["default"]);
@@ -171,6 +208,48 @@ describe("Console database inspection", () => {
     expect(filtered.rows[0]?.email).toEqual({ kind: "text", value: "ada@example.com" });
   });
 
+  it("names the missing migration when a declared table is not in the database", async () => {
+    const client = createClient({ url: "file::memory:" });
+    clients.push(client);
+    installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema } }, ["default"]);
+
+    await expect(browseConsoleDatabase({})).resolves.toMatchObject({ tables: expect.arrayContaining([expect.objectContaining({ name: "users" })]) });
+    await expect(browseConsoleDatabase({ table: "users" })).rejects.toMatchObject({
+      code: "DATABASE_TABLE_MISSING",
+      fix: expect.stringContaining("vitehub database migrate"),
+      message: expect.stringContaining("declares the table \"users\""),
+      status: 409,
+    });
+  });
+
+  it("points native D1 at Wrangler migrations for the binding", async () => {
+    const worker = new Miniflare({ d1Databases: ["DB"], modules: true, script: "export default {}" });
+    try {
+      const db = drizzleD1(await worker.getD1Database("DB"));
+      installConsoleDatabase("/project", { default: { db, schema } }, ["default"]);
+
+      await expect(browseConsoleDatabase({ table: "users" })).rejects.toMatchObject({
+        code: "DATABASE_TABLE_MISSING",
+        fix: expect.stringMatching(/wrangler d1 migrations apply <binding> --local.*wrangler d1 migrations apply <binding> --remote/u),
+        status: 409,
+      });
+    } finally {
+      await worker.dispose();
+    }
+  });
+
+  it("preserves missing-column errors when the column name contains 'no such table'", async () => {
+    const client = createClient({ url: "file::memory:" });
+    clients.push(client);
+    await client.execute("create table notes (id integer)");
+    const notes = sqliteTable("notes", { id: integer().primaryKey(), missing: integer("no such table") });
+    installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema: { notes } } }, ["default"]);
+
+    await expect(browseConsoleDatabase({ table: "notes" })).rejects.toMatchObject({
+      cause: { message: expect.stringContaining("no such column: no such table") },
+    });
+  });
+
   it("selects named databases and rejects free-form query inputs", async () => {
     installConsoleDatabase(
       "/project",
@@ -228,8 +307,88 @@ describe("Console database inspection", () => {
       total: 1,
     });
 
-    expect(value.tables[0]).toMatchObject({ name: "users", position: { x: 32, y: 32 } });
+    expect(value.tables[0]).toMatchObject({ name: "users", position: { x: consoleSchemaLayout.origin, y: consoleSchemaLayout.origin } });
     expect(value.rows[0]?.id).toEqual({ kind: "number", value: "1" });
+  });
+
+  it("routes schema lines around the table cards", () => {
+    const column = (name: string) => ({ key: name, name, nullable: false, primary: name === "id", type: "text", unique: false });
+    const table = (name: string, ...columns: string[]) => ({ columns: ["id", ...columns].map(column), name });
+    const relation = (from: string, to: string) => {
+      const [fromTable = "", fromColumn = ""] = from.split(".");
+      const [toTable = "", toColumn = ""] = to.split(".");
+      return { from: { column: fromColumn, table: fromTable }, to: { column: toColumn, table: toTable } };
+    };
+    const database = parseConsoleDatabase({
+      database: "default",
+      databases: ["default"],
+      direction: "asc",
+      limit: 50,
+      offset: 0,
+      relationships: [
+        relation("sessions.userId", "users.id"),
+        relation("posts.authorId", "users.id"),
+        relation("comments.postId", "posts.id"),
+        relation("comments.userId", "users.id"),
+      ],
+      rows: [],
+      search: "",
+      tables: [table("users", "name"), table("sessions", "userId"), table("posts", "authorId"), table("comments", "postId", "userId")],
+      total: 0,
+    });
+
+    const comments = database.tables.find((entry) => entry.name === "comments");
+    expect(comments?.position).toEqual({ x: consoleSchemaLayout.origin, y: consoleSchemaLayout.origin + consoleSchemaTableHeight(table("users", "name")) + consoleSchemaLayout.gap });
+
+    const lines = consoleSchemaLines(database.tables, database.relationships);
+    expect(lines.map((line) => [line.from.table, line.to.table])).toEqual([
+      ["sessions", "users"],
+      ["posts", "users"],
+      ["comments", "posts"],
+      ["comments", "users"],
+    ]);
+    for (const line of lines) {
+      const points = [...line.d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((match) => [Number(match[1]), Number(match[2])] as const);
+      for (const [x, y] of points) {
+        expect(y, `${line.id} runs under the header`).toBeGreaterThanOrEqual(16);
+        for (const card of database.tables) {
+          const inside = x > card.position.x && x < card.position.x + consoleSchemaLayout.cardWidth
+            && y > card.position.y && y < card.position.y + consoleSchemaTableHeight(card);
+          expect(inside, `${line.id} enters ${card.name} at ${x},${y}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("keeps distinct gutter and top lanes when many relationships leave one card", () => {
+    const fields = Array.from({ length: 8 }, (_, index) => `author${index}`);
+    const table = (name: string, columns: string[]) => ({
+      name,
+      columns: columns.map((key) => ({ key, name: key, type: "text" })),
+    });
+    const database = parseConsoleDatabase({
+      database: "default",
+      databases: ["default"],
+      direction: "asc",
+      limit: 50,
+      offset: 0,
+      relationships: fields.map((column) => ({
+        from: { table: "posts", column },
+        to: { table: "users", column: "id" },
+      })),
+      rows: [],
+      search: "",
+      tables: [table("posts", fields), table("sessions", ["id"]), table("users", ["id"])],
+      total: 0,
+    });
+
+    const corners = consoleSchemaLines(database.tables, database.relationships).map((line) =>
+      [...line.d.matchAll(/Q ([\d.]+) ([\d.]+)/g)].map((match) => [Number(match[1]), Number(match[2])]),
+    );
+    expect(new Set(corners.map((points) => points[0]?.[0])).size).toBe(fields.length);
+    expect(new Set(corners.map((points) => points[1]?.[1])).size).toBe(fields.length);
+    expect(new Set(corners.map((points) => points[2]?.[0])).size).toBe(fields.length);
+    expect(Math.min(...corners.flatMap((points) => points.map((point) => point[1] ?? 0)))).toBeGreaterThanOrEqual(16);
   });
 
   it.each([

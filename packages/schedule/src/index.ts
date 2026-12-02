@@ -15,16 +15,20 @@ export type {
 export type {
   KVScheduleStoreOptions,
 } from "./runtime/store.ts"
-export type { ScheduleKVStorage } from "./runtime/kv-storage.ts"
+export type { ScheduleKVSetOptions, ScheduleKVStorage } from "./runtime/kv-storage.ts"
 
 export type {
   DiscoveredScheduleDefinition,
+  DynamicScheduleName,
   ScheduleRunAttemptRecord,
   ScheduleRunAttemptStatus,
   ScheduleDefinition,
   ScheduleDefinitionInput,
   ScheduleDefinitionRegistry,
   ScheduleHandler,
+  ScheduleName,
+  ScheduleRegistry,
+  ScheduleRegistryState,
   ScheduleRegistryDefinition,
   ScheduleRunContext,
   ScheduleRunError,
@@ -33,6 +37,8 @@ export type {
   ScheduleRunStatus,
   ScheduleRunListOptions,
   ScheduleRunStore,
+  StartableScheduleName,
+  StartableScheduleRegistry,
   StartedSchedule,
   StartedScheduleStore,
   StartScheduleOptions,

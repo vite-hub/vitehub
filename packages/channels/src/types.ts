@@ -204,6 +204,12 @@ export interface ChannelDefinitionRegistry {
   [name: string]: () => Promise<{ default?: ChannelDefinitionOptions } | ChannelDefinitionOptions>
 }
 
+/**
+ * Returns the Channel adapter, or the Channel Definition, that an Agent defines inline under this name, or
+ * `undefined`. `@vite-hub/agent` generates it from the discovered Agents.
+ */
+export type AgentChannelLoader = (name: string) => Promise<unknown>
+
 export interface DiscoveredChannelDefinition {
   handler: string
   name: string

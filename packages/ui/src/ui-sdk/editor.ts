@@ -25,7 +25,7 @@ import { type Component, computed, defineComponent, h, inject, onBeforeUnmount, 
 import { useViteHubUIIcons } from "../config.ts";
 import { createMotionList } from "../motion/list.ts";
 import { createEditorHandlers, type EditorHandlers, editorHandlersKey, type EditorItem } from "../editor/handlers.ts";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
+import { useStandIn } from "./stand-ins.ts";
 
 /**
  * The editor parts on ui-sdk: Nuxt UI's `UEditorToolbar`, `UEditorSuggestionMenu`, and `UEditorDragHandle`, with the
@@ -115,7 +115,7 @@ export const UEditorToolbar = defineComponent({
     ui: { default: () => ({}), type: Object as PropType<{ root?: string, base?: string, group?: string, separator?: string }> },
   },
   setup(props, { attrs, slots }) {
-    const UIcon = useUIComponent("UIcon");
+    const UIcon = useStandIn("UIcon");
     const handlers = useHandlers();
     const icons = useViteHubUIIcons();
 
@@ -388,7 +388,7 @@ export const UEditorSuggestionMenu = defineComponent({
     ui: { default: () => ({}), type: Object as PropType<{ content?: string }> },
   },
   setup(props, { attrs }) {
-    const UIcon = useUIComponent("UIcon");
+    const UIcon = useStandIn("UIcon");
     const handlers = useHandlers();
     const query = ref("");
     const adapter = shallowRef<TextEditorAdapter>();
@@ -492,7 +492,7 @@ export const UEditorDragHandle = defineComponent({
   },
   emits: { hover: (_node: EditorDragHandleNode) => true, nodeChange: (_node: EditorDragHandleNode) => true },
   setup(props, { attrs, emit, slots }) {
-    const UButton = useUIComponent("UButton");
+    const UButton = useStandIn("UButton");
     const current = ref<number>();
 
     const nodeAt = (pos: number | undefined): EditorDragHandleNode | undefined => {

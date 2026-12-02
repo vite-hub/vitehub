@@ -38,7 +38,6 @@ interface Box {
   old?: { element: HTMLElement; spring: Spring };
   fade: Spring;
   timers: Set<number>;
-  /** True for a tooltip. Only a tooltip takes the place of the last one; an element with `data-motion-appear` rises on its own. */
   handoff: boolean;
   holding: boolean;
   done?: () => void;
@@ -201,8 +200,12 @@ function draw(box: Box): void {
   }
 }
 
+function moving(box: Box): boolean {
+  return box.holding || box.timers.size > 0 || [box.x, box.y, box.width, box.label, box.fade, box.old?.spring].some(spring => spring?.active);
+}
+
 function settle(box: Box): void {
-  if (box.holding || box.timers.size || [box.x, box.y, box.width, box.label, box.fade, box.old?.spring].some(spring => spring?.active)) return;
+  if (moving(box)) return;
   box.old?.element.remove();
   box.old = undefined;
   writeMotionStyle(box.element, { "translate": null, "scale": null, "clip-path": null, "opacity": null });
@@ -490,7 +493,9 @@ function checkMoves(): void {
     const rest = measureRest(element);
     const text = labelText(box);
     const moved = Math.abs(rest.left - box.rest.left) > 1 || Math.abs(rest.top - box.rest.top) > 1 || Math.abs(rest.width - box.rest.width) > 1;
-    if (!moved && text === tip.text) continue;
+    const resized = (moved || Math.abs(rest.height - box.rest.height) > 1) && !box.handoff && !moving(box)
+      && Math.abs(rest.left + rest.width / 2 - (box.rest.left + box.rest.width / 2)) <= 1 && Math.abs(rest.top - box.rest.top) <= 1;
+    if (!moved && !resized && text === tip.text) continue;
     const old = text === tip.text ? [] : tip.label;
     tip.trigger = findTrigger(element) ?? tip.trigger;
     const triggerRect = tip.trigger?.getBoundingClientRect();
@@ -499,7 +504,7 @@ function checkMoves(): void {
     box.rest = rest;
     box.side = sideOf(element, rest, triggerRect);
     box.edge = edgeOf(box.side, rest, triggerRect);
-    if (prefersReducedMotion()) {
+    if (prefersReducedMotion() || resized) {
       box.x.set(rest.left + rest.width / 2);
       box.y.set(rest.top + rest.height / 2);
       box.width.set(rest.width);

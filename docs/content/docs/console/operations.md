@@ -13,31 +13,43 @@ An **operation** is one named action of your app, such as `content.publish` or `
 | Console | Sends one birpc call, `{ m: operation, a: [input] }`, to `POST /_vitehub/rpc`. See [Call format](#call-format). |
 | CLI | `vitehub <namespace> <command>` sends the same request. |
 | Agent | The `operations()` capability turns the operation into a tool. |
-| MCP | `read_operation` or `run_operation` of the [ViteHub MCP](/docs/console/mcp#project-tools) sends the same request, signed by the Console. |
+| MCP | `read_operation`, `run_operation`, or `run_destructive_operation` of the [ViteHub MCP](/docs/console/mcp#project-tools) sends the same request, signed by the Console. |
 
 ## Define an operation
 
-```ts [src/operations.ts] fragment
+Create a file in `server/operations/` and export the operation as its default:
+
+```ts [server/operations/reports.ts]
 import * as v from 'valibot'
 import { defineOperation } from 'vite-hub/operations'
+import { listReports } from './lib/reports'
 
-export const reportOperations = [
-  defineOperation({
-    name: 'reports.list',
-    description: 'List the reports of a team, newest first.',
-    section: 'reports',
-    kind: 'read',
-    input: v.object({
-      team: v.string(),
-      limit: v.optional(v.pipe(v.number(), v.integer())),
-    }),
-    cli: { positional: ['team'] },
-    run: async ({ team, limit }, { user }) => {
-      return await listReports(team, { limit: limit ?? 20, viewer: user?.id })
-    },
+export default defineOperation({
+  name: 'reports.list',
+  description: 'List the reports of a team, newest first.',
+  section: 'reports',
+  kind: 'read',
+  input: v.object({
+    team: v.string(),
+    limit: v.optional(v.pipe(v.number(), v.integer())),
   }),
-]
+  cli: { positional: ['team'] },
+  run: async ({ team, limit }, { user }) => {
+    return await listReports(team, { limit: limit ?? 20, viewer: user?.id })
+  },
+})
 ```
+
+```ts [server/operations/lib/reports.ts]
+export async function listReports(team: string, options: { limit: number, viewer?: string }) {
+  const reports = [{ team, title: 'Weekly sales', viewer: options.viewer ?? null }]
+  return reports.slice(0, options.limit)
+}
+```
+
+- ViteHub reads each file directly in `server/operations/`. Files in subfolders, such as `server/operations/lib/`, are helpers.
+- A file with several operations exports them as a list: `export default [defineOperation({ ... }), defineOperation({ ... })]`.
+- The `vitehub` CLI and the build load the file with Vite, so `./lib/reports` needs no extension, and the aliases and `resolve.tsconfigPaths` of your Vite config work. Import modules that only the server build has, such as Nitro virtual modules, inside `run`.
 
 | Field | Meaning |
 | --- | --- |
@@ -74,9 +86,9 @@ Before `run`, the shared access path checks the section against [`console.author
 
 An `invoke: true` operation exists only while `console.invoke` is on, which is the default in development and off in a production build. With it off, no surface can call the operation, whatever `authorize` grants. The built-in ones are `workflow.start`, `workflow.resume`, `queue.send`, `task.run`, `schedule.run` and `schedule.start`.
 
-## Contribute it
+## Contribute operations from a package
 
-A Vite plugin adds operations through its `vitehub.operations` metadata, and `vite-hub` installs them from every plugin:
+A package that is not in `server/operations/` adds operations through the `vitehub.operations` metadata of a Vite plugin, and `vite-hub` installs them from every plugin:
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -134,7 +146,7 @@ export default defineConfig({ plugins: [vitehub(), reports] })
 ::
 
 
-`module` is a specifier that your app can import, and `export` names one operation or a list. A library without `vite-hub` imports `defineOperation` and its types from `@vite-hub/runtime/operations`. Two operations with one name fail every build with `INTERNAL_B0048`, also without a `console` option, and the message names both plugins. `vitehub inspect definitions --kind operation` lists them all.
+`module` is a specifier or an absolute path that your app can import, and `export` names one operation or a list. It defaults to `default`. A library without `vite-hub` imports `defineOperation` and its types from `@vite-hub/runtime/operations`. Two operations with one name fail every build with `INTERNAL_B0048`, also without a `console` option, and the message names both plugins. `vitehub inspect definitions --kind operation` lists them all.
 
 ## Call it
 
@@ -172,7 +184,7 @@ The Agent acts for its Invoker's Auth user (`auth.user(invoker)`, or the `user` 
 Without `console.authorize`, nothing filters by section, and `include` is the only gate. List only what the Agent may do.
 ::
 
-An Agent reads private Channel conversations only with `operations({ conversations: 'participant' | 'all' })`, as [Who can read a conversation](/docs/agents/channels#who-can-read-a-conversation) describes. `content.save`, `content.remove` and `content.restore` refuse `lease: 'override'` from an Agent or MCP client unless the capability sets `overrideLeases: true`, and when a person holds the lease, the error tells the model to wait.
+An Agent reads private Channel conversations only with `operations({ conversations: 'participant' | 'all' })`, as [Who can read a conversation](/docs/agents/channel-conversations#who-can-read-a-conversation) describes. `content.save`, `content.remove` and `content.restore` refuse `lease: 'override'` from an Agent or MCP client unless the capability sets `overrideLeases: true`, and when a person holds the lease, the error tells the model to wait.
 
 ## Errors
 
@@ -191,6 +203,7 @@ Every surface reports them. The RPC answers `{ ok: false, code, message, fix, st
 
 | Code | When |
 | --- | --- |
+| `CLI_OPERATIONS_LOAD_FAILED` | The CLI could not load an operation module, so its commands are missing. The message names the module and the error. |
 | `INTERNAL_R0020` | The definition is not valid: a bad name, a reserved input key, or a `maxRequestBytes` below 64 KiB. |
 | `INTERNAL_R0021` | The app has no operation with that name. |
 | `INTERNAL_R0022` | The input does not match the schema. The message lists the fields. |

@@ -240,6 +240,7 @@ describe("content capability", () => {
     expect(await run(editorTools.content_get_document, { collection: "posts", id: "2026/hello" })).toMatchObject({ ok: false, error: { code: "CONTENT_NOT_FOUND" } })
     const draft = await run(editorTools.content_get_document, { collection: "posts", id: "2026/hello", ref: "draft" })
     expect(draft).toMatchObject({ ok: true, ref: "draft", document: { body: "# Hello\n", digest: created.document.digest, updatedAt: expect.any(String) } })
+    expect(draft.document).not.toHaveProperty("nodes")
 
     const updated = await run(editorTools.content_save_draft, {
       collection: "posts", id: "2026/hello", data: { ...hello, title: "Hello again" }, body: "# Hello again\n", ifDigest: draft.document.digest,

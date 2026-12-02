@@ -4,14 +4,14 @@ import process from "node:process"
 
 import { editViteHubConfig, locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { hasDefinitionFiles, listMatchingFiles } from "@vite-hub/internal/definition-catalog"
-import { featureIds, featurePackages, features, featureSupport, impliedFeatures } from "@vite-hub/internal/features"
+import { featureIds, features, featureSupport, impliedFeatures } from "@vite-hub/internal/features"
 import { dirname, join, relative } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { confirmSetupChange, isRecord, readFeatureId, setupDiff } from "./add.ts"
-import { setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
+import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { readSetupProject } from "./project.ts"
-import { setupStatus, uninstallArgs } from "./status.ts"
+import { rateLimitUsesVercelKV, setupFeaturePackages, setupStatus, uninstallArgs } from "./status.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { ConfigEdit, JsonValue } from "@vite-hub/internal/config-edit"
@@ -214,14 +214,17 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     const key = source?.ok ? source.site.keys[id] : undefined
     return key?.kind === "literal" ? key.value : undefined
   }
+  if (args.features.includes("kv") && remaining.includes("rateLimit") && valueOf(project.config, "kv") !== false && rateLimitUsesVercelKV(host, valueOf(afterKeys, "rateLimit"))) {
+    throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_REQUIRED({ by: "rateLimit", feature: "kv" }), setupExitCodes.conflict, { data: { impliedBy: ["rateLimit"] } })
+  }
   for (const id of turnedOff) {
     const by = remaining.filter(dependent => optionPrerequisites(dependent, valueOf(afterKeys, dependent), enabled(after.status, dependent).enabled === "unknown" && enabled(after.status, dependent).reason === "config").includes(id))
     if (by.length) throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_REQUIRED({ by: by.join(", "), feature: id }), setupExitCodes.conflict, { data: { impliedBy: by } })
   }
-  const packagesOf = (id: FeatureId, value: JsonValue | undefined, active = wasEnabled) => {
-    return [...featurePackages(id, value, host, active), ...features[id].devPackages]
+  const packagesOf = (id: FeatureId, source: typeof project.config, active = wasEnabled) => {
+    return [...setupFeaturePackages(id, feature => valueOf(source, feature), host, active), ...features[id].devPackages]
   }
-  const stillNeeded = new Set(remaining.flatMap(id => packagesOf(id, valueOf(afterKeys, id), remaining)))
+  const stillNeeded = new Set(remaining.flatMap(id => packagesOf(id, afterKeys, remaining)))
 
   const starters = new Map<string, string>()
   const edited: string[] = []
@@ -248,7 +251,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   const modules = new Map<string, FeatureId>()
   for (const id of turnedOff) {
     modules.set(runtimeModule(id), id)
-    for (const name of packagesOf(id, valueOf(project.config, id))) if (!stillNeeded.has(name) && !modules.has(name)) modules.set(name, id)
+    for (const name of packagesOf(id, project.config)) if (!stillNeeded.has(name) && !modules.has(name)) modules.set(name, id)
   }
   const imported = new Set<string>()
   for (const file of listMatchingFiles(project.root, name => sourceFile.test(name))) {
@@ -290,7 +293,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   const dev: string[] = []
   for (const id of wasEnabled) {
     if (enabled(status, id).enabled !== "on") continue
-    const packages = featurePackages(id, valueOf(project.config, id), host, wasEnabled)
+    const packages = setupFeaturePackages(id, feature => valueOf(project.config, feature), host, wasEnabled)
     const removable = (name: string) => !stillNeeded.has(name) && !imported.has(name) && !prod.includes(name) && !dev.includes(name)
     for (const name of packages) if (removable(name) && project.declared(name, true)) prod.push(name)
     for (const name of features[id].devPackages) if (removable(name) && project.declared(name, true)) dev.push(name)

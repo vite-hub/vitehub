@@ -1,3 +1,4 @@
+import nuxtUI from "@nuxt/ui/vite"
 import ui from "@vite-hub/ui/vite"
 import vue from "@vitejs/plugin-vue"
 import { resolve } from "node:path"
@@ -8,6 +9,7 @@ import { consoleMockAPI } from "./mock-api.ts"
 import { consoleMockRPC } from "./rpc.ts"
 import { consoleMockSite } from "./site-fixture.ts"
 import { consoleAppConfig } from "../../packages/vite-hub/src/console/app.config.ts"
+import { registrySourceStyles } from "../../packages/ui/registry/source-styles.ts"
 
 const workspaceRoot = resolve(import.meta.dirname, "../..")
 
@@ -15,19 +17,18 @@ export default defineConfig({
   appType: "spa",
   base: "/_vitehub/",
   plugins: [
+    registrySourceStyles(),
     consoleMockAPI(),
     consoleMockRPC(),
     consoleMockSite(),
     channelSimulatorPages(),
     vue(),
-    ...ui({
-      comark: false,
-      nuxtUI: {
-        colorMode: false,
-        dts: false,
-        ui: consoleAppConfig,
-      },
+    nuxtUI({
+      colorMode: false,
+      dts: false,
+      ui: consoleAppConfig,
     }),
+    ...ui({ comark: false }),
   ],
   resolve: {
     alias: [

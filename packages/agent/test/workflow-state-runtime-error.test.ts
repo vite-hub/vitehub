@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
@@ -22,20 +22,22 @@ it("throws the coded State errors from the Workflow registry of a Vercel build",
     await (configResolved as (config: Record<string, unknown>) => Promise<void>)({ command: "build", plugins: [], vitehub: { host: "vercel" }, root })
     const registryFile = join(root, ".vitehub/workflow/registry-runtime.mjs")
     await mkdir(join(root, ".vitehub/workflow"), { recursive: true })
-    const registry = plugin.vitehub?.agent?.transformWorkflowRegistry("export default {}\n", registryFile)
+    const registry = await plugin.vitehub?.agent?.transformWorkflowRegistry("export default {}\n", registryFile)
     if (!registry) throw new Error("Expected Agent registry transform")
     expect(registry).toContain("AGENT_R0893")
     await writeFile(registryFile, registry)
     const entry = join(root, "worker.ts")
+    const result = join(root, "result.json")
     await writeFile(entry, `
+import { writeFileSync } from 'node:fs'
 import ${JSON.stringify(registryFile)}
 import { agentChannelDeliveryWorkflowStateResolver } from ${JSON.stringify(join(source, "server/route-handlers.ts"))}
+process.env.VITEHUB_AGENT_STATE_URL = process.argv[2] ?? ''
 const resolved = await agentChannelDeliveryWorkflowStateResolver()?.({}, {})
 try {
   resolved?.state?.()
-  console.log('no error')
 } catch (error) {
-  console.log(JSON.stringify({ code: error.code, name: error.name, message: error.message }))
+  writeFileSync(${JSON.stringify(result)}, JSON.stringify({ code: error.code }))
 }
 `)
     const outfile = join(root, "worker.mjs")
@@ -62,11 +64,11 @@ try {
         },
       }],
     })
-    const env = { ...process.env, VERCEL: "", VERCEL_ENV: "", VITEHUB_AGENT_STATE_URL: "" }
-    const missing = await execute(process.execPath, [outfile], { env })
-    expect(JSON.parse(missing.stdout)).toMatchObject({ code: "AGENT_R0893" })
-    const fileUrl = await execute(process.execPath, [outfile], { env: { ...env, VITEHUB_AGENT_STATE_URL: `file:${join(root, "agent.sqlite")}` } })
-    expect(JSON.parse(fileUrl.stdout)).toMatchObject({ code: "AGENT_R0894" })
+    await execute(process.execPath, [outfile])
+    expect(JSON.parse(await readFile(result, "utf8"))).toMatchObject({ code: "AGENT_R0893" })
+    await rm(result)
+    await execute(process.execPath, [outfile, `file:${join(root, "agent.sqlite")}`])
+    expect(JSON.parse(await readFile(result, "utf8"))).toMatchObject({ code: "AGENT_R0894" })
   } finally {
     await rm(root, { recursive: true, force: true })
   }

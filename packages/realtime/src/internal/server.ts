@@ -80,6 +80,7 @@ import {
   internalRequestHeader,
   isDurableSockets,
   isRealtimeDurableObjectNamespace,
+  localNotifiers,
   localRequesters,
   roomRequestError,
   routePrefix,
@@ -89,7 +90,7 @@ import {
 import type { DurableSockets, LocalRequestOptions, RealtimeDurableObjectNamespace, RealtimeRoomRequestResult } from "../request.ts"
 import { hasNativeCloudflareSql } from "../cloudflare-sql.ts"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
-import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { requestLog } from "@vite-hub/internal/runtime/request-log"
 import { logRealtime, realtimeRoomFields, realtimeRoomLabel } from "../log.ts"
 import type { RealtimeLogFields } from "../log.ts"
@@ -105,8 +106,8 @@ export { isRealtimeWorkspaceDocument, readRealtimeWorkspaceDocument, workspaceDo
 export type { RealtimeWorkspaceDocumentAdapter } from "../workspace-document.ts"
 
 export type { RealtimeBus, RealtimeBusMessage, RealtimeRoomRecord } from "../bus-protocol.ts"
-export { requestRealtimeRoom } from "../request.ts"
-export type { RealtimeDurableObjectNamespace, RealtimeRoomRequestOptions, RealtimeRoomRequestResult } from "../request.ts"
+export { notifyRealtimeRoom, requestRealtimeRoom } from "../request.ts"
+export type { RealtimeDurableObjectNamespace, RealtimeRoomNotifyOptions, RealtimeRoomRequestOptions, RealtimeRoomRequestResult } from "../request.ts"
 
 export interface RealtimeHandler {
   (event: unknown): Promise<unknown>
@@ -529,6 +530,23 @@ function toRealtimeUser(value: unknown): RealtimeUser | null {
   return user
 }
 
+function requestIdentity<User extends { id: string }>(
+  definition: { access?: "public", authorize?: true | ((context: RealtimeAuthorizeContext<User>) => boolean | Promise<boolean>) },
+  identity: User | null | undefined,
+) {
+  const user = toRealtimeUser(identity)
+  if (!user && definition.authorize === true) throw refusal("session", new HTTPError({ status: 401 }))
+  const authorize = definition.authorize
+  return {
+    user,
+    async allows(context: Omit<RealtimeAuthorizeContext, "user">) {
+      if (authorize === true) return true
+      if (authorize) return (await refusing("authorize", () => authorize.call(definition, { ...context, user: user ? identity ?? null : null }))) === true
+      return definition.access === "public"
+    },
+  }
+}
+
 type RealtimeRefusal = "path" | "definition" | "origin" | "session" | "identify" | "authorize" | "room"
 
 const refusals = new WeakMap<object, { reason: RealtimeRefusal, cause?: unknown }>()
@@ -556,7 +574,7 @@ function redactRealtimePath(event: H3Event): void {
   requestLog(event)?.set({ path: `${routePrefix}:definition/:room` })
 }
 
-async function identify(request: Request, event: H3Event, definitionName: string, definition: RealtimeDefinition): Promise<RealtimeUser | null> {
+async function identify(request: Request, event: H3Event, definitionName: string, definition: RealtimeDefinition) {
   if (definition.authorize === true && !definition.identify) {
     let auth
     try {
@@ -566,50 +584,37 @@ async function identify(request: Request, event: H3Event, definitionName: string
       throw refusal("origin", new HTTPError({ status: 403 }), error)
     }
     const session = await refusing("session", () => auth.api.getSession({ headers: request.headers }))
-    const user = toRealtimeUser(session?.user)
-    if (!user) throw refusal("session", new HTTPError({ status: 401 }))
-    return user
+    return requestIdentity(definition, session?.user)
   }
   const origin = request.headers.get("origin")
-  const foreign = !!origin && origin !== forwardedRequestOrigin(request)
+  const foreign = !!origin && origin !== applicationRequestOrigin(request)
   const readsCallbackSession = typeof definition.authorize === "function" && !definition.identify && !!origin && (!foreign || !definition.origins)
   if (foreign && !readsCallbackSession && !(await refusing("origin", () => definition.origins?.({ definition: definitionName, event, origin, request })))) {
     throw refusal("origin", new HTTPError({ status: 403, message: "Realtime requests must come from the application origin." }))
   }
-  const identifyUser = definition.identify
-  if (identifyUser) {
-    const user = toRealtimeUser(await refusing("identify", () => identifyUser.call(definition, { definition: definitionName, event, request })))
-    if (definition.authorize === true && !user) throw refusal("session", new HTTPError({ status: 401 }))
-    return user
+  if (definition.identify) {
+    const identifyUser = definition.identify
+    const user = await refusing("identify", () => identifyUser.call(definition, { definition: definitionName, event, request }))
+    return requestIdentity(definition, user)
   }
   const readsSession = typeof definition.authorize === "function"
     ? readsCallbackSession
     : definition.document === false && definition.scope === "user"
-  if (!readsSession) return null
+  if (!readsSession) return requestIdentity(definition, null)
   let auth
   try {
     auth = await assertAuthOrigin(request, event)
   }
   catch (error) {
-    if (!foreign && isMissingAuth(error)) return null
+    if (!foreign && isMissingAuth(error)) return requestIdentity(definition, null)
     throw refusal("origin", new HTTPError({ status: 403 }), error)
   }
   const session = await refusing("session", () => auth.api.getSession({ headers: request.headers }))
-  return toRealtimeUser(session?.user)
+  return requestIdentity(definition, session?.user)
 }
 
 function isMissingAuth(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "AUTH_R0005"
-}
-
-async function allows(
-  definition: RealtimeDefinition,
-  context: RealtimeAuthorizeContext,
-): Promise<boolean> {
-  if (definition.authorize === true) return true
-  const authorize = definition.authorize
-  if (authorize) return (await refusing("authorize", () => authorize.call(definition, context))) === true
-  return definition.access === "public"
 }
 
 function errorMessage(error: unknown): string {
@@ -1804,6 +1809,27 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   }
   localRequesters().add(new WeakRef(requestRoom))
 
+  async function notifyRoom(definitionName: string, documentId: string, body: unknown, user: string | null | undefined, durable?: DurableSockets): Promise<void> {
+    const definition = await getDefinition(definitionName).catch(() => undefined)
+    if (definition?.document !== false || (definition.scope === "user" && user === undefined)) return
+    const key = realtimeRoomKey(definitionName, documentId, roomScope(definition, user ?? null))
+    const frame = encodeRealtimeRequestFrame({ kind: "notice", body })
+    for (const target of requestTargets(key, durable)) {
+      try {
+        target.send(frame)
+      }
+      catch {}
+    }
+    if (durable) return
+    try {
+      await (await sharedBus())?.publish({ type: "frame", room: key, epoch: eventsEpoch, data: frame })
+    }
+    catch (error) {
+      logRealtime("warn", "Realtime could not send a notice to the other instances.", { ...realtimeRoomFields(key, true), failed: "bus-publish" }, error, { privateRoom: true })
+    }
+  }
+  localNotifiers().add(new WeakRef(notifyRoom))
+
   function settleRequest(peer: WebSocketPeer, data: Uint8Array): void {
     const decoder = decoding.createDecoder(data)
     let frame: RealtimeRequestFrame | undefined
@@ -1871,11 +1897,12 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     if (metadata.privateRoom) redactRealtimePath(event)
     fields.room = realtimeRoomLabel(documentId, metadata.privateRoom)
     const resolved = definition.document === false ? undefined : await refusing("definition", () => resolveRealtimeDefinition(definition))
-    const user = await identify(event.req, event, definitionName, definition)
+    const { user, allows } = await identify(event.req, event, definitionName, definition)
     const access = (mode: "read" | "write", id: string | null = workspaceEvents ? null : documentId) =>
-      allows(definition, { definition: definitionName, documentId: id, event, mode, request: event.req, user })
+      allows({ definition: definitionName, documentId: id, event, mode, request: event.req })
     const scope = roomScope(definition, user?.id ?? null)
-    return { access, definitionName, documentId, fields, resolved, scope, searchParams, user, workspaceEvents }
+    const awareness = definition.document !== false || definition.awareness !== false
+    return { access, awareness, definitionName, documentId, fields, resolved, scope, searchParams, user, workspaceEvents }
   }
 
   function logRefusal(event: H3Event, error: unknown, upgrade: boolean): void {
@@ -2158,6 +2185,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
           return
         }
         if (messageType === messageAwareness) {
+          if (!request.awareness) return
           let update: Uint8Array
           try {
             update = decoding.readVarUint8Array(decoder)
@@ -2237,13 +2265,17 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     }
     if (event.req.headers.has(internalRequestHeader) && resolveRealtimeRoomSql(event)) {
       redactRealtimePath(event)
-      const { definitionName, documentId } = parseRoomPath(event.req.url)
+      const { definitionName, documentId, searchParams } = parseRoomPath(event.req.url)
       const input: unknown = await event.req.json().catch(() => undefined)
       const field = (name: string) => input && typeof input === "object" && name in input ? (input as Record<string, unknown>)[name] : undefined
       const timeout = field("timeout")
       const wait = field("wait")
       const user = field("user")
       const context = resolveCloudflare(event)?.context
+      if (searchParams.has("notice")) {
+        await notifyRoom(definitionName, documentId, field("body"), typeof user === "string" || user === null ? user : undefined, isDurableSockets(context) ? context : undefined)
+        return { ok: true }
+      }
       return toDurableRequestReply(await requestRoom(definitionName, documentId, field("body"), {
         timeout: typeof timeout === "number" && timeout > 0 ? timeout : defaultRequestTimeout,
         wait: typeof wait === "number" && wait >= 0 ? wait : defaultRequestWait,

@@ -5,12 +5,42 @@ export const modes = ["node-build", "node-dev", "cloudflare-build", "cloudflare-
 export type Mode = (typeof modes)[number]
 export type Target = "node" | "cloudflare"
 
+export function nitroWorkerUnavailable(mode: Mode, response: Response): boolean {
+  return mode.endsWith("-dev") && response.status === 503 && response.headers.get("refresh") === "3"
+}
+
+async function nitroRebuildDroppedRequest(mode: Mode, response: Response): Promise<boolean> {
+  if (!mode.endsWith("-dev") || response.status !== 500) return false
+  return (await response.clone().text()).includes('"socket hang up"')
+}
+
 export interface ProbeContext {
   appDir: string
   mode: Mode
   origin: string
   target: Target
   fetch: (path: string, init?: RequestInit) => Promise<Response>
+}
+
+export function withNitroReadiness(mode: Mode, fetch: ProbeContext["fetch"], { replaySafe = false } = {}): ProbeContext["fetch"] {
+  if (!mode.endsWith("-dev")) return fetch
+  return async (path, init) => {
+    const method = init?.method?.toUpperCase() ?? "GET"
+    if (!replaySafe && method !== "GET" && method !== "HEAD") return fetch(path, init)
+    return retryUnavailableNitroWorker(mode, () => fetch(path, init))
+  }
+}
+
+export async function retryUnavailableNitroWorker(mode: Mode, request: () => Promise<Response>): Promise<Response> {
+  let retryDeadline: number | undefined
+  for (;;) {
+    const response = await request()
+    retryDeadline ??= Date.now() + 30_000
+    if (Date.now() >= retryDeadline) return response
+    if (!nitroWorkerUnavailable(mode, response) && !await nitroRebuildDroppedRequest(mode, response)) return response
+    await response.body?.cancel()
+    await new Promise(resolve => setTimeout(resolve, 500))
+  }
 }
 
 export interface PrepareContext {

@@ -249,7 +249,7 @@ export function readGitHubEnvApp(
   if (!readForgeEnv(forgeEnv.github.appId, lookup)) return undefined;
   let forge: Promise<Forge<"github">> | undefined;
   // One Forge per Store, so its installation tokens stay cached between requests.
-  return () => forge ??= loadForge().then(({ useForge }) => useForge({ env: lookup, fetch: requestGitHub, userAgent: "vitehub-workspace" }));
+  return () => forge ??= loadForge().then(({ useForge }) => useForge({ env: lookup, baseUrl: "https://api.github.com", fetch: requestGitHub, userAgent: "vitehub-workspace" }));
 }
 
 /** The Server Env GitHub token: `VITEHUB_GITHUB_TOKEN`, then `FORGES_GITHUB_TOKEN`, from the active Cloudflare bindings and then from `env`. */

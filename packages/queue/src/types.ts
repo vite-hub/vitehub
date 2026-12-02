@@ -23,6 +23,7 @@ interface CloudflareQueueSendBatchMessage<T = unknown> extends CloudflareQueueSe
 /** One job in `sendBatch()` of a Cloudflare QueueClient. */
 export interface CloudflareQueueSendBatchItem<T = unknown> {
   body: T
+  transaction?: never
   contentType?: CloudflareQueueContentType
   /** Time before delivery, such as `"1m"`. */
   delay?: Duration
@@ -65,6 +66,8 @@ export interface CloudflareQueueBatchHandlerOptions<T = unknown> {
   onMessage: (message: CloudflareQueueMessage<T>, batch: CloudflareQueueMessageBatch<T>) => unknown | Promise<unknown>
   /** The Queue Definition name in delivery error reports. Defaults to the name that `batch.queue` encodes. */
   queue?: string
+  /** The wait before a retry. The attempt limit is the consumer's `max_retries`, which the build sets from `retries.limit`. */
+  retries?: QueueRetries
 }
 
 export type VercelQueueRetryDirective =
@@ -106,6 +109,7 @@ export type VercelQueueBatchSendResult =
  */
 export interface VercelQueueSendBatchMessage<T = unknown> {
   body: T
+  transaction?: never
   /** Time before delivery, such as `"1m"`. */
   delay?: Duration
   idempotencyKey?: string
@@ -115,6 +119,7 @@ export interface VercelQueueSendBatchMessage<T = unknown> {
 
 /** Options that apply to every job of a Vercel `sendBatch()` unless the job sets its own. */
 export interface VercelQueueSendBatchOptions {
+  transaction?: never
   delay?: Duration
   retention?: Duration | number
 }
@@ -172,8 +177,8 @@ export interface LocalQueueDriverOptions extends QueueSharedOptions {
 }
 
 /**
- * The driver whose documented delivery rules the local driver follows: attempts, retry delay, the largest delay,
- * payload, and batch, and the enqueue options it accepts. In `vite dev`, a Cloudflare or Vercel app runs its jobs
+ * The driver whose documented limits the local driver follows: the largest delay, payload, and batch, and the
+ * enqueue options it accepts. Retries follow `retries` of the Queue Definition on every driver. In `vite dev`, a Cloudflare or Vercel app runs its jobs
  * with the local driver and the rules of its hosted driver.
  */
 export type LocalQueueRules = QueueDriver
@@ -242,9 +247,26 @@ export interface QueueJob<TPayload = unknown> {
   /** Delivery metadata of the provider, when it gives some. */
   metadata?: unknown
   payload: TPayload
+  /** Aborts when ViteHub enforces the attempt's `timeout`. A host can stop the attempt first. Pass it to `fetch()` and other calls. */
+  signal: AbortSignal
 }
 
 export type QueueHandler<TPayload = unknown, TResult = unknown> = (job: QueueJob<TPayload>) => TResult
+
+/** How the wait between retries grows: `exponential` doubles it after each retry, `constant` keeps it. */
+export type QueueRetryBackoff = "constant" | "exponential"
+
+/** When a failed job runs again. The defaults are `{ limit: 3, delay: '10 seconds', backoff: 'exponential' }`. */
+export interface QueueRetries {
+  backoff?: QueueRetryBackoff
+  /** How long to wait before the first retry, such as `"30s"`. A wait is never longer than 12 hours. */
+  delay?: Duration
+  /**
+   * How many times to run the job again after the first attempt fails, from 0 to 100. `0` runs it once. On Cloudflare,
+   * write it as a number literal, because the build reads it from the file to set the consumer's `max_retries`.
+   */
+  limit?: number
+}
 
 /** Options of `defineQueue()`, next to `handler`. */
 export interface QueueDefinitionOptions {
@@ -258,6 +280,14 @@ export interface QueueDefinitionOptions {
   maxBatchSize?: number
   onDispatchError?: (error: unknown, context: { name: string }) => unknown | Promise<unknown>
   onError?: CloudflareQueueBatchHandlerOptions["onError"]
+  /** When a failed job runs again. Every provider uses it. See `QueueRetries` for the defaults. */
+  retries?: QueueRetries
+  /**
+   * ViteHub's time limit for one attempt, such as `"30s"` or `"5 minutes"`. Default `"15 minutes"`. When enforced,
+   * `job.signal` aborts and the attempt fails with `QUEUE_JOB_TIMEOUT`. A host can stop the attempt before either
+   * occurs. A handler that ignores the signal keeps running and can overlap its retry.
+   */
+  timeout?: Duration
 }
 
 /** A Queue Definition: `defineQueue({ handler, ...options })`. */
@@ -277,6 +307,22 @@ export interface QueueEnqueueOptions {
   region?: string
   /** How long the provider keeps the job: a duration such as `"1h"`, or a number of seconds. */
   retention?: Duration | number
+  /**
+   * The postgres provider only: a Drizzle transaction of a Postgres Database, the `tx` of `db.transaction(async tx => ...)`.
+   * The job is saved in that transaction, so it exists only when the transaction commits, and it runs after the commit.
+   * The jobs table must be in the same database as the transaction, else `send()` returns
+   * `QUEUE_TRANSACTION_DATABASE_MISMATCH`. Other providers return `QUEUE_UNSUPPORTED_OPTION`.
+   */
+  transaction?: QueueTransaction
+}
+
+/**
+ * A live Drizzle transaction of a ViteHub Postgres Database, on postgres.js or node-postgres. A Drizzle Database is not a
+ * transaction: it has no `rollback()`.
+ */
+export interface QueueTransaction {
+  readonly _: { readonly session: object }
+  rollback: () => never
 }
 
 export type QueueSendResult = {
@@ -294,6 +340,7 @@ export interface NormalizedQueueEnqueueInput<TPayload = unknown> {
 export type QueueErrorCode =
   | "QUEUE_PROVIDER_FAILED"
   | "QUEUE_PROVIDER_INVALID_RESPONSE"
+  | "QUEUE_TRANSACTION_DATABASE_MISMATCH"
   | "QUEUE_UNSUPPORTED_OPTION"
   | "RUNTIME_DURATION_INVALID"
 
@@ -304,18 +351,19 @@ export type CloudflareQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPOR
 export type LocalQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a postgres QueueClient return. */
-export type PostgresQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
+export type PostgresQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
 
 /** One job in `sendBatch()` of a local or postgres QueueClient. */
 export interface LocalQueueSendBatchMessage<T = unknown> {
   body: T
+  transaction?: never
   /** Time before delivery, such as `"1m"`. */
   delay?: Duration
   idempotencyKey?: string
 }
 
 /** Codes that `send()` and `sendBatch()` of a Vercel QueueClient return. */
-export type VercelQueueErrorCode = QueueErrorCode
+export type VercelQueueErrorCode = Exclude<QueueErrorCode, "QUEUE_TRANSACTION_DATABASE_MISMATCH">
 
 interface QueueClientBase<P extends QueueDriver = QueueDriver> {
   readonly native: unknown
@@ -329,7 +377,7 @@ export interface CloudflareQueueClient<TPayload = unknown> extends QueueClientBa
   readonly binding: CloudflareQueueBinding
   createBatchHandler: <TMessage = unknown>(options: CloudflareQueueBatchHandlerOptions<TMessage>) => (batch: CloudflareQueueMessageBatch<TMessage>) => Promise<void>
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, CloudflareQueueErrorCode>>
-  sendBatch: (items: CloudflareQueueSendBatchItem<TPayload>[], options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult[], CloudflareQueueErrorCode>>
+  sendBatch: (items: CloudflareQueueSendBatchItem<TPayload>[], options?: Omit<QueueEnqueueOptions, "transaction"> & { transaction?: never }) => Promise<Result<QueueSendResult[], CloudflareQueueErrorCode>>
 }
 
 /**
@@ -355,7 +403,7 @@ export interface VercelQueueClient<TPayload = unknown> extends QueueClientBase<"
 export interface LocalQueueClient<TPayload = unknown> extends QueueClientBase<"local"> {
   readonly queue: string
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, LocalQueueErrorCode>>
-  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: Duration }) => Promise<Result<QueueSendResult[], LocalQueueErrorCode>>
+  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: Duration, transaction?: never }) => Promise<Result<QueueSendResult[], LocalQueueErrorCode>>
 }
 
 /**
@@ -366,7 +414,7 @@ export interface PostgresQueueClient<TPayload = unknown> extends QueueClientBase
   readonly queue: string
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, PostgresQueueErrorCode>>
   /** Inserts all jobs in one transaction. When one insert fails, no job of the batch is stored. */
-  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: Duration }) => Promise<Result<QueueSendResult[], PostgresQueueErrorCode>>
+  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: Duration, transaction?: never }) => Promise<Result<QueueSendResult[], PostgresQueueErrorCode>>
 }
 
 interface QueueClientMap<TPayload> {
@@ -377,6 +425,12 @@ interface QueueClientMap<TPayload> {
 }
 
 export type QueueClient<P extends QueueDriver = QueueDriver, TPayload = unknown> = QueueClientMap<TPayload>[P]
+
+/**
+ * The client that `useQueue()` and `dynamicQueue.use()` return. `send()` and `sendBatch()` load the provider on the
+ * first call. `provider` is `local` in `vite dev` and in tests. Use `createQueueClient()` for the provider's `native` object.
+ */
+export type NamedQueueClient<P extends QueueDriver = QueueDriver, TPayload = unknown> = P extends QueueDriver ? Pick<QueueClientMap<TPayload>[P], "provider" | "send" | "sendBatch"> : never
 
 /** Discovered Queue Definitions. Generated declarations extend this interface. */
 export interface QueueRegistry {}
@@ -413,8 +467,6 @@ export interface QueueDeliveryErrorDetails {
 
 /** The delivery rules that the local engine applies. */
 export interface LocalQueueDeliveryRules {
-  /** Deliveries before a failing job becomes a dead job. `Infinity` retries until the job expires. */
-  maxAttempts: number
   /** Largest `delay`, in seconds, that a send accepts. */
   maxDelaySeconds?: number
   /** Largest number of jobs in one `sendBatch()`. */
@@ -425,12 +477,10 @@ export interface LocalQueueDeliveryRules {
   maxPayloadBytes?: number
   /** Accepted `retention`, in seconds. A job expires at the end of its retention, whether it ran or not. */
   retention?: { defaultSeconds: number, maxSeconds: number, minSeconds: number }
-  /** Milliseconds before the next delivery after `attempts` failed deliveries. */
-  retryDelayMs: (attempts: number) => number
   /** The provider whose documented rules these are. */
   rules: LocalQueueRules
   /** Enqueue options that fail with `QUEUE_UNSUPPORTED_OPTION`. */
-  unsupportedOptions: readonly ("contentType" | "idempotencyKey" | "region" | "retention")[]
+  unsupportedOptions: readonly ("contentType" | "idempotencyKey" | "region" | "retention" | "transaction")[]
 }
 
 export interface LocalQueueStatus {
@@ -484,6 +534,13 @@ export interface LocalQueueClearFilter {
   state?: "dead" | "pending"
 }
 
+/** What `retryDead()` did: how many dead jobs run again, and the message IDs of the dead jobs that it skipped. */
+export interface QueueRetryDeadResult {
+  retried: number
+  /** Dead jobs whose `idempotencyKey` a live job or a newer dead job holds. They stay dead. */
+  skipped: string[]
+}
+
 /**
  * The stored jobs of a provider that ViteHub can read: the local and the postgres provider. The Queue operations,
  * so `vitehub queue jobs` and the Console, read jobs through it.
@@ -504,6 +561,11 @@ export interface QueueJobStore {
    * live job holds the `idempotencyKey` of the dead job.
    */
   retry: (id: string) => Promise<LocalQueueJob | "duplicate" | "missing" | "running">
+  /**
+   * Gives every dead job of the queue a new set of attempts and runs it now, in batches of 500. A dead job is skipped
+   * when a live job or a newer dead job holds its `idempotencyKey`.
+   */
+  retryDead: (queue: string) => Promise<QueueRetryDeadResult>
   readonly rules: LocalQueueDeliveryRules
   status: () => Promise<LocalQueueStatus>
 }

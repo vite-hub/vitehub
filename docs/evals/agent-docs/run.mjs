@@ -1,8 +1,6 @@
 #!/usr/bin/env node
-// Runs coding-agent tasks against the raw docs with and without `::agent-only` content, and optionally with the `vitehub` skill.
-// Usage: node evals/agent-docs/run.mjs [--tasks a,b] [--variants agent,baseline,skill] [--repeat 1] [--model sonnet] [--concurrency 2] [--keep]
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -11,7 +9,6 @@ import { capabilityReferences, expandCapabilityTools } from "../../modules/viteh
 
 const docsRoot = resolve(import.meta.dirname, "../..");
 const { values: args } = parseArgs({
-  // `pnpm run eval:agent-docs -- --keep` passes the `--` through.
   args: process.argv.slice(2).filter(arg => arg !== "--"),
   options: {
     concurrency: { type: "string", default: "2" },
@@ -23,10 +20,16 @@ const { values: args } = parseArgs({
   },
 });
 
+const variants = args.variants.split(",");
+for (const variant of variants) {
+  if (variant !== "agent" && variant !== "baseline") {
+    throw new Error(`Unknown variant ${JSON.stringify(variant)}. Use agent or baseline.`);
+  }
+}
+
 const allTasks = JSON.parse(readFileSync(resolve(import.meta.dirname, "tasks.json"), "utf8"));
 const taskIds = args.tasks?.split(",");
 const tasks = taskIds ? allTasks.filter(task => taskIds.includes(task.id)) : allTasks;
-const variants = args.variants.split(",");
 const repeat = Number(args.repeat);
 
 function listFiles(root, filter = () => true) {
@@ -38,7 +41,6 @@ function listFiles(root, filter = () => true) {
   });
 }
 
-/** Writes every docs page as `/raw` serves it: `docs/kv/index.md` becomes `docs/kv.md`. */
 function writeDocs(target, includeAgentOnly, references) {
   const contentRoot = resolve(docsRoot, "content");
   for (const path of listFiles(resolve(contentRoot, "docs"), file => file.endsWith(".md"))) {
@@ -49,7 +51,6 @@ function writeDocs(target, includeAgentOnly, references) {
   }
 }
 
-/** Writes a new Vite app, then the task's `files`, which set the task in an existing app. */
 function writeProject(root, files = {}) {
   writeFileSync(resolve(root, "package.json"), `${JSON.stringify({
     name: "eval-app",
@@ -79,18 +80,15 @@ const instructions = [
   "Use only those files as the ViteHub reference. Write the code, then stop.",
 ].join("\n");
 
-const skillInstructions = "The vitehub skill is installed. Use it as well as the docs.";
-
-function runAgent(cwd, prompt, variant) {
+function runAgent(cwd, prompt) {
   const command = [
-    "-p", `${instructions}${variant === "skill" ? `\n${skillInstructions}` : ""}\n\nTask: ${prompt}`,
+    "-p", `${instructions}\n\nTask: ${prompt}`,
     "--output-format", "json",
     "--model", args.model,
     "--permission-mode", "bypassPermissions",
     "--setting-sources", "project",
     "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}",
-    // The `skill` variant keeps the Skill tool, so the agent can load `.claude/skills/vitehub`.
-    "--disallowedTools", "Bash", "WebFetch", "WebSearch", ...(variant === "skill" ? [] : ["Skill"]), "Agent",
+    "--disallowedTools", "Bash", "WebFetch", "WebSearch", "Skill", "Agent",
     "--no-session-persistence",
   ];
   return new Promise((resolvePromise) => {
@@ -110,7 +108,6 @@ function runAgent(cwd, prompt, variant) {
   });
 }
 
-/** Reads the value at `keys` in a JSON file, so a check can test one parsed field. */
 function readJsonValue(source, keys) {
   try {
     const value = keys.reduce((object, key) => object?.[key], JSON.parse(source));
@@ -122,7 +119,7 @@ function readJsonValue(source, keys) {
 }
 
 function grade(root, checks) {
-  const files = listFiles(root).map(path => relative(root, path)).filter(path => !path.startsWith("vitehub-docs/") && !path.startsWith(".claude/"));
+  const files = listFiles(root).map(path => relative(root, path)).filter(path => !path.startsWith("vitehub-docs/"));
   return checks.map((check) => {
     const sources = files.filter(path => new RegExp(check.files).test(path))
       .map(path => readFileSync(resolve(root, path), "utf8"))
@@ -142,9 +139,8 @@ async function runJob({ attempt, task, variant }) {
   mkdirSync(root, { recursive: true });
   writeProject(root, task.files);
   writeDocs(resolve(root, "vitehub-docs"), variant !== "baseline", references);
-  if (variant === "skill") cpSync(resolve(docsRoot, "skills/vitehub"), resolve(root, ".claude/skills/vitehub"), { recursive: true });
   const started = Date.now();
-  const run = await runAgent(root, task.prompt, variant);
+  const run = await runAgent(root, task.prompt);
   const checks = grade(root, task.checks);
   const result = {
     attempt,

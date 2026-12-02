@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { defineAgent, defineCapability, runAgent, agentWorkflow } from "../src/index.ts"
+import { defineChatCapability } from "../src/chat-trigger.ts"
+import { defineAgent, defineCapability, runAgent, runAgentTrigger, agentWorkflow } from "../src/index.ts"
+import { createAgentRuntimeContext } from "../src/runtime/context.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { setAgentHostCapabilities } from "../src/server/internal.ts"
 import { installAgentRegistry } from "#vitehub/agent/registry"
@@ -246,4 +248,20 @@ it("keeps option-like input fields as input", async () => {
   const failure = new Error("driver failed")
   const failingAgent = defineAgent({ runtime: false, driver: { run() { throw failure } } })
   await expect(runAgent(failingAgent, input as never)).resolves.toEqual([expect.objectContaining({ code: "AGENT_RUN_FAILED", cause: failure }), undefined])
+})
+
+it("gives Trigger calls from a route the registered host runtime capabilities", async () => {
+  setAgentHostCapabilities({ connections: { name: "host-connections" }, kv: { name: "host-kv" } })
+  const agent = defineAgent({
+    runtime: false,
+    capabilities: [defineChatCapability(), ...capabilityProbeAgent().capabilities!],
+    driver: { async run({ tools }) {
+      return JSON.stringify(await tools?.host_capabilities?.execute?.({}))
+    } },
+  })
+  const context = { ...createAgentRuntimeContext({ runtime: "unknown", waitUntil: vi.fn() }), capabilities: { kv: { name: "route-kv" } } }
+  const input = { messages: [{ id: "m1", parts: [{ text: "Check host", type: "text" }], role: "user" }] }
+
+  await expect(runAgentTrigger(agent, context, "chat.message", input))
+    .resolves.toBe(JSON.stringify({ connections: { name: "host-connections" }, kv: { name: "route-kv" } }))
 })

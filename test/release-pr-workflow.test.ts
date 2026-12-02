@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { resolve, join } from "node:path"
+import { promisify } from "node:util"
 
 import { describe, expect, it } from "vitest"
 import { isMap, isSeq, parseDocument } from "yaml"
@@ -9,6 +10,7 @@ import { isMap, isSeq, parseDocument } from "yaml"
 const root = resolve(import.meta.dirname, "..")
 const workflow = readFileSync(resolve(root, ".github/workflows/release-pr.yml"), "utf8")
 const checker = resolve(root, ".github/scripts/check-release-candidate.mjs")
+const runFile = promisify(execFile)
 
 describe("release PR workflow", () => {
   it("gates tag creation on the merged commit's full verification", () => {
@@ -199,7 +201,7 @@ describe("release PR workflow", () => {
     expect(execFileSync("node", [checker, `release/v${version}`], { cwd: root, encoding: "utf8" })).toContain(`at ${version}`)
   })
 
-  it.each(["0.2.0", "0.2.1", "1.0.0-rc.1"])("needs only uppt's version commit to release %s", (version) => {
+  it.each(["0.2.0", "0.2.1", "1.0.0-rc.1"])("needs only uppt's version commit to release %s", { timeout: 30_000 }, async (version) => {
     const directory = mkdtempSync(join(tmpdir(), "vitehub-release-bump-"))
     const writeManifest = (path: string, manifest: object) => {
       const target = join(directory, path)
@@ -217,29 +219,33 @@ describe("release PR workflow", () => {
       })
       writeManifest("packages/peers/package.json", { name: "@vite-hub/peers", version: current, peerDependencies: { "@vite-hub/env": "workspace:^" } })
       writeManifest("playground/app/package.json", { name: "app", private: true, dependencies: { "@vite-hub/peers": "workspace:*" } })
+      writeManifest("templates/nuxt/app/package.json", { name: "template", private: true, dependencies: { "@vite-hub/peers": "*" } })
     }
-    const pnpm = (...args: string[]) => execFileSync("corepack", ["pnpm@12.21.0", ...args, "--ignore-scripts", "--offline"], {
+    const pnpm = (...args: string[]) => runFile("corepack", ["pnpm@12.21.0", ...args, "--ignore-scripts", "--offline"], {
       cwd: directory,
-      stdio: "pipe",
+      timeout: 10_000,
       env: { ...process.env, CI: "true", COREPACK_ENABLE_AUTO_PIN: "0" },
     })
-    const check = () => execFileSync("node", [checker, `release/v${version}`], { cwd: directory, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
+    const check = () => runFile(process.execPath, [checker, `release/v${version}`], { cwd: directory, timeout: 2_000 })
     try {
-      writeFileSync(join(directory, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n  - \"playground/*\"\nlinkWorkspacePackages: true\n")
+      writeFileSync(join(directory, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n  - \"playground/*\"\n  - \"templates/nuxt/*\"\nlinkWorkspacePackages: true\n")
       workspace("0.1.0", "*")
-      pnpm("install", "--lockfile-only", "--no-frozen-lockfile")
+      await pnpm("install", "--lockfile-only", "--no-frozen-lockfile")
       const lockfile = readFileSync(join(directory, "pnpm-lock.yaml"), "utf8")
 
       workspace(version, "*")
-      expect(check()).toContain(`Validated 3 packages at ${version}`)
-      pnpm("install", "--lockfile-only", "--frozen-lockfile")
+      expect((await check()).stdout).toContain(`Validated 3 packages at ${version}`)
+      await pnpm("install", "--lockfile-only", "--frozen-lockfile")
       expect(readFileSync(join(directory, "pnpm-lock.yaml"), "utf8")).toBe(lockfile)
 
       workspace(version, "^0.1.0")
-      expect(() => check()).toThrow("packages/env/package.json peerDependencies @vite-hub/agent is ^0.1.0")
+      await expect(check()).rejects.toThrow("packages/env/package.json peerDependencies @vite-hub/agent is ^0.1.0")
       workspace(version, "*")
       writeManifest("playground/app/package.json", { name: "app", private: true, dependencies: { "@vite-hub/peers": version } })
-      expect(() => check()).toThrow(`playground/app/package.json dependencies @vite-hub/peers is ${version}`)
+      await expect(check()).rejects.toThrow(`playground/app/package.json dependencies @vite-hub/peers is ${version}`)
+      writeManifest("playground/app/package.json", { name: "app", private: true, dependencies: { "@vite-hub/peers": "workspace:*" } })
+      writeManifest("templates/nuxt/app/package.json", { name: "template", private: true, dependencies: { "@vite-hub/peers": "^0.1.0" } })
+      await expect(check()).rejects.toThrow("templates/nuxt/app/package.json dependencies @vite-hub/peers is ^0.1.0")
     }
     finally {
       rmSync(directory, { recursive: true, force: true })

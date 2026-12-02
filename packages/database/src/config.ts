@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs"
-import { dirname, join, relative, resolve } from "pathe"
+import { basename, dirname, relative, resolve } from "pathe"
 
 import {
   createDirectoryDefinitionSource,
@@ -8,13 +8,15 @@ import {
   discoverDefinitions,
   normalizeSuffixDefinitionName,
   sanitizeDefinitionFilename,
+  serverDatabaseDefinitionName,
 } from "@vite-hub/internal/definition-catalog"
 import { argumentExpression, defaultExportExpression, findCalls, objectProperties, scanModule, staticString, staticValue, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
 import { computePackageDir, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 
 import { createRuntimeEnvConfigValue, resolveConfigValue, withConfigValueFallback } from "./config-value.ts"
-import { cloudflareOptions, mergeCloudflareConfig, resolveCloudflareD1Binding, resolveCloudflareD1BindingName, resolveCloudflareHyperdriveBindingName } from "./internal/cloudflare.ts"
+import { cloudflareOptions, isRemoteLibsqlUrl, resolveCloudflareD1Binding } from "./internal/cloudflare.ts"
+import { mergeCloudflareConfig, resolveCloudflareD1BindingName, resolveCloudflareHyperdriveBindingName } from "./internal/cloudflare-config.ts"
 
 import type {
   CloudflareD1BindingConfig,
@@ -23,7 +25,7 @@ import type {
   DatabaseConfigValue,
   DatabaseConnectionConfig,
   DatabaseDialect,
-  DatabaseOptions,
+  DatabaseBuildOptions,
   DiscoveredDatabaseDefinition,
   PostgresDatabaseDriver,
   ResolvedCloudflareD1BindingConfig,
@@ -49,12 +51,6 @@ export function serializeGeneratedRegistry(value: unknown): string {
 }
 
 const legacyConfigFilePattern = /^config\.(?:c|m)?[jt]s$/i
-const indexFilePattern = /^index\.(?:c|m)?[jt]s$/i
-const databaseSourcePattern = /\.(?:c|m)?[jt]s$/i
-const declarationFilePattern = /\.d\.(?:c|m)?ts$/i
-/** The seed file of `vitehub seed`, in the folder of a Database. */
-const seedFilePattern = /^seed\.m?[jt]s$/i
-const indexFileNames = ["index.ts", "index.mts", "index.cts", "index.js", "index.mjs", "index.cjs"]
 const viteDatabaseSuffixPattern = /\.database\.(?:c|m)?[jt]s$/i
 
 /** The options object of `defineDatabase({ ... })`. With `exact`, the object cannot have a type assertion. */
@@ -481,7 +477,14 @@ interface DefinitionCloudflareConfig {
   opaqueHttpOnly?: boolean
   /** For an opaque value: the binding that the source shows. */
   opaqueBinding?: string
+  opaqueHttp?: boolean
   value?: CloudflareD1BindingConfig
+}
+
+export function definitionMayUseUnreadD1Http(file: string): boolean {
+  if (!existsSync(file)) return false
+  const cloudflare = readDefinitionCloudflareConfig(file)
+  return cloudflare.resource === "opaque" ? cloudflare.opaqueHttpOnly !== false : cloudflare.opaqueHttp === true
 }
 
 function readDefinitionCloudflareConfig(file: string): DefinitionCloudflareConfig {
@@ -537,6 +540,7 @@ function readDefinitionCloudflareConfig(file: string): DefinitionCloudflareConfi
           url: readConfigValue(httpBody, "url"),
         } satisfies CloudflareD1HttpConfig
       : undefined
+  const opaqueHttp = httpExpression !== undefined && !isUndefinedIdentifier(httpExpression) && httpExpression.type !== "Literal" && !httpBody
   const readReplicationExpression = property("readReplication")
   const value: CloudflareD1BindingConfig = {
     binding: readStringExpression(property("binding")),
@@ -557,6 +561,7 @@ function readDefinitionCloudflareConfig(file: string): DefinitionCloudflareConfi
     resource,
     configured,
     ownsOpaqueResource: false,
+    ...(opaqueHttp ? { opaqueHttp } : {}),
     ...(readReplicationProjection ? { readReplication: readReplicationProjection } : {}),
     ...(Object.values(value).some(item => typeof item !== "undefined") ? { value } : {}),
   }
@@ -640,8 +645,17 @@ export function readDatabaseDefinitionDriver(file: string): PostgresDatabaseDriv
   const expression = readObjectPropertyValue(readDefinitionObjectBody(file), "driver")
   if (expression === undefined) return
   const driver = readStaticStringLiteral(expression)
-  if (driver === "pglite" || driver === "node-postgres") return driver
+  if (driver === "pglite" || driver === "node-postgres" || driver === "drizzle-postgres") return driver
   throw databaseErrorDiagnostics.DATABASE_INVALID_DRIVER({ file })
+}
+
+/** Reads the static `migrationsSchema` of a Postgres Database Definition. */
+export function readDatabaseDefinitionMigrationsSchema(file: string): string | undefined {
+  const expression = readObjectPropertyValue(readDefinitionObjectBody(file), "migrationsSchema")
+  if (expression === undefined) return
+  const schema = readStaticStringLiteral(expression)
+  if (typeof schema === "string" && schema.trim()) return schema
+  throw databaseErrorDiagnostics.DATABASE_INVALID_MIGRATIONS_SCHEMA({ file })
 }
 
 function readDefinitionHyperdriveConfig(file: string, name: string): ResolvedCloudflareHyperdriveConfig {
@@ -668,31 +682,17 @@ function createDatabaseDefinition(source: string, file: string, name: string, mo
   }
 }
 
-function hasIndexFile(directory: string): boolean {
-  return indexFileNames.some(name => existsSync(join(directory, name)))
-}
-
 /**
  * The Database name of a file in `server/databases/`: `<name>.ts` or `<name>/index.ts`. A folder with an `index.ts` is
  * one Database, so its other files, such as schema modules and migrations, are not Definitions. Returns undefined for
  * those files. Throws for the `config.ts` files of the former layout.
  */
 export function serverDatabaseName(directory: string, file: string): string | undefined {
-  const path = relative(directory, file).replace(/\\/g, "/")
-  if (!databaseSourcePattern.test(path) || declarationFilePattern.test(path)) return
-  const parts = path.split("/")
-  const fileName = parts.at(-1)!
-  for (let depth = 1; depth < parts.length; depth++) {
-    if (!hasIndexFile(resolve(directory, ...parts.slice(0, depth)))) continue
-    return depth === parts.length - 1 && indexFilePattern.test(fileName) ? parts.slice(0, depth).join("/") : undefined
+  const name = serverDatabaseDefinitionName(directory, file)
+  if (name && legacyConfigFilePattern.test(basename(file))) {
+    throw databaseErrorDiagnostics.DATABASE_LEGACY_CONFIG_FILE({ file, name: name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : "default" })
   }
-  if (parts.includes("migrations")) return
-  if (parts.length > 1 && seedFilePattern.test(fileName)) return
-  if (legacyConfigFilePattern.test(fileName)) {
-    const folder = parts.slice(0, -1).join("/")
-    throw databaseErrorDiagnostics.DATABASE_LEGACY_CONFIG_FILE({ file, name: folder || "default" })
-  }
-  return path.replace(databaseSourcePattern, "")
+  return name
 }
 
 function discoverServerDatabases(serverDir: string) {
@@ -970,7 +970,7 @@ export function assertDatabaseOptionsDriver(options: { driver?: unknown } | fals
 }
 
 export function resolveDBViteConfig(
-  options?: DatabaseOptions,
+  options?: DatabaseBuildOptions,
   rootDir = process.cwd(),
   context: {
     /** Tables that Vite plugins contribute. See `collectDatabaseContributions()`. */
@@ -1012,6 +1012,7 @@ export function resolveDBViteConfig(
     if (readDatabaseDefinitionDialect(definition.handler) === "postgresql") {
       const url = readDefinitionConnectionConfig(definition.handler)?.url
       const driver = readDatabaseDefinitionDriver(definition.handler)
+      const migrationsSchema = readDatabaseDefinitionMigrationsSchema(definition.handler)
       databases[definition.name] = {
         connection: url === undefined ? {} : { url },
         dialect: "postgresql",
@@ -1019,6 +1020,7 @@ export function resolveDBViteConfig(
         generatedSchemaFile,
         hyperdrive: readDefinitionHyperdriveConfig(definition.handler, definition.name),
         migrationsDir,
+        ...migrationsSchema === undefined ? {} : { migrationsSchema },
         mode: definition.mode,
         name: definition.name,
         orm: "drizzle",
@@ -1032,24 +1034,49 @@ export function resolveDBViteConfig(
       ...(definitionCloudflare.readReplication ? { readReplication: definitionCloudflare.readReplication } : {}),
     }
     cloudflareProjections[definition.name] = projection
-    const cloudflare = normalizeCloudflareConfig(mergeCloudflareConfig(cloudflareOptions(options), definitionCloudflare.value), definition.name, migrationsDir)
+    const connection = resolveDefinitionConnection(definition.handler, definition.name, options?.connection)
+    const defaults = cloudflareOptions(options)
+    const effective = mergeCloudflareConfig(defaults, definitionCloudflare.value)
+    const defaultD1 = options?.defaultD1
+    const binding = resolveCloudflareD1BindingName(definition.name, definitionCloudflare.value?.binding ?? (definition.name === "default" ? defaults?.binding : undefined))
+    let cloudflare = normalizeCloudflareConfig(effective, definition.name, migrationsDir)
+    if (defaultD1 && definitionCloudflare.resource === "inherited" && !effective?.http) {
+      const remoteLibsql = isRemoteLibsqlUrl(connection?.url)
+      if (defaultD1.externalBindings.includes(binding) && (!remoteLibsql || effective?.binding)) {
+        projection.binding = binding
+        projection.externalBinding = true
+        cloudflare = normalizeCloudflareConfig({ ...effective, binding }, definition.name, migrationsDir)
+      }
+      else if (!remoteLibsql) {
+        projection.defaultDatabaseName = defaultD1.name
+        const migrationsTable = definition.name === "default" ? effective?.migrationsTable
+          : definitionCloudflare.value?.migrationsTable ?? `${defaults?.migrationsTable ?? "d1_migrations"}_${Buffer.from(definition.name).toString("hex")}`
+        cloudflare = normalizeCloudflareConfig({
+          ...effective,
+          binding,
+          databaseName: defaultD1.name,
+          migrationsTable,
+        }, definition.name, migrationsDir)
+      }
+      else cloudflare = undefined
+    }
     if (cloudflare) {
       if (definitionCloudflare.resource !== "opaque" && definition.name !== "default" && !definitionCloudflare.value?.binding) {
         cloudflare.binding = resolveCloudflareD1BindingName(definition.name, undefined)
       }
-      projection.provisionedId = provisionState.cloudflare?.d1?.[definition.name]
+      if (!projection.externalBinding) projection.provisionedId = provisionState.cloudflare?.d1?.[definition.name]
       // HTTP-backed D1 Definitions are served through the HTTP runtime and do
       // not emit native Wrangler `d1_databases` entries. Keep them out of the
       // native projection so their binding names may be reused safely.
-      if (definitionCloudflare.resource !== "opaque" && !cloudflare.http) {
+      if (definitionCloudflare.resource !== "opaque" && !cloudflare.http && !projection.externalBinding) {
         cloudflare.databaseId = withConfigValueFallback(cloudflare.databaseId, projection.provisionedId)
-        const native = resolveCloudflareD1Binding({ ...cloudflare, database: definition.name }, { provisionState })
+        const native = resolveCloudflareD1Binding({ ...cloudflare, connectionUrl: connection?.url, database: definition.name }, { provisionState })
         if (native.d1Database) projection.binding = native.bindingName
       }
     }
     databases[definition.name] = {
       cloudflare,
-      connection: resolveDefinitionConnection(definition.handler, definition.name, options?.connection),
+      connection,
       dialect: "sqlite",
       generatedSchemaFile,
       migrationsDir,
@@ -1065,7 +1092,7 @@ export function resolveDBViteConfig(
   const usesByDatabase = resolveDatabaseContributionTargets(definitions.map(definition => definition.name), context.contributions?.uses ?? [], dialects)
   const migrationContributionsByDatabase = selectMigrationContributions(tableContributionsByDatabase, usesByDatabase)
   const definitionDefaults: ResolvedDBViteConfig["definitionDefaults"] = { cloudflareProjections }
-  if (options && options.driver === "cloudflare") definitionDefaults.cloudflare = cloudflareOptions(options) ?? {}
+  if (options && options.driver === "cloudflare") definitionDefaults.cloudflare = cloudflareOptions(options) ?? (options.defaultD1 ? undefined : {})
   if (options && options.connection) definitionDefaults.connection = options.connection
   const bindingOwners = new Map<string, string>()
   for (const definition of definitions) {

@@ -140,7 +140,7 @@ export async function enqueueWelcome(email: string) {
 import { useQueue } from 'vite-hub/queue'
 
 export async function enqueueWelcomes(emails: string[]) {
-  const queue = await useQueue('welcome-email')
+  const queue = useQueue('welcome-email')
   const [error, results] = await queue.sendBatch(
     emails.map(email => ({ body: { email }, idempotencyKey: `welcome:${email}` })),
     { delay: '10m' },

@@ -16,7 +16,15 @@ export const markdownTemplateErrorDiagnostics = /*#__PURE__*/ defineDiagnostics(
     },
     MARKDOWN_TEMPLATE_BINDING_OUTSIDE_DATA: {
       why: ({ path }: { path: string }) => `The binding "${path}" does not start with \`data.\`. A template reads each value from \`data\`, so "${path}" is never defined.`,
-      fix: "Start each binding with `data.`: write `{{ data.name }}` in place of `{{ name }}`, and `:href=\"data.url\"` in place of `:href=\"url\"`. Pass the same values in `data`.",
+      fix: "Start each binding with `data.`: write `{{ data.name }}` in place of `{{ name }}`, and `:href=\"data.url\"` in place of `:href=\"url\"`. Pass the same values in `data`. Inside `::each`, a binding can also start with the item name, such as `{{ file.name }}`.",
+    },
+    MARKDOWN_TEMPLATE_EACH_ITEMS: {
+      why: ({ path, found }: { path: string, found: string }) => `The \`::each\` items "${path}" ${found}, so the block has no list to repeat.`,
+      fix: "Bind `:items` to a `data.<path>` that holds an array, such as `::each{:items=\"data.files\" as=\"file\"}`. Pass an empty array to render nothing.",
+    },
+    MARKDOWN_TEMPLATE_EACH_PROPS: {
+      why: ({ detail }: { detail: string }) => detail,
+      fix: "Give `::each` a bound `:items` prop and an optional `as` name, such as `::each{:items=\"data.files\" as=\"file\"}`. The name is a plain identifier other than `data`, `frontmatter`, `meta`, and `props`. Without `as`, the name is `item`. To repeat table rows, put the whole table, with its header, inside `::each`.",
     },
     MARKDOWN_TEMPLATE_R0011: { ...dynamicError, fix: "Pass a link value in the template data that is a safe URL, such as an `https:` or relative URL without spaces at the ends, control characters, backslashes, or HTML character references." },
     MARKDOWN_TEMPLATE_R0012: { ...dynamicError, fix: "Pass a link value in the template data that is a safe URL, such as an `https:` or relative URL without spaces at the ends, control characters, backslashes, or HTML character references." },

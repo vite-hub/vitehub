@@ -200,15 +200,19 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     RATE_LIMIT_KV_STORE_UNSUPPORTED: {
       ...dynamicError,
-      fix: "Use a KV driver that every server process shares: `kv: { driver: 'redis' }`, a Postgres Database, or Upstash. Or remove `driver: 'kv'` to let ViteHub choose.",
+      fix: "Turn KV on with a driver that every server process shares: `kv: { driver: 'redis' }`, a Postgres Database, or Upstash, which is the KV default on Vercel. Or remove `driver: 'kv'` to let ViteHub choose.",
     },
     RATE_LIMIT_KV_TIMEOUT: {
       why: "The KV store did not answer the Rate Limit within 1000 milliseconds.",
       fix: "Check that the KV store of the Rate Limit is reachable and not overloaded, then retry. Until it answers, `consume()` applies the `failure` policy of the Rate Limit.",
     },
     RATE_LIMIT_MEMORY_PER_PROCESS: {
-      why: "Rate Limit counts requests in the memory of each server process. With several instances, each one allows the full limit.",
-      fix: "Enable KV on Node so that ViteHub selects the kv driver, or set `rateLimit.driver` to \"kv\" and configure a Redis KV store or a Postgres Database. Keep `memory` only for one server process.",
+      why: ({ store }: { store?: string }) => store
+        ? `Rate Limit counts requests in the memory of each server process, because the KV store uses ${store}, which has no increment that every server process shares. With several instances, each one allows the full limit.`
+        : "Rate Limit counts requests in the memory of each server process. With several instances, each one allows the full limit.",
+      fix: ({ store }: { store?: string }) => store
+        ? `Set \`kv: { driver: "redis" }\` in \`vitehub()\`, or use a Postgres Database or Upstash KV store, so that Rate Limit counts in KV. Keep ${store} only for one server process.`
+        : "Enable KV on Node so that ViteHub selects the kv driver, or set `rateLimit.driver` to \"kv\" and configure a Redis KV store or a Postgres Database. Keep `memory` only for one server process.",
     },
     RATE_LIMIT_MEMORY_STRICT_UNSUPPORTED: {
       ...dynamicError,

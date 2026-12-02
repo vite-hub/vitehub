@@ -1,4 +1,4 @@
-import { parseCronExpression } from "cron-schedule"
+import { parseScheduleCronExpression } from "../cron.ts"
 
 import { timeZoneOffsetMinutes } from "../runtime/due.ts"
 
@@ -34,13 +34,13 @@ export function utcCronForTimeZone(cron: string, timeZone: string, from: Date = 
   const key = `${cron}\n${timeZone}\n${from.toISOString().slice(0, 10)}`
   if (utcCronCache.has(key)) return utcCronCache.get(key)
   const offsets = timeZoneOffsets(timeZone, from)
-  const utcCron = offsets.length === 1 && offsets[0] === 0 ? undefined : expandCron(cron, offsets)
+  const utcCron = offsets.length === 1 && offsets[0] === 0 ? undefined : expandCron(cron, offsets, timeZone)
   utcCronCache.set(key, utcCron)
   return utcCron
 }
 
-function expandCron(cron: string, offsets: readonly number[]): string {
-  const parsed = parseCronExpression(cron)
+function expandCron(cron: string, offsets: readonly number[], timeZone: string): string {
+  const parsed = parseScheduleCronExpression(cron, `Schedule with time zone "${timeZone}"`)
   const [minuteField, hourField, dayField, monthField, weekdayField] = cron.trim().split(/\s+/) as [string, string, string, string, string]
   const minutes = new Set<number>()
   const hours = new Set<number>()

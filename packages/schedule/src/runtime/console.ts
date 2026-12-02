@@ -1,7 +1,10 @@
 import { getProcessScheduleDefinitions, getStartedScheduleRuntime } from "./state.ts"
+import { resolveManualSchedule } from "./execute.ts"
 
 import type { ViteHubConsoleRecord } from "@vite-hub/internal/console"
-import type { StartedSchedule } from "../types.ts"
+import type { ScheduleDefinitionRegistry, StartedSchedule } from "../types.ts"
+
+const consoleSchedulesKey = Symbol.for("vitehub.console.schedules")
 
 /** The Cron column of the Console: the cron, with the time zone when it is not UTC. */
 export function scheduleConsoleTiming(cron: string, timeZone: string): string {
@@ -33,15 +36,24 @@ function startedScheduleRecord(schedule: StartedSchedule): ViteHubConsoleRecord 
  * build checked.
  */
 export async function readScheduleConsoleRecords(): Promise<ViteHubConsoleRecord[]> {
+  const registry: ScheduleDefinitionRegistry = Reflect.get(globalThis, consoleSchedulesKey) ?? {}
   const definitions = getProcessScheduleDefinitions()
-  const records = [...definitions ?? []].flatMap(([name, definition]) => {
-    if (definition.cron === undefined) return []
-    const timeZone = definition.timeZone ?? "UTC"
-    return [{
-      cells: { schedule: name, timing: scheduleConsoleTiming(definition.cron, timeZone) },
-      fields: [{ label: "Cron", value: definition.cron }, { label: "Time zone", value: timeZone }],
+  const candidates = await Promise.all(Object.keys(registry).map(name => resolveManualSchedule(registry, name).then(() => name, () => undefined)))
+  const runnable = new Set(candidates.filter(name => name !== undefined))
+  const records: ViteHubConsoleRecord[] = [...new Set([...definitions?.keys() ?? [], ...runnable])].map((name) => {
+    const definition = definitions?.get(name)
+    const timeZone = definition?.timeZone ?? "UTC"
+    const cron = definition?.cron
+    const canRun = runnable.has(name)
+    return {
+      cells: { ...(canRun ? { manual: "Enabled" } : {}), schedule: name, ...(cron === undefined ? {} : { timing: scheduleConsoleTiming(cron, timeZone) }) },
+      fields: [
+        ...(cron === undefined ? [] : [{ label: "Cron", value: cron }, { label: "Time zone", value: timeZone }]),
+        ...(canRun ? [{ label: "Manual", value: "Enabled" }] : []),
+      ],
       id: `definition:${name}`,
-    }]
+      ...(canRun ? { runnable: true } : {}),
+    }
   })
   const started = getStartedScheduleRuntime()
   if (!started) return records

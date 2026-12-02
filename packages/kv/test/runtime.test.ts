@@ -407,12 +407,20 @@ describe("kv runtime", () => {
     expect(upstashEval).toHaveBeenCalledWith("attempt:path", 60)
   })
 
-  it("rejects atomic operations on unsupported KV stores", async () => {
+  it("runs atomic operations on the default local store, and rejects them on Deno KV", async () => {
     process.env.VITEHUB_HOST = "local"
+    const { default: createFsLiteDriver } = await vi.importActual<typeof import("unstorage/drivers/fs-lite")>("unstorage/drivers/fs-lite")
+    fsLiteDriver = createFsLiteDriver({ base: ".vitehub/data/kv" })
     const { kv } = await import("../src/runtime/storage.ts")
+    const id = crypto.randomUUID()
 
-    expect((await kv.getAndDelete("verification"))[0]).toMatchObject({ code: "KV_UNSUPPORTED_OPERATION", why: "kv.getAndDelete() needs atomic operations, and the \"default\" store does not support them." })
-    expect((await kv.increment("attempts", 60))[0]).toMatchObject({ code: "KV_UNSUPPORTED_OPERATION" })
+    expect(await kv.increment(`attempts:${id}`, 60)).toEqual([undefined, 1])
+    expect(await kv.increment(`attempts:${id}`, 60)).toEqual([undefined, 2])
+    expectKVSuccess(await kv.set(`verification:${id}`, { user: "ada" }))
+    expect(await kv.getAndDelete(`verification:${id}`)).toEqual([undefined, { user: "ada" }])
+    expect(await kv.getAndDelete(`verification:${id}`)).toEqual([undefined, null])
+    expect(await kv.deleteIfEquals(`attempts:${id}`, 1)).toEqual([undefined, false])
+    expect(await kv.deleteIfEquals(`attempts:${id}`, 2)).toEqual([undefined, true])
 
     const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
     const denoStorage = createHostedKVStorage({ store: { driver: "deno-kv" } })
@@ -554,8 +562,10 @@ describe("kv runtime", () => {
     const { kv } = await import("../src/runtime/storage.ts")
     for (const key of ["", ":", "/", "a/../b", "./a"]) {
       const [error] = await kv.set(key, "empty key")
-      expect(error).toMatchObject({ code: "KV_OPERATION_FAILED", cause: { message: `[unstorage] Invalid key: ${JSON.stringify(key)}` } })
-      expect((await kv.get(key))[0]).toMatchObject({ code: "KV_OPERATION_FAILED" })
+      expect(error).toMatchObject({ code: "KV_INVALID_KEY", message: expect.stringContaining(JSON.stringify(key)), fix: expect.stringContaining("users:alice") })
+      for (const [keyError] of [await kv.get(key), await kv.has(key), await kv.delete(key), await kv.getMany(["ok", key]), await kv.setMany([{ key, value: 1 }]), await kv.setIfAbsent(key, 1), await kv.increment(key, 60), await kv.getAndDelete(key), await kv.deleteIfEquals(key, 1), await kv.lock(key, { ttl: 60 }).acquire()]) {
+        expect(keyError).toMatchObject({ code: "KV_INVALID_KEY" })
+      }
     }
     expect(data.size).toBe(0)
   })

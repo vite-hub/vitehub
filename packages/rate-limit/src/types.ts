@@ -179,6 +179,8 @@ export interface RateLimiter {
 }
 
 export interface RateLimitDeclaration {
+  /** The guard call that declares the Rate Limit. */
+  guard: "checkRateLimit" | "refundRateLimit" | "requireRateLimit"
   name: string
   policy: RateLimitPolicy
   source: {

@@ -5,7 +5,6 @@ import { listConsoleInvocations } from "../src/agent/console/invocations.get.ts"
 import { agentConsole } from "../src/console/server.ts"
 import { viteHubErrorDiagnostics } from "../src/error-diagnostics.ts"
 
-/** The codes that the Console route, its operations, and the Console page can raise. */
 const consoleCodes = [
   "VITE_HUB_B0001",
   "VITE_HUB_C0001",
@@ -64,6 +63,14 @@ describe("Console error fixes", () => {
     expect(error.docs).toBe(`https://vitehub.dev/docs/development/diagnostics/${code.toLowerCase()}`)
   })
 
+  it("names the non-durable default journal when an Invocation is not found", () => {
+    const error = viteHubErrorDiagnostics.VITE_HUB_R0054({ message: "Invocation not found" })
+    expect(error.fix).toContain("retention limit")
+    expect(error.fix).toContain("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL")
+    expect(error.fix).toContain("Vercel and Deno")
+    expect(error.fix).not.toContain("Netlify")
+  })
+
   it("tells the CLI caller to pass the Agent name as an argument", () => {
     const error = viteHubErrorDiagnostics.VITE_HUB_R0113({ message: "Invalid Agent name." })
     expect(error.fix).toContain("`vitehub agent get <name>`")
@@ -88,13 +95,13 @@ describe("Console error fixes", () => {
     }))
   })
 
-  it("tells a CLI call to a runtime without the Console journal how to turn the Console on", async () => {
+  it("explains how to register an Agent Invocation journal for CLI operations", async () => {
     vi.resetModules()
     const { getConsoleInvocations } = await import("../src/console/runtime/server/invocations.ts")
     expect(() => getConsoleInvocations()).toThrow(expect.objectContaining({
       code: "VITE_HUB_R0063",
-      fix: expect.stringContaining("`console: true`"),
-      message: expect.stringContaining("The Console is off"),
+      fix: expect.stringMatching(/`agents` Console section.*server\/agents\/support\.ts/),
+      message: expect.stringContaining("no Agent Invocation journal registered for ViteHub operations"),
     }))
   })
 

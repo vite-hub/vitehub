@@ -5,6 +5,17 @@ import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 
 const cloudflareWorkflowNameMaxLength = 64
 
+export function isCloudflareInstanceNotFound(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false
+  try {
+    const message: unknown = Reflect.get(error, "message")
+    return typeof message === "string" && message.includes("instance.not_found")
+  }
+  catch {
+    return false
+  }
+}
+
 function shortHash(value: string): string {
   let hash = 0xcbf29ce484222325n
   for (const char of value) {

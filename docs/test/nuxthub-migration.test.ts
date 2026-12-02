@@ -20,7 +20,7 @@ it("keeps the NuxtHub migration entry points and renamed bookmarks", () => {
     "move-a-nuxt-app-from-nuxthub": `${comparison}#migrate-from-nuxthub`,
     "keep-a-turso-or-libsql-connection": "/docs/database/configure",
     "keep-the-cache": "/docs/guides/cache-server-results",
-    "baseline-an-existing-cloudflare-d1-database": "/docs/database/configure#keep-an-existing-migrations-table",
+    "baseline-an-existing-cloudflare-d1-database": "/docs/database/migrations#keep-an-existing-migrations-table",
     "related-guides": `${comparison}#next-steps`,
   });
   expect(guide).toContain("## Compare the features\n");

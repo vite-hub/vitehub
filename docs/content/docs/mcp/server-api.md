@@ -84,7 +84,7 @@ export default defineMcpTool({
 `elicit()` returns `[error, answer]`:
 
 - `answer.action` is `accept` with the checked values in `answer.data`, `decline` when the person refused, or `cancel` when the person closed the form, the client closed the stream or cancelled the tool call, or no answer came in 10 minutes.
-- `error` has the issue of each field when the values do not pass the schema, the same issues as the [form route](/docs/forms/server-api). Call `elicit()` again to ask again.
+- `error` has the issue of each field when the values do not pass the schema, the same issues as the [form route](/docs/forms/server-api#responses). Call `elicit()` again to ask again.
 
 A tool that elicits answers the `tools/call` with an event stream. Tools that do not elicit keep a JSON answer. Do not ask for passwords, API keys, or payment details: MCP does not allow them in a form.
 
@@ -274,5 +274,6 @@ The server calls `verifyToken` only when `auth` is on and the bearer token is no
 | Import | Use |
 | --- | --- |
 | `vite-hub/mcp` | `defineMcpTool()`, `defineMcpPrompt()`, `defineMcpResource()`, `defineMcpHooks()`, and their types. |
+| `vite-hub/mcp/agent` | `appMcp()`, which gives an Agent the app's own tools in process, with the Invoker as the caller. See [Call the app MCP server](/docs/agents/capabilities/mcp#call-the-app-mcp-server). |
 | `@vite-hub/mcp/vite` | `hubMcp()`, the Vite plugin that `vitehub({ mcp })` adds, and `discoverMcpTools()`. |
 | `@vite-hub/mcp/runtime` | `createMcpHandler()` and `createMcpOAuthDiscoveryHandler()`, which the generated server entry imports. |

@@ -129,21 +129,21 @@ describe("types", () => {
     const options: EnvOptions = {
       providers: { secrets: "./server/env/secrets.ts" },
       define: {
-        __APP_VERSION__: env({ mode: "build", source: env.gitCommit({ short: true }) }),
+        __APP_VERSION__: env({ source: env.gitCommit({ short: true }) }),
         __DEPLOYMENT_INFO__: {
           package: {
-            name: env({ mode: "build", source: env.packageJson("name") }),
+            name: env({ source: env.packageJson("name") }),
           },
           git: {
-            branch: env({ mode: "build", source: env.gitBranch() }),
-            commit: env({ mode: "build", source: env.gitCommit() }),
-            tag: env({ mode: "build", optional: true, source: env.gitTag() }),
+            branch: env({ source: env.gitBranch() }),
+            commit: env({ source: env.gitCommit() }),
+            tag: env({ optional: true, source: env.gitTag() }),
           },
-          timestamp: env({ mode: "build", source: env.buildTimestamp() }),
+          timestamp: env({ source: env.buildTimestamp() }),
         },
       },
       public: {
-        appName: env({ default: "ViteHub", mode: "build" }),
+        appName: env({ default: "ViteHub" }),
       },
       server: {
         airtableToken: env({ secret: true }),

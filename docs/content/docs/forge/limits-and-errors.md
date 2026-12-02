@@ -79,4 +79,4 @@ A GitHub-only helper got a provider for another Forge.
 
 A GitHub-only helper got a reference that is not a numbered pull request, or an empty input.
 
-See the dedicated pages for [`FORGE_RESPONSE_INVALID`](/docs/forge/diagnostics/forge_response_invalid) and [`FORGE_UNSUPPORTED`](/docs/forge/diagnostics/forge_unsupported).
+See the dedicated pages for [`FORGE_ARCHIVE_LIMIT_INVALID`](/docs/forge/diagnostics/forge_archive_limit_invalid), [`FORGE_ARCHIVE_TOO_LARGE`](/docs/forge/diagnostics/forge_archive_too_large), [`FORGE_RESPONSE_INVALID`](/docs/forge/diagnostics/forge_response_invalid) and [`FORGE_UNSUPPORTED`](/docs/forge/diagnostics/forge_unsupported).

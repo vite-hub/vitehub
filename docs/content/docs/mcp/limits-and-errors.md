@@ -19,7 +19,7 @@ The server is ViteHub's own MCP server. It uses no MCP SDK. The [ViteHub MCP](/d
 
 ## Errors
 
-A wrong route, a wrong tool file name, or a `publicRoute` without sign-in fails the build. A tool that sets `access` without a `publicRoute` or `auth: 'optional'` fails the server. A second hooks module also fails the build.
+A wrong route, a wrong tool file name, or a `publicRoute` without sign-in fails the build. A tool that sets `access` without a `publicRoute` or `auth: 'optional'` fails the server. `appMcp()` in a build without the app MCP server fails the Agent run. A second hooks module also fails the build.
 
 ### MCP_B0001
 

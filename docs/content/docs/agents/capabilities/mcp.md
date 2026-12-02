@@ -150,6 +150,39 @@ export default defineAgent({
 })
 ```
 
+## Call the app MCP server
+
+`appMcp()` from `vite-hub/mcp/agent` gives the Agent the tools of your own [MCP server](/docs/mcp), the files in `server/mcp/tools/`. The Agent calls them in the same process. There is no HTTP request and no access token.
+
+```ts [server/agents/support.ts]
+import { defineAgent } from 'vite-hub/agent'
+import { mcp } from 'vite-hub/agent/capabilities'
+import { authenticated } from 'vite-hub/auth/agent'
+import { webChat } from 'vite-hub/channels/adapters'
+import { appMcp } from 'vite-hub/mcp/agent'
+
+export default defineAgent({
+  invoker: authenticated(),
+  capabilities: [mcp({ servers: { app: appMcp() } })],
+  channels: { web: webChat() },
+  driver: { model: 'openai/gpt-5' },
+})
+```
+
+The tools get names such as `mcp_app_add_lesson`. Pass `appMcp({ tools: ['add_lesson'] })` to expose only some of them.
+
+The caller of the tools is the Agent's Invoker:
+
+- With an Auth user on the Invoker, the `meta.authUserId` that `authenticated()` records, `caller.user` is that user, with `email` and `name` from the Invoker. `caller.clientName` is the Agent name, and `caller.agent` has the Agent name and the whole Invoker. The caller gets every scope that a tool declares, as a signed-in session does.
+- An Invoker without an Auth user, such as an anonymous visitor or a chat user with no linked account, calls as anonymous. When `mcp.auth` is `true` or `'optional'`, the Agent gets only the tools, prompts, and resources with `access: 'public'`, as an MCP client without a token does. With `mcp.auth: false`, it gets every tool.
+- `resolveCaller` and `onToolCall` of [`server/mcp.ts`](/docs/mcp/server-api#resolve-the-caller-and-log-tool-calls) run for these calls, as for a network request. `verifyToken` does not run, because there is no token.
+
+A run from the chat route or your own route has the user session of the request, so its tools get that user. A Schedule or Queue run has no session. Name the user in the input: `runAgent(agent, { prompt, context: { invoker: { id: user.id, kind: 'authUser' } } }, { schedule })`. `authenticated()` accepts that Invoker only for a run without a request, and the tools get that user as the caller. A run that names no user fails with `AUTHENTICATION_REQUIRED` before a tool runs. See [Run as a user without a request](/docs/agents/invokers#auth-can-provide-the-invoker).
+
+The route rules of the MCP route do not apply in process. The guard of the Agent route, its `invoker`, decides who reaches the tools. A network request to `/mcp` still needs a token, because only a direct call from `appMcp()` skips the token check, and no header can mark a request as in process.
+
+`appMcp()` needs `mcp` in `vitehub()`. Without it, the run fails with [`MCP_APP_SERVER_MISSING`](/docs/mcp/diagnostics/mcp_app_server_missing). It works on every host, Node, Cloudflare, and Vercel, because the build links the generated MCP handler into the server bundle.
+
 ## Limit a server to some Channels
 
 Each MCP server adds its tools, with their full input schemas, to every model request of the Invocation. Set `channels` on a server entry to connect it only for Invocations that those Channels start. Use the Channel keys of the Agent's `channels`.
@@ -219,7 +252,7 @@ mcp({
 })
 ```
 
-- `optional: true` leaves the server out, with no unavailable notice, until the Connection is connected.
+- `optional: true` leaves the server out, with no unavailable notice, while the Connection was never connected or was revoked. When the Connection needs reconnecting, the server is still left out, but with a warning and a reconnect notice.
 - `tools` exposes only the named tools, with or without a Connection.
 
 Outside an Agent, `callMcpTool()` from `vite-hub/agent/mcp` calls one tool through the Connection as the `server` actor. Allow it with `access: { server: { read: true, write: ['fetch'] } }`. It returns a `Result` from `vite-hub/runtime`, `[error, undefined]` or `[undefined, value]`, and does not reject for a failed call. `value` is the tool's `structuredContent`, or its text content parsed as JSON when possible.
@@ -327,7 +360,7 @@ Before each run, `mcp()` connects to each server and lists its tools.
 - Normalized tool names get a `mcp_<server>_` prefix. Duplicate normalized names are rejected.
 - Use a resolver or config when the run owns the connection, and a static client when your app owns it.
 - An absent entry adds no tools and creates no client.
-- A server that fails, including one that rejects its credential, is marked unavailable and the run continues without it.
+- A server that fails, including one that rejects its credential, is left out and the run continues without it.
 - Configuration, cancellation, protocol, integrity, cleanup, and other resolver failures stop the run.
 
 Client configs set `protocolVersionDiscovery` to `false` by default, so older servers that expect `initialize` first work. Set `true` when the server supports discovery.
@@ -390,8 +423,23 @@ The server owns its credentials, availability, and tool behavior.
 
 A server that fails during resolution or discovery is left out, and the run continues with the other servers:
 
-- A failure is any HTTP error from the server, including 401 and 403 for an expired or revoked credential, a Connection that cannot authorize (`CONNECTIONS_NEEDS_RECONNECT`, `CONNECTIONS_NOT_CONNECTED`, `CONNECTIONS_PROVIDER_FAILED`, `CONNECTIONS_UNAVAILABLE`), recognized network errors, and bounded timeouts.
-- Each adds an entry at `vitehub.mcp.warnings` in the input context, with server, phase, and the HTTP status or Connection error code when available. Inspection marks the server `Unavailable`.
+- A failure is any HTTP error from the server, a Connection that cannot authorize (`CONNECTIONS_NEEDS_RECONNECT`, `CONNECTIONS_NOT_CONNECTED`, `CONNECTIONS_PROVIDER_FAILED`, `CONNECTIONS_UNAVAILABLE`), recognized network errors, and bounded timeouts.
+- A failure has a `kind`:
+  - `credential`: HTTP 401, an `UnauthorizedError` from the MCP SDK, `CONNECTIONS_NEEDS_RECONNECT`, or `CONNECTIONS_NOT_CONNECTED`. Reconnect the server. Inspection shows `Needs reconnecting`.
+  - `permission`: HTTP 403. Check the server permissions or scopes. Inspection shows `Access denied`.
+  - `availability`: any other failure, such as 408, 429, 5xx, a network error, a timeout, `CONNECTIONS_PROVIDER_FAILED`, or `CONNECTIONS_UNAVAILABLE`. It can pass on its own. Inspection shows `Unavailable`.
+- Each failure adds an entry at `vitehub.mcp.warnings` in the input context, with server, phase, `kind`, a ViteHub-authored summary, and the HTTP status and Connection error code when available. The warning never includes upstream error text. Inspection shows the reason and the status or code, such as `Needs reconnecting (HTTP 401)`.
+- Each failure also writes one JSON line to `console.warn` with `event: "mcp.server.left_out"` and the same fields.
+
+With `unavailableNotice: true`, the final chat reply gets one notice for each kind:
+
+```md
+> ⚠️ crm needs to be reconnected in the Console, so I answered without its tools.
+> ⚠️ Access to billing was denied. Check its permissions or scopes. I answered without its tools.
+> ⚠️ analytics tools were temporarily unavailable. I answered with the remaining context.
+```
+
+"in the Console" is added only when every server that needs reconnecting uses a Connection. A function receives the left-out server names and their warnings, and returns the notice text: `unavailableNotice: (servers, warnings) => string`.
 
 Configuration errors, including a Connection whose access denies the Agent, cancellation, protocol errors, duplicate tools, and integrity drift stop the run.
 
@@ -418,10 +466,11 @@ Integrity checks run before each run. Static inspection does not connect to serv
 | `integrity` | `Record<string, McpToolFingerprints>` | none | Approved AI SDK tool fingerprints by server name. Blocks added or changed definitions. |
 | `servers` | `Record<string, McpServerConfig>` | required | MCP clients, client configs, optional absent values, or resolvers keyed by server name. |
 | `servers.<name>.connection` | `string` | none | Connection in `server/connections/` for an `http` or `sse` config. Without `transport.url`, uses the provider's `mcp` endpoint. |
-| `servers.<name>.optional` | `boolean` | `false` | With `connection`, leave the server out until the Connection is connected. |
+| `servers.<name>.optional` | `boolean` | `false` | With `connection`, leave the server out, with no notice, while the Connection was never connected or was revoked. |
 | `servers.<name>.channels` | `string[]` | every Invocation | Connect the server only for Invocations that these Channels start. Other Invocations leave it out, without an unavailable notice. |
 | `servers.<name>.tools` | `string[]` | every tool | Expose only these server tool names. |
 | `inherit` | `boolean` | `true` | With `extends`, `false` replaces the parent's `mcp()`. |
+| `unavailableNotice` | `boolean \| (servers, warnings) => string` | `false` | Add a notice to the final chat reply when a server is left out. `true` uses the default text for each failure kind. |
 | `servers.<name>.skills` | `boolean` | `true` | Install the server's `skill://` Skills at `.agents/skills/<name>/`. |
 
 Write guidance on when to use MCP in Driver Instructions with Capability coverage blocks. Keep tool descriptions on the server; they are part of the tool contract.
@@ -465,6 +514,6 @@ In a run's **Capabilities** tab, select **MCP**. Each server shows:
 - **Skills**: names served, or `None`, `Off` (`skills: false`), `No Workspace`, or `Discovery failed:` with the error
 - each tool's original name, Agent name, description, and recorded input and output JSON Schema
 
-It shows which servers connected, were skipped as optional, or failed. A connected server can have no tools. It reflects the selected run, not current health. Opening it does not reconnect or call tools. MCP resources mounted through Sources are not listed.
+It shows which servers connected, were skipped as optional, or failed. A left-out server shows `Needs reconnecting` or `Unavailable`, with the HTTP status, Connection error code, and message. A connected server can have no tools. It reflects the selected run, not current health. Opening it does not reconnect or call tools. MCP resources mounted through Sources are not listed.
 
 To keep the view and tool contracts, turn on `configuration: 'content'` on the journal. Missing schemas show as not recorded. The default Agent journal captures configuration.

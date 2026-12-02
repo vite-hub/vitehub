@@ -63,7 +63,7 @@ export default async function fetchIssues(input: { repo: string }, { signal }: W
 ```
 
 - `limit` is the number of retries after the first attempt. `0` runs the step once.
-- `delay` is the wait before the first retry, in milliseconds or as a duration such as `'30 seconds'`. `backoff: 'exponential'` doubles the wait after each retry. `'constant'` keeps it the same.
+- `delay` is the wait before the first retry, in milliseconds or as a duration such as `'30 seconds'`. `backoff: 'exponential'` doubles the wait after each retry. `'constant'` keeps it the same. On OpenWorkflow, a wait is at most 365 days.
 - `timeout` is the time limit of one attempt. When it passes, `signal` aborts and the attempt fails with `WORKFLOW_STEP_TIMEOUT`. Then the step retries as `retries` says.
 - Write the values as literals. The build reads them from the file. It fails with `WORKFLOW_STEP_OPTIONS_NOT_STATIC` when it cannot read a value, and with `WORKFLOW_STEP_OPTIONS_INVALID` for a value that is not valid.
 
@@ -72,7 +72,7 @@ export default async function fetchIssues(input: { repo: string }, { signal }: W
 | Cloudflare | Sent to `step.do()`. | Sent to `step.do()`. Without `timeout`, Cloudflare stops an attempt after 10 minutes. |
 | OpenWorkflow | Sent as the step's `retryPolicy`, with `maximumAttempts: limit + 1`. | ViteHub aborts `signal` and fails the attempt. |
 | Vercel, generated native entry for numbered steps without an index handler | `limit` becomes Workflow DevKit's `maxRetries`. DevKit retries a step after about one second, so `delay` or `backoff` fails the build with `WORKFLOW_STEP_RETRY_DELAY_UNSUPPORTED`. | ViteHub aborts `signal` and fails the attempt. |
-| Inline (`vite dev`, normal Vercel handlers) | No retries. | ViteHub aborts `signal` and fails the attempt. |
+| Inline (`vite dev`, Agent turns and `createWorkflow()` on Vercel) | No retries. | ViteHub aborts `signal` and fails the attempt. |
 
 > [!NOTE]
 > Only Cloudflare enforces `timeout` itself. Elsewhere, ViteHub cannot stop code that ignores `signal`: the attempt fails, and the next attempt can start while the old one still runs. Pass `signal` to `fetch()` and to every other call that takes one.
@@ -135,7 +135,7 @@ A duration is a number of milliseconds or a string such as `'30 seconds'` or `'1
 | --- | --- |
 | Cloudflare | Durable. Uses `step.sleep()` and `step.sleepUntil()`, at most 365 days. |
 | OpenWorkflow | Durable. Stores the wake time in its database. |
-| Inline runs (`vite dev`, normal Vercel handlers) | Waits with a timer. Not durable: a restart loses the run. |
+| Inline runs (`vite dev`, Agent turns and `createWorkflow()` on Vercel) | Waits with a timer. Not durable: a restart loses the run. |
 | Vercel `native` entry | Use `sleep()` from Workflow DevKit. |
 
 After a sleep, the provider runs `index.ts` again from the start. Completed step files return their stored results and do not run again, so put each side effect in a numbered step file. ViteHub names each sleep by call order (`sleep-1`, `sleep-2`), so `index.ts` must call `sleep()` in the same order on each replay. Put a value that changes, such as `Date.now()`, in a step file.
@@ -143,6 +143,12 @@ After a sleep, the provider runs `index.ts` again from the start. Completed step
 `getWorkflowRun()` lists each OpenWorkflow sleep in `steps`, with the name `sleep-1` and the wake time in `sleepUntil`. A sleeping Cloudflare run reports `running`, and `metadata.status` is `waiting`.
 
 A single-file Workflow, such as `server/workflows/remind-user.ts`, runs as one root step. A replay after a sleep would run the code before the sleep again. So `context.sleep()` in a root step throws `WORKFLOW_ROOT_STEP_SLEEP` on every provider, and the run fails without a retry. Move the Workflow to a folder to fix it.
+
+### Catch a step error
+
+In a folder `index.ts`, a `catch` around a step gets the error of the last attempt, after the retries. On OpenWorkflow, an earlier attempt can still reach the `catch`, but every step, `context.sleep()`, and signal `wait()` after it throws again until the handler ends, and the step then retries. So a step in the `catch`, such as a refund, runs only after the last attempt fails. The same is true of a `sleep()` or `wait()` inside `try`: the run waits even when the `catch` ignores the error. Keep other side effects in steps, because the code of `index.ts` runs again on each replay.
+
+On OpenWorkflow, the last error is stored as the result of the step. Each replay gets a new `Error` with the same `name`, `message`, and `code`, and the step does not run again. `getWorkflowRun()` reports the step as `failed` with the message.
 
 ## Wait for a signal
 
@@ -191,6 +197,6 @@ ViteHub makes the token from the Workflow name, the run id, and the call order (
 
 ## Production checks
 
-Use Queue when background delivery is enough. Use Workflow when you must inspect run state, resume work, or run several steps over time.
+Use Queue when background delivery is enough. Use Workflow when you must inspect run state, resume work, or run several steps over time. To limit how many runs of a Workflow execute at the same time, set [`concurrency`](/docs/workflows/configure#limit-runs-at-once) on the Workflow, not on the Queue that starts it.
 
 Keep credentials and database URLs in Server Env. Hosted providers may need their own state storage or deploy setup.

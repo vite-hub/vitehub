@@ -43,7 +43,7 @@ export default defineForm({
 })
 ```
 
-Return nothing, so Forms stores the message and answers as usual. See [Forms server API](/docs/forms/server-api#defineform).
+Return nothing, so Forms stores the message and answers as usual. See [Run code on each submit](/docs/forms/configure#run-code-on-each-submit).
 
 ## Blob: a finished upload
 

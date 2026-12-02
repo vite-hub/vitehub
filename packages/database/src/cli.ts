@@ -1,13 +1,14 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { createRequire, findPackageJSON } from "node:module"
 import { pathToFileURL } from "node:url"
 
 import type { DatabaseOptions } from "./types.ts"
 import type { ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "./types.ts"
 import type { ViteHubCliContributor as SharedViteHubCliContributor, ViteHubCliSeed, ViteHubCliSeedOptions } from "@vite-hub/internal/cli"
-import type { AdoptedMigration, MigrationPlan } from "./internal/migration-plan.ts"
+import type { AdoptedMigration, MigrationPlan, MigrationPlanResult } from "./internal/migration-plan.ts"
 import type { SqliteSnapshot } from "./internal/snapshot-uniques.ts"
+import type { SnapshotEntity } from "./internal/owned-tables.ts"
 
 import { dirname, isAbsolute, join, relative, resolve } from "pathe"
 
@@ -21,7 +22,8 @@ import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 import { resolveLocalSqlitePath } from "./runtime/local-path.ts"
 import { runsOnPglite } from "./runtime/postgres-env.ts"
 import { readOldMigrationsLayout } from "./internal/migrations-layout.ts"
-import { addStatementBreakpoints } from "./internal/migration-sql.ts"
+import { addStatementBreakpoints, isNoTransactionMigration, migrationParts, splitSqlStatements } from "./internal/migration-sql.ts"
+import { postgresSnapshotDeltas, selectKeptTables } from "./internal/owned-tables.ts"
 
 import type { OldMigrationsLayout } from "./internal/migrations-layout.ts"
 
@@ -523,7 +525,9 @@ async function dropTables(
       return 0
     }
     connection = opened.connection
-    const plan = await planDrop(connection)
+    const { resolveExportTarget } = await import("./internal/export.ts")
+    const pglite = resolveExportTarget(database, { env: resolved.env, projectRoot: resolved.projectRoot, remote: parsed.remote }).kind === "pglite"
+    const plan = await planDrop(connection, pglite ? undefined : database.migrationsSchema)
     if (!plan.statements.length) {
       context.stdout.write(`[vitehub] Database "${database.name}" (${connection.target}): it has no tables to drop.\n`)
       return 0
@@ -688,9 +692,19 @@ async function runDrizzleKit(
   const upToDate = new Map<ResolvedDrizzleDatabaseConfig, MigrationPlan>()
   if (feature === "migrate" && (dryRun || !allowDataLoss)) {
     // Check every Database before the first one changes, so a refusal leaves all of them as they were.
+    const { readPostgresMigrationPlans } = await import("./internal/migration-plan.ts")
+    const postgresPlans = await readPostgresMigrationPlans(runs.flatMap(({ database }) => database?.dialect === "postgresql"
+      ? [{ ...database, migrationsDir: resolve(projectRoot, database.migrationsDir) }]
+      : []), { env: context.env ?? process.env, projectRoot })
+    const reported = new Set<unknown>()
     let exitCode = 0
     for (const { database } of runs) {
-      const check = await checkPendingMigrations(database, projectRoot, context, { allowDataLoss, dryRun })
+      const plan = database?.dialect === "postgresql" ? postgresPlans.get(database.name) : undefined
+      if (plan?.[0]) {
+        if (reported.has(plan[0])) continue
+        reported.add(plan[0])
+      }
+      const check = await checkPendingMigrations(database, projectRoot, context, { allowDataLoss, dryRun }, plan)
       exitCode = Math.max(exitCode, check.exitCode)
       if (database && check.plan && !check.plan.pending.length && check.plan.applied) upToDate.set(database, check.plan)
     }
@@ -749,7 +763,11 @@ async function runDrizzleKit(
       await recordConvertedUniques(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), database: run.database.name, migrationsDir, projectRoot })
     }
     const foldersBefore = feature === "generate" && migrationsDir ? await listMigrationFolders(migrationsDir) : []
-    const result = await runDrizzleKitWithConfig(feature, args, context, { bin: drizzleKitBin, configFile: toConfigPath(projectRoot, configFile), database: run.database?.name ?? "default", projectRoot })
+    const kit = { bin: drizzleKitBin, configFile: toConfigPath(projectRoot, configFile), database: run.database?.name ?? "default", projectRoot }
+    const protectedResult = feature === "generate" && migrationsDir && !args.includes("--custom")
+      ? await generateWithKeptTables(args, context, { ...kit, migrationsDir })
+      : undefined
+    const result = protectedResult ?? await runDrizzleKitWithConfig(feature, args, context, kit)
     if (result !== 0) return result
     if (feature === "generate" && migrationsDir) {
       const { orderGeneratedMigrations } = await import("./internal/contributed-migrations.ts")
@@ -900,11 +918,10 @@ async function convertFlatMigrations(
   let snapshot: string
   let names: Record<string, string> | undefined
   try {
-    if (database.dialect !== "sqlite") throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ problem: "Only SQLite and D1 support conversion of hand-written SQL. For Postgres, use a complete Drizzle Kit 0.x journal and snapshots or convert the files manually." })
     if ((await listMigrationFolders(dir)).some(folder => /^\d{14}_/.test(folder) || existsSync(join(dir, folder, "migration.sql")))) {
       throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ problem: "The folder already contains migration folders. Move them out of the old migrations folder before converting it." })
     }
-    moves = await Promise.all(planFlatMigrationFolders(dir).map(async move => ({ ...move, sql: addStatementBreakpoints(await readFile(join(dir, move.file), "utf8")) })))
+    moves = await Promise.all(planFlatMigrationFolders(dir).map(async move => ({ ...move, sql: addStatementBreakpoints(await readFile(join(dir, move.file), "utf8"), database.dialect) })))
     if (!moves.length) throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ problem: "There are no flat SQL files to convert." })
     if (database.cloudflare) {
       const recorded = readD1MigrationNames(dir)
@@ -913,7 +930,9 @@ async function convertFlatMigrations(
     if (await readSchemaSnapshot(context, { bin, configFile, projectRoot }) === undefined) {
       throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ problem: "Drizzle Kit could not read the current Database Definitions. See the Drizzle Kit output above." })
     }
-    snapshot = await readReplayedSqliteSnapshot(context, { bin, moves, projectRoot })
+    snapshot = database.dialect === "postgresql"
+      ? await readReplayedPostgresSnapshot(context, { bin, moves, projectRoot })
+      : await readReplayedSqliteSnapshot(context, { bin, moves, projectRoot })
   }
   catch (error) {
     writeFlatConversionError(context, database.name, directory, error)
@@ -972,6 +991,95 @@ async function readReplayedSqliteSnapshot(
     const generated = (await listMigrationFolders(out))[0]
     if (result.exitCode !== 0 || !generated) throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ problem: "Drizzle Kit could not write a snapshot of the replayed SQL." })
     return await readFile(join(out, generated, "snapshot.json"), "utf8")
+  }
+  finally {
+    await rm(dir, { force: true, recursive: true })
+  }
+}
+
+/**
+ * Replays Postgres SQL files on a temporary PGlite folder, and returns the snapshot that `drizzle-kit pull` writes for it.
+ * A file with `-- vitehub:no-transaction` runs statement by statement, between batches of transactional migrations.
+ */
+async function readReplayedPostgresSnapshot(
+  context: ViteHubCliContext,
+  { bin, moves, projectRoot }: { bin: string, moves: readonly { file: string, sql: string }[], projectRoot: string },
+): Promise<string> {
+  let PGlite: typeof import("@electric-sql/pglite").PGlite
+  try {
+    PGlite = (createRequire(join(projectRoot, "package.json"))("@electric-sql/pglite") as typeof import("@electric-sql/pglite")).PGlite
+  }
+  catch (error) {
+    throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ cause: error, problem: "ViteHub replays Postgres SQL on PGlite to write the snapshot, but the project cannot load `@electric-sql/pglite`. Install it, for example with `pnpm add -D @electric-sql/pglite`." })
+  }
+  await mkdir(resolve(projectRoot, ".vitehub/database"), { recursive: true })
+  const dir = await mkdtemp(resolve(projectRoot, ".vitehub/database/migration-replay-"))
+  try {
+    const history = moves.map(({ file, sql }) => ({ file, parts: migrationParts(sql, "postgresql"), noTransaction: isNoTransactionMigration(sql) }))
+    const replay = async (database: InstanceType<typeof PGlite>, prefixLength = 0) => {
+      let file = ""
+      const apply = async (entry: typeof history[number], exec: (sql: string) => Promise<unknown>) => {
+        file = entry.file
+        for (const part of entry.parts) await exec(part)
+      }
+      try {
+        for (let index = 0; index < history.length;) {
+          const entry = history[index]!
+          if (entry.noTransaction) {
+            await apply(entry, part => database.exec(part))
+            index++
+            continue
+          }
+          await database.transaction(async (tx) => {
+            do {
+              await apply(history[index]!, part => tx.exec(part))
+              index++
+            } while (index < history.length && index !== prefixLength && !history[index]!.noTransaction)
+          })
+        }
+      }
+      catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        const enumHelp = (error as { code?: string })?.code === "55P04"
+          ? " Commit the enum addition before using the new value: convert and apply the prefix through the enum addition first, then add the dependent migrations."
+          : ""
+        throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ cause: error, problem: `Could not replay ${file}: ${message}.${enumHelp}` })
+      }
+    }
+    const dataDir = join(dir, "pglite")
+    const database = new PGlite(dataDir)
+    try {
+      await replay(database)
+    }
+    finally {
+      await database.close()
+    }
+    for (const [index, entry] of history.entries()) {
+      if (index === 0 || entry.noTransaction || history[index - 1]!.noTransaction) continue
+      const addsEnumValue = entry.parts.some(part => splitSqlStatements(part, "postgresql")
+        .some(statement => /^ALTER\s+TYPE\s+[\s\S]+?\s+ADD\s+VALUE\b/i.test(statement)))
+      if (!addsEnumValue) continue
+      const upgrade = new PGlite()
+      try {
+        await replay(upgrade, index)
+      }
+      finally {
+        await upgrade.close()
+      }
+    }
+    const out = join(dir, "out")
+    const result = await context.spawn(process.execPath, [bin, "pull", "--dialect", "postgresql", "--driver", "pglite", "--url", dataDir, "--out", out], {
+      cwd: projectRoot,
+      env: withDrizzleKitErrorExit(context.env ?? process.env),
+      stderr: "inherit",
+      stdout: "pipe",
+    })
+    const generated = (await listMigrationFolders(out))[0]
+    if (result.exitCode !== 0 || !generated) throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ problem: "Drizzle Kit could not write a snapshot of the replayed SQL." })
+    const { markGeneratedPostgresNames } = await import("./internal/snapshot-uniques.ts")
+    const snapshot: unknown = JSON.parse(await readFile(join(out, generated, "snapshot.json"), "utf8"))
+    markGeneratedPostgresNames(snapshot)
+    return JSON.stringify(snapshot, null, 2)
   }
   finally {
     await rm(dir, { force: true, recursive: true })
@@ -1062,16 +1170,131 @@ async function writeSchemaSnapshot(
   context: ViteHubCliContext,
   { bin, configFile, folder, migrationsDir, projectRoot }: { bin: string, configFile: string, folder: string | undefined, migrationsDir: string, projectRoot: string },
 ): Promise<number> {
-  // Drizzle Kit writes each snapshot beside its migration, in `folder` for the custom migration.
   const target = join(migrationsDir, folder ?? "", "snapshot.json")
   const current = folder ? await readSchemaSnapshot(context, { bin, configFile, projectRoot }) : undefined
-  if (!current) {
+  if (current === undefined || !folder) {
     context.stderr.write(`[vitehub] drizzle-kit could not write the snapshot of the current Database Definitions for ${relative(projectRoot, target)}. See the drizzle-kit output above.\n`)
     return 1
   }
-  const copied = JSON.parse(await readFile(target, "utf8")) as { id: string, prevIds: string[] }
-  await writeFile(target, JSON.stringify({ ...current, id: copied.id, prevIds: copied.prevIds }, null, 2))
-  return 0
+  try {
+    const copied = await readGenerationSnapshot(target)
+    const ddl = current ? snapshotDdl(current) : []
+    if (copied.type === "diff" && copied.dialect === "postgres") {
+      const previous = await reconstructPostgresSnapshot(bin, migrationsDir, copied.id)
+      await writeFile(target, JSON.stringify({ ...copied, deltas: postgresSnapshotDeltas(previous.ddl, ddl) }, null, 2))
+    }
+    else {
+      await writeFile(target, JSON.stringify({ ...copied, ...current, id: copied.id, prevIds: copied.prevIds, ddl }, null, 2))
+    }
+    return 0
+  }
+  catch (error) {
+    context.stderr.write(`[vitehub] Cannot refresh ${relative(projectRoot, target)}.\n${formatSnapshotFailure(error)}\n`)
+    return 1
+  }
+}
+
+const originSnapshotId = "00000000-0000-0000-0000-000000000000"
+
+type GenerationSnapshot = Record<string, unknown> & { id: string, prevIds: string[] }
+
+function formatSnapshotFailure(error: unknown): string {
+  const diagnostic = isRuntimeDiagnostic(error) ? error : databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({
+    cause: error,
+    problem: error instanceof Error ? error.message : String(error),
+  })
+  return formatRuntimeDiagnosticError(diagnostic)
+}
+
+async function readGenerationSnapshot(file: string): Promise<GenerationSnapshot> {
+  const snapshot: unknown = JSON.parse(await readFile(file, "utf8"))
+  if (!isRecord(snapshot) || typeof snapshot.id !== "string" || !Array.isArray(snapshot.prevIds) || !snapshot.prevIds.every(id => typeof id === "string")) {
+    throw databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: `Unsupported migration snapshot: ${file}` })
+  }
+  return { ...snapshot, id: snapshot.id, prevIds: snapshot.prevIds }
+}
+
+function snapshotDdl(snapshot: Record<string, unknown>): SnapshotEntity[] {
+  if (!Array.isArray(snapshot.ddl)) throw databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: "Drizzle Kit did not return a full schema snapshot." })
+  return snapshot.ddl as SnapshotEntity[]
+}
+
+async function reconstructPostgresSnapshot(bin: string, out: string, id: string) {
+  const importer = createRequire(realpathSync(bin))
+  const { reconstruct } = await import(pathToFileURL(importer.resolve("drizzle-kit/api-postgres")).href) as typeof import("drizzle-kit/api-postgres")
+  const files = await Promise.all((await listMigrationFolders(out)).flatMap(folder => {
+    const file = join(out, folder, "snapshot.json")
+    return existsSync(file) ? [readGenerationSnapshot(file).then(snapshot => [folder, snapshot] as const)] : []
+  }))
+  return reconstruct(Object.fromEntries(files), id)
+}
+
+async function generateWithKeptTables(
+  args: string[],
+  context: ViteHubCliContext,
+  { bin, configFile, database, migrationsDir, projectRoot }: { bin: string, configFile: string, database: string, migrationsDir: string, projectRoot: string },
+): Promise<number | undefined> {
+  const folders = (await listMigrationFolders(migrationsDir)).filter(folder => existsSync(join(migrationsDir, folder, "snapshot.json"))).sort()
+  const latest = folders.at(-1)
+  if (!latest) return
+  let dir: string | undefined
+  try {
+    const history = await Promise.all(folders.map(folder => readGenerationSnapshot(join(migrationsDir, folder, "snapshot.json"))))
+    if (!history.some(snapshot => JSON.stringify(snapshot).includes("vitehub_"))) return
+    await mkdir(resolve(projectRoot, ".vitehub/database"), { recursive: true })
+    dir = await mkdtemp(resolve(projectRoot, ".vitehub/database/kept-tables-"))
+    const historyDir = join(dir, "history")
+    const diffDir = join(dir, "diff")
+    const config = join(dir, "drizzle.config.ts")
+    const configSource = (out: string) => `import config from ${JSON.stringify(resolve(projectRoot, configFile))}\n\nexport default { ...config, out: ${JSON.stringify(out)} }\n`
+    await cp(migrationsDir, historyDir, { recursive: true })
+    await writeFile(config, configSource(historyDir))
+    const result = await context.spawn(process.execPath, [bin, "generate", "--config", config, "--custom", "--name", "vitehub_predecessor"], {
+      cwd: projectRoot,
+      env: withDrizzleKitErrorExit(context.env ?? process.env),
+      stderr: "inherit",
+      stdout: "pipe",
+    })
+    const probe = (await listMigrationFolders(historyDir)).find(folder => folder.endsWith("_vitehub_predecessor") && !folders.includes(folder))
+    if (result.exitCode !== 0 || !probe) throw databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: "Drizzle Kit could not read the effective migration history." })
+    const parent = await readGenerationSnapshot(join(historyDir, probe, "snapshot.json"))
+    const postgres = parent.dialect === "postgres" && parent.type === "diff"
+    if (!postgres && parent.dialect !== "sqlite") throw databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: "Unsupported migration history format." })
+    const previous = postgres ? (await reconstructPostgresSnapshot(bin, historyDir, parent.id)).ddl : snapshotDdl(parent)
+    const current = await readSchemaSnapshot(context, { bin, configFile: resolve(projectRoot, configFile), projectRoot })
+    if (current === undefined) throw databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: "Drizzle Kit could not read the current Database Definitions." })
+    const kept = selectKeptTables(previous, current ? snapshotDdl(current) : [])
+    if (!kept.length) return
+    const protectedRows = new Set(kept)
+    const ddl = previous.filter(entity => !protectedRows.has(entity))
+    const root = { id: parent.id, prevIds: [originSnapshotId], version: parent.version, dialect: parent.dialect, ddl }
+    const baseline = postgres ? { ...root, type: "base", footprints: [] } : { ...root, renames: [] }
+    await mkdir(join(diffDir, latest), { recursive: true })
+    await writeFile(join(diffDir, latest, "snapshot.json"), JSON.stringify(baseline, null, 2))
+    await writeFile(config, configSource(diffDir))
+    const exit = await runDrizzleKitWithConfig("generate", args, context, { bin, configFile: config, database, projectRoot })
+    if (exit !== 0) return exit
+    for (const folder of (await listMigrationFolders(diffDir)).filter(folder => folder !== latest)) {
+      const file = join(diffDir, folder, "snapshot.json")
+      const generated = await readGenerationSnapshot(file)
+      if (generated.prevIds.length !== 1 || generated.prevIds[0] !== parent.id || (postgres && generated.type !== "diff")) {
+        throw databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: "Drizzle Kit did not generate against the protected predecessor." })
+      }
+      const snapshot = { ...generated, prevIds: parent.prevIds, ...(!postgres && { ddl: [...snapshotDdl(generated), ...kept] }) }
+      await writeFile(file, JSON.stringify(snapshot, null, 2))
+      await cp(join(diffDir, folder), join(migrationsDir, folder), { recursive: true, force: false, errorOnExist: true })
+    }
+    const names = kept.flatMap(entity => entity.entityType === "tables" && entity.name ? [`"${entity.name}"`] : [])
+    context.stdout.write(`[vitehub] Database "${database}": kept ${names.join(", ")} out of the schema diff because the Database Definitions do not declare ${names.length === 1 ? "it" : "them"}.\n`)
+    return 0
+  }
+  catch (error) {
+    context.stderr.write(`[vitehub] Database "${database}": cannot protect ViteHub tables.\n${formatSnapshotFailure(error)}\n`)
+    return 1
+  }
+  finally {
+    if (dir) await rm(dir, { force: true, recursive: true })
+  }
 }
 
 /** Reports whether the newest snapshot of a SQLite folder lists a `.unique()` column of Drizzle Kit 0.x as an index. */
@@ -1119,8 +1342,12 @@ function writeMigrationPlan(plan: MigrationPlan, context: ViteHubCliContext) {
     const names = plan.adopted.filter(migration => migration.from === from).map(migration => migration.name)
     lines.push(`  Applied before, as ${from} lists: ${names.join(", ")}`)
   }
+  for (const from of new Set(plan.unmatched?.map(migration => migration.from))) {
+    const names = plan.unmatched!.filter(migration => migration.from === from).map(migration => migration.name)
+    lines.push(`  Not in the migrations folder, as ${from} lists: ${names.join(", ")}`)
+  }
   for (const migration of plan.pending) {
-    lines.push("", `  ${migration.name}`)
+    lines.push("", `  ${migration.name}${migration.noTransaction ? " (outside a transaction, one statement at a time)" : ""}`)
     for (const statement of migration.statements) lines.push(...statement.split("\n").map(line => `    ${line}`))
     for (const loss of migration.dataLoss) lines.push(`    ! Data loss: ${loss.reason}.`)
   }
@@ -1165,16 +1392,17 @@ async function checkPendingMigrations(
   projectRoot: string,
   context: ViteHubCliContext,
   { allowDataLoss, dryRun }: { allowDataLoss: boolean, dryRun: boolean },
+  preparedPlan?: MigrationPlanResult,
 ): Promise<{ exitCode: number, plan?: MigrationPlan }> {
   // Keep the database driver and migration inspector out of config-time imports.
   // The CLI contributor is loaded while Vite resolves the project config.
   const { readMigrationPlan } = await import("./internal/migration-plan.ts")
-  const [error, plan] = database
+  const [error, plan] = preparedPlan ?? (database
     ? await readMigrationPlan({ ...database, migrationsDir: resolve(projectRoot, database.migrationsDir) }, { env: context.env ?? process.env, projectRoot })
-    : [databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: "default", problem: "ViteHub has no resolved Database config. Run the command in a project that uses `hubDatabase()`." }), undefined]
+    : [databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: "default", problem: "ViteHub has no resolved Database config. Run the command in a project that uses `hubDatabase()`." }), undefined])
   if (error) {
     context.stderr.write(`${formatRuntimeDiagnosticError(error)}\n`)
-    if (!dryRun) context.stderr.write("[vitehub] To apply the migrations without the check, run `vitehub database migrate --allow-data-loss`.\n")
+    if (!dryRun && databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED.is(error)) context.stderr.write("[vitehub] To apply the migrations without the check, run `vitehub database migrate --allow-data-loss`.\n")
     return { exitCode: 1 }
   }
   if (dryRun) writeMigrationPlan(plan, context)

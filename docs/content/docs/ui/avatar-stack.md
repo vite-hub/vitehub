@@ -64,11 +64,11 @@ Use `variant="outline"` in an editor, where each person also has a caret in thei
 ::example{name="AvatarStackSizesExample" height=8}
 ::
 
-| Size      | Avatar |
-| --------- | ------ |
-| `sm`      | 24 px  |
-| `default` | 32 px  |
-| `lg`      | 40 px  |
+| Size | Avatar |
+| ---- | ------ |
+| `sm` | 24 px  |
+| `md` | 32 px  |
+| `lg` | 40 px  |
 
 ## Max
 
@@ -93,8 +93,8 @@ Renders a `div` with `data-slot="avatar-stack"`. Each avatar is a `span` with `d
 | --------- | --------------------------- | ----------- | --------------------------------------------------------------------- |
 | `people`  | `AvatarStackPerson[]`       | Required    | `{ id, name, image?, color? }`. Entries with the same `id` show once. |
 | `max`     | `number \| null`            | `3`         | Most items, counting "+N". `null` shows everyone.                     |
-| `size`    | `"sm" \| "default" \| "lg"` | `"default"` | The avatar size.                                                      |
-| `variant` | `"default" \| "outline"`    | `"default"` | `outline` rings each avatar in the person's `color`.                  |
+| `size`    | `"sm" \| "md" \| "lg"`      | `"md"`      | The avatar size.                                                      |
+| `variant` | `"solid" \| "outline"`      | `"solid"`   | `outline` rings each avatar in the person's `color`.                  |
 
 ## Related
 

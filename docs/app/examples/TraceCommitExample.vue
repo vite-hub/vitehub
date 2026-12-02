@@ -1,5 +1,5 @@
 <script setup lang="ts">
-type LineVariant = "default" | "added" | "removed";
+type LineKind = "added" | "removed" | undefined;
 
 const files = [
   {
@@ -35,9 +35,9 @@ const files = [
 
 function lines(diff: string) {
   return diff.split("\n").map((line) => {
-    if (line.startsWith("@@")) return { header: true, text: line, variant: "default" as LineVariant };
-    const variant: LineVariant = line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : "default";
-    return { header: false, text: line.slice(1), variant };
+    if (line.startsWith("@@")) return { header: true, text: line, kind: undefined as LineKind };
+    const kind: LineKind = line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : undefined;
+    return { header: false, text: line.slice(1), kind };
   });
 }
 </script>
@@ -75,7 +75,7 @@ function lines(diff: string) {
                   <CodeBlockLine
                     v-for="(line, index) in lines(file.diff)"
                     :key="index"
-                    :variant="line.variant"
+                    :kind="line.kind"
                     :class="line.header ? 'text-muted' : undefined"
                   >
                     {{ line.text }}

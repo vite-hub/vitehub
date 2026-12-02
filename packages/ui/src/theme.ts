@@ -1,3 +1,11 @@
+const dialogSlots = {
+  content: "divide-y-0",
+  header: "min-h-0 shrink-0 px-4 pt-4 pb-2 last:pb-4 sm:px-6 sm:pt-6 sm:pb-3 sm:last:pb-6",
+  body: "px-4 py-1 last:pb-4 sm:px-6 sm:py-1 sm:last:pb-6",
+  footer: "justify-end gap-2 px-4 pt-3 pb-4 sm:px-6 sm:pt-5 sm:pb-6",
+  close: "static ms-auto -me-1 -mt-1 shrink-0 self-start",
+};
+
 /**
  * The ViteHub design system as Nuxt UI app config: Lucide icons, black and white actions, Geist radii, underline tabs,
  * and the layered floating surfaces. Pair it with `@vite-hub/ui/theme.css`, which holds the tokens and the one focus
@@ -203,6 +211,7 @@ export const vitehubTheme = {
   },
   // Dialogs: 12px radius and a layered shadow. The top stays in place, so content that grows below a field moves
   modal: {
+    slots: { ...dialogSlots },
     variants: {
       // Nuxt UI sets the backdrop color in this variant, so it goes here to win over Nuxt UI's gray wash.
       overlay: {
@@ -276,6 +285,7 @@ export const vitehubTheme = {
     },
   },
   slideover: {
+    slots: { ...dialogSlots },
     variants: {
       transition: {
         true: {

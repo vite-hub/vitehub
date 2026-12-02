@@ -17,9 +17,11 @@ import { dirname, join } from "pathe"
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { setupExitCodes, setupFailure, type SetupFailure } from "./envelope.ts"
 import { createDeployRun, hostCli, hostCliFailed } from "./deploy/host.ts"
+import { hasVercelLogin } from "./deploy/vercel.ts"
 import { setupStatus } from "./status.ts"
 
 import type { ViteHubCliContext } from "@vite-hub/internal/cli"
+import type { ViteHubHost } from "@vite-hub/internal/deployment"
 import type { CredentialHost, CredentialSource, HostCredentials, HostCredentialsContext, HostCredentialsDescription } from "@vite-hub/internal/host-credentials"
 import type { SetupProject } from "./project.ts"
 
@@ -38,6 +40,7 @@ export interface SetupLinkTarget {
   /** Can be absent for an unverified Deno link. */
   account?: SetupLinkAccount
   project: { id?: string, name: string }
+  resourceScope?: string
   /** True when the host API confirmed that the project exists. */
   verified: boolean
   linkedAt: string
@@ -93,6 +96,7 @@ interface HostProject {
   project: { id?: string, name: string }
   created: boolean
   verified: boolean
+  linkedAt?: string
 }
 
 const linkHosts: readonly SetupLinkHost[] = ["cloudflare", "vercel", "netlify", "deno"]
@@ -238,6 +242,16 @@ async function linkVercel(name: string, options: SetupLinkOptions, token: string
   return { ...(accountId ? { account: { id: accountId } } : {}), created, project: { id: project.id, name: project.name }, verified: true }
 }
 
+async function linkVercelLogin(root: string, name: string, options: SetupLinkOptions, context: ViteHubCliContext): Promise<HostProject> {
+  const saved = (await readSetupLinks(root)).targets.find(target => target.host === "vercel")
+  if (saved?.verified && saved.project.name === name && (options.account === undefined || options.account === saved.account?.id)) {
+    return { ...saved, created: false }
+  }
+  const team = options.account ?? (context.env.VERCEL_TEAM_ID?.trim() || context.env.VERCEL_ORG_ID?.trim() || undefined)
+  context.stderr.write(`[vitehub] The saved vercel login gives no API token, so the link names ${name} without checking it on Vercel. \`vitehub deploy\` uses the login. Set VERCEL_TOKEN to check the link.\n`)
+  return { ...(team ? { account: { id: team } } : {}), created: false, project: { name }, verified: false }
+}
+
 interface NetlifySite {
   id: string
   name: string
@@ -294,18 +308,61 @@ async function linkDeno(name: string, options: SetupLinkOptions, token: string |
   return { ...linked, account: { id: organization }, verified: true }
 }
 
-/** `content` of a `.gitignore` with a `.vitehub` line, or undefined when it already ignores `.vitehub`. */
-export function gitignoreWithViteHub(content: string): string | undefined {
-  const ignored = content.split(/\r?\n/u).some(line => /^\/?(?:\*\*\/)?\.vitehub\/?$/u.test(line.trim()))
-  if (ignored) return
-  return `${content}${content === "" || content.endsWith("\n") ? "" : "\n"}.vitehub\n`
+const hostCliFolders: Partial<Record<ViteHubHost, string>> = { cloudflare: ".wrangler", netlify: ".netlify", vercel: ".vercel" }
+
+/** The folders that a `.gitignore` must ignore: `.vitehub`, and the local folder of the host CLI, such as `.wrangler`. */
+export function ignoredFolders(host?: ViteHubHost): string[] {
+  const folder = host ? hostCliFolders[host] : undefined
+  return [".vitehub", ...(folder ? [folder] : [])]
 }
 
-/** Appends `.vitehub` to the project `.gitignore` when it is missing. */
-export async function ensureViteHubGitignore(root: string): Promise<SetupLinkResult["gitignore"]> {
+function gitignoreRootPattern(pattern: string): string {
+  return pattern.replace(/^(?:\/|\*\*\/)/u, "")
+}
+
+function gitignoreCoversDefault(lines: readonly string[], entry: string): boolean {
+  const lastOtherNegation = lines.findLastIndex(line => line.startsWith("!") && gitignoreRootPattern(line.slice(1)) !== ".env.example")
+  const patterns = lines.slice(lastOtherNegation + 1).map(gitignoreRootPattern)
+  if (entry === ".env*") return patterns.includes(entry) || (patterns.includes(".env") && patterns.includes(".env.*"))
+  return patterns.includes(entry) || patterns.includes(`${entry}/`)
+}
+
+function gitignoreExemptsFile(lines: readonly string[], file: string): boolean {
+  for (const line of lines.toReversed()) {
+    if (!line || line.startsWith("#")) continue
+    if (line.startsWith("!")) {
+      if (gitignoreRootPattern(line.slice(1)) === file) return true
+      continue
+    }
+    const pattern = gitignoreRootPattern(line)
+    if (pattern.toLowerCase() === file || !/^[\w.-]+\/?$/u.test(pattern)) return false
+  }
+  return false
+}
+
+export function gitignoreWith(content: string, entries: readonly string[]): string | undefined {
+  const lines = content.split(/\r?\n/u)
+  const missing: string[] = []
+  for (const entry of entries) {
+    const covered = entry.startsWith("!") ? gitignoreExemptsFile(lines, entry.slice(1)) : gitignoreCoversDefault(lines, entry)
+    if (covered) continue
+    missing.push(entry)
+    lines.push(entry)
+  }
+  if (!missing.length) return
+  return `${content}${content === "" || content.endsWith("\n") ? "" : "\n"}${missing.map(entry => `${entry}\n`).join("")}`
+}
+
+/** `content` of a `.gitignore` with a line for each of `ignoredFolders(host)` that it does not ignore yet, or undefined when it ignores all. */
+export function gitignoreWithViteHub(content: string, host?: ViteHubHost): string | undefined {
+  return gitignoreWith(content, ignoredFolders(host))
+}
+
+/** Appends `.vitehub` and the local folder of the host CLI to the project `.gitignore` when they are missing. */
+export async function ensureViteHubGitignore(root: string, host?: ViteHubHost): Promise<SetupLinkResult["gitignore"]> {
   const file = join(root, ".gitignore")
   if (!existsSync(file)) return "no-gitignore"
-  const next = gitignoreWithViteHub(await readFile(file, "utf8"))
+  const next = gitignoreWithViteHub(await readFile(file, "utf8"), host)
   if (next === undefined) return "present"
   await writeFile(file, next)
   return "added"
@@ -319,8 +376,11 @@ export async function linkSetupProject(project: SetupProject, options: SetupLink
   const credentials = await resolveHostCredentials(host, credentialsContext)
   const fetchImpl = context.fetch ?? globalThis.fetch
 
+  const vercelLogin = host === "vercel" && !credentials.ok && !options.create && await hasVercelLogin(project.root, context)
+
   let linked: HostProject
   if (host === "deno") linked = await linkDeno(name, options, credentials.ok ? credentials.token : undefined, project.root, context)
+  else if (vercelLogin) linked = await linkVercelLogin(project.root, name, options, context)
   else if (!credentials.ok) {
     throw setupFailure(cliErrorDiagnostics.SETUP_LINK_CREDENTIALS_MISSING({ fix: credentials.fix, host }), setupExitCodes.inputNeeded, {
       missing: credentials.missing.map(field => ({ field })),
@@ -335,16 +395,16 @@ export async function linkSetupProject(project: SetupProject, options: SetupLink
     ...(linked.account ? { account: linked.account } : {}),
     project: linked.project,
     verified: linked.verified,
-    linkedAt: new Date().toISOString(),
+    linkedAt: linked.linkedAt ?? new Date().toISOString(),
   }
   const { added, links } = await addSetupLink(project.root, link, { default: options.default === true })
   if (added) writeSeparateResourcesNote(context, host, links)
   return {
     created: linked.created,
-    credentials: host !== "deno" && credentials.ok ? { source: credentials.source } : null,
+    credentials: vercelLogin ? { source: "host-cli" } : host !== "deno" && credentials.ok ? { source: credentials.source } : null,
     default: links.default ?? null,
     file: SETUP_LINK_FILE,
-    gitignore: await ensureViteHubGitignore(project.root),
+    gitignore: await ensureViteHubGitignore(project.root, host),
     hosts: links.targets.map(target => target.host),
     link,
   }
@@ -388,7 +448,11 @@ export async function writeSetupLinks(root: string, links: SetupLinks): Promise<
 export async function addSetupLink(root: string, link: SetupLink, options: { default?: boolean } = {}): Promise<{ added: boolean, links: SetupLinks }> {
   const current = await readSetupLinks(root)
   const added = !current.targets.some(target => target.host === link.host)
-  const targets = added ? [...current.targets, link] : current.targets.map(target => target.host === link.host ? link : target)
+  const targets = added ? [...current.targets, link] : current.targets.map((target) => {
+    if (target.host !== link.host) return target
+    const sameProject = target.project.name === link.project.name && target.account?.id === link.account?.id
+    return sameProject && target.resourceScope && !link.resourceScope ? { ...link, resourceScope: target.resourceScope } : link
+  })
   const fallback = current.default ?? (targets.length === 1 ? link.host : undefined)
   const preferred = options.default ? link.host : fallback
   const links: SetupLinks = { ...(preferred ? { default: preferred } : {}), targets }
@@ -423,10 +487,12 @@ function readTarget(host: SetupLinkHost, value: unknown): SetupLink | undefined 
   const projectId = optionalString(project.id)
   const account = isRecord(value.account) ? optionalString(value.account.id) : undefined
   const accountName = isRecord(value.account) ? optionalString(value.account.name) : undefined
+  const resourceScope = optionalString(value.resourceScope)
   return {
     host,
     ...(account ? { account: { id: account, ...(accountName ? { name: accountName } : {}) } } : {}),
     project: { ...(projectId ? { id: projectId } : {}), name },
+    ...(resourceScope ? { resourceScope } : {}),
     verified: value.verified === true,
     linkedAt: optionalString(value.linkedAt) ?? "",
   }
@@ -498,8 +564,11 @@ export interface SetupLinkStatus {
   /** The host that `vitehub deploy` uses without `--host`. */
   default: SetupLinkHost | null
   /** For the `link` host, else the config host. Never includes the token. `null` on a host without credentials (Node). */
-  credentials: HostCredentialsDescription | null
+  credentials: SetupCredentialsStatus | null
 }
+
+/** The credentials of `vitehub status`. `unknown: "timeout"` when the host CLI login check ran past the status deadline, so a login can still exist. */
+export type SetupCredentialsStatus = HostCredentialsDescription | { ok: false, host: CredentialHost, missing: readonly string[], fix: string, unknown: "timeout" }
 
 /** The link file and the credentials that `vitehub status` reads. `credentials` holds the token and never goes in output. */
 export interface SetupLinkState {
@@ -519,11 +588,13 @@ export async function readSetupLinkState(project: SetupProject, host: string, co
   const link = "link" in selected ? selected.link : links.targets.find(target => target.host === host)
   const credentialHost = link?.host ?? (isLinkHost(host) ? host : undefined)
   const credentials = credentialHost ? await readStatusCredentials(credentialHost, project.root, context, options) : undefined
+  const vercelLogin = credentials?.ok === false && credentials.host === "vercel" && !options.offline && !options.signal?.aborted && await hasVercelLogin(project.root, context, options.signal)
+  const timedOut = credentials?.ok === false && !vercelLogin && options.signal?.aborted === true
   return {
     credentials,
     link,
     status: {
-      credentials: credentials ? describeCredentials(credentials) : null,
+      credentials: vercelLogin ? { host: "vercel", ok: true, source: "host-cli" } : timedOut ? credentialsTimedOut(credentials) : credentials ? describeCredentials(credentials) : null,
       default: links.default ?? null,
       link: link ? summary(link) : null,
       targets: links.targets.map(summary),
@@ -549,6 +620,11 @@ async function readStatusCredentials(host: CredentialHost, cwd: string, context:
     if (!signal?.aborted) throw error
     return await envOnly()
   }
+}
+
+function credentialsTimedOut(credentials: Extract<HostCredentials, { ok: false }>): SetupCredentialsStatus {
+  const cli = credentials.host === "cloudflare" ? "wrangler" : credentials.host
+  return { ...credentials, fix: `The ${credentials.host} login check timed out, so the login is unknown. Run \`vitehub status\` again: the first \`npx ${cli}\` run can take longer than the check. Or: ${credentials.fix}`, unknown: "timeout" }
 }
 
 function describeCredentials(credentials: HostCredentials): HostCredentialsDescription {

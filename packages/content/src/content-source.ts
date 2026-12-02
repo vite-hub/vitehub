@@ -1,11 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
 import { comarkContent, memory } from "comark-content"
-import type { ContentGetOptions, ContentOptions, JsonSchema, ParsedSource, Source as ComarkContentSource } from "comark-content"
+import type { CacheDriver, ContentGetOptions, ContentOptions, ContentPlugin, JsonSchema, ParsedSource, Source as ComarkContentSource } from "comark-content"
 import { useSource } from "@vite-hub/source"
 import type { Source, SourceItem, SourceName, SourceRevision } from "@vite-hub/source"
 
+import { withComarkFrontmatter } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
+import { addSourcePathLookup } from "./source-paths.ts"
 import { withContentSnapshot } from "./snapshots.ts"
 
 import type { ContentDocumentUrl, ContentMarkdownCopy } from "./documents.ts"
@@ -94,6 +96,21 @@ type ContentSourceState = {
 }
 export interface ContentSourceReader {
   items(): Promise<ContentSourceItem[]>
+}
+
+export const parsedContentCacheVersion = 4
+
+function versionedContentCache(driver: CacheDriver): CacheDriver {
+  const prefix = `vitehub-content-v${parsedContentCacheVersion}:`
+  return {
+    getItem: (key, opts) => driver.getItem(`${prefix}${key}`, opts),
+    setItem: (key, value, opts) => driver.setItem?.(`${prefix}${key}`, value, opts),
+    removeItem: (key, opts) => driver.removeItem?.(`${prefix}${key}`, opts),
+    async getKeys(base, opts) {
+      const keys = await driver.getKeys(`${prefix}${base}`, opts)
+      return keys.filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length))
+    },
+  }
 }
 
 export type ContentSourceInput =
@@ -416,6 +433,20 @@ export function contentSource(input: ContentSourceInput, options: ContentSourceO
   return source
 }
 
+const markdownExtensions = new Set([".md", ".markdown"])
+const markdownFrontmatter: ContentPlugin = {
+  name: "vitehub:markdown-frontmatter",
+  setup(context) {
+    const addParser = context.addParser.bind(context)
+    context.addParser = (extensions, parse) => addParser(extensions, extensions.some(extension => markdownExtensions.has(extension))
+      ? ctx => parse({ ...ctx, async read() {
+          const text = await ctx.read()
+          return typeof text === "string" ? withComarkFrontmatter(text) : text
+        } })
+      : parse)
+  },
+}
+
 /**
  * Create the Comark instance of one Source. With `snapshot`, the instance hydrates from the build-time snapshot on its
  * first read and keeps the Source as its origin. With `commits`, the instance serves one commit of a Source definition
@@ -424,11 +455,15 @@ export function contentSource(input: ContentSourceInput, options: ContentSourceO
 export function createContentInstance(name: string, input: ContentSourceInput, options: ContentOptions, snapshot?: ContentSnapshotLoader, commits?: ContentSourceCommits): ReturnType<typeof comarkContent> {
   const adapted = contentSource(input)
   const source = commits ? getContentSourceFactory(adapted)?.create({ commits }) ?? adapted : adapted
+  const cache = options.cache === false ? false : commits ? { ...options.cache, driver: memory() }
+    : options.cache?.driver ? { ...options.cache, driver: versionedContentCache(options.cache.driver) } : options.cache
+  const sourceOptions = options
+  const markdown = options.markdown
+  const parsesFrontmatter = markdown?.registerDefaultPlugins !== false || markdown.plugins?.some(plugin => plugin.name === "frontmatter")
   options = {
     ...options,
-    // A persistent Comark cache has no commit identity. Keep managed GitHub caches local to this instance.
-    ...(commits && options.cache !== false ? { cache: { ...options.cache, driver: memory() } } : {}),
-    plugins: options.plugins?.map(plugin => plugin && ({
+    cache,
+    plugins: [...options.plugins ?? [], ...(parsesFrontmatter ? [markdownFrontmatter] : [])].map(plugin => plugin && ({
       ...plugin,
       setup(context) {
         const methods = plugin.setup?.(context)
@@ -438,7 +473,12 @@ export function createContentInstance(name: string, input: ContentSourceInput, o
   }
   const factory = getContentSourceFactory(source)
   const keys = () => contentSourceKeys(input)
-  if (!factory) return comarkContent(name, { ...options, source: snapshot ? withContentSnapshot(source, snapshot, keys) : source })
+  function create(source: ComarkContentSource | ParsedSource) {
+    const instance = comarkContent(name, { ...options, source })
+    addSourcePathLookup(instance, sourceOptions)
+    return instance
+  }
+  if (!factory) return create(snapshot ? withContentSnapshot(source, snapshot, keys) : source)
 
   // Each async load retains its own Source reader, including parsers that outlive a failed load.
   const loads = new AsyncLocalStorage<ComarkContentSource>()
@@ -468,7 +508,7 @@ export function createContentInstance(name: string, input: ContentSourceInput, o
     getItem: key => (loads.getStore() ?? currentSource).getItem(key),
     getItemRaw: key => (loads.getStore() ?? currentSource).getItemRaw(key),
   }
-  const instance = comarkContent(name, { ...options, source: snapshot ? withContentSnapshot(scopedSource, snapshot, keys) : commits ? commits.documents(scopedSource) : scopedSource })
+  const instance = create(snapshot ? withContentSnapshot(scopedSource, snapshot, keys) : commits ? commits.documents(scopedSource) : scopedSource)
   const init = instance.init.bind(instance)
   const refresh = instance.refresh.bind(instance)
   const get = instance.get.bind(instance)

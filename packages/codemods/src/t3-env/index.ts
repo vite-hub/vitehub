@@ -5,7 +5,7 @@ import { keyName, line, parseProgram, quoteString, walk } from "@vite-hub/intern
 import { glob } from "tinyglobby"
 
 import packageJson from "../../package.json" with { type: "json" }
-import { envExpression } from "../nuxt-safe-runtime-config/config-edit.ts"
+import { envExpression, publicEnvRequirement } from "../nuxt-safe-runtime-config/config-edit.ts"
 import { addViteHubOptions, bindingFree, ConfigEditor, createLineResolver, useViteHubModule } from "../shared/config-editor.ts"
 import { readDependencies } from "../shared/detect.ts"
 import { readNuxtConfig } from "../shared/nuxt-config.ts"
@@ -24,7 +24,6 @@ export const packageName = "@t3-oss/env-nuxt"
 const sourceGlobs = ["**/*.{ts,mts,cts,js,mjs,cjs,tsx,jsx}"]
 const ignored = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/dist/**"]
 
-/** Files that import `createEnv` from `@t3-oss/env-nuxt`. */
 async function findEnvModules(cwd: string): Promise<string[]> {
   const files = await glob(sourceGlobs, { cwd, ignore: ignored })
   const found: string[] = []
@@ -35,7 +34,6 @@ async function findEnvModules(cwd: string): Promise<string[]> {
   return found
 }
 
-/** Line of the `key:` property in the env module. */
 function keyLines(code: string): Map<string, number> {
   const lines = new Map<string, number>()
   try {
@@ -65,7 +63,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   const editor = new ConfigEditor(config)
   const rootEntries = useViteHubModule(editor, config)
   const configFollowUps: FollowUp[] = []
-  // nuxt.config often imports the env module to validate it during the build. ViteHub checks Env itself.
   let configKeepsModule = false
   for (const statement of config.program.program.body) {
     if (statement.type !== "ImportDeclaration" || !importsFile(cwd, config.fileName, statement.source.value, envFile)) continue
@@ -99,7 +96,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   if (hostNote) configFollowUps.push({ file: config.fileName, line: lineOf(["vitehub", "host"]), message: hostNote })
 
   const calls = await rewriteT3CallSites(cwd, { file: envFile, exportName: options.exportName }, plan.fields, [config.fileName])
-  // Delete the env module only when no file, after the rewrite, still names it in an import.
   const rewritten = new Map(calls.edits.map(edit => [edit.path, edit.after ?? ""]))
   const unresolved: string[] = []
   for (const file of (await glob([...sourceGlobs, "**/*.vue"], { cwd, ignore: ignored })).sort()) {
@@ -115,7 +111,12 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   }
   const deleteModule = !calls.remainingImporters.length && !configKeepsModule && !unresolved.length
   const otherDependencies = await readDependencies(cwd)
-  const packageResult = await editPackageJson(cwd, packageJson.version, { remove: deleteModule ? [packageName] : [], add: ["vite-hub"] })
+  const publicCount = fields.filter(field => field.section === "public").length
+  const packageResult = await editPackageJson(cwd, packageJson.version, {
+    remove: deleteModule ? [packageName] : [],
+    add: publicCount ? [] : ["vite-hub"],
+    require: publicCount ? publicEnvRequirement : undefined,
+  })
 
   const edits: FileEdit[] = [{ path: config.fileName, before: config.code, after: configCode }, ...calls.edits]
   if (deleteModule) edits.push({ path: envFile, before: envCode, after: null })
@@ -138,7 +139,7 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
     summary: `migrated ${fields.length} variable${fields.length === 1 ? "" : "s"} from ${envFile} to vite-hub/nuxt Env (${fields.filter(field => field.section === "public").length} public, ${fields.filter(field => field.section === "server").length} server)${host ? `, host "${host}"` : ""}.`,
     edits,
     requiresNitro3: true,
-    followUps: [...configFollowUps, ...planFollowUps, ...calls.followUps],
+    followUps: [...configFollowUps, ...planFollowUps, ...calls.followUps, ...packageResult.followUps],
     notes,
     nextSteps: [
       `Run \`${packageResult.installCommand}\` to install vite-hub${deleteModule ? ` and remove ${packageName}` : ""}.`,

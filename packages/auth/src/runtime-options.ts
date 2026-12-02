@@ -5,6 +5,7 @@ import { getAuthTables } from "better-auth/db"
 import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { isRecord as isPlainObject } from "@vite-hub/internal/object"
 import { resolvePublicUrl } from "@vite-hub/runtime"
+import { configuredAppOrigin } from "@vite-hub/runtime/internal/public-url"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { resolveAuthMountPath } from "./application-path.ts"
 import { createAdminClaimPlugin, readAdminClaim } from "./admin-claim.ts"
@@ -13,19 +14,21 @@ import { assertAuthDatabaseIdStrategy, authDatabaseName, authMemoryDatabaseError
 import { assertAuthDatabaseNames } from "./database-schema-options.ts"
 import { withPasswordHasher } from "./password.ts"
 import { applyAuthPreset } from "./preset-options.ts"
-import { deriveAuthSecret } from "./secret.ts"
+import { resolveAuthSecrets } from "./secret.ts"
 import { validateAuthEvents } from "./events-config.ts"
 import { createAuthEventsPlugin } from "./event-plugin.ts"
 import { createRequestLogPlugin, withRequestLogger } from "./request-log.ts"
 import { createImpersonationPlugin, withImpersonationExpiry } from "./impersonation-plugin.ts"
 import { getAuthRuntimeState, resetAuth } from "./runtime-state.ts"
 import { clientAddressHeader } from "./client-address.ts"
+import { endpointRateLimitRules } from "./rate-limit-endpoints.ts"
 import { createSessionRefreshPlugin } from "./session-refresh.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { normalizeAuthBasePath } from "./shared.ts"
 import { optionsKey } from "./options-key.ts"
 import { authCloudflareEnv } from "./request.ts"
-import { assertNoRuntimeOption, validateAuthAccessPolicy, validateAuthComponents } from "./definition.ts"
+import { clientRequest } from "./client-request.ts"
+import { assertNoRuntimeOption, validateAuthAccessPolicy, validateAuthAccessRouteRoles, validateAuthComponents } from "./definition.ts"
 import { createAccessPolicyPlugin } from "./access-policy.ts"
 import { createDeleteAccount, validateDeleteAccount } from "./delete-account.ts"
 import { assertMembersSessionStore, createMembersGate, readMembers, withMemberScopes } from "./members.ts"
@@ -75,7 +78,7 @@ declare const __VITEHUB_AUTH_DEV__: boolean | undefined
  * True on a development server. The Auth Vite plugin sets `__VITEHUB_AUTH_DEV__` in the server bundle: `true` for
  * `vite dev` and a Nitro dev server, `false` for a build. A Cloudflare Worker has no `NODE_ENV`, so the flag decides there.
  */
-function isDevelopmentServer(): boolean {
+export function isDevelopmentServer(): boolean {
   if (typeof __VITEHUB_AUTH_DEV__ === "boolean") return __VITEHUB_AUTH_DEV__
   if (getViteHubTestMode()) return true
   // Code that a ViteHub build did not bundle, such as a test runner, has no flag.
@@ -86,7 +89,8 @@ function isDevelopmentServer(): boolean {
 /**
  * Better Auth turns its limiter on only when `NODE_ENV` is `production`, and keeps its counters in the memory of the
  * process unless a `secondaryStorage` is set. Auth turns it on outside a development server, and keeps the counters in
- * the app Database of `authDatabase()`, where every instance and every Auth built for a request sees them.
+ * the app Database of `authDatabase()`, where every instance and every Auth built for a request sees them. It counts
+ * only requests to the endpoints of the instance.
  */
 function withRateLimitDefaults(
   options: Pick<BetterAuthOptions, "rateLimit" | "secondaryStorage">,
@@ -94,36 +98,39 @@ function withRateLimitDefaults(
 ): NonNullable<BetterAuthOptions["rateLimit"]> {
   const rateLimit = options.rateLimit
   const database = ownsDatabase && !rateLimit?.storage && !rateLimit?.customStorage && !options.secondaryStorage
-  return { ...rateLimit, enabled: rateLimit?.enabled ?? !isDevelopmentServer(), ...(database ? { storage: "database" } : {}) }
+  return {
+    ...rateLimit,
+    enabled: rateLimit?.enabled ?? !isDevelopmentServer(),
+    customRules: endpointRateLimitRules(rateLimit?.customRules),
+    ...(database ? { storage: "database" } : {}),
+  }
 }
 
 /**
  * Better Auth reads the client IP from `X-Forwarded-For` by default, which a client can set and Cloudflare does not
  * send. Auth gives it the address that the host reports instead, also with `trustedProxyHeaders`: on the Node host behind a proxy,
  * `vitehub({ trustProxy: true })` makes that address the last `X-Forwarded-For` value, which the proxy adds.
+ * Better Auth also turns off its Origin and CSRF checks when `TEST` or `NODE_ENV=test` is set, such as in a server that
+ * a Vitest run starts. Auth serves real requests, so only `advanced.disableOriginCheck` turns them off.
  */
-function withClientAddressHeaders(advanced: BetterAuthOptions["advanced"]): NonNullable<BetterAuthOptions["advanced"]> {
-  if (advanced?.ipAddress?.ipAddressHeaders) return advanced
-  return { ...advanced, ipAddress: { ...advanced?.ipAddress, ipAddressHeaders: [clientAddressHeader] } }
+function withAdvancedDefaults(advanced: BetterAuthOptions["advanced"]): NonNullable<BetterAuthOptions["advanced"]> {
+  const disableOriginCheck = advanced?.disableOriginCheck ?? false
+  if (advanced?.ipAddress?.ipAddressHeaders) return { ...advanced, disableOriginCheck }
+  return { ...advanced, disableOriginCheck, ipAddress: { ...advanced?.ipAddress, ipAddressHeaders: [clientAddressHeader] } }
 }
-
-// Better Auth reads these variables when it builds an instance, so an instance keeps the values of that time.
-const betterAuthSetupVariables = ["AUTH_SECRET", "BETTER_AUTH_SECRET", "BETTER_AUTH_SECRETS", "BETTER_AUTH_TRUSTED_ORIGINS"] as const
 
 /**
  * The environment values that an instance for these options uses. Auth reads a value only when the options use it, so
  * the instance key and the instance read the same values, and a value that the options replace cannot fail a request.
  */
 function readProviderEnvironment(options: AuthRuntimeOptions & Record<string, unknown>, event?: ViteHubContext) {
-  const env: Record<string, unknown> = { ...globalThis.process?.env, ...authCloudflareEnv(event) }
+  const bindings = authCloudflareEnv(event)
   return {
     admins: readAdmins(event),
     members: readMembers(event),
     adminClaim: options.adminClaim === false ? undefined : readAdminClaim(event),
-    // Presence is significant here: Better Auth must validate an explicitly empty secret
-    // instead of silently replacing it with the ViteHub-derived fallback.
-    secret: Object.hasOwn(options, "secret") || Object.hasOwn(options, "secrets") ? undefined : deriveAuthSecret(event),
-    betterAuth: betterAuthSetupVariables.map(name => env[name] ?? null),
+    ...resolveAuthSecrets(options, bindings, isDevelopmentServer()),
+    trustedOrigins: bindings?.BETTER_AUTH_TRUSTED_ORIGINS ?? globalThis.process?.env?.BETTER_AUTH_TRUSTED_ORIGINS,
   }
 }
 
@@ -174,6 +181,7 @@ function stripViteHubOptions(
   }
   const policy = isPlainObject(access) ? access.policy : undefined
   validateAuthAccessPolicy(policy)
+  validateAuthAccessRouteRoles(access)
   if (policy && !storage.database && !storage.secondaryStorage) {
     throw authErrorDiagnostics.AUTH_C0066({ message: "`defineAuth()` access.policy needs a Better Auth `database` or `secondaryStorage` adapter. A session that lives only in a cookie cannot be ended." })
   }
@@ -211,7 +219,7 @@ function stripViteHubOptions(
     ...(databaseHooks ? { databaseHooks } : {}),
     plugins: [...plugins, ...(eventPlugin ? [eventPlugin] : []), createRequestLogPlugin()],
     logger: withRequestLogger(rest.logger),
-    advanced: withClientAddressHeaders(rest.advanced),
+    advanced: withAdvancedDefaults(rest.advanced),
     rateLimit,
     ...(eventPlugin ? {
       hooks: { ...rest.hooks, after: Object.assign(async (...args: Parameters<typeof after>) => {
@@ -242,9 +250,9 @@ function withSessionRefresh(options: Pick<AuthRuntimeOptions, "plugins" | "sessi
   }
 }
 
-/** Without a configured secret, Better Auth signs with the secret derived from `VITEHUB_SECRET`. */
-function withDerivedSecret(options: AuthBetterAuthRuntimeOptions, { secret }: ProviderEnvironment): AuthBetterAuthRuntimeOptions {
-  return secret ? { ...options, secret } : options
+function withResolvedSecrets(options: AuthBetterAuthRuntimeOptions, { secret, secrets, secretMissing }: ProviderEnvironment): AuthBetterAuthRuntimeOptions {
+  if (secretMissing) throw authErrorDiagnostics.AUTH_SECRET_MISSING()
+  return { ...options, ...(secret ? { secret } : {}), ...(secrets ? { secrets } : {}) }
 }
 
 export function trustsProxyHeaders(options: unknown): boolean {
@@ -267,8 +275,10 @@ export function resolveAuthOptions(
   const callback = typeof definition.options === "function"
   const usesContext = !request || callback
   const env = usesContext ? input.env?.(input.event) ?? {} : {}
-  const requestUrlOrigin = request ? new URL(request.url).origin : undefined
-  const proxiedOrigin = request ? forwardedRequestOrigin(request) : undefined
+  const client = request && clientRequest(request)
+  const publicOrigin = client ? configuredAppOrigin(client) : undefined
+  const clientUrlOrigin = client ? publicOrigin ?? new URL(client.url).origin : undefined
+  const proxiedOrigin = client ? publicOrigin ?? forwardedRequestOrigin(client) : undefined
   const resolveAt = (origin: string | undefined) => {
     const context: AuthRuntimeContext = {
       env,
@@ -285,8 +295,8 @@ export function resolveAuthOptions(
   }
   // Determine trust without exposing forwarded headers to a callback. Only options that trust proxy headers may select
   // a forwarded origin for callbacks and links.
-  let resolved = resolveAt(requestUrlOrigin)
-  if (request && callback && resolved.trusted && proxiedOrigin !== requestUrlOrigin) {
+  let resolved = resolveAt(clientUrlOrigin)
+  if (request && callback && resolved.trusted && proxiedOrigin !== clientUrlOrigin) {
     const forwarded = resolveAt(proxiedOrigin)
     // If the callback revokes trust with the forwarded context, discard that snapshot and keep URL-derived values.
     resolved = forwarded.trusted ? forwarded : {
@@ -297,9 +307,9 @@ export function resolveAuthOptions(
   const { declared, trusted } = resolved
   // A callback result is request-scoped as a whole. A static Definition adds only the request defaults below.
   let requestRuntimeOptions = (callback ? declared : {}) as AuthRuntimeOptions & Record<string, unknown>
-  if (request) {
-    const requestOrigin = trusted && proxiedOrigin ? proxiedOrigin : request.url
-    const baseURL = requestRuntimeOptions.baseURL || resolvePublicUrl({ request: { url: requestOrigin } })
+  if (client) {
+    const requestOrigin = trusted && proxiedOrigin ? proxiedOrigin : client.url
+    const baseURL = requestRuntimeOptions.baseURL || publicOrigin || resolvePublicUrl({ request: { url: requestOrigin } })
     if (!baseURL) {
       throw authErrorDiagnostics.AUTH_R0022({ message: `[vitehub] The request host ${new URL(requestOrigin).host} is not an origin of vitehub({ publicUrl }), so Auth has no base URL.` })
     }
@@ -319,7 +329,7 @@ export function resolveAuthOptions(
     get providerOptions() {
       const options = resolveSnapshot()
       const environment = resolveEnvironment()
-      return withDerivedSecret(withPasswordHasher(stripViteHubOptions(definition, options, environment)), environment)
+      return withResolvedSecrets(withPasswordHasher(stripViteHubOptions(definition, options, environment)), environment)
     },
     /** Equal for two resolutions of this Definition that give Better Auth equal options, else `undefined`. */
     get providerKey() {

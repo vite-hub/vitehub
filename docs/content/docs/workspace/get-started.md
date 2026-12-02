@@ -19,6 +19,10 @@ In this tutorial, you list Markdown files from a local folder. Then you write a 
 ::tutorial-step{title="Install"}
 ## Install
 
+:::copy-prompt
+Add a ViteHub Workspace to this app with a Definition and routes that read and write its files. Follow https://vitehub.dev/docs/workspace/get-started#install
+:::
+
 Install the Workspace package:
 
 ```bash pm [commands/install]

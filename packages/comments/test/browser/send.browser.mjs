@@ -77,18 +77,18 @@ test("Send in the ViteHub pill walks every state", { timeout: 180_000 }, async (
   }
   const waitState = (page, value, reason) => page.waitForFunction(([value, reason]) => {
     const element = document.querySelector("vitehub-tool").shadowRoot?.querySelector("[data-slot='comment-send']")
-    return element?.dataset.state === value && (reason === undefined || element.dataset.reason === reason)
+    return element?.dataset.status === value && (reason === undefined || element.dataset.reason === reason)
   }, [value, reason], { timeout: 10_000 })
 
   const ana = await open("ana")
 
-  await t.test("idle: Send 2 sits after the eye", async () => {
+  await t.test("idle: Send 2 sits after the eye, in the Comments row", async () => {
     await waitState(ana, "idle")
     const send = segment(ana).locator("[data-action='send']")
     await send.waitFor()
     assert.equal(await send.getAttribute("aria-label"), "Send: 2 comments")
-    const order = await ana.evaluate(() => [...document.querySelector("vitehub-tool").shadowRoot.querySelector(".toolbar").children].map(child => child.dataset.slot ?? child.getAttribute("aria-label") ?? child.textContent.trim()))
-    assert.deepEqual(order.slice(0, 4), ["Comments, 2 open", "Hide comments", "comment-send", "Highlight"])
+    const order = await ana.evaluate(() => [...document.querySelector("vitehub-tool").shadowRoot.querySelector(".toolbar").querySelectorAll(":scope > .lead > *, :scope > :not(.lead)")].map(child => child.dataset.slot ?? child.dataset.action ?? child.getAttribute("aria-label") ?? child.textContent.trim()))
+    assert.deepEqual(order.slice(0, 4), ["Comments, 2 open", "Hide comments", "comment-send", "copy-page-prompt"])
     await shot(ana, "1-idle")
   })
 

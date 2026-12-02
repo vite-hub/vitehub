@@ -1,4 +1,4 @@
-import { accessPageBeats, createAccessPageMatcher, normalizePagePath } from "./access-pages.ts"
+import { accessPageBeats, createAccessPageMatcher, isUserPage, normalizePagePath } from "./access-pages.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { cachingRuleNames, createCachingRouteRuleFinder, methodOrder, type RouteRuleEntry, type RouteRules } from "./route-rule-cache.ts"
 
@@ -157,7 +157,7 @@ export async function assertNoCachedPageGuards(pages: readonly NuxtPageLike[], r
     if (target.auth !== undefined) continue
     // Count each pattern that guards some paths of the page, such as `/team/admin` for `/team/:id`.
     const on = accessGuards.filter(guard => routesOverlap(guard.paths, target.pattern))
-    const source = on.find(guard => guard.mode === "user") ?? on[0]
+    const source = on.find(guard => isUserPage(guard.mode)) ?? on[0]
     if (!source) continue
     target.auth = source.mode
     target.accessPage = source.key
@@ -210,7 +210,7 @@ export async function assertNoCachedPageGuards(pages: readonly NuxtPageLike[], r
  */
 export async function assertSignInPagesOpen(pages: readonly NuxtPageLike[], signInPage: string | null, options: PageGuardCacheOptions = {}): Promise<void> {
   const accessPages = options.accessPages
-  if (!accessPages || !Object.values(accessPages).includes("user")) return
+  if (!accessPages || !Object.values(accessPages).some(isUserPage)) return
   const [{ createRouterMatcher, START_LOCATION }, accessPageOf] = await Promise.all([
     import("vue-router"),
     createAccessPageMatcher(accessPages, options.sensitive),
@@ -232,10 +232,10 @@ export async function assertSignInPagesOpen(pages: readonly NuxtPageLike[], sign
     const page = path.replace(/[?#].*$/, "")
     if (!page.startsWith("/") || page.startsWith("//")) continue
     const key = accessPageOf(page)
-    if (key === undefined || Reflect.get(accessPages, key) !== "user") continue
+    if (key === undefined || !isUserPage(Reflect.get(accessPages, key))) continue
     if (matcher.resolve({ path: page }, START_LOCATION).meta.auth !== undefined) continue
     throw authErrorDiagnostics.AUTH_PAGE_ROUTES_INVALID({
-      message: `\`defineAuth()\` access.pages has ${JSON.stringify(key)}: "user", which guards the sign-in page ${JSON.stringify(page)} of ${source}. The page guard sends signed-out visitors there, and they cannot open it. Add ${JSON.stringify(page)}: "guest" or false to access.pages, or set \`definePageMeta({ auth: 'guest' })\` on the page.`,
+      message: `\`defineAuth()\` access.pages has ${JSON.stringify(key)}: ${JSON.stringify(Reflect.get(accessPages, key))}, which guards the sign-in page ${JSON.stringify(page)} of ${source}. The page guard sends signed-out visitors there, and they cannot open it. Add ${JSON.stringify(page)}: "guest" or false to access.pages, or set \`definePageMeta({ auth: 'guest' })\` on the page.`,
     })
   }
 }

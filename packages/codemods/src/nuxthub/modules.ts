@@ -14,7 +14,7 @@ import type { NuxtConfigFile } from "../shared/nuxt-config.ts"
 import type { FollowUp } from "../types.ts"
 
 const guide = "https://vitehub.dev/docs/compare/nuxthub#modules-that-expect-nuxthub"
-const contributions = "https://vitehub.dev/docs/database/configure#contribute-tables-from-a-nuxt-module"
+const contributions = "https://vitehub.dev/docs/database/layers-and-packages#contribute-tables-from-a-nuxt-module"
 const customMigration = "Put the SQL in a migration that you write by hand with `vitehub database generate --custom`."
 
 const hookMessages = new Map<string, string>(Object.entries({

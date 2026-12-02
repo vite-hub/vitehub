@@ -3,7 +3,7 @@ const deliveryStyles = `
 .delivery[data-failed] { color: var(--vh-error); }
 `
 
-export const overlayStyles = `
+const themeTokens = `
 :host {
   all: initial;
   --ui-bg: #fff; --ui-bg-elevated: #f5f5f5; --ui-bg-accented: #e5e5e5; --ui-bg-muted: #fafafa; --ui-border: #e5e5e5;
@@ -13,6 +13,10 @@ export const overlayStyles = `
   --ui-bg: #171717; --ui-bg-elevated: #262626; --ui-bg-accented: #404040; --ui-bg-muted: #1f1f1f; --ui-border: rgb(255 255 255 / 12%);
   --ui-text: #e5e5e5; --ui-text-muted: #a3a3a3; --ui-text-highlighted: #fafafa; --ui-text-inverted: #171717; --ui-primary: #fafafa;
 }
+`
+
+export const overlayStyles = `
+${themeTokens}
 .root { position: fixed; inset: 0; pointer-events: none; z-index: 2147482999; font-family: "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
 .root > * { pointer-events: auto; }
 /* The comment layer covers the page. Only its parts and the comment mode overlay take the pointer, as @vite-hub/ui styles them. */
@@ -101,6 +105,8 @@ export const overlayStyles = `
   top: auto; bottom: calc(var(--pin-y) * -1 + 4px); border-radius: 16px 16px 16px 6px;
 }
 [data-slot="comment-layer-popover"][data-floating="true"] { border-radius: 16px; }
+/* The whole-page island has the cards' surface and shadow. */
+[data-slot="comment-page-island-card"] { box-shadow: 0 0 0 1px var(--vh-border), 0 8px 24px rgb(0 0 0 / .16), 0 1px 3px rgb(0 0 0 / .08); }
 /* The overlay places a card beside its pin itself, so it turns off the CSS anchor placement of @vite-hub/ui/styles.css. */
 [data-slot="comment-layer-item"]:not([data-draft]) > [data-slot="comment-layer-popover"]:not([data-margin], [data-floating]) {
   position: absolute; margin: 0; position-area: none; position-try-fallbacks: none;
@@ -131,17 +137,28 @@ ${deliveryStyles}
 `
 
 /**
- * The list in the pill's window. The window opens from the dark pill, so the list is dark on light and dark pages,
- * like the comments panel of Drop: it sets the Nuxt UI tokens that the parts read.
+ * The list in the pill's window. It follows the page's theme, as the comment cards do: the overlay sets `.dark` on its
+ * host, which picks the Nuxt UI tokens that the parts read. The list has no background, so it shows the window's surface.
  */
 export const panelStyles = `
-:host {
-  all: initial; display: block; height: 100%; color-scheme: dark;
-  --ui-bg: #0a0a0a; --ui-bg-elevated: #171717; --ui-bg-accented: #262626; --ui-bg-muted: #171717; --ui-border: rgb(255 255 255 / 12%);
-  --ui-text: #e5e5e5; --ui-text-muted: #a3a3a3; --ui-text-highlighted: #fafafa; --ui-text-inverted: #0a0a0a; --ui-primary: #fafafa;
-}
+${themeTokens}
+:host { display: block; height: 100%; color-scheme: light; }
+:host(.dark) { color-scheme: dark; }
 .panel-root { height: 100%; }
-[data-slot="comment-panel"] { height: 100%; background: var(--vh-bg); }
+[data-slot="comment-panel"] { height: 100%; background: none; border: 0; container-type: inline-size; }
+/* One row under the window's title: the filters on the left, the page's actions on the right. It never wraps. */
+[data-slot="comment-panel-header"] { flex-wrap: nowrap; gap: 8px; padding: 6px 8px; }
+/* In a window too narrow for the row, the filters scroll sideways and the actions keep their size. */
+[data-slot="comment-panel-filters"] { flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px; }
+[data-slot="comment-panel-filters"] > * { flex: none; }
+[data-slot="comment-panel-actions"] { flex: none; flex-wrap: nowrap; }
+[data-slot="comment-panel-header"] button, [data-slot="comment-panel-header"] a { white-space: nowrap; }
+@container (max-width: 479px) {
+  [data-slot="comment-panel-actions"] [data-action="open-in-t3-code"] > span { display: none; }
+}
+@container (max-width: 299px) {
+  [data-slot="comment-panel-actions"] [data-action="copy-page-prompt"] > span:not([data-slot]) { display: none; }
+}
 ${deliveryStyles}
 `
 
@@ -155,16 +172,27 @@ export const pillBarStyles = `
 .toolbar { display: flex; flex-direction: var(--vitehub-pill-flow, row); align-items: inherit; gap: 2px; font-variant-numeric: tabular-nums; }
 .toolbar svg { flex: none; }
 .sep { width: 4px; height: 4px; flex: none; }
-.actions { display: flex; flex-direction: inherit; align-items: inherit; gap: 2px; }
-.divider { width: 1px; height: 16px; margin: 0 4px; flex: none; background: var(--vitehub-pill-line); }
-/* While Send pairs an agent, its message stands between dividers, as the actions of comment mode do. */
-[data-slot="comment-send"]:is([data-state="pairing"], [data-state="confirm"])::before,
-[data-slot="comment-send"]:is([data-state="pairing"], [data-state="confirm"])::after { content: ""; width: 1px; height: 16px; margin: 0 4px; flex: none; background: var(--vitehub-pill-line); }
+/* Comments and its eye stay one row, also when the pill docks to a side and stacks the other controls. */
+.lead { display: flex; align-items: center; align-self: stretch; gap: 2px; }
+.lead > :first-child { flex: 1 1 auto; }
+.more { display: flex; flex-direction: inherit; align-items: inherit; gap: 2px; }
+.more[hidden] { display: none; }
+/* While Send pairs an agent, its message stands between dividers: 1px along the bar, across it on a side. */
+[data-slot="comment-send"]:is([data-status="pairing"], [data-status="confirm"])::before,
+[data-slot="comment-send"]:is([data-status="pairing"], [data-status="confirm"])::after { content: ""; flex: 0 0 1px; align-self: stretch; margin: 6px; background: var(--vitehub-pill-line); }
 .count { min-width: 16px; padding: 0 4px; border-radius: 4px; background: var(--vitehub-pill-hover); font-size: 10px; line-height: 17px; text-align: center; }
 button[aria-pressed="true"] .count, button[aria-expanded="true"] .count { display: none; }
 /* The tips and the colors stay rows of square buttons, also when the pill docks to a side and stacks the other controls. */
 .swatches { display: flex; gap: 2px; }
-.swatch, .icon, .eye { width: 28px; padding: 0; justify-content: center; }
+.swatch, .icon, .eye, .toggle { width: 28px; padding: 0; justify-content: center; }
+.eye[data-comments-hidden="true"] { background: var(--vitehub-pill-on); color: var(--vitehub-pill-on-text); }
+.toggle[aria-expanded="true"] .plus { rotate: 45deg; }
+/* Open, the toggle keeps a plain fill, so its × does not look like a second pill close button. */
+.toggle[aria-expanded="true"]:not(:hover) { background: none; color: inherit; }
+/* Both labels share one cell, so the button and the pill keep their width when Copy prompt turns to Copied. */
+.swap { display: inline-grid; justify-items: start; }
+.swap > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 4px; }
+.swap > [data-shown="false"] { visibility: hidden; }
 .icon { align-self: flex-start; }
 .swatch span { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 20%); }
 .swatch[aria-pressed="true"] { background: var(--vitehub-pill-hover); box-shadow: inset 0 0 0 1.5px var(--vitehub-pill-strong); color: inherit; }

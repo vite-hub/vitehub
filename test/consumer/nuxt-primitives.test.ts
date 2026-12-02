@@ -4,14 +4,14 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { parseAllDocuments } from "yaml"
 
-import { featureIds } from "../../packages/internal/src/features.ts"
 import { agents } from "./nuxt-primitives/agents.ts"
 import { access } from "./nuxt-primitives/access.ts"
 import { content } from "./nuxt-primitives/content.ts"
 import { jobs } from "./nuxt-primitives/jobs.ts"
 import { ops } from "./nuxt-primitives/ops.ts"
-import { ConfigSource, modes, type Mode, type PrimitiveRow, type Target } from "./nuxt-primitives/row.ts"
+import { ConfigSource, modes, withNitroReadiness, type Mode, type PrimitiveRow, type Target } from "./nuxt-primitives/row.ts"
 import { storage } from "./nuxt-primitives/storage.ts"
 import {
   availablePort,
@@ -21,14 +21,32 @@ import {
   repoRoot,
   run,
   stopProcessGroup,
+  viteHubPrimitiveIds,
   workspaceConfig,
-  type PackageManifest,
 } from "./packed-app.ts"
 
 const rows = [...storage, ...jobs, ...agents, ...content, ...access, ...ops]
 const nuxtVersion = process.env.VITEHUB_CONSUMER_NUXT === "4.7" ? "Nuxt 4.7" : "Nuxt 5 nightly"
 
-const featurePackages: Record<string, string> = { rateLimit: "rate-limit", sandboxTask: "sandbox" }
+async function lockedNuxtPrimitiveOverrides() {
+  const lockfile = parseAllDocuments(await readFile(join(repoRoot, "pnpm-lock.yaml"), "utf8")).at(-1)?.toJS() as {
+    catalogs: { i18n: { "@babel/core": { version: string } }, realtime: { "@tiptap/core": { version: string } } }
+    packages: Record<string, unknown>
+    snapshots: Record<string, { dependencies: Record<string, string> }>
+  }
+  const babelCore = lockfile.catalogs.i18n["@babel/core"].version
+  const version = lockfile.catalogs.realtime["@tiptap/core"].version
+  const suffix = `@${version}`
+  const tiptap = Object.fromEntries(Object.keys(lockfile.packages)
+    .filter(id => id.startsWith("@tiptap/") && id.endsWith(suffix))
+    .map(id => [id.slice(0, -suffix.length), version]))
+  return {
+    ...tiptap,
+    "@babel/core@^8": babelCore,
+    "@babel/helpers@^8": lockfile.snapshots[`@babel/core@${babelCore}`].dependencies["@babel/helpers"],
+  }
+}
+
 const notPrimitives: Record<string, string> = {
   cli: "The `vitehub` command, which the Database row runs.",
   docs: "A Nuxt module of its own, `vite-hub/docs/nuxt`, that `vite-hub/nuxt` does not install. It adds Nuxt UI and owns `/sitemap.xml`, `/mcp`, and the trailing-slash rule of the site, so it cannot share the primitives app. packages/docs/test/nuxt-consumer.test.ts builds it in a Nuxt app.",
@@ -41,14 +59,6 @@ const notPrimitives: Record<string, string> = {
 export const nuxtSupport = {
   rows,
   notPrimitives,
-}
-
-async function viteHubFeatureKeys() {
-  const manifest = JSON.parse(await readFile(join(repoRoot, "packages/vite-hub/package.json"), "utf8")) as PackageManifest
-  const owners = Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies })
-    .filter(name => name.startsWith("@vite-hub/"))
-    .map(name => name.slice("@vite-hub/".length))
-  return [...new Set([...featureIds.map(id => featurePackages[id] ?? id), ...owners])].sort()
 }
 
 function nuxtConfig(target: Target, origin: string, active: PrimitiveRow[]) {
@@ -130,7 +140,7 @@ describe("Nuxt primitives", () => {
   it("cover every vite-hub/nuxt feature with a row or a written exemption", async () => {
     const ids = rows.map(row => row.id)
     expect(ids.filter((id, index) => ids.indexOf(id) !== index), "primitives listed twice").toEqual([])
-    const missing = (await viteHubFeatureKeys()).filter(key => !ids.includes(key) && !(key in notPrimitives))
+    const missing = (await viteHubPrimitiveIds()).filter(key => !ids.includes(key) && !(key in notPrimitives))
     expect(missing, "vite-hub/nuxt features without a row or an exemption in test/consumer/nuxt-primitives/").toEqual([])
     for (const row of rows) {
       for (const [mode, reason] of Object.entries(row.exempt ?? {})) {
@@ -187,7 +197,7 @@ describe("Nuxt primitives", () => {
           private: true,
           type: "module",
         }, null, 2),
-        "pnpm-workspace.yaml": workspaceConfig(specs, consumerNuxt.overrides),
+        "pnpm-workspace.yaml": workspaceConfig(specs, { ...consumerNuxt.overrides, ...await lockedNuxtPrimitiveOverrides() }),
       }
       await writeAppFiles(appDir, files)
       await installApp(appDir, "--no-strict-peer-dependencies")
@@ -226,9 +236,10 @@ describe("Nuxt primitives", () => {
       }
       const failures: string[] = []
       await serve(mode, port, async () => {
+        const probeFetch = withNitroReadiness(mode, (path, init) => fetch(`${origin}${path}`, { ...init, signal: AbortSignal.timeout(60_000) }))
         for (const row of active) {
           try {
-            await row.probe({ appDir, fetch: (path, init) => fetch(`${origin}${path}`, { ...init, signal: AbortSignal.timeout(60_000) }), mode, origin, target })
+            await row.probe({ appDir, fetch: probeFetch, mode, origin, target })
           }
           catch (error) {
             failures.push(`${row.id}: ${error instanceof Error ? error.message : String(error)}`)

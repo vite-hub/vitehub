@@ -8,7 +8,7 @@ icon: i-lucide-square-code
 
 The code side of a playground or a tutorial has four parts. `WorkspaceFileTree` lists the files with an icon per file type and a dot on each edited file. `WorkspaceEditorHead` shows the path of the open file and a button that wraps long lines. `WorkspaceEditor` edits the file in CodeMirror 6. `WorkspaceStatus` shows the cursor, the language, and the indentation. Put them in the slots of `WorkspaceShell`.
 
-::example{name="WorkspaceCodeExample" reset height=26}
+::example{name="WorkspaceCodeExample" kit reset height=26}
 ::
 
 ## Installation
@@ -55,21 +55,21 @@ const cursor = ref<WorkspaceCursor>({ line: 1, column: 1 });
 
 `WorkspaceFileTree` is a [File tree](/docs/ui/file-tree) with the workspace look: 22px rows, an icon per file type, and an accent line on the open file. Pass the edited paths as `edited`, a list or a set. Each edited file gets a dot at the end of its row.
 
-::example{name="WorkspaceFileTreeExample" height=18}
+::example{name="WorkspaceFileTreeExample" kit height=18}
 ::
 
 ### Editor head
 
 `WorkspaceEditorHead` shows the folders of the path, then the icon and the name of the file. With `readonly`, a **Read-only** label follows the name. The wrap button at the end is pressed while lines wrap. The default slot goes before the button, for more actions.
 
-::example{name="WorkspaceEditorHeadExample" height=18}
+::example{name="WorkspaceEditorHeadExample" kit height=18}
 ::
 
 ### Status line
 
 `WorkspaceStatus` shows `Ln`, `Col`, the language, and the indentation. The language comes from the file extension, as `workspaceLanguage(path)` returns it. Pass `language` or `indent` when you know better. The default slot goes at the end of the line.
 
-::example{name="WorkspaceStatusExample" height=14}
+::example{name="WorkspaceStatusExample" kit height=14}
 ::
 
 ## Accessibility

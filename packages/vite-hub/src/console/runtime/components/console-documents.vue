@@ -404,7 +404,7 @@ onBeforeUnmount(() => {
             </UTooltip>
           </template>
           <UEmpty v-else-if="!collapsed && !singletons.length && setup?.access" variant="naked" size="xs" title="No one can read documents yet">
-            <template #description><ConsoleSetupHint :hint="setup.access" /></template>
+            <template #description><ConsoleSetupHint :hint="setup.access" inline /></template>
           </UEmpty>
           <UEmpty
             v-else-if="!collapsed && !singletons.length"

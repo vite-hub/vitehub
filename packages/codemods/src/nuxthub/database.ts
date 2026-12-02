@@ -250,7 +250,7 @@ export async function findLayerSchemas(cwd: string, config: NuxtConfigFile, dial
     if (!files.length) continue
     followUps.push({
       file: files[0]!,
-      message: `NuxtHub merged the schema of the layer ${layer} into the app Database: ${files.join(", ")}. ViteHub does not read server/db/ in a layer. Export these tables from ${layer}/server/databases/default.ts with defineDatabase({ schema }), and ViteHub merges them into the app Database. See https://vitehub.dev/docs/database/configure#tables-from-nuxt-layers.`,
+      message: `NuxtHub merged the schema of the layer ${layer} into the app Database: ${files.join(", ")}. ViteHub does not read server/db/ in a layer. Export these tables from ${layer}/server/databases/default.ts with defineDatabase({ schema }), and ViteHub merges them into the app Database. See https://vitehub.dev/docs/database/layers-and-packages#tables-from-nuxt-layers.`,
     })
   }
   return followUps

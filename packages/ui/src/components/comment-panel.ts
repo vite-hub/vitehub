@@ -4,9 +4,11 @@ import { RollNumber } from "./motion.ts";
 import { type CommentCan, type CommentsState, provideComments, useComments, useCommentsContext } from "../headless/comments.ts";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { useCommentAttachments } from "../internal/comment-attachments.ts";
-import { rowSlotScope, threadRow } from "../internal/comment-row.ts";
+import CommentRow from "../../registry/comments/CommentRow.vue";
+import { rowSlotScope } from "../../registry/comments/row.ts";
+import type { CommentRowSlots } from "../../registry/comments/types.ts";
 import { commentThreadKey, useSelectedComment } from "../internal/comment-selection.ts";
-import { commentTitle, deliveryAttributes, repliedSinceResolved } from "../internal/comment-status.ts";
+import { commentTitle, deliveryAttributes } from "../../registry/comments/status.ts";
 import { injectComments } from "../internal/comments-context.ts";
 import { CommentComposer, type CommentComposerSubmit } from "./comment-composer.ts";
 import { type CommentAttachmentUrl, CommentThread, type CommentThreadSlots } from "./comment-thread.ts";
@@ -17,25 +19,11 @@ export type CommentPanelVariant = "docked" | "floating";
 /** Turns files into attachment keys, such as Blob keys, before a comment or a reply is sent. */
 export type CommentUpload = (files: File[]) => Promise<string[]>;
 
-/** The scope of the `row` and `preview` slots of `CommentPanel` and `CommentList`. */
-export interface CommentRowSlotScope {
-  thread: CommentThreadModel;
-  /** The text that the row shows without a `preview` slot: the first message as plain text, else the quoted text. */
-  text: string;
-}
-
 /** The scope of the `group-header` slot: the label that `group` gave, and the threads under it. */
 export interface CommentGroupSlotScope {
   group: string;
   threads: CommentThreadModel[];
 }
-
-export type CommentRowSlots = {
-  /** The inside of one row of the list. Replaces the number, avatar, text, and facts. */
-  row?: (scope: CommentRowSlotScope) => VNode[];
-  /** The text of one row. Replaces the start of the first message, as plain text. Render `text` to keep it for some rows. */
-  preview?: (scope: CommentRowSlotScope) => VNode[];
-};
 
 export type CommentPanelSlots = CommentThreadSlots & CommentRowSlots & {
   /** The heading of a group of rows. Replaces the label that `group` gave. */
@@ -68,6 +56,8 @@ export const CommentPanel = defineComponent({
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     status: { type: String as PropType<CommentStatus> },
     title: { default: "Comments", type: String },
+    heading: { default: true, type: Boolean },
+    composer: { default: true, type: Boolean },
     readOnly: { default: false, type: Boolean },
     upload: { type: Function as PropType<CommentUpload> },
     queueFiles: { default: false, type: Boolean },
@@ -84,14 +74,14 @@ export const CommentPanel = defineComponent({
   setup(props, { emit, slots }) {
     const UButton = useUIComponent("UButton");
     const inherited = props.comments ?? injectComments();
-    if (!inherited && (!props.client || !props.subject)) {
+    if (!inherited && !props.subject) {
       throw uiErrorDiagnostics.UI_R0002({
-        message: "CommentPanel needs a comments state: put it inside CommentLayer, pass `comments`, or pass a `client` and a `subject`.",
+        message: "CommentPanel needs a comments state: put it inside CommentLayer, pass `comments`, or pass a `subject`.",
       });
     }
-    // SAFETY: the check above leaves `client` and `subject` defined whenever no state was found.
+    // SAFETY: the check above leaves `subject` defined whenever no state was found.
     // A panel of its own has no comment mode, so it takes no hotkey.
-    const state = useCommentsContext(inherited ?? useComments({ client: props.client!, hotkey: false, subject: () => props.subject!, user: () => props.user }));
+    const state = useCommentsContext(inherited ?? useComments({ client: props.client, hotkey: false, subject: () => props.subject!, user: () => props.user }));
     provideComments(state);
 
     const root = ref<HTMLElement | null>(null);
@@ -103,7 +93,7 @@ export const CommentPanel = defineComponent({
       state.threads.value.filter((thread) => state.scope.value === "site" || sameSubject(thread.subject, state.subject.value)),
     );
     const rows = computed(() =>
-      scoped.value.filter((thread) => thread.status === status.value || (status.value === "open" && repliedSinceResolved(thread))),
+      scoped.value.filter((thread) => thread.status === status.value),
     );
     const opened = useSelectedComment(state.threads, threadId);
 
@@ -198,9 +188,7 @@ export const CommentPanel = defineComponent({
     const groups = computed(() => {
       const found: Array<{ label: string | undefined; threads: CommentThreadModel[] }> = [];
       for (const thread of rows.value) {
-        const label = props.group
-          ? props.group(thread)
-          : status.value === "open" && thread.status === "resolved" ? "Replied since resolved" : undefined;
+        const label = props.group?.(thread);
         let entry = found.find((group) => group.label === label);
         if (!entry) found.push((entry = { label, threads: [] }));
         entry.threads.push(thread);
@@ -220,11 +208,11 @@ export const CommentPanel = defineComponent({
             onClick: () => select(thread),
             type: "button",
           },
-          slots.row?.(rowSlotScope(thread)) ?? threadRow(thread, {
+          slots.row?.(rowSlotScope(thread)) ?? h(CommentRow, {
             detached: state.positions.value.get(thread.id)?.detached === true,
-            preview: slots.preview?.(rowSlotScope(thread)),
             site: state.scope.value === "site",
-          }),
+            thread,
+          }, slots.preview ? { preview: () => slots.preview?.(rowSlotScope(thread)) } : undefined),
         ),
       ]);
     const items = (threads: CommentThreadModel[], label: string, key?: string) => h("ol", { "aria-label": label, "data-slot": "comment-panel-items", key }, threads.map(row));
@@ -266,7 +254,7 @@ export const CommentPanel = defineComponent({
           : status.value === "open" ? "No open comments." : "No resolved comments.";
       return [
         h("header", { "data-slot": "comment-panel-header" }, [
-          h("h2", { "data-slot": "comment-panel-title" }, props.title),
+          props.heading ? h("h2", { "data-slot": "comment-panel-title" }, props.title) : null,
           h("div", { "aria-label": "Filter comments", "data-slot": "comment-panel-filters", role: "radiogroup" }, [
             filter("open", "Open", counts.open),
             filter("resolved", "Resolved", counts.resolved),
@@ -278,7 +266,7 @@ export const CommentPanel = defineComponent({
           : props.group || groups.value.some((group) => group.label !== undefined)
             ? h("div", { "data-slot": "comment-panel-groups" }, grouped())
             : items(rows.value, props.title),
-        props.readOnly
+        props.readOnly || !props.composer
           ? null
           : h("div", { "data-slot": "comment-panel-composer" }, [
               h(CommentComposer, {

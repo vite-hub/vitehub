@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
-import { existsSync, statSync } from "node:fs"
-import { readFile, realpath, stat } from "node:fs/promises"
+import { constants, existsSync, lstatSync, statSync } from "node:fs"
+import { mkdir, open, readFile, realpath, stat } from "node:fs/promises"
 import process from "node:process"
 import { createInterface } from "node:readline/promises"
 import { parseArgs, parseEnv } from "node:util"
@@ -10,6 +10,7 @@ import { basename, dirname, join, relative } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { build, readBuildOutput } from "./build-output.ts"
+import { dotenvLine } from "./console-env.ts"
 import { decryptEnvValues, envKeysFile, isEncryptedEnvValue } from "./env-encrypted.ts"
 import { cloudflareEnv, wranglerVarNames } from "./deploy/cloudflare.ts"
 import { consoleKeyPrefix } from "./deploy/console.ts"
@@ -17,7 +18,7 @@ import { denoEnv } from "./deploy/deno.ts"
 import { githubEnv, isGitHubSecretName, resolveGitHubRepository, resolveGitHubToken } from "./deploy/github.ts"
 import { createDeployRun } from "./deploy/host.ts"
 import { netlifyEnv } from "./deploy/netlify.ts"
-import { vercelEnv } from "./deploy/vercel.ts"
+import { vercelEnv, vercelProject } from "./deploy/vercel.ts"
 import { isSetupFailure, setupFailure, setupExitCodes, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { hostRequired, readLinkHostOption, readSetupLinks, selectSetupLink } from "./link.ts"
 import { readSetupProject } from "./project.ts"
@@ -624,6 +625,34 @@ function entryNames(entries: readonly DeploymentEnvEntry[]): string[] {
   return [...new Set(entries.flatMap(entry => [...entry.names, ...(entry.prefix ? [`${entry.prefix}*`] : [])]))]
 }
 
+async function keepGenerated(item: PlannedValue, file: string, options: Pick<DeployEnvOptions, "context" | "root" | "run">): Promise<string> {
+  const label = fileSource(options.root, file)
+  await mkdir(dirname(file), { recursive: true })
+  const directory = await realpath(dirname(file))
+  const destination = join(directory, basename(file))
+  if (inGitRepository(directory, options.context.env)) {
+    const state = await gitFileState(destination, label, options.run, options.context.env)
+    if (state === "tracked") throw setupFailure(cliErrorDiagnostics.SETUP_ENV_FILE_TRACKED({ file: label, names: item.name }), setupExitCodes.conflict)
+    if (state === "unignored") throw setupFailure(cliErrorDiagnostics.SETUP_ENV_FILE_NOT_IGNORED({ file: label, names: item.name }), setupExitCodes.conflict)
+  }
+  const unsafe = () => setupFailure(cliErrorDiagnostics.SETUP_ENV_FILE_UNSAFE({ file: label, names: item.name }), setupExitCodes.conflict)
+  const existing = lstatSync(destination, { throwIfNoEntry: false })
+  if (existing && (!existing.isFile() || existing.nlink !== 1)) throw unsafe()
+
+  const flags = constants.O_RDWR | constants.O_APPEND | constants.O_CREAT
+  const noFollow = process.platform === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK
+  await using handle = await open(destination, flags | noFollow, 0o600)
+  const opened = await handle.stat()
+  const named = lstatSync(destination, { throwIfNoEntry: false })
+  if (!opened.isFile() || opened.nlink !== 1 || !named?.isFile() || opened.dev !== named.dev || opened.ino !== named.ino) throw unsafe()
+  await handle.chmod(0o600)
+  const current = await handle.readFile("utf8")
+  await handle.appendFile(`${current && !current.endsWith("\n") ? "\n" : ""}${dotenvLine(item.name, item.value)}\n`)
+  return label
+}
+
+const legacyVercelSandboxAliases = new Set(["VERCEL_TOKEN", "VERCEL_TEAM_ID", "VERCEL_PROJECT_ID"])
+
 /**
  * The Env gate of `vitehub deploy`. It runs after provisioning and the build, before migrations, env writes, or publishing code. Each required entry must be on
  * the host or have a local value (the shell, then the stage env files, as `env push` reads them). Deploy sets every
@@ -632,14 +661,26 @@ function entryNames(entries: readonly DeploymentEnvEntry[]): string[] {
  * omitted secret cannot inherit from another stage. Other hosts use their env CLI before the deploy.
  */
 export async function checkDeployEnv(options: DeployEnvOptions): Promise<DeployEnvPlan> {
-  const { context, entries, host, link } = options
+  const { context, host, link } = options
+  const entries = host === "vercel" ? options.entries.flatMap((entry) => {
+    if (!entry.owners?.includes("sandbox")) return [entry]
+    const names = entry.names.filter(name => !legacyVercelSandboxAliases.has(name))
+    return names.length || entry.prefix ? [{ ...entry, names }] : []
+  }) : options.entries
   const stage = options.preview ? "preview" : defaultStage
   const output: DeployEnvOutput = { checked: entryNames(entries), missing: [], pushed: [], stage }
   if (!entries.length) return { apply: async () => {}, onHost: new Set(), output, upload: {} }
 
   const target: HostEnvTarget = options.preview && host !== "cloudflare" ? "preview" : "production"
-  const hostEnv = link ? hostEnvs[host]({ env: context.env, fetch: context.fetch ?? globalThis.fetch, link, root: options.root, run: options.run, secrets: options.secrets, target }) : undefined
-  const onHost = new Set(hostEnv ? await hostEnv.listSecretNames() : [])
+  const hostContext = link ? { env: context.env, fetch: context.fetch ?? globalThis.fetch, link, root: options.root, run: options.run, secrets: options.secrets, target } : undefined
+  const hostEnv = hostContext && (
+    host === "cloudflare" ? cloudflareEnv(hostContext, "deploy")
+      : host === "vercel" ? vercelEnv(hostContext, options.pushEnv)
+      : hostEnvs[host](hostContext)
+  )
+  const uncheckedVercel = host === "vercel" && hostContext && !hostContext.link.project.id ? vercelProject(hostContext) : undefined
+  const newProject = uncheckedVercel && !await uncheckedVercel.exists() ? uncheckedVercel : undefined
+  const onHost = new Set(hostEnv && !newProject ? await hostEnv.listSecretNames() : [])
   const values = await readLocalEnvValues(options.root, options.envDir, stage, context.env)
   for (const [name, value] of Object.entries(host === "cloudflare" ? options.consoleKeys ?? {} : {})) {
     if (onHost.has(name) && !values.has(name)) values.set(name, { encrypted: false, files: [], source: "console", value })
@@ -661,7 +702,7 @@ export async function checkDeployEnv(options: DeployEnvOptions): Promise<DeployE
 
   const unset = () => entries.filter(entry => !isSet(entry, new Set([...onHost, ...configVars, ...stored.map(item => item.name)])))
   const appSecret = unset().find(entry => isRequired(entry) && entry.names.includes(appSecretName))
-  if (appSecret && (options.yes || (options.interactive && await confirmGenerate(label)))) {
+  if (appSecret && options.envDir !== false && (options.yes || (options.interactive && await confirmGenerate(label)))) {
     stored.push({ encrypted: false, files: [], name: appSecretName, secret: true, source: "generated", value: randomBytes(32).toString("base64") })
     output.generated = [appSecretName]
   }
@@ -679,22 +720,39 @@ export async function checkDeployEnv(options: DeployEnvOptions): Promise<DeployE
   if (stored.length && !hostEnv && host !== "cloudflare") {
     throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_ENV_NOT_LINKED({ host, names: stored.map(item => item.name).join(", ") }), setupExitCodes.inputNeeded, { rerun: host === "deno" ? "vitehub link --host deno" : `vitehub link --host ${host} --create` })
   }
+  const generated = stored.find(item => item.source === "generated")
   await assertUntracked(stored, options.root, options.run, context.env, context.stderr)
   const planned = await decryptPlanned(stored, options.root, context.env, options.secrets)
+  const kept = generated && options.envDir !== false ? await keepGenerated(generated, join(options.envDir, `.env.${stage}.local`), options) : undefined
 
   output.missing = missing.map(diffEntry)
-  output.pushed = planned.map(item => item.name)
   if (output.missing.length) context.stderr.write(`Warning: optional env not set on ${host}: ${output.missing.map(entryLabel).join(", ")}.\n`)
-  for (const item of planned) {
-    context.stderr.write(item.source === "generated"
-      ? `Generated ${item.name} and set it on ${host}.\n`
-      : `Setting ${item.name} on ${host}${host === "cloudflare" ? " with the new version" : ""} from ${sourceLabel(item.source)}${item.encrypted ? ", decrypted" : ""}${onHost.has(item.name) ? ", replaced" : ""}.\n`)
+  const report = (items: typeof planned) => {
+    output.pushed = items.map(item => item.name)
+    if (output.generated && !output.pushed.includes(appSecretName)) delete output.generated
+    for (const item of items) {
+      context.stderr.write(item.source === "generated"
+        ? `Generated ${item.name}, saved it in ${kept}, and set it on ${host}.\n`
+        : `Setting ${item.name} on ${host}${host === "cloudflare" ? " with the new version" : ""} from ${sourceLabel(item.source)}${item.encrypted ? ", decrypted" : ""}${onHost.has(item.name) ? ", replaced" : ""}.\n`)
+    }
   }
-  const deployedNames = new Set([...onHost, ...configVars, ...output.pushed])
+  if (!newProject) report(planned)
+  const deployedNames = new Set([...onHost, ...configVars, ...planned.map(item => item.name)])
   if (host === "cloudflare" || !hostEnv) return { apply: async () => {}, onHost: deployedNames, output, upload: host === "cloudflare" ? Object.fromEntries(planned.map(item => [item.name, item.value])) : {} }
   return {
     apply: async () => {
-      for (const item of planned) await hostEnv.setSecret(item.name, item.value, { secret: item.secret })
+      let writes = planned
+      if (newProject && planned.length) {
+        context.stderr.write(`Creating the ${newProject.name} project on ${host}, so deploy can set its variables.\n`)
+        await newProject.create()
+        for (const name of await hostEnv.listSecretNames()) {
+          onHost.add(name)
+          deployedNames.add(name)
+        }
+        if (!options.pushEnv) writes = planned.filter(item => !onHost.has(item.name))
+        report(writes)
+      }
+      for (const item of writes) await hostEnv.setSecret(item.name, item.value, { secret: item.secret })
     },
     onHost: deployedNames,
     output,

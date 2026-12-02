@@ -12,6 +12,7 @@ import vue from "@vitejs/plugin-vue"
 import { webContainerVitePlugin } from "@vite-hub/web-container/vite"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const port = Number(process.env.WORKSPACE_TEST_PORT ?? 4796)
 const root = fileURLToPath(new URL("./page", import.meta.url))
@@ -37,7 +38,7 @@ test("boots Workspace with a real WebContainer, edits a file, and shows the prev
     configFile: false,
     logLevel: "warn",
     // The tab strip and the fields are Nuxt UI components, so the page builds with Nuxt UI like an app does.
-    plugins: [vue(), nuxtUi({ dts: false }), webContainerVitePlugin({ routes: ["/**"] })],
+    plugins: [registrySourceStyles(), vue(), nuxtUi({ dts: false }), webContainerVitePlugin({ routes: ["/**"] })],
     resolve: {
       alias: [
         { find: "@vite-hub/ui/styles.css", replacement: join(dist, "styles.css") },

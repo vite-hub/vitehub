@@ -41,7 +41,7 @@
                     </TraceLine>
                   </TraceCollapsibleTrigger>
                   <TraceCollapsibleContent>
-                    <CodeBlock size="sm" variant="destructive">
+                    <CodeBlock size="sm" tone="error">
                       <CodeBlockContent wrap class="max-h-64">command not found: pnpm</CodeBlockContent>
                     </CodeBlock>
                   </TraceCollapsibleContent>

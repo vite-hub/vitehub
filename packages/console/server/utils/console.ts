@@ -1,6 +1,6 @@
 import { and, desc, eq, isNotNull } from "drizzle-orm"
 import { authSqliteSchema } from "vite-hub/auth/schema"
-import { withAuthorization } from "vite-hub/auth/server"
+import { checkAuthMember, withAuthorization } from "vite-hub/auth/server"
 import { useDatabase } from "vite-hub/database"
 
 import { callOperationRpc, operationRpcPath } from "@vite-hub/internal/operation-rpc"
@@ -71,11 +71,18 @@ export interface ConsoleKeyCaller extends ConsoleTeamCaller {
   team: { id: string, name: string }
 }
 
-export async function consoleKeyCaller(request: Request): Promise<ConsoleKeyCaller | Response | undefined> {
+export async function verifyConsoleKey(request: Request) {
   const key = consoleApiKeyOf(request)
   if (!key) return undefined
   const found = await verifyConsoleApiKey(useDatabase("default").db, key)
-  if (!found) return consoleProblem(401, "CONSOLE_API_KEY_INVALID", "The API key is unknown, revoked, or expired. Run `vitehub login` again.")
+  return found ?? consoleProblem(401, "CONSOLE_API_KEY_INVALID", "The API key is unknown, revoked, or expired. Run `vitehub login` again.")
+}
+
+export async function consoleKeyCaller(request: Request): Promise<ConsoleKeyCaller | Response | undefined> {
+  const found = await verifyConsoleKey(request)
+  if (!found || found instanceof Response) return found
+  const [refused] = await checkAuthMember(found.user.id, request)
+  if (refused) return consoleDiagnosticProblem(refused.code === "AUTH_GITHUB_UNAVAILABLE" ? 503 : 403, refused)
   const projects = useConsoleProjects(found.teamId)
   if (projects instanceof Response) return projects
   return {
@@ -171,7 +178,7 @@ export async function linkProject(caller: ConsoleTeamCaller, body: unknown): Pro
     return consoleProblem(400, "CONSOLE_PROJECT_INVALID", "Send { \"url\": \"https://app.example.com\" }, with an optional \"label\". Use \"kind\": \"site\" to register a site for Hosted Comments.")
   }
   const parsed = parseProjectUrl(url, { allowPrivate: allowPrivateProjects() })
-  if ("error" in parsed) return consoleProblem(400, "CONSOLE_PROJECT_URL", parsed.error)
+  if ("error" in parsed) return consoleDiagnosticProblem(400, parsed.error)
   const input = { url: parsed.url, label, createdBy: caller.user.id }
   const project = kind === "site" ? await caller.projects.registerSite(input) : await caller.projects.create(input)
   if (project) return consoleJson({ project }, 201)

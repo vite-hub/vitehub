@@ -16,7 +16,7 @@ icon: i-lucide-circle
 Install `@vite-hub/ui` as described in [Installation](/docs/ui/installation). The Nuxt module auto-imports `Status`. In Vue with Vite, import it from `vite-hub/ui`:
 
 ```ts
-import { Status } from "vite-hub/ui";
+import { Status, StatusIndicator, StatusLabel } from "vite-hub/ui";
 ```
 
 ## Usage
@@ -26,6 +26,25 @@ import { Status } from "vite-hub/ui";
   <Status tone="success" label="Ready" />
   <Status tone="info" label="Building" pulse />
   <Status tone="error" label="Failed" colored />
+</template>
+```
+
+## Parts
+
+```text
+Status
+├── StatusIndicator
+└── StatusLabel
+```
+
+Without children, `Status` renders the indicator, and the label when `label` is set. Put the parts in the default slot to change the order or wrap the label:
+
+```vue
+<template>
+  <Status tone="warning">
+    <StatusIndicator />
+    <StatusLabel>Local edits · <strong>not saved</strong></StatusLabel>
+  </Status>
 </template>
 ```
 
@@ -64,7 +83,7 @@ The dot is decorative. The label is the accessible text. When a layout shows onl
 
 ### Status
 
-Renders a `span` with `data-slot="status"`, `data-tone`, and `data-size`. The dot is a `span` with `data-slot="status-indicator"`, and the label a `span` with `data-slot="status-label"`. The default slot replaces the label.
+Renders a `span` with `data-slot="status"`, `data-tone`, and `data-size`. The dot is a `span` with `data-slot="status-indicator"`, and the label a `span` with `data-slot="status-label"`. The default slot replaces both parts.
 
 #### Props
 
@@ -75,6 +94,14 @@ Renders a `span` with `data-slot="status"`, `data-tone`, and `data-size`. The do
 | `colored` | `boolean`                                                 | `false`     | Colors the label with the tone. Use it when the label is the status. |
 | `pulse`   | `boolean`                                                 | `false`     | Pings the dot for a live or pending state.                    |
 | `size`    | `"sm" \| "md"`                                            | `"sm"`      | `sm` for 12px text, `md` for 14px text.                       |
+
+### StatusIndicator
+
+The dot in the color of the tone. No props. Renders a `span` with `data-slot="status-indicator"` and `aria-hidden="true"`.
+
+### StatusLabel
+
+The text beside the dot, from its default slot. No props. Renders a `span` with `data-slot="status-label"`.
 
 ## Related
 

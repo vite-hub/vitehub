@@ -2,7 +2,9 @@ import { runWithActiveCloudflareEnv, type CloudflareWorkerEnv } from "@vite-hub/
 import { hasRunFailedListeners } from "@vite-hub/runtime/internal/run-failed"
 
 import { createWorkflowError } from "../errors.ts"
+import { getCloudflareWorkflowBindingName } from "../integrations/cloudflare.ts"
 
+import { createCloudflareConcurrencySlots } from "./cloudflare-concurrency-counter.ts"
 import { fromCloudflareStartParams } from "./delay.ts"
 import { resolveWorkflowStepOptions, runSerializedWorkflowHandler } from "./execute.ts"
 import { emitWorkflowFailed } from "./run-failed.ts"
@@ -97,12 +99,15 @@ export async function runCloudflareWorkflow({ config, createNonRetryableError, e
     }
 
     const id = event?.instanceId || event?.id
+    const binding = (config && config.driver === "cloudflare" && config.binding) || getCloudflareWorkflowBindingName(name)
+    const slots = definition.concurrency === undefined || !providerStep?.do ? undefined : createCloudflareConcurrencySlots(env, name, id, binding)
     try {
       return await runWithWorkflowRuntimeEvent(runtimeEvent, () => runSerializedWorkflowHandler({
         id,
         name,
         payload,
         provider: "cloudflare",
+        ...(slots ? { slots } : {}),
         step: providerStep,
       }, definition))
     }

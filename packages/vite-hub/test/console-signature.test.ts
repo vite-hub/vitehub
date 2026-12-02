@@ -10,6 +10,9 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { forwardProjectRequest } from "../../console/src/forward.ts"
 import { consoleCallerOf, consoleCallerUser } from "../../console/src/caller.ts"
+import { connectionsOperations } from "../../connections/src/operations.ts"
+import { setConnectionsRuntime } from "../../connections/src/runtime/state.ts"
+import { createStore, mailConnection } from "../../connections/test/helpers.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleOperations } from "../src/console/runtime/server/operation-contributions.ts"
@@ -47,12 +50,13 @@ const hidden = defineOperation<Record<string, never>, string>({
   section: false,
   mcp: false,
 })
-const drop = defineOperation<{ key: string }, { dropped: string }>({
+const drop = defineOperation<{ dryRun?: boolean, key: string }, { dropped: string } | { wouldDrop: string }>({
   description: "Delete one key.",
-  input: v.object({ key: v.string() }),
+  input: v.object({ dryRun: v.optional(v.boolean()), key: v.string() }),
   kind: "destructive",
   name: "test.drop",
-  run: async ({ key }) => ({ dropped: key }),
+  readOnlyWhen: input => input.dryRun === true,
+  run: async ({ dryRun, key }) => dryRun ? { wouldDrop: key } : { dropped: key },
   section: false,
 })
 const store = defineOperation<{ text: string }, { bytes: number }>({
@@ -89,9 +93,14 @@ afterEach(() => {
 })
 
 describe("signed Console requests", () => {
-  it.each([undefined, "http://production.example.com"])("rejects preview replays through the Node adapter with publicUrl %s", async (publicUrl) => {
+  const production = "http://production.example.com"
+  it.each([
+    { source: "no public URL", publicUrl: undefined, configure: () => {} },
+    { source: "vitehub({ publicUrl })", publicUrl: production, configure: () => vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { url: production }) },
+    { source: "only VITEHUB_PUBLIC_URL", publicUrl: production, configure: () => vi.stubEnv("VITEHUB_PUBLIC_URL", production) },
+  ])("rejects preview replays through the Node adapter with $source", async ({ publicUrl, configure }) => {
     stubKeys(ci.env)
-    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", publicUrl ? { url: publicUrl } : undefined)
+    configure()
     install()
     const server = createServer(toNodeHandler(new H3().all("/**", consoleRpcHandler)))
     server.listen(0, "127.0.0.1")
@@ -357,6 +366,27 @@ describe("calls of the ViteHub MCP in the Console", () => {
     })
   }
 
+  it("recovers only the signed actor's pending Connection link without write confirmation", async () => {
+    stubKeys(link.env)
+    install()
+    installConsoleOperations([{ operations: connectionsOperations, plugin: "connections" }])
+    const store = createStore()
+    setConnectionsRuntime({ definitions: { mail: mailConnection() }, store })
+    const input = { name: "mail" }
+    const reader: ConsoleCaller = { ...person, readOnly: true, surface: "mcp" }
+    try {
+      await expect(callAsMcp("connections.pending-sign-in", input, reader)).resolves.toMatchObject({ ok: true, value: null })
+      await expect(callAsMcp("connections.connect", input)).resolves.toMatchObject({ error: { status: 409 }, ok: false })
+      const started = await callAsMcp("connections.connect", input, mcpCaller(true))
+      expect(started).toMatchObject({ ok: true, value: { expiresAt: expect.any(String), url: expect.any(String) } })
+      await expect(callAsMcp("connections.pending-sign-in", input, reader)).resolves.toMatchObject({ ok: true, value: started.ok && started.value })
+      await expect(callAsMcp("connections.pending-sign-in", input, { ...reader, user: { id: "user-2" } })).resolves.toMatchObject({ ok: true, value: null })
+    }
+    finally {
+      setConnectionsRuntime(undefined)
+    }
+  })
+
   it("runs operations with the mcp surface and tells authorize", async () => {
     stubKeys(link.env)
     const seen: ConsoleAuthorizeContext[] = []
@@ -377,7 +407,7 @@ describe("calls of the ViteHub MCP in the Console", () => {
     expect(project.ok && Reflect.get(Object(project.value), "operations")).toEqual(expect.arrayContaining(["test.whoami", "test.drop"]))
     expect(project.ok && Reflect.get(Object(project.value), "operations")).not.toContain("test.hidden")
     const reference = project.ok ? Reflect.get(Object(project.value), "reference") : undefined
-    expect(reference).toEqual(expect.arrayContaining([{ description: "Delete one key.", input: { properties: { key: { type: "string" } }, required: ["key"], type: "object" }, kind: "destructive", name: "test.drop" }]))
+    expect(reference).toEqual(expect.arrayContaining([{ description: "Delete one key.", input: { properties: { dryRun: { type: "boolean" }, key: { type: "string" } }, required: ["key"], type: "object" }, kind: "destructive", name: "test.drop" }]))
     expect(reference).not.toContainEqual(expect.objectContaining({ name: "test.hidden" }))
     // The sections of the Console page are for the page, not for MCP clients.
     expect(project.ok && Object.hasOwn(Object(project.value), "navigation")).toBe(false)
@@ -404,6 +434,15 @@ describe("calls of the ViteHub MCP in the Console", () => {
     await expect(callAsMcp("test.drop", { key: "a" }, reader)).resolves.toMatchObject({ error: { code: "CONSOLE_ACCESS_DENIED", message: "test.drop is a destructive operation, and this caller may only read.", status: 403 }, ok: false })
   })
 
+  it("requires signed MCP confirmation for ordinary writes but not for dry runs or CLI writes", async () => {
+    stubKeys(link.env)
+    install()
+    await expect(callAsMcp("test.store", { text: "x" })).resolves.toMatchObject({ error: { status: 409 }, ok: false })
+    await expect(callAsMcp("test.store", { text: "x" }, mcpCaller(true))).resolves.toMatchObject({ ok: true, value: { bytes: 1 } })
+    await expect(callAsMcp("test.store", { text: "x" }, { ...person, surface: "cli" })).resolves.toMatchObject({ ok: true, value: { bytes: 1 } })
+    await expect(callAsMcp("test.drop", { dryRun: true, key: "a" }, { ...person, readOnly: true, surface: "mcp" })).resolves.toMatchObject({ ok: true, value: { wouldDrop: "a" } })
+  })
+
   it("does not take the confirmation from an unsigned header or a changed caller", async () => {
     stubKeys(link.env)
     install()
@@ -421,6 +460,6 @@ describe("calls of the ViteHub MCP in the Console", () => {
     stubKeys(link.env)
     install()
     const text = "x".repeat(512 * 1024)
-    await expect(callAsMcp("test.store", { text })).resolves.toMatchObject({ ok: true, value: { bytes: text.length } })
+    await expect(callAsMcp("test.store", { text }, mcpCaller(true))).resolves.toMatchObject({ ok: true, value: { bytes: text.length } })
   })
 })

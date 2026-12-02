@@ -39,6 +39,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Run the command again. If the error stays, check the status page of the host and update `@vite-hub/cli`.",
       why: ({ host }: { host: string }) => `[vitehub] The ${host} API returned an unexpected response.`,
     },
+    CLI_OPERATIONS_LOAD_FAILED: {
+      fix: "Fix the error in the module or in a module that it imports, and make the export hold defineOperation() results. The CLI loads the module with Vite outside the server build, so import server-only modules, such as Nitro virtual modules, inside `run`.",
+      why: ({ export: name, module, plugin, reason }: { export?: unknown, module?: unknown, plugin?: unknown, reason?: unknown }) => `The CLI could not read the operations of ${String(plugin)} from the \`${String(name)}\` export of ${String(module)}, so their commands are missing. ${String(reason)}`,
+    },
     CLI_R0001: { ...dynamicError, fix: "Install `nuxt` in the project, such as with `pnpm add nuxt`, then run the command again." },
     CLI_R0002: { ...dynamicError, fix: "Install `@vite-hub/cli` again, such as with `pnpm add -D @vite-hub/cli`." },
     CLI_R0003: {
@@ -46,7 +50,7 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CLI_R0005: {
-      fix: "Start `vite dev` in this project, or pass `--url <origin>` of a running or deployed app. `VITEHUB_DEV_SERVER_URL` also names a server.",
+      fix: "Start the dev server in this project (`nuxt dev` or `vite dev`), or pass `--url <origin>` of a running or deployed app. `VITEHUB_DEV_SERVER_URL` also names a server.",
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CLI_SETUP_FAILED: {
@@ -104,16 +108,18 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "ViteHub cannot determine the Nuxt application server directory without running the config.",
     },
     SETUP_INPUT_NEEDED: {
-      fix: ({ fix }: { fix?: string }) => fix ?? "Run the `rerun` command, or pass the missing values with --option.",
+      fix: ({ fix, rerun }: { fix?: string, rerun?: string }) => fix ?? (rerun ? "Run the `rerun` command, or pass the missing values with --option." : "Pass the missing values, then run the command again."),
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     SETUP_INSTALL_FAILED: {
-      fix: ({ filesWritten }: { filesWritten?: unknown }) => `Run the install command by hand to see the error, then run the command again. ${filesWritten === "possible"
+      fix: ({ filesWritten, ignored, workspaceFile }: { filesWritten?: unknown, ignored?: readonly string[], workspaceFile?: string }) => `${ignored?.length && workspaceFile
+        ? `pnpm stopped at the build scripts of ${ignored.map(name => `\`${name}\``).join(", ")}. Review their \`allowBuilds\` entries in \`${workspaceFile}\`: use \`false\` to skip a build script or \`true\` to run it, or run \`pnpm approve-builds\`. Then run the command again.`
+        : "Read the package manager error above, fix it, then run the command again."} ${filesWritten === "possible"
         ? "Scaffolding may have left new app files on disk; inspect the target folder before retrying."
         : filesWritten
           ? "The new app files were written before installation failed; keep them when retrying."
           : "ViteHub did not write starter or config files; the package manager may have changed package manifests or lockfiles."}`,
-      why: ({ command, exitCode }: { command?: unknown, exitCode?: unknown }) => `\`${String(command)}\` exited with code ${String(exitCode)}.`,
+      why: ({ command, exitCode, output }: { command?: unknown, exitCode?: unknown, output?: string }) => `\`${String(command)}\` exited with code ${String(exitCode)}.${output ? `\n${output}` : ""}`,
     },
     SETUP_FEATURE_IMPLIED: {
       fix: ({ by, feature }: { by?: unknown, feature?: unknown }) => `Remove ${String(by)} too, or pass --force to write \`${String(feature)}: false\`.`,
@@ -188,12 +194,22 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ dir }: { dir?: unknown }) => `${String(dir)} does not declare a supported Nuxt version. ViteHub needs Nitro 3, which runs on Nuxt 4.7 with the nitro package, or on Nuxt 5. ViteHub did not adopt it.`,
     },
     SETUP_DEPLOY_HOST_UNSUPPORTED: {
-      fix: "Set `host` in vitehub() to cloudflare, vercel, netlify, or deno, or start the Node server from `.output` yourself.",
-      why: ({ host }: { host?: unknown }) => `\`vitehub deploy\` has no upload for the ${String(host)} host.`,
+      fix: ({ host }: { host?: unknown }) => host === "node"
+        ? "Run the Node server yourself. A production build writes `.output/Dockerfile` by default. Run `docker build -t <name> .output`, then start the container with `docker run` as shown in the Dockerfile. Or run `node .output/server/index.mjs` directly. Then run `vitehub apps link <url>` with the public URL to link the app in the Console. To use `vitehub deploy` instead, set `host` in vitehub() to cloudflare, vercel, netlify, or deno."
+        : "Run `vitehub deploy --host <host>` with your intended provider: cloudflare, vercel, netlify, or deno.",
+      why: ({ host }: { host?: unknown }) => host === "unknown"
+        ? "`vitehub deploy` could not determine the host from the project config."
+        : `\`vitehub deploy\` has no upload for the ${String(host)} host.`,
     },
     SETUP_DEPLOY_CREDENTIALS_MISSING: {
       fix: ({ fix }: { host?: unknown, fix?: unknown }) => fix === undefined ? "Log in with the host CLI, such as `npx wrangler login`, or set the host token, such as CLOUDFLARE_API_TOKEN, VERCEL_TOKEN, NETLIFY_AUTH_TOKEN, or DENO_DEPLOY_TOKEN, then run the command again." : String(fix),
       why: ({ host }: { host?: unknown, fix?: unknown }) => `No ${String(host)} credentials were found in the environment or in the host CLI login.`,
+    },
+    SETUP_DEPLOY_D1_DATABASE_ID_MISSING: {
+      fix: ({ wranglerOwned }: { wranglerOwned?: boolean }) => wranglerOwned
+        ? "Set `database_id` to the ID of an existing D1 database in the Wrangler binding and rebuild before uploading a preview."
+        : "Run `vitehub deploy` with build and provisioning enabled. Or run `vitehub provision run --host cloudflare`, build again, then deploy.",
+      why: ({ bindings }: { bindings?: unknown }) => `The build output has no \`database_id\` for the D1 binding ${String(bindings)}. Nothing was deployed.`,
     },
     SETUP_DEPLOY_D1_MIGRATIONS_PENDING: {
       fix: ({ apply }: { apply?: unknown, binding?: unknown, migrations?: unknown }) => `Set \`database.migrateOnDeploy: true\` so that \`vitehub deploy\` applies them before the Worker deploys. Or run \`${String(apply)}\` in the build output folder, then deploy again.`,
@@ -212,7 +228,11 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: () => "The Deno Deploy organization is not known.",
     },
     SETUP_DEPLOY_BUILD_FAILED: {
-      fix: "Fix the build error above and run the command again, or pass --no-build to deploy the output that is there.",
+      fix: ({ exitCode, framework }: { exitCode?: unknown, framework?: unknown }) => {
+        if (exitCode !== undefined) return "Fix the build error above and run the command again."
+        if (framework === "nuxt" || framework === "vite") return `Add a \`build\` script to package.json, such as \`"build": "${framework} build"\`, and run the command again.`
+        return "Add a `build` script to package.json and run the command again."
+      },
       why: ({ command, exitCode }: { command?: unknown, exitCode?: unknown }) => exitCode === undefined
         ? `package.json has no \`build\` script, so \`${String(command)}\` cannot build the app.`
         : `\`${String(command)}\` exited with code ${String(exitCode)}.`,
@@ -295,6 +315,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Run it again with --yes, or check the change first with a dry run when the command has one.",
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
+    SETUP_DEPLOY_VERCEL_PREVIEW_REQUIRES_PRODUCTION: {
+      fix: "Remove --preview to deploy to production first, then deploy again with --preview.",
+      why: () => "The Vercel project does not exist yet. Vercel requires a production deploy before a preview deploy.",
+    },
     SETUP_ENV_DECRYPT_FAILED: {
       fix: ({ file, key }: { file?: unknown, key?: unknown, name?: unknown, reason?: unknown }) => `Set ${String(key)} to the private key that encrypted ${String(file)}. Check it with \`dotenvx get -f ${String(file)}\`.`,
       why: ({ file, key, name, reason }: { file?: unknown, key?: unknown, name?: unknown, reason?: unknown }) => `${String(key)} cannot decrypt ${String(name)} in ${String(file)} (${String(reason)}).`,
@@ -306,6 +330,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SETUP_ENV_FILE_TRACKED: {
       fix: ({ file }: { file?: unknown, names?: unknown }) => `Run \`git rm --cached ${String(file)}\`, add \`.env*\` to .gitignore, and rotate the values that git has seen. Or set the values in the shell for this command.`,
       why: ({ file, names }: { file?: unknown, names?: unknown }) => `The secret ${String(names)} reads ${String(file)}, which git tracks, directly or through \`$NAME\` expansion or a symlink. \`vitehub env push\` does not push a secret that is in git.`,
+    },
+    SETUP_ENV_FILE_UNSAFE: {
+      fix: ({ file, names }: { file?: unknown, names?: unknown }) => `Use a regular file without any links for ${String(file)}, or set ${String(names)} in the shell for this deploy.`,
+      why: ({ file, names }: { file?: unknown, names?: unknown }) => `Deploy cannot safely save the generated secret ${String(names)} in ${String(file)}. It writes only to a regular file that is not a symlink or a hard link.`,
     },
     SETUP_ENV_GIT_FAILED: {
       fix: "Fix the git repository so that `git ls-files` and `git check-ignore` work, then run the command again. Or set the values in the shell for this command.",

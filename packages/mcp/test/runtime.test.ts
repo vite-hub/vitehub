@@ -463,6 +463,53 @@ describe("app MCP hooks", () => {
   })
 })
 
+describe("in-process calls", () => {
+  const missing = async () => [{ code: "AUTH_MCP_TOKEN_MISSING", message: "The request has no access token." }, undefined] as const
+  const agentCaller: McpToolCaller = { clientId: undefined, clientName: "support", scopes: [], user: { id: "u1", name: "Ada" } }
+  const scopesOf = defineMcpTool({ description: "The scopes of the caller.", scopes: ["notes:write"], handler: (_input, { caller }) => caller ? caller.scopes.join(" ") : "none" })
+  const hello = defineMcpTool({ description: "Say hello.", access: "public", handler: (_input, { caller }) => caller ? `Hello ${caller.user.name}` : "Hello guest" })
+  const options = { name: "fixture", publicRoute: "/mcp/public", route: "/mcp", tools: { hello, scopes_of: scopesOf, whoami }, verify: missing }
+  const call = (method: string, params?: unknown) => event({ id: 1, jsonrpc: "2.0", method, ...(params ? { params } : {}) })
+
+  it("serves the given caller with every declared scope, while a network request without a token gets 401", async () => {
+    const handler = createMcpHandler(options)
+    expect(handler.route).toBe("/mcp")
+    expect((await handler(call("tools/list"))).status).toBe(401)
+    const listed = await (await handler.serveInProcess(call("tools/list"), agentCaller)).json() as Answer
+    expect(listed.result.tools).toHaveLength(3)
+    const whoamiAnswer = await (await handler.serveInProcess(call("tools/call", { name: "whoami" }), agentCaller)).json() as Answer
+    expect(whoamiAnswer.result.content[0]!.text).toBe("Hello Ada")
+    const scopes = await (await handler.serveInProcess(call("tools/call", { name: "scopes_of" }), agentCaller)).json() as Answer
+    expect(scopes.result).toMatchObject({ content: [{ text: "notes:write" }], isError: false })
+  })
+
+  it("serves an anonymous caller only the public tools when the server checks tokens", async () => {
+    const handler = createMcpHandler(options)
+    const listed = await (await handler.serveInProcess(call("tools/list"), undefined)).json() as Answer
+    expect(listed.result.tools).toEqual([expect.objectContaining({ name: "hello" })])
+    const refused = await (await handler.serveInProcess(call("tools/call", { name: "whoami" }), undefined)).json() as Answer
+    expect(refused.error?.message ?? refused.result.content[0]?.text).toMatch(/whoami/)
+    const greeted = await (await handler.serveInProcess(call("tools/call", { name: "hello" }), undefined)).json() as Answer
+    expect(greeted.result.content[0]!.text).toBe("Hello guest")
+  })
+
+  it("serves an anonymous caller every tool when the server checks no tokens", async () => {
+    const handler = createMcpHandler({ name: "fixture", route: "/mcp", tools: { add, whoami } })
+    const listed = await (await handler.serveInProcess(call("tools/list"), undefined)).json() as Answer
+    expect(listed.result.tools).toHaveLength(2)
+  })
+
+  it("passes the in-process caller through resolveCaller and onToolCall", async () => {
+    const resolveCaller = vi.fn(({ caller }: { caller: McpToolCaller | undefined }) => ({ ...caller, user: { ...caller?.user, name: "Ada from the team" } }))
+    const onToolCall = vi.fn()
+    const handler = createMcpHandler({ ...options, hooks: { onToolCall, resolveCaller } })
+    const answer = await (await handler.serveInProcess(call("tools/call", { name: "whoami" }), agentCaller)).json() as Answer
+    expect(answer.result.content[0]!.text).toBe("Hello Ada from the team")
+    expect(resolveCaller).toHaveBeenCalledWith(expect.objectContaining({ caller: expect.objectContaining({ clientName: "support", user: { id: "u1", name: "Ada" } }) }))
+    expect(onToolCall).toHaveBeenCalledWith(expect.objectContaining({ name: "whoami" }))
+  })
+})
+
 describe("toMcpToolResult", () => {
   it("sends a string as text and keeps a result that has content blocks", () => {
     expect(toMcpToolResult("hi")).toEqual({ content: [{ text: "hi", type: "text" }], isError: false })

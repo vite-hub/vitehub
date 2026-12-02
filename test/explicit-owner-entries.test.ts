@@ -94,14 +94,14 @@ const knownRelativeStarExports: Record<string, readonly string[]> = {
     "./config.ts",
     "./headless.ts",
   ],
-  "@vite-hub/ui/headless": ["./headless/message-scroller.ts", "./headless/comments.ts", "./headless/comment-visibility.ts", "./headless/choices-input.ts"],
+  "@vite-hub/ui/headless": ["./headless/comments.ts", "./headless/comment-visibility.ts", "./headless/choices-input.ts", "./headless/relative-time.ts"],
   "@vite-hub/workflow/openworkflow": ["./runtime/openworkflow-worker.ts"],
 }
 
 const pinnedOwnerEntries: Record<string, readonly string[]> = {
   "@vite-hub/comments": ["commentRoom", "commentsRoleAllows", "defaultPolicy", "defineCommentSubject", "defineComments", "describeCommentContext", "normalizeCommentPage"],
   "@vite-hub/forms": ["chatModalErrors", "checkForm", "createFormsInbox", "createMemoryFormsStore", "defineForm", "fieldErrors", "formFields", "handleFormRequest", "readChatModal", "readElicitation", "toChatModal", "toElicitation"],
-  "@vite-hub/realtime/server": ["blobDocument", "createRealtimeHandler", "isRealtimeAvailable", "refreshRealtimeDocument", "requestRealtimeRoom", "workspaceDocument"],
+  "@vite-hub/realtime/server": ["blobDocument", "createRealtimeHandler", "isRealtimeAvailable", "notifyRealtimeRoom", "refreshRealtimeDocument", "requestRealtimeRoom", "workspaceDocument"],
   "@vite-hub/runtime": [
     "ViteHubError",
     "createExecutionContext",

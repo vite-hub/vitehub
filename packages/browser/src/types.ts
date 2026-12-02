@@ -18,6 +18,11 @@ export type BrowserAction =
 
 export type BrowserActionInput = string | ({ url?: string } & Record<string, unknown>)
 
+export interface BrowserContentOptions {
+  /** `"html"` returns the rendered HTML. `"markdown"` returns the page as Markdown, for a model or a search index. Default `"html"`. */
+  format?: "html" | "markdown"
+}
+
 export interface BrowserFeatures {
   liveHandoff: boolean
 }
@@ -146,9 +151,12 @@ export interface BrowserPageGotoOptions {
 }
 
 export interface BrowserPage {
+  /** Returns the HTML of the page, with the changes that its scripts made. */
+  content(): Promise<string>
   goto(url: string, options?: BrowserPageGotoOptions): Promise<void>
   locator(selector: string, options?: BrowserLocatorOptions): BrowserLocator
   press(key: string): Promise<void>
+  title(): Promise<string>
 }
 
 export interface BrowserPageSession {
@@ -159,7 +167,7 @@ export interface BrowserPageSession {
 }
 
 export interface BrowserDefinitionBrowser {
-  content(input: BrowserActionInput): Promise<string>
+  content(input: BrowserActionInput, options?: BrowserContentOptions): Promise<string>
   open(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession>
   run(action: BrowserAction, input: BrowserActionInput): Promise<Response>
 }
@@ -192,8 +200,16 @@ export type BrowserAvailability =
   | { available: true }
   | { available: false, host?: string, reason: string, fix: string }
 
+/**
+ * The driver that Browser Definitions use on a host. `cloudflare` is Browser Run, `local` starts a Chromium on the
+ * server (or connects to `BROWSER_CDP_URL` when it is set), and `cdp` connects to the Chromium at `BROWSER_CDP_URL`.
+ */
+export type BrowserHostDriver = "cdp" | "cloudflare" | "local"
+
 export interface BrowserRuntimeConfig {
   binding: string
   engine: BrowserEngine
-  driver?: "cloudflare"
+  driver?: BrowserHostDriver
+  getWorkerEnv?: () => Record<string, unknown> | undefined
+  host?: string
 }

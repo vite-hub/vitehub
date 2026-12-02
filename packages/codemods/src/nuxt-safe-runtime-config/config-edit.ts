@@ -10,6 +10,8 @@ import type { LineResolver } from "../shared/config-editor.ts"
 import type { NuxtConfigFile } from "../shared/nuxt-config.ts"
 import type { EnvField } from "./fields.ts"
 
+export const publicEnvRequirement = { name: "vite-hub", range: ">=0.6.2 <1", feature: "Public Env without mode" }
+
 export type EnvSource =
   | { kind: "fields", fields: readonly EnvField[] }
   | { kind: "env-schema", file: string, paths: Record<string, string> }
@@ -57,7 +59,6 @@ function defaultCode(value: NonNullable<EnvField["default"]>, style: CodeStyle):
 export function declarationCode(field: EnvField, envName: string, style: CodeStyle, schema?: string): string {
   const options: string[] = []
   if (field.default !== undefined) options.push(`default: ${defaultCode(field.default, style)}`)
-  if (field.section === "public") options.push(`mode: ${quoteString("build", style)}`)
   if (!field.required && field.default === undefined) options.push("optional: true")
   if (schema && field.kind !== "json") options.push(`schema: ${schema}`)
   if (field.secret) options.push("secret: true")

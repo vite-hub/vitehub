@@ -35,8 +35,10 @@ import {
 import { consoleSectionRouteName, describeConsoleSectionRoutes, isConsoleSectionId } from "../sections";
 import App from "./app.vue";
 import { consoleAccountViewsKey } from "./account-views";
+import { browserConsoleChunkHost, consoleProjectChunkHref, installConsoleRouterChunkRecovery } from "./chunk-recovery";
 import { consoleAppearanceKey, consoleDarkSchemeQuery, startConsoleAppearance } from "./appearance";
 import { addViteHubIcons, deferLucideIcons } from "./icons";
+import { consoleNuxtUIComponents } from "./nuxt-ui-components";
 import { loadConsolePageTools } from "./page-tools";
 import { consoleProjectReady, openConsoleProject, openConsoleSite, startConsoleAccount, startConsoleProjects, useConsoleProjects } from "./project-session";
 import { memoryProjectStorage } from "./projects";
@@ -74,7 +76,7 @@ if (account) {
         // A page with its own data starts that load too, so the first paint after the frame is the whole page.
         ...(/^\/team\/?$/.test(window.location.pathname) ? [view("team", () => import("../components/console-account-team.vue")), import("./account").then(module => module.earlyConsoleTeam.start(), () => undefined)] : []),
         ...(/^\/team-settings\/?$/.test(window.location.pathname) ? [view("teamSettings", () => import("../components/console-account-team-settings.vue"))] : []),
-        ...(/^\/env\/?$/.test(window.location.pathname) ? [view("env", () => import("../components/console-account-env.vue"))] : []),
+        ...(/^\/env-values\/?$/.test(window.location.pathname) ? [view("envValues", () => import("../components/console-account-env.vue"))] : []),
         ...(/^\/settings\/?$/.test(window.location.pathname) ? [view("settings", () => import("../components/console-account-settings.vue")), import("./account").then(module => module.earlyConsoleSignInState.start(), () => undefined)] : []),
       ]
     : boot === "sign-in" || boot === "invite"
@@ -94,7 +96,7 @@ if (account) {
   else if (projects.gate.value.kind === "opening") {
     const opening = openConsoleProject().catch(() => undefined);
     openedAtOnce = projects.gate.value.kind === "ready";
-    // While the app answers, the code of its first frame loads: the team menu and the app switcher of the rail, and the
+    // While the app answers, the code of its first frame loads: the account menu and the app switcher of the rail, and the
     // Overview on the home path. The timer lets the request to the app go out first.
     setTimeout(() => {
       void import("../components/console-account-menu.vue").catch(() => undefined);
@@ -489,6 +491,18 @@ subscribeConsoleNavigation(sectionsBase, (navigation) => {
   if (isConsoleSectionRevoked(router.currentRoute.value.meta.consoleSection, navigation)) void router.replace({ name: "vitehub-console" });
 });
 
+const projects = useConsoleProjects();
+const pageCodeHost = browserConsoleChunkHost(window, path => void router.push(path).catch(() => undefined), (path) => {
+  if (!account) return router.resolve(path).href;
+  const project = projects.current.value;
+  if (project && projects.gate.value.kind === "ready") return consoleProjectChunkHref(projects.home, project, path);
+});
+const cancelChunkRecovery = installConsoleRouterChunkRecovery(router, pageCodeHost);
+watch(() => projects.current.value?.id, cancelChunkRecovery, { flush: "sync" });
+watch(() => projects.gate.value.kind, (_kind, previous) => {
+  if (previous === "ready") cancelChunkRecovery();
+}, { flush: "sync" });
+
 router.beforeEach(async (to) => {
   // The first page waits until the project opens, so its requests go to the open project.
   await consoleProjectReady();
@@ -522,7 +536,7 @@ const app = createApp(App, { sectionsBase })
   .provide(consoleAccountViewsKey, accountViews)
   .use(router)
   .use(ui, { router: () => router.currentRoute.value })
-  .use(createViteHubUI({ icons: vitehubTheme.icons }));
+  .use(createViteHubUI({ components: consoleNuxtUIComponents, icons: vitehubTheme.icons }));
 // An app that opened from the device renders its first page in the first frame: the router loads the code of the page,
 // usually from the HTTP cache, before the mount. A page whose code takes more than 1 second mounts in the frame, which
 // says that the Console is opening.

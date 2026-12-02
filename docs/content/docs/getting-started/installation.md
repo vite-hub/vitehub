@@ -16,11 +16,23 @@ Set up an app with ViteHub and check that it answers a request. Every later tuto
 - For Nuxt: a Nuxt app on Nitro 3. Use one of these:
   - Nuxt 4.7 or a newer 4.x release, with the `nitro` package: `pnpm add nuxt@^4.7.0 nitro vue`. Nuxt 4.7 uses Nitro 3 only when the app lists `nitro`.
   - Nuxt 5. It is only in nightly builds for now: `pnpm add nuxt@npm:nuxt-nightly@5x vue`.
-- For Nitro: a Nitro 3 app with `nitro()` in `vite.config.ts`.
+- For Nitro: a Nitro 3 app with `nitro()` in `vite.config.ts`. To start a new one, use the Nitro starter in the Nitro tab below.
 
-## Set up the app
+## Create a new app
 
-Pick your framework. The docs remember it and show its code on every page. Nitro is the server that runs your API routes. Nuxt includes it, and `vitehub()` adds it to a Vite app.
+Run the create command in the folder where the app goes, and answer the questions:
+
+```bash [commands/create]
+pnpm create vitehub@latest
+```
+
+It asks for the folder, the framework, the host, and the features. Then it shows the files that it writes and asks you to confirm. With npm, run `npm create vitehub@latest`. Both run [`vitehub init`](/docs/cli/project#create-a-project).
+
+For the app that the tutorials use, choose Vite and no features. It includes `server/api/health.get.ts`, so go to [Check that it works](#check-that-it-works).
+
+## Set up the app by hand
+
+Use these steps to add ViteHub to an app that you already have, or to see each step. Pick your framework. The docs remember it and show its code on every page. Nitro is the server that runs your API routes. Nuxt includes it, and `vitehub()` adds it to a Vite app.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -29,7 +41,7 @@ In your Nuxt 4.7 or Nuxt 5 app, install ViteHub, H3, and Valibot for request val
 For Nuxt 4.7, use ViteHub 0.5.1 or newer. ViteHub 0.5.0 stops on Nuxt 4.7.
 
 ```bash pm [commands/install-nuxt-47]
-pnpm add vite-hub@^0.5.1 h3@^2.0.8 valibot
+pnpm add 'vite-hub@>=0.5.1 <1' h3@^2.0.8 valibot
 ```
 
 For Nuxt 5, install ViteHub from npm without a minimum version:
@@ -55,6 +67,13 @@ Keep Nuxt's `tsconfig.json` so the module can add ViteHub's types. See the [Nuxt
 :::
 
 :::tabs-item{label="Nitro"}
+To start a new Nitro app, create it with the Nitro starter. The `vite` template gives a Vite app with `nitro()` in `vite.config.ts`. Skip this step in an existing Nitro 3 app.
+
+```bash [commands/create-nitro-app]
+pnpm dlx nitro@3.0.261103-rc create vitehub-app --template vite --packageManager pnpm
+cd vitehub-app
+```
+
 In your Nitro app, install ViteHub, its H3 version, and Valibot for request validation:
 
 ```bash pm [commands/install-nitro]
@@ -157,7 +176,7 @@ Add `"postinstall": "vitehub types prepare"` to `scripts` to run this after each
 
 ## Check that it works
 
-Create `server/api/health.get.ts`. The file path sets the route: `GET /api/health`.
+Create `server/api/health.get.ts`, if the create command did not write it. The file path sets the route: `GET /api/health`.
 
 ```ts [server/api/health.get.ts]
 import { defineEventHandler } from "h3"
@@ -225,7 +244,7 @@ If another third-party dependency version falls outside the range supported by y
 | `browser` | `@vite-hub/browser` |
 | `channels` | `@vite-hub/channels`, and `@vite-hub/agent` for built-in adapters from `vite-hub/channels/adapters` |
 | `connections` | `@vite-hub/connections @vite-hub/database drizzle-orm@1.0.0-rc.5` |
-| `database`, and Connections or Comments, which turn Database on | `@vite-hub/database drizzle-orm@1.0.0-rc.5` |
+| `database`, and a Database Definition, Connections, or Comments, which turn Database on | `@vite-hub/database drizzle-orm@1.0.0-rc.5` |
 | `email` | `@vite-hub/email` |
 | Forms | `@vite-hub/forms @vite-hub/database drizzle-orm@1.0.0-rc.5 valibot` |
 | `i18n` | `@vite-hub/i18n` |

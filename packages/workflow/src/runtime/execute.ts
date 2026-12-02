@@ -1,7 +1,9 @@
 import type { WorkflowDefinition, WorkflowDuration, WorkflowDurationUnit, WorkflowExecutionContext, WorkflowProviderContext, WorkflowSignal, WorkflowStepContext, WorkflowStepFunction, WorkflowStepOptions, WorkflowStepRetries } from "../types.ts"
+import { invariantError } from "@vite-hub/internal/invariant"
 import { isResponse, serializeResponse, toResponse } from "@vite-hub/runtime/internal/response"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { createWorkflowError, isNonRetryableError, NonRetryableError } from "../errors.ts"
+import { runInWorkflowPlace } from "./concurrency.ts"
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
 import { closeInlineWorkflowSignals, createWorkflowSignalToken, openInlineWorkflowSignal, waitForInlineWorkflowSignal } from "./signals.ts"
 
@@ -295,6 +297,14 @@ async function runInRootStep<TPayload, TResult, TOutput>(
   definition: WorkflowDefinition<TPayload, TResult>,
   encode: (value: TResult) => TOutput | Promise<TOutput>,
 ): Promise<TOutput> {
+  return await runInWorkflowPlace(context, definition.concurrency, () => runHandler(context, definition, encode))
+}
+
+async function runHandler<TPayload, TResult, TOutput>(
+  context: WorkflowProviderContext<TPayload>,
+  definition: WorkflowDefinition<TPayload, TResult>,
+  encode: (value: TResult) => TOutput | Promise<TOutput>,
+): Promise<TOutput> {
   if (definition.rootStep === false) {
     const signals = createSignals(context)
     try {
@@ -340,6 +350,22 @@ export async function runWorkflowHandler<TPayload, TResult>(
   definition: WorkflowDefinition<TPayload, TResult>,
 ): Promise<Response> {
   return toResponse(await runInRootStep(context, definition, value => value))
+}
+
+/**
+ * Runs the handler of a single-file Workflow as its root step. The generated Vercel native entry calls it inside its one
+ * `"use step"`, so Workflow DevKit stores the result as the Cloudflare root step does.
+ */
+export async function runWorkflowRootStep<TPayload, TResult>(
+  context: WorkflowProviderContext<TPayload>,
+  definition: WorkflowDefinition<TPayload, TResult>,
+): Promise<unknown> {
+  if (definition.concurrency !== undefined) throw workflowErrorDiagnostics.WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED({ name: context.name })
+  return await runSerializedWorkflowHandler(context, { ...definition, rootStep: true })
+}
+
+export function rejectDirectGeneratedWorkflowCall(): never {
+  throw invariantError("Start generated Workflows with Workflow DevKit.")
 }
 
 async function toStoredWorkflowResult(value: unknown): Promise<unknown> {

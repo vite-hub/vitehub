@@ -1,13 +1,14 @@
 import "#vitehub/console/app"
 import { consoleBodySha256 } from "@vite-hub/internal/console-signature"
 import { answerOperationRpc, operationRpcRefusal, readOperationRpcCall } from "@vite-hub/internal/operation-rpc"
-import { assertOperationConfirmation, assertOperationConfirmed, assertOperationProject, operationAccessAllows, operationAccessDenial, operationCall, operationRootHeader, operationSection, operationSurfaceHeader, parseOperationInput, projectRootHash } from "@vite-hub/internal/operations"
+import { assertOperationConfirmation, assertOperationConfirmed, assertOperationProject, isPromptFreeMcpWrite, operationAccessAllows, operationAccessDenial, operationCall, operationRootHeader, operationSection, operationSurfaceHeader, parseOperationInput, projectRootHash } from "@vite-hub/internal/operations"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import * as v from "valibot"
 
 import { consoleRpcHeader } from "../rpc.ts"
 import { consoleAccessAllows, readConsoleOperationUser, withConsoleAccess, type ConsoleAccess } from "./access.ts"
 import { isConsoleRpcPath } from "./console-signature.ts"
+import { consoleFeatureFix } from "./feature-operations.ts"
 import { consoleOperationRegistry, isHeldBackConsoleOperation } from "./operation-contributions.ts"
 import { installedConsoleProjectRoot } from "./project-root.ts"
 import { consoleDevelopmentContext } from "./development.ts"
@@ -198,6 +199,11 @@ async function runConsoleOperation(operation: AnyOperation, rawInput: unknown, r
   }
   assertOperationConfirmation(request, classification)
   if (context.access.surface) assertOperationConfirmed(classification, context.access.confirmed === true)
+  if (context.access.surface === "mcp" && classification.kind === "write" && !classification.readOnly && !isPromptFreeMcpWrite(operation.name) && context.access.confirmed !== true) {
+    throw consoleHttpError(409, Object.assign(consoleDiagnostic("CONSOLE_CONFLICT", `${operation.name} requires signed confirmation on the MCP surface.`), {
+      fix: "Ask the user to approve the change, then call run_destructive_operation with confirm: true.",
+    }))
+  }
   // Navigation and other reads that do not need a person skip the session lookup.
   const user = operation.user === false ? undefined : await readConsoleOperationUser(context.access)
   const operationContext: OperationContext = {
@@ -216,15 +222,15 @@ async function runConsoleOperation(operation: AnyOperation, rawInput: unknown, r
   return (operation.run as (value: unknown, context: OperationContext) => unknown)(input, operationContext)
 }
 
-/**
- * The failure for a call that names no registered operation. A caller that reaches this app with a name that it does
- * not know has another ViteHub version, so reloading does not help.
- */
 function unknownConsoleOperation(name: string): ConsoleHttpError {
-  const [message, fix] = isHeldBackConsoleOperation(name)
-    ? [`\`${name}\` runs app code, so the app has it only when \`console.invoke\` is on.`, "Set `console: { invoke: true }` in `vitehub()`, then build and deploy the app again."]
-    : ["Console operation not found.", "Use a Console or `vitehub` CLI of the same ViteHub version as the app, or deploy the app again with the feature that has this operation."]
-  return consoleHttpError(404, Object.assign(consoleDiagnostic("CONSOLE_NOT_FOUND", message), { fix }))
+  if (isHeldBackConsoleOperation(name)) {
+    return consoleHttpError(404, Object.assign(consoleDiagnostic("CONSOLE_NOT_FOUND", `\`${name}\` runs app code, so the app has it only when \`console.invoke\` is on.`), { fix: "Set `console: { invoke: true }` in `vitehub()`, then build and deploy the app again." }))
+  }
+  const featureFix = consoleFeatureFix(name)
+  if (featureFix) {
+    return consoleHttpError(404, Object.assign(consoleDiagnostic("CONSOLE_FEATURE_DISABLED", `This app does not serve \`${name}\`, because its feature is off.`), { fix: `${featureFix} Then restart the dev server, or build and deploy the app again.` }))
+  }
+  return consoleHttpError(404, Object.assign(consoleDiagnostic("CONSOLE_NOT_FOUND", "Console operation not found."), { fix: "Use a Console or `vitehub` CLI of the same ViteHub version as the app." }))
 }
 
 /**

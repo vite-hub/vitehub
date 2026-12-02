@@ -153,7 +153,14 @@ describe("defineAuth", () => {
     expect(() => defineAuth({ access: { signIn: { provider: "github", scopes: ["read:org", 1] } } } as never)).toThrow(/scopes/)
     expect(() => defineAuth({ access: { routes: "/app" } } as never)).toThrow(/access\.routes must be an array/)
     expect(() => defineAuth({ access: { routes: ["app"] } } as never)).toThrow(/access\.routes\[0\] must start/)
-    expect(() => defineAuth({ access: { routes: [{ route: "/app", role: "admin" }] } } as never)).toThrow(/does not support/)
+    expect(() => defineAuth({ access: { routes: [{ route: "/app", only: "admin" }] } } as never)).toThrow(/does not support/)
+    for (const role of ["", " team", "team,admin", [], ["team", 1], 1]) {
+      expect(() => defineAuth({ access: { routes: [{ route: "/app", role }] } } as never)).toThrow(expect.objectContaining({ code: "AUTH_ACCESS_ROLE_INVALID" }))
+      expect(() => defineAuth({ access: { pages: { "/app": { role } } } } as never)).toThrow(expect.objectContaining({ code: "AUTH_ACCESS_ROLE_INVALID" }))
+    }
+    expect(() => defineAuth({ access: { pages: { "/app": { role: "team", only: "guest" } } } } as never)).toThrow(expect.objectContaining({ code: "AUTH_ACCESS_ROLE_INVALID" }))
+    expect(defineAuth({ access: { routes: [{ route: "/app", role: ["team", "admin"] }], pages: { "/app/**": { role: "team" } } } }).options.access)
+      .toEqual({ routes: [{ route: "/app", role: ["team", "admin"] }], pages: { "/app/**": { role: "team" } } })
     expect(() => defineAuth({ access: { routes: [{ authorize: true, route: "/app" }] } } as never)).toThrow(/authorize must be a function/)
     expect(() => defineAuth({ access: { routes: [{ method: "", route: "/app" }] } } as never)).toThrow(/access\.routes\[0\]\.method/)
     expect(() => defineAuth({ access: { routes: [{}] } } as never)).toThrow(/access\.routes\[0\]\.route/)

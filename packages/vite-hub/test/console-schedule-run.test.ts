@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import type { Plugin } from "vite"
+import type { ScheduleDefinitionRegistry } from "@vite-hub/schedule"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { defineSchedule } from "@vite-hub/schedule"
@@ -118,15 +119,56 @@ describe("Console Schedule runs", () => {
     expect(await readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")).toContain(`installConsoleSchedules(${JSON.stringify(root)}, { ["daily-report"]: () => import(${JSON.stringify(handler)}) })`)
   })
 
-  it("discovers manual Static Schedule Definitions for the Console", async () => {
+  it("discovers Static Schedule Definitions without manual: false for the Console", async () => {
     const root = await temporaryRoot("vitehub-console-schedule-catalog-")
     await mkdir(join(root, "server/schedules"), { recursive: true })
     await writeFile(join(root, "server/schedules/sync.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '*/5 * * * *', manual: true, handler() {} })\n")
-    await writeFile(join(root, "server/schedules/nightly.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 3 * * *', handler() {} })\n")
+    await writeFile(join(root, "server/schedules/daily.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 8 * * *', handler() {} })\n")
+    await writeFile(join(root, "server/schedules/nightly.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 3 * * *', manual: false, handler() {} })\n")
+    await writeFile(join(root, "server/schedules/reminder.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ handler() {} })\n")
 
     const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, projectRoot: root, sections: ["schedules"] })
 
-    expect(catalog.manualSchedules).toEqual([{ handler: join(root, "server/schedules/sync.ts"), name: "sync" }])
+    expect(catalog.manualSchedules).toEqual([
+      { handler: join(root, "server/schedules/daily.ts"), name: "daily" },
+      { handler: join(root, "server/schedules/sync.ts"), name: "sync" },
+      { handler: join(root, ".vitehub/schedule-started/tick.mjs"), name: "vitehub/started-schedules" },
+    ])
+  })
+
+  it("runs runtime-resolved Static Schedules from the generated Console registry", async () => {
+    const root = await temporaryRoot("vitehub-console-schedule-runtime-")
+    const directory = join(root, "server/schedules")
+    const plugin = join(root, "console.mjs")
+    const scheduleModule = JSON.stringify(new URL("../../schedule/dist/index.js", import.meta.url).href)
+    const aliased = (options: string) => `import { defineSchedule as defineJob } from ${scheduleModule};\nexport default defineJob({ handler() {}, ${options} })`
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, "alias.mjs"), aliased("cron: '0 8 * * *'"))
+    await writeFile(join(directory, "plain.mjs"), "export default { cron: '0 8 * * *', handler() {} }")
+    await writeFile(join(directory, "disabled.mjs"), aliased("cron: '0 8 * * *', manual: false"))
+    await writeFile(join(directory, "cronless.mjs"), aliased(""))
+    const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, projectRoot: root, sections: ["schedules"] })
+    await writeConsoleAppModule({ file: plugin, projectRoot: root, sections: ["schedules"], catalog, blobStores: [], invoke: true })
+    const registration = (await readFile(plugin, "utf8")).split("\n").find(line => line.trimStart().startsWith(`installConsoleSchedules(${JSON.stringify(root)}, `))!
+    const registryModule = join(root, "console-registry.mjs")
+    await writeFile(registryModule, `const installConsoleSchedules = (_, registry) => registry;\nexport default ${registration}\n`)
+    const { default: registry } = await import(pathToFileURL(registryModule).href) as { default: ScheduleDefinitionRegistry }
+    installConsoleSchedules(root, registry)
+    installConsoleSections(root, ["schedules"])
+    installConsoleOperations([{ operations: scheduleOperations, plugin: "@vite-hub/schedule/vite" }], { invoke: true })
+    installConsoleDefinitions(root, catalog.content, [], { schedules: readScheduleConsoleRecords })
+
+    for (const name of ["alias", "plain"]) {
+      expect(await call("schedule.run", { name })).toMatchObject({ ok: true, value: { run: { scheduleId: name, status: "succeeded" } } })
+    }
+    expect(await call("schedule.run", { name: "disabled" })).toMatchObject({ ok: false, code: "SCHEDULE_MANUAL_RUN_DISABLED" })
+    expect(await call("schedule.run", { name: "cronless" })).toMatchObject({ ok: false, code: "SCHEDULE_DEFINITION_NOT_FOUND" })
+    const content = await schedules()
+    expect(content.kind === "record-table" && content.records.filter(record => record.runnable).map(record => record.id)).toEqual(["definition:alias", "definition:plain"])
+    installConsoleSchedules(root, {})
+    installConsoleOperations([{ operations: scheduleOperations, plugin: "@vite-hub/schedule/vite" }], { invoke: false })
+    expect(await call("schedule.run", { name: "alias" })).toMatchObject({ code: "CONSOLE_NOT_FOUND", message: expect.stringContaining("console.invoke") })
+    expect(await schedules()).toMatchObject({ kind: "record-table", records: expect.not.arrayContaining([expect.objectContaining({ runnable: true })]) })
   })
 
   it("shows the time zone that the process runtime uses, when the source sets it with a constant", async () => {
@@ -208,7 +250,7 @@ describe("Console Schedule runs", () => {
     })
     expect(unavailable).toMatchObject({
       code: "SCHEDULE_DEFINITION_NOT_FOUND",
-      message: "Schedule run is not available. Set manual: true on the Schedule Definition and enable Console invocation.",
+      message: "The app has no Static Schedule Definition with this name, or the Console cannot run Schedules because `console.invoke` is off.",
       ok: false,
       status: 404,
     })

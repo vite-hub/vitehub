@@ -13,6 +13,7 @@ import { consoleOutOfApp } from "./console-out-of-app/index.ts"
 import { defineForms } from "./define-forms/index.ts"
 import { docus } from "./docus/index.ts"
 import { driverKey } from "./driver-key/index.ts"
+import { envMode } from "./env-mode/index.ts"
 import { kvListPrefix } from "./kv-list-prefix/index.ts"
 import { nuxtBetterAuth } from "./nuxt-better-auth/index.ts"
 import { nuxtContent } from "./nuxt-content/index.ts"
@@ -68,6 +69,7 @@ export const codemods: readonly Codemod[] = [
   authAccessors,
   workspaceRepo,
   kvListPrefix,
+  envMode,
   cliUrlFlag,
   cliYesFlag,
   cmsRoles,
@@ -108,6 +110,7 @@ export const upgradeCodemods: readonly Codemod[] = [
   authAccessors,
   workspaceRepo,
   kvListPrefix,
+  envMode,
   cliUrlFlag,
   cliYesFlag,
   cmsRoles,

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "chat-message",
+  "type": "registry:component",
+  "title": "Chat message",
+  "description": "One AI SDK message: a user bubble or assistant parts, with slots for the avatar, header, actions, and each part.",
+  "dependencies": [
+    "ai"
+  ],
+  "registryDependencies": [
+    "@vitehub/bubble",
+    "@vitehub/core",
+    "@vitehub/message",
+    "@vitehub/message-parts"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/chat-message/ChatMessage.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./chat-message.css\";\nimport type { UIMessage } from \"ai\";\nimport { computed } from \"vue\";\nimport { Bubble, BubbleContent } from \"../bubble/index.ts\";\nimport { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } from \"../message/index.ts\";\nimport { MessageParts } from \"../message-parts/index.ts\";\nimport type { MessagePartsSlots } from \"../message-parts/types.ts\";\nimport type { ChatMessageProps, ChatMessageSlots } from \"./types.ts\";\n\ndefineOptions({ name: \"ChatMessage\", inheritAttrs: false });\nconst { message, streaming = false } = defineProps<ChatMessageProps>();\nconst slots = defineSlots<ChatMessageSlots>();\nconst roles: Record<UIMessage[\"role\"], string> = { assistant: \"Assistant\", system: \"System\", user: \"User\" };\nconst own = new Set([\"default\", \"leading\", \"header\", \"actions\"]);\nconst partSlots = () => (Object.keys(slots) as (keyof ChatMessageSlots)[])\n  .filter((name): name is keyof MessagePartsSlots => !own.has(name));\nconst user = computed(() => message.role === \"user\");\n</script>\n\n<template>\n  <div\n    v-bind=\"$attrs\"\n    :id=\"message.id\"\n    data-slot=\"chat-message\"\n    :data-role=\"message.role\"\n    :aria-label=\"typeof $attrs['aria-label'] === 'string' ? $attrs['aria-label'] : `${roles[message.role] ?? 'System'} message`\"\n  >\n    <Message :align=\"user ? 'end' : 'start'\">\n      <MessageAvatar v-if=\"slots.leading\"><slot name=\"leading\" :message=\"message\" /></MessageAvatar>\n      <MessageContent>\n        <MessageHeader v-if=\"slots.header\"><slot name=\"header\" :message=\"message\" /></MessageHeader>\n        <slot :message=\"message\">\n          <Bubble v-if=\"user\" align=\"end\" variant=\"soft\">\n            <BubbleContent>\n              <MessageParts :parts=\"message.parts\" :streaming=\"streaming\">\n                <template v-for=\"name in partSlots()\" #[name]=\"scope\"><slot :name=\"name as never\" v-bind=\"scope\" /></template>\n              </MessageParts>\n            </BubbleContent>\n          </Bubble>\n          <MessageParts v-else :parts=\"message.parts\" :streaming=\"streaming\">\n            <template v-for=\"name in partSlots()\" #[name]=\"scope\"><slot :name=\"name as never\" v-bind=\"scope\" /></template>\n          </MessageParts>\n        </slot>\n        <MessageFooter v-if=\"slots.actions\"><slot name=\"actions\" :message=\"message\" /></MessageFooter>\n      </MessageContent>\n    </Message>\n  </div>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/chat-message/chat-message.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  [data-slot=\"chat-message\"] > [data-slot=\"message\"] > [data-slot=\"message-content\"] > [data-slot=\"bubble\"][data-variant=\"soft\"] > [data-slot=\"bubble-content\"] {\n    background: var(--vh-bg-elevated);\n    color: var(--vh-highlighted);\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/chat-message/index.ts",
+      "type": "registry:component",
+      "content": "export { default as ChatMessage } from \"./ChatMessage.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/chat-message/types.ts",
+      "type": "registry:component",
+      "content": "import type { UIMessage } from \"ai\";\nimport type { MessagePartsSlots } from \"../message-parts/types.ts\";\n\nexport interface ChatMessageProps {\n  message: UIMessage;\n  streaming?: boolean;\n}\n\nexport interface ChatMessageSlots extends MessagePartsSlots {\n  default?: (props: { message: UIMessage }) => unknown;\n  leading?: (props: { message: UIMessage }) => unknown;\n  header?: (props: { message: UIMessage }) => unknown;\n  actions?: (props: { message: UIMessage }) => unknown;\n}\n"
+    }
+  ]
+}

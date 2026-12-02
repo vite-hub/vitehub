@@ -192,12 +192,12 @@ const openWorkflowMock = vi.hoisted(() => {
   }
 })
 
-it("types handler-owned results and unknown named Workflow results honestly", () => {
+it("types handler-owned results, and unknown results of handles without a handler", () => {
   const inline = createWorkflow<{ message: string }, { reply: string }>("typed-inline", async ({ payload }) => ({ reply: payload.message }))
   const discovered = createWorkflow<{ message: string }>("typed-discovered")
 
   expectTypeOf<NonNullable<Awaited<ReturnType<typeof inline.start>>[1]>["result"]>().toEqualTypeOf<{ reply: string } | undefined>()
-  expectTypeOf<NonNullable<Awaited<ReturnType<typeof inline.getRun>>[1]>["result"]>().toEqualTypeOf<unknown>()
+  expectTypeOf<NonNullable<Awaited<ReturnType<typeof inline.getRun>>[1]>["result"]>().toEqualTypeOf<{ reply: string } | undefined>()
   expectTypeOf<NonNullable<Awaited<ReturnType<typeof discovered.start>>[1]>["result"]>().toEqualTypeOf<unknown>()
   expectTypeOf<NonNullable<Awaited<ReturnType<typeof discovered.getRun>>[1]>["result"]>().toEqualTypeOf<unknown>()
   expectTypeOf<NonNullable<Awaited<ReturnType<typeof startWorkflow>>[1]>["result"]>().toEqualTypeOf<unknown>()
@@ -846,7 +846,7 @@ describe("workflow runtime", () => {
     expect(String(warn.mock.calls[0]![0])).toContain("not durable")
     await vi.waitFor(async () => expect(await unwrap(workflow.getRun(started.id))).toMatchObject({ status: "completed" }))
     const { result } = await unwrap(workflow.getRun(started.id))
-    expect(result instanceof Response ? await result.text() : result).toBe("inline result")
+    expect(result).toBe("inline result")
     warn.mockRestore()
   })
 

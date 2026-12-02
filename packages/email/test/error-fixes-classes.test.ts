@@ -9,6 +9,7 @@ import { previewEmailTemplate } from "../src/preview.ts"
 
 const codes = {
   EMAIL_OUTBOX_DISABLED: emailErrorDiagnostics.EMAIL_OUTBOX_DISABLED(),
+  EMAIL_OUTBOX_IN_BUILD: emailErrorDiagnostics.EMAIL_OUTBOX_IN_BUILD(),
   EMAIL_OUTBOX_MESSAGE_NOT_FOUND: emailErrorDiagnostics.EMAIL_OUTBOX_MESSAGE_NOT_FOUND(),
   EMAIL_TEMPLATE_NOT_FOUND: emailErrorDiagnostics.EMAIL_TEMPLATE_NOT_FOUND({ available: "", roots: "server/emails", template: "welcome" }),
 }

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-chat",
+  "type": "registry:block",
+  "title": "Chat example",
+  "description": "A short conversation with a prompt input as the composer.",
+  "dependencies": [
+    "ai"
+  ],
+  "registryDependencies": [
+    "@vitehub/chat",
+    "@vitehub/prompt-input"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-chat/ChatExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport type { FileUIPart, UIMessage } from \"ai\";\nimport { ref } from \"vue\";\nimport { Chat } from \"../chat/index.ts\";\nimport { PromptInput } from \"../prompt-input/index.ts\";\nimport type { PromptInputSubmitEvent } from \"../prompt-input/index.ts\";\n\nconst input = ref(\"\");\nconst files = ref<readonly FileUIPart[]>([]);\nconst messages = ref<UIMessage[]>([\n  { id: \"user-1\", role: \"user\", parts: [{ type: \"text\", text: \"Why did the 09:05 deploy fail?\" }] },\n  { id: \"assistant-1\", role: \"assistant\", parts: [{ type: \"text\", state: \"done\", text: \"The build ran out of memory while it generated **4,000 pages**. Raise the memory limit or split the prerender step.\" }] },\n]);\n\nfunction submit({ text, files: attached }: PromptInputSubmitEvent) {\n  const parts: UIMessage[\"parts\"] = text ? [{ type: \"text\", text }, ...attached] : [...attached];\n  messages.value = [...messages.value, { id: `user-${messages.value.length + 1}`, role: \"user\", parts }];\n  input.value = \"\";\n  files.value = [];\n}\n</script>\n\n<template>\n  <div data-slot=\"example-chat\" style=\"height: 24rem; min-width: 0\">\n    <Chat :messages=\"messages\">\n      <template #composer>\n        <PromptInput v-model=\"input\" v-model:files=\"files\" placeholder=\"Ask the Agent…\" @submit=\"submit\" />\n      </template>\n    </Chat>\n  </div>\n</template>\n"
+    }
+  ]
+}

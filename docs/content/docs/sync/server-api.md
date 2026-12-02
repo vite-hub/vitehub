@@ -19,6 +19,7 @@ icon: i-lucide-code
 | `subsets` | none | The columns that the browser may load a part of the rows by, such as `['issueId']`. See [Subsets](#subsets). |
 | `identify` | Auth's user | `({ request }) => user \| null`. The caller's user, when the app has its own sign-in. It replaces the Auth user. See [Account and team changes](#account-and-team-changes). |
 | `actions` | none | Named writes with server logic. See [Actions](#actions). |
+| `onCommit` | none | `({ request, user, session, mutations }) => void`. Runs after the writes of a push are in the Database, such as to clear a cache. See [After the writes](#after-the-writes). |
 | `live` | `true` | `false` turns off [live pulls](#live-pulls) for this table. |
 
 `user` comes from `identify`, else from [Auth](/docs/auth) when the app has it, else it is `null`. `session` is the Auth session, or `null`. Sync keeps its tables and reads `table` in the default [Database](/docs/database), else in the only one. Two definitions can sync the same table, such as one of each person's rows and one of every row for admins. Each gets the writes of the other.
@@ -156,14 +157,16 @@ export default defineSync({
   table: cards,
   where: async ({ user }) => user ? { teamId: await teamIdsOf(user.id) } : false,
   actions: {
-    // Annotate `args`, so the browser call is typed
-    rate: async ({ get, update, refuse }, args: { id: string, stars: number }) => {
-      const { id, stars } = v.parse(v.object({ id: v.string(), stars: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(5)) }), args)
-      const card = await get(id)
-      // The browser gets SYNC_ACTION_REFUSED with this message
-      if (!card) refuse('No such card.')
-      update(id, { stars: card.stars + stars, ratings: card.ratings + 1 })
-      return { average: (card.stars + stars) / (card.ratings + 1) }
+    rate: {
+      // The server checks the arguments, and the browser call gets their type
+      args: v.object({ id: v.string(), stars: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(5)) }),
+      run: async ({ get, update, refuse }, { id, stars }) => {
+        const card = await get(id)
+        // The browser gets SYNC_ACTION_REFUSED with this message
+        if (!card) refuse('No such card.')
+        update(id, { stars: card.stars + stars, ratings: card.ratings + 1 })
+        return { average: (card.stars + stars) / (card.ratings + 1) }
+      },
     },
   },
 })
@@ -185,16 +188,36 @@ The context of an action:
 
 Rules:
 
-- `args` come from the browser. Check them, such as with `v.parse()`.
+- `args` come from the browser. Give the action `{ args, run }` with a Standard Schema, such as Valibot or Zod. The server refuses arguments that do not match with `SYNC_ACTION_REFUSED` and the schema `issues`, and `run` gets the output of the schema. An action without arguments can be a function, such as `clear: ({ delete: remove }) => remove('draft')`.
+- TypeScript uses the schema input for browser calls and optimistic functions, and the schema output for `run`. For example, if the schema turns a string into a number, the browser sends a string. Next to a schema action, a function with annotated arguments gets `unknown` arguments and a type error: give it a schema too.
 - Call `refuse(message)` to refuse the action. It needs no import. Do not import `HTTPError` from `h3` for this: a pnpm app often cannot import `h3`, because it is not a direct dependency.
 - A thrown error refuses the action too, with `SYNC_ACTION_REFUSED`. The message of the error goes to the browser when it is a ViteHub error, an error with an HTTP `status` below 500, or a schema error with `issues` (such as from `v.parse()`). Any other error gives "The action failed.", and the server log gets the error and its stack.
 - One refused write, such as an insert into a team the caller is not in, refuses the whole action with the code of that write.
 - `write: false` does not stop actions. Without `write`, the writes of a visitor's action are refused with `SYNC_FORBIDDEN`, as browser writes are.
 - An action id applies once. A retry with the same id is a `duplicate`, the action does not run again, and the browser gets the result of the first run. The server keeps write ids and results for 7 days.
-- The action function can run more than once for one call: when another write changes a row that the action read before its writes apply, the server runs it again, up to 3 times. Only its writes apply once. Put effects outside its writes, such as an email, in a [Queue](/docs/queue) job.
+- The action function can run more than once for one call: when another write changes a row that the action read before its writes apply, the server runs it again, up to 3 times. Only its writes apply once. Put effects outside its writes in [`onCommit`](#after-the-writes), or in a [Queue](/docs/queue) job, such as an email.
 - The return value goes to the browser as JSON. A value that has no JSON form, such as a function, is left out.
 - Reads and writes are not one transaction: D1 has no interactive transactions. The writes apply only when the rows that the action read did not change, else the action runs again.
 - Call `insert`, `update`, and `delete` before the action returns. A call after it returns throws.
+
+### After the writes
+
+`onCommit` runs once for each push that applied a write or an action of the definition, after the writes are in the Database. Use it for effects that must see the new rows, such as clearing a cache:
+
+```ts [server/sync/feedback.ts] fragment
+import { invalidateTag } from 'vite-hub/cache'
+
+export default defineSync({
+  table: feedback,
+  where: ({ user }) => user ? {} : false,
+  onCommit: () => invalidateTag('feedback'),
+})
+```
+
+- It gets the caller (`request`, `user`, `session`) and `mutations`, the writes and actions of the push that applied, in order. An action is `{ id, op: 'action', name, args }`.
+- The push answers after it returns, so the next read of the browser sees its effect. The hook still runs for writes that applied before a later error. A retry does not run the hook for duplicate writes.
+- A thrown error is logged, and the writes stay applied.
+- A write of server code, or an action of another definition that writes this table, does not run it.
 
 ### Write other definitions
 

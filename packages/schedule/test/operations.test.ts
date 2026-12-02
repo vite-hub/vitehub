@@ -71,7 +71,19 @@ describe("schedule operations", () => {
     expect(await call("runs", { id: "digest", limit: 0 })).toMatchObject({ ok: false, status: 400 })
     expect(await call("runs", { id: "digest", limit: 101 })).toMatchObject({ ok: false, status: 400 })
     expect(await call("runs", { id: "digest", limit: 100 })).toMatchObject({ ok: true })
-    expect(await call("runs", {})).toMatchObject({ ok: false, status: 400 })
+    expect(await call("runs", { id: "" })).toMatchObject({ ok: false, status: 400 })
+  })
+
+  it("list the runs of every Schedule, newest first, when no id is passed", async () => {
+    await runDigest(new Date("2026-05-21T09:00:00.000Z"))
+    await executeStaticSchedule({ cron: "0 10 * * *", definition: { cron: "0 10 * * *", handler: () => {} }, name: "cleanup", scheduledAt: new Date("2026-05-22T10:00:00.000Z") })
+
+    expect(await call("runs", {})).toMatchObject({
+      ok: true,
+      value: { runs: [{ scheduleId: "cleanup", scheduledAt: "2026-05-22T10:00:00.000Z" }, { scheduleId: "digest", scheduledAt: "2026-05-21T09:00:00.000Z" }] },
+    })
+    expect(await call("runs", { limit: 1 })).toMatchObject({ ok: true, value: { runs: [{ scheduleId: "cleanup" }] } })
+    expect(await call("runs", { id: "digest" })).toMatchObject({ ok: true, value: { runs: [{ scheduleId: "digest" }] } })
   })
 
   it("limits omitted run queries to the newest 100 records before reading the store", async () => {
@@ -140,12 +152,12 @@ describe("schedule operations", () => {
     expect(JSON.stringify(result)).not.toContain("private-password")
   })
 
-  it("run a manual Static Schedule Definition from the installed registry and record the run", async () => {
+  it("run a Static Schedule Definition from the installed registry and record the run", async () => {
     const effect = vi.fn()
     installRegistry({
-      fail: async () => defineSchedule({ cron: "0 9 * * *", manual: true, handler: () => { throw new Error("Bearer abc.def.ghi rejected") } }),
-      locked: async () => defineSchedule({ cron: "0 9 * * *", handler: effect }),
-      sync: async () => ({ default: defineSchedule({ cron: "0 9 * * *", manual: true, handler: effect }) }),
+      fail: async () => defineSchedule({ cron: "0 9 * * *", handler: () => { throw new Error("Bearer abc.def.ghi rejected") } }),
+      locked: async () => defineSchedule({ cron: "0 9 * * *", manual: false, handler: effect }),
+      sync: async () => ({ default: defineSchedule({ cron: "0 9 * * *", handler: effect }) }),
     })
 
     const succeeded = await call("run", { name: "sync" })
@@ -184,7 +196,7 @@ describe("schedule operations", () => {
   it("do not run anything when Console invocation installed no registry", async () => {
     expect(await call("run", { name: "sync" })).toMatchObject({
       code: "SCHEDULE_DEFINITION_NOT_FOUND",
-      fix: expect.stringContaining("console.invoke"),
+      fix: expect.stringContaining("console: { invoke: true }"),
       ok: false,
       status: 404,
     })

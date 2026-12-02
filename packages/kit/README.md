@@ -138,13 +138,13 @@ The parts have no styles until you load a style family. A family is CSS that sty
 
 `default.css` has three parts:
 
-1. ui-sdk's `web.css`, copied into the file when the kit is built. The copy has the `--ui-ring-width`, `--ui-ring-offset`, and `--ui-radius-popup` variables and the tree chevron rotation, which web.css does not have yet. They come from the workspace patch `patches/@ui-sdk__core@0.1.0-beta.14.patch`, which we send to ui-sdk.
+1. ui-sdk's `web.css`, copied into the file when the kit is built. The copy has the `--ui-ring-width`, `--ui-ring-offset`, and `--ui-radius-popup` variables and the tree chevron rotation, which web.css does not have yet. They come from the workspace patch `patches/@ui-sdk__core@0.1.0-beta.20.patch`, which we send to ui-sdk.
 2. An unlayered alias sheet that sets each `--ui-*` variable from its shadcn name, such as `--ui-background: var(--background)`, on `:root`, `.dark`, and `[data-theme="dark"]`, and the ViteHub look.
 3. The rules for Timeline and Waterfall, which web.css does not have yet, the kit's `TagsInput`, the text field focus, the dialog close button, the [CSS-only parts](#css-only-parts), and the looks that the ui-sdk set of `@vite-hub/ui` asks for (see below), in web.css's `ui-sdk` cascade layer.
 
 **Load it only in apps without Nuxt UI.** web.css and Nuxt UI restyle each other: web.css has global rules on plain `a`, `kbd`, and `button`, 8 `data-slot` names are the same in both, and the alias sheet sets `--ui-border`, `--ui-primary`, and `--ui-radius`, which Nuxt UI also owns. `--ui-radius` is the whole radius in web.css but the base step in Nuxt UI. With Nuxt UI, use `@vite-hub/ui/theme.css` and Nuxt UI's components (see [Installation](https://vitehub.dev/docs/ui/installation)), or the scoped family to move to ui-sdk part by part (see [Next to Nuxt UI](#next-to-nuxt-ui)).
 
-- **No Tailwind needed.** web.css is plain CSS in the `ui-sdk` cascade layer, so utility classes and your own CSS win over it. With Tailwind, put the `ui-sdk` layer after `base`, or Preflight resets the parts: `@layer theme, base, ui-sdk, components, utilities;` above the imports.
+- **No Tailwind needed.** Import the family into a `kit` layer, so utility classes and your own CSS win over it: `@layer theme, base, kit, components, utilities;` above the imports, and `layer(kit)` on the `default.css` import. Do not use a top-level `ui-sdk` layer. ui-sdk adds a `<style>` with `@layer ui-sdk` at the start of `<head>`, so that layer always comes first, and with Tailwind, Preflight in `base` resets the parts.
 - **Dark mode** applies under `.dark` or `[data-theme="dark"]` on any ancestor, usually `<html>`. Before the app sets one, the page follows the system, unless `<html>` has `.light` or a `data-theme`.
 - **One token set.** `tokens.css` has the values of `@vite-hub/ui/theme.css`, the tokens of the Console and the docs: a near black page in dark mode (`oklch(0.145 0 0)`), and popovers at 92% over a 12px blur. `test/tokens.test.ts` fails when the two files disagree. Change a value in both files.
 - **Any shadcn theme works.** Paste its `:root` and `.dark` blocks after `tokens.css`. `--radius` is the base step: controls are 1.5 times it, cards 2 times, and menus and dialogs 3 times.
@@ -191,11 +191,11 @@ It is one `@theme inline` block that registers the names in the namespaces that 
 
 ```css
 /* The app's global stylesheet. The layer order comes first. */
-@layer theme, base, ui-sdk, components, utilities;
+@layer theme, base, kit, components, utilities;
 @import "tailwindcss";
 @import "@nuxt/ui";
 @import "@vite-hub/kit/styles/tokens.css";
-@import "@vite-hub/kit/styles/default.scoped.css";
+@import "@vite-hub/kit/styles/default.scoped.css" layer(kit);
 ```
 
 ```vue
@@ -310,16 +310,7 @@ The group takes ui-sdk `Avatar`s from `@ui-sdk/vue/avatar`, round and 24px (20px
 
 ## Registry
 
-`registry/` holds the `@vitehub` registry in the shadcn-vue format. `pnpm --filter @vite-hub/kit build:registry` writes it to `docs/public/r/`, which vitehub.dev serves at `/r/<name>.json`. A test fails when the files there are out of date, when an item does not match the vendored shadcn-vue 2.9.0 schema, or when an item depends on a registry item outside `@vitehub`, since stock shadcn-vue items install Reka UI.
-
-| Item | Type | What `shadcn-vue add` writes |
-| --- | --- | --- |
-| `vitehub` | `registry:style` | The tokens into the app's CSS, and the family to `styles/vitehub.css` |
-| `vitehub-ui-skill` | `registry:item` | `.agents/skills/vitehub-ui/SKILL.md` |
-
-In an app with Tailwind 4 and a font set in `components.json`, shadcn-vue 2.9.0 can also add its base CSS when it installs the skill. The skill item declares `tw-animate-css` so the base CSS import resolves.
-
-To check this in a Vite + Vue + Tailwind 4 app, point the `@vitehub` entry in `components.json` at the registry under test (`/r/{name}.json` on your local docs server). Set a `font` in `components.json` and start without `tw-animate-css` installed. Run `npx shadcn-vue@2.9.0 add @vitehub/vitehub`, import the installed `styles/vitehub.css` in the app's main stylesheet, and check that the app builds. Then run `npx shadcn-vue@2.9.0 add @vitehub/vitehub-ui-skill`. Check that the skill file exists, `tw-animate-css` is installed, and the app still builds.
+The `@vitehub` registry moved to `@vite-hub/ui`. See the Registry section of `packages/ui/README.md`.
 
 ## Nuxt
 

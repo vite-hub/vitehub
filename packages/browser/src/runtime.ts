@@ -1,23 +1,20 @@
 import { withBrowserTimeout } from "./internal/timeout.ts"
 import browserRegistry from "#vitehub/browser/registry"
-import runtimeConfig, { loadCloudflarePlaywright } from "#vitehub/browser/runtime"
+import availability from "#vitehub/browser/availability"
 
 import { browserProviderError, browserSessionStateError } from "./errors.ts"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
 import { browserRunErrors } from "./run-errors.ts"
-import { browserUnavailableError, isBrowserAvailable } from "./availability.ts"
-import { createBrowser } from "./client.ts"
+import { browserUnavailableError } from "./availability.ts"
 import { cdp } from "./controllers/cdp.ts"
 import { runBrowserAction, runBrowserContent } from "./actions.ts"
 import { attachCDPPage } from "./internal/cdp-page.ts"
-import { importBrowserOptionalPeer } from "./internal/optional-peer.ts"
-import { createCloudflareBrowser } from "./internal/cloudflare-provider.ts"
-
-import type { CloudflarePlaywrightDriver } from "./internal/cloudflare-provider.ts"
+import { resolveConfiguredClient } from "./internal/configured-client.ts"
 
 import type {
   BrowserAction,
   BrowserActionInput,
+  BrowserContentOptions,
   BrowserClient,
   BrowserControl,
   BrowserController,
@@ -40,6 +37,8 @@ import type {
 import type { BrowserRunErrorCode } from "./run-errors.ts"
 import type { Result } from "@vite-hub/runtime"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
+
+const ATTACH_TIMEOUT_MS = 30_000
 
 async function boundedCleanup(cleanup: Promise<void>, operation = "close the browser after setup failure"): Promise<void> {
   await withBrowserTimeout(cleanup, () => browserProviderError("cdp", operation))
@@ -110,8 +109,8 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 
   constructor(private readonly options: BrowserDefinitionRuntimeOptions) {}
 
-  async content(input: BrowserActionInput): Promise<string> {
-    const [error, content] = await runBrowserContent(input)
+  async content(input: BrowserActionInput, options?: BrowserContentOptions): Promise<string> {
+    const [error, content] = await runBrowserContent(input, options)
     if (error) throw error
     return content
   }
@@ -128,11 +127,15 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 
   private async openSession(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession> {
     this.throwIfEnded()
-    const providerSession = await (this.options.client ?? resolveConfiguredClient()).open(options)
+    const providerSession = await (this.options.client ?? await resolveConfiguredClient()).open(options)
     let control: BrowserControl<CDPClient> | undefined
     try {
       this.throwIfEnded()
-      control = await withBrowserTimeout(providerSession.attach(this.options.controller ?? cdp()), () => browserProviderError("cdp", "attach the browser controller"))
+      control = await withBrowserTimeout(
+        providerSession.attach(this.options.controller ?? cdp()),
+        () => browserErrorDiagnostics.BROWSER_ATTACH_TIMEOUT({ timeoutMs: ATTACH_TIMEOUT_MS }),
+        { timeoutMs: ATTACH_TIMEOUT_MS },
+      )
       const { page } = await attachCDPPage(control.client)
       this.throwIfEnded()
       const session = new ManagedBrowserPageSession(providerSession, control, page)
@@ -179,25 +182,6 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
     }
     closeErrors(errors, "[vitehub:browser] One or more Browser Sessions failed to close.")
   }
-}
-
-let configuredClient: BrowserClient<PlaywrightBrowserConnection> | undefined
-
-function resolveConfiguredClient(): BrowserClient<PlaywrightBrowserConnection> {
-  if (configuredClient) return configuredClient
-  if (!isBrowserAvailable() || runtimeConfig.driver !== "cloudflare") throw browserUnavailableError()
-  const configuredLoader = loadCloudflarePlaywright
-    ?? (() => importBrowserOptionalPeer<CloudflarePlaywrightDriver>("@cloudflare/playwright"))
-  configuredClient = createBrowser({
-    driver: createCloudflareBrowser(
-      {
-        binding: runtimeConfig.binding,
-        engine: runtimeConfig.engine,
-      },
-      configuredLoader,
-    ),
-  })
-  return configuredClient
 }
 
 function isBrowserDefinition(value: unknown): value is BrowserDefinition {
@@ -269,7 +253,7 @@ export function runBrowser<TName extends string>(
   input?: unknown,
 ): Promise<Result<unknown, BrowserRunErrorCode>>
 export async function runBrowser(name: string, input?: unknown): Promise<Result<unknown, BrowserRunErrorCode>> {
-  if (!isBrowserAvailable()) throw browserUnavailableError()
+  if (!availability.available) throw browserUnavailableError()
   const entry = Object.hasOwn(browserRegistry, name) ? browserRegistry[name] : undefined
   if (!entry) return [browserRunErrors.BROWSER_DEFINITION_NOT_FOUND({ name }), undefined]
 

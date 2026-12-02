@@ -79,6 +79,7 @@ export default defineConfig({
 | `cron` | `Record<string, string>` | Each Schedule's own cron | Cron per Schedule name for this build's host. See [Run a Schedule on another cron on one host](#run-a-schedule-on-another-cron-on-one-host). |
 | `providerOutput` | `ScheduleOptions['providerOutput']` | `auto` | Controls generated provider cron output for the build's host. Values: `auto`, `standalone`, `nitro`, `false`. |
 | `projectRoot` | `string` | ViteHub project root | Resolves discovered schedule files and generated registry output from a custom project root. |
+| `retention` | `Duration` | `"30 days"` | How long the Process Runtime keeps a run in KV after a newer run of the same Schedule replaces it. The newest run of each Schedule stays. Must not be shorter than `runtime.catchUpMs`. See [Keep run history for a limited time](#keep-run-history-for-a-limited-time). |
 | `runtime` | `ScheduleProcessRuntimeOptions` | `{ driver: 'process' }` on the `node` host when `providerOutput` is `auto`. None on other hosts. | Installs the generated Nitro Process Runtime. Set it on Node to change its options. Accepts `driver: 'process'`, plus optional `prefix` (default `vitehub:schedule`), `intervalMs` (default `60_000`), `concurrency` (default `1`), `catchUpMs` (default one hour), and `leaseTtlMs` (default `60_000`). |
 
 Use `createScheduleNitroConfig()` when your Nitro integration merges config and needs Schedule's provider output in Nitro form.
@@ -91,6 +92,65 @@ The Process Runtime loads the discovered registry and runs each Static Schedule 
 - After a restart, it runs due minutes that no process checked, such as during a deploy, for each schedule that already has a run. It looks back at most one hour (`installProcessScheduleRuntime({ catchUpMs })`, `0` turns it off).
 - Run ids are fixed per minute, so a minute never runs twice.
 - `runtime` and `providerOutput` are separate. Setting one does not set the other.
+
+### Keep run history for a limited time
+
+The KV store starts the `retention` TTL after a run finishes and a newer run of the same Schedule and source replaces it, in either order. For `startSchedule(name, { at })`, the TTL starts when the one-shot run finishes. Pending and running records do not expire. The newest run of each repeating Schedule and source stays available, and the Process Runtime can find the newest cron run without listing history keys.
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    host: 'node',
+    kv: true,
+    schedule: { retention: '7 days' },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Nitro"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { nitro } from 'nitro/vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      host: 'node',
+      kv: true,
+      schedule: { retention: '7 days' },
+    }),
+    nitro(),
+  ],
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      host: 'node',
+      kv: true,
+      schedule: { retention: '7 days' },
+    }),
+  ],
+})
+```
+:::
+::
+
+`retention` defaults to 30 days or `runtime.catchUpMs`, whichever is longer. An explicit value must be longer than zero and not shorter than `runtime.catchUpMs`, or the build fails with `SCHEDULE_RETENTION_TOO_SHORT`. A new value applies to runs whose TTL starts after the change. A custom `ScheduleKVStorage` that ignores the `ttl` option of `set()` keeps every run.
+
+When upgrading an existing shared KV store to retention, stop all old Schedule processes and writers first. Back up the KV store, start one new process and let it open the run history before starting other replicas. The first history access rebuilds the indexes and removes the old layout. Do not mix versions against the same KV prefix.
 
 ::warning
 Do not use this driver on request-scoped or serverless hosts that may stop between requests. It scans inside the Node.js process and does not create cron, systemd, or another operating-system schedule. To let the operating system start a command on the cron, see [OS timers](/docs/schedule/os-timers).
@@ -201,15 +261,17 @@ Cron uses UTC unless you set `timeZone`. The file name is the schedule name.
 | --- | --- | --- | --- |
 | `cron` | `string` | Yes | Five-field cron expression, evaluated in `timeZone`. |
 | `handler` | `ScheduleHandler` | Yes | Function called with Schedule Run Context. |
-| `manual` | `boolean` | No | Allows `vitehub schedule run` and Console invocation to run this definition outside its cron. |
+| `manual` | `boolean` | No | Set `false` to stop `vitehub schedule run`, Console invocation, and `runSchedule()` from running this definition outside its cron. Defaults to `true`. |
 | `timeZone` | `string` | No | IANA time zone of `cron`, such as `Europe/Madrid`. Defaults to `UTC`. Works on every host. |
 
-Set `manual: true` to allow runs on demand:
+For a cron that works across hosts, use numbers, `*`, `,`, `-`, and `/`, such as `0 9 * * 1-5`. The Process Runtime also accepts month and weekday names. For Schedules run by the Process Runtime, Vite checks a literal `cron` in dev and at build time. The Process Runtime checks a dynamically computed cron when it loads the Definition. Both report [`SCHEDULE_CRON_UNSUPPORTED`](/docs/schedule/diagnostics/schedule_cron_unsupported) when the parser cannot read the cron. Provider builds instead check the effective host cron, including any override. To run on the last day of a month, use days 28-31 instead of `L` and return early in the handler when tomorrow is not the 1st.
+
+Every Static Schedule Definition can run on demand. Set `manual: false` to allow only its cron:
 
 ```ts [server/schedules/daily-report.ts] fragment
 export default defineSchedule({
   cron: '0 8 * * *',
-  manual: true,
+  manual: false,
   async handler() {
     await sendDailyReport()
   },
@@ -264,7 +326,7 @@ Start a manual run in one of these ways:
 
 Manual runs never move the Process Runtime's catch-up cursor, even with a future time.
 
-Write `manual` as a literal `true` or `false` in the exported definition, with a plain or quoted key without escapes. The build does not evaluate constants, spreads, computed keys, or getters. Other forms fail with the file and line, so manual runs are never dropped in silence.
+Write `manual` as a literal `true` or `false` in the exported definition, with a plain or quoted key without escapes. The build does not evaluate constants, spreads, computed keys, or getters. Other forms fail with the file and line, so a `manual: false` is never dropped in silence.
 
 `ScheduleRunContext` has `id`, `scheduledAt`, `waitUntil`, and optional `attemptId`, `runId`, `scheduleId`, and `target` (the name of the schedule that runs).
 
@@ -290,7 +352,7 @@ export function myPackage(): Plugin & ScheduleContributingPlugin {
         await writeFile(module, [
           `import { defineSchedule } from '@vite-hub/schedule'`,
           `import { publishDue } from 'my-package/server'`,
-          `export default defineSchedule({ cron: '*/5 * * * *', manual: true, handler: () => publishDue() })`,
+          `export default defineSchedule({ cron: '*/5 * * * *', handler: () => publishDue() })`,
           '',
         ].join('\n'))
         return [{

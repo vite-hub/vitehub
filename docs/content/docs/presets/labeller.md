@@ -59,6 +59,8 @@ vitehub channels sync --stage production --channel gmail --apply
 
 Set `hideUnmanagedLabels: true` in `options` to also hide undeclared Gmail labels from the sidebar. Messages keep those labels.
 
+Set `connection: 'google'` in `options` to call Gmail through a [Connection](/docs/agents/gmail#call-gmail-through-a-connection) instead of a refresh token. Its access rule names your Agent, such as `'agent:inbox': { read: true, write: ['fetch'], approve: false }`. With a Connection, `channels sync` cannot reach Gmail from the CLI, so call `syncGmailChannel()` in the app.
+
 ## Defaults
 
 The defaults are `dryRun: true`, `minConfidence: 0.6`, `hideUnmanagedLabels: false`, `relabel: false`, and `trashEnabled: false`. Set `dryRun: false` only when you want Gmail writes. Trash needs `trashEnabled: true` and a rule or label action with `trash: true`, or a `cleanup` rule.
@@ -108,7 +110,6 @@ import inbox from '../agents/inbox'
 
 export default defineSchedule({
   cron: '0 4 * * *',
-  manual: true,
   async handler() {
     await cleanupLabeller(inbox, { apply: true })
   },
@@ -118,7 +119,7 @@ export default defineSchedule({
 For each rule, `cleanupLabeller()` searches `label:"<label>" older_than:<days>d -is:starred -in:trash` and returns the message IDs. It moves them to Trash only with `apply: true`, and `dryRun: false` and `trashEnabled: true` on the Agent. Otherwise it is a preview. `trashEnabled: false` stops every move to Trash: cleanup and the `trash` action of rules and labels.
 
 - Each run moves at most 500 messages per rule, so a large backlog takes several runs.
-- `manual: true` lets `vitehub schedule run cleanup` start a run now.
+- `vitehub schedule run cleanup` starts a run now.
 
 ## Label older mail
 

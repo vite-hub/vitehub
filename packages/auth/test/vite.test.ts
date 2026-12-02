@@ -6,12 +6,14 @@ import { fileURLToPath } from "node:url"
 import ts from "typescript"
 import { afterEach, describe, expect, it } from "vitest"
 import { createServer, mergeConfig, optimizeDeps, resolveConfig } from "vite"
+import { ownModule } from "@vite-hub/internal/build/paths"
 import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 
-import { AUTH_ABILITIES_ID, AUTH_CLIENT_ID, AUTH_DEFINITION_ID, AUTH_SERVER_ID, createAuthNitroConfig, hubAuth } from "../src/vite.ts"
+import { AUTH_ABILITIES_ID, AUTH_CLIENT_ID, AUTH_DEFINITION_ID, AUTH_SERVER_ID, createAuthNitroConfig, hubAuth, usesAuthDatabase } from "../src/vite.ts"
 
 const tempDirs: string[] = []
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
+const clientRequestPlugin = ownModule(import.meta.url, "runtime/client-request-plugin")
 const RESOLVED_AUTH_ABILITIES_ID = "\0virtual:vitehub/auth/abilities"
 const RESOLVED_AUTH_CLIENT_ID = "\0virtual:vitehub/auth/client"
 
@@ -150,7 +152,7 @@ describe("hubAuth", () => {
 
     expect(resolveAuthServer(plugin)).toBe(`\0${AUTH_SERVER_ID}`)
     expect(loadAuthServer(plugin)).toContain(`export * from "@vite-hub/auth/server"`)
-    expect(loadAuthServer(plugin)).toContain(`export { createAuthAccessHandler, findVerifiedAuthUserId } from "@vite-hub/auth/internal/server"`)
+    expect(loadAuthServer(plugin)).toContain(`export { createAuthAccessHandler, findVerifiedAuthUserId, sendSessionCookies } from "@vite-hub/auth/internal/server"`)
     expect(loadAuthServer(plugin)).not.toContain(`export * from "@vite-hub/auth/internal/server"`)
     expect(loadAuthServer(plugin)).toContain(`export { default } from "@vite-hub/auth/server"`)
     await expect(readFile(join(root, ".vitehub", "types", "auth-server.d.ts"), "utf8")).resolves.toContain("declare module \"#vitehub/auth/server\"")
@@ -592,7 +594,7 @@ describe("hubAuth", () => {
     const nitro = (resolved as typeof resolved & { nitro: { cloudflare: { wrangler: { secrets: { required: string[] } } }, handlers: unknown[], plugins: string[] } }).nitro
 
     expect(nitro.cloudflare.wrangler.secrets.required).toEqual(["VITEHUB_TOKEN"])
-    expect(nitro.plugins).toEqual(["/app/plugin.ts"])
+    expect(nitro.plugins).toEqual([clientRequestPlugin, "/app/plugin.ts"])
     expect(createAuthNitroConfig(hubAuth(), { nitro: inlineConfig.nitro, projectRoot: root })).toEqual(nitro)
     expect(nitro.handlers).toEqual([middleware, { handler: resolve(root, ".vitehub/auth/route.ts"), lazy: true, route: "/api/auth/**" }])
     expect(resolved.server.watch?.ignored).toEqual(["**/dist/**", "**/.vitehub/**"])
@@ -606,7 +608,7 @@ describe("hubAuth", () => {
     const middleware = { handler: "/app/middleware.ts", middleware: true, route: "/**" }
     const nitro = { handlers: [middleware], plugins: ["/app/plugin.ts"] }
     const composed = createAuthNitroConfig(hubAuth(), { nitro, projectRoot: root })
-    expect(composed).toMatchObject({ handlers: [middleware, { handler: resolve(root, ".vitehub/auth/route.ts"), route: "/api/auth/**" }], plugins: ["/app/plugin.ts"] })
+    expect(composed).toMatchObject({ handlers: [middleware, { handler: resolve(root, ".vitehub/auth/route.ts"), route: "/api/auth/**" }], plugins: [clientRequestPlugin, "/app/plugin.ts"] })
     expect(nitro).toEqual({ handlers: [middleware], plugins: ["/app/plugin.ts"] })
     const repeated = createAuthNitroConfig(hubAuth(), { nitro: composed, projectRoot: root })
     expect(repeated).toEqual(composed)
@@ -778,6 +780,24 @@ describe("Auth tables in the app Database", () => {
     const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
     return await collectDatabaseContributions([plugin], { projectRoot: root, root, rootDir: root })
   }
+
+  it("fails the config of an app that sets database: false with authDatabase()", async () => {
+    const root = await createTempProject()
+    await writeAuthDatabase(root, "authDatabase()")
+    expect(usesAuthDatabase({ projectRoot: root })).toBe(true)
+    const plugin = hubAuth(undefined, { databaseDisabled: true, importBase: "vite-hub/auth" })
+    await expect(resolveConfig({ configFile: false, plugins: [plugin], root }, "build")).rejects.toMatchObject({
+      code: "AUTH_DATABASE_DISABLED",
+      message: expect.stringContaining("server/auth.ts keeps users in the app Database with `authDatabase()`, but `vitehub()` sets `database: false`."),
+    })
+  })
+
+  it("keeps the config of an app that sets database: false without authDatabase()", async () => {
+    const root = await createTempProject()
+    await writeAuth(root, "server/auth.ts", ["  database: 'memory',"])
+    expect(usesAuthDatabase({ projectRoot: root })).toBe(false)
+    await expect(resolveConfig({ configFile: false, plugins: [hubAuth(undefined, { databaseDisabled: true })], root }, "build")).resolves.toBeDefined()
+  })
 
   it("adds the Better Auth tables to the implicit default Database", async () => {
     const root = await createTempProject()

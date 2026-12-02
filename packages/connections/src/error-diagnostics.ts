@@ -56,14 +56,15 @@ const codes = {
     fix: "Pass the required parameters, and send a `fetch()` body as a string, for example `JSON.stringify(body)`.",
   },
   CONNECTIONS_NEEDS_RECONNECT: {
-    why: ({ apiKey, connection, problem }: { apiKey?: boolean, connection: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" }): string => {
+    why: ({ apiKey, connection, message, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
       if (apiKey) return `The API key of Connection "${connection}" must be set again.`
+      if (problem === "unauthorized") return `The provider rejected a new access token of Connection "${connection}" with 401${message ? `: ${message}` : ""}. The grant behind the token is no longer valid. ${connect(connection)}`
       if (problem === "approval") return `Connection "${connection}" must be connected again before requesting approval.`
       if (problem === "mutation") return `Connection "${connection}" has an unconfirmed token mutation. Confirm the provider outcome and repair its mutation lease before connecting again.`
       if (problem === "refresh-token") return `Connection "${connection}" has no refresh token. Connect it again.`
       return `Connection "${connection}" must be connected again. ${connect(connection)}`
     },
-    fix: ({ apiKey, connection, problem }: { apiKey?: boolean, connection: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" }): string => {
+    fix: ({ apiKey, connection, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
       if (problem === "mutation") return `Check at the provider if the last token change of Connection "${connection}" completed. Then remove the mutation lease of "${connection}" from the Connections store, for example its row in \`vitehub_connection_refresh_leases\`. Then run \`vitehub connections connect ${arg(connection)}\`.`
       if (apiKey) return `Run \`vitehub connections set-key ${arg(connection)}\` to replace the key.`
       return `Run \`vitehub connections connect ${arg(connection)}\`, and follow the setup notes of the Connection, if it has them.`
@@ -136,10 +137,15 @@ const codes = {
       if (problem === "path") return "Connections basePath must be a pathname without a query or fragment."
       return "Connections basePath must include a route segment."
     },
-    fix: "Set `basePath` to a pathname such as `/_vitehub/connections`, each `activityRetention` limit to a positive integer, and `connections.database` to the name of a Database, such as `default`.",
+    fix: ({ problem }: { problem: "activity-retention" | "database" | "path" | "segment" | "slash" | "type" }): string => {
+      if (problem === "database") return "Set `connections.database` to the name of a Database that the app defines, such as `\"default\"`."
+      if (problem === "activity-retention") return "Set `maxAgeMs` and `maxRecords` of `activityRetention` to positive integers, such as `activityRetention: { maxAgeMs: 1_209_600_000, maxRecords: 10_000 }`, or set `activityRetention: false` to keep all activity."
+      return "Set `basePath` to a pathname with a route segment and no query or fragment, such as `\"/_vitehub/connections\"`."
+    },
   },
   CONNECTIONS_INVALID_DEFINITION: {
-    why: ({ bucket, connection, problem, provider }: { bucket?: string, connection?: string, problem: "client-id" | "definition" | "instance" | "registration" | "request-bucket" | "revocation" | "verify-result", provider?: string }): string => {
+    why: ({ bucket, connection, problem, provider, variable }: { bucket?: string, connection?: string, problem: "client-id" | "definition" | "instance" | "not-configured" | "registration" | "request-bucket" | "revocation" | "verify-result", provider?: string, variable?: string }): string => {
+      if (problem === "not-configured") return `Provider "${provider}" is not configured: \`${variable}\` has no value. Set it in Server Env, or pass the value to \`${provider}()\`.`
       if (problem === "request-bucket") return `Connections that share request bucket "${bucket}" use different rate intervals.`
       if (problem === "client-id") return `Provider "${provider}" has no client id.`
       if (problem === "instance") return `The Connection Definition of instance "${connection}" is invalid.`
@@ -182,16 +188,22 @@ const codes = {
     fix: "Reconnect the Connection. If the error stays, check that one app version writes the Connections tables.",
   },
   CONNECTIONS_NOT_CONFIGURED: {
-    why: ({ missing }: { missing: "bridge-revision" | "chatgpt-runtime" | "database" | "key" | "leases" | "revisions" | "rotation" }): string => {
+    why: ({ missing }: { missing: "bridge-revision" | "chatgpt-runtime" | "database" | "invalid-key" | "key" | "leases" | "revisions" | "rotation" }): string => {
       if (missing === "chatgpt-runtime") return "This Connections runtime does not support ChatGPT plan usage or credential transfer."
       if (missing === "bridge-revision") return "Connection revocation requires the Env Bridge to provide the leased token revision."
-      if (missing === "key") return "Connections need VITEHUB_CONNECTIONS_KEY, or VITEHUB_CONNECTIONS_KEYS as a comma list with the current key first. Each key is 32 random bytes as base64 or hex. Create one with `openssl rand -base64 32`."
-      if (missing === "database") return "Connections need the ViteHub Database. Enable `database` in vitehub(), or call setConnectionsRuntime() with a store."
-      if (missing === "rotation") return "The Connection store cannot re-encrypt stored tokens. Use createDatabaseConnectionStore() or add rotate() to the store."
+      if (missing === "key") return "Connections have no encryption key in `VITEHUB_CONNECTIONS_KEY` or `VITEHUB_CONNECTIONS_KEYS`."
+      if (missing === "invalid-key") return "An entry in `VITEHUB_CONNECTIONS_KEY` or `VITEHUB_CONNECTIONS_KEYS` does not decode to 32 bytes."
+      if (missing === "database") return "Connections have no Database."
+      if (missing === "rotation") return "The Connection store cannot re-encrypt stored tokens."
       if (missing === "leases") return "The Connection store must provide atomic token mutation leases."
       return "The Connection secret store must return token revisions."
     },
-    fix: "Set `VITEHUB_CONNECTIONS_KEY` and enable `database` in `vitehub()`, or pass a runtime from `createConnectionsRuntime()` with a complete store to `setConnectionsRuntime()`.",
+    fix: ({ missing }: { missing: string }): string => {
+      if (missing === "key") return "Add `VITEHUB_CONNECTIONS_KEY=<key>` to `.env` (create the key with `openssl rand -base64 32`) and restart the server. On a host, set it as a secret."
+      if (missing === "invalid-key") return "Correct the invalid entry in the configured variable. Each key must encode 32 bytes as base64 or hex. Keep the keys that decrypt stored tokens, then restart the server."
+      if (missing === "database") return "Build the app with `vitehub()` or `vite-hub/nuxt`, which turn on `database` for Connections, or call `setConnectionsRuntime({ definitions, store })` with a custom store."
+      return "Use the default Database-backed Connections runtime, or call `setConnectionsRuntime({ definitions, store })` with a store that supports the operation."
+    },
   },
   CONNECTIONS_NOT_FOUND: {
     why: ({ connection }: { connection: string }): string => `No Connection Definition was discovered for "${connection}".`,
@@ -254,7 +266,7 @@ const codes = {
     why: ({ problem }: { problem: "cross-site" | "origin" }): string => problem === "cross-site"
       ? "The browser marked this request as cross-site."
       : "The browser origin does not match the origin that the server sees.",
-    fix: "Behind a TLS-terminating proxy, set vitehub({ publicUrl }) to the public https origin, or make the server trust X-Forwarded-Proto and X-Forwarded-Host. Otherwise, send the request from the app origin.",
+    fix: "Behind a TLS-terminating proxy, set vitehub({ publicUrl }) or the VITEHUB_PUBLIC_URL server variable to the public https origin, or make the server trust X-Forwarded-Proto and X-Forwarded-Host. Otherwise, send the request from the app origin.",
   },
   CONNECTIONS_REQUEST_FAILED: {
     why: "The Connections request failed.",
@@ -297,7 +309,7 @@ const codes = {
   },
   CONNECTIONS_CLI_SERVER_UNREACHABLE: {
     why: ({ problem }: { problem: string }): string => problem,
-    fix: "Start the development server with `vite dev`, or pass `--url <origin>` of an app that uses Connections. A retry helps when the server was restarting.",
+    fix: "Start the dev server of the app (`nuxt dev` or `vite dev`), or pass `--url <origin>` of an app that uses Connections. A retry helps when the server was restarting.",
   },
   CONNECTIONS_CLI_TRANSPORT_INSECURE: {
     why: ({ problem }: { problem: string }): string => problem,

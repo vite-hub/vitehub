@@ -6,7 +6,7 @@ navigation.group: Parts
 icon: i-lucide-code
 ---
 
-`CodeBlock` shows code, terminal output, logs, and diffs. It has a header with a title and actions, optional line numbers and wrapping, and line variants for diffs and highlights. The parts match the names, props, and `data-slot` attributes of the [shadcn/ui Code Block](https://ui.shadcn.com/docs/components/code-block).
+`CodeBlock` shows code, terminal output, logs, and diffs. It has a header with a title and actions, optional line numbers and wrapping, and line kinds for diffs and highlights. The parts match the names, props, and `data-slot` attributes of the [shadcn/ui Code Block](https://ui.shadcn.com/docs/components/code-block).
 
 Syntax highlighting with [Shiki](https://shiki.style) is optional and lives in a separate composable, `useHighlightedCode()`, so a plain block stays small.
 
@@ -66,7 +66,7 @@ CodeBlock
 └── CodeBlockFooter
 ```
 
-`CodeBlockContent` takes plain text or `CodeBlockLine` parts. Use lines for line variants or highlighted tokens.
+`CodeBlockContent` takes plain text or `CodeBlockLine` parts. Use lines for line kinds or highlighted tokens.
 
 ## Features
 
@@ -163,14 +163,14 @@ Long lines scroll by default. Add `wrap` to wrap them, for example for tool outp
 
 ## Highlighted Lines
 
-Render each line as a `CodeBlockLine` and set `variant="highlighted"` on the lines to call out.
+Render each line as a `CodeBlockLine` and set `kind="highlighted"` on the lines to call out.
 
 ::example{name="CodeBlockHighlightedLinesExample" height=15}
 ::
 
 ## Diff
 
-Set `variant="added"` or `variant="removed"` on a `CodeBlockLine` to add a plus or minus marker. For a patch, split it into lines and read the variant from the first character.
+Set `kind="added"` or `kind="removed"` on a `CodeBlockLine` to add a plus or minus marker. For a patch, split it into lines and read the kind from the first character.
 
 ::example{name="CodeBlockDiffExample" height=12}
 ::
@@ -221,9 +221,9 @@ Use `size="sm"`, with tighter padding and smaller text, for tool and [Trace](#tr
 ::example{name="CodeBlockSizeExample" height=18}
 ::
 
-## Destructive
+## Error
 
-Use `variant="destructive"` for errors and failed output.
+Use `tone="error"` for errors and failed output.
 
 ::example{name="CodeBlockDestructiveExample" height=10}
 ::
@@ -304,10 +304,10 @@ Holds the header, content, and footer. Renders a `div` with `data-slot="code-blo
 
 #### Props
 
-| Prop      | Type                         | Default     | Description                                                   |
-| --------- | ---------------------------- | ----------- | ------------------------------------------------------------- |
-| `variant` | `"default" \| "destructive"` | `"default"` | The tone of the block.                                        |
-| `size`    | `"default" \| "sm"`          | `"default"` | `"sm"` has tighter padding and smaller code, for tool output. |
+| Prop   | Type                     | Default     | Description                                                   |
+| ------ | ------------------------ | ----------- | ------------------------------------------------------------- |
+| `tone` | `"neutral" \| "error"`   | `"neutral"` | The tone of the block.                                        |
+| `size` | `"sm" \| "md"`           | `"md"`      | `"sm"` has tighter padding and smaller code, for tool output. |
 
 ### CodeBlockHeader
 
@@ -323,13 +323,22 @@ Buttons at the end of the header. As a direct child of `CodeBlock`, it floats ov
 
 ### CodeBlockCopyButton
 
-A ghost `xs` Nuxt UI `UButton` that copies `value` to the clipboard. Other attributes go to the button.
+A [`CopyButton`](/docs/ui/copy-button) with `size="xs"` that copies `value` to the clipboard. It takes the props, events, and slots of `CopyButton`. Other attributes go to the button.
 
 #### Props
 
-| Prop    | Type     | Default  | Description       |
-| ------- | -------- | -------- | ----------------- |
-| `value` | `string` | Required | The text to copy. |
+| Prop          | Type                                          | Default         | Description                                                   |
+| ------------- | --------------------------------------------- | --------------- | ------------------------------------------------------------- |
+| `value`       | `string \| (() => string \| Promise<string>)` | Required        | The text to copy, or a function that returns it.              |
+| `label`       | `string`                                      |                 | A visible label. Without one, the button shows only the icon. |
+| `copyLabel`   | `string`                                      | `"Copy"`        | The accessible name of a button without a label.              |
+| `copiedLabel` | `string`                                      | `"Copied"`      | The label and the announcement after a copy.                  |
+| `failedLabel` | `string`                                      | `"Copy failed"` | The announcement when the browser blocks the clipboard.       |
+| `variant`     | `"ghost" \| "outline" \| "solid"`             | `"ghost"`       | The button variant.                                           |
+| `size`        | `"xs" \| "sm" \| "md"`                        | `"xs"`          | The button size.                                              |
+| `duration`    | `number`                                      | `2000`          | How long, in ms, the check shows after a copy.                |
+| `preload`     | `boolean`                                     | `false`         | Call a function `value` on pointer enter and on focus.        |
+| `disabled`    | `boolean`                                     | `false`         | Disables the button.                                          |
 
 ### CodeBlockContent
 
@@ -349,9 +358,9 @@ One line of code.
 
 #### Props
 
-| Prop      | Type                                                 | Default     | Description            |
-| --------- | ---------------------------------------------------- | ----------- | ---------------------- |
-| `variant` | `"default" \| "added" \| "removed" \| "highlighted"` | `"default"` | The state of the line. |
+| Prop   | Type                                     | Default | Description                                  |
+| ------ | ---------------------------------------- | ------- | -------------------------------------------- |
+| `kind` | `"added" \| "removed" \| "highlighted"` |         | The state of the line. Without it, the line is plain. |
 
 ### CodeBlockFooter
 

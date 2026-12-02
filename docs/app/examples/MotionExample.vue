@@ -14,7 +14,9 @@ function toggle() {
   <div class="flex flex-wrap items-center gap-4">
     <UButton variant="outline" @click="toggle">
       <template #leading>
-        <SwapIcon :name="saved ? 'i-lucide-check' : 'i-lucide-bookmark'" :enter="saved ? 'draw' : undefined" />
+        <SwapIcon :name="saved ? 'i-lucide-check' : 'i-lucide-bookmark'" :enter="saved ? 'draw' : undefined" v-slot="{ name }">
+          <UIcon :name="name" />
+        </SwapIcon>
       </template>
       Save
     </UButton>

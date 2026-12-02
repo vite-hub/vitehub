@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -51,6 +51,12 @@ describe("Agent default exports", () => {
   ])("accepts %s", async (_label, name, source) => {
     const handler = await agentFile(name, source)
 
+    await expect(assertAgentDefaultExport({ handler, name: "support" })).resolves.toBeUndefined()
+  })
+
+  it("accepts a runtime default before Nuxt generates its tsconfig", async () => {
+    const handler = await agentFile("support.ts", "export default {}\n")
+    await writeFile(join(dirname(handler), "tsconfig.json"), '{"extends":"./.nuxt/tsconfig.json"}')
     await expect(assertAgentDefaultExport({ handler, name: "support" })).resolves.toBeUndefined()
   })
 

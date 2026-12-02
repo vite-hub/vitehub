@@ -11,10 +11,12 @@ vi.mock("advocaat", () => {
 
 describe("ask Driver without advocaat", () => {
   it("explains how to install the optional peer", async () => {
+    vi.stubEnv("TYPESAFE_API_KEY", "ts-key")
     await expect(askJev({}, "Win money", { spam: ask.if("Is it spam?") })).rejects.toMatchObject({
       code: "GATEWAYS_R0006",
       message: "[vitehub] TypeSafe Jev requests require the advocaat package. Install it with: pnpm add advocaat",
     })
+    vi.unstubAllEnvs()
   })
 })
 

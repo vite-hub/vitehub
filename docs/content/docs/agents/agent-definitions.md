@@ -27,7 +27,7 @@ export default defineAgent({
 })
 ```
 
-Set up [model credentials](/docs/agents/agent-drivers#use-a-model-backed-driver) first, or follow [First Agent](/docs/getting-started/first-agent) for a result without a model or API key.
+Set up [model credentials](/docs/agents/agent-drivers#use-a-model-backed-driver) first, or follow [First Agent](/docs/getting-started/first-agent) for a result without a model or API key. To run this model Agent in dev and tests with no AI key, see [Run Agents with no AI key](/docs/agents/no-ai-key).
 
 The Driver runs the Agent with a model, your own `run` function, typed `ask` questions, or a coding provider from `codexDriver()` or `claudeCodeDriver()` in `vite-hub/agent`. Provider Drivers default to `permissions: 'ask'`, so provider actions ask for approval. [Agent Drivers](/docs/agents/agent-drivers) explains setup and options such as `codexDriver({ model: 'gpt-5.5' })`.
 
@@ -216,7 +216,7 @@ Agent turns are durable with OpenWorkflow (the default on Node and Docker) or Cl
 | `invoker` | Configures Agent Invoker profiles and resolution. |
 | `runtime` | Selects inline or Workflow-backed hosted execution. |
 | `invocations` | Selects the [Invocation journal](/docs/agents/invocation-storage) and its storage policy. |
-| `hooks` | Observes input, completion, failure, Capability lifecycle, or hook execution. Finish and error hooks act on the Channel message through [`event.message`](/docs/agents/channels#act-on-the-channel-message-in-hooks). |
+| `hooks` | Observes input, completion, failure, Capability lifecycle, or hook execution. Finish and error hooks act on the Channel message through [`event.message`](/docs/agents/channel-hooks#act-on-the-channel-message-in-hooks). |
 | `runEvents` | Publishes application-owned progress for an invocation with a stable run id. |
 | `name`, `description`, `version` | Explicit discovery and inspection metadata. |
 | `cli.capabilities` | Turns Capability-contributed CLI commands on or off. |

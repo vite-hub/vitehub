@@ -17,6 +17,7 @@ import { chromium } from "playwright-core"
 import { createServer } from "vite"
 
 import { vitehubTheme } from "../../src/theme.ts"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const root = fileURLToPath(new URL("./motion/", import.meta.url))
 const repo = fileURLToPath(new URL("../../../../", import.meta.url))
@@ -27,7 +28,7 @@ if (shots) mkdirSync(shots, { recursive: true })
 const server = await createServer({
   configFile: false,
   logLevel: "warn",
-  plugins: [vue(), nuxtUI({ autoImport: false, colorMode: false, components: false, dts: false, router: false, ui: vitehubTheme })],
+  plugins: [registrySourceStyles(), vue(), nuxtUI({ autoImport: false, colorMode: false, components: false, dts: false, router: false, ui: vitehubTheme })],
   resolve: { alias: [{ find: /^@iconify\/vue$/, replacement: nuxtUIRequire.resolve("@iconify/vue") }] },
   root,
   server: { host: "127.0.0.1", port: 0, fs: { allow: [repo] } },

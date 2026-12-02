@@ -7,7 +7,7 @@ navigation.group: Use the Console
 icon: i-lucide-layout-list
 ---
 
-The Console shows a section for each primitive that your app installs and that [`authorize`](/docs/console/access) allows for you: Auth, Env, Agents, Skills, Served skills, Channels, Usage, MCP client, Logs, Content, Comments, Blob, Databases, Email, KV, Cache, Rate Limits, Sandbox Tasks, Workspaces, Workflows, Queues and Schedules.
+The Console shows a section for each primitive that your app installs and that [`authorize`](/docs/console/access) allows for you: Auth, Env, Agents, Skills, Served skills, Channels, Usage, MCP client, Logs, Content, Comments, Blob, Databases, Email, KV, Cache, Rate limits, Sandbox tasks, Workspaces, Workflows, Queues and Schedules.
 
 [Agents in the Console](/docs/console/agents) covers Agents, Skills and Usage, and [MCP client](/docs/console/mcp-client) covers its section.
 
@@ -20,7 +20,7 @@ The Console shows a section for each primitive that your app installs and that [
 | **Cache** | Keys, tags and values when the app sets `cache`. | Deletes cached entries with `cache.delete`; `cache:read` only lists and reads. |
 | **Blob** | Object metadata per store, 100 objects first and 250 per request, with an optional pathname prefix. Objects under `_vitehub/`, such as Workspace history and Console attachments, stay hidden until you select **Show ViteHub files**. | Uploads up to 8 MiB and deletes. Object contents and provider URLs never reach the Console. |
 | **Databases** | Found Definitions, with their source, definition mode and table names. | Nothing. It never connects to a database. |
-| **Rate Limits** | Policies. | Reads or resets the counter of a key that you enter. |
+| **Rate limits** | Policies. | Reads or resets the counter of a key that you enter. |
 
 KV inspection calls the store's paginated `list`, `get` and `has`, and Blob inspection only `list`, so both can count as provider operations.
 
@@ -28,8 +28,8 @@ KV inspection calls the store's paginated `list`, `get` and `has`, and Blob insp
 
 | Section | Shows | Changes |
 | --- | --- | --- |
-| **Schedules** | Schedule Definitions with their cron expression and time zone. | Runs a Definition that sets `manual: true`, when [`invoke`](/docs/console/agents#start-agent-invocations) is on. |
-| **Sandbox Tasks**, **Workspaces**, **Workflows**, **Queues** | Definitions and their source. | Nothing. They start no runtime resources. |
+| **Schedules** | Schedule Definitions with their cron expression and time zone. | Runs a Static Definition that does not set `manual: false`, when [`invoke`](/docs/console/agents#start-agent-invocations) is on. |
+| **Sandbox tasks**, **Workspaces**, **Workflows**, **Queues** | Definitions and their source. | Nothing. They start no runtime resources. |
 | **Logs** | [Evlog logs](/docs/logs) in Explorer and Stream, with the selected event in the right inspector. | Nothing. `pnpm vitehub logs list --level error --json` reads the same data through `logs.list`. |
 
 None of these use the Agent journal. Workflow and Queue show no run or message history, because ViteHub has no provider-independent contract for it yet. To run Schedules or list their runs, locally or with `--url`, use [`vitehub schedule`](/docs/cli/primitives#run-and-inspect-schedules).
@@ -40,7 +40,7 @@ None of these use the Agent journal. Workflow and Queue show no run or message h
 | --- | --- | --- |
 | **Content** | `server/content.ts` defines document collections. | [Saves drafts, publishes and restores revisions](/docs/content/console), as `content.can()` allows each user. |
 | **Comments** | The app turns on [Comments](/docs/comments/configure#turn-comments-on-in-a-vitehub-app). | Lists the threads that people left on the app's pages. |
-| **Channels** | The app has Agents. | Lists your Agents' Channels and threads, and each conversation with its attachments and runs, which you can [export](/docs/agents/channels#see-and-export-a-conversation) as Markdown or JSON. |
+| **Channels** | The app has Agents. | Lists your Agents' Channels and threads, and each conversation with its attachments and runs, which you can [export](/docs/agents/channel-conversations#see-and-export-a-conversation) as Markdown or JSON. |
 | **Served skills** | The app has `server/skills.ts`. | Lists the [Agent Skills that the app serves](/docs/console/skills#turn-skills-on-and-off), with a switch for each. |
 | **Site access** | The app has [Auth](/docs/auth). | [Signs browsers in](/docs/console/site-access) to the app for you. |
 
@@ -60,7 +60,8 @@ An app with [`connections`](/docs/connections) has a **Connections** section. It
 | Operation | Kind | Use |
 | --- | --- | --- |
 | `connections.list` | read | List the Connections. |
-| `connections.connect` | write | Return the provider URL of a new sign-in, valid for 10 minutes. |
+| `connections.connect` | write | Start a sign-in or return your existing usable link. The app accepts the link once, for up to 10 minutes. |
+| `connections.pending-sign-in` | read | After a timeout, use MCP `read_operation` to recover your existing usable link without another approval. If it returns `null`, start a new sign-in with `connections.connect`, which still needs MCP write confirmation. |
 | `connections.revoke` | destructive | Revoke the grant of a Connection. |
 
 - The callback of a Console sign-in needs no app session and no `state` cookie, because the Console page and the app have different origins. The signed call that started it checked you, and the `state` works once, for 10 minutes.

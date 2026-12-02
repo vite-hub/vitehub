@@ -1,6 +1,6 @@
 ---
 title: Browser configuration
-description: Set the Browser Run binding, the session engine, and remote local development.
+description: Set the Browser Run binding, the session engine, remote local development, and the driver environment variables.
 navigation.title: Configure
 navigation.order: 3
 icon: i-lucide-sliders-horizontal
@@ -8,7 +8,7 @@ icon: i-lucide-sliders-horizontal
 
 ## Configuration
 
-A file in `server/browsers/` turns on Cloudflare Browser Run, so you do not add a `browser` option. Pass an object only to change the binding or engine, or to use the hosted service locally.
+A file in `server/browsers/` turns on Browser, so you do not add a `browser` option. The host picks the driver, see [Hosts](/docs/browser/hosts#drivers). The `binding`, `engine`, and `remote` options apply to Cloudflare Browser Run. Pass an object only to change the binding or engine, or to use the hosted service locally.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -71,7 +71,17 @@ export default defineConfig({
 | --- | --- | --- | --- |
 | `binding` | `string` | `'BROWSER'` | Browser Run binding name. Must be a valid binding identifier. |
 | `engine` | `'kitesurf' \| 'chromium'` | `'kitesurf'` | Session engine for `browser.open()`. `'chromium'` uses a persistent Chromium session. |
-| `remote` | `boolean` | `false` | Use the hosted Browser Run service in local Wrangler development. |
+| `remote` | `boolean` | `false` | Use hosted Browser Run in local development. The Miniflare runner requires this option; use the Node runner for local Chromium. |
+
+## Environment variables
+
+These variables configure the driver at runtime on Node, Docker, Vercel, and in dev. Cloudflare reads none of them.
+
+| Variable | Hosts | Description |
+| --- | --- | --- |
+| `BROWSER_CDP_URL` | Node, Vercel, dev | A remote Chromium. Required on Vercel. On Node, it wins over local Chromium. |
+| `BROWSER_EXECUTABLE_PATH` | Node, dev | The Chromium binary. Without it, ViteHub finds one. |
+| `BROWSER_SANDBOX` | Node, dev | `false` runs local Chromium without its sandbox. Use it only on a trusted host. |
 
 `browser: false` disables Browser Provider Output. Without `vite-hub`, pass the same options to `hubBrowser()` from `@vite-hub/browser/vite`.
 
@@ -136,6 +146,27 @@ export default defineConfig({
 With Browser on, the Cloudflare build adds a `browser` binding to the generated Wrangler configuration, turns on `nodeCompat`, and keeps `cloudflare:workers` external. A `browser` binding that you set in `nitro.cloudflare.wrangler` is replaced by the one from these options.
 
 ViteHub finds Browser Definitions in `server/browsers/` and in files that end in `.browser.ts`. It writes their names to `.vitehub/types/browser.d.ts`, so `runBrowser()` checks the name and the input type of each Definition.
+
+## Develop locally
+
+When `vite dev` or `nuxt dev` runs on Node.js, there is no native Browser Run binding. If a Browser Definition or action needs that binding, it fails with `BROWSER_BINDING_MISSING`. To preview the Worker locally, build the app and start Wrangler from the app root:
+
+```bash [Terminal]
+pnpm build
+pnpm wrangler dev
+```
+
+Use your app's build command (`pnpm nuxt build` for Nuxt if there is no build script). Wrangler follows Nitro's generated config redirect and reads `.dev.vars` or `.env` from the app root.
+
+By default, `wrangler dev` uses local Chrome for both engines. On the first session, Wrangler may need to download Chrome and print `Downloading browser...`. With the default `kitesurf` engine, that download can outlast the 30-second attachment deadline and cause `BROWSER_ATTACH_TIMEOUT`. If so, send the request again after Wrangler prints `downloaded browser`. With `engine: 'chromium'`, the download happens during session acquisition, before the attachment timer starts.
+
+If Wrangler prints `Chrome failed to start` and `No usable sandbox!`, the host does not let Chrome start its sandbox. Wrangler may delete and download Chrome again, but retrying does not fix this failure. Check the Wrangler log even if the error code differs. A stalled `browser.open()` attachment with `kitesurf` can raise `BROWSER_ATTACH_TIMEOUT`. With `chromium`, a failure to acquire the session raises `BROWSER_PROVIDER_ERROR`. The stateless `browser.content()` action reports `BROWSER_CONTENT_FAILED` instead.
+
+Set `browser: { remote: true }` to use hosted Browser Run for untrusted pages, including URLs supplied by callers. For trusted test pages in a trusted local setup only, you can start Wrangler as shown below. This disables Chrome's sandbox with `--no-sandbox`:
+
+```bash [Terminal]
+CI=1 pnpm wrangler dev
+```
 
 ## Develop against hosted Browser Run
 

@@ -43,8 +43,8 @@ export function agentChannelEnvPlugin(options: { simulate?: boolean } = {}): Plu
         const server: EnvRuntimeConfigOptions = {}
         for (const [channel, fields] of Object.entries(channelEnv)) {
           const group: EnvRuntimeConfigOptions = {}
-          for (const [field, { names, required, secret }] of Object.entries(fields)) {
-            group[field] = env({ optional: !required, secret, source: env.source(names) })
+          for (const [field, { canonical, description, names, required, secret }] of Object.entries(fields)) {
+            group[field] = env({ description, optional: !required, secret, source: env.source(names, { canonical }) })
           }
           server[channel] = group
         }

@@ -1,5 +1,5 @@
 import { defineHandler } from "h3"
-import { db, schema } from "vite-hub/database/drizzle"
+import { db, schema } from "vite-hub/database"
 
 export default defineHandler(async () => {
   const rows = await db.select().from(schema.notes)

@@ -113,6 +113,7 @@ describe("realtime definition types", () => {
     defineRealtime({ authorize: true, document: { workspace: "docs" } })
     defineRealtime({ authorize: ({ mode }) => mode === "read", document: { workspace: "docs" } })
     defineRealtime({ authorize: ({ user }) => user?.id === "ana", document: false })
+    defineRealtime({ authorize: ({ user }) => user?.emailVerified === true, document: false })
     defineRealtime({ access: "public", document: { workspace: "docs" }, identify: () => null })
     // @ts-expect-error A definition must say who can read and write its rooms.
     defineRealtime({ document: { workspace: "docs" } })
@@ -126,5 +127,24 @@ describe("realtime definition types", () => {
     defineRealtime({ access: "public", authorize: () => true, document: false })
     // @ts-expect-error authorize() returns true to allow; a path that returns nothing would deny.
     defineRealtime({ authorize: ({ mode }) => { if (mode === "write") return true }, document: false })
+  })
+
+  it("types the authorization user from its identity source", () => {
+    defineRealtime({
+      authorize: ({ user }) => {
+        expectTypeOf(user?.image).toEqualTypeOf<string | null | undefined>()
+        expectTypeOf(user?.createdAt).toEqualTypeOf<Date | undefined>()
+        return true
+      },
+      document: false,
+    })
+    defineRealtime({
+      authorize: ({ user }) => {
+        if (user && "createdAt" in user) expectTypeOf(user.createdAt).toBeUnknown()
+        return true
+      },
+      document: false,
+      identify: () => ({ createdAt: "2026-01-01T00:00:00Z", id: "member" }),
+    })
   })
 })

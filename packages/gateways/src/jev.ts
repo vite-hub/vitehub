@@ -410,8 +410,8 @@ export async function askJev<const Q extends AskQuestions>(context: JevRequestCo
   }
   const entry = toEntry(state)
   const batches = jevQuestionBatches(entry, wire)
-  const advocaat = await loadAdvocaat()
   const options = await context.route()
+  const advocaat = await loadAdvocaat()
   const output: Record<string, unknown> = Object.create(null)
   for (const [batchIndex, batch] of batches.entries()) {
     context.abortSignal?.throwIfAborted()

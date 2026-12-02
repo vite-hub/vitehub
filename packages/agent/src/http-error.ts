@@ -16,13 +16,17 @@ function httpErrors(): WeakSet<object> {
   return scope[httpErrorsKey] ??= new WeakSet<object>()
 }
 
-/** An `AGENT_R0891` error whose status and message the Agent HTTP routes answer with as they are. */
-export type AgentHttpError = ReturnType<typeof agentHttpError>
+/** An Agent error whose status, message, and catalog code the Agent HTTP routes answer with as they are. */
+export type AgentHttpError = ReturnType<typeof withHttpStatus<ReturnType<typeof agentDiagnostics.AGENT_R0891>>>
+
+export function withHttpStatus<TError extends object>(error: TError, statusCode: number) {
+  const answered = Object.assign(error, { status: statusCode, statusCode })
+  httpErrors().add(answered)
+  return answered
+}
 
 export function agentHttpError(statusCode: number, message: string) {
-  const error = Object.assign(agentDiagnostics.AGENT_R0891({ message }), { status: statusCode, statusCode })
-  httpErrors().add(error)
-  return error
+  return withHttpStatus(agentDiagnostics.AGENT_R0891({ message }), statusCode)
 }
 
 function getHttpErrorStatusCode(error: unknown): number | undefined {
@@ -57,7 +61,10 @@ function getHttpErrorMessage(error: unknown): string {
 export function toHttpErrorResponse(error: unknown, fallbackStatus?: number): Response | undefined {
   const statusCode = getHttpErrorStatusCode(error) ?? fallbackStatus
   if (!statusCode) return
-  if (isAgentHttpError(error)) return Response.json({ error: getHttpErrorMessage(error) }, { status: statusCode })
+  if (isAgentHttpError(error)) {
+    const code = readAgentErrorProperty(error, "code")
+    return Response.json({ error: getHttpErrorMessage(error), ...(typeof code === "string" && code !== "AGENT_R0891" ? { code } : {}) }, { status: statusCode })
+  }
   const body = toAgentPublicError(error, "http")
   const retryAfter = body.details?.retryAfter
   return Response.json(body, {

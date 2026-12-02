@@ -12,46 +12,99 @@ export type KVSqlParam = string | number | null
 
 /**
  * Runs one statement and resolves its rows as objects keyed by column name. `postgresql` SQL uses `$1`, `$2`, ... and
- * `sqlite` SQL uses `?`.
+ * `sqlite` SQL uses `?`. `maxParams` is the most values that one statement can bind, for example 100 on D1.
  */
 export interface KVSqlClient {
   dialect: "postgresql" | "sqlite"
+  maxParams?: number
   query(sql: string, params: KVSqlParam[]): Promise<readonly Record<string, unknown>[]>
 }
 
 /** The databases of the app, as `@vite-hub/database/runtime/registry` exports them. */
 export type KVDatabases = Record<string, { db: object } | undefined>
 
-interface PostgresClient {
+interface PostgresJsClient {
   unsafe(sql: string, params: KVSqlParam[]): Promise<readonly Record<string, unknown>[]>
+}
+
+interface NodePostgresOrPgliteClient {
+  query(sql: string, params: KVSqlParam[]): Promise<{ rows: readonly Record<string, unknown>[] }>
 }
 
 interface LibsqlClient {
   execute(statement: { sql: string, args: KVSqlParam[] }): Promise<{ rows: readonly Record<string, unknown>[] }>
 }
 
+interface D1Client {
+  batch(statements: unknown[]): Promise<unknown>
+  prepare(sql: string): { bind(...params: KVSqlParam[]): { all(): Promise<{ results?: Record<string, unknown>[] }> } }
+}
+
+const d1MaxParams = 100
+
+const postgresConnectionUrl = Symbol.for("vitehub.database.postgres.connection-url")
+
 function hasMethod(value: unknown, name: string): boolean {
   if ((typeof value !== "object" || value === null) && typeof value !== "function") return false
   return typeof Reflect.get(value, name) === "function"
 }
 
+function isPostgresJsClient(value: unknown): value is PostgresJsClient {
+  return hasMethod(value, "unsafe")
+}
+
+function isD1Client(value: unknown): value is D1Client {
+  return hasMethod(value, "prepare") && hasMethod(value, "batch")
+}
+
+function isLibsqlClient(value: unknown): value is LibsqlClient {
+  return hasMethod(value, "execute")
+}
+
+function isNodePostgresOrPgliteClient(value: unknown): value is NodePostgresOrPgliteClient {
+  return hasMethod(value, "query")
+    && (hasMethod(value, "connect") || (hasMethod(value, "exec") && hasMethod(value, "transaction")))
+}
+
+type SqlClient =
+  | { kind: "postgres.js", client: PostgresJsClient }
+  | { kind: "d1", client: D1Client }
+  | { kind: "libsql", client: LibsqlClient }
+  | { kind: "node-postgres-or-pglite", client: NodePostgresOrPgliteClient }
+
+function sqlClient(value: unknown): SqlClient | undefined {
+  if (isPostgresJsClient(value)) return { kind: "postgres.js", client: value }
+  if (isD1Client(value)) return { kind: "d1", client: value }
+  if (isLibsqlClient(value)) return { kind: "libsql", client: value }
+  if (isNodePostgresOrPgliteClient(value)) return { kind: "node-postgres-or-pglite", client: value }
+}
+
+async function runStatement(value: unknown, database: string, sql: string, params: KVSqlParam[]): Promise<readonly Record<string, unknown>[]> {
+  const target = sqlClient(value)
+  switch (target?.kind) {
+    case "postgres.js": return await target.client.unsafe(sql, params)
+    case "d1": return (await target.client.prepare(sql).bind(...params).all()).results ?? []
+    case "libsql": return (await target.client.execute({ sql, args: params })).rows
+    case "node-postgres-or-pglite": return (await target.client.query(sql, params)).rows
+    case undefined: throw kvErrorDiagnostics.KV_DATABASE_UNAVAILABLE({ database, problem: "unsupported" })
+  }
+}
+
 /**
- * A SQL client over the Drizzle database of the app. It reads `$client` on each query, because a Postgres Database on
- * Cloudflare has a client per request.
+ * A SQL client over the Drizzle database of the app: postgres.js, node-postgres, PGlite, libSQL, or a D1 binding. The
+ * Database gives the dialect. It reads `$client` on each query, because a Postgres Database on Cloudflare has a client
+ * per request.
  */
 export function kvSqlClientFromDatabase(db: object, database: string): KVSqlClient {
   const client = (): unknown => Reflect.get(db, "$client")
-  const first = client()
-  const dialect = hasMethod(first, "unsafe") ? "postgresql" : hasMethod(first, "execute") ? "sqlite" : undefined
-  if (!dialect) throw kvErrorDiagnostics.KV_DATABASE_UNAVAILABLE({ database, problem: "unsupported" })
+  const kind = sqlClient(client())?.kind
+  if (!kind) throw kvErrorDiagnostics.KV_DATABASE_UNAVAILABLE({ database, problem: "unsupported" })
+  const isPostgresDatabase = typeof Reflect.get(db, postgresConnectionUrl) === "function"
+  const postgresql = isPostgresDatabase || kind === "postgres.js" || kind === "node-postgres-or-pglite"
   return {
-    dialect,
-    async query(sql, params) {
-      // SAFETY: The dialect check above found the method that each branch calls.
-      if (dialect === "postgresql") return await (client() as PostgresClient).unsafe(sql, params)
-      // SAFETY: As above, a libSQL client has `execute()`.
-      return (await (client() as LibsqlClient).execute({ sql, args: params })).rows
-    },
+    dialect: postgresql ? "postgresql" : "sqlite",
+    ...(kind === "d1" ? { maxParams: d1MaxParams } : {}),
+    query: (sql, params) => runStatement(client(), database, sql, params),
   }
 }
 
@@ -79,8 +132,8 @@ function decodeCursor(cursor: string | undefined): string | undefined {
 
 /**
  * KV in a table of the app's Database. Each atomic operation is one statement, so two servers that write one key at
- * the same time get one winner. Expiry uses the clock of the Database. Works on Postgres and on SQLite 3.35 or later,
- * such as libSQL.
+ * the same time get one winner. Expiry uses the clock of the Database. Works on Postgres (postgres.js, node-postgres,
+ * and PGlite) and on SQLite 3.35 or later, such as libSQL.
  */
 export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreConfig, connect: () => Promise<KVSqlClient>): KVRuntimeDriver {
   const table = kvTable
@@ -170,7 +223,9 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     if (ttl !== undefined && ttl !== null && ttl !== 0 && typeof ttl !== "number") throw kvErrorDiagnostics.KV_INVALID_TTL()
     const ms = typeof ttl === "number" && ttl !== 0 ? ttlMilliseconds(ttl) : undefined
     const row = `(?, ?, ?, ${ms === undefined ? "null" : "{now} + cast(? as bigint)"})`
-    for (const batch of chunks(items, batchRows)) {
+    const { maxParams } = await ready()
+    const perRow = ms === undefined ? 3 : 4
+    for (const batch of chunks(items, maxParams === undefined ? batchRows : Math.floor(maxParams / perRow))) {
       await query(
         `insert into ${table} (namespace, "key", value, expires_at) values ${batch.map(() => row).join(", ")}
          on conflict (namespace, "key") do update set value = excluded.value, expires_at = excluded.expires_at`,
@@ -191,7 +246,8 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     },
     async getItems(items) {
       const values = new Map<string, string>()
-      for (const batch of chunks([...new Set(items.map(item => item.key))], batchRows)) {
+      const { maxParams } = await ready()
+      for (const batch of chunks([...new Set(items.map(item => item.key))], maxParams === undefined ? batchRows : maxParams - 1)) {
         const rows = await query(
           `select "key", value from ${table} where namespace = ? and "key" in (${batch.map(() => "?").join(", ")}) and ${live}`,
           [namespace, ...batch],

@@ -11,7 +11,7 @@ describe("package.json source paths", () => {
     context.packageJson = async () => JSON.parse('{"name":"app"}')
 
     const result = await resolveEnvEntries({
-      value: env({ mode: "build", optional: true, schema: passthrough, source: env.packageJson(path) }),
+      value: env({ optional: true, schema: passthrough, source: env.packageJson(path) }),
     }, {
       context,
       exposure: "build public",

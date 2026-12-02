@@ -26,6 +26,7 @@ describe("Database error types", () => {
       | "DATABASE_D1_TOO_MANY_PARAMETERS"
       | "DATABASE_D1_VALUE_TOO_LARGE"
       | "DATABASE_DISABLED"
+      | "DATABASE_DRIVER_HOST_UNSUPPORTED"
       | "DATABASE_DRIZZLE_OPTION_REMOVED"
       | "DATABASE_DROP_FAILED"
       | "DATABASE_DROP_NOT_CONFIRMED"
@@ -33,6 +34,7 @@ describe("Database error types", () => {
       | "DATABASE_DUPLICATE_TABLE"
       | "DATABASE_EXPORT_FAILED"
       | "DATABASE_GENERATE_AMBIGUOUS_CHANGE"
+      | "DATABASE_GENERATE_SNAPSHOT_FAILED"
       | "DATABASE_IDEMPOTENCY_INVALID_OPTIONS"
       | "DATABASE_IDEMPOTENCY_IN_PROGRESS"
       | "DATABASE_INVALID_CONTRIBUTION"
@@ -40,8 +42,10 @@ describe("Database error types", () => {
       | "DATABASE_INVALID_D1_HTTP_URL"
       | "DATABASE_INVALID_DIALECT"
       | "DATABASE_INVALID_DRIVER"
+      | "DATABASE_INVALID_MIGRATIONS_SCHEMA"
       | "DATABASE_INVALID_NAME"
       | "DATABASE_INVALID_OPTIONS"
+      | "DATABASE_INVALID_POOL_SIZE"
       | "DATABASE_INVALID_RELATIONS"
       | "DATABASE_INVALID_REMOTE"
       | "DATABASE_INVALID_SCHEMA_EXPORT"
@@ -56,10 +60,16 @@ describe("Database error types", () => {
       | "DATABASE_MIGRATION_CONVERSION_FAILED"
       | "DATABASE_MIGRATION_DATA_LOSS"
       | "DATABASE_MIGRATION_FAILED"
+      | "DATABASE_MIGRATION_LEDGER_MISPLACED"
+      | "DATABASE_MIGRATION_PARTLY_APPLIED"
+      | "DATABASE_MIGRATION_SCHEMA_CONFLICT"
+      | "DATABASE_MIGRATION_SCHEMA_DENIED"
+      | "DATABASE_MIGRATION_SCHEMA_MISSING"
       | "DATABASE_MIGRATIONS_OLD_LAYOUT"
       | "DATABASE_MISSING_CONNECTION"
       | "DATABASE_MISSING_D1_HTTP_CONFIG"
       | "DATABASE_MISSING_D1_RESOURCE"
+      | "DATABASE_MISSING_HOSTED_CONNECTION"
       | "DATABASE_MIXED_DEFINITIONS"
       | "DATABASE_NAME_MISMATCH"
       | "DATABASE_NAME_REQUIRED"
@@ -84,6 +94,7 @@ describe("Database error types", () => {
       | "DATABASE_UNSUPPORTED_URL"
       | "DATABASE_URL_VARIABLE_IGNORED"
       | "DATABASE_WRANGLER_BINDING_CONFLICT"
+      | "DATABASE_WRITE_INSIDE_TRANSACTION"
     >()
   })
 
@@ -92,8 +103,8 @@ describe("Database error types", () => {
     expectTypeOf(databaseErrorDiagnostics.DATABASE_NOT_FOUND).parameter(0).toMatchTypeOf<{ database: string }>()
   })
 
-  it("returns only the migration check error from readMigrationPlan", () => {
-    expectTypeOf<Awaited<ReturnType<typeof readMigrationPlan>>[0]>().toEqualTypeOf<ResultError<"DATABASE_MIGRATION_CHECK_FAILED"> | undefined>()
+  it("returns only the migration check errors from readMigrationPlan", () => {
+    expectTypeOf<Awaited<ReturnType<typeof readMigrationPlan>>[0]>().toEqualTypeOf<ResultError<"DATABASE_MIGRATION_CHECK_FAILED" | "DATABASE_MIGRATION_LEDGER_MISPLACED" | "DATABASE_MIGRATION_SCHEMA_CONFLICT" | "DATABASE_MIGRATION_SCHEMA_DENIED" | "DATABASE_MIGRATION_SCHEMA_MISSING"> | undefined>()
   })
 
   it("keeps the raw SQL handle of the Agent capability as a plain promise", () => {

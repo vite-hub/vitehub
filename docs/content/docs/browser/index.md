@@ -2,13 +2,13 @@
 title: Browser
 layout: landing
 navigation.title: Overview
-description: Load and control web pages in a Cloudflare browser from your server code, with no browser setup in your app.
+description: Load and control web pages from server code. ViteHub picks Browser Run or Chromium for each host.
 navigation.order: 1
 icon: i-lucide-monitor
 ---
 
-::product-hero{tagline="Open web pages in a cloud browser from your server, and get back HTML, screenshots, or data." hosts="Cloudflare"}
-  :hero-figure{name="browser"}
+::product-hero{headline="Open and control web pages from server code." tagline="Get HTML with Browser Run or Chromium. Use Browser Run for one-call screenshots and PDFs." hosts="Cloudflare, Node, Docker, Vercel"}
+  :landing-demo{name="browser"}
 ::
 
 ::code-tree
@@ -109,42 +109,44 @@ export default defineConfig({
 :::
 ::
 
+## Pick it when
+
+Pick Browser to render JavaScript pages or take screenshots. Pick Sandbox to run code, or `fetch()` for static HTML.
+
 ::product-features
-  :::product-feature-item{title="One file per task" icon="i-lucide-file-code-2" to="/docs/browser/server-api#definition-api"}
-  Add a file to `server/browsers` and run it by name with `runBrowser()`.
+  :::product-feature-item{title="Run multi-step page tasks" icon="i-lucide-mouse-pointer-click" to="/docs/browser/server-api#keep-a-page-session-open"}
+  Define tasks in `server/browsers` and call `runBrowser()`. Use `browser.open()` to click and fill forms, or use Playwright for low-level control.
   :::
 
-  :::product-feature-item{title="Several steps on one page" icon="i-lucide-mouse-pointer-click" to="/docs/browser/server-api#keep-a-page-session-open"}
-  `browser.open()` keeps a page open to follow links, click, and fill forms, then closes it.
+  :::product-feature-item{title="Run one-shot page actions" icon="i-lucide-image" to="/docs/browser/server-api#browser-actions"}
+  Call `runBrowserAction()` for HTML on any driver. Markdown, links, screenshots, and PDFs need Browser Run.
   :::
 
-  :::product-feature-item{title="Quick calls without a file" icon="i-lucide-zap" to="/docs/browser/server-api#browser-actions"}
-  Get HTML, Markdown, links, a screenshot, or a PDF in one function call.
+  :::product-feature-item{title="Choose a Browser provider" icon="i-lucide-cloud-cog" to="/docs/browser/hosts#drivers"}
+  Set `browser: true` for Browser Run on Cloudflare, local Chromium on Node and Docker, or `BROWSER_CDP_URL` on Vercel.
   :::
 
-  :::product-feature-item{title="No browser setup in your app" icon="i-lucide-cloud-cog" to="/docs/browser/configure#configuration"}
-  `browser: true` adds the Cloudflare binding at build time, so routes import no Cloudflare code.
-  :::
-
-  :::product-feature-item{title="Full control when you need it" icon="i-lucide-sliders-horizontal" to="/docs/browser/server-api#low-level-sessions"}
-  Use Playwright, or run local Chromium on a trusted Node server.
-  :::
-
-  :::product-feature-item{title="Check the URLs you open" icon="i-lucide-shield-check" to="/docs/browser/limits-and-errors#production-checks"}
-  Check every URL that users send. Treat page content as untrusted.
+  :::product-feature-item{title="Check URLs and availability" icon="i-lucide-shield-alert" to="/docs/browser/limits-and-errors#production-checks"}
+  Treat pages as untrusted. Check URLs, redirects, and subresources. Check the runtime provider with `isBrowserAvailable()`.
   :::
 ::
 
-::agent-only{skill="browser"}
+## Next
+
+- [Run a browser task](/docs/browser/get-started)
+- [Read the server API](/docs/browser/server-api)
+- [Compare hosts](/docs/browser/hosts)
+
+::agent-only
 Use Browser for provider-backed browser actions that need a remote session. Browser Definitions keep provider setup out of application code and make each run explicit.
 
 Check [Hosts](https://vitehub.dev/raw/docs/browser/hosts.md) before choosing a provider.
 
-Browser Definitions currently use Cloudflare Browser Run. Keep credentials and session authority in the host configuration. Do not treat a browser screenshot or page as trusted application data without validation.
+Browser Definitions use Browser Run on Cloudflare, local Chromium on Node and in dev, and the Chromium at `BROWSER_CDP_URL` on Vercel. Use `browser.open()` for portable sessions. `browser.content(url)` works on all drivers; other quick actions need Browser Run. Keep credentials and session authority in the host configuration. Do not treat a browser screenshot or page as trusted application data without validation.
 
 Remote pages are untrusted input and may leave the allowed origin or change
 between runs. Validate URLs, extracted data, and side effects in application
 code.
 
-Prove one complete run, including session cleanup and the provider binding in generated output.
+Prove one complete run, including session cleanup. For Cloudflare, inspect the provider binding in generated output.
 ::

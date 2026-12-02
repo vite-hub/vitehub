@@ -1,6 +1,6 @@
 import type { Plugin } from "vite"
 
-import { renderChannelSimulatorPage } from "../../packages/agent/src/internal/channel-simulator/page.ts"
+import { isSimulatorPlatform, renderSimulatorPage } from "../../packages/channels/src/simulator.ts"
 import type { ConsoleRpcResult } from "../../packages/vite-hub/src/console/runtime/rpc.ts"
 
 const simulated = { durable: false, maxMessages: 100, mode: "provider-window", transcripts: false, ttlMs: 604_800_000 }
@@ -61,14 +61,17 @@ export function channelSimulatorPages(): Plugin {
       server.middlewares.use((request, response, next) => {
         const path = request.url?.split("?")[0]
         const entry = channels.find(candidate => candidate.simulator === path)
-        if (request.method !== "GET" || !entry?.simulator) {
+        const platform = entry?.provider
+        if (request.method !== "GET" || !entry?.simulator || !platform || !isSimulatorPlatform(platform)) {
           next()
           return
         }
-        const links = channels.flatMap(candidate => candidate.agent === entry.agent && candidate.simulator ? [{ id: candidate.channel, kind: candidate.provider, route: candidate.simulator }] : [])
+        const links = channels.flatMap(candidate => candidate.agent === entry.agent && candidate.simulator && isSimulatorPlatform(candidate.provider)
+          ? [{ current: candidate === entry, href: candidate.simulator, name: candidate.channel === candidate.provider ? undefined : candidate.channel, platform: candidate.provider }]
+          : [])
         response.setHeader("cache-control", "no-store")
         response.setHeader("content-type", "text/html; charset=utf-8")
-        response.end(renderChannelSimulatorPage(entry.provider, { agent: entry.agent, channel: entry.channel, channels: links, route: entry.simulator }))
+        response.end(renderSimulatorPage({ agent: entry.agent, links, platform, route: entry.simulator }))
       })
     },
   }

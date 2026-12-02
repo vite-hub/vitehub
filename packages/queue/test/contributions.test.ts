@@ -88,7 +88,7 @@ describe("contributed Queue Definitions", () => {
     setQueueRuntimeRegistry(generated)
     startLocalQueue(queueConfig)
 
-    const queue = await dynamicQueue.use(queueName)
+    const queue = dynamicQueue.use(queueName)
     const sentAt = Date.now()
     const [error, sent] = await queue.send({ id: "hook_1", revision: 1 }, { delay: "300ms" })
     expect(error).toBeUndefined()

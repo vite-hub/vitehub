@@ -25,3 +25,10 @@ it("tells the developer to change the defineChoices() option", () => {
     fix: expect.stringContaining("`defineChoices()`"),
   }))
 })
+
+it("gives the keyless warning a fix and its own docs page", () => {
+  const warning = choicesDiagnostics.DECISIONS_KEYLESS_WORD_MATCH({ reason: "Gateway \"typesafe\" needs an API key." })
+  expect(warning.message).toMatch(/^\[vitehub\] Gateway "typesafe" needs an API key\. .*word match/)
+  expect(warning.fix).toContain("wordGateway()")
+  expect(warning.docs).toBe("https://vitehub.dev/docs/choices/diagnostics/decisions_keyless_word_match")
+})

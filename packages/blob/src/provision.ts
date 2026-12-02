@@ -1,4 +1,5 @@
 import {
+  cloudflareProvisionSkipWarning,
   createCloudflareProvisionClient,
   createVercelProvisionClient,
   isShellSafeProvisionValue,
@@ -289,7 +290,7 @@ export function createBlobCloudflareProvisionStep(resolveOptions: () => BlobOpti
 
       const config = resolveCloudflareProvisionConfig(context.env)
       if (!config) {
-        context.logger.warn("blob: skipping Cloudflare R2, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN.")
+        context.logger.warn(cloudflareProvisionSkipWarning("blob: skipping Cloudflare R2"))
         context.markPlanUnchecked?.()
         return []
       }

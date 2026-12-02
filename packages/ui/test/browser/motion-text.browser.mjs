@@ -11,6 +11,7 @@ import { chromium } from "playwright-core"
 import { createServer } from "vite"
 
 import { vitehubTheme } from "../../src/theme.ts"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const nuxtUIRequire = createRequire(fileURLToPath(import.meta.resolve("@nuxt/ui/vite")))
 
@@ -31,7 +32,7 @@ async function serve(root, from) {
     ...from ? { cacheDir: join(root, ".vite-today") } : {},
     configFile: false,
     logLevel: "warn",
-    plugins: [(await load("@vitejs/plugin-vue", "."))(), ui({ autoImport: false, colorMode: false, components: false, dts: false, router: false, ui: vitehubTheme })],
+    plugins: [registrySourceStyles(), (await load("@vitejs/plugin-vue", "."))(), ui({ autoImport: false, colorMode: false, components: false, dts: false, router: false, ui: vitehubTheme })],
     resolve: { alias: [{ find: /^@iconify\/vue$/, replacement: iconify }], dedupe: ["vue"] },
     root,
     server: { host: "127.0.0.1", port: 0 },
@@ -325,6 +326,28 @@ describe("icon swap", () => {
     assert.ok(rings.slice(first, last + 1).every(Boolean), "it rings once, with no gap")
     assert.equal(rings.at(-1), "", "the ring is gone after")
     assert.match(rings[first + Math.floor((last - first) / 5)], /^0 0 0 [\d.]+px color-mix/)
+    assert.deepEqual(errors, [])
+    await context.close()
+  })
+
+  test("a CopyButton joined in a UFieldGroup rings the whole group with its rounded corners", async () => {
+    const { context, errors, page } = await open()
+    const trace = await sample(page, "[data-test=copy-group]", element => ({
+      group: element.style.boxShadow,
+      radius: getComputedStyle(element).borderRadius,
+      button: element.querySelector("[data-test=copy-joined]").style.boxShadow,
+      edge: getComputedStyle(element.querySelector("[data-test=copy-joined]")).borderTopLeftRadius,
+    }))
+    await page.locator("[data-test=copy-joined]").click()
+    await page.waitForTimeout(900)
+    const values = (await trace.stop()).map(([, value]) => value)
+    const ringing = values.filter(value => value.group)
+    assert.ok(ringing.length > 0, "the group rings")
+    assert.ok(values.every(value => value.button === ""), "the button itself does not ring")
+    assert.ok(Number.parseFloat(ringing[0].radius) > 0, `the ring is rounded: ${ringing[0].radius}`)
+    assert.equal(ringing[0].radius, ringing[0].edge)
+    assert.equal(values.at(-1).group, "", "the ring is gone after")
+    assert.equal(await page.locator("[data-test=copy-group]").getAttribute("style"), null)
     assert.deepEqual(errors, [])
     await context.close()
   })

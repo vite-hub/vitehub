@@ -4,8 +4,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
 import { channelAdapter, defineChannelTrigger, github } from "../src/channels.ts"
 import { defineAgent } from "../src/index.ts"
+import { agentChannelOperations } from "../src/operations.ts"
 import { createAgentRuntimeContext } from "../src/runtime/context.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
@@ -105,7 +107,7 @@ describe("webhook route without deliveryId", () => {
       headers: { "content-type": "application/json", "x-github-delivery": providerDeliveryId, "x-github-event": "pull_request" },
       method: "POST",
     }), "github", { agentName: "review", webhookState: state })).json()
-    return { run, runIds, send }
+    return { agent, handler, run, runIds, send, state }
   }
 
   it.each([false, true])("runs an identical retried body once, rehydrate: %s", async (rehydrate) => {
@@ -119,5 +121,17 @@ describe("webhook route without deliveryId", () => {
 
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
     expect(runIds.sort()).toEqual([sha256(first), sha256(second)].sort())
+  })
+
+  it("lists the repeated delivery as received with the reason duplicate", async () => {
+    const { agent, handler, run, send, state } = await setup(false)
+    const body = JSON.stringify({ action: "opened", number: 3 })
+    await send(body, "first")
+    await send(body, "repeat")
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    installChannelsConsoleHost({ agents: { review: agent }, handlers: { review: handler }, options: () => ({ agentName: "review", webhookState: state }) })
+    const { deliveries: listed } = await agentChannelOperations[5].run({ agent: "review", channel: "github" }, { access: { mode: "open", sections: "all" }, request: new Request("http://vitehub.local/_vitehub/rpc"), surface: "console", user: null })
+    expect(listed.find(delivery => delivery.sourceId === "repeat")).toMatchObject({ reason: "duplicate", status: "received" })
+    expect(listed.find(delivery => delivery.sourceId === "first")).not.toHaveProperty("reason")
   })
 })

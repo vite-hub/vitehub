@@ -1,21 +1,29 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { agentDiagnostics, isAgentTypeDiagnostic } from "../src/agent-diagnostics.ts"
 import { defineChatCapability } from "../src/chat-trigger.ts"
 import { defineAgent } from "../src/index.ts"
 import { createResumableChatProcessCustody } from "../src/internal/resumable-chat.ts"
 import { createChannelChatRouteHandler } from "../src/server/internal.ts"
 
 import type { ResumableChatProcessClaim } from "../src/internal/resumable-chat.ts"
+import type { AgentRunContext } from "../src/types.ts"
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
 
 function chatRequest(
   method: "DELETE" | "GET" | "POST",
   user: string,
   body?: Record<string, unknown>,
-  messageId = "message-1",
+  submissionId = "submission-1",
 ): Request {
   const url = method === "POST"
     ? "https://example.com/_vitehub/agents/support/chat"
-    : `https://example.com/_vitehub/agents/support/chat?id=chat-1${method === "DELETE" ? `&messageId=${messageId}` : ""}`
+    : `https://example.com/_vitehub/agents/support/chat?id=chat-1${method === "DELETE" ? `&submissionId=${submissionId}` : ""}`
   return new Request(url, {
     ...(body ? { body: JSON.stringify(body) } : {}),
     headers: { "content-type": "application/json", "x-user": user },
@@ -23,15 +31,16 @@ function chatRequest(
   })
 }
 
-function chatBody(messageId = "message-1"): Record<string, unknown> {
+function chatBody(messageId = "message-1", submissionId = messageId.replace("message", "submission")): Record<string, unknown> {
   return {
     id: "chat-1",
     messageId,
+    submissionId,
     messages: [{ id: messageId, parts: [{ text: "hello", type: "text" }], role: "user" }],
   }
 }
 
-function resumableHandler(run: () => Response | Promise<Response>) {
+function resumableHandler(run: (context: AgentRunContext) => Response | Promise<Response>) {
   return createChannelChatRouteHandler(
     // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     defineAgent({ capabilities: [defineChatCapability()], driver: { run } }) as never,
@@ -281,6 +290,72 @@ describe("resumable Chat process custody", () => {
 })
 
 describe("resumable Agent chat routes", () => {
+  it("stops a process submission before a blocked input hook returns", async () => {
+    const mapping = deferred<void>()
+    const release = deferred<void>()
+    const run = vi.fn(() => new Response("started"))
+    const handler = createChannelChatRouteHandler(
+      defineAgent({ capabilities: [defineChatCapability()], driver: { run } }) as never,
+      {
+        async mapInput() {
+          mapping.resolve()
+          await release.promise
+          return {}
+        },
+        resumable: { owner: () => "user-1", scope: "process" },
+      },
+    )
+    const submission = handler(chatRequest("POST", "user-1", chatBody()), { agentName: "support" })
+    await mapping.promise
+    expect((await handler(chatRequest("DELETE", "user-1"), { agentName: "support" })).status).toBe(204)
+    release.resolve()
+
+    expect((await submission).status).toBe(204)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it("aborts a process Driver that is waiting to return its response", async () => {
+    const started = deferred<AbortSignal>()
+    const aborted = deferred<void>()
+    const cancelled = vi.fn()
+    const handler = resumableHandler(async ({ input }) => {
+      const signal = input.abortSignal!
+      signal.addEventListener("abort", () => aborted.resolve(), { once: true })
+      started.resolve(signal)
+      await aborted.promise
+      return new Response(new ReadableStream({ cancel: cancelled }))
+    })
+    const submission = handler(chatRequest("POST", "user-1", chatBody()), { agentName: "support" })
+    const signal = await started.promise
+    const stopping = handler(chatRequest("DELETE", "user-1"), { agentName: "support" })
+    try {
+      await vi.waitFor(() => expect(signal.aborted).toBe(true), { timeout: 500 })
+    } finally {
+      aborted.resolve()
+      await Promise.all([submission, stopping])
+    }
+
+    expect((await stopping).status).toBe(204)
+    expect((await submission).status).toBe(204)
+    expect(cancelled).toHaveBeenCalledOnce()
+  })
+
+  it("passes the latest user text to the run Driver when regenerating an absent assistant reply", async () => {
+    const handler = resumableHandler(({ prompt }) => new Response(prompt ?? "no prompt"))
+    const response = await handler(chatRequest("POST", "user-1", {
+      id: "chat-1",
+      messageId: "assistant-1",
+      messages: [{ id: "user-1", parts: [{ text: "Ada", type: "text" }], role: "user" }],
+      submissionId: "submission-1",
+      trigger: "regenerate-message",
+    }), { agentName: "support" })
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get("x-vitehub-message-id")).toBe("assistant-1")
+    expect(response.headers.get("x-vitehub-submission-id")).toBe("submission-1")
+    await expect(response.text()).resolves.toBe("Ada")
+  })
+
   it("invokes duplicate POSTs once and replays the stream only to its authenticated owner", async () => {
     const encoder = new TextEncoder()
     let source!: ReadableStreamDefaultController<Uint8Array>
@@ -346,14 +421,14 @@ describe("resumable Agent chat routes", () => {
     const second = await handler(chatRequest("POST", "user-1", chatBody("message-b")), { agentName: "support" })
     await second.body!.cancel("browser disconnected")
 
-    await handler(chatRequest("DELETE", "user-1", undefined, "message-a"), { agentName: "support" })
+    await handler(chatRequest("DELETE", "user-1", undefined, "submission-a"), { agentName: "support" })
 
     expect(cancelledA).toHaveBeenCalledWith("Cancelled by the web chat client.")
     expect(cancelledB).not.toHaveBeenCalled()
-    await handler(chatRequest("DELETE", "user-1", undefined, "message-b"), { agentName: "support" })
+    await handler(chatRequest("DELETE", "user-1", undefined, "submission-b"), { agentName: "support" })
   })
 
-  it("fences cancellation with the client message when input mapping changes run metadata", async () => {
+  it("fences cancellation with the client submission when input mapping changes run metadata", async () => {
     const cancelled = vi.fn()
     const run = vi.fn(() => new Response(new ReadableStream<Uint8Array>({ cancel: cancelled })))
     const handler = createChannelChatRouteHandler(
@@ -368,9 +443,44 @@ describe("resumable Agent chat routes", () => {
 
     const response = await handler(chatRequest("POST", "user-1", chatBody("client-message")), { agentName: "support" })
     await response.body!.cancel("browser disconnected")
-    await handler(chatRequest("DELETE", "user-1", undefined, "client-message"), { agentName: "support" })
+    await handler(chatRequest("DELETE", "user-1", undefined, "client-submission"), { agentName: "support" })
 
     expect(cancelled).toHaveBeenCalledWith("Cancelled by the web chat client.")
+  })
+
+  it("refuses a POST or DELETE without a submissionId with a coded error", async () => {
+    const run = vi.fn(() => new Response("done"))
+    const handler = resumableHandler(run)
+    const { submissionId: _submissionId, ...body } = chatBody()
+
+    const posted = await handler(chatRequest("POST", "user-1", body), { agentName: "support" })
+    const deleted = await handler(new Request("https://example.com/_vitehub/agents/support/chat?id=chat-1", {
+      headers: { "x-user": "user-1" },
+      method: "DELETE",
+    }), { agentName: "support" })
+
+    expect(run).not.toHaveBeenCalled()
+    expect(posted.status).toBe(400)
+    expect(deleted.status).toBe(400)
+    for (const response of [posted, deleted]) {
+      expect(await response.json()).toMatchObject({
+        code: "AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING",
+        error: expect.stringContaining("submissionId"),
+      })
+    }
+    expect(agentDiagnostics.AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING()).toMatchObject({ code: "AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING" })
+    expect(isAgentTypeDiagnostic(agentDiagnostics.AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING())).toBe(true)
+  })
+
+  it("rejects an ID that cannot be replayed in a header before starting the run", async () => {
+    const run = vi.fn(() => new Response("done"))
+    const handler = resumableHandler(run)
+
+    const response = await handler(chatRequest("POST", "user-1", chatBody("message-1", "注文-1")), { agentName: "support" })
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("visible ASCII") })
+    expect(run).not.toHaveBeenCalled()
   })
 
   it("does not share resumable claims across generated handler instances", async () => {

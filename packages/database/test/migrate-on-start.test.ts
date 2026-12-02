@@ -6,21 +6,25 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
+import { PGlite } from "@electric-sql/pglite"
 import { createClient } from "@libsql/client"
 import { defineRelations } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { build } from "esbuild"
+import { loadOptions } from "nitro/builder"
+import { normalizePath } from "vite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createD1QueryAt } from "../src/internal/d1-ledger.ts"
-import { resolveMigrateOnStart, selectMigrateOnStartDatabases } from "../src/internal/migrate-on-start.ts"
+import { renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases } from "../src/internal/migrate-on-start.ts"
 import { readMigrationPlan } from "../src/internal/migration-plan.ts"
 import { findDataLoss } from "../src/internal/migration-sql.ts"
 import { hubDatabase } from "../src/nuxt.ts"
 import { createCloudflareD1HttpResolver } from "../src/runtime/d1-http.ts"
-import { ensureDatabaseMigrations, migrateOnStart, migratePostgres, postgresMigrationLock, readPostgresDatabaseKey } from "../src/runtime/migrate-on-start.ts"
+import { createLocalSqliteClient } from "../src/runtime/local-client.ts"
+import { ensureDatabaseMigrations, ensureLocalDatabaseMigrations, ensureStartDatabaseMigrations, migrateOnStart, migratePostgres, postgresMigrationLock, readPostgresDatabaseKey } from "../src/runtime/migrate-on-start.ts"
 import { hubDatabase as hubDatabaseVite } from "../src/vite.ts"
 
 import type { D1Query } from "../src/internal/d1-ledger.ts"
@@ -84,6 +88,8 @@ const selectUsers = [
 ]
 
 /** Runs the Nuxt module and bundles a production or prerender entry that imports Nitro's plugins first, then runs `body`. */
+const postgresShutdownPlugin = expect.stringMatching(/runtime[\\/]postgres-shutdown\.js$/)
+
 async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOptions, plugins: unknown[] = [], prerender = false, body = selectUsers) {
   const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
   await hubDatabase(options)(undefined, {
@@ -117,12 +123,16 @@ async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOpt
       },
     }],
   })
-  return { config, start: (env: Record<string, string> = {}) => execFileAsync(process.execPath, [output], { cwd: root, env: { ...process.env, ...env } }) }
+  return { config, output, start: (env: Record<string, string> = {}) => execFileAsync(process.execPath, [output], { cwd: root, env: { ...process.env, ...env } }) }
 }
 
 /** Runs the Nitro modules that the hooks added, like Nitro does after it resolves the preset. */
+async function nitroEntry(preset: string) {
+  return (await loadOptions({ compatibilityDate: "2026-10-01", preset, rootDir: packageRoot })).entry
+}
+
 async function runNitroModules(config: Record<string, unknown> & { plugins?: string[] }, preset = "node-server") {
-  const options: { plugins?: string[], preset: string } = { plugins: config.plugins, preset }
+  const options: { entry?: string, plugins?: string[], preset: string } = { entry: await nitroEntry(preset), plugins: config.plugins, preset }
   for (const module of Array.isArray(config.modules) ? config.modules : []) {
     if (typeof module === "function") await module({ hooks: { hook: () => {} }, options })
   }
@@ -490,7 +500,7 @@ describe("database.migrateOnStart", () => {
     }
   })
 
-  it("adds the plugin only to production Node builds of the Vite integration", async () => {
+  it("adds the plugin to Node builds and to the development server of the Vite integration", async () => {
     const root = await createProject()
     await writeMigrations(root, [init])
     const setup = async (options: { dev?: boolean, preset?: string }) => {
@@ -500,10 +510,11 @@ describe("database.migrateOnStart", () => {
       plugin.nitro.setup({ hooks: { hook: () => {} }, options: nitroOptions })
       return nitroOptions.plugins
     }
-    expect(await setup({ preset: "node-server" })).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
-    expect(await setup({})).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
-    // `vite dev` gets only the plugin that shares the app's Databases with packages that Node loads.
-    expect(await setup({ dev: true, preset: "node-server" })).toEqual([join(root, ".vitehub/nitro/database/dev-registry.mjs")])
+    const migratePlugin = normalizePath(join(root, ".vitehub/nitro/database/migrate-on-start.mjs"))
+    const registryPlugin = normalizePath(join(root, ".vitehub/nitro/database/dev-registry.mjs"))
+    expect(await setup({ preset: "node-server" })).toEqual([migratePlugin])
+    expect(await setup({})).toEqual([migratePlugin])
+    expect(await setup({ dev: true, preset: "node-server" })).toEqual([registryPlugin, migratePlugin])
     expect(await setup({ preset: "nitro-prerender" })).toBeUndefined()
     await expect(setup({ preset: "cloudflare-module" })).rejects.toMatchObject({ code: "DATABASE_MIGRATE_ON_START_UNSUPPORTED" })
     for (const preset of ["bun", "static"]) {
@@ -993,7 +1004,7 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
     // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const shipped = JSON.parse((await (plugin.load as { handler: (id: string) => Promise<string> | undefined }).handler(id!))!.replace(/^export default /, ""))
     expect(shipped.databases.default.d1).toMatchObject({ files: [{ name: "0000_init.sql", tag: init.tag }, { name: "0001_seed.sql", tag: seed.tag }] })
-    expect(nitro.options.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect(nitro.options.plugins).toEqual([normalizePath(join(root, ".vitehub/nitro/database/migrate-on-start.mjs"))])
   })
 
   it("rejects a backup of a D1 HTTP database", async () => {
@@ -1167,8 +1178,7 @@ describe("ensureMigrations", () => {
     const root = await createProject()
     await writeMigrations(root, [init, seed])
     const url = `file:${join(root, "data/app.sqlite")}`
-    // SQLite does not migrate on start unless the app sets `migrateOnStart: true`.
-    const server = await buildNodeServer(root, { connection: { url } }, [], false, ensureThenSelect)
+    const server = await buildNodeServer(root, { connection: { url }, migrateOnStart: false }, [], false, ensureThenSelect)
     expect(server.config.plugins).toBeUndefined()
 
     expect((await server.start()).stdout.trim().split("\n")).toEqual([
@@ -1293,10 +1303,23 @@ describe("migrate on start defaults", () => {
     },
   } as unknown as ResolvedDBViteConfig
 
-  it("migrates the Postgres databases of a Node build when migrateOnStart is unset", () => {
+  it("migrates the Postgres and local SQLite file databases of a Node build when migrateOnStart is unset", () => {
     const settings = resolveMigrateOnStart({})!
     expect(settings).toEqual({ allowDataLoss: false, explicit: false })
     expect(selectMigrateOnStartDatabases(config, settings, "node")).toEqual(["analytics", "edge"])
+    const sqlite = (database: Record<string, unknown>) => ({ databaseNames: ["default"], databases: { default: { dialect: "sqlite", ...database } } }) as unknown as ResolvedDBViteConfig
+    expect(selectMigrateOnStartDatabases(sqlite({ connection: { url: "file:.vitehub/data/database/sqlite.db" } }), settings, "node")).toEqual(["default"])
+    expect(selectMigrateOnStartDatabases(sqlite({ connection: { url: "libsql://app.turso.io" } }), settings, "node")).toEqual([])
+    expect(selectMigrateOnStartDatabases(sqlite({ connection: { url: { env: "DATABASE_URL" } } }), settings, "node")).toEqual([])
+    expect(selectMigrateOnStartDatabases(sqlite({ cloudflare: { http: {} }, connection: { url: "file:app.db" } }), settings, "node")).toEqual([])
+    // A URL from the environment migrates when the started server finds a local file.
+    expect(selectLocalStartDatabases(sqlite({ connection: { url: { env: "DATABASE_URL" } } }), settings, "node")).toEqual(["default"])
+    expect(selectLocalStartDatabases(sqlite({ connection: { url: "file:app.db" } }), settings, "node")).toEqual([])
+    expect(selectLocalStartDatabases(sqlite({ connection: { url: "libsql://app.turso.io" } }), settings, "node")).toEqual([])
+    expect(selectLocalStartDatabases(sqlite({ cloudflare: { http: {} }, connection: { url: { env: "DATABASE_URL" } } }), settings, "node")).toEqual([])
+    expect(selectLocalStartDatabases(config, settings, "node")).toEqual(["default"])
+    for (const host of [undefined, "cloudflare", "vercel"]) expect(selectLocalStartDatabases(sqlite({ connection: { url: { env: "DATABASE_URL" } } }), settings, host)).toEqual([])
+    expect(selectLocalStartDatabases(config, resolveMigrateOnStart({ migrateOnStart: true })!, "node")).toEqual([])
     // An unknown host is not Node.
     expect(selectMigrateOnStartDatabases(config, settings, undefined)).toEqual([])
     for (const host of ["cloudflare", "vercel", "bun"]) expect(selectMigrateOnStartDatabases(config, settings, host)).toEqual([])
@@ -1317,9 +1340,9 @@ describe("migrate on start defaults", () => {
       'import { integer, pgTable } from "drizzle-orm/pg-core"',
       'export default defineDatabase({ dialect: "postgresql", schema: { users: pgTable("users", { id: integer("id").primaryKey() }) } })',
     ].join("\n"))
-    expect((await buildNodeServer(root, {})).config.plugins).toBeUndefined()
+    expect((await buildNodeServer(root, {})).config.plugins).toEqual([postgresShutdownPlugin])
     await writeMigrations(root, [init])
-    expect((await buildNodeServer(root, {})).config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect((await buildNodeServer(root, {})).config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs"), postgresShutdownPlugin])
   })
 
   it("lets Nitro's resolved preset decide for a Nuxt build without a preset", async () => {
@@ -1343,7 +1366,7 @@ describe("migrate on start defaults", () => {
       await runNitroModules(config, preset)
       return config.plugins
     }
-    expect(await configFor("node-server")).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect(await configFor("node-server")).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs"), postgresShutdownPlugin])
     expect(await configFor("vercel")).toBeUndefined()
   })
 
@@ -1358,20 +1381,211 @@ describe("migrate on start defaults", () => {
     const setup = async (options: { preset?: string }) => {
       const plugin = hubDatabaseVite({})
       await (plugin.configResolved as (config: unknown) => Promise<void>)({ plugins: [], root })
-      const nitroOptions: Parameters<typeof plugin.nitro.setup>[0]["options"] = { ...options, output: { serverDir: join(root, ".output/server") } }
+      const nitroOptions: Parameters<typeof plugin.nitro.setup>[0]["options"] = { ...options, entry: options.preset && await nitroEntry(options.preset), output: { serverDir: join(root, ".output/server") } }
       plugin.nitro.setup({ hooks: { hook: () => {} }, options: nitroOptions })
       return nitroOptions.plugins
     }
-    expect(await setup({ preset: "node-server" })).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect(await setup({ preset: "node-server" })).toEqual([normalizePath(join(root, ".vitehub/nitro/database/migrate-on-start.mjs")), postgresShutdownPlugin])
     expect(await setup({})).toBeUndefined()
     expect(await setup({ preset: "cloudflare-module" })).toBeUndefined()
   })
 
-  it("adds no plugin for SQLite when migrateOnStart is unset", async () => {
+  it.each(["cloudflare-module", "vercel"])("does not validate startup migrations for a late Nitro %s preset", { timeout: 30_000 }, async (preset) => {
+    const root = await createProject()
+    await writeFile(join(root, "server/databases/default.ts"), [
+      'import { defineDatabase } from "@vite-hub/database"',
+      'import { integer, pgTable } from "drizzle-orm/pg-core"',
+      'export default defineDatabase({ dialect: "postgresql", schema: { users: pgTable("users", { id: integer("id").primaryKey() }) } })',
+    ].join("\n"))
+    const dir = join(root, "server/databases/default/migrations")
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, "0001_init.sql"), init.sql)
+    const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
+    await hubDatabase({})(undefined, {
+      hook: (event: string, callback: (config: Record<string, unknown>) => Promise<void> | void) => {
+        if (event === "nitro:config") hooks.push(callback)
+      },
+      options: { buildDir: join(root, ".nuxt"), dev: false, nitro: {}, rootDir: root },
+    })
+    const config: Record<string, unknown> & { plugins?: string[] } = {}
+    for (const hook of hooks) await hook(config)
+    await runNitroModules(config, preset)
+    expect(config.plugins).toBeUndefined()
+  })
+
+  it("migrates a local SQLite file before a Node server handles requests when migrateOnStart is unset", { timeout: 60_000 }, async () => {
+    const root = await createProject()
+    await writeMigrations(root, [init, seed])
+    const server = await buildNodeServer(root, { connection: { url: `file:${join(root, "data/app.sqlite")}` } })
+    expect(server.config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect((await server.start()).stdout.trim().split("\n").at(-1)).toBe(JSON.stringify([{ id: 7, name: "Ada" }]))
+    expect((await buildNodeServer(root, { connection: { url: "libsql://app.turso.io" } })).config.plugins).toBeUndefined()
+    expect((await buildNodeServer(root, { connection: { url: `file:${join(root, "data/app.sqlite")}` }, migrateOnStart: false })).config.plugins).toBeUndefined()
+  })
+
+  it("does not replay recorded SQLite migrations in Node or dev", { timeout: 60_000 }, async () => {
+    const root = await createProject()
+    const trim = { sql: "UPDATE users SET name = substr(name, 5);", tag: "20261128000000_trim_prefix", when: 1_795_824_000_000 }
+    await writeMigrations(root, [trim])
+    const options = { connection: { url: `file:${join(root, "app.db")}` } }
+    const client = createClient(options.connection)
+    try {
+      await client.batch([
+        "CREATE TABLE users (id integer PRIMARY KEY, name text)",
+        "INSERT INTO users VALUES (7, 'Note')",
+        "CREATE TABLE _hub_migrations (name text)",
+        "INSERT INTO _hub_migrations VALUES ('0000_trim_prefix')",
+      ])
+      const server = await buildNodeServer(root, options, [], false, [
+        ...selectUsers.slice(0, -1),
+        "export const users = await db.select().from(schema.users)",
+      ])
+      expect(server.config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+      expect((await import(server.output)).users).toEqual([{ id: 7, name: "Note" }])
+      await client.execute("DROP TABLE __drizzle_migrations")
+      await ensureLocalDatabaseMigrations({
+        databases: { replay: { db: { $client: client } } },
+        load: async () => ({ allowDataLoss: false, databases: { replay: { dialect: "sqlite", migrations: [{ dataLoss: [], hash: "trim", name: trim.tag, statements: [trim.sql], when: trim.when }] } } }),
+      }, ["replay"])
+      expect((await client.execute("SELECT name FROM users")).rows[0]?.name).toBe("Note")
+    }
+    finally {
+      client.close()
+    }
+  })
+
+  it("migrates a runtime Definition URL on a Node start only when it opens a local file", { timeout: 60_000 }, async () => {
+    const root = await createProject()
+    await writeMigrations(root, [init, seed])
+    const definition = readFileSync(join(root, "server/databases/default.ts"), "utf8")
+    await writeFile(join(root, "server/databases/default.ts"), definition.replace("defineDatabase({", "defineDatabase({ connection: { url: process.env.DATABASE_URL?.trim() || \"file:app.db\" },"))
+    const server = await buildNodeServer(root, {})
+    expect(server.config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect((await server.start({ DATABASE_URL: `file:${join(root, "data/runtime.sqlite")}` })).stdout.trim().split("\n").at(-1)).toBe(JSON.stringify([{ id: 7, name: "Ada" }]))
+    // Remote libSQL from the environment is not migrated on start, and the server still starts.
+    const remote = await buildNodeServer(root, {}, [], false, ['console.log("started")'])
+    expect((await remote.start({ DATABASE_URL: "http://127.0.0.1:9" })).stdout.trim().split("\n").at(-1)).toBe("started")
+    expect((await buildNodeServer(root, { migrateOnStart: false })).config.plugins).toBeUndefined()
+  })
+
+  it("only reports shipped migration problems for runtime SQLite clients that open a file", async () => {
+    const root = await createProject()
+    const dir = join(root, "server/databases/default/migrations")
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, "0001_init.sql"), init.sql)
+    const config = { databaseNames: ["default"], databases: { default: { dialect: "sqlite", migrationsDir: dir } }, rootDir: root } as unknown as ResolvedDBViteConfig
+    const moduleSource = renderShippedMigrationsModule(config, undefined)
+    const { default: migrations } = await import(`data:text/javascript,${encodeURIComponent(moduleSource)}`)
+    const load = vi.fn(async () => migrations)
+    const start = async (url: string) => {
+      const client = createLocalSqliteClient({ url })
+      const execute = vi.spyOn(client, "execute")
+      try {
+        await ensureStartDatabaseMigrations({ databases: { default: { db: { $client: client } } }, load }, [], ["default"])
+        return execute.mock.calls.length
+      }
+      finally {
+        client.close()
+      }
+    }
+    expect(await start("http://127.0.0.1:9")).toBe(0)
+    await expect(start(`file:${root}`)).resolves.toBe(1)
+    await expect(start(":memory:")).resolves.toBe(1)
+    expect(load).not.toHaveBeenCalled()
+    expect(renderMigrateOnStartPlugin(config, { databases: [], localDatabases: ["default"], migrationsImport: "#migrations", registryImport: "#registry", runtimeImport: "#runtime" })).toContain('[], ["default"]')
+    await expect(start(`file:${join(root, "local.sqlite")}`)).rejects.toThrow("are flat `.sql` files")
+  })
+})
+
+describe("migrate on start in development", () => {
+  const migration = (dataLoss: Array<{ reason: string, statement: string }> = []) => ({ dataLoss, hash: "hash", name: "20231114221320_init", statements: ["SELECT 1"], when: 1 })
+  const shipped = (databases: Record<string, unknown>) => async () => ({ allowDataLoss: false, databases }) as never
+
+  it("selects every database except D1 over HTTP", () => {
+    const config = {
+      databaseNames: ["default", "d1", "pg"],
+      databases: { d1: { cloudflare: { http: {} }, dialect: "sqlite" }, default: { dialect: "sqlite" }, pg: { dialect: "postgresql" } },
+    } as unknown as ResolvedDBViteConfig
+    expect(selectDevMigrateOnStartDatabases(config)).toEqual(["default", "pg"])
+    expect(selectDevMigrateOnStartDatabases(undefined)).toEqual([])
+  })
+
+  it("renders a plugin that returns the migration, so Nitro holds requests without a top-level await", async () => {
     const root = await createProject()
     await writeMigrations(root, [init])
-    const server = await buildNodeServer(root, { connection: { url: `file:${join(root, "data/app.sqlite")}` } })
-    expect(server.config.plugins).toBeUndefined()
+    const config = { databaseNames: ["default"], databases: { default: { dialect: "sqlite", migrationsDir: "server/databases/default/migrations" } }, rootDir: root } as unknown as ResolvedDBViteConfig
+    const source = renderMigrateOnStartPlugin(config, { databases: ["default"], dev: true, migrationsImport: "#migrations", registryImport: "#registry", runtimeImport: "#runtime" })
+    expect(source).toContain('export default () => ensureLocalDatabaseMigrations({ databases, load: async () => migrations }, ["default"])')
+    expect(source).not.toMatch(/^await /m)
+  })
+
+  it("migrates only the databases on this machine", async () => {
+    const applied: string[] = []
+    const client = (protocol: string) => ({ execute: async () => ({ rows: [] }), migrate: async () => applied.push(protocol), protocol })
+    const databases = {
+      local: { db: { $client: client("file") }, dialect: "sqlite" },
+      remote: { db: { $client: client("https") }, dialect: "sqlite" },
+    }
+    await ensureLocalDatabaseMigrations({ databases, load: shipped({ local: { dialect: "sqlite", migrations: [migration()] }, remote: { dialect: "sqlite", migrations: [migration()] } }) } as never, ["local", "remote", "missing"], () => {})
+    expect(applied).toEqual(["file"])
+  })
+
+  it("logs a migration that loses data and keeps the server running", async () => {
+    const applied: string[] = []
+    const logs: string[] = []
+    const databases = { default: { db: { $client: { execute: async () => ({ rows: [] }), migrate: async () => applied.push("default"), protocol: "file" } }, dialect: "sqlite" } }
+    const loss = [{ reason: "drops table \"notes\"", statement: "DROP TABLE notes;" }]
+    await expect(ensureLocalDatabaseMigrations({ databases, load: shipped({ default: { dialect: "sqlite", migrations: [migration(loss)] } }) } as never, ["default"], message => logs.push(message))).resolves.toBeUndefined()
+    expect(applied).toEqual([])
+    expect(logs).toEqual([expect.stringContaining("The development server did not apply the pending migrations")])
+    expect(logs[0]).toContain("drops table \"notes\"")
+  })
+
+  it("keeps dev running when a lazy client cannot open", async () => {
+    const logs: string[] = []
+    const db = { get $client() { throw new Error("Missing database URL") } }
+    await expect(ensureLocalDatabaseMigrations({ databases: { unset: { db } }, load: shipped({ unset: { dialect: "sqlite", migrations: [migration()] } }) }, ["unset"], message => logs.push(message))).resolves.toBeUndefined()
+    expect(logs).toEqual([expect.stringContaining("Missing database URL")])
+  })
+
+  it("defers old migration layout errors to dev startup, but rejects them in Node builds", async () => {
+    const root = await createProject()
+    const dir = join(root, "server/databases/default/migrations")
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, "0000_init.sql"), init.sql)
+    const config = { databaseNames: ["default"], databases: { default: { dialect: "sqlite", migrationsDir: dir } }, rootDir: root } as unknown as ResolvedDBViteConfig
+    const options = { databases: ["default"], migrationsImport: "#migrations", registryImport: "#registry", runtimeImport: "#runtime" }
+    expect(renderMigrateOnStartPlugin(config, { ...options, dev: true })).toContain("ensureLocalDatabaseMigrations")
+    expect(() => renderMigrateOnStartPlugin(config, options)).toThrow(expect.objectContaining({ code: "DATABASE_MIGRATIONS_OLD_LAYOUT" }))
+    const logs: string[] = []
+    const source = renderShippedMigrationsModule(config, undefined)
+    const { default: migrations } = await import(`data:text/javascript,${encodeURIComponent(source)}`)
+    await ensureLocalDatabaseMigrations({ databases: { default: { db: {} } }, load: async () => migrations }, ["default"], message => logs.push(message))
+    expect(logs).toEqual([expect.stringContaining("Run `vitehub database up` once to convert the folder")])
+
+    const plugin = hubDatabaseVite({})
+    const nitroOptions: Parameters<typeof plugin.nitro.setup>[0]["options"] = { output: { serverDir: join(root, ".output/server") }, preset: "node-server" }
+    await (plugin.configResolved as (config: unknown) => Promise<void>)({ command: "serve", nitro: nitroOptions, plugins: [], root, vitehubCliDiscovery: true })
+    plugin.nitro.setup({ hooks: { hook: () => {} }, options: nitroOptions })
+    expect(nitroOptions.plugins).toBeUndefined()
+  })
+
+  it("creates a custom PGlite migration schema in a fresh folder", async () => {
+    const root = await createProject()
+    const client = new PGlite(join(root, "pglite"))
+    const logs: string[] = []
+    try {
+      await ensureLocalDatabaseMigrations({
+        databases: { pglite: { db: { $client: client } } },
+        load: shipped({ pglite: { dialect: "postgresql", migrations: [{ ...migration(), statements: ["CREATE SCHEMA app", "CREATE TABLE app.notes (id integer)"] }], migrationsSchema: "app" } }),
+      }, ["pglite"], message => logs.push(message))
+      expect(logs).toEqual([])
+      expect((await client.query("SELECT name FROM app.__drizzle_migrations")).rows).toEqual([{ name: migration().name }])
+      expect((await client.query("SELECT id FROM app.notes")).rows).toEqual([])
+    }
+    finally {
+      await client.close()
+    }
   })
 })
 
@@ -1384,7 +1598,7 @@ describe("migratePostgres", () => {
    * A postgres.js client that records each query and answers the lock, identity, and ledger reads. `ledger` undefined
    * has no table; rows without `name` make a Drizzle Kit 0.x table.
    */
-  function fakeClient({ database = "app", events, fail, ledger, locked = true, role = "app", schemas = ["public"], started = "1794260759.623267" }: { database?: string, events?: string[], fail?: string, ledger?: FakeRow[], locked?: boolean, role?: string, schemas?: string[], started?: string }) {
+  function fakeClient({ busy = 0, database = "app", events, fail, ledger, role = "app", schemas = ["public"], started = "1794260759.623267" }: { busy?: number, database?: string, events?: string[], fail?: string, ledger?: FakeRow[], role?: string, schemas?: string[], started?: string }) {
     const queries: Array<[string, unknown[] | undefined]> = []
     const named = ledger?.every(row => row.name !== undefined)
     const sql: PostgresMigrationSql = {
@@ -1392,8 +1606,9 @@ describe("migratePostgres", () => {
         queries.push([query, parameters])
         events?.push(`${database}: ${query}`)
         if (query === fail) throw new Error("relation \"missing_table\" does not exist")
-        if (query.startsWith("select pg_try_advisory_xact_lock")) return [{ locked }]
+        if (query.startsWith("select pg_try_advisory_xact_lock")) return [{ locked: busy-- <= 0 }]
         if (query.startsWith("select current_database()")) return [{ database, role, schemas, started }]
+        if (query.startsWith("select exists (select 1 from pg_namespace")) return [{ can_create: true, can_create_schema: true, can_use: true, database, found: Boolean(ledger), role }]
         if (query.startsWith("select to_regclass(")) return [{ ledger: ledger ? "drizzle.__drizzle_migrations" : null }]
         if (query.startsWith("select column_name")) return ledger ? ["id", "hash", "created_at", ...named ? ["name", "applied_at"] : []].map(column_name => ({ column_name })) : []
         if (query.startsWith("SELECT id, hash, created_at FROM")) return (ledger ?? []).map(({ created_at, hash, id }) => ({ created_at: String(created_at), hash, id }))
@@ -1415,9 +1630,11 @@ describe("migratePostgres", () => {
       ["select pg_try_advisory_xact_lock(hashtext($1)) as locked", [postgresMigrationLock]],
       ["set local lock_timeout = '5s'", undefined],
       ["set local client_min_messages = warning", undefined],
-      ["select to_regclass('drizzle.__drizzle_migrations') as ledger", undefined],
+      ["select exists (select 1 from pg_namespace where nspname = $1) as found, case when exists (select 1 from pg_namespace where nspname = $1) then has_schema_privilege($1, 'USAGE') end as can_use, case when exists (select 1 from pg_namespace where nspname = $1) then has_schema_privilege($1, 'CREATE') end as can_create, has_database_privilege(current_database(), 'CREATE') as can_create_schema, current_user as role, current_database() as database", ["drizzle"]],
+      ["select to_regclass('\"drizzle\".\"__drizzle_migrations\"') as ledger", undefined],
       ["select column_name from information_schema.columns where table_schema = 'drizzle' and table_name = '__drizzle_migrations'", undefined],
       [`select id, hash, created_at, name from ${ledgerTable}`, undefined],
+      ["select format('%I.%I', nspname, relname) as name from pg_catalog.pg_class join pg_catalog.pg_namespace on relnamespace = pg_namespace.oid where nspname = current_schema() and relname = $1", ["_hub_migrations"]],
       ["CREATE TABLE a (id int)", undefined],
       [`insert into ${ledgerTable} ("hash", "created_at", "name") values ($1, $2, $3)`, ["hash-0001_older", 1, "0001_older"]],
     ])
@@ -1440,7 +1657,7 @@ describe("migratePostgres", () => {
     // Drizzle Kit 0.x stored the journal `when` in milliseconds; Drizzle 1.0 matches the second.
     const { client, queries } = fakeClient({ ledger: [{ created_at: 1_700_000_000_417, hash: "hash-0x", id: 1 }] })
     await migratePostgres([{ client, database: { migrations: [migration("20231114221320_init", 1_700_000_000_000, ["CREATE TABLE a (id int)"])], name: "default" } }], { log: () => {} })
-    expect(queries.slice(5, 9)).toEqual([
+    expect(queries.slice(6, 10)).toEqual([
       [`SELECT id, hash, created_at FROM ${ledgerTable} ORDER BY id ASC`, undefined],
       [`ALTER TABLE ${ledgerTable} ADD COLUMN IF NOT EXISTS "name" text`, undefined],
       [`ALTER TABLE ${ledgerTable} ADD COLUMN IF NOT EXISTS "applied_at" timestamp with time zone DEFAULT now()`, undefined],
@@ -1455,13 +1672,18 @@ describe("migratePostgres", () => {
     expect(queries.map(([query]) => query)).not.toContain("CREATE TABLE a (id int)")
   })
 
-  it("says that it waits when another process holds the lock", async () => {
-    const { client, queries } = fakeClient({ locked: false })
+  it("says that it waits when another process holds the lock, and tries again instead of blocking", async () => {
+    const { client, queries } = fakeClient({ busy: 2 })
     const log: string[] = []
     await migratePostgres([{ client, database: { migrations: [], name: "default" } }], { log: message => log.push(message) })
-    expect(queries[1]).toEqual(["select pg_advisory_xact_lock(hashtext($1))", [postgresMigrationLock]])
-    expect(queries[2]).toEqual(["set local lock_timeout = '5s'", undefined])
-    expect(log[0]).toBe('[vitehub] Database "default": another process is applying migrations. Waiting for it to finish.')
+    expect(queries.slice(0, 4)).toEqual([
+      ["select pg_try_advisory_xact_lock(hashtext($1)) as locked", [postgresMigrationLock]],
+      ["select pg_try_advisory_xact_lock(hashtext($1)) as locked", [postgresMigrationLock]],
+      ["select pg_try_advisory_xact_lock(hashtext($1)) as locked", [postgresMigrationLock]],
+      ["set local lock_timeout = '5s'", undefined],
+    ])
+    expect(queries.map(([query]) => query)).not.toContain("select pg_advisory_xact_lock(hashtext($1))")
+    expect(log).toEqual(['[vitehub] Database "default": another process is applying migrations. Waiting for it to finish.'])
   })
 
   it("names the migration that failed", async () => {

@@ -10,11 +10,13 @@ export interface ForgeEnvField {
   /** Host variable names in lookup order. The `VITEHUB_` name comes first, then the `forges` name. */
   names: readonly [string, ...string[]]
   secret?: true
+  /** What the value unlocks, in one sentence. Server Env shows it next to the declaration. */
+  description: string
 }
 
 /** Server Env fields of each Forge. */
 export type ForgeEnv = {
-  github: Record<"appId" | "installationId" | "appOwner" | "appInstallations" | "privateKey" | "privateKeyPath" | "token" | "webhookSecret", ForgeEnvField>
+  github: Record<"appId" | "baseUrl" | "installationId" | "appOwner" | "appInstallations" | "privateKey" | "privateKeyPath" | "token" | "webhookSecret", ForgeEnvField>
   gitlab: Record<"baseUrl" | "token" | "webhookSecret", ForgeEnvField>
   forgejo: Record<"baseUrl" | "token" | "webhookSecret", ForgeEnvField>
   gitea: Record<"baseUrl" | "token" | "webhookSecret", ForgeEnvField>
@@ -28,29 +30,30 @@ export type ForgeEnv = {
  */
 export const forgeEnv: ForgeEnv = {
   github: {
-    appId: { names: ["VITEHUB_GITHUB_APP_ID", "FORGES_GITHUB_APP_ID"] },
-    installationId: { names: ["VITEHUB_GITHUB_INSTALLATION_ID", "FORGES_GITHUB_INSTALLATION_ID"] },
-    appOwner: { names: ["VITEHUB_GITHUB_APP_OWNER"] },
-    appInstallations: { names: ["VITEHUB_GITHUB_APP_INSTALLATIONS"] },
-    privateKey: { names: ["VITEHUB_GITHUB_PRIVATE_KEY", "FORGES_GITHUB_PRIVATE_KEY"], secret: true },
-    privateKeyPath: { names: ["VITEHUB_GITHUB_PRIVATE_KEY_PATH"] },
-    token: { names: ["VITEHUB_GITHUB_TOKEN", "FORGES_GITHUB_TOKEN"], secret: true },
-    webhookSecret: { names: ["VITEHUB_GITHUB_WEBHOOK_SECRET", "FORGES_GITHUB_WEBHOOK_SECRET"], secret: true },
+    appId: { names: ["VITEHUB_GITHUB_APP_ID", "FORGES_GITHUB_APP_ID"], description: "GitHub App ID that signs in as the GitHub App with the private key." },
+    baseUrl: { names: ["VITEHUB_GITHUB_BASE_URL", "FORGES_GITHUB_BASE_URL"], description: "GitHub API URL for GitHub Enterprise Server." },
+    installationId: { names: ["VITEHUB_GITHUB_INSTALLATION_ID", "FORGES_GITHUB_INSTALLATION_ID"], description: "GitHub App installation ID for the repositories of one owner." },
+    appOwner: { names: ["VITEHUB_GITHUB_APP_OWNER"], description: "Repository owner of the GitHub App installation ID." },
+    appInstallations: { names: ["VITEHUB_GITHUB_APP_INSTALLATIONS"], description: "JSON object that maps each repository owner to its GitHub App installation ID." },
+    privateKey: { names: ["VITEHUB_GITHUB_PRIVATE_KEY", "FORGES_GITHUB_PRIVATE_KEY"], secret: true, description: "GitHub App private key in PEM format that signs the GitHub App tokens." },
+    privateKeyPath: { names: ["VITEHUB_GITHUB_PRIVATE_KEY_PATH"], description: "Path of the GitHub App private key file when the private key is not set." },
+    token: { names: ["VITEHUB_GITHUB_TOKEN", "FORGES_GITHUB_TOKEN"], secret: true, description: "GitHub access token that calls the GitHub API." },
+    webhookSecret: { names: ["VITEHUB_GITHUB_WEBHOOK_SECRET", "FORGES_GITHUB_WEBHOOK_SECRET"], secret: true, description: "Secret that checks the signature of each GitHub webhook request." },
   },
   gitlab: {
-    baseUrl: { names: ["VITEHUB_GITLAB_BASE_URL", "FORGES_GITLAB_BASE_URL"] },
-    token: { names: ["VITEHUB_GITLAB_TOKEN", "FORGES_GITLAB_TOKEN"], secret: true },
-    webhookSecret: { names: ["VITEHUB_GITLAB_WEBHOOK_SECRET", "FORGES_GITLAB_WEBHOOK_SECRET"], secret: true },
+    baseUrl: { names: ["VITEHUB_GITLAB_BASE_URL", "FORGES_GITLAB_BASE_URL"], description: "GitLab URL for a self-managed GitLab instance." },
+    token: { names: ["VITEHUB_GITLAB_TOKEN", "FORGES_GITLAB_TOKEN"], secret: true, description: "GitLab access token that calls the GitLab API." },
+    webhookSecret: { names: ["VITEHUB_GITLAB_WEBHOOK_SECRET", "FORGES_GITLAB_WEBHOOK_SECRET"], secret: true, description: "Secret that checks each GitLab webhook request." },
   },
   forgejo: {
-    baseUrl: { names: ["VITEHUB_FORGEJO_BASE_URL", "FORGES_FORGEJO_BASE_URL"] },
-    token: { names: ["VITEHUB_FORGEJO_TOKEN", "FORGES_FORGEJO_TOKEN"], secret: true },
-    webhookSecret: { names: ["VITEHUB_FORGEJO_WEBHOOK_SECRET", "FORGES_FORGEJO_WEBHOOK_SECRET"], secret: true },
+    baseUrl: { names: ["VITEHUB_FORGEJO_BASE_URL", "FORGES_FORGEJO_BASE_URL"], description: "URL of the Forgejo instance." },
+    token: { names: ["VITEHUB_FORGEJO_TOKEN", "FORGES_FORGEJO_TOKEN"], secret: true, description: "Forgejo access token that calls the Forgejo API." },
+    webhookSecret: { names: ["VITEHUB_FORGEJO_WEBHOOK_SECRET", "FORGES_FORGEJO_WEBHOOK_SECRET"], secret: true, description: "Secret that checks each Forgejo webhook request." },
   },
   gitea: {
-    baseUrl: { names: ["VITEHUB_GITEA_BASE_URL", "FORGES_GITEA_BASE_URL"] },
-    token: { names: ["VITEHUB_GITEA_TOKEN", "FORGES_GITEA_TOKEN"], secret: true },
-    webhookSecret: { names: ["VITEHUB_GITEA_WEBHOOK_SECRET", "FORGES_GITEA_WEBHOOK_SECRET"], secret: true },
+    baseUrl: { names: ["VITEHUB_GITEA_BASE_URL", "FORGES_GITEA_BASE_URL"], description: "URL of the Gitea instance." },
+    token: { names: ["VITEHUB_GITEA_TOKEN", "FORGES_GITEA_TOKEN"], secret: true, description: "Gitea access token that calls the Gitea API." },
+    webhookSecret: { names: ["VITEHUB_GITEA_WEBHOOK_SECRET", "FORGES_GITEA_WEBHOOK_SECRET"], secret: true, description: "Secret that checks each Gitea webhook request." },
   },
 }
 

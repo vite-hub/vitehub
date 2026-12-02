@@ -47,7 +47,7 @@ describe("vitehub/prefer-built-ins", () => {
     expect(diagnostic?.code).toBe("VHUB0037")
     expect(diagnostic?.line).toBe(5)
     expect(diagnostic?.fix).toContain("`vitehub database generate`")
-    expect(diagnostic?.fix).toContain("https://vitehub.dev/docs/database/configure#apply-migrations")
+    expect(diagnostic?.fix).toContain("https://vitehub.dev/docs/database/migrations#apply-migrations")
   })
 
   it("accepts a Drizzle Kit config for a database that ViteHub does not own", async () => {

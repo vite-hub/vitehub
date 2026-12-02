@@ -14,7 +14,7 @@ type SyncStatus = "idle" | "loading" | "ready" | "offline" | "error"
 
 /**
  * The codes of a `SyncError`: the `SYNC_*` codes of the server, plus `SYNC_NETWORK` when no answer came,
- * `SYNC_SERVER_ERROR` for a status of 500 or more, and `SYNC_CLEARED` for an unconfirmed write dropped by `clearSync()` or by losing the old stored copy in IndexedDB.
+ * `SYNC_SERVER_ERROR` for a status of 500 or more or a pull or push answer without a Sync code, which the client tries again, and `SYNC_CLEARED` for an unconfirmed write dropped by `clearSync()` or by losing the old stored copy in IndexedDB.
  * @experimental
  */
 type SyncClientErrorCode = SyncErrorCode | "SYNC_NETWORK" | "SYNC_SERVER_ERROR" | "SYNC_CLEARED"

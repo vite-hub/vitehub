@@ -9,6 +9,7 @@ import type {
   SandboxSpawnOptions,
 } from "../index.ts";
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
+import { writeCommandInput } from "./command-input.ts";
 import { shellQuote } from "./shell-quote.ts";
 
 export interface RuntimeProcess {
@@ -25,6 +26,7 @@ export interface RuntimeSession {
   readonly id: string;
   readonly inspectionConcurrency?: number;
   readonly ports?: readonly number[];
+  readonly workspaceTarget?: string;
   destroy?(): Promise<void>;
   existsFile(options: { abortSignal?: AbortSignal; path: string }): Promise<boolean>;
   getPortUrl?(options: {
@@ -60,6 +62,7 @@ export interface RuntimeSession {
     stderr: string;
     stdout: string;
   }>;
+  runWithInput?(options: RuntimeCommandOptions, input: Uint8Array): ReturnType<RuntimeSession["run"]>;
   spawn?(options: RuntimeCommandOptions): Promise<RuntimeProcess>;
   stop(): Promise<void>;
   /** Set by the shared toolchain step before requirement checks. */
@@ -154,6 +157,7 @@ export function createSandboxSession(
 
   const session: SandboxSession = {
     cwd,
+    ...(runtime.workspaceTarget === undefined ? {} : { workspaceTarget: runtime.workspaceTarget }),
     executionAuthority: openOptions.executionAuthority,
     files: {
       async exists(path, options) {
@@ -251,22 +255,46 @@ export function createSandboxSession(
       }
     },
     async exec(command, args = [], options) {
-      const result = await runtime.run({
+      const commandOptions = {
         abortSignal: operationSignal(options?.signal, options?.timeout),
         command: commandLine(command, args),
         env: options?.env ? { ...options.env } : undefined,
         timeout: options?.timeout,
         workingDirectory: options?.cwd ?? cwd,
-      });
+      };
+      const result = options?.stdin === undefined
+        ? await runtime.run(commandOptions)
+        : await runWithInput(options.stdin);
       return {
         code: result.exitCode,
         ok: result.exitCode === 0,
         stderr: result.stderr,
         stdout: result.stdout,
       };
+
+      async function runWithInput(input: string | Uint8Array) {
+        if (!runtime.runWithInput) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+        return await runtime.runWithInput(commandOptions, typeof input === "string" ? new TextEncoder().encode(input) : input);
+      }
     },
   };
   return Object.freeze(session);
+}
+
+export async function collectProcessWithInput(process: RuntimeProcess, input: Uint8Array) {
+  try {
+    if (!process.stdin) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+    const [stdout, stderr, { exitCode }] = await Promise.all([
+      new Response(process.stdout).text(),
+      new Response(process.stderr).text(),
+      process.wait(),
+      writeCommandInput(process.stdin, input),
+    ]);
+    return { exitCode, stderr, stdout };
+  } catch (error) {
+    await process.kill("KILL").catch(() => undefined);
+    throw error;
+  }
 }
 
 function adaptProcess(process: RuntimeProcess): SandboxProcess {

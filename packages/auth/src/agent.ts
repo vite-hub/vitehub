@@ -107,17 +107,28 @@ export interface AuthenticatedOptions<
  */
 export interface AgentAuth {
   /**
-   * The Auth user an Invoker stands for. `authenticated()` records the user id as `invoker.meta.authUserId`, and this reads
-   * that user from the Auth database again, so it also works when an approved tool call runs later. Null for an Invoker
-   * without `authUserId`, or when the user no longer exists.
+   * Reads the Auth user from the database by `invoker.meta.authUserId` or, for an `authUser` Invoker, by its `id`.
+   * Returns null when the Invoker does not name an Auth user or the user no longer exists.
    */
   user(invoker: AgentInvoker | null | undefined): Promise<AuthenticatedUser | null>
 }
 
+function authUserIdOf(invoker: AgentInvoker | null | undefined): string | undefined {
+  const meta: unknown = invoker?.meta
+  return (isRecord(meta) ? readString(meta.authUserId) : undefined) ?? (invoker?.kind === "authUser" ? readString(invoker.id) : undefined)
+}
+
+function namedAuthUserInvoker(context: AgentInvokerResolveContext): AgentInvoker | undefined {
+  const inputContext: unknown = context.input?.context
+  if (!isRecord(inputContext) || inputContext.invoker === undefined) return undefined
+  const invoker = context.defaultInvoker
+  const userId = invoker.kind === "authUser" ? readString(invoker.id) : undefined
+  return userId ? { ...invoker, meta: { ...invoker.meta, authUserId: userId } } : undefined
+}
+
 export const agentAuth: AgentAuth = {
   async user(invoker) {
-    const meta: unknown = invoker?.meta
-    const userId = isRecord(meta) ? readString(meta.authUserId) : undefined
+    const userId = authUserIdOf(invoker)
     if (!userId) return null
     const { getAuth } = await loadServer()
     let user: unknown
@@ -151,6 +162,10 @@ export function authenticated<
       let providerFields: AuthenticationSessionSnapshot | undefined
       if (options.source) {
         auth = await options.source(context)
+      }
+      else if (!context.request) {
+        const named = namedAuthUserInvoker(context)
+        if (named) return named
       }
       else {
         const resolved = await defaultAuthenticatedSource(context)

@@ -72,7 +72,7 @@ pnpm vitehub rate-limit reset <id> <key> [--yes]
 
 `<id>` is the stable ID of `requireRateLimit()`. `<key>` is the limited key, such as a client IP or user ID. Put `--` before a key that starts with a dash. Both commands take `--json`, `--url <url>`, and `--timeout <ms>`. Without `--url`, they call this project's dev server. With `--url https://app.example.com`, they call a deployed app with the [Console](/docs/console) on, and sign with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`.
 
-The commands run `rate-limit.peek` (a read) and `rate-limit.reset` in the `rate-limits` Console section. `reset` is destructive: it asks for confirmation on a terminal and refuses elsewhere, so scripts pass `--yes`. The Console **Rate Limits** page uses the same operations.
+The commands run `rate-limit.peek` (a read) and `rate-limit.reset` in the `rate-limits` Console section. `reset` is destructive: it asks for confirmation on a terminal and refuses elsewhere, so scripts pass `--yes`. The Console **Rate limits** page uses the same operations.
 
 - The memory provider keeps counters in the server process, so you see only the counters of the process that answers.
 - The Cloudflare binding has only `limit()`, which uses a token, so both commands report `unsupported` and exit with status 1.
@@ -89,6 +89,10 @@ pnpm vitehub env check [--stage <name>] [--json]
 Both load the Vite config in the stage mode, with `.env.<stage>` files, and process values win. They list each declared variable with status, source, and required and secret flags. `--json` also lists the host variable `names` of each env declaration, in read order. `env check` exits with status `1` when Server Env would fail to load, so it can gate CI or deploys.
 
 ## Check and push host env
+
+::copy-prompt
+Run `vitehub env diff` and have me set missing values via the documented env inputs, never in chat or logs; use `vitehub env push --only <NAME>` on the same target, repeating `--only` for each missing name, and skip the push if none are missing. Follow https://vitehub.dev/docs/cli/primitives#check-and-push-host-env
+::
 
 `vitehub env diff` and `vitehub env push` compare and set the variables that the deployed app reads. They read the names of the last build in `deployment.json` and the target of the host in `.vitehub/link.json`, and they run the host CLI with your login. Neither loads the project config.
 
@@ -233,7 +237,7 @@ pnpm vitehub database up
 
 `database up` converts complete Drizzle Kit 0.x folders and folders of hand-written SQLite or D1 `.sql` files to one folder per migration. For hand-written files, it replays the SQL on a temporary database to record the schema. `database generate` and `database migrate` refuse the old layouts with `DATABASE_MIGRATIONS_OLD_LAYOUT`, except that D1 HTTP can migrate flat SQL directly.
 
-`database generate` forwards Drizzle Kit arguments, supports `--name <name>` for a migration name, and uses `--custom` to create an empty custom migration. Drizzle Kit copies the previous snapshot into a custom migration, for SQL that changes only data. On SQLite, write the statements of a custom migration one after the other. `database migrate` runs each statement without changing the file. When the SQL changes the tables to the current Database Definitions, add `--schema-snapshot`: the migration then gets the snapshot of those Definitions, so the next `database generate` has nothing to add. When a change can be a rename, Drizzle Kit asks in a terminal. Without a terminal, or with `CI` set, `database generate` does not ask: it exits with code 2 and `DATABASE_GENERATE_AMBIGUOUS_CHANGE`, which prints the `--hints` command for each answer. Read [Rename a column or table](/docs/database/configure#rename-a-column-or-table). `database migrate` accepts forwarded Drizzle Kit migration arguments.
+`database generate` forwards Drizzle Kit arguments, supports `--name <name>` for a migration name, and uses `--custom` to create an empty custom migration. Drizzle Kit copies the previous snapshot into a custom migration, for SQL that changes only data. On SQLite, write the statements of a custom migration one after the other. `database migrate` runs each statement without changing the file. When the SQL changes the tables to the current Database Definitions, add `--schema-snapshot`: the migration then gets the snapshot of those Definitions, so the next `database generate` has nothing to add. When a change can be a rename, Drizzle Kit asks in a terminal. Without a terminal, or with `CI` set, `database generate` does not ask: it exits with code 2 and `DATABASE_GENERATE_AMBIGUOUS_CHANGE`, which prints the `--hints` command for each answer. Read [Rename a column or table](/docs/database/migrations#rename-a-column-or-table). `database migrate` accepts forwarded Drizzle Kit migration arguments.
 
 `database migrate` uses the Database Definition for PGlite and rejects `--config`. To select a separate Drizzle Kit config, run `drizzle-kit migrate --config <file>` directly. PGlite applies migrations with the built-in Postgres migrator. If the migration snapshots branch, ViteHub runs `drizzle-kit check` before applying any migrations. Linear histories and SQL-only migrations do not need Drizzle Kit.
 
@@ -253,7 +257,7 @@ pnpm vitehub database export --remote --stage production --output backups/databa
 | `--database <name>` | Export only this database. |
 | `--output <file>` | Write this file. Defaults to `.vitehub/exports/database/<name>-<local\|remote>-<time>.sql`. |
 
-See [Export a database](/docs/database/configure#export-a-database) for each driver and the dump format.
+See [Export a database](/docs/database/manage-data#export-a-database) for each driver and the dump format.
 
 ## Run SQL on a Database
 
@@ -274,7 +278,7 @@ pnpm vitehub database reset --yes
 | `--json` | `sql` only. Print one JSON array with `{ columns, rows, rowsAffected }` for each statement. |
 | `--yes` | `drop` and `reset` only. Drop without asking. |
 
-See [Run SQL and drop tables](/docs/database/configure#run-sql-and-drop-tables) for what `drop` drops on each driver.
+See [Run SQL and drop tables](/docs/database/manage-data#run-sql-and-drop-tables) for what `drop` drops on each driver.
 
 ## Seed data
 
@@ -295,7 +299,7 @@ pnpm vitehub seed --remote --stage production
 | `--database <name>` | Seed only this database. |
 | `--timeout <ms>` | Request timeout of each call to the app. |
 
-Without `--remote`, KV and Blob write the stores of the running dev server, so start `vite dev` first. The Database seed needs no server. See [Seed data](/docs/database/configure#seed-data) for the seed file of a Database, [Seed values](/docs/kv/configure#seed-values) for KV, and [Seed files](/docs/blob/configure#seed-files) for Blob.
+Without `--remote`, KV and Blob write the stores of the running dev server, so start `vite dev` first. The Database seed needs no server. See [Seed data](/docs/database/manage-data#seed-data) for the seed file of a Database, [Seed values](/docs/kv/configure#seed-values) for KV, and [Seed files](/docs/blob/configure#seed-files) for Blob.
 
 ## Browse Database tables
 
@@ -514,7 +518,7 @@ Every command takes `--json`, `--url <origin>`, and `--timeout <ms>`. Without `-
 
 ## Run a Schedule on demand
 
-`schedule run` starts a Static Schedule Definition that sets `manual: true`, and prints the run status, duration, run id, and scheduled time. `--json` prints the run record. A failed run still exits with `0`, so read `status` or `error`. An unknown name fails with `SCHEDULE_DEFINITION_NOT_FOUND` (`404`). A definition without `manual: true` fails with `SCHEDULE_MANUAL_RUN_DISABLED` (`403`).
+`schedule run` starts a Static Schedule Definition, and prints the run status, duration, run id, and scheduled time. `--json` prints the run record. A failed run still exits with `0`, so read `status` or `error`. An unknown name fails with `SCHEDULE_DEFINITION_NOT_FOUND` (`404`). A definition with `manual: false` fails with `SCHEDULE_MANUAL_RUN_DISABLED` (`403`).
 
 ```bash [Terminal]
 pnpm vitehub schedule run sync
@@ -535,15 +539,18 @@ The Console Schedules page runs the same operation. A read-only grant (`"schedul
 Start the dev server, then run `vitehub schedule` in another terminal. `runs list` and `runs get` read that server's Schedule Run store, so they show the runs the app recorded: manual runs and Process Runtime runs.
 
 ```bash [Terminal]
+pnpm vitehub schedule runs list
 pnpm vitehub schedule runs list digest --limit 5
 pnpm vitehub schedule runs list digest --json
 pnpm vitehub schedule runs get srun_static_digest_2026-05-22T07:00:00.000Z
 ```
 
 ```txt [Output]
-RUN                                          STATUS     SCHEDULED AT              ATTEMPTS  ERROR
-srun_static_digest_2026-05-22T07:00:00.000Z  succeeded  2026-05-22T07:00:00.000Z  1         -
+RUN                                          SCHEDULE  STATUS     SCHEDULED AT              ATTEMPTS  ERROR
+srun_static_digest_2026-05-22T07:00:00.000Z  digest    succeeded  2026-05-22T07:00:00.000Z  1         -
 ```
+
+Without a name, `runs list` lists the runs of every Schedule, newest first. Pass a Schedule Definition name or a started Schedule id to list the runs of one Schedule.
 
 `list` shows every Schedule of the server: each Static Schedule Definition with its cron, then the Schedules that code started. An app with only cron Schedules lists them without a KV store:
 
@@ -580,15 +587,15 @@ pnpm vitehub workflow runs list --status failed
 pnpm vitehub workflow runs clear --yes
 ```
 
-The commands are generated from the `workflow.start`, `workflow.get`, `workflow.cancel`, and `workflow.resume` [operations](/docs/console/operations). They call the Console RPC of the running app, so app and CLI runs share state, and `--url <origin>` calls a deployed app that serves the Console RPC. The argument after the Workflow name or token is the payload, a JSON value; `--input '{"workflow":"welcome","payload":{...}}'` or `--input @file.json` passes the whole input. `cancel` and `runs clear` ask for confirmation unless you pass `--yes`. All commands accept `--json`, `--url`, and `--timeout`. A run that this runtime did not start needs `--workflow <name>` for `runs get` and `cancel`. A `console.authorize` grant of `workflows` allows them all; `workflows:read` allows only `runs get` and `runs list`.
+The commands are generated from the `workflow.start`, `workflow.get`, `workflow.cancel`, and `workflow.resume` [operations](/docs/console/operations). They call the Console RPC of the running app, so app and CLI runs share state, and `--url <origin>` calls a deployed app that serves the Console RPC. The argument after the Workflow name or token is the payload, a JSON value; `--input '{"workflow":"welcome","payload":{...}}'` or `--input @file.json` passes the whole input. `cancel` and `runs clear` ask for confirmation unless you pass `--yes`. All commands accept `--json`, `--url`, and `--timeout`. On OpenWorkflow, `runs get` and `cancel` find the Workflow of a stored run from its id. On other providers, a run that this runtime did not start needs `--workflow <name>`. A `console.authorize` grant of `workflows` allows them all; `workflows:read` allows only `runs get` and `runs list`.
 
 Inline runs can be read with `runs get` for five minutes. Inline cancellation is not supported. `cancel` terminates a Cloudflare run through its Workflow binding. OpenWorkflow starts enqueue work. The worker that each Node server starts executes it. For `resume`, pass the token from `context.createSignal()` on Cloudflare, OpenWorkflow, or an inline run in the same process. On Vercel, pass a Workflow DevKit hook token. Do not pass a run ID or signal name.
 
 ### Inspect runs in development
 
-`vite dev` records every inline run: the runs that `vitehub workflow start`, the Console, and app code start. `vitehub workflow runs list` lists them newest first, with their status and step count. Filter with `--workflow <name>`, `--status queued|running|completed|failed`, and `--limit <n>`. In `vite dev`, `vitehub workflow runs get <runId>` prints the run with each step, its status and times, the error of a failed step, and the result of the run. Add `--json` for the step outputs. Credentials in results, outputs, and error messages are redacted. `vitehub workflow runs clear --yes` removes all recorded runs and prints how many it removed, so a test or an agent can start from an empty history without a restart. It does not cancel active runs, and `runs get` still reads a run from its provider after it.
+`vite dev` records every inline run: the runs that `vitehub workflow start`, the Console, and app code start. With OpenWorkflow, the database also stores each run. `vitehub workflow runs list` lists both newest first, with their status and step count. Filter with `--workflow <name>`, `--status queued|running|completed|failed`, and `--limit <n>`. In `vite dev`, `vitehub workflow runs get <runId>` prints the run with each step, its status and times, the error of a failed step, and the result of the run. Add `--json` for the step outputs. Credentials in results, outputs, and error messages are redacted. `vitehub workflow runs clear --yes` removes all recorded runs and prints how many it removed, so a test or an agent can start from an empty history without a restart. It does not cancel active runs, and `runs get` still reads a run from its provider after it.
 
-The history lives in the memory of the dev server. It keeps the newest 200 runs and is empty after a restart or `runs clear`. It records the steps of a folder Workflow, the numbered files that run through `steps`. Inline runs do not retry a failed step, so each step runs once. The history records inline runs only: a run that a Cloudflare Workflow binding, OpenWorkflow storage, or a native Vercel Workflow starts is not in it. With the `node` preset, `vite dev` runs Workflows on OpenWorkflow, so the history is empty there; read a run with `vitehub workflow runs get`. Only the dev Nitro plugin imports the history code, so a build does not include it and never records runs. On a deployment, `runs list` and `runs clear` fail with `WORKFLOW_RUNS_UNAVAILABLE` (`409`), and `runs get` reads the run from the provider, without steps. Read one deployed run with `vitehub workflow runs get <runId> --workflow <name>`.
+The history lives in the memory of the dev server. It keeps the newest 200 runs and is empty after a restart or `runs clear`. It records the steps of a folder Workflow, the numbered files that run through `steps`. Inline runs do not retry a failed step, so each step runs once. The history records inline runs only: a run that a Cloudflare Workflow binding, OpenWorkflow storage, or a native Vercel Workflow starts is not in it. With the `node` preset, `vite dev` runs Workflows on OpenWorkflow, so `runs list` reads the runs from OpenWorkflow storage, and `runs clear` does not remove them. Only the dev Nitro plugin imports the history code, so a build does not include it and never records runs. On an OpenWorkflow deployment, `runs list` lists the stored runs, and `runs clear` fails with `WORKFLOW_RUNS_UNAVAILABLE` (`409`). On other deployments, both fail with `WORKFLOW_RUNS_UNAVAILABLE`, and `runs get` reads the run from the provider, without steps. Read one deployed Cloudflare or Vercel run with `vitehub workflow runs get <runId> --workflow <name>`.
 ## Run Workspace commands during development
 
 Use `vitehub workspace dev` to run a command in a Workspace without an Agent.

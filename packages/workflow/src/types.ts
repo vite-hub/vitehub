@@ -219,8 +219,13 @@ export interface WorkflowStepRegistry {}
  */
 export interface WorkflowRegistry {}
 
+/** Discovered Agent Workflow names. ViteHub writes this registry to `.vitehub/workflow.d.ts`. */
+export interface AgentWorkflowRegistry {}
+
 /** A Workflow name from `WorkflowRegistry`. Any string before ViteHub writes the registry. */
 export type WorkflowName = [keyof WorkflowRegistry] extends [never] ? string : Extract<keyof WorkflowRegistry, string>
+
+export type WorkflowRunName = WorkflowName | Extract<keyof AgentWorkflowRegistry, string>
 
 /** The payload type of the Workflow `TName`, from the `payload` that its handler reads. */
 export type WorkflowPayload<TName extends string> = TName extends keyof WorkflowRegistry
@@ -228,6 +233,28 @@ export type WorkflowPayload<TName extends string> = TName extends keyof Workflow
     ? TContext extends { payload: infer TPayload } ? TPayload : unknown
     : unknown
   : unknown
+
+type WorkflowRunValue<T> = T extends string | number | boolean | null | undefined | void ? T
+  : T extends Date ? Date | string | null
+  : T extends readonly unknown[] ? { [K in keyof T]: WorkflowRunValue<T[K]> | (undefined extends T[K] ? null : never) }
+  : T extends object ? WorkflowRunObject<T>
+  : unknown
+
+type WorkflowRunObject<T extends object> = [keyof T] extends [never] ? unknown
+  : { [K in keyof T]-?: Extract<T[K], (...args: never[]) => unknown> }[keyof T] extends never
+    ? { [K in keyof T as K extends string | number ? K : never]: WorkflowRunValue<T[K]> }
+    : unknown
+
+type WorkflowRunResultValue<T> = T extends Response ? Response : WorkflowRunValue<T>
+
+/** The stored `result` type of a run of the Workflow `TName`, inferred from its handler. */
+export type WorkflowResult<TName extends string> = TName extends keyof WorkflowRegistry
+  ? WorkflowRegistry[TName] extends { handler: (context: never) => infer TResult } ? WorkflowRunResultValue<Awaited<TResult>> : unknown
+  : unknown
+
+export type NamedWorkflowRun<TName extends string> = WorkflowRun<WorkflowRunValue<WorkflowPayload<TName>>, WorkflowResult<TName>>
+
+type WorkflowHandleRun<TPayload, TResult> = WorkflowRun<WorkflowRunValue<TPayload>, WorkflowRunResultValue<TResult>>
 
 /** A step runs one input through its step file, inside a durable provider step. */
 export type WorkflowStep<TStep> = TStep extends (...args: infer TArguments) => infer TResult
@@ -253,7 +280,19 @@ export interface WorkflowProviderContext<TPayload = unknown> {
   name: string
   payload: TPayload
   provider: WorkflowDriver
+  /** @internal The shared store of a Workflow that sets `concurrency`. The Cloudflare and OpenWorkflow runners pass it. */
+  slots?: WorkflowConcurrencySlots
   step?: WorkflowProviderStep
+}
+
+/**
+ * @internal The place of one run in the count of its Workflow. Both calls are safe to repeat, because a provider can run
+ * a step again after a crash. The store frees the place of a run that ended without `release()`.
+ */
+export interface WorkflowConcurrencySlots {
+  /** Gives the run a place when fewer than `limit` runs hold one. Returns `true` when the run holds a place. */
+  acquire: (limit: number) => Promise<boolean>
+  release: () => Promise<void>
 }
 
 /** The one object that a Workflow handler receives: the `payload` of the run, the run data, `sleep`, and `steps`. */
@@ -302,6 +341,12 @@ export interface WorkflowCreateOptions<TPayload = unknown, TResult = unknown> {
 
 /** Options of `defineWorkflow()`, next to `handler`. */
 export interface WorkflowDefinitionOptions<TPayload = unknown, TResult = unknown> {
+  /**
+   * The most runs of this Workflow that run their handler at the same time, on all servers. A run that starts while the
+   * limit is full waits until a run ends. Cloudflare and OpenWorkflow keep the count in their store. Vercel cannot
+   * keep it, so a Vercel build fails with `WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED`.
+   */
+  concurrency?: number
   /** Vercel native entry. Vercel calls it with the provider context only, so it gets no step runner. */
   native?: (context: WorkflowProviderContext<TPayload>) => TResult | Promise<TResult>
   rootStep?: boolean
@@ -338,12 +383,12 @@ export type WorkflowResultErrorCode =
 
 /** `cancel()`, `getRun()`, and `start()` return `[error, data]`, as `cancelWorkflow()`, `getWorkflowRun()`, and `startWorkflow()` do. */
 export interface WorkflowHandle<TPayload = unknown, TResult = unknown> {
-  cancel: (id: string) => Promise<Result<WorkflowRun<unknown, unknown>, WorkflowResultErrorCode>>
+  cancel: (id: string) => Promise<Result<WorkflowHandleRun<TPayload, TResult>, WorkflowResultErrorCode>>
   /** Starts a run after the response, through `waitUntil`. A failure goes to the log. */
   defer: (...args: WorkflowStartArguments<TPayload>) => void
-  getRun: (id: string) => Promise<Result<WorkflowRun<unknown, unknown>, WorkflowResultErrorCode>>
+  getRun: (id: string) => Promise<Result<WorkflowHandleRun<TPayload, TResult>, WorkflowResultErrorCode>>
   name: string
-  start: (...args: WorkflowStartArguments<TPayload>) => Promise<Result<WorkflowRun<TPayload, TResult>, WorkflowResultErrorCode>>
+  start: (...args: WorkflowStartArguments<TPayload>) => Promise<Result<WorkflowHandleRun<TPayload, TResult>, WorkflowResultErrorCode>>
 }
 
 /** A duration such as `"30m"` or `"3 days"`, or a `Date` that the run must not start before. */

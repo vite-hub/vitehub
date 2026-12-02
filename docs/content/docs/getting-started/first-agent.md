@@ -21,6 +21,10 @@ Complete [Installation](/docs/getting-started/installation), check `/api/health`
 ::tutorial-step{title="Enable Agents"}
 ## Enable Agents
 
+:::copy-prompt
+Install `@vite-hub/agent` in this app, add a first Agent in `server/agents/`, and call it from a route. Follow https://vitehub.dev/docs/getting-started/first-agent#enable-agents
+:::
+
 Install the Agent package:
 
 ```bash [commands/install-agent]
@@ -70,7 +74,7 @@ export default defineConfig({
 ::tutorial-step{title="Define the greeting Agent"}
 ## Define the greeting Agent
 
-Create `server/agents/greeting.ts`. ViteHub names the Agent `greeting` from its file path. `runtime: false` runs it inline. The function Driver gets the name as `prompt` and returns text.
+Create `server/agents/greeting.ts`. ViteHub names the Agent `greeting` from its file path. `runtime: false` runs it inline. The function Driver gets the name as `prompt` and returns text. In a chat or `vitehub agent dev`, the Driver gets the user message text as `prompt`.
 
 ```ts [server/agents/greeting.ts]
 import { defineAgent } from "vite-hub/agent"
@@ -151,6 +155,10 @@ pnpm start
 ```
 
 In Nuxt, run `pnpm build` and `node .output/server/index.mjs` instead.
+
+On Vercel, a function has no persistent filesystem. Before you deploy, set `VITEHUB_AGENT_STATE_URL` for Agent State and `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` for the [Invocation journal](/docs/agents/invocation-storage#use-the-default-journal) to remote libSQL URLs. Authenticated endpoints also need `VITEHUB_AGENT_STATE_AUTH_TOKEN` and `VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN`. [Deploy an Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-cloudflare-vercel#build-for-vercel) shows the steps.
+
+On [Netlify](/docs/frameworks-hosts/netlify#configure-the-host), set `agent.invocations: false`. To keep Invocation records, configure `invocations` on each Agent Definition instead.
 
 ::
 

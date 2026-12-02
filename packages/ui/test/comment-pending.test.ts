@@ -14,7 +14,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 import { CommentLayer } from "../src/components/comment-layer.ts";
-import { CommentPin } from "../src/components/comment-pin.ts";
+import { CommentPin } from "../registry/comments/index.ts";
 import { CommentPanel, CommentThread, provideComments, useComments, type CommentStatusSlotScope, type CommentsState } from "../src/index.ts";
 
 const ana: CommentUser = { id: "ana", name: "Ana Ruiz" };
@@ -119,7 +119,8 @@ describe("comments that wait in the outbox", () => {
     expect(wrapper.get("[data-slot='comment-thread']").attributes("data-pending")).toBeUndefined();
     expect(wrapper.get("[data-slot='comment-reply']").attributes("data-pending")).toBeUndefined();
     expect(wrapper.find("[data-slot='comment-reply-status']").exists()).toBe(false);
-    expect(wrapper.get("[data-slot='comment-thread-title']").text()).toBe("Comment 4");
+    expect(wrapper.get("[data-slot='comment-thread-title']").text()).toBe("#4");
+    expect(wrapper.get("[data-slot='comment-thread']").attributes("aria-label")).toBe("Comment 4");
   });
 
   it("marks a refused comment as failed, and the slot's retry sends it again", async () => {
@@ -206,7 +207,7 @@ describe("comments that wait in the outbox", () => {
     browser.goOnline();
     await vi.waitFor(() => expect(state().threads.value[0]?.n).toBe(1));
     await flushPromises();
-    expect(wrapper.get("[data-slot='comment-thread-title']").text()).toBe("Comment 1");
+    expect(wrapper.get("[data-slot='comment-thread-title']").text()).toBe("#1");
     expect(wrapper.get<HTMLTextAreaElement>(composer).element.value).toBe("Still writing");
     await wrapper.get("[data-slot='comment-thread'] form").trigger("submit");
     await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ threadId: memory.threads[0]?.id, body: "Still writing" })));

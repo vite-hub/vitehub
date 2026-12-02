@@ -1,4 +1,4 @@
-import { aiGatewayLanguageModel, aiGatewayOpenAIChat, aiGatewayStructuredOutputs, aiGatewaySupports, isRecord, resolveAiGatewayModelRoute } from "./definition.ts"
+import { aiGatewayLanguageModel, aiGatewayOpenAIChat, aiGatewayResponsesRoute, aiGatewayStructuredOutputs, aiGatewaySupports, isRecord, resolveAiGatewayModelRoute } from "./definition.ts"
 import { gatewayDiagnostics } from "./diagnostics.ts"
 
 import type { LanguageModelV4, LanguageModelV4CallOptions } from "@ai-sdk/provider"
@@ -9,7 +9,8 @@ import type { AiGateway, AiGatewayCapabilities, AiGatewayRoute } from "./types.t
  * The model APIs that `languageModel()` can call, for the routes of a gateway:
  * - `chat`: OpenAI Chat Completions at the `openai-compatible` URL, with `@ai-sdk/openai-compatible`. The `openai()`
  *   preset uses `@ai-sdk/openai`.
- * - `responses`: OpenAI Responses at the `openai-compatible` URL, else at the `codex` URL, with `@ai-sdk/openai`.
+ * - `responses`: OpenAI Responses with `@ai-sdk/openai`. Uses the `openai-compatible` URL, else the `codex` URL,
+ *   unless the preset specifies a separate Responses endpoint.
  * - `messages`: Anthropic Messages at the `claude-code` URL, with `@ai-sdk/anthropic`.
  */
 export type AiGatewayModelApi<TRoutes extends AiGatewayRoute = AiGatewayRoute> =
@@ -36,7 +37,6 @@ const packages = {
 
 type ModelPackage = typeof packages[AiGatewayModelApi]
 
-/** The AI SDK provider package of one model API on one gateway. */
 function packageOf(gateway: AiGateway, api: AiGatewayModelApi): ModelPackage {
   return api === "chat" && Reflect.get(gateway, aiGatewayOpenAIChat) === true ? "@ai-sdk/openai" : packages[api]
 }
@@ -49,7 +49,7 @@ function defaultApi(gateway: AiGateway): AiGatewayModelApi {
 
 function routeOf(gateway: AiGateway, api: AiGatewayModelApi): AiGatewayRoute {
   if (api === "messages") return "claude-code"
-  if (api === "responses" && !aiGatewaySupports(gateway, "openai-compatible")) return "codex"
+  if (api === "responses" && (Reflect.get(gateway, aiGatewayResponsesRoute) === "codex" || !aiGatewaySupports(gateway, "openai-compatible"))) return "codex"
   return "openai-compatible"
 }
 
@@ -68,7 +68,6 @@ function headerRecord(route: AiGatewayModelRoute): Record<string, string> {
 
 const sdkChatFields = new Set(["messages", "tools", "tool_choice", "stream", "stream_options"])
 
-/** Keeps raw Chat Completions parameters that the compatible SDK used to send. */
 function openAIChatFetch(providerOptions: LanguageModelV4CallOptions["providerOptions"], fetch = globalThis.fetch): typeof fetch {
   const overrides = Object.entries(providerOptions?.openai ?? {}).filter(([key, value]) =>
     /^[a-z][a-z0-9_]*$/.test(key) && !sdkChatFields.has(key) && !(key === "logprobs" && typeof value === "number"),
@@ -78,6 +77,23 @@ function openAIChatFetch(providerOptions: LanguageModelV4CallOptions["providerOp
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined
     return await fetch(input, isRecord(body) ? { ...init, body: JSON.stringify({ ...body, ...Object.fromEntries(overrides) }) } : init)
   }
+}
+
+type JsonFormat = Extract<NonNullable<LanguageModelV4CallOptions["responseFormat"]>, { type: "json" }>
+
+function withSchema(prompt: LanguageModelV4CallOptions["prompt"], schema: NonNullable<JsonFormat["schema"]>): LanguageModelV4CallOptions["prompt"] {
+  const instruction = `Answer with a JSON object that matches this JSON schema:\n${JSON.stringify(schema)}`
+  const [first, ...rest] = prompt
+  if (first?.role === "system") return [{ ...first, content: `${first.content}\n\n${instruction}` }, ...rest]
+  const lastUser = prompt.findLastIndex(message => message.role === "user")
+  return prompt.map((message, index) => {
+    if (index !== lastUser || message.role !== "user") return message
+    const lastPart = message.content.at(-1)
+    const content = lastPart?.type === "text"
+      ? [...message.content.slice(0, -1), { ...lastPart, text: `${lastPart.text}\n\n${instruction}` }]
+      : [...message.content, { text: instruction, type: "text" as const }]
+    return { ...message, content }
+  })
 }
 
 async function createModel(name: string, modelId: string, api: AiGatewayModelApi, provider: ModelPackage, route: AiGatewayModelRoute, fetch?: typeof globalThis.fetch, structuredOutputs = false): Promise<LanguageModelV4> {
@@ -110,7 +126,6 @@ async function createModel(name: string, modelId: string, api: AiGatewayModelApi
         return await (fetch ?? globalThis.fetch)(input, { ...init, headers })
       } : fetch,
     })
-    // Chat Completions of `@ai-sdk/openai` ask for token counts in streamed responses by default.
     return api === "chat" ? openai.chat(modelId) : openai.responses(modelId)
   }
   const { createAnthropic } = await import("@ai-sdk/anthropic").catch(missingProvider(api, "@ai-sdk/anthropic"))
@@ -159,11 +174,14 @@ export function languageModel<const TRoutes extends AiGatewayRoute, const TApis 
     const fetch = nativeChat ? openAIChatFetch(providerOptions, options.fetch) : options.fetch
     return await createModel(gateway.name, id, api, provider, resolved, fetch, structuredOutputs)
   }
-  /** Keeps JSON mode on Chat; the caller still has its schema for local validation. */
   function request(callOptions: LanguageModelV4CallOptions): LanguageModelV4CallOptions {
-    return nativeChat && callOptions.responseFormat?.type === "json"
-      ? { ...callOptions, responseFormat: { type: "json" } }
-      : callOptions
+    const format = callOptions.responseFormat
+    if (api !== "chat" || format?.type !== "json" || (structuredOutputs && !nativeChat)) return callOptions
+    return {
+      ...callOptions,
+      prompt: format.schema === undefined ? callOptions.prompt : withSchema(callOptions.prompt, format.schema),
+      responseFormat: { type: "json" },
+    }
   }
   const languageModel: LanguageModelV4 = {
     specificationVersion: "v4",

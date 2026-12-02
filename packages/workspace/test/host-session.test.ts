@@ -278,6 +278,30 @@ async function retainedWorkspace() {
 }
 
 describe("workspace host sessions", () => {
+  it.each([
+    { workspaceTarget: undefined, target: undefined, expected: "/workspace" },
+    { workspaceTarget: "/scratch", target: undefined, expected: "/scratch" },
+    { workspaceTarget: "/scratch", target: "/explicit", expected: "/explicit" },
+  ])("materializes into $expected without replacing the command directory", async ({ workspaceTarget, target, expected }) => {
+    const docs = workspace()
+    await docs.writeFile("README.md", "hello")
+    const host = {
+      ...memoryHost(),
+      cwd: "/caller",
+      executionAuthority: { ...unknownExecutionAuthority, isolation: "none" as const },
+      workspaceTarget,
+    }
+    await host.files.write("/caller/keep.txt", new TextEncoder().encode("keep me"))
+    const session = await docs.startSession({ host, target })
+    try {
+      expect(host.readText(`${expected}/README.md`)).toBe("hello")
+      expect(host.readText("/caller/keep.txt")).toBe("keep me")
+    }
+    finally {
+      await session.close()
+    }
+  })
+
   it.each([false, undefined] as const)("records the copied Blob Database revision with writeBack %s", async (writeBack) => {
     const { docs, dispose } = await retainedWorkspace()
     try {
@@ -2021,7 +2045,7 @@ describe("workspace host sessions", () => {
     await expect(session.list("", { recursive: true })).resolves.not.toEqual(expect.arrayContaining([
       expect.objectContaining({ path: "nested/.Git/config" }),
     ]))
-    await expect(session.writeFile("nested/.Git/config", "mutated")).rejects.toThrow("Workspace path escapes")
+    await expect(session.writeFile("nested/.Git/config", "mutated")).rejects.toThrow("[vitehub] The Workspace path ")
     await expect(session.exec("write", ["nested/.Git/config", "mutated"])).resolves.toMatchObject({ exitCode: 0 })
     await expect(session.exec("write", ["nested/.Git/new", "created"])).resolves.toMatchObject({ exitCode: 0 })
     await session.commit({ message: "ignore nested Git metadata" })
