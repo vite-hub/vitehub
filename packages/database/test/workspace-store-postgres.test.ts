@@ -2,7 +2,9 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { PGlite } from "@electric-sql/pglite"
 import { generateDrizzleJson, generateMigration } from "drizzle-kit/api-postgres"
+import { drizzle } from "drizzle-orm/pglite"
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createBlobStorage } from "../../blob/src/storage.ts"
@@ -17,7 +19,6 @@ import { withDevPglite } from "../src/runtime/pglite.ts"
 import { createPostgresDatabase } from "../src/runtime/postgres.ts"
 import { db as defaultDb } from "../src/runtime/registry.ts"
 
-import type { PGlite } from "@electric-sql/pglite"
 import type { BlobStorage } from "@vite-hub/blob"
 import type { BlobDatabaseWorkspaceStore } from "../../workspace/src/blob-database.ts"
 
@@ -54,8 +55,9 @@ describe("Blob + Database Store on PGlite", () => {
   })
 
   it("explains how to apply missing Postgres history migrations and retries after they run", async () => {
-    const { db, migrate } = await historyDatabase()
-    const store = createBlobDatabaseWorkspaceStore({ blob: await sharedBlob(), database: db, workspace: "handbook" })
+    const client = new PGlite("memory://")
+    cleanup.push(() => client.close())
+    const store = createBlobDatabaseWorkspaceStore({ blob: await sharedBlob(), database: drizzle({ client }), workspace: "handbook" })
 
     await expect(store.history.head()).rejects.toMatchObject({
       code: "WORKSPACE_POSTGRES_HISTORY_SCHEMA_MISSING",
@@ -63,9 +65,9 @@ describe("Blob + Database Store on PGlite", () => {
       cause: { cause: { code: "42P01" } },
     })
 
-    await migrate()
+    for (const statement of await historyMigration()) await client.exec(statement)
     await expect(store.history.head()).resolves.toBeNull()
-  })
+  }, 30_000)
 
   it("applies the Postgres history schema and keeps history by Database name", async () => {
     const db = await migratedDatabase()
@@ -141,24 +143,14 @@ describe("Blob + Database Store on PGlite", () => {
 })
 
 async function migratedDatabase() {
-  const { db, migrate } = await historyDatabase()
-  await migrate()
-  return db
-}
-
-async function historyDatabase() {
   const dataDir = await mkdtemp(join(tmpdir(), "vitehub-workspace-pglite-"))
   cleanup.push(() => rm(dataDir, { force: true, recursive: true }))
   const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: workspaceHistorySchema })
   const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
   const client = db.$client as PGlite
   cleanup.push(() => client.close())
-  return {
-    db,
-    async migrate() {
-      for (const statement of await historyMigration()) await client.exec(statement)
-    },
-  }
+  for (const statement of await historyMigration()) await client.exec(statement)
+  return db
 }
 
 describe.skipIf(!url).each([

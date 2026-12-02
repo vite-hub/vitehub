@@ -1,6 +1,8 @@
 import { invariant } from "@vite-hub/internal/invariant"
 import { stopMarkedProcesses } from "@vite-hub/internal/process-sweep"
 import { isChatGPTGateway } from "@vite-hub/gateways/internal"
+import { failOverGatewayKey } from "./internal/gateway-key-failover.ts"
+import type { GatewayKeyAttempt } from "./internal/gateway-key-failover.ts"
 import { chatgptCodexLaunchArgs, chatgptProviderError, chatgptTokenEnvironment, inspectChatGPTGateway } from "./internal/chatgpt-gateway.ts"
 import { withProviderStatusError } from "./internal/provider-status-error.ts"
 import { startChatGPTTransport } from "./internal/chatgpt-transport.ts"
@@ -274,8 +276,8 @@ interface ProviderResumeState {
   instructions?: string
 }
 
-function providerSessionCursorRecord(state: ProviderResumeState): ProviderSessionCursorRecord {
-  return { [providerSessionCursorRecordKey]: "ready", ...(state.instructions === undefined ? {} : { instructions: state.instructions }), value: state.cursor }
+function providerSessionCursorRecord(state: ProviderResumeState, provider: string): ProviderSessionCursorRecord {
+  return { [providerSessionCursorRecordKey]: "ready", provider, ...(state.instructions === undefined ? {} : { instructions: state.instructions }), value: state.cursor }
 }
 
 
@@ -305,6 +307,7 @@ interface PartitionedProviderSessionStore {
 function partitionProviderSessionStore(
   store: ProviderRuntimeSessionStore,
   sessionKey: string,
+  provider: string,
 ): PartitionedProviderSessionStore {
   // SAFETY: The provider runtime treats thread IDs as opaque non-empty storage keys.
   const persistedThreadId = sessionKey as ThreadId
@@ -332,12 +335,13 @@ function partitionProviderSessionStore(
     const resumeCursor = isProviderSessionCursorRecord(storedCursor) ? storedCursor.value : storedCursor
     if (resumeCursor === undefined) return undefined
     await invalidate()
+    if (isProviderSessionCursorRecord(storedCursor) && storedCursor.provider !== undefined && storedCursor.provider !== provider) return undefined
     const instructions = isProviderSessionCursorRecord(storedCursor) && typeof storedCursor.instructions === "string" ? storedCursor.instructions : undefined
     return { cursor: resumeCursor, ...(instructions === undefined ? {} : { instructions }) }
   }
   return {
     async commit(state) {
-      await store.set(persistedThreadId, providerSessionCursorRecord(state))
+      await store.set(persistedThreadId, providerSessionCursorRecord(state, provider))
       invalidatedSessions.delete(persistedThreadId)
     },
     consume,
@@ -1435,7 +1439,7 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
     }
     const configuredOverrides = options.env === undefined ? undefined : normalizedProviderEnvironment(await waitForProviderOperation(resolveRuntimeValue(options.env, context), signal))
     signal?.throwIfAborted()
-    const resolvedGateway = options.gateway === undefined ? undefined : await waitForProviderOperation(resolveAgentDriverGateway(options.gateway, options.provider, context, options), signal)
+    const resolvedGateway = options.gateway === undefined ? undefined : await waitForProviderOperation(resolveAgentDriverGateway(options.gateway, options.provider, context, { ...options, peek: true }), signal)
     signal?.throwIfAborted()
     if (resolvedGateway?.home) root ??= await mkdtemp(join(tmpdir(), "vitehub-provider-inspection-"))
     const gateway = resolvedGateway && root ? await materializeAgentDriverGatewayHome(resolvedGateway, join(root, "gateway-home")) : resolvedGateway
@@ -2883,6 +2887,7 @@ async function* runProvider<
   cwdLocks: Map<string, Promise<void>>,
   context: AgentAdapterRunContext<CALL_OPTIONS, TRuntimeConfig>,
   sessionLog?: ProviderSessionLog,
+  keyAttempt?: GatewayKeyAttempt,
 ): AsyncIterable<StreamEvent> {
   if (context.runtime.runtime === "cloudflare-agents" || context.runtime.runtime === "deno") {
     throw agentDiagnostics.AGENT_R0709({ message: `[vitehub] Provider Agent Drivers require a Node.js host; ${context.runtime.runtime} cannot start local coding agents.` })
@@ -3252,7 +3257,11 @@ async function* runProvider<
       gateway = await waitForProviderOperation(emulatedCodexGateway(resolverContext, { cwd: providerCwd, root: temporaryRoot.root }), effectiveSignal)
     }
     else if (options.gateway !== undefined) {
-      gateway = await waitForProviderOperation(resolveAgentDriverGateway(options.gateway, options.provider, resolverContext, options), effectiveSignal)
+      gateway = keyAttempt?.gateway ?? await waitForProviderOperation(resolveAgentDriverGateway(options.gateway, options.provider, resolverContext, { ...options, avoidApiKey: keyAttempt?.avoid }), effectiveSignal)
+      if (keyAttempt && gateway.pooledApiKey) {
+        if (gateway.pooledApiKey === keyAttempt.avoid) throw keyAttempt.previous
+        keyAttempt.gateway = gateway
+      }
       if (gateway.home) {
         if (!temporaryRoot) throw agentDiagnostics.AGENT_R0976({ message: `[vitehub] ${providerHarnessProfile(options.provider).displayName} reads its gateway configuration from a folder, which a Sandbox run cannot receive yet. Run the Agent without a Sandbox, or sign in inside the Sandbox and remove driver.gateway.` })
         gateway = await materializeAgentDriverGatewayHome(gateway, join(temporaryRoot.root, "gateway-home"))
@@ -3308,6 +3317,7 @@ async function* runProvider<
             effectiveSignal,
           ),
           sessionKey,
+          options.provider,
         )
       : undefined
     const durableResumeState = sessionStore
@@ -3937,7 +3947,9 @@ async function* runProvider<
         resumed,
         transport: gateway ? "gateway" : undefined,
         toolTitles,
-      })
+      }).map(event => event.type === "usage" && gateway?.keyLabel
+        ? { ...event, usageRecord: { ...event.usageRecord, credentialSource: { label: gateway.keyLabel, source: "explicit" } } }
+        : event)
       if (current.value.type === "item.completed" && current.value.itemId) messagePhases.delete(current.value.itemId)
       const failure = normalized.find(event => event.type === "error" && !event.recoverable)
       if (failure?.type === "error") {
@@ -3949,7 +3961,9 @@ async function* runProvider<
         }
       }
       if (current.value.type === "session.exited") {
-        caught = agentDiagnostics.AGENT_R0721({ message: `[vitehub] Provider Agent Driver session exited before the turn completed${current.value.payload.reason ? `: ${current.value.payload.reason}` : "."}` })
+        const { exitKind, reason } = current.value.payload
+        const cause = exitKind === "error" && reason ? agentDiagnostics.AGENT_R0726({ message: reason }) : undefined
+        caught = agentDiagnostics.AGENT_R0721({ cause, message: `[vitehub] Provider Agent Driver session exited before the turn completed${reason ? `: ${reason}` : "."}` })
       }
       if (current.value.turnId === turn.turnId && current.value.type === "turn.aborted") {
         caught = effectiveSignal?.aborted
@@ -4360,11 +4374,11 @@ export function createProviderAgentAdapter<
       const path = await waitForProviderOperation(sessionLog.path, retrySignal)
       reportSessionLog?.(path)
     }
-    yield* retryProviderLaunch(
-      () => runProvider(options, resumeCursors, sessionLocks, cwdLocks, retryContext, sessionLog),
+    yield* failOverGatewayKey(options.gateway, keyAttempt => retryProviderLaunch(
+      () => runProvider(options, resumeCursors, sessionLocks, cwdLocks, retryContext, sessionLog, keyAttempt),
       retrySignal,
       providerLaunchRetryDelaysMs,
-    )
+    ))
   }
   return {
     async generate(context) {

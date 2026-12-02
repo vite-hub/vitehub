@@ -176,12 +176,12 @@ describe("Server Env of the provider keys that ViteHub packages read", () => {
       const config: InlineConfig & { vitehubCliDiscovery: boolean } = { root, configFile: false, logLevel: "silent", mode: "production", plugins: [vitehub({ host: "vercel", kv: true })], vitehubCliDiscovery: discovery }
       return resolveConfig(config, "serve")
     }
-    const generated = () => readFile(join(root, ".vitehub/env/server.mjs"), "utf8")
     await resolveStage(true)
-    expect(await generated()).toMatch(/UPSTASH_REDIS_REST_URL/)
-    expect(await generated()).toMatch(/UPSTASH_REDIS_REST_TOKEN/)
+    const discoveryEnv = await readFile(join(root, ".vitehub/cli/env/server.mjs"), "utf8")
+    expect(discoveryEnv).toMatch(/UPSTASH_REDIS_REST_URL/)
+    expect(discoveryEnv).toMatch(/UPSTASH_REDIS_REST_TOKEN/)
     await resolveStage(false)
-    expect(await generated()).not.toMatch(/UPSTASH_REDIS_REST_URL/)
+    expect(await readFile(join(root, ".vitehub/env/server.mjs"), "utf8")).not.toMatch(/UPSTASH_REDIS_REST_URL/)
   })
 
   it("does not treat diagnostic-only or incompatible fallbacks as supplied", async () => {

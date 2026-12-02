@@ -34,6 +34,7 @@ import {
   composeInstructionDocument,
 } from "./instruction-composition.ts"
 import { inheritAgentCapacity, inspectAgentCapacity } from "./internal/agent-capacity.ts"
+import { channelDriverAgents } from "./internal/channel-driver.ts"
 import { normalizeAgentDriver } from "./internal/agent-driver.ts"
 import { emulatedGateway, emulatedModelApi, isModelEmulationRequested, languageModelRoute } from "./internal/agent-emulation.ts"
 import { gatewayModelDescriptor } from "./internal/agent-model.ts"
@@ -1059,7 +1060,19 @@ function staticConfigMetadata<TRuntimeConfig extends AgentRuntimeConfig = AgentR
   const uiMessageStream = typeof settings?.uiMessageStream === "function"
     ? undefined
     : settings?.uiMessageStream
-  return driver ? { driver: { ...driver, ...(capacity ? { capacity } : {}) }, ...(uiMessageStream ? { uiMessageStream } : {}) } : undefined
+  const channelDrivers = staticChannelDriverMetadata(definition)
+  return driver ? { ...(channelDrivers ? { channelDrivers } : {}), driver: { ...driver, ...(capacity ? { capacity } : {}) }, ...(uiMessageStream ? { uiMessageStream } : {}) } : undefined
+}
+
+function staticChannelDriverMetadata(definition: object): Record<string, AgentInspectionDriverMetadata> | undefined {
+  const found = channelDriverAgents(definition)
+  if (!found.length) return
+  return Object.fromEntries(found.flatMap(({ agent, channel }) => {
+    // SAFETY: The Agent for a Channel Driver is an Agent Definition, which holds its settings.
+    const metadata = staticDriverMetadata(agentSettings(agent as AgentInput<AgentRuntimeContext>))
+    const capacity = inspectAgentCapacity(agent)
+    return metadata ? [[channel, { ...metadata, ...(capacity ? { capacity } : {}) }]] : []
+  }))
 }
 
 async function resolvedUiMessageStreamProjection<
@@ -1086,7 +1099,8 @@ async function resolvedConfigMetadata<
   // SAFETY: Workspace definition normalization establishes the asserted owned Workspace contract.
   const capacity = inspectAgentCapacity(definition as object)
   const uiMessageStream = await resolvedUiMessageStreamProjection(definition, context)
-  return driver ? { driver: { ...driver, ...(capacity ? { capacity } : {}) }, ...(uiMessageStream ? { uiMessageStream } : {}) } : undefined
+  const channelDrivers = staticChannelDriverMetadata(definition)
+  return driver ? { ...(channelDrivers ? { channelDrivers } : {}), driver: { ...driver, ...(capacity ? { capacity } : {}) }, ...(uiMessageStream ? { uiMessageStream } : {}) } : undefined
 }
 
 function agentInspectionMetadata<

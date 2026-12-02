@@ -56,6 +56,7 @@ export type {
   AiGatewayDriver,
   AiGatewayRoute,
   AiGatewaySealedSecret,
+  AiGatewayApiKey,
   AiGatewaySecret,
   AiGatewayUsage,
   AiGatewayValue,
