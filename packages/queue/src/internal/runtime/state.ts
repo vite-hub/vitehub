@@ -13,6 +13,7 @@ let runtimeConfig: false | QueueRuntimeOptions | undefined
 let runtimeClientFactory: QueueRuntimeClientFactory | undefined
 let registryOverride: QueueDefinitionRegistry | undefined
 let jobStore: (() => Promise<QueueJobStore> | QueueJobStore) | undefined
+let jobWorkers: boolean | undefined
 
 const queueEventStorage = new AsyncLocalStorage<unknown>()
 let queueEventDefaults: unknown
@@ -33,8 +34,14 @@ export function setQueueRuntimeConfig(config: false | QueueRuntimeOptions | unde
  * The stored jobs of a provider that does not keep them in this package's process state. The generated server sets it
  * for the postgres provider, so the Queue operations read jobs without importing the Postgres driver.
  */
-export function setQueueRuntimeJobStore(store: (() => Promise<QueueJobStore> | QueueJobStore) | undefined): void {
+export function setQueueRuntimeJobStore(store: (() => Promise<QueueJobStore> | QueueJobStore) | undefined, workers?: boolean): void {
   jobStore = store
+  jobWorkers = store ? workers : undefined
+}
+
+/** Whether this process runs the jobs of the store that `setQueueRuntimeJobStore()` set. `QUEUE_WORKERS=false` turns it off. */
+export function getQueueRuntimeJobWorkers(): boolean | undefined {
+  return jobWorkers
 }
 
 export async function getQueueRuntimeJobStore(): Promise<QueueJobStore | undefined> {

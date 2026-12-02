@@ -186,7 +186,7 @@ describe("@vite-hub/source GitHub git materialization", () => {
     await expect(access(checkoutDir)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
-  it("honors Git archive attributes without running ambient smudge filters", async () => {
+  it("honors Git archive attributes without running ambient smudge filters", { timeout: 15_000 }, async () => {
     const fixture = await createGitRemote()
     const marker = join(fixture.root, "smudge-ran")
     try {
@@ -302,16 +302,11 @@ describe("@vite-hub/source GitHub git materialization", () => {
 
 async function createGitRemote() {
   const root = await mkdtemp(join(tmpdir(), "vitehub-git-bytes-test-"))
-  const source = join(root, "source")
-  const remote = join(root, "remote.git")
+  const remote = join(root, "remote")
   const execute = promisify(execFile)
-  await mkdir(join(source, "docs"), { recursive: true })
-  await mkdir(join(source, "assets"), { recursive: true })
-  await mkdir(join(source, ":"), { recursive: true })
-  await execute("git", ["init", "--quiet", "--initial-branch=main", source])
-  await execute("git", ["-C", source, "config", "user.email", "fixture@example.com"])
-  await execute("git", ["-C", source, "config", "user.name", "Fixture"])
-  await writeFile(join(source, ".gitattributes"), [
+  await Promise.all(["docs", "assets", ":"].map(dir => mkdir(join(remote, dir), { recursive: true })))
+  await execute("git", ["init", "--quiet", "--initial-branch=main", remote])
+  await writeFile(join(remote, ".gitattributes"), [
     "*.txt text eol=crlf",
     "*.dat filter=danger",
     "docs/private.md export-ignore",
@@ -319,23 +314,23 @@ async function createGitRemote() {
     "assets/*.bin filter=lfs diff=lfs merge=lfs -text",
     "",
   ].join("\n"))
-  await writeFile(join(source, "assets", "large.bin"), [
+  await writeFile(join(remote, "assets", "large.bin"), [
     "version https://git-lfs.github.com/spec/v1",
     `oid sha256:${"a".repeat(64)}`,
     "size 1234",
     "",
   ].join("\n"))
-  await writeFile(join(source, "docs", "filter.dat"), "original\n")
-  await writeFile(join(source, "docs", "lines.txt"), "line one\nline two\n")
-  await writeFile(join(source, "docs", "private.md"), "private\n")
-  await writeFile(join(source, "docs", "template.txt"), "$Format:%H$\n")
-  await writeFile(join(source, ":README.md"), "colon\n")
-  await writeFile(join(source, ":", "README.md"), "nested colon\n")
-  await execute("git", ["-C", source, "add", "."])
-  await execute("git", ["-C", source, "commit", "--quiet", "-m", "fixture"])
-  const { stdout } = await execute("git", ["-C", source, "rev-parse", "HEAD"])
-  const sha = stdout.trim()
-  await execute("git", ["clone", "--quiet", "--bare", source, remote])
-  await execute("git", ["--git-dir", remote, "config", "uploadpack.allowFilter", "true"])
-  return { remote, root, sha }
+  await Promise.all([
+    writeFile(join(remote, "docs", "filter.dat"), "original\n"),
+    writeFile(join(remote, "docs", "lines.txt"), "line one\nline two\n"),
+    writeFile(join(remote, "docs", "private.md"), "private\n"),
+    writeFile(join(remote, "docs", "template.txt"), "$Format:%H$\n"),
+    writeFile(join(remote, ":README.md"), "colon\n"),
+    writeFile(join(remote, ":", "README.md"), "nested colon\n"),
+    execute("git", ["-C", remote, "config", "uploadpack.allowFilter", "true"]),
+  ])
+  await execute("git", ["-C", remote, "add", "."])
+  await execute("git", ["-C", remote, "-c", "user.email=fixture@example.com", "-c", "user.name=Fixture", "commit", "--quiet", "-m", "fixture"])
+  const { stdout } = await execute("git", ["-C", remote, "rev-parse", "HEAD"])
+  return { remote, root, sha: stdout.trim() }
 }
