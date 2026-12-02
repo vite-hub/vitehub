@@ -1,13 +1,13 @@
 ---
 title: Read the Forms inbox
-description: Inspect and triage stored form submissions from the CLI, Console, Agents, MCP, and server code.
+description: Browse stored form submissions in the Console and change their status from the CLI, Agents, MCP, or server code.
 navigation.title: Inbox
 navigation.order: 9
 navigation.kind: Guides
 icon: i-lucide-mail-open
 ---
 
-Read, filter, page through, and triage messages stored in `vitehub_form_submissions` from the CLI, Console, MCP, or server code.
+Browse and filter messages stored in `vitehub_form_submissions` in the Console. Use the CLI, MCP, or server code to change their status.
 
 ## What a message holds
 

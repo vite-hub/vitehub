@@ -80,6 +80,8 @@ One flat schema of text, number, integer, boolean, or choice fields draws web fo
 | MCP elicitation | `toElicitation(form, { message })` | `readElicitation(form, result)` |
 | Slack modal, Teams dialog | `toChatModal(form, { callbackId, title })` | `readChatModal(form, event.values)`, then `chatModalErrors(error, form)` |
 
+Slack shows errors next to the inputs. Teams replaces the dialog with a text-only error card.
+
 Nested objects, lists, unions, and non-object roots throw `FORMS_FIELD_NOT_DRAWABLE` when drawn. MCP elicitations also reject numeric choices.
 
 ## Database and store
@@ -102,7 +104,11 @@ Submit from any JavaScript client with `@vite-hub/forms/client`:
 import { fieldErrors, submitForm } from "@vite-hub/forms/client"
 
 const [error, sent] = await submitForm("contact", { email, message })
-if (error) showFieldErrors(fieldErrors(error))
+if (error) showErrors({
+  fields: fieldErrors(error),
+  formIssues: error.issues.filter(issue => issue.path.length === 0).map(issue => issue.message),
+  message: error.message,
+})
 ```
 
 `submitForm()` sends JSON for objects or URL-encoded form data for `FormData`, attaches an `Idempotency-Key` UUID reused on retries with the same values, and supports `{ url, base, page, anchor, fetch, signal, idempotencyKey }`.
