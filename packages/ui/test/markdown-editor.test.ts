@@ -25,7 +25,7 @@ const SuggestionMenu = defineComponent({
   },
 });
 const Stub = defineComponent({ props: { editor: Object, items: Array, layout: String }, setup: () => () => null });
-const global = { stubs: { UEditorDragHandle: Stub, UEditorSuggestionMenu: SuggestionMenu, UEditorToolbar: Stub } };
+const global = { stubs: { EditorDragHandle: Stub, EditorSuggestionMenu: SuggestionMenu, EditorToolbar: Stub } };
 
 async function mounted(props: Record<string, unknown>, bound = true) {
   const wrapper = mount(MarkdownEditor, { attachTo: document.body, global, props: bound ? { modelValue: "Hello\n", ...props } : props });

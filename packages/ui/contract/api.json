@@ -6155,7 +6155,7 @@
       "props": [
         {
           "name": "edited",
-          "type": "ReadonlySet<string> | readonly string[] | undefined",
+          "type": "readonly string[] | ReadonlySet<string> | undefined",
           "required": false,
           "default": "[]"
         },

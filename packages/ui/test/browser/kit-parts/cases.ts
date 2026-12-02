@@ -1,6 +1,5 @@
 // Every combination of USkeleton, UEmpty, UBadge, UChip, UAlert, and UCard that the Console passes, and its presence
-// avatar row, with the Console file that uses it. `nuxt-ui.ts` renders each case with the Nuxt UI component, as the
-// Console does, and `kit.ts` renders it as the kit markup. The text is the Console's.
+// avatar row, with the Console file that uses it. `kit.ts` renders each case as the kit markup. The text is the Console's.
 
 export type Color = "neutral" | "success" | "warning" | "info" | "error";
 

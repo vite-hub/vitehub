@@ -1,5 +1,5 @@
 import { computed, defineComponent, h, onMounted, type PropType, ref, type Slots, type VNode, watch } from "vue";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
+import { ViteHubTabs } from "../ui-sdk/components.ts";
 
 /**
  * Where the guide, the code, and the output go.
@@ -205,7 +205,6 @@ export const WorkspaceShell = defineComponent({
     }
 
     const slotProps = () => ({ layout: props.layout, tab: active.value, showTab: select });
-    const UTabs = useUIComponent("UTabs");
 
     function panelContent(name: WorkspaceTab) {
       const custom = slots[`tab-${name}`];
@@ -213,7 +212,7 @@ export const WorkspaceShell = defineComponent({
       if (!layoutSlots.has(name) && !name.startsWith("tab-")) return renderSlot(slots, name, slotProps());
     }
 
-    // UTabs draws the strip and moves between tabs with the arrow keys. The panels stay here, mounted and laid over each
+    // ViteHubTabs draws the strip and moves between tabs with the arrow keys. The panels stay here, mounted and laid over each
     // other, so the terminal keeps its size and output and the preview keeps its page while another tab shows.
     function output(): VNode | undefined {
       if (tabs.value.length === 0) return undefined;
@@ -226,7 +225,7 @@ export const WorkspaceShell = defineComponent({
         role: "tabpanel",
       }, panelContent(name)));
       return h("div", { class: "vh-ws-pane vh-ws-pane--output" }, [
-        h(UTabs, {
+        h(ViteHubTabs, {
           "aria-label": "Workspace panels",
           class: "vh-ws-tab-list",
           content: false,

@@ -2,7 +2,7 @@ import { consoleDateTime, consoleDuration } from "../../client/format.ts";
 import { useIntervalFn, useMounted, useNow } from "@vueuse/core";
 import { channelIcon } from "./internal/channel-icon.ts";
 import { invocationBrand, invocationBrandMark, invocationModelMaker, invocationModelName } from "./internal/invocation-brand.ts";
-import { computed, defineAsyncComponent, defineComponent, getCurrentInstance, h, nextTick, onBeforeUnmount, ref, useId, type PropType, type DefineComponent, type ComponentOptionsMixin, Suspense, watch } from "vue";
+import { computed, defineAsyncComponent, defineComponent, h, nextTick, onBeforeUnmount, ref, useId, type PropType, type DefineComponent, type ComponentOptionsMixin, Suspense, watch } from "vue";
 import type { AgentInvocationConfiguration, AgentInvocationView } from "./types.ts";
 import {
   agentInvocationContext,
@@ -30,7 +30,7 @@ import { buildInvocationConversation, type InvocationConversation } from "./inte
 import { payloadText } from "./internal/payload-text.ts";
 import { renderToolList } from "./internal/tool-list.ts";
 import { isSafeExternalUrl } from "./internal/url.ts";
-import { Markdown, useCopy } from "@vite-hub/ui";
+import { Markdown, useCopy, useViteHubUIIconComponent } from "@vite-hub/ui";
 
 const InvocationPatchDiff = defineAsyncComponent(() => import("../console-lazy-views.ts").then(module => module.PatchDiff));
 
@@ -581,7 +581,7 @@ const activityIconPaths: Record<ActivityIcon, readonly string[]> = {
 
 function renderActivityIcon(activity: InvocationActivity) {
   const declaredIcon = activity.toolDisplay?.icon;
-  const Icon = declaredIcon ? getCurrentInstance()?.appContext.components.UIcon : undefined;
+  const Icon = declaredIcon ? useViteHubUIIconComponent() : undefined;
   return h("span", {
     class: "vh-invocation-event__icon",
     "data-failed": activity.status === "failed" ? "true" : undefined,

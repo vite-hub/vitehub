@@ -48,7 +48,6 @@ import { renamedForwarders } from "./forwarder-owners.ts";
 import { hostManagedAuthorize } from "./support/console-authorize.ts";
 
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
-const packagesRoot = fileURLToPath(new URL("../..", import.meta.url));
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const execFileAsync = promisify(execFile);
 
@@ -736,7 +735,8 @@ describe("framework package contract", () => {
     expect(consoleRail).toContain('label="Retry loading primitives" icon="i-lucide-refresh-cw" @click="loadNavigation"');
     expect(consoleRail).toContain("open('vitehub-console')");
     expect(consoleRail).toContain("subscribeConsoleNavigation(props.sectionsBase");
-    expect(consoleRail).toContain('import { defineShortcuts } from "@nuxt/ui/composables";');
+    expect(consoleRail).not.toContain("@nuxt/ui");
+    expect(consoleRail).toContain('window.addEventListener("keydown", onGoToKeydown)');
     expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-usage.vue`)).toBe(
       true,
     );

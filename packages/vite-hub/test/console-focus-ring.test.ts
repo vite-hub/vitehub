@@ -10,7 +10,7 @@ function declarations(source: string, selector: string): string[] {
     .map(([, , body]) => body!)
 }
 
-// @vite-hub/ui/theme.css draws the one focus ring. These parts only make sure the focused control can be seen.
+// The Console tokens (runtime/client/theme.css) draw the one focus ring. These parts only make sure the focused control can be seen.
 describe("Console focus", () => {
   it("shows a step action that hides until hover when it gets keyboard focus", () => {
     const rules = declarations(css("invocation/invocation.css"), ".vh-invocation-preparation__action:focus-visible")

@@ -6,7 +6,7 @@ import { defineComponent, h } from "vue";
 import { describe, expect, it } from "vitest";
 import { TraceRun } from "../src/components/trace-run.ts";
 
-const UIcon = defineComponent({ props: { name: String }, setup: (props) => () => h("span", { "data-icon": props.name }) });
+const IconStub = defineComponent({ props: { name: String }, setup: (props) => () => h("span", { "data-icon": props.name }) });
 
 function traceRun(attributes: Record<string, unknown>): TraceRunView {
   const step = { attributes, events: [], id: "step", name: "Step", startTime: "2026-10-11T00:00:00Z", status: "completed", type: "run" } as TraceStepView;
@@ -16,7 +16,7 @@ function traceRun(attributes: Record<string, unknown>): TraceRunView {
 async function attributesText(attributes: Record<string, unknown>): Promise<string> {
   // A parent passes the run, because test utils walk the props of the mounted component and would throw first.
   const run = traceRun(attributes);
-  const wrapper = mount(defineComponent({ setup: () => () => h(TraceRun, { defaultOpen: true, run }) }), { attachTo: document.body, global: { components: { UIcon } } });
+  const wrapper = mount(defineComponent({ setup: () => () => h(TraceRun, { defaultOpen: true, run }) }), { attachTo: document.body, global: { stubs: { ViteHubIcon: IconStub } } });
   await wrapper.get("[data-trace-step] [data-slot=trace-collapsible-trigger]").trigger("click");
   const text = wrapper.get("[data-slot=code-block-content]").text();
   wrapper.unmount();

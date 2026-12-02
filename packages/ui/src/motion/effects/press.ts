@@ -16,8 +16,8 @@ const roles = ["button", "link", "tab", "radio", "menuitem", "menuitemradio", "m
  */
 export const pressSelector = `:is(button, a[href], summary, input:is([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio]), ${roles.map(role => `[role=${role}]`).join(", ")}, [data-motion-press]:not([data-motion-press=none])):not(:disabled, [aria-disabled="true"], [role=switch])`;
 
-// An icon: an SVG, an image, an Iconify CSS icon such as Nuxt UI's `UIcon`, or the `SwapIcon` of a button whose icon
-// changes. A switch thumb is not one.
+// An icon: an SVG, an image, an Iconify CSS icon, or the `SwapIcon` of a button whose icon changes. A switch thumb is
+// not one.
 const iconSelector = "svg, img, .iconify, [data-slot=icon], [data-slot$=Icon], [data-slot=swap-icon]";
 
 const nativeButton = ":is(button, input:is([type=button], [type=submit], [type=reset])):is(:not([role]), [role=button])";

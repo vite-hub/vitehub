@@ -4,7 +4,7 @@ import { useViteHubUIIcons } from "../config.ts";
 import { createMotionList, type MotionList } from "../motion/list.ts";
 import { travel } from "../motion/helpers/travel.ts";
 import { ImagePreview } from "./image-preview.ts";
-import { useUIComponent } from "./nuxt-ui.ts";
+import { ViteHubButton } from "../ui-sdk/components.ts";
 
 /** A picture in a comment box: the key that `remove` gives back, its file name, and its preview URL. */
 export interface CommentStackImage {
@@ -33,7 +33,6 @@ export const CommentImageStack = defineComponent({
   emits: ["remove"],
   setup(props, { emit }) {
     const icons = useViteHubUIIcons();
-    const UButton = useUIComponent("UButton");
     const root = ref<HTMLElement>();
     const cards = ref<HTMLElement>();
     const fanned = ref(false);
@@ -172,7 +171,7 @@ export const CommentImageStack = defineComponent({
                 },
                 [
                   h(ImagePreview, { alt: image.name, compact: true, src: image.url }),
-                  h(UButton, {
+                  h(ViteHubButton, {
                     "aria-label": `Remove ${image.name}`,
                     color: "neutral",
                     "data-slot": "comment-image-stack-remove",

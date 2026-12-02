@@ -6,7 +6,7 @@ import { TooltipProvider, TooltipRoot, TooltipTrigger } from "reka-ui";
 import { defineAsyncComponent, defineComponent, h } from "vue";
 import { CommentSelectionBar as RegistrySelectionBar } from "../registry/comments/index.ts";
 import { CommentSelectionBar } from "../src/components/comments.ts";
-import { UTooltip as StandaloneTooltip } from "../src/standalone/nuxt-ui.ts";
+import { ViteHubTooltip as StandaloneTooltip } from "../src/standalone/parts.ts";
 
 const UTooltip = defineComponent({
   setup: (_props, { slots }) => () => h("span", { "data-tooltip": "" }, [slots.default?.(), h("span", { "data-tip": "" }, slots.content?.())]),
@@ -53,7 +53,7 @@ describe("CommentSelectionBar", () => {
   });
 
   it("puts the hint and the key in a tooltip when the app has one", () => {
-    const bar = mount(CommentSelectionBar, { global: { components: { UTooltip } }, props: { suggest: true } });
+    const bar = mount(CommentSelectionBar, { global: { stubs: { ViteHubTooltip: UTooltip } }, props: { suggest: true } });
     expect(bar.findAll("[data-tip]").map((tip) => tip.text())).toEqual(["Comment on the selected textC", "Suggest new wordsE"]);
     expect(bar.findAll("[data-slot='comment-selection-bar-kbd']").map((key) => key.text())).toEqual(["C", "E"]);
     expect(bar.find("[data-action='comment']").attributes("title")).toBeUndefined();
@@ -65,7 +65,7 @@ describe("CommentSelectionBar", () => {
 
   it.each([false, true])("shows titled actions when a registered tooltip has no provider (async: %s)", async (lazy) => {
     const tooltip = lazy ? defineAsyncComponent(() => Promise.resolve(RekaTooltip)) : RekaTooltip;
-    const bar = mount(CommentSelectionBar, { global: { components: { UTooltip: tooltip } }, props: { suggest: true } });
+    const bar = mount(CommentSelectionBar, { global: { stubs: { ViteHubTooltip: tooltip } }, props: { suggest: true } });
     await flushPromises();
     expect(bar.findAll("[data-slot='comment-selection-bar-action']").map((action) => [action.text(), action.attributes("title")])).toEqual([
       ["Comment", "Comment on the selected text (C)"],
@@ -76,7 +76,7 @@ describe("CommentSelectionBar", () => {
   });
 
   it("keeps clickable, titled actions with the standalone overlay's tooltip", async () => {
-    const bar = mount(CommentSelectionBar, { global: { components: { UTooltip: StandaloneTooltip } }, props: { suggest: true } });
+    const bar = mount(CommentSelectionBar, { global: { stubs: { ViteHubTooltip: StandaloneTooltip } }, props: { suggest: true } });
     expect(bar.findAll("[data-slot='comment-selection-bar-action']").map((action) => [action.text(), action.attributes("title")])).toEqual([
       ["Comment", "Comment on the selected text (C)"],
       ["Suggest", "Suggest new words (E)"],
@@ -86,7 +86,7 @@ describe("CommentSelectionBar", () => {
   });
 
   it("uses the registered tooltip inside its provider", async () => {
-    const bar = mount(() => h(TooltipProvider, null, () => h(CommentSelectionBar)), { global: { components: { UTooltip: RekaTooltip } } });
+    const bar = mount(() => h(TooltipProvider, null, () => h(CommentSelectionBar)), { global: { stubs: { ViteHubTooltip: RekaTooltip } } });
     await bar.vm.$nextTick();
     const action = bar.find("[data-action='comment']");
     expect(action.attributes("title")).toBeUndefined();

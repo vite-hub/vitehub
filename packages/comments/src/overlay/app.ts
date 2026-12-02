@@ -2,7 +2,7 @@ import { viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-sha
 import { CommentLayer, CommentPanel, CommentSelectionBar, CommentSend } from "@vite-hub/ui/comments"
 import { useComments } from "@vite-hub/ui/headless"
 import { createMotionList, installMotion, rollNumber } from "@vite-hub/ui/motion"
-import { registerStandaloneUI, UButton, UIcon } from "@vite-hub/ui/standalone/nuxt-ui"
+import { ViteHubButton, ViteHubIcon } from "@vite-hub/ui/standalone/parts"
 import standaloneCss from "@vite-hub/ui/standalone/styles.css?inline"
 import uiCss from "@vite-hub/ui/styles.css?inline"
 import { computed, createApp, defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef, Teleport, toRaw, watch } from "vue"
@@ -453,7 +453,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   const t3CodeAction = (threads: readonly CommentThread[]): VNode => {
     const link = commentsT3CodeLink(promptInput(threads), pageRepository.value)
     return link
-      ? h(UButton, {
+      ? h(ViteHubButton, {
           "aria-label": "Open in T3 Code",
           color: "neutral",
           "data-action": "open-in-t3-code",
@@ -464,18 +464,18 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
           title: "Open in T3 Code",
           to: link,
           variant: "ghost",
-        }, () => h(UIcon, { name: "i-lucide-arrow-up-right" }))
+        }, () => h(ViteHubIcon, { name: "i-lucide-arrow-up-right" }))
       : h("small", "Too long for T3 Code. Copy the prompt instead.")
   }
   const threadActions = ({ thread }: { thread: CommentThread }): VNode[] =>
     thread.status === "open" && !thread.delivery
-      ? [t3CodeAction([thread]), h(UButton, { color: "neutral", "data-action": "copy-prompt", icon: "i-lucide-copy", label: "Copy", onClick: () => void copyPrompt([thread]), size: "xs", variant: "ghost" })]
+      ? [t3CodeAction([thread]), h(ViteHubButton, { color: "neutral", "data-action": "copy-prompt", icon: "i-lucide-copy", label: "Copy", onClick: () => void copyPrompt([thread]), size: "xs", variant: "ghost" })]
       : []
   const listActions = (): VNode[] => {
     const threads = deliveredOpenThreads.value
     return panelStatus.value === "open" && canCopyPagePrompt.value
       ? [
-          h(UButton, {
+          h(ViteHubButton, {
             "aria-label": pageCopied.value ? "Copied" : "Copy prompt",
             color: "neutral",
             "data-action": "copy-page-prompt",
@@ -497,7 +497,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     const label = failed ? "Not sent." : error ? "Waiting to send." : "Sending…"
     return [
       h("span", { class: "delivery", "data-failed": failed ? "true" : undefined }, error ? `${label} ${error.why}` : label),
-      ...(retry && (failed || held) ? [h(UButton, { color: "neutral", label: "Retry", onClick: () => void retry(), size: "xs", variant: "ghost" })] : []),
+      ...(retry && (failed || held) ? [h(ViteHubButton, { color: "neutral", label: "Retry", onClick: () => void retry(), size: "xs", variant: "ghost" })] : []),
     ]
   }
 
@@ -808,8 +808,8 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       return () => h("form", { class: "card", role: "dialog", "aria-label": "Your name", onSubmit: submit, onKeydown: (event: KeyboardEvent) => event.key === "Escape" && (naming.value = false) }, [
         h("label", ["Your name", h("input", { "aria-label": "Your name", autocomplete: "name", maxlength: 64, placeholder: "Shown next to your comments", ref: input })]),
         h("div", { class: "row" }, [
-          h(UButton, { color: "neutral", label: "Cancel", onClick: () => (naming.value = false), size: "sm", variant: "ghost" }),
-          h(UButton, { label: "Comment", size: "sm", type: "submit" }),
+          h(ViteHubButton, { color: "neutral", label: "Cancel", onClick: () => (naming.value = false), size: "sm", variant: "ghost" }),
+          h(ViteHubButton, { label: "Comment", size: "sm", type: "submit" }),
         ]),
       ])
     },
@@ -934,7 +934,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
           ? [h("li", { class: "toast", role: "status", "data-kind": current.kind, key: toastKey(current) }, [
               h("span", current.text),
               current.link ? h("a", { href: current.link.href, ...(current.link.newTab ? { target: "_blank", rel: "noopener noreferrer" } : {}) }, current.link.label) : null,
-              current.action ? h(UButton, { color: "neutral", label: current.action[0], onClick: current.action[1], size: "sm", variant: "ghost" }) : null,
+              current.action ? h(ViteHubButton, { color: "neutral", label: current.action[0], onClick: current.action[1], size: "sm", variant: "ghost" }) : null,
             ])]
           : [])))
         return nodes
@@ -1129,7 +1129,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   }
 
   const app = createApp({ render: () => h(Overlay, { key: me.value?.id ?? "" }) })
-  registerStandaloneUI(app)
   app.mount(root)
   if (session && !session.can.read) {
     if (options.prompt !== false) denied(session)

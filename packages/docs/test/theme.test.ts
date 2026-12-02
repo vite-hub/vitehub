@@ -1,4 +1,4 @@
-import { vitehubTheme } from "@vite-hub/ui/theme"
+import { vitehubTheme } from "../src/vitehub-theme.ts"
 import { compile } from "tailwindcss"
 import { describe, expect, it } from "vitest"
 

@@ -7,7 +7,6 @@ import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import nuxtUi from "@nuxt/ui/vite"
 import vue from "@vitejs/plugin-vue"
 import { webContainerVitePlugin } from "@vite-hub/web-container/vite"
 import { chromium } from "playwright-core"
@@ -37,8 +36,7 @@ test("boots Workspace with a real WebContainer, edits a file, and shows the prev
   const server = await createServer({
     configFile: false,
     logLevel: "warn",
-    // The tab strip and the fields are Nuxt UI components, so the page builds with Nuxt UI like an app does.
-    plugins: [registrySourceStyles(), vue(), nuxtUi({ dts: false }), webContainerVitePlugin({ routes: ["/**"] })],
+    plugins: [registrySourceStyles(), vue(), webContainerVitePlugin({ routes: ["/**"] })],
     resolve: {
       alias: [
         { find: "@vite-hub/ui/styles.css", replacement: join(dist, "styles.css") },

@@ -32,13 +32,13 @@ const jose: CommentUser = { id: "jose", name: "José Ávila" };
 const sofia: CommentUser = { id: "sofia", name: "Sofía Benítez" };
 const pricing = { id: "/pricing", kind: "page" };
 
-const UButton = defineComponent({
+const ButtonStub = defineComponent({
   setup(_props, { attrs, slots }) {
     return () => h("button", { ...attrs, type: "button" }, slots.default?.() ?? (typeof attrs.label === "string" ? attrs.label : undefined));
   },
 });
-const UModal = defineComponent({ setup: (_props, { slots }) => () => slots.default?.() });
-const global = { components: { UButton, UIcon: defineComponent({ setup: () => () => h("span") }), UModal } };
+const ModalStub = defineComponent({ setup: (_props, { slots }) => () => slots.default?.() });
+const global = { stubs: { ViteHubButton: ButtonStub, ViteHubIcon: defineComponent({ setup: () => () => h("span") }), ViteHubModal: ModalStub } };
 
 const mounted: VueWrapper[] = [];
 
@@ -516,7 +516,7 @@ describe("posted messages", () => {
   it("retries both the thumbnail and the open preview when the image URL changes", async () => {
     const modal = defineComponent({ props: { open: Boolean }, setup: (props, { slots }) => () => props.open ? slots.content?.() : null });
     const wrapper = keep(mount(CommentReply, {
-      global: { components: { ...global.components, UModal: modal } },
+      global: { stubs: { ...global.stubs, ViteHubModal: modal } },
       props: { attachmentUrl: () => "/broken.png", message: message("m1", { attachments: ["shot.png"] }) },
     }));
     const tile = wrapper.get("[data-slot=comment-reply-image]");
@@ -536,7 +536,7 @@ describe("posted messages", () => {
     });
     const wrapper = keep(mount(CommentThread, {
       attachTo: document.body,
-      global: { components: { ...global.components, UModal: modal } },
+      global: { stubs: { ...global.stubs, ViteHubModal: modal } },
       props: { attachmentUrl: (key: string) => `/files/${key}`, thread: thread(1, { messages: [message("m1", { attachments: ["a.png", "b.png"] })] }) },
     }));
     await wrapper.get("[data-slot=comment-reply-image]").trigger("click");
@@ -983,7 +983,7 @@ describe("sizes", () => {
 });
 
 describe("icons", () => {
-  const UIcon = defineComponent({ setup: (_props, { attrs }) => () => h("span", { "data-icon": attrs.name }) });
+  const IconStub = defineComponent({ setup: (_props, { attrs }) => () => h("span", { "data-icon": attrs.name }) });
   const icons = (wrapper: VueWrapper) => [
     ...wrapper.findAll("button[aria-label]").map(button => `${button.attributes("aria-label")}: ${button.attributes("icon") ?? button.element.querySelector("[data-icon]")?.getAttribute("data-icon")}`),
     ...wrapper.findAll("[data-icon]").map(icon => `icon: ${icon.attributes("data-icon")}`),
@@ -992,7 +992,7 @@ describe("icons", () => {
   it("takes each icon from the app's icon config and follows its changes", async () => {
     const names = ref<Record<string, string>>({ arrowUp: "i-ph-arrow-up", check: "i-ph-check", close: "i-ph-x", delete: "i-ph-trash", edit: "i-ph-pencil", file: "i-ph-file", plus: "i-ph-plus" });
     const wrapper = keep(mount(CommentThread, {
-      global: { ...global, components: { ...global.components, UIcon }, plugins: [createViteHubUI({ icons: names })] },
+      global: { ...global, stubs: { ...global.stubs, ViteHubIcon: IconStub }, plugins: [createViteHubUI({ icons: names })] },
       props: { attachmentUrl: () => "/spec.pdf", onDelete: () => {}, onEdit: () => {}, thread: thread(1, { messages: [message("m1", { attachments: ["spec.pdf"] })] }), user: ana },
     }));
     expect(icons(wrapper)).toEqual(expect.arrayContaining([

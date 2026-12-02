@@ -224,13 +224,10 @@ describe("shadcn/ui parts", () => {
   it("keeps component rules in a layer, so a utility class such as h-96 on Chat wins", () => {
     const stylesheet = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const unlayered = unlayeredRules(stylesheet);
-    // Outside a layer stay only the theme tokens and the rules that restyle Nuxt UI components, whose utility classes
-    // would win over a layer: the Markdown elements in the typeset, the image dialog, the rail, the
-    // Remove badge of a picture in a comment box, and the Nuxt UI slots of the workspace examples menu.
     const restylesNuxtUI = /^\.vh-ws-examples-menu \[data-slot="(group|label|item|itemWrapper|itemTrailing)"\]|^\.vh-typeset(-chat)?[ [>]|^\.vh-image-(overlay|dialog|dialog__action)\b|^(\.dark )?\.vh-primitive-|^\[data-slot="comment-composer"\] \[data-slot="attachment"\]:has\(> \[data-slot="attachment-media"\]\[data-kind="image"\]\) \[data-slot="attachment-actions"\] > button/;
     for (const { body, prelude } of unlayered) {
       if (prelude === ":root" || prelude.startsWith(":where(:root,")) continue;
-      if (prelude === '[data-slot="comment-image-stack-remove"]') continue;
+      if (prelude === ':is([data-part="comment-image-stack-remove"], [data-slot="comment-image-stack-remove"])') continue;
       if (prelude.startsWith("@")) expect(body, prelude).toMatch(/vh-primitive-/);
       else expect(prelude).toMatch(restylesNuxtUI);
     }

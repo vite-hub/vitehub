@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { defineShortcuts } from "@nuxt/ui/composables";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
@@ -20,30 +19,21 @@ import ConsoleSidebar from "./console-sidebar.vue";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
 import ConsoleUserMenu from "./console-user-menu.vue";
 
-// Only an `account` Console shows it, so it loads with the Better Auth client.
 const ConsoleAccountMenu = defineAsyncComponent(() => import("./console-account-menu.vue"));
-// The dialog loads the first time it opens, and then stays mounted so it can animate out.
 const ConsoleAddPrimitive = defineAsyncComponent(() => import("./console-add-primitive.vue"));
 
-/**
- * The sidebar of an open app: the app tile, Overview, the app's sections in groups, and Add primitive. It owns the
- * "Go to" chords, because it is on every page of an app.
- */
 const props = defineProps<{
-  /** Section that the current page shows. Leave it unset on the Overview. */
   active?: ConsoleSectionId;
   sectionsBase: string;
 }>();
 
 const route = useRoute();
 const router = useRouter();
-// Successful navigation includes browser history and links outside the rail.
 watch(() => route.fullPath, closeConsoleSidebarDrawer);
 const navigation = shallowRef<ConsoleNavigation>();
 const addPrimitiveLoaded = ref(false);
 watch(consoleAddPrimitiveOpen, (open) => { if (open) addPrimitiveLoaded.value = true; });
 const navigationFailed = ref(false);
-// Loading again cannot help when the project refuses the signature, so the sidebar offers no retry then.
 const signedOut = ref(false);
 let unsubscribe: (() => void) | undefined;
 
@@ -55,7 +45,6 @@ const sections = computed(() =>
     return details ? [{ id: section, ...details, shortcut: consoleSectionShortcut(section) }] : [];
   }),
 );
-// Setup changes the app, not its data, so it sits under the Overview with the app's own pages.
 const setup = computed(() => sections.value.find(section => section.id === "setup"));
 const groups = computed(() =>
   groupConsoleSections(sections.value.filter(section => section.id !== "setup")).map(items => ({
@@ -64,10 +53,7 @@ const groups = computed(() =>
   })),
 );
 
-// Settings is a page of the app, not a section, so the route name marks it.
 const settingsOpen = computed(() => route.name === resolveConsoleRouteName(route.name, "vitehub-console-app-settings"));
-
-// The brand row leads to the apps of the team. An embedded Console has one app, so its home is the Overview.
 
 async function open(routeName: string): Promise<void> {
   const name = resolveConsoleRouteName(route.name, routeName);
@@ -96,8 +82,6 @@ function addPrimitive(): void {
   openConsoleAddPrimitive();
 }
 
-// The number of open threads of a section whose list has an `open` filter, such as Comments. The count reloads when
-// the person leaves the section, where they resolve threads.
 const openCounts = shallowRef<Readonly<Record<string, string>>>({});
 const countLimit = 100;
 
@@ -117,41 +101,38 @@ watch(() => props.active, (active, previous) => {
   if (previous && openCounts.value[previous] !== undefined && active !== previous) void loadOpenCounts();
 });
 
-// The sidebar is on every page, so it owns the "Go to" chords. Only enabled sections get one.
-// Chords do not run while an input, a textarea, or editable content has focus.
-let goToStartedOutsideEditor = false;
+const goToDelay = 800;
+let goToStartedAt: number | undefined;
 
-function editing(): boolean {
-  const active = document.activeElement;
-  return active instanceof HTMLElement && (active.matches("input, textarea, select") || active.isContentEditable);
+const goToRoutes = computed(() => {
+  const routes: Record<string, string> = { [consoleOverviewShortcut[1]]: "vitehub-console" };
+  for (const section of sections.value) {
+    if (section.shortcut) routes[section.shortcut[1]] = section.routeName;
+  }
+  return routes;
+});
+
+function editing(event: KeyboardEvent): boolean {
+  return event.composedPath().some(target => target instanceof HTMLElement && (target.matches("input, textarea, select") || target.isContentEditable));
 }
 
-function trackGoToStart(event: KeyboardEvent): void {
-  // Nuxt UI records chained keys before checking focus. Check the first key too.
-  if (editing() || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) goToStartedOutsideEditor = false;
-  else if (event.key === consoleGoToKey) goToStartedOutsideEditor = true;
+function onGoToKeydown(event: KeyboardEvent): void {
+  const startedAt = goToStartedAt;
+  goToStartedAt = undefined;
+  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || editing(event)) return;
+  const key = event.key.toLowerCase();
+  const routeName = startedAt !== undefined && event.timeStamp - startedAt <= goToDelay ? goToRoutes.value[key] : undefined;
+  if (routeName) {
+    event.preventDefault();
+    void open(routeName);
+    return;
+  }
+  if (key === consoleGoToKey) goToStartedAt = event.timeStamp;
 }
 
-function invalidateGoToStart(): void {
-  goToStartedOutsideEditor = false;
+function cancelGoTo(): void {
+  goToStartedAt = undefined;
 }
-
-function openShortcut(routeName: string): void {
-  if (goToStartedOutsideEditor && !editing()) void open(routeName);
-  invalidateGoToStart();
-}
-
-defineShortcuts(
-  computed(() => {
-    const shortcuts: Record<string, () => void> = {
-      [consoleOverviewShortcut.join("-")]: () => openShortcut("vitehub-console"),
-    };
-    for (const section of sections.value) {
-      if (section.shortcut) shortcuts[section.shortcut.join("-")] = () => openShortcut(section.routeName);
-    }
-    return shortcuts;
-  }),
-);
 
 async function loadNavigation(): Promise<void> {
   navigationFailed.value = false;
@@ -164,7 +145,6 @@ async function loadNavigation(): Promise<void> {
   signedOut.value = isConsoleSignInRequired(consoleNavigationError(props.sectionsBase));
 }
 
-/** Shows the sections of a navigation that this sidebar or another part of the page loaded, such as the Overview. */
 function showNavigation(result: ConsoleNavigation): void {
   navigation.value = result;
   setConsoleNavigationName(result.projectName);
@@ -174,16 +154,16 @@ function showNavigation(result: ConsoleNavigation): void {
 }
 
 onMounted(() => {
-  window.addEventListener("keydown", trackGoToStart, true);
-  window.addEventListener("focusin", invalidateGoToStart);
-  window.addEventListener("blur", invalidateGoToStart);
+  window.addEventListener("keydown", onGoToKeydown);
+  window.addEventListener("focusin", cancelGoTo);
+  window.addEventListener("blur", cancelGoTo);
   unsubscribe = subscribeConsoleNavigation(props.sectionsBase, showNavigation);
   void loadNavigation();
 });
 onBeforeUnmount(() => {
-  window.removeEventListener("keydown", trackGoToStart, true);
-  window.removeEventListener("focusin", invalidateGoToStart);
-  window.removeEventListener("blur", invalidateGoToStart);
+  window.removeEventListener("keydown", onGoToKeydown);
+  window.removeEventListener("focusin", cancelGoTo);
+  window.removeEventListener("blur", cancelGoTo);
   unsubscribe?.();
 });
 </script>

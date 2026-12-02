@@ -18,7 +18,7 @@ Import each part from its own entry. There is no root entry.
 | --- | --- |
 | `@vite-hub/kit/tags-input` | `TagsInput` and its parts. See [Components we add](#components-we-add). |
 | `@vite-hub/kit/nuxt` | The Nuxt module for the parts above |
-| `@vite-hub/kit/styles/tokens.css` | The tokens: the CSS variables of shadcn/ui with the ViteHub values, light, dark, and system dark. The values are those of `@vite-hub/ui/theme.css`. |
+| `@vite-hub/kit/styles/tokens.css` | The tokens: the CSS variables of shadcn/ui with the ViteHub values, light, dark, and system dark. The docs theme of `@vite-hub/docs` (`runtime/theme/vitehub.css`) has the same values. |
 | `@vite-hub/kit/styles/default.css` | The `default` style family: ui-sdk's `web.css` on the tokens above, and the rules for the kit parts. Only for apps without Nuxt UI. |
 | `@vite-hub/kit/styles/tailwind.css` | The Tailwind bridge: Nuxt UI's semantic utilities, such as `text-muted` and `bg-elevated`, on the tokens above. See [Tailwind](#tailwind). |
 | `@vite-hub/kit/styles/default.scoped.css` | The `default` family under a `.ui-sdk` root, for apps that still render Nuxt UI. See [Next to Nuxt UI](#next-to-nuxt-ui). |
@@ -142,16 +142,16 @@ The parts have no styles until you load a style family. A family is CSS that sty
 2. An unlayered alias sheet that sets each `--ui-*` variable from its shadcn name, such as `--ui-background: var(--background)`, on `:root`, `.dark`, and `[data-theme="dark"]`, and the ViteHub look.
 3. The rules for Timeline and Waterfall, which web.css does not have yet, the kit's `TagsInput`, the text field focus, the dialog close button, the [CSS-only parts](#css-only-parts), and the looks that the ui-sdk set of `@vite-hub/ui` asks for (see below), in web.css's `ui-sdk` cascade layer.
 
-**Load it only in apps without Nuxt UI.** web.css and Nuxt UI restyle each other: web.css has global rules on plain `a`, `kbd`, and `button`, 8 `data-slot` names are the same in both, and the alias sheet sets `--ui-border`, `--ui-primary`, and `--ui-radius`, which Nuxt UI also owns. `--ui-radius` is the whole radius in web.css but the base step in Nuxt UI. With Nuxt UI, use `@vite-hub/ui/theme.css` and Nuxt UI's components (see [Installation](https://vitehub.dev/docs/ui/installation)), or the scoped family to move to ui-sdk part by part (see [Next to Nuxt UI](#next-to-nuxt-ui)).
+**Load it only in apps without Nuxt UI.** web.css and Nuxt UI restyle each other: web.css has global rules on plain `a`, `kbd`, and `button`, 8 `data-slot` names are the same in both, and the alias sheet sets `--ui-border`, `--ui-primary`, and `--ui-radius`, which Nuxt UI also owns. `--ui-radius` is the whole radius in web.css but the base step in Nuxt UI. With Nuxt UI, use Nuxt UI's components, or the scoped family to move to ui-sdk part by part (see [Next to Nuxt UI](#next-to-nuxt-ui)).
 
 - **No Tailwind needed.** Import the family into a `kit` layer, so utility classes and your own CSS win over it: `@layer theme, base, kit, components, utilities;` above the imports, and `layer(kit)` on the `default.css` import. Do not use a top-level `ui-sdk` layer. ui-sdk adds a `<style>` with `@layer ui-sdk` at the start of `<head>`, so that layer always comes first, and with Tailwind, Preflight in `base` resets the parts.
 - **Dark mode** applies under `.dark` or `[data-theme="dark"]` on any ancestor, usually `<html>`. Before the app sets one, the page follows the system, unless `<html>` has `.light` or a `data-theme`.
-- **One token set.** `tokens.css` has the values of `@vite-hub/ui/theme.css`, the tokens of the Console and the docs: a near black page in dark mode (`oklch(0.145 0 0)`), and popovers at 92% over a 12px blur. `test/tokens.test.ts` fails when the two files disagree. Change a value in both files.
+- **One token set.** `tokens.css` has the tokens of the Console, and the docs theme of `@vite-hub/docs` (`runtime/theme/vitehub.css`) has the same values for Nuxt UI: a near black page in dark mode (`oklch(0.145 0 0)`), and popovers at 92% over a 12px blur. `test/tokens.test.ts` fails when the two files disagree. Change a value in both files.
 - **Any shadcn theme works.** Paste its `:root` and `.dark` blocks after `tokens.css`. `--radius` is the base step: controls are 1.5 times it, cards 2 times, and menus and dialogs 3 times.
 - **Focus** is a 2px ring in `--ring`, 2px outside the part. A text field turns its own frame blue instead.
 - Hide text but keep it for screen readers with `<span data-slot="visually-hidden">`.
 - **Variants** are attributes: `data-variant="solid"` for the main action and `data-variant="destructive"`. To change web.css itself, set its `--ui-*` variables, such as `--ui-font-size` (14px here), after the import.
-- **Buttons** also take `data-variant="soft"`, `"ghost"`, and `"link"`, and `data-size="xs"` (24px) and `"sm"` (28px). An icon with `data-slot="spinner"` turns. `data-slot="dialog-footer"` lines up a dialog's actions at the end, and `menu-item-description` and `tabs-tab-badge` are small muted text. `uiSdkComponents` of `@vite-hub/ui` uses them.
+- **Buttons** also take `data-variant="soft"`, `"ghost"`, and `"link"`, and `data-size="xs"` (24px) and `"sm"` (28px). An icon with `data-slot="spinner"` turns. `data-slot="dialog-footer"` lines up a dialog's actions at the end, and `menu-item-description` and `tabs-tab-badge` are small muted text. The parts of `@vite-hub/ui` use them.
 
 ## Tailwind
 
@@ -179,11 +179,11 @@ It is one `@theme inline` block that registers the names in the namespaces that 
 | `text-error`, `text-warning`, `text-success`, `text-info` | `--vh-text-error`, ... (the darker text shades) |
 | `rounded-xs` to `rounded-3xl` | multiples of `--radius`, as in Nuxt UI |
 
-- The steps that shadcn has no name for, and the status colors, keep their Nuxt UI (`--ui-*`) and `theme.css` (`--vh-*`) names in `tokens.css`. `@vite-hub/ui/theme.css` sets the same variables with the same values, so the bridge changes nothing in an app that still loads Nuxt UI and theme.css. The Console loads it after `@nuxt/ui` today.
-- As in theme.css, only the plain `text-error` class takes the darker text shade. `text-error/80` and `hover:text-error` use the fill shade, as with Nuxt UI.
+- The steps that shadcn has no name for, and the status colors, keep their Nuxt UI (`--ui-*`) and ViteHub (`--vh-*`) names in `tokens.css`. The docs theme of `@vite-hub/docs` sets the same variables with the same values for its Nuxt UI pages.
+- As in the docs theme, only the plain `text-error` class takes the darker text shade. `text-error/80` and `hover:text-error` use the fill shade, as with Nuxt UI.
 - The bridge also sets the `dark` and `light` variants on `.dark`, `.light`, and `data-theme`, and the page text and background of Nuxt UI on `body`.
 - Nuxt UI 4.12 has no `decoration-default` or `border-highlighted`. Those classes draw nothing with Nuxt UI, and the bridge keeps it that way.
-- `pnpm --filter @vite-hub/ui test:bridge` renders every utility of Nuxt UI and every semantic utility in the repository on two Tailwind 4 pages, one with Nuxt UI and theme.css and one with the kit tokens and the bridge, and fails when a color, border, ring, or radius differs in light or dark.
+- `pnpm --filter @vite-hub/ui test:bridge` renders every utility of Nuxt UI and every semantic utility in the repository on two Tailwind 4 pages, one with Nuxt UI and the docs theme and one with the kit tokens and the bridge, and fails when a color, border, ring, or radius differs in light or dark.
 
 ## Next to Nuxt UI
 
@@ -211,7 +211,7 @@ It is one `@theme inline` block that registers the names in the namespaces that 
 - The `:where()` prefix adds no specificity, so the rules win over each other as they do in `default.css`. `@keyframes`, `@property`, and `@font-face` stay global.
 - **The scope root takes the rules of `:root` and `html`**: the `--ui-*` variables and the page base (background, text color, and font). The page base is outside a layer, so a utility class such as `bg-muted` on the root itself loses to it. Put that class on a child or a wrapper.
 - **Dark mode** applies under `.dark` or `[data-theme="dark"]` on `<html>`, on the scope root, or on an element inside it. The scope root takes the page's `color-scheme`.
-- **Tokens** stay global: `tokens.css` sets its shadcn/ui names on `:root`. `@vite-hub/ui/theme.css` supplies the tokens read by the scoped family with the same values (see [One token set](#styles)), so an app that loads theme.css for Nuxt UI does not need `tokens.css` too.
+- **Tokens** stay global: `tokens.css` sets its shadcn/ui names on `:root`. Load `tokens.css` once for the page.
 - **Popups** render in place, in the top layer, so a dialog, menu, or tooltip stays inside its root. A popup's `container` must be inside a scope root. Mount `OverlayHost` and a `ToastRegion` in a scope root of their own, such as `<div class="ui-sdk"><OverlayHost /></div>` near the app root. `NumberInputScrubAreaCursor` always renders in `<body>`, outside every root, so give its icon its own size.
 
 ## CSS-only parts
@@ -306,7 +306,7 @@ The group takes ui-sdk `Avatar`s from `@ui-sdk/vue/avatar`, round and 24px (20px
 
 ### How we check them
 
-`pnpm --filter @vite-hub/ui test:kit-parts` renders every combination of USkeleton, UEmpty, UBadge, UChip, UAlert, UCard, and the presence avatar row that the Console uses, once with Nuxt UI and `@vite-hub/ui/theme.css` and once as the markup above on the kit family, in light and dark at 1280px and 390px. It compares each case pixel by pixel and fails on any difference. The one known difference is a 1px fringe next to badge text: UBadge clips the subpixel fringe of the first and last glyph, and the kit badge does not (at most 10 pixels in a badge).
+`pnpm --filter @vite-hub/ui test:kit-parts` renders every combination of the skeleton, empty state, badge, chip, alert, card, and presence avatar row that the Console uses, as the markup above on the kit family, in light and dark at 1280px and 390px. It fails when a case draws no box or the skeleton does not pulse.
 
 ## Registry
 

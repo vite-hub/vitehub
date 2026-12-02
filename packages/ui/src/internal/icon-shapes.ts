@@ -15,10 +15,10 @@ export function iconShapes(name: string, body: string): Array<[string, Record<st
   const content = group ? group[2]! : body;
   const found: Array<[string, Record<string, string>]> = [];
   for (const [, tag, attributes] of content.matchAll(elementPattern)) {
-    if (tag === "g" || tag === "svg") throw new TypeError(`The Lucide icon "${name}" nests elements, which the UIcon of the parts does not draw.`);
+    if (tag === "g" || tag === "svg") throw new TypeError(`The Lucide icon "${name}" nests elements, which the icon of the parts does not draw.`);
     found.push([tag!, { ...shared, ...attributesOf(attributes!) }]);
   }
-  if (!found.length || content.replaceAll(elementPattern, "").trim()) throw new TypeError(`The Lucide icon "${name}" has a body that the UIcon of the parts cannot draw: ${body}`);
+  if (!found.length || content.replaceAll(elementPattern, "").trim()) throw new TypeError(`The Lucide icon "${name}" has a body that the icon of the parts cannot draw: ${body}`);
   return found;
 }
 
