@@ -128,10 +128,15 @@ describe("docs search on the vitehub.dev content", () => {
         await writeFile(join(dir, file), source)
       }
       const manifest = await createDocsManifest({ dir, base: "/" })
-      const records: DocsSearchSection[] = docsManifestPages(manifest).map(page => ({ id: page.path, title: page.sourceTitle, titles: ["KV"], level: 1, content: "" }))
-      const order = (index: readonly DocsSearchSection[]) => createDocsSearch(index)("kv", 12).map(record => record.id)
+      const records: DocsSearchSection[] = [
+        ...docsManifestPages(manifest).map(page => ({ id: page.path, title: page.sourceTitle, titles: ["KV"], level: 1, content: "" })),
+        { id: "/docs/kv/server-api#kv_disabled", title: "KV_DISABLED", titles: ["KV", "Server API"], level: 3, content: "KV is off." },
+      ]
+      const order = (index: readonly DocsSearchSection[], query = "kv") => createDocsSearch(index)(query, 12).map(record => record.id)
       expect(order(records).indexOf("/docs/kv/server-api")).toBeGreaterThan(order(records).indexOf("/docs/kv/diagnostics/kv_disabled"))
-      expect(order(docsPanelSearchSections(manifest, records))).toEqual(["/docs/kv", "/docs/kv/server-api", "/docs/kv/diagnostics", "/docs/kv/diagnostics/kv_disabled"])
+      const marked = docsPanelSearchSections(manifest, records)
+      expect(order(marked).filter(id => !id.includes("#"))).toEqual(["/docs/kv", "/docs/kv/server-api", "/docs/kv/diagnostics", "/docs/kv/diagnostics/kv_disabled"])
+      expect(order(marked, "KV_DISABLED")[0]).toBe("/docs/kv/diagnostics/kv_disabled")
     }
     finally {
       await rm(dir, { recursive: true, force: true })

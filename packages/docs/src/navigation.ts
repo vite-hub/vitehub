@@ -408,7 +408,7 @@ export function docsUnindexedSearchSections(manifest: DocsManifest): DocsSearchS
 
 /**
  * Marks the records of a panel's Overview and of the pages inside the panel, such as `/docs/kv/diagnostics` and its
- * error code pages. Search lists them after the section's own pages.
+ * error code pages. Search lists them after the section's own pages, unless the title is the query, such as `KV_DISABLED`.
  */
 export function docsPanelSearchSections(manifest: DocsManifest, records: readonly DocsSearchSection[]): DocsSearchSection[] {
   const panels = manifest.sections.flatMap(section => section.pages.filter(page => page.panel).map(page => normalizeDocsPath(page.path)))
@@ -635,7 +635,7 @@ export function createDocsSearch(records: readonly DocsSearchSection[]): (query:
   return (query, limit) => {
     const words = [...new Set(searchWords(query))]
     if (!words.length) return []
-    const hits: { entry: SearchEntry, inTitles: number, score: number }[] = []
+    const hits: { entry: SearchEntry, inTitles: number, score: number, nested: boolean }[] = []
     for (const entry of entries) {
       const titleWeight = entry.record.level === 1 ? pageTitleWeight : headingWeight
       let inTitles = 0
@@ -657,15 +657,16 @@ export function createDocsSearch(records: readonly DocsSearchSection[]): (query:
       if (missed) continue
       // A title that is only the query, such as "KV" for "kv", is the page the reader asked for. Half a title weight keeps
       // a heading named "Install" below the page "Installation".
-      if (entry.title.join(" ") === words.join(" ")) score += titleWeight / 2
-      hits.push({ entry, inTitles, score })
+      const exact = entry.title.join(" ") === words.join(" ")
+      if (exact) score += titleWeight / 2
+      hits.push({ entry, inTitles, score, nested: entry.record.panel === true && !exact })
     }
     // A page that search engines skip, such as the error code SCHEDULE_OS_CRON_UNSUPPORTED for "schedule cron",
     // comes after a guide that matches as well. Its short title would otherwise win the tie.
     hits.sort((left, right) =>
       right.inTitles - left.inTitles
       || Number(left.entry.record.indexed === false) - Number(right.entry.record.indexed === false)
-      || Number(left.entry.record.panel === true) - Number(right.entry.record.panel === true)
+      || Number(left.nested) - Number(right.nested)
       || right.score - left.score
       || left.entry.title.length - right.entry.title.length
       || left.entry.order - right.entry.order)
