@@ -1,4 +1,4 @@
-import { and, eq, gt, isNotNull, isNull, lte } from "drizzle-orm"
+import { and, eq, exists, gt, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm"
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
@@ -126,12 +126,25 @@ export async function hostedCommentsTokenSession(db: ConsoleDatabase, input: { t
   return session
 }
 
-/** The sessions of the project that have a bearer token, also the expired ones. */
-export async function hostedCommentsTokenSessions(db: ConsoleDatabase, projectId: string): Promise<HostedCommentsSessionRow[]> {
-  return await db.select().from(consoleCommentSessions).where(and(
-    eq(consoleCommentSessions.projectId, projectId),
-    isNotNull(consoleCommentSessions.tokenHash),
+export async function hostedCommentsTokenSessions(db: ConsoleDatabase, projectId: string) {
+  const { member, user } = authSqliteSchema
+  const holder = sql`case when ${consoleCommentSessions.grantId} is null then ${consoleCommentSessions.userId} else ${consoleSiteGrants.createdBy} end`
+  const teamMembership = db.select({ id: member.id }).from(member).where(and(
+    eq(member.organizationId, consoleProjects.teamId), eq(member.userId, user.id),
   ))
+  return await db.select({ id: consoleCommentSessions.id, expiresAt: consoleCommentSessions.expiresAt, grant: consoleSiteGrants, memberId: user.id })
+    .from(consoleCommentSessions)
+    .innerJoin(consoleProjects, eq(consoleProjects.id, consoleCommentSessions.projectId))
+    .leftJoin(consoleSiteGrants, eq(consoleSiteGrants.id, consoleCommentSessions.grantId))
+    .leftJoin(user, and(eq(user.id, holder), exists(teamMembership)))
+    .where(and(
+      eq(consoleCommentSessions.projectId, projectId),
+      isNotNull(consoleCommentSessions.tokenHash),
+    ))
+}
+
+export async function endHostedCommentsSessions(db: ConsoleDatabase, ids: readonly string[]): Promise<void> {
+  await db.delete(consoleCommentSessions).where(inArray(consoleCommentSessions.id, sql`(select value from json_each(${JSON.stringify(ids)}))`))
 }
 
 /** End a session, such as when its person lost access. */

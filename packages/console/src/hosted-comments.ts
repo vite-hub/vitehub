@@ -13,6 +13,7 @@ import { renderHostedCommentsSignIn } from "./hosted-comments-page.ts"
 import { consoleHostedCommentTables } from "./hosted-comments-schema.ts"
 import {
   endHostedCommentsSession,
+  endHostedCommentsSessions,
   hostedCommentsSession,
   hostedCommentsTokenSession,
   isHostedCommentsSecret,
@@ -142,25 +143,25 @@ function readCookie(request: Request, name: string): string | undefined {
   return undefined
 }
 
-async function grantPerson(db: ConsoleDatabase, project: HostedProject, grant: ConsoleSiteGrantRow, now: number): Promise<HostedCommentsPerson | undefined> {
-  if (grant.kind !== "comments" || grant.projectId !== project.id || grant.revokedAt !== null || grant.expiresAt <= now) return undefined
-  if (!await siteMember(db, project, grant.createdBy)) return undefined
+function grantRoles(projectId: string, grant: ConsoleSiteGrantRow, now: number): string[] | undefined {
+  if (grant.kind !== "comments" || grant.projectId !== projectId || grant.revokedAt !== null || grant.expiresAt <= now) return undefined
   const roles = hostedCommentsRoles.filter(role => grant.roles.includes(role))
-  return roles.length ? { id: `guest:${grant.id}`, name: grant.name, roles, guest: true } : undefined
+  return roles.length ? roles : undefined
 }
 
-async function holderAccess(db: ConsoleDatabase, project: HostedProject, holder: HostedCommentsHolder, now: number): Promise<{ person: HostedCommentsPerson, until: number } | undefined> {
-  if (holder.grantId) {
-    const [grant] = await db.select().from(consoleSiteGrants).where(eq(consoleSiteGrants.id, holder.grantId)).limit(1)
-    const person = grant && await grantPerson(db, project, grant, now)
-    return person && { person, until: grant.expiresAt }
-  }
-  const member = holder.userId ? await siteMember(db, project, holder.userId) : undefined
-  return member && { person: { ...member, roles: hostedCommentsRoles }, until: Number.POSITIVE_INFINITY }
+async function grantPerson(db: ConsoleDatabase, project: HostedProject, grant: ConsoleSiteGrantRow, now: number): Promise<HostedCommentsPerson | undefined> {
+  const roles = grantRoles(project.id, grant, now)
+  if (!roles || !await siteMember(db, project, grant.createdBy)) return undefined
+  return { id: `guest:${grant.id}`, name: grant.name, roles, guest: true }
 }
 
 async function holderPerson(db: ConsoleDatabase, project: HostedProject, holder: HostedCommentsHolder, now: number): Promise<HostedCommentsPerson | undefined> {
-  return (await holderAccess(db, project, holder, now))?.person
+  if (holder.grantId) {
+    const [grant] = await db.select().from(consoleSiteGrants).where(eq(consoleSiteGrants.id, holder.grantId)).limit(1)
+    return grant && await grantPerson(db, project, grant, now)
+  }
+  const member = holder.userId ? await siteMember(db, project, holder.userId) : undefined
+  return member && { ...member, roles: hostedCommentsRoles }
 }
 
 function fixedCodeDestination(project: HostedProject, value: string | null): URL | undefined {
@@ -318,7 +319,7 @@ export async function handleHostedCommentsApi(request: Request, options: { db: C
 }
 
 const siteOperations = new Map(commentsOperations
-  .filter(operation => ["comments.threads", "comments.reply", "comments.resolve", "comments.reopen"].includes(operation.name))
+  .filter(operation => ["comments.threads", "comments.get", "comments.reply", "comments.resolve", "comments.reopen"].includes(operation.name))
   .map(operation => [operation.name, operation]))
 
 type ResolveEntry = Parameters<typeof commentActions.resolveThreads>[0][number]
@@ -345,6 +346,9 @@ function siteReference(): Record<string, unknown>[] {
 }
 
 async function runSiteOperation(name: string, input: unknown, who: CommentsCaller): Promise<unknown> {
+  if (name === "comments.get") {
+    return commentActions.get(input as Parameters<typeof commentActions.get>[0], who)
+  }
   if (name === "comments.threads") {
     // SAFETY: parseOperationInput checked the input with the schema of comments.threads.
     return commentActions.threads(input as Parameters<typeof commentActions.threads>[0], who)
@@ -365,7 +369,7 @@ async function runSiteOperation(name: string, input: unknown, who: CommentsCalle
 
 /**
  * Run an operation of a site project for a member of its team, on the comments that the Console keeps for the site.
- * A site has `project.get` and the comment operations that an Agent uses: `comments.threads`, `comments.reply`,
+ * A site has `project.get` and the comment operations that an Agent uses: `comments.threads`, `comments.get`, `comments.reply`,
  * `comments.resolve`, and `comments.reopen`. They take the input and give the answer of the same operations of a
  * linked app. With `readOnly`, only the operations that read run.
  */
@@ -409,18 +413,20 @@ async function mayRead(db: ConsoleDatabase, project: HostedProject, session: Hos
 }
 
 async function notifyHostedSessions(db: ConsoleDatabase, projectId: string, thread: Pick<CommentThread, "subject">): Promise<void> {
-  const project = await projectOf(db, projectId)
-  if (!project) return
-  const room = hostedCommentNoticeRoom(project.id)
-  await Promise.all((await hostedCommentsTokenSessions(db, project.id)).map(async (session) => {
-    const access = session.expiresAt > Date.now() ? await holderAccess(db, project, session, Date.now()) : undefined
-    if (access && Math.min(session.expiresAt, access.until) > Date.now()) {
-      if (!commentsRoleAllows(userOf(access.person), "read")) return
-      return await notifyRealtimeRoom(hostedCommentsNoticeDefinition, room, hostedCommentsChangeNotice(thread.subject), { user: session.id })
-    }
-    await endHostedCommentsSession(db, session.id)
-    await notifyRealtimeRoom(hostedCommentsNoticeDefinition, room, hostedCommentsEndedNotice, { user: session.id })
-  }))
+  const sessions = await hostedCommentsTokenSessions(db, projectId)
+  const room = hostedCommentNoticeRoom(projectId)
+  const readers: string[] = []
+  const ended: string[] = []
+  const now = Date.now()
+  for (const session of sessions) {
+    const roles = session.grant ? grantRoles(projectId, session.grant, now) : hostedCommentsRoles
+    if (!session.memberId || session.expiresAt <= now || !roles) ended.push(session.id)
+    else if (commentsRoleAllows({ id: session.id, name: "", role: roles.join(",") }, "read")) readers.push(session.id)
+  }
+  await Promise.all([
+    readers.length && notifyRealtimeRoom(hostedCommentsNoticeDefinition, room, hostedCommentsChangeNotice(thread.subject), { user: readers }),
+    ended.length && endHostedCommentsSessions(db, ended).then(() => notifyRealtimeRoom(hostedCommentsNoticeDefinition, room, hostedCommentsEndedNotice, { user: ended })),
+  ])
 }
 
 const joiningSessions = new WeakMap<Request, HostedCommentsSessionRow>()

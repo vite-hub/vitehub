@@ -284,16 +284,20 @@ describe("ViteHub MCP at /mcp/account", () => {
       const { token } = await redeemed.json() as { token: string }
       const created = await handleHostedCommentsApi(new Request(`${origin}/comments/${id}/api/threads`, { body: JSON.stringify({ anchor: { kind: "page" }, body: "Typo here", page: "/guide" }), headers: { ...embed, authorization: `Bearer ${token}` }, method: "POST" }), { db })
       const { data: thread } = await created.json() as { data: { id: string } }
+      const reply = await handleHostedCommentsApi(new Request(`${origin}/comments/${id}/api/threads/${thread.id}/comments`, { body: JSON.stringify({ body: "In the heading" }), headers: { ...embed, authorization: `Bearer ${token}` }, method: "POST" }), { db })
+      expect(reply.status).toBe(200)
 
-      const listed = (await call("list_operations", { id }, tokens.bob)).body!.result.structuredContent as { operations: Array<{ name: string }> }
-      expect(listed.operations.map(operation => operation.name)).toEqual(["comments.threads", "comments.reply", "comments.resolve", "comments.reopen"])
       const threads = await call("read_operation", { id, operation: "comments.threads" }, tokens.bob)
       expect(threads.body!.result).toMatchObject({ isError: false, structuredContent: { status: "open", threads: [{ id: thread.id, page: "/guide", comment: "Typo here", author: "bob" }] } })
+      const full = await call("read_operation", { id, input: { threadId: thread.id }, operation: "comments.get" }, tokens.bob)
+      expect(full.body!.result).toMatchObject({ isError: false, structuredContent: { id: thread.id, status: "open", messages: [{ body: "Typo here" }, { body: "In the heading" }] } })
+      const listed = (await call("list_operations", { id }, tokens.bob)).body!.result.structuredContent as { operations: Array<{ name: string }> }
+      expect(listed.operations.map(operation => operation.name)).toEqual(["comments.threads", "comments.get", "comments.reply", "comments.resolve", "comments.reopen"])
       const readOnly = await call("read_operation", { id, input: { threadId: thread.id, reply: "Fixed" }, operation: "comments.resolve" }, tokens.bob)
       expect(readOnly.body!.result).toMatchObject({ content: [{ text: "comments.resolve changes data, and read_operation runs only reads and dry runs. Use run_operation." }], isError: true })
       const resolved = await call("run_operation", { id, input: { threads: [{ threadId: thread.id, reply: "Fixed in abc123" }] }, operation: "comments.resolve" }, tokens.ada)
       expect(resolved.body!.result.isError).toBe(false)
-      expect(JSON.parse(resolved.body!.result.content[0]!.text)).toMatchObject([{ id: thread.id, status: "resolved", messages: [{ body: "Typo here" }, { body: "Fixed in abc123", author: { name: "ada" } }] }])
+      expect(JSON.parse(resolved.body!.result.content[0]!.text)).toMatchObject([{ id: thread.id, status: "resolved", messages: [{ body: "Typo here" }, { body: "In the heading" }, { body: "Fixed in abc123", author: { name: "ada" } }] }])
       expect((await call("run_operation", { id, input: { threadId: thread.id }, operation: "comments.reopen" }, tokens.ada)).body!.result).toMatchObject({ content: [{ text: expect.stringContaining("run_destructive_operation with confirm: true") }], isError: true })
       const reopened = await call("run_destructive_operation", { confirm: true, id, input: { threadId: thread.id }, operation: "comments.reopen" }, tokens.ada)
       expect(reopened.body!.result).toMatchObject({ isError: false, structuredContent: { id: thread.id, status: "open" } })

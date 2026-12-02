@@ -149,4 +149,42 @@ describe("rooms of a definition without a document", () => {
 
     expect(page.notices).toEqual([{ type: "threads" }])
   })
+
+  it("notifies only the listed user rooms on Node", async () => {
+    const server = createTestServer({
+      ...presenceDefinition(),
+      scope: "user",
+      identify: ({ request }) => ({ id: request.headers.get("x-person")! }),
+    })
+    const [ada, grace, bob] = await Promise.all(["ada", "grace", "bob"].map(user => server.connect("page", { headers: { "x-person": user } })))
+    await settle()
+
+    await notifyRealtimeRoom("docs", "page", "changed", { user: ["ada", "grace", "ada"] })
+
+    expect(ada!.notices).toEqual(["changed"])
+    expect(grace!.notices).toEqual(["changed"])
+    expect(bob!.notices).toEqual([])
+  })
+
+  it("delivers a list of user rooms in one Durable Object call and one scan of its sockets", async () => {
+    const sql = new FakeSql()
+    const server = createTestServer({ ...presenceDefinition(), scope: "user" }, { durable: sql })
+    const sockets = ["ada", "grace", "bob"].map(id => ({
+      deserializeAttachment: () => ({ i: id, t: new Set([`vitehub:realtime:${JSON.stringify(["docs", "page", `user:${id}`])}`]) }),
+      send: vi.fn(),
+    }))
+    const getWebSockets = vi.fn(() => sockets)
+    const fetch = vi.fn((request: Request) => {
+      const inside = new Request(request.url, request) as Request & { runtime?: unknown }
+      inside.runtime = { cloudflare: { env: {}, context: { getWebSockets, storage: { sql: sql.carrier } } } }
+      return server.handler.fetch(inside)
+    })
+    const durableObjects = { idFromName: (name: string) => name, get: () => ({ fetch }) }
+
+    await notifyRealtimeRoom("docs", "page", "changed", { durableObjects, user: ["ada", "grace", "ada"] })
+
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(getWebSockets).toHaveBeenCalledTimes(1)
+    expect(sockets.map(socket => socket.send.mock.calls.length)).toEqual([1, 1, 0])
+  })
 })

@@ -16,27 +16,20 @@ import { createConsoleSiteStore, sitePassCookie } from "../src/site-access.ts"
 import type { RealtimeRequestEvent } from "vite-hub/realtime"
 import type { ConsoleDatabase, ConsoleProject } from "../src/projects.ts"
 
-const notices = vi.hoisted(() => [] as { definition: string, room: string, body: unknown, user: string | undefined }[])
+const { notices, deliveries } = vi.hoisted(() => ({
+  notices: [] as { definition: string, room: string, body: unknown, user: string | null | undefined }[],
+  deliveries: vi.fn(),
+}))
 
 vi.mock("vite-hub/realtime/server", async original => ({
   ...await original<typeof import("vite-hub/realtime/server")>(),
-  notifyRealtimeRoom: async (definition: string, room: string, body: unknown, options?: { user?: string }) => {
-    notices.push({ definition, room, body, user: options?.user })
+  notifyRealtimeRoom: async (definition: string, room: string, body: unknown, options?: { user?: string | readonly (string | null)[] }) => {
+    deliveries()
+    for (const user of typeof options?.user === "string" || options?.user === undefined ? [options?.user] : options.user) {
+      notices.push({ definition, room, body, user })
+    }
   },
 }))
-
-const memberReads = vi.hoisted(() => ({ before: undefined as ((userId: string) => void) | undefined }))
-
-vi.mock("../src/site-access.ts", async (original) => {
-  const access = await original<typeof import("../src/site-access.ts")>()
-  return {
-    ...access,
-    siteMember: async (...input: Parameters<typeof access.siteMember>) => {
-      memberReads.before?.(input[2])
-      return await access.siteMember(...input)
-    },
-  }
-})
 
 const secret = "c".repeat(64)
 const consoleOrigin = "https://console.test"
@@ -47,7 +40,7 @@ const anchor = { kind: "page" as const }
 afterEach(() => {
   clients.splice(0).forEach(client => client.close())
   notices.length = 0
-  memberReads.before = undefined
+  deliveries.mockClear()
   vi.useRealTimers()
 })
 
@@ -65,7 +58,8 @@ async function setup() {
   clients.push(client)
   await client.execute("PRAGMA foreign_keys = ON")
   // SAFETY: the libSQL Drizzle database is the async SQLite Database that the Console uses.
-  const db = drizzle({ client }) as unknown as ConsoleDatabase
+  const queries = vi.fn<(statement: string) => void>()
+  const db = drizzle({ client, logger: { logQuery: queries } }) as unknown as ConsoleDatabase
   await migrate(drizzle({ client }), { migrationsFolder: fileURLToPath(new URL("../server/databases/default/migrations/", import.meta.url)) })
   const now = Date.now()
   for (const [id, name] of [["u-ada", "Ada"], ["u-bob", "Bob"], ["u-eve", "Eve"]] as const) {
@@ -89,7 +83,7 @@ async function setup() {
   const join = (user: string) => client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values (?, 't-ada', ?, 'member', ?)", args: [`m-${user}`, user, now] })
   const leave = (user: string) => client.execute({ sql: "delete from member where user_id = ?", args: [user] })
   const count = async (table: string) => Number((await client.execute(`select count(*) as n from ${table}`)).rows[0]!.n)
-  return { client, db, portal, other, grant, join, leave, count }
+  return { client, db, portal, other, grant, join, leave, count, queries }
 }
 
 interface Authorize { userId?: string, cookie?: string, challenge?: string, return?: string, headers?: Record<string, string>, now?: number, linked?: boolean }
@@ -450,10 +444,11 @@ describe("comment operations of a site", () => {
   it("describes the operations of a site, and refuses other operations, writes of a reader, bad input, and people outside the team", async () => {
     const { docs, run } = await site()
     const described = await run("project.get", {}, { reference: true })
-    expect(described).toMatchObject({ ok: true, value: { name: "Docs", sections: ["comments"], operations: ["comments.threads", "comments.reply", "comments.resolve", "comments.reopen"] } })
+    expect(described).toMatchObject({ ok: true, value: { name: "Docs", sections: ["comments"], operations: ["comments.threads", "comments.get", "comments.reply", "comments.resolve", "comments.reopen"] } })
     const reference = described.ok ? Reflect.get(Object(described.value), "reference") : undefined
     expect(reference).toEqual([
       expect.objectContaining({ name: "comments.threads", kind: "read", input: expect.objectContaining({ type: "object" }) }),
+      expect.objectContaining({ name: "comments.get", kind: "read" }),
       expect.objectContaining({ name: "comments.reply", kind: "write" }),
       expect.objectContaining({ name: "comments.resolve", kind: "write" }),
       expect.objectContaining({ name: "comments.reopen", kind: "write" }),
@@ -471,6 +466,21 @@ describe("comment operations of a site", () => {
 })
 
 describe("hosted Comments notices", () => {
+  it("checks and notifies many member sessions within a fixed query and delivery budget", async () => {
+    const { db, portal, queries } = await setup()
+    const room = hostedCommentNoticeRoom(portal.id)
+    const tokens = []
+    for (let index = 0; index < 26; index++) tokens.push(await signIn(db, portal, { userId: "u-ada" }))
+    const sessions = await Promise.all(tokens.map(token => joins(db, room, token)))
+    queries.mockClear()
+
+    expect((await call(db, portal.id, tokens[0]!, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Changed" } })).status).toBe(200)
+    await vi.waitFor(() => expect(notices).toHaveLength(sessions.length))
+    expect(new Set(notices.map(notice => notice.user))).toEqual(new Set(sessions))
+    expect(queries.mock.calls.length).toBeLessThan(25)
+    expect(deliveries).toHaveBeenCalledTimes(1)
+  })
+
   it("tells the open pages of a site when an Agent replies, resolves, or reopens through the Console", async () => {
     const { db } = await setup()
     const docs = (await createConsoleProjectStore(db, secret, "t-ada").registerSite({ url: "https://docs.example.com", createdBy: "u-ada", label: "Docs" }))!
@@ -554,7 +564,7 @@ describe("hosted Comments notices", () => {
 
   it("ends a token that expires while the Console checks its access, and sends it no notice", async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
-    const { db, portal, grant, join } = await setup()
+    const { db, portal, grant, join, queries } = await setup()
     await join("u-bob")
     const room = hostedCommentNoticeRoom(portal.id)
     const start = Date.now()
@@ -564,9 +574,9 @@ describe("hosted Comments notices", () => {
     const ada = await signIn(db, portal, { userId: "u-ada" })
     const adaSession = await joins(db, room, ada)
     vi.setSystemTime(start + 12 * 3_600_000 - 1)
-    memberReads.before = (userId) => {
-      if (userId === "u-bob") vi.setSystemTime(start + 12 * 3_600_000)
-    }
+    queries.mockImplementation((statement) => {
+      if (statement.includes('from "console_comment_sessions" inner join')) vi.setSystemTime(start + 12 * 3_600_000)
+    })
 
     expect((await call(db, portal.id, ada, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Now" } })).status).toBe(200)
     await vi.waitFor(() => expect(notices).toHaveLength(2))
