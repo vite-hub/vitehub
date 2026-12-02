@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
-import { cp, mkdir } from "node:fs/promises"
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs"
+import { copyFile, mkdir } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
 import { Minimatch } from "minimatch"
@@ -50,7 +50,7 @@ function literalLocalSource(input: unknown, kind?: "file" | "glob"): LiteralLoca
     const parts = input.replaceAll("\\", "/").replace(/^\.\//, "").split("/").filter(Boolean)
     const wild = parts.findIndex(part => /[*?[\]{}()!]/.test(part))
     return wild === -1
-      ? { path: parts.join("/") || "." }
+      ? { include: ["**/*"], path: parts.join("/") || "." }
       : { include: [parts.slice(wild).join("/")], path: parts.slice(0, wild).join("/") || "." }
   }
   if (typeof input === "string") return { path: input }
@@ -108,10 +108,15 @@ export function flatAgentSourceSnapshotDir(sourcesDir: string, handler: string, 
   return join(sourcesDir, "agent-sources", name.replace(/\.(?:c|m)?[jt]s$/i, ""))
 }
 
-const localSecretFile = /^(?:\.env|\.dev\.vars)(?:\..*)?$/
+const localSecretFile = /^(?:\.env|\.dev\.vars)(?:\..*)?$/i
 
 function skippedSourceEntry(name: string): boolean {
-  return name === "node_modules" || name === ".git" || localSecretFile.test(name)
+  const lower = name.toLowerCase()
+  return lower === "node_modules" || lower === ".git" || localSecretFile.test(name)
+}
+
+function allowedSnapshotPath(root: string, path: string): boolean {
+  return contains(root, path) && !relative(root, path).split(sep).some(skippedSourceEntry)
 }
 
 function matchedGlobFiles(folder: string, source: LiteralLocalSource & { include: string[] }): string[] {
@@ -139,12 +144,25 @@ function matchedGlobFiles(folder: string, source: LiteralLocalSource & { include
  */
 export async function snapshotFlatAgentSources(handler: string, projectRoot: string, targetDir: string): Promise<void> {
   await mkdir(targetDir, { recursive: true })
+  const root = realpathSync(projectRoot)
   for (const source of literalLocalSources(handler)) {
-    const from = resolve(projectRoot, source.path)
-    if (!contains(projectRoot, from) || !existsSync(from)) continue
-    const paths = source.include && statSync(from).isDirectory() ? matchedGlobFiles(from, { ...source, include: source.include }) : [from]
-    for (const path of paths) {
-      await cp(path, resolve(targetDir, relative(projectRoot, path)), { filter: entry => !skippedSourceEntry(basename(entry)), recursive: true })
+    const from = resolve(root, source.path)
+    if (!allowedSnapshotPath(root, from) || !existsSync(from)) continue
+    const realFrom = realpathSync(from)
+    if (!allowedSnapshotPath(root, realFrom)) continue
+    const target = resolve(targetDir, relative(root, from))
+    if (source.include) {
+      if (!statSync(realFrom).isDirectory()) continue
+      await mkdir(target, { recursive: true })
+      for (const path of matchedGlobFiles(realFrom, { ...source, include: source.include })) {
+        const destination = resolve(target, relative(realFrom, path))
+        await mkdir(dirname(destination), { recursive: true })
+        await copyFile(path, destination)
+      }
+    }
+    else if (statSync(realFrom).isFile()) {
+      await mkdir(dirname(target), { recursive: true })
+      await copyFile(realFrom, target)
     }
   }
 }

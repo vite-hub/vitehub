@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -102,5 +102,51 @@ describe("flat Agent Source snapshots", () => {
     await snapshotFlatAgentSources(handler, root, target)
 
     expect(readdirSync(target)).toEqual([])
+  })
+
+  it("excludes protected directories and out-of-root links from the snapshot", async () => {
+    const parent = project({
+      "app/server/agents/support.ts": [
+        "import { file, glob } from 'vite-hub/source'",
+        "export const sources = {",
+        "  git: file('.git/config'),",
+        "  dependencies: glob({ cwd: 'node_modules/pkg', include: '*.md' }),",
+        "  external: glob({ cwd: 'linked', include: '*.md' }),",
+        "  environment: file('settings.md'),",
+        "}",
+      ].join("\n"),
+      "app/.env.local": "private",
+      "app/.git/config": "private",
+      "app/node_modules/pkg/readme.md": "dependency",
+      "outside/private.md": "private",
+    })
+    const root = join(parent, "app")
+    symlinkSync(join(parent, "outside"), join(root, "linked"), "junction")
+    symlinkSync(join(root, ".env.local"), join(root, "settings.md"), "file")
+    const handler = join(root, "server/agents/support.ts")
+    const target = flatAgentSourceSnapshotDir(join(root, ".out"), handler, root)
+
+    await snapshotFlatAgentSources(handler, root, target)
+
+    expect(readdirSync(target)).toEqual([])
+  })
+
+  it("keeps empty glob roots without copying files the glob does not match", async () => {
+    const root = project({
+      "server/agents/support.ts": [
+        "import { glob } from 'vite-hub/source'",
+        "export const sources = { docs: glob('docs'), empty: glob('data/*.json') }",
+      ].join("\n"),
+      "data/draft.txt": "draft",
+      "docs/.draft.md": "draft",
+      "docs/guide.md": "guide",
+    })
+    const handler = join(root, "server/agents/support.ts")
+    const target = flatAgentSourceSnapshotDir(join(root, ".out"), handler, root)
+
+    await snapshotFlatAgentSources(handler, root, target)
+
+    expect(readdirSync(join(target, "data"))).toEqual([])
+    expect(readdirSync(join(target, "docs"))).toEqual(["guide.md"])
   })
 })
