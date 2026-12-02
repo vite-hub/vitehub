@@ -9,7 +9,7 @@ import { syncChanges, syncMutations, syncState } from "./database.ts"
 import { describeSyncTable, isSyncDefinition, syncTableVersion } from "./define.ts"
 import { syncErrors } from "./errors.ts"
 import { liveResponse, wakeLiveStreams } from "./live.ts"
-import { syncPushLimit } from "./protocol.ts"
+import { syncPushBytes, syncPushLimit } from "./protocol.ts"
 import { allows, column, decode, mergeSubset, readSubset, readWhere, rowInScope, scopeSql } from "./scope.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
@@ -23,8 +23,6 @@ import type { SyncActionContext, SyncActionRows, SyncContext, SyncDefinition, Sy
 
 /** The most changes in one pull. A pull with more answers `more: true`. */
 const pageSize = 500
-/** The largest push body. */
-const maxBodyBytes = 1024 * 1024
 const day = 86_400_000
 /** Applied mutation ids stay this long, so a retry after a lost answer is a `duplicate`. */
 const mutationRetention = 7 * day
@@ -1026,8 +1024,8 @@ async function readJson(request: Request, what: string, smaller: string): Promis
   const origin = request.headers.get("origin")
   if (origin && origin !== forwardedRequestOrigin(request)) return [fail(403, syncErrors.SYNC_FORBIDDEN({ reason: "origin" })), undefined]
   if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") return [badRequest(`Send the ${what} as JSON.`, 415), undefined]
-  const text = await readText(request, maxBodyBytes)
-  if (text === undefined) return [badRequest(`The ${what} is larger than ${maxBodyBytes} bytes. ${smaller}`, 413), undefined]
+  const text = await readText(request, syncPushBytes)
+  if (text === undefined) return [badRequest(`The ${what} is larger than ${syncPushBytes} bytes. ${smaller}`, 413), undefined]
   try {
     return [undefined, JSON.parse(text)]
   }

@@ -23,6 +23,7 @@ interface CloudflareQueueSendBatchMessage<T = unknown> extends CloudflareQueueSe
 /** One job in `sendBatch()` of a Cloudflare QueueClient. */
 export interface CloudflareQueueSendBatchItem<T = unknown> {
   body: T
+  transaction?: never
   contentType?: CloudflareQueueContentType
   /** Time before delivery, such as `"1m"`. */
   delay?: Duration
@@ -108,6 +109,7 @@ export type VercelQueueBatchSendResult =
  */
 export interface VercelQueueSendBatchMessage<T = unknown> {
   body: T
+  transaction?: never
   /** Time before delivery, such as `"1m"`. */
   delay?: Duration
   idempotencyKey?: string
@@ -117,6 +119,7 @@ export interface VercelQueueSendBatchMessage<T = unknown> {
 
 /** Options that apply to every job of a Vercel `sendBatch()` unless the job sets its own. */
 export interface VercelQueueSendBatchOptions {
+  transaction?: never
   delay?: Duration
   retention?: Duration | number
 }
@@ -304,6 +307,22 @@ export interface QueueEnqueueOptions {
   region?: string
   /** How long the provider keeps the job: a duration such as `"1h"`, or a number of seconds. */
   retention?: Duration | number
+  /**
+   * The postgres provider only: a Drizzle transaction of a Postgres Database, the `tx` of `db.transaction(async tx => ...)`.
+   * The job is saved in that transaction, so it exists only when the transaction commits, and it runs after the commit.
+   * The jobs table must be in the same database as the transaction, else `send()` returns
+   * `QUEUE_TRANSACTION_DATABASE_MISMATCH`. Other providers return `QUEUE_UNSUPPORTED_OPTION`.
+   */
+  transaction?: QueueTransaction
+}
+
+/**
+ * A live Drizzle transaction of a ViteHub Postgres Database, on postgres.js or node-postgres. A Drizzle Database is not a
+ * transaction: it has no `rollback()`.
+ */
+export interface QueueTransaction {
+  readonly _: { readonly session: object }
+  rollback: () => never
 }
 
 export type QueueSendResult = {
@@ -321,6 +340,7 @@ export interface NormalizedQueueEnqueueInput<TPayload = unknown> {
 export type QueueErrorCode =
   | "QUEUE_PROVIDER_FAILED"
   | "QUEUE_PROVIDER_INVALID_RESPONSE"
+  | "QUEUE_TRANSACTION_DATABASE_MISMATCH"
   | "QUEUE_UNSUPPORTED_OPTION"
   | "RUNTIME_DURATION_INVALID"
 
@@ -331,18 +351,19 @@ export type CloudflareQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPOR
 export type LocalQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a postgres QueueClient return. */
-export type PostgresQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
+export type PostgresQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
 
 /** One job in `sendBatch()` of a local or postgres QueueClient. */
 export interface LocalQueueSendBatchMessage<T = unknown> {
   body: T
+  transaction?: never
   /** Time before delivery, such as `"1m"`. */
   delay?: Duration
   idempotencyKey?: string
 }
 
 /** Codes that `send()` and `sendBatch()` of a Vercel QueueClient return. */
-export type VercelQueueErrorCode = QueueErrorCode
+export type VercelQueueErrorCode = Exclude<QueueErrorCode, "QUEUE_TRANSACTION_DATABASE_MISMATCH">
 
 interface QueueClientBase<P extends QueueDriver = QueueDriver> {
   readonly native: unknown
@@ -356,7 +377,7 @@ export interface CloudflareQueueClient<TPayload = unknown> extends QueueClientBa
   readonly binding: CloudflareQueueBinding
   createBatchHandler: <TMessage = unknown>(options: CloudflareQueueBatchHandlerOptions<TMessage>) => (batch: CloudflareQueueMessageBatch<TMessage>) => Promise<void>
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, CloudflareQueueErrorCode>>
-  sendBatch: (items: CloudflareQueueSendBatchItem<TPayload>[], options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult[], CloudflareQueueErrorCode>>
+  sendBatch: (items: CloudflareQueueSendBatchItem<TPayload>[], options?: Omit<QueueEnqueueOptions, "transaction"> & { transaction?: never }) => Promise<Result<QueueSendResult[], CloudflareQueueErrorCode>>
 }
 
 /**
@@ -382,7 +403,7 @@ export interface VercelQueueClient<TPayload = unknown> extends QueueClientBase<"
 export interface LocalQueueClient<TPayload = unknown> extends QueueClientBase<"local"> {
   readonly queue: string
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, LocalQueueErrorCode>>
-  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: Duration }) => Promise<Result<QueueSendResult[], LocalQueueErrorCode>>
+  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: Duration, transaction?: never }) => Promise<Result<QueueSendResult[], LocalQueueErrorCode>>
 }
 
 /**
@@ -393,7 +414,7 @@ export interface PostgresQueueClient<TPayload = unknown> extends QueueClientBase
   readonly queue: string
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, PostgresQueueErrorCode>>
   /** Inserts all jobs in one transaction. When one insert fails, no job of the batch is stored. */
-  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: Duration }) => Promise<Result<QueueSendResult[], PostgresQueueErrorCode>>
+  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: Duration, transaction?: never }) => Promise<Result<QueueSendResult[], PostgresQueueErrorCode>>
 }
 
 interface QueueClientMap<TPayload> {
@@ -459,7 +480,7 @@ export interface LocalQueueDeliveryRules {
   /** The provider whose documented rules these are. */
   rules: LocalQueueRules
   /** Enqueue options that fail with `QUEUE_UNSUPPORTED_OPTION`. */
-  unsupportedOptions: readonly ("contentType" | "idempotencyKey" | "region" | "retention")[]
+  unsupportedOptions: readonly ("contentType" | "idempotencyKey" | "region" | "retention" | "transaction")[]
 }
 
 export interface LocalQueueStatus {
@@ -513,6 +534,13 @@ export interface LocalQueueClearFilter {
   state?: "dead" | "pending"
 }
 
+/** What `retryDead()` did: how many dead jobs run again, and the message IDs of the dead jobs that it skipped. */
+export interface QueueRetryDeadResult {
+  retried: number
+  /** Dead jobs whose `idempotencyKey` a live job or a newer dead job holds. They stay dead. */
+  skipped: string[]
+}
+
 /**
  * The stored jobs of a provider that ViteHub can read: the local and the postgres provider. The Queue operations,
  * so `vitehub queue jobs` and the Console, read jobs through it.
@@ -533,6 +561,11 @@ export interface QueueJobStore {
    * live job holds the `idempotencyKey` of the dead job.
    */
   retry: (id: string) => Promise<LocalQueueJob | "duplicate" | "missing" | "running">
+  /**
+   * Gives every dead job of the queue a new set of attempts and runs it now, in batches of 500. A dead job is skipped
+   * when a live job or a newer dead job holds its `idempotencyKey`.
+   */
+  retryDead: (queue: string) => Promise<QueueRetryDeadResult>
   readonly rules: LocalQueueDeliveryRules
   status: () => Promise<LocalQueueStatus>
 }

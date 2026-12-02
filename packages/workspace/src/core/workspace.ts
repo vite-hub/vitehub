@@ -5,6 +5,7 @@ import { createWorkspaceSourceView } from "../sources/view.ts"
 import { createWorkspaceStoreFromProvider } from "../storage/provider.ts"
 import { forwardWorkspaceRevisionMaterializer } from "../storage/materialization.ts"
 import { forwardWorkspaceStoreTarget } from "../storage/target.ts"
+import { attachWorkspaceReplacement } from "../storage/replacement.ts"
 import { createWorkspaceMetadataTarget, workspaceInternalMetadataCapability, attachWorkspaceMetadataTarget } from "../storage/metadata-target.ts"
 import { assertPublicWorkspaceMetaKey } from "../storage/metadata-keys.ts"
 import { getCachedWorkspaceStore } from "./workspace-cache.ts"
@@ -16,7 +17,6 @@ import type {
   WorkspaceSession,
 } from "./types.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
-import { workspaceReplacementWrites } from "../fs-ops.ts"
 
 type WorkspaceWithDefinitionSync = Workspace & {
   __workspaceDefinitionSyncKey?: object
@@ -105,8 +105,8 @@ export function createWorkspace(definition: WorkspaceDefinition, options: { reus
     },
   }
 
-  workspaceReplacementWrites.set(workspace, files)
   attachWorkspaceMetadataTarget(workspace, () => metadata)
+  attachWorkspaceReplacement(workspace, files.replacePath)
   forwardWorkspaceStoreTarget(store, workspace)
   if (!normalizeWorkspaceSources(definition.sources).some(source => source.requestDescriptor || source.livePaths)) {
     forwardWorkspaceRevisionMaterializer(store, workspace)

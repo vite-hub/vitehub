@@ -5,11 +5,12 @@ import { normalizeWorkspacePath, readStoredFile } from "../core/path.ts"
 import { createWorkspaceHistory, createWorkspaceHistoryReader, forwardWorkspaceHistoryFiles, forwardWorkspaceHistoryMerge } from "../core/history.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
-import { appendWorkspaceFile, copyWorkspacePath, isReplacedWorkspacePath, workspaceReplacementWrites, type WorkspaceReplacementWrites } from "../fs-ops.ts"
+import { appendCondition, appendWorkspaceFile, copyWorkspacePath, type AppendWriteOptions } from "../fs-ops.ts"
 import { createBasicWorkspaceSession } from "../session/basic.ts"
 import { createMemoryWorkspaceStore } from "../storage/memory.ts"
 import { registerWorkspaceStoreAlias } from "../storage/identity.ts"
 import { forwardWorkspaceStoreTarget, provideWorkspaceStoreTarget, resolveWorkspaceStoreTarget } from "../storage/target.ts"
+import { attachWorkspaceReplacement, getWorkspaceReplacement, prepareWorkspaceReplacement } from "../storage/replacement.ts"
 import { createWorkspaceMetadataTarget, forwardWorkspaceMetadataTarget, resolveWorkspaceMetadataMutationTarget, resolveWorkspaceMetadataTarget, setWorkspaceMetadata, attachWorkspaceMetadataTarget, type WorkspaceMetadataTarget } from "../storage/metadata-target.ts"
 import { copyWorkspaceSourceMetadata, normalizeWorkspaceSource, normalizeWorkspaceSources, workspaceSourceRequestDescriptorPath } from "./config.ts"
 import { isInternalWorkspaceMetaKey } from "../storage/metadata-keys.ts"
@@ -610,88 +611,33 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
       await baseRebase(grants, options)
     }
 
-    async function prepareWithPolicy<Result>(
+    async function writeWithPolicy<Result = void>(
       input: Omit<WorkspaceWriteInput, "previous" | "rule" | "workspace">,
-      prepare: (input: WorkspaceWriteInput, grant: WorkspaceSourceWriteGrant) => Promise<() => Promise<Result>>,
+      write: (input: WorkspaceWriteInput, grant: WorkspaceSourceWriteGrant) => Promise<Result>,
       preservePath = false,
-      replacing?: string,
     ) {
       await sourceView.assertWritable(input.path)
-      const path = normalizeWorkspacePath(input.path)
       const next = await writePolicy.before({
         ...input,
-        path,
-        previous: isReplacedWorkspacePath(path, replacing) ? undefined : await previousStat(input.path),
+        path: normalizeWorkspacePath(input.path),
+        previous: await previousStat(input.path),
         workspace: resolvedDefinition.name,
       })
       try {
-        if (preservePath && next.path !== path) {
-          throw workspaceError(`[vitehub] Workspace validator cannot rewrite preserved path: ${path} -> ${next.path}.`)
+        if (preservePath && next.path !== normalizeWorkspacePath(input.path)) {
+          throw workspaceError(`[vitehub] Workspace validator cannot rewrite preserved path: ${normalizeWorkspacePath(input.path)} -> ${next.path}.`)
         }
         // Recheck after the async policy hook. Source ownership may change while it runs,
         // even when the policy keeps the path unchanged.
         const grant = await sourceView.assertWritable(next.path)
-        const write = await prepare(next, grant)
-        return async () => {
-          try {
-            const result = await write()
-            await writePolicy.after(next)
-            return { input: next, result }
-          }
-          catch (error) {
-            await writePolicy.error(next, error)
-            throw error
-          }
-        }
+        const result = await write(next, grant)
+        await writePolicy.after(next)
+        return { input: next, result }
       }
       catch (error) {
         await writePolicy.error(next, error)
         throw error
       }
-    }
-
-    async function writeWithPolicy<Result>(
-      input: Omit<WorkspaceWriteInput, "previous" | "rule" | "workspace">,
-      write: (input: WorkspaceWriteInput, grant: WorkspaceSourceWriteGrant) => Promise<Result>,
-    ) {
-      return await (await prepareWithPolicy(input, async (next, grant) => async () => await write(next, grant)))()
-    }
-
-    function applyPrepared<Result>(grant: WorkspaceSourceWriteGrant, path: string, apply: () => Promise<Result>) {
-      return sourceView.requireWriteGrant(async () => await apply())(grant, path)
-    }
-    const replacementWrites: WorkspaceReplacementWrites = {
-      async prepareMkdir(path, options, replacing) {
-        const write = await prepareWithPolicy({ operation: "mkdir", path }, async (next, grant) => {
-          const prepared = replacing === undefined ? undefined : await workspaceReplacementWrites.get(workspace.fs)?.prepareMkdir(next.path, options, replacing)
-          return async () => {
-            if (prepared) await applyPrepared(grant, next.path, prepared)
-            else await baseWrites.mkdir(grant, next.path, options)
-          }
-        }, false, replacing)
-        return async () => { await write() }
-      },
-      async prepareFileWrite(path, content, options, replacing) {
-        const write = await prepareWithPolicy({
-          content,
-          mediaType: options?.mediaType,
-          metadata: options?.metadata,
-          operation: "writeFile",
-          path,
-        }, async (next, grant) => {
-          const writeOptions = options === undefined && next.mediaType === undefined && next.metadata === undefined
-            ? undefined
-            : { ...options, mediaType: next.mediaType, metadata: next.metadata }
-          const prepared = replacing === undefined ? undefined : await workspaceReplacementWrites.get(workspace.fs)?.prepareFileWrite(next.path, next.content ?? content, writeOptions, replacing)
-          return async () => prepared
-            ? await applyPrepared(grant, next.path, prepared)
-            : await baseWrites.writeFile(grant, next.path, next.content ?? content, writeOptions)
-        }, options?.preservePath, replacing)
-        return async () => {
-          const { input, result } = await write()
-          return result || input.path
-        }
-      },
     }
 
     function withSessionSourceGuards(session: WorkspaceSession): WorkspaceSession {
@@ -717,10 +663,7 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
     // appendFile, copyPath, and movePath write through writeWorkspace, so each write gets its own grant.
     // The early checks below reject Source paths before any partial copy.
     const writeFs: WritableWorkspaceFacade<Name>["fs"] = attachWorkspaceSourceRequestExecution({
-      appendFile: async (path, content) => {
-        await sourceView.assertWritable(path)
-        await appendWorkspaceFile(writeWorkspace, path, content)
-      },
+      appendFile: async (path, content) => await appendWorkspaceFile(writeWorkspace, path, content),
       copyPath: async (from, to, options) => {
         await sourceView.assertWritable(to)
         await copyWorkspacePath(writeWorkspace, from, to, options?.overwrite)
@@ -729,7 +672,10 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
       glob: fs.glob,
       list: fs.list,
       mkdir: async (path, options) => {
-        await (await replacementWrites.prepareMkdir(path, options))()
+        await writeWithPolicy({
+          operation: "mkdir",
+          path,
+        }, async (input, grant) => await baseWrites.mkdir(grant, input.path, options))
       },
       movePath: async (from, to, options) => {
         await sourceView.assertWritable(from)
@@ -746,8 +692,28 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
       },
       search: fs.search,
       stat: fs.stat,
-      writeFile: async (path, content, options) => {
-        return await (await replacementWrites.prepareFileWrite(path, content, options))()
+      writeFile: async (path, content, options?: AppendWriteOptions) => {
+        const { input, result } = await writeWithPolicy({
+          content,
+          mediaType: options?.mediaType,
+          metadata: options?.metadata,
+          operation: "writeFile",
+          path,
+        }, async (next, grant) => {
+          if (options?.[appendCondition]) {
+            if (!selectedScopeCanRead(selectedWorkspaceScope, next.path)) {
+              throw workspaceError(`[vitehub] Cannot append to ${next.path}: this Source scope cannot read the path.`)
+            }
+            if (!canUseBase(next.path) && await workspace.fs.exists(next.path as never)) {
+              throw workspaceError(`[vitehub] Cannot append to ${next.path}: this Source view hides the backing file.`)
+            }
+          }
+          const writeOptions = options === undefined && next.mediaType === undefined && next.metadata === undefined
+            ? undefined
+            : { ...options, mediaType: next.mediaType, metadata: next.metadata }
+          return await baseWrites.writeFile(grant, next.path, next.content ?? content, writeOptions)
+        }, options?.preservePath)
+        return result || input.path
       },
     }, sourceRequestExecution)
     writeWorkspace = attachWorkspaceSourceRequestExecution({
@@ -782,8 +748,19 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
       },
       writeFile: writeFs.writeFile,
     }, sourceRequestExecution)
-    workspaceReplacementWrites.set(writeWorkspace, replacementWrites)
-    workspaceReplacementWrites.set(writeFs, replacementWrites)
+    const replaceBase = getWorkspaceReplacement(workspace.fs)
+    if (replaceBase) {
+      const replace = prepareWorkspaceReplacement({
+        name: resolvedDefinition.name,
+        policy: writePolicy,
+        stat: previousStat,
+        grant: sourceView.assertWritable,
+        check: sourceView.assertWritableCurrentPath,
+      }, replaceBase)
+      attachWorkspaceReplacement(writeWorkspace, replace)
+      attachWorkspaceReplacement(writeFs, replace)
+    }
+    forwardWorkspaceStoreTarget(workspace, writeWorkspace)
     const createWriteTools = (options?: WritableWorkspaceFacadeToolOptions) => createWorkspaceTools(writeWorkspace as never, {
       broadSearchPaths: options?.broadSearchPaths,
       cwd: options?.cwd,

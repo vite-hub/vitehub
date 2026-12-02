@@ -67,8 +67,8 @@ export interface DefaultAgentInvocationsDatabaseStore {
 export type DefaultAgentInvocationsLibsql = () => Promise<{ openDefaultLibsqlJournal: typeof openDefaultLibsqlJournal }>
 
 export interface DefaultAgentInvocationsOptions {
-  /** The ViteHub project root. Explicit relative `file:` URLs resolve from it. */
-  projectRoot: string
+  /** The ViteHub project root. Relative `file:` URLs resolve from it. The implicit fallback does too unless `defaultFileInCwd` is set. Defaults to the process working directory. */
+  projectRoot?: string
   /** Resolve the implicit SQLite fallback from the server's working directory instead of `projectRoot`. */
   defaultFileInCwd?: boolean
   /** A `file:` or libSQL URL. Defaults to `file:.vitehub/data/agent-invocations.sqlite`. `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` overrides it. Workers reject explicit `file:` URLs. */
@@ -150,10 +150,10 @@ function selectTarget(options: Omit<DefaultAgentInvocationsOptions, "observation
   return options.defaultFileInCwd ? { kind: "file", cwd: true } : { kind: "file" }
 }
 
-async function resolveTarget(projectRoot: string, target: DefaultAgentInvocationsTarget): Promise<DefaultAgentInvocationsLocation & { file?: string }> {
+async function resolveTarget(projectRoot: string | undefined, target: DefaultAgentInvocationsTarget): Promise<DefaultAgentInvocationsLocation & { file?: string }> {
   if (target.kind !== "file") return target.kind === "remote" && target.authToken ? { authToken: target.authToken, url: target.url } : { url: target.url! }
   const { resolveLocalJournalFile } = await import("./default-file.ts")
-  return resolveLocalJournalFile(target.cwd ? globalThis.process.cwd() : projectRoot, target.url)
+  return resolveLocalJournalFile(target.cwd || projectRoot === undefined ? globalThis.process.cwd() : projectRoot, target.url)
 }
 
 /**
