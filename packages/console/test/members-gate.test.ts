@@ -4,6 +4,7 @@ import { passkey } from "@better-auth/passkey"
 import { defineAuth } from "@vite-hub/auth"
 import { createAuthForRequest, resetAuth } from "@vite-hub/auth/internal/server"
 import { authSqliteSchema } from "@vite-hub/auth/schema"
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { createClient } from "@libsql/client"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
 import { organization } from "better-auth/plugins"
@@ -12,7 +13,12 @@ import { migrate } from "drizzle-orm/libsql/migrator"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { GenericEndpointContext } from "better-auth"
-import { adoptGitHubEmail, membersListed, passkeySignUp, sessionTeam } from "../src/accounts.ts"
+import { adoptGitHubEmail, passkeySignUp, sessionTeam } from "../src/accounts.ts"
+
+import signInMethods from "../server/api/sign-in-methods.get.ts"
+
+const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }))
+vi.mock("vite-hub/auth/server", () => ({ useAuth }))
 
 const origin = "https://console.example.com"
 const clients: ReturnType<typeof createClient>[] = []
@@ -20,6 +26,7 @@ const clients: ReturnType<typeof createClient>[] = []
 afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
+  useAuth.mockReset()
   resetAuth()
   clients.splice(0).forEach(client => client.close())
 })
@@ -153,11 +160,24 @@ describe("Console sign-in with VITEHUB_MEMBERS=github-org:<org>", () => {
     expect(await users()).toEqual([])
   })
 
+  it("closes passkey sign-up and discovery with a Worker binding alone", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", undefined)
+    const { auth } = await createConsoleAuth()
+    useAuth.mockImplementation(auth)
+
+    await runWithActiveCloudflareEnv({ VITEHUB_MEMBERS: "github-org:acme" }, async () => {
+      expect((await passkeyOptions(auth())).status).toBe(403)
+      const discovery = await signInMethods.fetch(new Request(`${origin}/api/sign-in-methods`))
+      expect(await discovery.json()).toEqual({ github: true, passkeySignUp: false })
+    })
+  })
+
   it("refuses to create a passkey account after verification while the list is set", async () => {
     vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
+    const { auth } = await createConsoleAuth()
     const createUser = vi.fn()
-    // SAFETY: `afterVerification` reads only these two methods of the internal adapter.
-    const ctx = { context: { internalAdapter: { findUserById: async () => null, createUser } } } as unknown as GenericEndpointContext
+    const context = await auth().$context
+    const ctx = { context: { ...context, internalAdapter: { ...context.internalAdapter, createUser } } } satisfies Pick<GenericEndpointContext, "context">
     await expect(passkeySignUp.afterVerification({ ctx, user: { id: "new", name: "Eve" } })).rejects.toMatchObject({ body: { code: "AUTH_NOT_MEMBER" } })
     expect(createUser).not.toHaveBeenCalled()
   })
@@ -175,12 +195,7 @@ describe("Console sign-in without VITEHUB_MEMBERS", () => {
     expect(signIn.scopes).not.toContain("read:org")
     expect(await users()).toEqual(["eve@example.com"])
     expect((await passkeyOptions(auth())).status).toBe(200)
-    expect(membersListed()).toBe(false)
-  })
-
-  it("reads an empty or blank list as unset", () => {
-    expect(membersListed({})).toBe(false)
-    expect(membersListed({ VITEHUB_MEMBERS: " , " })).toBe(false)
-    expect(membersListed({ VITEHUB_MEMBERS: "github-org:acme" })).toBe(true)
+    useAuth.mockImplementation(auth)
+    expect(await (await signInMethods.fetch(new Request(`${origin}/api/sign-in-methods`))).json()).toEqual({ github: true, passkeySignUp: true })
   })
 })

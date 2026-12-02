@@ -46,7 +46,7 @@ VITEHUB_MEMBERS=github-org:acme
 
 - GitHub sign-in asks for the `read:org` scope. Without `VITEHUB_MEMBERS`, the Console asks for no organization scope.
 - A new account is made only for an active member of the organization. A pending invitation is not enough.
-- Each sign-in checks the membership again with the person's GitHub token, and a running session checks it again every 5 minutes. A person who leaves the organization loses the session and cannot sign in again. Their API keys stop working.
+- Sign-in and API key access check membership with the person's GitHub token. Auth can reuse a confirmed answer for that token for 5 minutes. Auth also rechecks running sessions every 5 minutes. After Auth detects that a person left the organization, it refuses sign-in and API key access. The person can still use a key to revoke that key.
 - When GitHub cannot answer the check, the Console refuses the sign-in (`AUTH_GITHUB_UNAVAILABLE`). It does not let anyone in without an answer.
 - Passkey sign-up of a new account answers `403` with `AUTH_NOT_MEMBER`, because a passkey proves no membership. `GET /api/sign-in-methods` answers `"passkeySignUp": false`. A member signs in with GitHub first, then adds passkeys in **Account settings**, and signs in with them after that. A passkey sign-in checks the membership with the GitHub token of the account, so an account without GitHub cannot sign in.
 - If the organization restricts OAuth app access, an owner of the organization must approve the Console's GitHub OAuth app. Until then, GitHub answers the check as a refusal.
