@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-newspaper
 ---
 
-::product-hero{tagline="Edit Markdown documents in the Console, keep every draft, and publish to your site or a pull request." hosts="Node, Docker, Cloudflare, Vercel"}
-  :hero-figure{name="cms"}
+::product-hero{headline="Edit Markdown drafts and publish them to your site." tagline="Add `extends: cms` to `server/content.ts` to edit drafts in the hosted Console and publish." hosts="Node, Docker, Cloudflare, Vercel"}
+  :landing-demo{name="cms"}
 ::
 
 The CMS is `vite-hub/cms`, built on [Content](/docs/content). Add `extends: cms` to `server/content.ts` to store your [document collections](/docs/content/configure#document-collections). It turns on Workspace, Database, and Blob, adds the Workspace and its history tables, and adds a Database when your app has none. You write no Workspace, Database, or schema code.
@@ -27,6 +27,10 @@ export default defineContent({
 })
 ```
 
+## Pick it when
+
+Pick CMS for ready-made draft storage and roles. Pick Content alone for Markdown or your own storage, or Database for SQL tables.
+
 ## Pick a setup
 
 Start with the Blob + Database store. One option changes the store, and the collections stay the same.
@@ -38,30 +42,28 @@ Start with the Blob + Database store. One option changes the store, and the coll
 | [GitHub store with pull requests](/docs/cms/configure#pull-request-mode) | `publish: 'pr'` in the same options | A publish opens a pull request into `main`. Review it, wait for checks, and merge it any way you like. The Console shows the link until it merges. |
 
 ::product-features
-  :::product-feature-item{title="One line selects the preset" icon="i-lucide-file-code-2" to="/docs/cms/get-started"}
-  Add `extends: cms` to `server/content.ts` with no extra settings.
+  :::product-feature-item{title="One preset adds storage" icon="i-lucide-blocks" to="/docs/cms/configure#what-the-preset-adds"}
+  `extends: cms` adds Workspace, Database tables, and Blob by default. Run migrations first. Literal options only.
   :::
 
-  :::product-feature-item{title="No wiring to write" icon="i-lucide-blocks" to="/docs/cms/configure#what-the-preset-adds"}
-  The preset adds the Workspace, its history tables, and a Database if needed. `vitehub inspect definitions` lists each piece.
+  :::product-feature-item{title="Store in Blob or GitHub" icon="i-lucide-folder-git-2" to="/docs/cms/configure#github-store"}
+  Blob and Database support schedules. Setting `repo` uses GitHub branches, needs a Database, and drops schedules.
   :::
 
-  :::product-feature-item{title="Keep content in Git" icon="i-lucide-git-branch" to="/docs/cms/configure#github-store"}
-  Set `repo` to keep published documents and drafts on separate branches, where each publish is a commit.
+  :::product-feature-item{title="Publish via pull requests" icon="i-lucide-git-pull-request" to="/docs/cms/configure#pull-request-mode"}
+  On GitHub, `publish: 'pr'` opens a pull request. Documents stay pending until it merges.
   :::
 
-  :::product-feature-item{title="Publish through pull requests" icon="i-lucide-git-pull-request" to="/docs/cms/configure#pull-request-mode"}
-  `publish: 'pr'` opens a pull request for each publish, keeping documents pending until it merges.
-  :::
-
-  :::product-feature-item{title="Decide who edits and publishes" icon="i-lucide-lock" to="/docs/cms/access"}
-  Set `roles: true` and assign `viewer`, `commenter`, `editor`, or `publisher` roles, or write your own `authorize`.
-  :::
-
-  :::product-feature-item{title="Edit in the Console" icon="i-lucide-file-pen-line" to="/docs/content/console"}
-  Editors open the Content section of the Console to edit fields and body text, compare versions, and publish reviewed changes.
+  :::product-feature-item{title="Require roles or authorize" icon="i-lucide-lock" to="/docs/cms/access"}
+  Use `roles: true` with Better Auth `admin()`, or `authorize`. Without either, every action is denied.
   :::
 ::
+
+## Next
+
+- [Publish your first post](/docs/cms/get-started)
+- [Configure CMS](/docs/cms/configure)
+- [Compare CMS hosts](/docs/cms/hosts)
 
 ## Edit, preview, and publish
 

@@ -111,6 +111,11 @@ VITEHUB_PUBLIC_URL=https://shop.example.com PORT=3000 node .output/server/index.
 The value must be an `http` or `https` origin without a path. A `publicUrl` in
 the build wins over it.
 
+When one public origin is configured, production routes see it in `event.url`.
+Auth, Comments, and Forms use it to build URLs and check browser origins. The
+Console still checks the incoming host before serving `/_vitehub`. `vite dev`
+keeps the request origin.
+
 ## Run behind a reverse proxy
 
 A reverse proxy, such as Caddy or nginx, often ends HTTPS and sends plain HTTP
@@ -123,6 +128,14 @@ runs. The client address also becomes the last `X-Forwarded-For` value, which
 the proxy adds. Auth's rate limiter, `session.ipAddress`, and Rate Limit read
 it. Set `sameOriginWrites: true` to refuse browser writes with cookies that
 come from another origin.
+
+To turn on proxy trust for one deployment without a rebuild, set
+`VITEHUB_TRUST_PROXY=1` when the server starts. It does the same as
+`trustProxy: true`, and Server Env lists it with a description:
+
+```bash [Terminal]
+docker run -e VITEHUB_TRUST_PROXY=1 -e VITEHUB_PUBLIC_URL=https://shop.example.com -p 3000:3000 my-app
+```
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -195,7 +208,7 @@ export default defineConfig({
   prefix matches the path and the paths below it.
 
 ::warning
-Turn on `trustProxy` only when a proxy that you run sets `X-Forwarded-Proto`
+Turn on `trustProxy` or `VITEHUB_TRUST_PROXY` only when a proxy that you run sets `X-Forwarded-Proto`
 and overwrites `X-Forwarded-For` or appends its peer address. Keep Node reachable
 only through that proxy. If clients can supply either trusted value, they can
 make the server build `https://` URLs for plain HTTP requests or spoof the
@@ -457,6 +470,7 @@ one disk, so they do not work across several instances.
 | --- | --- | --- |
 | Blob | `s3` when `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_BUCKET` are set during the build, else `fs` under `.vitehub/data/blob` | With a shared remote store, such as `s3`. `fs` keeps files on one host, so a server with `VITEHUB_INSTANCES` above 1 fails at boot with `RUNTIME_R0017`. |
 | KV | `database` with a Postgres Default Database, else `fs-lite` under `.vitehub/data/kv`. Upstash Redis when `KV_REST_API_URL` and `KV_REST_API_TOKEN` are set during the build. | Yes with Postgres, Redis, or Upstash. Redis requires `kv: { driver: 'redis' }`, with the same `REDIS_URL` on every server. `fs-lite` keeps local files on one host. See [Node picks a shared store](/docs/kv/configure#node-picks-a-shared-store). |
+| Browser | A local Chromium that ViteHub finds, or `BROWSER_EXECUTABLE_PATH`. `BROWSER_CDP_URL` connects to a remote Chromium. Install Chromium in the Docker image. | Yes. Each process starts its own Chromium per session. |
 | Cache | None. Nitro keeps its cache in memory in each process. `cache: true` selects `fs-lite` under `.vitehub/data/cache`. | Only with `cache: { driver: 'kv' }` and a shared KV store, such as Postgres, Redis, or Upstash. |
 | Database | SQLite file `file:.vitehub/data/database/sqlite.db` | Only with a remote database, such as Postgres, remote libSQL, or [D1 over HTTP](/docs/database/hosts#use-cloudflare-d1-over-http). |
 | Database `migrateOnStart` | On for Postgres and for local SQLite files, also when the URL comes from the environment. Remote libSQL is skipped. `true` also migrates D1 over HTTP; `false` turns it off. `{ backup: true }` copies each SQLite file before its migrations. | Yes for Postgres and D1 over HTTP. On Postgres, an advisory lock lets one instance migrate while the others wait. On D1, when every instance has the same migration history, the unique row of each migration lets only one instance apply it. For SQLite, set `migrateOnStart: false` and migrate once before starting several processes. See [Startup migrations](/docs/database/migrations#migrate-when-the-server-starts). |
@@ -556,6 +570,38 @@ scoped, the server does not start. The error (`RUNTIME_R0017`) lists each
 primitive and how to make it shared. For example, the default `fs-lite` KV store
 fails with 3 instances. Set `KV_REST_API_URL` and `KV_REST_API_TOKEN` at build
 time to use Upstash Redis.
+
+## Blocked event loop
+
+A synchronous call can stop the event loop, such as a local SQLite file on a
+stalled disk or a long loop in a handler. The server then answers no request
+and runs no timer, and a health check only times out. A production server
+logs it after 10 seconds, and every minute while it lasts. On Linux, the line
+tells what the main thread does:
+
+```txt [Terminal]
+[vitehub] The event loop has not run for 10.0 s, so the server answers no request and runs no timer. Main thread: D (waiting in the kernel, usually for disk or network storage), in the kernel function folio_wait_bit_common.
+[vitehub] The event loop was blocked for 379.2 s. Requests and timers waited until it ran again.
+```
+
+`R` means that a synchronous task holds the thread. `S` means that a
+synchronous call sleeps, such as on a lock. `D` means that the kernel waits,
+usually for storage. A thread that runs beside the main thread writes the
+first line, so it appears while the loop is still blocked. If the server
+cannot start a worker thread, it logs that the watcher could not start and
+continues without it.
+
+Set `node.eventLoopWarning` in `vitehub()` to change the limit, or to `false`
+to turn it off. The dev server never logs it, because a breakpoint or a
+rebuild blocks the loop on purpose.
+
+```ts fragment
+node: { eventLoopWarning: { afterMs: 5000 } },
+```
+
+The log does not restart the server. With one instance, point a liveness
+check at the [health route](#check-health), so that the platform restarts a
+server that stops answering.
 
 ## Production notes
 

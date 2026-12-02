@@ -17,6 +17,7 @@
     "test:artifact": "vp test --config vitest.artifact.config.ts",
     "eval:agent-docs": "node evals/agent-docs/run.mjs",
     "eval:mcp": "node evals/mcp/run.ts",
+    "eval:mcp:artifact": "node evals/mcp/artifact.ts",
     "typecheck": "nuxi prepare && node scripts/typecheck.mjs",
     "generate": "NODE_OPTIONS='--max-old-space-size=8192' nuxi generate",
     "preview": "nuxi preview",

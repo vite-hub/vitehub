@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-inbox
 ---
 
-::product-hero{tagline="Define a form with a schema. ViteHub validates each submission, blocks spam, stores it in an inbox, and sends email." hosts="Node, Docker, Cloudflare, Vercel, Netlify"}
-  :hero-figure{name="forms"}
+::product-hero{headline="Validate visitor forms, block spam, and store messages." tagline="Define a form with a Standard Schema in `server/forms`. ViteHub validates each submission, blocks spam, stores it in an inbox, and sends email." hosts="Node, Docker, Cloudflare, Vercel, Netlify"}
+  :landing-demo{name="forms"}
 ::
 
 ::code-tree
@@ -51,11 +51,17 @@ vitehub forms mark 3f2c... done
 ```
 ::
 
+## Pick it when
+
+### Forms or Comments
+
+Use [Comments](/docs/comments) for public or team threads pinned to a page. Use Forms for private submissions sent to you or handled by your server.
+
 ## What you get
 
 ::product-features
   :::product-feature-item{title="Spam guard by default" icon="i-lucide-shield" to="/docs/forms/protect#the-checks-in-order"}
-  Every route checks method, content type, origin, body size, honeypot field, and per-address rate limit.
+  The default guard checks method, content type, origin, body size, and the honeypot field. It limits each address to five messages per minute. Counts live in memory without Rate Limit KV.
   :::
 
   :::product-feature-item{title="Standard Schema validation" icon="i-lucide-check-circle" to="/docs/forms/configure#write-the-schema"}
@@ -67,7 +73,7 @@ vitehub forms mark 3f2c... done
   :::
 
   :::product-feature-item{title="Inbox and email alerts" icon="i-lucide-inbox" to="/docs/forms/inbox"}
-  Store submissions in `vitehub_form_submissions`, browse them in the Console, mark them from the CLI, and send email alerts.
+  Store submissions in `vitehub_form_submissions`, browse them in the Console, mark them from the CLI, and send email alerts. Forms needs Database unless you set `store: false`.
   :::
 
   :::product-feature-item{title="One schema, every surface" icon="i-lucide-panels-top-left" to="/docs/forms/mcp-and-chat"}
@@ -75,13 +81,9 @@ vitehub forms mark 3f2c... done
   :::
 
   :::product-feature-item{title="Custom server hooks" icon="i-lucide-code" to="/docs/forms/configure#run-code-on-each-submit"}
-  Run `onSubmit` after validation to reject requests, call another service, or skip storage with `store: false`.
+  Run `onSubmit` after validation to reject requests or call another service. With storage on, helpers send an `Idempotency-Key` to prevent duplicate submissions on retry.
   :::
 ::
-
-## Forms or Comments
-
-Use [Comments](/docs/comments) for public or team threads pinned to a page. Use Forms for private submissions sent to you or handled by your server.
 
 ## Next
 

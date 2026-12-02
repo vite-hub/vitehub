@@ -10,7 +10,7 @@ icon: i-lucide-circle-alert
 
 | Limit | Value |
 | --- | --- |
-| Writes in one push | 100. The client sends a longer queue in parts. |
+| Writes in one push | 100, in a body of at most 1 MiB. The client sends a longer or larger queue in parts. When the server or a proxy answers 413, the client sends pushes of half that size. A single write that is too large alone is refused with `SYNC_BAD_REQUEST`. |
 | Push Database call budget | 40, where a batch is one call. The budget does not count request setup or stop the first mutation. The browser sends any mutations without results in its next push. On the Workers Free plan, D1 allows 50 calls in an invocation. |
 | Changes in one pull | 500. The client pulls again until it has all. |
 | Rows in one page of a full snapshot | 500, by key. The first pull, a new table version, or an old cursor gets every row in pages, so no answer holds the whole table. A reload goes on from the last stored page. |
@@ -19,7 +19,7 @@ icon: i-lucide-circle-alert
 | Database calls of one live stream | 40, where a batch is one call. A check makes at most 3. The server ends the stream before a check could pass 40, and the browser opens a new one, which is a new Worker invocation. On the Workers Free plan, D1 allows 50 calls in an invocation. |
 | Live streams per browser | One for each tab that shows, for all the synced tables and subsets of the tab. A table or subset that two tabs show streams in one of them. |
 | Pull while the page shows | Every 30 seconds. Set `interval` in `useSync()`. Every 5 minutes at most while the live stream is open. |
-| Retry after a network or server error | 1 second, doubling to 30 seconds, with a random part. At once when the network comes back. |
+| Retry after a network or server error | 1 second, doubling to 30 seconds, with a random part. A `Retry-After` header sets the wait for automatic retries, up to one hour. When the network comes back or you call `refresh()`, the client tries at once. A proxy's 429, 408, or uncoded 404 is a server error, so the writes stay queued. A 404 with `SYNC_UNKNOWN_NAME` refuses the request. |
 | Write ids and action results that the server keeps | 7 days. A retry after that applies the write again. |
 | Deletes and moves that the server keeps | 30 days. An older cursor gets every row again. |
 

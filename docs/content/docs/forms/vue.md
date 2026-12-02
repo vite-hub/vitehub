@@ -107,6 +107,8 @@ const result = computed(() => typeof route.query.form === 'string' ? route.query
 
 Use `useFormAction(name, options?)` for your own `<form>` markup. It sends `FormData` by control `name`, stores `400` field errors in `errors`, focuses the first invalid control after render, and resets on success. `options` accepts the options of [`submitForm()`](/docs/forms/client#options).
 
+For an array field, such as a checkbox group or a `<select multiple>`, give the controls the same `name`. Forms decodes one value to `[value]` and no values to `[]` for a required array. For controls that share a name, `errors[name]` shows the first item error, and `error.issues` keeps the item indexes.
+
 With [ui-sdk](https://ui-sdk.dev), bind `:invalid` to `errors.<field>` and call `clear('<field>')` on edit:
 
 ```vue [app/components/ContactForm.vue] fragment

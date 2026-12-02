@@ -56,6 +56,12 @@ For each request, `handleFormRequest()` runs these checks in order:
 
 A URL-encoded or multipart form whose `Accept` header includes `text/html` gets a `303` redirect back to `page` or `/` with `?form=<name>.sent` or `?form=<name>.error` for every check after method, content type, and origin, unless `authorize` or `onSubmit` returned a `Response`.
 
+For the fields that `formFields()` reads, from a Valibot object or a schema with a Standard JSON Schema such as Zod, form data is decoded before validation: number inputs and numeric select choices become numbers, checked boolean fields become `true`, and omitted boolean fields become `false`. Empty number inputs and select placeholders become `undefined`. An empty text input is left out only if the schema allows the key to be absent. For example, Valibot `optional()` allows omission, but `nullable()` alone does not. When the key must be present, the schema checks the empty string. JSON keeps its input types.
+
+A field that no surface can draw, such as a date, stays as it is. Other fields still decode if the schema converter provides their field schemas. If the converter fails for the whole object and cannot skip the unsupported field, no fields are decoded. Valibot's `strictObject`, `looseObject`, and `objectWithRest` decode their named fields like `object`.
+
+An array of these values, such as a checkbox group or a `<select multiple>`, decodes too, although no surface draws it: each control sends the same `name`, one value becomes `[value]`, and no value of a required array becomes `[]`. Each item decodes like a field of its type.
+
 ### Services
 
 `handleFormRequest()` uses only the services in its fourth argument. `hubForms()` passes them automatically in a ViteHub app.
@@ -118,6 +124,8 @@ if (error) showErrors({
 - `AutoForm`: draws a full form from a Valibot `v.object()` schema with plain HTML and `data-*` attributes.
 - `useFormAction(name, options?)`: wires a native `<form>` with server field errors, focus management, and reset on success.
 - `FormHoneypot`: draws the hidden honeypot input, supporting `name` and `v-model`.
+
+For an array field, `errors[name]` from `useFormAction()` shows the first item error under the shared control name. `error.issues` keeps the item indexes. With ui-sdk, a `Field` shows the error of its control:
 
 ```vue fragment
 <script setup lang="ts">
