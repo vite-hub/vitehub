@@ -175,14 +175,12 @@ describe("Console impersonation", () => {
       console.execute({ action: "impersonate", userId: member.id }, consoleRequest(operator.cookie)),
     );
     expect(started.headers.get("cache-control")).toBe("no-store");
-    const receipt = await started.clone().text();
-    expect(JSON.parse(receipt)).toEqual({
+    expect(await started.json()).toStrictEqual({
       action: "impersonate",
       actor: `user:${operator.id}`,
       target: member.id,
       ok: true,
     });
-    expect(receipt).not.toMatch(/token/i);
     const impersonating = jar(operator.cookie, started);
     const current = await session(impersonating);
     expect(current?.user.id).toBe(member.id);
