@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { relative } from "node:path"
 
 import { normalize, resolve } from "pathe"
+import { flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
 
 import {
   createDirectoryDefinitionSource,
@@ -291,7 +292,7 @@ function discoverSuffixAgentWorkflowDefinitions(roots: string[]): DiscoveredWork
   })
 }
 
-function discoverFlatServerAgentWorkflowDefinitions(scanDirs: string[]): DiscoveredWorkflowDefinition[] {
+function discoverFlatServerAgentWorkflowDefinitions(scanDirs: string[], projectRoot: string): DiscoveredWorkflowDefinition[] {
   const folderAgentFiles = scanDirs.flatMap(scanDir => findFolderAgentFiles(resolve(scanDir, "agents")))
   const folderAgentDirs = new Set(folderAgentFiles.map(file => normalize(resolve(file, ".."))))
   const folderAgentTargets = new Set(folderAgentFiles.flatMap((file) => {
@@ -331,7 +332,9 @@ function discoverFlatServerAgentWorkflowDefinitions(scanDirs: string[]): Discove
     }),
   ]).flatMap((definition) => {
     const workflowDefinition = toAgentWorkflowDefinition(definition.handler, definition.name)
-    return workflowDefinition ? [workflowDefinition] : []
+    if (!workflowDefinition) return []
+    const sourceRootDir = flatAgentProjectSourceRoot(definition.handler, scanDirs[0], projectRoot)
+    return [{ ...workflowDefinition, ...(sourceRootDir ? { sourceRootDir } : {}) }]
   })
 }
 
@@ -363,11 +366,11 @@ function discoverConfiguredServerAgentWorkflowDefinitions(scanDirs: string[]): D
   return sortDefinitions(definitions)
 }
 
-function discoverAgentWorkflowDefinitions(roots: string[], serverScanDirs: string[]): DiscoveredWorkflowDefinition[] {
+function discoverAgentWorkflowDefinitions(roots: string[], serverScanDirs: string[], projectRoot: string): DiscoveredWorkflowDefinition[] {
   return mergeDefinitions(
     "agent workflow",
     discoverSuffixAgentWorkflowDefinitions(roots),
-    discoverFlatServerAgentWorkflowDefinitions(serverScanDirs),
+    discoverFlatServerAgentWorkflowDefinitions(serverScanDirs, projectRoot),
     discoverConfiguredServerAgentWorkflowDefinitions(serverScanDirs),
   )
 }
@@ -422,7 +425,7 @@ function discoverFlatServerWorkflowDefinitions(scanDirs: string[], source: NonNu
 }
 
 export function discoverWorkflowDefinitions(options:
-  | { mode?: "vite-suffix" | "standalone", rootDir: string, scanDirs?: string[], serverDirs?: string[] }
+  | { mode?: "vite-suffix" | "standalone", projectRoot?: string, rootDir: string, scanDirs?: string[], serverDirs?: string[] }
   | { mode: "server-workflows", scanDirs: string[] }
 ): DiscoveredWorkflowDefinition[] {
   if (options.mode === "server-workflows") {
@@ -446,6 +449,6 @@ export function discoverWorkflowDefinitions(options:
     ]),
     discoverFlatServerWorkflowDefinitions(serverScanDirs, "server-workflows"),
     folderDefinitions,
-    options.mode === "standalone" ? [] : discoverAgentWorkflowDefinitions(roots, serverScanDirs),
+    options.mode === "standalone" ? [] : discoverAgentWorkflowDefinitions(roots, serverScanDirs, options.projectRoot ?? options.rootDir),
   )
 }
