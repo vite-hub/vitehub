@@ -116,6 +116,7 @@ export async function submitForm(name: string, values: Record<string, unknown> |
   try {
     response = await (options.fetch ?? fetch)(url, {
       method: "POST",
+      redirect: "manual",
       headers: { "content-type": request.type, accept: "application/json", ...(key ? { "idempotency-key": key } : {}) },
       body: request.body,
       ...(options.signal ? { signal: options.signal } : {}),
@@ -123,6 +124,9 @@ export async function submitForm(name: string, values: Record<string, unknown> |
   }
   catch (error) {
     return failed(formSubmitError(error instanceof Error ? error.message : "The message could not be sent.", 0))
+  }
+  if (response.type === "opaqueredirect" || response.redirected || (response.status >= 300 && response.status < 400)) {
+    return failed(formSubmitError("The form redirected before confirming your message.", response.status))
   }
   const body: unknown = await response.json().catch(() => undefined)
   if (response.ok) {

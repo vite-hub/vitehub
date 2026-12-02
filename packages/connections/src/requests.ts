@@ -68,6 +68,11 @@ async function discard(response: Response): Promise<void> {
  */
 export function createRequestScheduler() {
   const buckets = new Map<string, Bucket>()
+  const redirectedResponses = new WeakSet<Response>()
+
+  function wasRedirected(response: Response): boolean {
+    return response.redirected || redirectedResponses.has(response)
+  }
 
   function resolve(name: string, requests: ConnectionRequestPolicy): ResolvedRequestPolicy {
     const key = requests.bucket ?? name
@@ -138,7 +143,9 @@ export function createRequestScheduler() {
           await reader.cancel(reason)
         },
       })
-      return { response: new Response(body, response), stop }
+      const wrapped = new Response(body, response)
+      if (response.redirected) redirectedResponses.add(wrapped)
+      return { response: wrapped, stop }
     }
     catch (error) {
       stop()
@@ -178,5 +185,5 @@ export function createRequestScheduler() {
     }
   }
 
-  return { resolve, send }
+  return { resolve, send, wasRedirected }
 }

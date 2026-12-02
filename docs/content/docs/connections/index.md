@@ -39,7 +39,7 @@ Pick Connections for OAuth grants or runtime API keys. Pick Auth for sign-in, or
 - [Configure providers](/docs/connections/configure)
 - [Read the server API](/docs/connections/server-api)
 
-::agent-only{skill="connections"}
+::agent-only
 Use Connections when a person or application must connect a provider account with OAuth 2 or an API key, then call that provider through an explicit access policy.
 
 Connections require a Database and encryption key policy. Keep provider scopes and operation allowlists visible. A connected account is not automatically available to an Agent or route.

@@ -12,7 +12,7 @@ import { containerBrokerAddon, containerBrokerCaPath, containerBrokerEntrypoint 
 import { listCommandFiles } from "./file-listing.ts";
 import { openRemoteSandbox, remoteSandboxPlan, resolveRemoteEnvironment } from "./remote.ts";
 import { markBuiltInSandboxRuntime } from "./runtime.ts";
-import type { RuntimeProcess, RuntimeSession } from "./session.ts";
+import { collectProcessWithInput, type RuntimeProcess, type RuntimeSession } from "./session.ts";
 import { shellQuote } from "./shell-quote.ts";
 
 /** A credential that stays on the ViteHub host. The Sandbox sees only a placeholder. */
@@ -686,6 +686,9 @@ function createContainerSession(state: {
       }, `remove ${path}`);
     },
     run,
+    async runWithInput(options, input) {
+      return await collectProcessWithInput(await this.spawn!({ ...options, stdin: true }), input);
+    },
     async spawn(options) {
       options.abortSignal?.throwIfAborted();
       const stdin = options.stdin === true;

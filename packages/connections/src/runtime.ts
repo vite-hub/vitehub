@@ -259,6 +259,12 @@ async function providerMessage(response: Response): Promise<string | undefined> 
   }
 }
 
+function rejectsCredential(definition: ConnectionDefinition, url: string, response: Response): boolean {
+  if (response.status !== 401) return false
+  if (isMcpEndpoint(definition.provider.mcp, url)) return true
+  return /\berror\s*=\s*"?invalid_token\b/i.test(response.headers.get("www-authenticate") ?? "")
+}
+
 async function readResponse(response: Response): Promise<unknown> {
   const text = await response.text()
   if (!text) return undefined
@@ -561,6 +567,14 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return await connections.state.putForToken(state, revision)
   }
 
+  async function requireReconnect(name: string, token: StoredToken): Promise<boolean> {
+    const current = await (await getStore()).secrets.read(tokenKey(name))
+    if (!current?.revision) return false
+    const stored = v.safeParse(storedTokenSchema, JSON.parse(current.value))
+    if (!stored.success || stored.output.accessToken !== token.accessToken) return false
+    return await setStatus(name, { status: "reauth_required" }, current.revision)
+  }
+
   async function readCurrentToken(name: string): Promise<StoredToken> {
     const current = await (await getStore()).secrets.read(tokenKey(name))
     if (!current) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONNECTED({ connection: name })
@@ -807,8 +821,16 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           let response = await call(token)
           if (response.status === 401 && !isApiKeyProvider(context.definition.provider)) {
             void response.body?.cancel().catch(() => undefined)
-            token = await refresh(context.name, context.definition, token.accessToken, true)
+            const rejected = token.accessToken
+            token = await refresh(context.name, context.definition, rejected, true)
             response = await call(token)
+            if (token.accessToken !== rejected && !scheduler.wasRedirected(response) && rejectsCredential(context.definition, providerRequest.url, response)) {
+              const message = await providerMessage(response)
+              if (await requireReconnect(context.name, token)) {
+                void response.body?.cancel().catch(() => undefined)
+                throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: context.name, message, problem: "unauthorized" })
+              }
+            }
           }
           return await checkResponse(providerRequest, response)
         }

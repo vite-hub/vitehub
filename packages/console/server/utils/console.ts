@@ -1,6 +1,6 @@
 import { and, desc, eq, isNotNull } from "drizzle-orm"
 import { authSqliteSchema } from "vite-hub/auth/schema"
-import { withAuthorization } from "vite-hub/auth/server"
+import { checkAuthMember, withAuthorization } from "vite-hub/auth/server"
 import { useDatabase } from "vite-hub/database"
 
 import { callOperationRpc, operationRpcPath } from "@vite-hub/internal/operation-rpc"
@@ -71,11 +71,18 @@ export interface ConsoleKeyCaller extends ConsoleTeamCaller {
   team: { id: string, name: string }
 }
 
-export async function consoleKeyCaller(request: Request): Promise<ConsoleKeyCaller | Response | undefined> {
+export async function verifyConsoleKey(request: Request) {
   const key = consoleApiKeyOf(request)
   if (!key) return undefined
   const found = await verifyConsoleApiKey(useDatabase("default").db, key)
-  if (!found) return consoleProblem(401, "CONSOLE_API_KEY_INVALID", "The API key is unknown, revoked, or expired. Run `vitehub login` again.")
+  return found ?? consoleProblem(401, "CONSOLE_API_KEY_INVALID", "The API key is unknown, revoked, or expired. Run `vitehub login` again.")
+}
+
+export async function consoleKeyCaller(request: Request): Promise<ConsoleKeyCaller | Response | undefined> {
+  const found = await verifyConsoleKey(request)
+  if (!found || found instanceof Response) return found
+  const [refused] = await checkAuthMember(found.user.id, request)
+  if (refused) return consoleDiagnosticProblem(refused.code === "AUTH_GITHUB_UNAVAILABLE" ? 503 : 403, refused)
   const projects = useConsoleProjects(found.teamId)
   if (projects instanceof Response) return projects
   return {

@@ -3,6 +3,7 @@ import { ownModule } from "@vite-hub/internal/build/paths"
 import { rm } from "node:fs/promises"
 import { dirname, relative, resolve, normalize } from "node:path"
 import MagicString from "magic-string"
+import { parseDuration } from "@vite-hub/runtime"
 
 import { contributeProviderDeploymentOutput, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
@@ -23,8 +24,10 @@ import { getVercelSchedulePath } from "./integrations/vercel.ts"
 import { generateProviderOutputsWithinLock, netlifyScheduleFunctionNames, readDefinitionCrons, readRuntimeDefinitionCrons, readStaticScheduleTiming, readTimeZoneCrons, schedulePackageName } from "./internal/provider-output.ts"
 import { renderScheduleRegistryModule } from "./internal/registry-module.ts"
 import { cronWithWeekdayNames } from "./runtime/due.ts"
+import { DEFAULT_SCHEDULE_RETENTION } from "./runtime/store.ts"
 
 import type { Plugin, ResolvedConfig, UserConfig } from "vite"
+import type { Duration } from "@vite-hub/runtime"
 import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { ProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
@@ -90,6 +93,7 @@ export interface ScheduleOptions {
   cron?: Readonly<Record<string, string>>
   providerOutput?: "auto" | "standalone" | "nitro" | false
   projectRoot?: string
+  retention?: Duration
   runtime?: ScheduleProcessRuntimeOptions
 }
 
@@ -199,6 +203,20 @@ function resolveProcessRuntimeOptions(value: unknown): ScheduleProcessRuntimeOpt
     ...(value.leaseTtlMs !== undefined ? { leaseTtlMs: value.leaseTtlMs } : {}),
     ...(value.prefix !== undefined ? { prefix: value.prefix } : {}),
   }
+}
+
+function resolveScheduleRetention(value: unknown, processRuntime: ScheduleProcessRuntimeOptions | undefined): Duration | undefined {
+  const catchUpMs = processRuntime?.catchUpMs ?? defaultCatchUpMs
+  if (value === undefined) {
+    return catchUpMs > parseDuration(DEFAULT_SCHEDULE_RETENTION) ? `${catchUpMs}ms` : undefined
+  }
+  // SAFETY: parseDuration() checks the value at runtime and throws RUNTIME_DURATION_INVALID for a wrong one.
+  const retention = value as Duration
+  const milliseconds = parseDuration(retention, "retention")
+  if (milliseconds <= 0 || (processRuntime && milliseconds < catchUpMs)) {
+    throw scheduleErrorDiagnostics.SCHEDULE_RETENTION_TOO_SHORT({ catchUpMs, retention: JSON.stringify(retention) })
+  }
+  return retention
 }
 
 const databaseVitePluginName = "@vite-hub/database/vite"
@@ -340,6 +358,7 @@ interface RenderNitroSchedulePluginOptions {
   processTimings?: Record<string, { cron: string, timeZone?: string }>
   providerDefinitions: DiscoveredScheduleDefinition[]
   providerRegistryFile: string
+  retention?: Duration
   staticRegistryFile: string
   runtimeImport?: string
 }
@@ -403,7 +422,7 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
     ...(processRuntime
       ? [
           `const processRuntimeOptions = ${JSON.stringify(processRuntimeOptions, null, 2)}`,
-          ...(memoryStores ? [] : [`const scheduleStoreOptions = { ...${JSON.stringify(scheduleStoreOptions, null, 2)}, kvStore: scheduleKVStorage }`]),
+          ...(memoryStores ? [] : [`const scheduleStoreOptions = { ...${JSON.stringify({ ...scheduleStoreOptions, ...(options.retention ? { retention: options.retention } : {}) }, null, 2)}, kvStore: scheduleKVStorage }`]),
           "",
         ]
       : []),
@@ -720,6 +739,7 @@ interface WriteNitroSchedulePluginOptions {
   processRuntime?: ScheduleProcessRuntimeOptions
   processTimings?: Record<string, { cron: string, timeZone?: string }>
   providerDefinitions: DiscoveredScheduleDefinition[]
+  retention?: Duration
   standaloneScheduleNames: string[]
   staticDefinitions: DiscoveredScheduleDefinition[]
   runtimeImport?: string
@@ -747,6 +767,7 @@ async function writeNitroSchedulePlugin(root: string, options: WriteNitroSchedul
       ...(options.processTimings ? { processTimings: options.processTimings } : {}),
       providerDefinitions: options.providerDefinitions,
       providerRegistryFile,
+      ...(options.retention ? { retention: options.retention } : {}),
       staticRegistryFile,
       runtimeImport: options.runtimeImport,
     })),
@@ -854,6 +875,7 @@ function keepsScheduleRunsInWorkerMemory(nitroPreset: string, processRuntime: bo
 
 export async function createScheduleNitroConfig(options: ScheduleNitroConfigOptions = {}): Promise<NitroConfig | null> {
   const processRuntime = resolveProcessRuntimeOptions(options.runtime)
+  const retention = resolveScheduleRetention(options.retention, processRuntime)
   const roots = resolveSchedulePluginRoots(options.root || process.cwd(), options)
   const internal = options as InternalScheduleNitroConfigOptions
   const hints = internal.hints ?? { root: options.root ?? roots.projectRoot, command: "build" as const }
@@ -940,6 +962,7 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
     processRuntime,
     ...(processTimings ? { processTimings } : {}),
     providerDefinitions: nitroDefinitions,
+    ...(retention ? { retention } : {}),
     standaloneScheduleNames: standaloneDefinitions.map(definition => definition.name),
     startableDefinitions,
     staticDefinitions,

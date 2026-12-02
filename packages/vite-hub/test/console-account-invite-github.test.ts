@@ -30,6 +30,7 @@ vi.mock("../src/console/runtime/client/project-session", async () => {
   })
   return {
     canManageConsoleProjects: () => true,
+    consoleInviteRequested: shallowRef(false),
     consoleSignInReturnPath: () => "/home",
     consoleSiteLink: () => undefined,
     finishConsoleSignIn: vi.fn(),
@@ -111,6 +112,23 @@ describe("Invitations on a Console without GitHub sign-in", () => {
     expect(wrapper.text()).toContain("Sign in with a passkey")
     expect(wrapper.text()).toContain("already has the invited email")
     expect(wrapper.text()).not.toContain("Create account")
+    wrapper.unmount()
+  })
+
+  it("hides Create account when the Console refuses passkey sign-up", async () => {
+    state.signedIn = false
+    state.methods = Promise.resolve({ github: false, passkeySignUp: false })
+    vi.stubGlobal("PublicKeyCredential", class {})
+    const wrapper = await render(SignIn, {})
+    expect(wrapper.text()).not.toContain("Create account")
+    wrapper.unmount()
+  })
+
+  it("keeps Create account when passkey sign-up is not reported", async () => {
+    state.signedIn = false
+    vi.stubGlobal("PublicKeyCredential", class {})
+    const wrapper = await render(SignIn, {})
+    expect(wrapper.text()).toContain("Create account")
     wrapper.unmount()
   })
 

@@ -256,14 +256,12 @@ export async function installProcessScheduleRuntime(options: ProcessScheduleRunt
     const since = currentMinute - catchUpMs
     for (const entry of definitions.values()) {
       try {
-        let due = 0
-        for (let minute = Math.ceil(since / minuteMs) * minuteMs; minute <= currentMinute; minute += minuteMs) {
-          if (isScheduleDue(scheduleCronRecord(entry), new Date(minute))) due++
-        }
-        if (due === 0) continue
-        const runs = await options.scheduleRunStore.listRuns({ idPrefix: "srun_static_", limit: due, scheduleId: entry.name })
-        for (const run of runs) {
-          if (run.scheduledAt.getTime() < since) continue
+        const cron = scheduleCronRecord(entry)
+        for (let minute = currentMinute - minuteMs; minute >= since; minute -= minuteMs) {
+          const scheduledAt = new Date(minute)
+          if (!isScheduleDue(cron, scheduledAt)) continue
+          const run = await options.scheduleRunStore.getRun(toRunId("static", entry.name, scheduledAt))
+          if (!run) continue
           if (run.status !== "pending" && run.status !== "running") continue
           held.set(run.id, { scheduleId: entry.name, scheduledAt: run.scheduledAt })
         }

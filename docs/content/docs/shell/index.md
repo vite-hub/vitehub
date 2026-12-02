@@ -119,7 +119,7 @@ Pick Shell for allowlisted Bash commands on Workspace files in JavaScript. Pick 
 - [Run a Shell command](/docs/shell/get-started)
 - [Read the Shell server API](/docs/shell/server-api)
 
-::agent-only{skill="shell"}
+::agent-only
 Use Shell to run bounded Unix-like commands with explicit filesystem, process, network, timeout, and policy access.
 
 Treat command text, working directory, environment, and network access as authority. Prefer an allowlist and a small working directory. Resource bounds and cancellation are part of the run contract.

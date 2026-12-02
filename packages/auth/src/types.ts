@@ -111,7 +111,9 @@ export type AuthAccessAuthorize<TEvent = ViteHubContext> = AccessAuthorize<TEven
 
 /** The Session and user that the app's Auth Definition returns, with the fields of its plugins and `additionalFields`. */
 type RegisteredSession<TRegistry> = RegisteredAuth<TRegistry>["$Infer"]["Session"]
-type GuardSession<TSession> = Pick<TSession, Extract<keyof TSession, keyof Session>> & Partial<Omit<TSession, keyof Session>>
+type GuardSession<TSession> = TSession extends object
+  ? Pick<TSession, Extract<keyof TSession, keyof Session>> & Partial<Omit<TSession, keyof Session>>
+  : never
 
 /**
  * The checked request, Session, and user that a guarded handler receives. Only Auth guards create it.
