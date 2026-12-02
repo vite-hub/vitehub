@@ -70,10 +70,19 @@ export function overlayOutboxNamespace(): string {
 
 const send = createCommentsRestRequest({ route, guest: readCommentsGuest })
 
-/** The error part of an API answer, from the diagnostic that a failed request throws. */
+/**
+ * The error part of an API answer, from the diagnostic that a failed request throws.
+ * It reads the diagnostic by its shape, because the hosted entry and the tools bundle each have their own copy of the class.
+ */
 export function apiError(error: unknown): CommentsApiError {
-  if (error instanceof Diagnostic) return { code: error.code, why: error.message, ...(error.fix ? { fix: error.fix } : {}) }
-  throw error
+  if (!isDiagnostic(error)) throw error
+  return { code: error.code, why: error.message, ...(error.fix ? { fix: error.fix } : {}) }
+}
+
+function isDiagnostic(error: unknown): error is Pick<Diagnostic, "code" | "message" | "fix"> {
+  if (error instanceof Diagnostic) return true
+  if (!(error instanceof Error) || !("code" in error) || typeof error.code !== "string" || error.name !== error.code) return false
+  return !("fix" in error) || error.fix === undefined || typeof error.fix === "string"
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<ApiResult<T>> {
