@@ -216,10 +216,34 @@ export function ownsMemberEndpoint(endpoint: Pick<MemberEndpoint, "owner" | "own
 }
 
 /**
+ * Claims a member delivery and posts it now, or keeps it for the inbox when `target` is `undefined`. When the app has a
+ * Queue, the delivery also gets a wake, as `sendWebhook()` does. So a delivery that a stopped server left in `sending`
+ * is posted again once its claim ends, and a failed post is tried again: its status is `"pending"`. Without Queue, a
+ * failed post is `"failed"`. A new delivery gets its wake before the claim, so a stop at any later point leaves one.
+ * With `takeOver`, it claims a `sending` delivery only when a stopped server left it, and wakes only after it wins.
+ */
+export async function deliverMemberDelivery(installed: InstalledWebhooks, delivery: { id: string, revision: number, webhook: string }, target: EndpointTarget | undefined, options: { takeOver?: boolean } = {}): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
+  const { store } = installed
+  const wakeQueue = async () => target && installed.wake ? await wake(installed, delivery, webhookTimeoutMs) : undefined
+  let wakeError = options.takeOver ? undefined : await wakeQueue()
+  const now = Date.now()
+  const claim = options.takeOver
+    ? await store.claimExpired?.(delivery.id, delivery.revision, now, now - claimLeaseMs)
+    : await store.claim(delivery.id, delivery.revision, now, 0)
+  if (!claim) return [undefined, { id: delivery.id, status: "pending" }]
+  if (options.takeOver) wakeError = await wakeQueue()
+  return postMemberClaim(installed, claim, target, async () => wakeError)
+}
+
+/**
  * Posts a claimed member delivery now, or keeps it for the inbox when `target` is `undefined`. A failed post is tried
  * again through the Queue when the app has one, so its status is `"pending"`; without Queue it is `"failed"`.
  */
 export async function deliverMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, target: EndpointTarget | undefined): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
+  return postMemberClaim(installed, claim, target, () => wake(installed, claim, webhookTimeoutMs))
+}
+
+async function postMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, target: EndpointTarget | undefined, wakeRetry: () => Promise<WakeError | undefined>): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
   const { store } = installed
   if (!target) {
     await store.sent(claim, { status: null, error: null }, Date.now())
@@ -231,7 +255,7 @@ export async function deliverMemberClaim(installed: InstalledWebhooks, claim: We
     return [undefined, { id: claim.id, status: "sent" }]
   }
   const retry = installed.wake !== undefined && !result.final
-  const wakeError = retry ? await wake(installed, claim, webhookTimeoutMs) : undefined
+  const wakeError = retry ? await wakeRetry() : undefined
   const state = await store.failed(claim, { status: result.status, error: result.failure }, Date.now(), !retry || wakeError !== undefined)
   if (wakeError) return [wakeError, undefined]
   return [undefined, { id: claim.id, status: state === "pending" ? "pending" : "failed" }]
@@ -334,8 +358,9 @@ export async function deliverWebhookWake(payload: unknown): Promise<void> {
   const claim = await store.claim(payload.id, payload.revision, now, now - claimLeaseMs)
   if (!claim) {
     const current = await store.get(payload.id)
-    if (current?.revision === payload.revision && current.state === "sending") {
-      const error = await wake(installed, current, current.updatedAt + claimLeaseMs + 1 - Date.now())
+    if (current?.revision === payload.revision && (current.state === "sending" || current.state === "pending")) {
+      const next = current.state === "sending" ? current.updatedAt + claimLeaseMs + 1 : current.dueAt
+      const error = await wake(installed, current, next - Date.now())
       if (error) throw error
     }
     return
@@ -597,10 +622,7 @@ async function redeliverToMember(installed: InstalledWebhooks, source: WebhookDe
   }
   const now = Date.now()
   const recorded = await installed.store.record({ id: createDeliveryId(), webhook: source.webhook, owner: endpoint.owner, key: null, event: source.event, body: JSON.stringify(source.body), count: source.count, dueAt: now, now })
-  // `0` claims only a pending delivery, never one that another server is sending.
-  const claim = await installed.store.claim(recorded.id, recorded.revision, now, 0)
-  if (!claim) return { id: recorded.id, status: "pending" }
-  const [wakeError, result] = await deliverMemberClaim(installed, claim, target)
+  const [wakeError, result] = await deliverMemberDelivery(installed, { ...recorded, webhook: source.webhook }, target)
   if (wakeError) throw wakeError
   return result
 }
