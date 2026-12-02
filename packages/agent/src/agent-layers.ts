@@ -292,7 +292,11 @@ export function mergeAgentChannelDriver(agentDriver: unknown, channelDriver: unk
     : kind === "run" || kind === "ask"
       ? channelDriver
       : { ...channelDriver, instructions: merge(parent?.instructions, channelDriver.instructions, "driver.instructions") }
-  const resolved = resolveDriverExtensions({ driver })
+  const resolved = resolveDriverExtensions({
+    driver: kind !== "ask" && parent?.output !== undefined && driver.output === undefined
+      ? { ...driver, output: parent.output }
+      : driver,
+  })
   invariant(record(resolved), "Driver extensions resolve to settings")
   return resolved.driver
 }

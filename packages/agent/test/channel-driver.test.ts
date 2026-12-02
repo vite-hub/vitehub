@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { z } from "zod"
 
 import { claudeCodeDriver, codexDriver, defineAgent, runAgentTrigger } from "../src/index.ts"
 import { channelAdapter, teams, telegram } from "../src/channels.ts"
@@ -54,6 +55,25 @@ describe("Channel Driver", () => {
     })
 
     expect(await textOf(await runAgentTrigger(agent, runtime, "chat.message", chatMessage("support")))).toBe("channel")
+  })
+
+  it("rejects a Channel schema that would change the Agent output contract", () => {
+    expect(() => defineAgent({
+      channels: { support: telegram({ driver: { output: { schema: z.number() }, run: () => 42 } }) },
+      driver: { output: { schema: z.object({ answer: z.string() }) }, run: () => ({ answer: "agent" }) },
+    })).toThrow(expect.objectContaining({ code: "AGENT_CHANNEL_DRIVER_OUTPUT" }))
+  })
+
+  it("uses the Agent output schema and finish hook when the Channel switches Driver kinds", async () => {
+    const answers: string[] = []
+    const agent = defineAgent({
+      channels: { support: telegram({ driver: { run: () => ({ answer: "channel" }) } }) },
+      driver: { model: "openai/gpt-5.4", output: { schema: z.object({ answer: z.string() }) } },
+      hooks: { "agent:finish": ({ result }) => { if (result) answers.push(result.answer) } },
+    })
+
+    await runAgentTrigger(agent, runtime, "chat.message", chatMessage("support"))
+    expect(answers).toEqual(["channel"])
   })
 
   it("passes `driver` through a built-in adapter and through channelAdapter", () => {

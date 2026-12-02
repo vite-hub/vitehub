@@ -1263,8 +1263,7 @@ async function runAgentAsWorkflow<
   input: AgentRunInput<CALL_OPTIONS>,
   options: { fresh?: boolean, onInputHandoff?: () => void } = {},
 ): Promise<StartedAgentWorkflow<CALL_OPTIONS, AgentWorkflowOutput<TOutput>> | undefined> {
-  agent = agentForInvocationChannel(agent, context, input)
-  assertAgentRunsInApp(agent, context)
+  assertAgentRunsInApp(agentForInvocationChannel(agent, context, input), context)
   const binding = resolveAgentWorkflowRuntimeBinding<TRuntimeConfig>(agent)
   const cloudflareEnv = context.cloudflare?.env || getActiveCloudflareEnv()
   if (!canDispatchAgentWorkflow(binding, context)) return undefined
@@ -2311,6 +2310,9 @@ function defineBaseAgent<
       if (!channel.driver) continue
       const channelDriver = normalizeAgentDriver({ driver: mergeAgentChannelDriver(options.driver, channel.driver) } as never)
       if (channelDriver.kind === "external") throw agentDiagnostics.AGENT_CHANNEL_DRIVER_EXTERNAL({ channel: channelId })
+      if (driver.kind === "ask" || (driver.output && channelDriver.output?.schema !== driver.output.schema)) {
+        throw agentDiagnostics.AGENT_CHANNEL_DRIVER_OUTPUT({ channel: channelId })
+      }
       if (channelDriver.kind === "provider") assertProviderExecutionOptions(channelDriver.provider, { ...channelDriver, sandbox })
     }
   }
@@ -4914,7 +4916,7 @@ async function createAgentInvocationContext<
     const agentModel = internalDefinition?.[baseAgentModel] as AgentModelResolver<TRuntimeConfig> | undefined
     const agentDriver = internalDefinition?.[baseAgentDriver]
     // SAFETY: agentForChannelDriver stores the Agent Definition that a Channel Driver copy derives from.
-    const channelSource = definition ? Reflect.get(definition, channelDriverSourceSymbol) as { [baseAgentDriver]?: unknown } | undefined : undefined
+    const channelSource = definition ? Reflect.get(definition, channelDriverSourceSymbol) as AgentDefinitionWithBaseResolve<TRuntimeConfig, CALL_OPTIONS> | undefined : undefined
     const resolveCapabilityCli = resolveCapabilityCliRunSurface(definition)
     if (!telemetryTraceLogWrapped && runtimeContext.traceLog && failureTelemetry.length) {
       runtimeContext = { ...runtimeContext, traceLog: agentInvocationTraceLog(runtimeContext.traceLog, telemetryInvocationId, context.run?.runId, runtimeContext.trace, telemetryChanged) }
@@ -4972,6 +4974,7 @@ async function createAgentInvocationContext<
       driverKind,
       driver: agentDriver,
       ...(channelSource ? { definitionDriver: channelSource[baseAgentDriver] } : {}),
+      definitionModel: channelSource?.[baseAgentModel],
       invocationKind,
       invoker,
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.

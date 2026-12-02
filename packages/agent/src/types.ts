@@ -1576,7 +1576,7 @@ export interface AgentCapabilityRuntimeContext<
     finishEffect: (effect: AgentChannelDeliveryFinishEffect) => void
   }
   model: {
-    resolve: (model?: AgentModelResolver<TRuntimeConfig, Name>, options?: { abortSignal?: AbortSignal }) => Promise<unknown>
+    resolve: (model?: AgentModelResolver<TRuntimeConfig, Name>, options?: { abortSignal?: AbortSignal, source?: "definition" }) => Promise<unknown>
   }
   modelExecution: {
     instrument: (instrumentation: AgentModelExecutionInstrumentation<TRuntimeConfig>) => void

@@ -277,8 +277,9 @@ export default defineAgent({
 The Channel Driver follows the same layering principle as `extends`. A Driver of a different kind replaces the Agent Driver and inherits its `instructions` if it accepts them. A Driver of the same kind merges into the Agent Driver, so `teams({ driver: codexDriver({ reasoningEffort: 'medium' }) })` changes only the fields that it sets.
 
 - Each Driver has its own capacity. Channels that get the same Driver object share one pool.
+- If the Agent Driver defines an output schema, every Channel Driver uses that same schema so shared hooks and callers receive the expected result type. A Channel cannot override an Agent Driver that uses `ask`, because its questions define the output contract.
 - A thread stays with the provider that started it. When a thread moves to another provider, ViteHub starts a new session and sends the thread history.
-- `title()` and other Capabilities that start their own provider call use the Agent Driver.
+- `title()` uses the Agent Driver unless you give it an explicit override.
 - `driver: 'external'` is not allowed on a Channel.
 - Health, `vitehub agent get`, and Agent inspection list each Channel Driver.
 - A Claude Code Driver needs the app to install `@anthropic-ai/claude-agent-sdk`. See [Provider-backed Drivers](/docs/agents/agent-drivers#use-a-provider-backed-driver).

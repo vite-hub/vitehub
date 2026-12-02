@@ -337,7 +337,7 @@ async function renderTitleTemplate(options: TitleOptions, input: TitleTemplateIn
 async function resolveTitleModel(context: AgentCapabilityRuntimeContext, options: TitleOptions, abortSignal: AbortSignal): Promise<unknown | undefined> {
   if (options.model) return await context.model.resolve(options.model, { abortSignal })
   try {
-    return await context.model.resolve(undefined, { abortSignal })
+    return await context.model.resolve(undefined, { abortSignal, source: "definition" })
   }
   catch (error) {
     if (error instanceof Error && error.message.includes("requires a model option or an agent model")) {
