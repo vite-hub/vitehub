@@ -1170,7 +1170,6 @@ async function writeSchemaSnapshot(
   context: ViteHubCliContext,
   { bin, configFile, folder, migrationsDir, projectRoot }: { bin: string, configFile: string, folder: string | undefined, migrationsDir: string, projectRoot: string },
 ): Promise<number> {
-  // Drizzle Kit writes each snapshot beside its migration, in `folder` for the custom migration.
   const target = join(migrationsDir, folder ?? "", "snapshot.json")
   const current = folder ? await readSchemaSnapshot(context, { bin, configFile, projectRoot }) : undefined
   if (current === undefined || !folder) {
@@ -1190,7 +1189,7 @@ async function writeSchemaSnapshot(
     return 0
   }
   catch (error) {
-    context.stderr.write(`[vitehub] Cannot refresh the schema snapshot: ${error instanceof Error ? error.message : String(error)}\n`)
+    context.stderr.write(`[vitehub] Cannot refresh ${relative(projectRoot, target)}.\n${formatSnapshotFailure(error)}\n`)
     return 1
   }
 }
@@ -1199,16 +1198,24 @@ const originSnapshotId = "00000000-0000-0000-0000-000000000000"
 
 type GenerationSnapshot = Record<string, unknown> & { id: string, prevIds: string[] }
 
+function formatSnapshotFailure(error: unknown): string {
+  const diagnostic = isRuntimeDiagnostic(error) ? error : databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({
+    cause: error,
+    problem: error instanceof Error ? error.message : String(error),
+  })
+  return formatRuntimeDiagnosticError(diagnostic)
+}
+
 async function readGenerationSnapshot(file: string): Promise<GenerationSnapshot> {
   const snapshot: unknown = JSON.parse(await readFile(file, "utf8"))
   if (!isRecord(snapshot) || typeof snapshot.id !== "string" || !Array.isArray(snapshot.prevIds) || !snapshot.prevIds.every(id => typeof id === "string")) {
-    throw new Error(`Unsupported migration snapshot: ${file}`)
+    throw databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: `Unsupported migration snapshot: ${file}` })
   }
   return { ...snapshot, id: snapshot.id, prevIds: snapshot.prevIds }
 }
 
 function snapshotDdl(snapshot: Record<string, unknown>): SnapshotEntity[] {
-  if (!Array.isArray(snapshot.ddl)) throw new Error("Drizzle Kit did not return a full schema snapshot.")
+  if (!Array.isArray(snapshot.ddl)) throw databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: "Drizzle Kit did not return a full schema snapshot." })
   return snapshot.ddl as SnapshotEntity[]
 }
 
@@ -1249,13 +1256,13 @@ async function generateWithKeptTables(
       stdout: "pipe",
     })
     const probe = (await listMigrationFolders(historyDir)).find(folder => folder.endsWith("_vitehub_predecessor") && !folders.includes(folder))
-    if (result.exitCode !== 0 || !probe) throw new Error("Drizzle Kit could not read the effective migration history.")
+    if (result.exitCode !== 0 || !probe) throw databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: "Drizzle Kit could not read the effective migration history." })
     const parent = await readGenerationSnapshot(join(historyDir, probe, "snapshot.json"))
     const postgres = parent.dialect === "postgres" && parent.type === "diff"
-    if (!postgres && parent.dialect !== "sqlite") throw new Error("Unsupported migration history format.")
+    if (!postgres && parent.dialect !== "sqlite") throw databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: "Unsupported migration history format." })
     const previous = postgres ? (await reconstructPostgresSnapshot(bin, historyDir, parent.id)).ddl : snapshotDdl(parent)
     const current = await readSchemaSnapshot(context, { bin, configFile: resolve(projectRoot, configFile), projectRoot })
-    if (current === undefined) throw new Error("Drizzle Kit could not read the current Database Definitions.")
+    if (current === undefined) throw databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: "Drizzle Kit could not read the current Database Definitions." })
     const kept = selectKeptTables(previous, current ? snapshotDdl(current) : [])
     if (!kept.length) return
     const protectedRows = new Set(kept)
@@ -1271,7 +1278,7 @@ async function generateWithKeptTables(
       const file = join(diffDir, folder, "snapshot.json")
       const generated = await readGenerationSnapshot(file)
       if (generated.prevIds.length !== 1 || generated.prevIds[0] !== parent.id || (postgres && generated.type !== "diff")) {
-        throw new Error("Drizzle Kit did not generate against the protected predecessor.")
+        throw databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: "Drizzle Kit did not generate against the protected predecessor." })
       }
       const snapshot = { ...generated, prevIds: parent.prevIds, ...(!postgres && { ddl: [...snapshotDdl(generated), ...kept] }) }
       await writeFile(file, JSON.stringify(snapshot, null, 2))
@@ -1282,7 +1289,7 @@ async function generateWithKeptTables(
     return 0
   }
   catch (error) {
-    context.stderr.write(`[vitehub] Database "${database}": cannot protect ViteHub tables: ${error instanceof Error ? error.message : String(error)}\n`)
+    context.stderr.write(`[vitehub] Database "${database}": cannot protect ViteHub tables.\n${formatSnapshotFailure(error)}\n`)
     return 1
   }
   finally {

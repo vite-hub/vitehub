@@ -227,6 +227,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
         "In a terminal without CI, the command asks instead.",
       ].join("\n"),
     },
+    DATABASE_GENERATE_SNAPSHOT_FAILED: {
+      why: ({ problem }: { problem: string }) => `ViteHub could not prepare the schema snapshot. ${problem}`,
+      fix: "Check the Drizzle Kit output, the Database Definitions, and the migration snapshots against version control. Use a supported Drizzle Kit version, fix the problem, and run `vitehub database generate` again.",
+    },
 
     // Migration errors. `vitehub database migrate` prints them and exits with code 1. `migrateOnStart` throws them at boot.
     DATABASE_D1_MIGRATION_FAILED: {

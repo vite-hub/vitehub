@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from "node:util"
 
+import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+
 const ownedTablePrefix = "vitehub_"
 
 /** An entry of the `ddl` list of a Drizzle Kit 1.0 snapshot, as far as ViteHub reads it. */
@@ -53,7 +55,7 @@ function postgresEntityKey(entity: SnapshotEntity & { grantor?: string, grantee?
     case "tables": case "enums": case "indexes": case "sequences": case "views": case "procedures": parts = [schema, name]; break
     case "columns": case "fks": case "pks": case "uniques": case "checks": case "policies": parts = [schema, table, name]; break
     case "privileges": parts = [schema, table, grantor, grantee, type]; break
-    default: throw new Error(`Unsupported PostgreSQL snapshot entity: ${entityType}`)
+    default: throw databaseErrorDiagnostics.DATABASE_GENERATE_SNAPSHOT_FAILED({ problem: `Unsupported PostgreSQL snapshot entity: ${entityType}` })
   }
   return `${entityType}\0${JSON.stringify(parts)}`
 }
