@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({ db: undefined as unknown, sessionUser: undefin
 
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
 vi.mock("vite-hub/auth/server", () => ({
+  checkAuthMember: async () => [undefined, undefined],
   withAuthorization: (_required: boolean, handler: (request: Request, authorization: unknown) => Promise<Response>) => async (request: Request) => state.sessionUser
     ? handler(request, { session: { activeOrganizationId: state.sessionTeam }, user: state.sessionUser })
     : Response.json({ message: "Unauthorized." }, { status: 401 }),

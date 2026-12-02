@@ -27,11 +27,31 @@ Sign-in uses Better Auth with `authDatabase()`, `organization()`, and `passkey()
 
 - **GitHub**: set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` (or `VITEHUB_AUTH_GITHUB_CLIENT_ID` and `VITEHUB_AUTH_GITHUB_CLIENT_SECRET`). The callback URL of the GitHub OAuth app is `<console origin>/api/auth/callback/github`. Without GitHub sign-in, people can still accept invitations with a passkey if their Console account already has the invited email.
 - **Passkeys**: the first passkey makes the account, with the name the person types. The account cannot accept an invitation until it has an email. A signed-in person adds passkeys and, if configured, connects GitHub from the account menu.
+- **Members only**: by default, anyone can sign up. To let in only your company, set `VITEHUB_MEMBERS` (see [Let only members sign in](#let-only-members-sign-in)).
 - **Teams**: every session opens a team. The first sign-in makes a personal team with the person as `owner`. Owners and admins link and unlink projects and invite people. Members open the projects. An invitation is a link to `/invite/<id>` for the recipient's email, valid for 48 hours. The Console sends no email.
 
 When a passkey account has no email, it uses a placeholder on the reserved `passkey.invalid` domain. The Console omits the placeholder from signed app callers, Site access tokens and member sessions, CLI sign-in and `whoami`, and the MCP `whoami` tool. OAuth UserInfo is unchanged.
 
 The server keeps at least one passkey or linked GitHub account when a sign-in method is removed, including concurrent requests from other tabs. Apply the database migrations on each host: they enforce this rule in the same statement as the deletion.
+
+### Let only members sign in
+
+Set `VITEHUB_MEMBERS` to the people who may sign up and sign in. For a company, name its GitHub organization:
+
+```sh
+VITEHUB_MEMBERS=github-org:acme
+```
+
+`@vite-hub/auth` applies the list, as in any ViteHub app. The entries are comma-separated, and the list also takes `github:<account id>`, emails, and `@<email domain>`. See [Configure Auth](https://vitehub.dev/docs/auth/configure). When the list names an organization:
+
+- GitHub sign-in asks for the `read:org` scope. Without `VITEHUB_MEMBERS`, the Console asks for no organization scope.
+- A new account is made only for an active member of the organization. A pending invitation is not enough.
+- Sign-in and API key access check membership with the person's GitHub token. Auth can reuse a confirmed answer for that token for 5 minutes. Auth also rechecks running sessions every 5 minutes. After Auth detects that a person left the organization, it refuses sign-in and API key access. The person can still use a key to revoke that key.
+- When GitHub cannot answer the check, the Console refuses the sign-in (`AUTH_GITHUB_UNAVAILABLE`). It does not let anyone in without an answer.
+- Passkey sign-up of a new account answers `403` with `AUTH_NOT_MEMBER`, because a passkey proves no membership. `GET /api/sign-in-methods` answers `"passkeySignUp": false`. A member signs in with GitHub first, then adds passkeys in **Account settings**, and signs in with them after that. A passkey sign-in checks the membership with the GitHub token of the account, so an account without GitHub cannot sign in.
+- If the organization restricts OAuth app access, an owner of the organization must approve the Console's GitHub OAuth app. Until then, GitHub answers the check as a refusal.
+
+Set the list before people sign up. Accounts made earlier with only a passkey cannot sign in while the list is set.
 
 ## CLI sign-in and API keys
 
@@ -125,8 +145,9 @@ The contract with an app's page tools loader:
 | `VITEHUB_CONSOLE_PUBLIC_URL` | Build-time public URL of this Console, such as `https://console.example.com`. Sign-in uses this URL when set and the request origin otherwise. Required on Node (including Docker) to accept signed calls through a Console link. Rebuild and redeploy when it changes. `BETTER_AUTH_URL` does not configure this origin. |
 | `VITEHUB_CONSOLE_SECRET` | The key that encrypts the private keys of the project links, at least 32 characters. Create it with `openssl rand -hex 32`. If it changes, the Console cannot open the keys, and teams must link their projects again. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Optional. GitHub sign-in. |
+| `VITEHUB_MEMBERS` | Optional. Who may sign up and sign in, such as `github-org:acme`. Unset lets anyone sign up. See [Let only members sign in](#let-only-members-sign-in). |
 | `VITEHUB_CONSOLE_ALLOW_PRIVATE` | `true` lets the Console link private addresses, such as `localhost`, `10.0.0.8`, or `*.internal`, over `https:` or `http:`. Off by default, so a person who links a project cannot make the Console fetch an address in its own network. The check reads the host name: a public name that resolves to a private address passes it. |
-| `VITEHUB_CONSOLE_COMMENTERS` | Optional. The emails, comma-separated, of the people who may comment on the Console's own pages. Anyone can sign up, so a signed-in account is not enough. Without it, nobody may. |
+| `VITEHUB_CONSOLE_COMMENTERS` | Optional. The emails, comma-separated, of the people who may comment on the Console's own pages. A signed-in account is not enough. Without it, nobody may. |
 | `VITEHUB_CONSOLE_ENV_VALUES` | Optional. `1` stores env values in this Console. Off by default. The operator can read the stored values. See [Env values](#env-values). |
 | `VITEHUB_CONSOLE_ENV_KEY` | The 32-byte key that encrypts env values, as base64 or 64 hex digits. Required when `VITEHUB_CONSOLE_ENV_VALUES` is `1`, unless `VITEHUB_CONSOLE_ENV_KEYS` is set. |
 | `VITEHUB_CONSOLE_ENV_KEYS` | Optional. In place of `VITEHUB_CONSOLE_ENV_KEY` during a rotation: comma-separated keys, the current key first. See [Rotate the env key](#rotate-the-env-key). |
@@ -163,7 +184,7 @@ The `/api/projects` routes and the forward need a session or an API key. They ac
 | `POST /p/<id>/mcp-client` | With a session: one `mcp-client.*` operation of the MCP section, run by the Console server. |
 | `GET /mcp-client/callback` | The OAuth callback of the MCP section. The page completes the sign-in. |
 | `GET /page/<version>/<file>` | `page-tool.js` and `account.js` for the page tools pill of apps. No session. |
-| `GET /api/sign-in-methods` | `{ "github": true }` when GitHub sign-in is configured. |
+| `GET /api/sign-in-methods` | `{ "github": true, "passkeySignUp": true }`. `github` is `true` when GitHub sign-in is configured. `passkeySignUp` is `false` when `VITEHUB_MEMBERS` is set. |
 | `GET /api/whoami` | With an API key: the person, the team, the roles, the projects of the key, and its expiry. `vitehub whoami` calls it. |
 | `GET /api/api-keys`, `POST /api/api-keys` | With a session: list the person's API keys, or make one with `{ "name": "CI", "teamId": "<team>", "projectIds": ["<project>"], "days": 90 }`. Only `name` is required. The answer of `POST` holds the key once, in `key`. |
 | `DELETE /api/api-keys/<id>` | With a session, revoke one of the person's keys. With an API key, `DELETE /api/api-keys/current` revokes that key, as `vitehub logout` does. |
