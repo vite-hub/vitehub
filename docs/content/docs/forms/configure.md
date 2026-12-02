@@ -133,7 +133,7 @@ export default defineForm({
 | --- | --- |
 | Returns nothing (`undefined`) | Stores the message and sends notifications. |
 | Returns a `Response` | Answers with that `Response` and stores nothing. |
-| Throws an error | An h3 `createError({ status })` answers with that status; any other error answers `500`. Stores nothing. |
+| Throws an error | Stores nothing. See [Errors thrown by `onSubmit`](/docs/forms/server-api#errors-thrown-by-onsubmit) for the response. |
 
 To forward a submission to a webhook from `onSubmit`, see [Forms: a submit](/docs/webhooks/send-events#forms-a-submit).
 

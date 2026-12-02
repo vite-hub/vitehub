@@ -109,11 +109,23 @@ The method, content type, and origin checks run before HTML redirects are enable
 | `415` | `{ message }` | Unsupported `Content-Type`. Always JSON. |
 | `422` | `{ message }` | `Idempotency-Key` belongs to a stored submission with different values or another form. |
 | `429` | `{ message }`, `Retry-After` | Over `rateLimit`. `Retry-After` is in seconds. |
-| `500` | `{ code, message, fix }` or `{ message }` | Store diagnostic or unhandled `onSubmit` error. |
+| `500` | `{ code, message, fix }` | Store diagnostic. |
 | `502` | `{ message }` | Email delivery failed on a `store: false` form. |
 | `503` | `{ message }` | Missing store service, or missing email service on a `store: false` form. |
 
 See [Limits](/docs/forms/limits-and-errors#limits) for body size, metadata caps, and rate-limit defaults.
+
+#### Errors thrown by `onSubmit`
+
+For requests that accept JSON instead of HTML, such as those from `submitForm()`, a thrown error in `onSubmit` answers as it does in any server route:
+
+- h3 `createError({ status: 400, message })` answers that status and message.
+- A ViteHub error answers its status and `code`, such as 409 for `WORKSPACE_CONFLICT` when a Content save loses a race.
+- Any other error answers 500 and hides its message.
+
+For requests that accept HTML, such as native form posts, the framework handles the error. It may return 500 for a thrown ViteHub conflict.
+
+To show a message under a field, return `Response.json({ message, issues: [{ message, path: ['title'] }] }, { status: 400 })`.
 
 ### Retries
 
