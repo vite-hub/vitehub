@@ -194,7 +194,9 @@ export function recordHelpCache(rootDir: string, env: NodeJS.ProcessEnv): HelpCa
         writeFileSync(temporary, JSON.stringify(content))
         renameSync(temporary, file)
       }
-      catch {}
+      catch {
+        return
+      }
     },
   }
 }
