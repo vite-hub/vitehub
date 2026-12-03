@@ -14,10 +14,10 @@ vi.mock("../src/console/runtime/components/console-account-unlink.vue", () => ({
 }))
 
 import ConsoleAccountSetup from "../src/console/runtime/components/console-account-setup.vue"
+import { buttonLabel } from "./console-button"
 
 const slot = defineComponent({ setup: (_props, { slots }) => () => h("div", slots.default?.()) })
 const stubs = {
-  UButton: defineComponent({ props: { label: String }, setup: props => () => h("button", { "data-button": props.label }, props.label) }),
   CodeBlock: slot,
   CodeBlockActions: slot,
   CodeBlockContent: slot,
@@ -35,7 +35,7 @@ async function render(roles: string[], publicKey: string | null) {
   app.mount(root)
   await nextTick()
   const seen = {
-    buttons: [...root.querySelectorAll("[data-button]")].map(button => button.getAttribute("data-button")),
+    buttons: [...root.querySelectorAll("[data-slot=button]")].map(buttonLabel),
     dialogs: [...root.querySelectorAll("[data-dialog]")].map(dialog => dialog.getAttribute("data-dialog")),
   }
   app.unmount()

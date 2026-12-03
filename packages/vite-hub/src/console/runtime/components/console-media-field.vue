@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, shallowRef, watch } from "vue";
 
 import { useConsoleMediaPicker } from "../client/media";
@@ -106,17 +107,20 @@ const meta = computed(() => {
     <span v-else class="text-dimmed">Empty</span>
     <span v-if="reference?.contentType" class="truncate text-xs text-dimmed">{{ reference.contentType }}</span>
   </div>
-  <UButton
+  <Button
     v-else-if="!reference"
-    :id="inputId"
-    variant="ghost"
     class="w-full text-dimmed"
-    :icon="kind === 'image' ? 'i-lucide-image-plus' : 'i-lucide-paperclip'"
-    :label="disabled ? 'Empty' : kind === 'image' ? 'Choose an image…' : 'Choose a file…'"
-    :loading="choosing"
-    :disabled="disabled"
+    :id="inputId"
+    data-variant="ghost"
+    data-size="sm"
+    :disabled="disabled || choosing"
+    :aria-busy="choosing || undefined"
     @click="choose"
-  />
+  >
+    <Icon v-if="choosing" name="i-lucide-loader-circle" data-slot="spinner" />
+    <Icon v-else :name="kind === 'image' ? 'i-lucide-image-plus' : 'i-lucide-paperclip'" data-slot="leadingIcon" />
+    <span data-slot="label">{{ disabled ? 'Empty' : kind === 'image' ? 'Choose an image…' : 'Choose a file…' }}</span>
+  </Button>
   <div v-else class="grid gap-1 py-1">
     <div class="group flex min-w-0 items-center gap-2.5 rounded-md px-2.5 py-1 hover:bg-elevated/50">
       <span class="vitehub-media-field__thumb" :style="{ background: details?.color }">
@@ -128,8 +132,8 @@ const meta = computed(() => {
         <span class="truncate text-xs tabular-nums" :class="missing ? 'text-warning' : 'text-dimmed'">{{ meta }}</span>
       </span>
       <span v-if="!disabled" class="flex shrink-0 gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
-        <UButton :id="inputId" variant="ghost" size="xs" label="Replace" :loading="choosing" @click="choose" />
-        <UButton variant="ghost" size="xs" icon="i-lucide-x" :aria-label="`Remove ${label.toLowerCase()}`" @click="model = undefined" />
+        <Button :id="inputId" data-variant="ghost" data-size="xs" :disabled="choosing" :aria-busy="choosing || undefined" @click="choose"><Icon v-if="choosing" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Replace</span></Button>
+        <Button :aria-label="`Remove ${label.toLowerCase()}`" data-variant="ghost" data-size="xs" data-square @click="model = undefined"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
       </span>
     </div>
     <UInput
