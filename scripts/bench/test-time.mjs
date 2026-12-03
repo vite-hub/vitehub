@@ -50,14 +50,14 @@ function configLabel(command) {
 }
 
 function readReport(path, label) {
-  if (!existsSync(path)) return []
+  if (!existsSync(path)) return { failedTests: undefined, files: [] }
   const report = JSON.parse(readFileSync(path, "utf8"))
-  return report.testResults.map(result => ({
+  return { failedTests: report.numFailedTests, files: report.testResults.map(result => ({
     file: `${relative(repoRoot, result.name)}${label}`,
     ms: Math.round(result.endTime - result.startTime),
     status: result.status,
     tests: result.assertionResults.length,
-  }))
+  })) }
 }
 
 async function runOnce(pkg, tests, outputDir, index) {
@@ -65,10 +65,10 @@ async function runOnce(pkg, tests, outputDir, index) {
   const segments = []
   for (const [position, command] of tests.entries()) {
     const output = join(outputDir, `run-${index}-${position}.json`)
-    const timed = VITEST.test(command) ? `${command} --reporter=json --outputFile=${output}` : command
+    const timed = VITEST.test(command) ? `${command} --reporter=dot --reporter=json --outputFile.json=${output}` : command
     const result = await exec(pkg, timed)
-    const files = VITEST.test(command) ? readReport(output, configLabel(command)) : []
-    segments.push({ code: result.code, command, files, wallMs: result.ms })
+    const { failedTests, files } = VITEST.test(command) ? readReport(output, configLabel(command)) : { failedTests: undefined, files: [] }
+    segments.push({ code: result.code, command, failedTests, files, wallMs: result.ms })
   }
   return {
     loadavg: load,
