@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import type { AgentChannelState, AgentChannelStateBinding } from "../types.ts"
 import { createAgentChannelState } from "./channel-state.ts"
 import { createAgentInvocationCancellationError } from "./invocation-cancellation.ts"
@@ -14,10 +15,6 @@ export type PullRequestBranchEvent =
   | { kind: "closed", actor: string }
   | { kind: "push", actor: string, sha?: string }
   | { kind: "reopened" }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined
