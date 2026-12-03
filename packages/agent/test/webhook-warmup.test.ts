@@ -53,7 +53,6 @@ describe("webhook handler warm()", () => {
     const state = await libsqlState()
     const connect = vi.spyOn(state, "connect")
     const secret = vi.fn(() => "secret")
-    // SAFETY: The test Agent satisfies the route handler contract.
     const handler = createChannelWebhookRouteHandler(hookAgent(secret) as never)
 
     await handler.warm({ agentName: "warm", state, webhookState: state })
@@ -65,7 +64,6 @@ describe("webhook handler warm()", () => {
 
   it("rejects with the error the first delivery would get", async () => {
     const state = await libsqlState()
-    // SAFETY: The test Agent satisfies the route handler contract.
     const handler = createChannelWebhookRouteHandler(hookAgent(() => {
       throw new Error("secret store is down")
     }) as never)
@@ -141,7 +139,6 @@ async function generate(options: Record<string, unknown>) {
   await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
   const plugin = hubAgent({ providers: { state: { driver: "libsql", url: "file:agent-state.sqlite" } }, ...options })
   if (typeof plugin.configResolved !== "function") throw new TypeError("Expected Agent configResolved hook.")
-  // SAFETY: The hook reads only command and root from this test config.
   await plugin.configResolved.call({} as never, { command: "build", root } as never)
   const read = (file: string) => readFile(join(root, ".vitehub/agent", file), "utf8")
   return { read }
@@ -152,10 +149,8 @@ async function nitroHandlers(options: Record<string, unknown>, handlers: unknown
   const plugin = hubAgent(options)
   if (typeof plugin.config !== "function") throw new Error("Expected the Agent Vite config hook.")
   const config = { nitro: { handlers }, root: hostedAgentRoot }
-  // SAFETY: The fixture supplies only the config fields read by the Agent config hook.
   await plugin.config.call({} as never, config as UserConfig, { command: "build", mode: "production" })
   // The hook replaces the Nitro config in place.
-  // SAFETY: The hook writes a Nitro config with a handler list.
   return (config.nitro.handlers as Array<{ handler: string, route: string }>)
 }
 

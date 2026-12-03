@@ -54,7 +54,6 @@ async function setup(store: StoreFactory, failures = 1) {
     scope,
     webhookId: "github",
   })
-  // SAFETY: The test Agent supplies the route contract through defineAgent.
   const stop = createChannelWebhookRouteHandler(agent as never).resume({ agentName: "review", webhookState: state })
   return {
     id: await agentInvocationId(runId, "review"),

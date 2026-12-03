@@ -33,7 +33,6 @@ import { hubAgent } from "../src/vite.ts"
 import type { AgentInvocations } from "../src/index.ts"
 
 const runtime = (runId: string) => ({ memo: vi.fn(), run: { runId }, runtime: "unknown" as const, waitUntil: vi.fn() })
-// SAFETY: The mocked AI SDK never reads the model; the hoisted generate mock handles execution.
 const modelDriver = { execution: { workspaceFallback: false }, model: {} as never }
 
 function devRequest(body: unknown, headers: Record<string, string> = { [agentInvocationsDevHeader]: "1" }): Request {
@@ -88,7 +87,6 @@ describe("Agent Invocations Nitro dev handler", () => {
       await writeFile(join(root, "server/agents/echo.ts"), "export default {}")
       const hook = hubAgent({ routes: { discordGateway: true } }).configResolved
       if (typeof hook !== "function") throw new Error("Expected a configResolved hook")
-      // SAFETY: Agent output generation reads only these resolved config fields in this fixture.
       await hook.call({} as never, { root, command: "serve", plugins: [], resolve: { alias: [] } } as never)
       for (const file of ["invocations-dev-handler.ts", "chat-webhook-route.ts", "discord-gateway-route.ts"]) {
         const source = await readFile(join(root, ".vitehub/agent", file), "utf8")
@@ -106,7 +104,6 @@ describe("Agent Invocations Nitro dev handler", () => {
       const plugin = hubAgent({ providers: { state: { driver: "memory" } } })
       const hook = plugin.configResolved
       if (typeof hook !== "function") throw new Error("Expected a configResolved hook")
-      // SAFETY: Agent output generation reads only these resolved config fields in this fixture.
       await hook.call({} as never, { root, command: "serve", plugins: [], build: { outDir: "dist" }, resolve: { alias: [] }, server: { port: 5173 } } as never)
       const source = await readFile(join(root, ".vitehub/agent/invocations-dev-handler.ts"), "utf8")
       expect(source).not.toContain("defineEventHandler")
@@ -135,7 +132,6 @@ describe("Agent Invocations Nitro dev handler", () => {
       const generate = async (config: Record<string, unknown>) => {
         const hook = hubAgent({ providers: { state: { driver: "memory" } } }).configResolved
         if (typeof hook !== "function") throw new Error("Expected a configResolved hook")
-        // SAFETY: Agent output generation reads only these resolved config fields in this fixture.
         await hook.call({} as never, { root, command: "serve", plugins: [], build: { outDir: "dist" }, resolve: { alias: [] }, ...config } as never)
       }
       const snapshot = async () => {

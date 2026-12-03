@@ -77,7 +77,6 @@ function lookupCapability() {
 function serveHandler(handler: ReturnType<typeof createChannelChatRouteHandler>) {
   vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input), "https://example.com")
-    // SAFETY: agentName is the only route option this test needs.
     return await handler(new Request(url, init), { agentName: "support" } as never)
   })
 }
@@ -86,7 +85,6 @@ describe("Agent chat route workspace fallback", () => {
   it.each([undefined, "approved", "denied"] as const)("streams the fallback at the step limit with automatic decision %s", async (decision) => {
     const model = toolLoopModel(step => step === 1 || !decision ? "lookup" : "publish")
     serveHandler(createChannelChatRouteHandler(
-      // SAFETY: The minimal Agent definition exercises only the route's UI message stream.
       defineAgent({
         capabilities: [defineChatCapability(), lookupCapability()],
         driver: { execution: { ...(decision ? { callSettings: { toolApproval: { publish: decision } } } : {}), stepLimit: 2 }, model },
@@ -107,7 +105,6 @@ describe("Agent chat route workspace fallback", () => {
   it("does not write a fallback answer while a tool waits for approval", async () => {
     const model = toolLoopModel(step => step === 1 ? "lookup" : "publish")
     serveHandler(createChannelChatRouteHandler(
-      // SAFETY: The minimal Agent definition exercises only the route's UI message stream.
       defineAgent({
         capabilities: [defineChatCapability(), lookupCapability()],
         driver: { execution: { stepLimit: 3 }, model },

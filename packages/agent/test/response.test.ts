@@ -76,7 +76,6 @@ describe("hostReadableStream()", () => {
         }
       },
     }
-    // SAFETY: the object has the reader API that hostReadableStream uses.
     const body = hostReadableStream(foreign as unknown as ReadableStream<string>)
     expect(body).not.toBe(foreign)
 
