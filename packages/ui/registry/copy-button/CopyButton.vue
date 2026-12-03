@@ -96,7 +96,7 @@ function callValue(read: () => string | Promise<string>): string | Promise<strin
     </template>
     <SwapIcon :name="icon" :enter="icon === 'copy' ? 'blur' : 'draw'">
       <template #default="{ name: shown }">
-        <LoaderCircle v-if="shown === 'loading'" data-slot="copy-button-icon" aria-hidden="true" />
+        <LoaderCircle v-if="shown === 'loading'" data-slot="copy-button-icon" data-copy-button-loader aria-hidden="true" />
         <slot v-else-if="shown === 'copied'" name="copied-icon"><Check data-slot="copy-button-icon" aria-hidden="true" /></slot>
         <slot v-else name="icon"><Copy data-slot="copy-button-icon" aria-hidden="true" /></slot>
       </template>

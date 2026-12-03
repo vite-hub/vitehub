@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { readFileSync } from "node:fs";
 import { flushPromises, mount } from "@vue/test-utils";
 import { h } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -205,6 +206,26 @@ describe("CopyButton", () => {
     await flushPromises();
     expect(icon(wrapper)).toBe("check");
     expect(wrapper.get("button").attributes("data-copied")).toBe("");
+  });
+
+  it("spins only the loader while the outgoing copy icon is still mounted", async () => {
+    useClipboard(() => Promise.resolve());
+    const wrapper = mountButton({ value: () => new Promise<string>(() => {}) });
+    const style = document.createElement("style");
+    const css = readFileSync(`${import.meta.dirname}/../registry/copy-button/copy-button.css`, "utf8");
+    style.textContent = css.trim().replace(/^@layer components\s*\{|\}$/g, "");
+    document.head.append(style);
+    try {
+      await wrapper.get("button").trigger("click");
+      const copy = wrapper.get(".lucide-copy").element;
+      const loader = wrapper.get(".lucide-loader-circle").element;
+      expect(getComputedStyle(loader).animation).toContain("copy-button-spin");
+      expect(getComputedStyle(copy).animation).not.toContain("copy-button-spin");
+    }
+    finally {
+      style.remove();
+      wrapper.unmount();
+    }
   });
 
   it("loads the text on pointerenter with `preload`, then writes it on click", async () => {
