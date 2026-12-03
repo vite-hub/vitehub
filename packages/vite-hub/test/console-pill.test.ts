@@ -107,6 +107,13 @@ describe("the Content tool views", () => {
     expect(contentDraftUrl("https://app.example.com", "", ["posts:a#title", "posts:b#title"])).toBeUndefined()
     expect(contentDraftUrl("http://192.168.0.38:3000", "", ["posts:hello#title"])).toBeUndefined()
   })
+
+  it("only opens a draft when the fields belong to one document", () => {
+    const origin = "https://app.example.com"
+    expect(contentDraftUrl(origin, "", ["posts:hello#title", "posts:hello#body"])).toBeDefined()
+    expect(contentDraftUrl(origin, "", ["settings#title", "settings#subtitle"])).toBeDefined()
+    expect(contentDraftUrl(origin, "", ["settings#title", "posts:hello#title"])).toBeUndefined()
+  })
 })
 
 describe("vitehub() with Comments", () => {

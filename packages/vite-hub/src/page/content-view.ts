@@ -34,7 +34,7 @@ export function contentPublishedUrl(href: string): string {
  * single document, or the Console cannot open the page origin.
  */
 export function contentDraftUrl(origin: string, base: string, fields: readonly string[], consoleOrigin?: string): string | undefined {
-  const path = consoleDocumentPath(fields)
+  const path = consoleDocumentPath(fields, { requireSingle: true })
   if (path === "/") return undefined
   try {
     return hostedConsoleUrl(`${origin}${base}`, `${path}?draft`, consoleOrigin)
