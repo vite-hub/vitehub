@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { PullRequestInbox } from '../src/babysitter/inbox/store.ts'
 import { hydrateSnapshot, reconcileOneSnapshot, readForgePullRequestThreads } from '../src/babysitter/inbox/snapshot-sync.ts'
 import { forgeProvider } from '@vite-hub/forge'
+import { directMergeReadiness, hasHumanComment } from '../src/babysitter/merge.ts'
+import type { Snapshot } from '../src/babysitter/inbox/store.ts'
 const repo = 'vite-hub/vitehub'
 const pr = { number: 7, state: 'open', user: { login: 'onmax' }, head: { sha: 'a', ref: 'fix' }, base: { ref: 'main', sha: 'base' } }
 const check = { id: 1, head_sha: 'a', name: 'ci', status: 'completed', conclusion: 'success' }
@@ -174,4 +176,35 @@ test('reconcile keeps review and comment delivery IDs when only the embedded PR 
  current = { ...current, head: { sha: 'b', ref: 'fix' } }
  now += 15 * 60_000; await reconcileOneSnapshot(inbox, fetch, now)
  assert.ok(stored.length > first)
+})
+
+test('forge thread reader keeps comment authors, so a bot-only thread does not block a ready pull request', async () => {
+ const bot = { __typename: 'Bot', login: 'chatgpt-codex-connector', databaseId: 1 }
+ const person = { __typename: 'User', login: 'maintainer', databaseId: 2 }
+ const overflow = Array.from({ length: 100 }, (_, i) => ({ id: `c${i + 1}`, databaseId: i + 10, body: 'P2', author: bot }))
+ const provider = await forgeProvider({ forge: 'github', token: 'token', fetch: async (input, init) => {
+  const call = await new Request(input, init).json() as { query: string; variables: Record<string, unknown> }
+  if (call.query.includes('ReviewThreadPage')) return Response.json({ data: { repository: { pullRequest: { reviewThreads: {
+   nodes: [
+    { id: 'bot', isResolved: false, isOutdated: false, comments: { nodes: [{ databaseId: 7, body: 'P2: renew loading blobs', author: bot }] } },
+    { id: 'person', isResolved: false, isOutdated: false, comments: { nodes: [{ databaseId: 8, body: 'Why?', author: person }] } },
+    { id: 'long', isResolved: false, isOutdated: false, comments: { nodes: overflow } },
+   ],
+   pageInfo: { hasNextPage: false, endCursor: null },
+  } } } } })
+  return Response.json({ data: { node: { comments: { nodes: [...overflow, { id: 'late', databaseId: 200, author: person }], pageInfo: { hasNextPage: false, endCursor: null } } } } })
+ } })
+ const [botThread, personThread, longThread] = await readForgePullRequestThreads(provider, repo, 7)
+ assert.equal(hasHumanComment(botThread!), false)
+ assert.equal(hasHumanComment(personThread!), true)
+ assert.equal(hasHumanComment(longThread!), true)
+ const head = 'a'.repeat(40)
+ const ready: Snapshot = {
+  repository: repo, number: 7, pr: { number: 7, state: 'open', draft: false, head: { sha: head, ref: 'fix' }, base: { ref: 'main' } },
+  generation: 1, handled: 0, dirtyAt: 1, nextAt: 0, status: 'ready', lease: null, leaseUntil: 0,
+  attempts: 0, hydrated: true, refresh: false, feedbackRefresh: false, comments: {}, reviews: {},
+  reviewComments: {}, checks: {}, statuses: {}, threads: [botThread!], threadsHydrated: true, reasons: [],
+ }
+ assert.deepEqual(directMergeReadiness(ready, 'passed', { ignoreAssessedBotThreads: true }), { ready: true, head })
+ assert.deepEqual(directMergeReadiness({ ...ready, threads: [botThread!, personThread!] }, 'passed', { ignoreAssessedBotThreads: true }), { ready: false, reason: 'unresolved review threads' })
 })
