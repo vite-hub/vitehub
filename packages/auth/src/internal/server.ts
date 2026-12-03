@@ -79,26 +79,6 @@ interface RequestInitWithDuplex extends RequestInit {
   duplex?: "half"
 }
 
-function isAbortSignalLike(value: unknown): value is AbortSignal {
-  if (!value || (typeof value !== "object" && typeof value !== "function")) return false
-  try {
-    let prototype = Object.getPrototypeOf(value)
-    const seen = new Set<object>()
-    while (prototype && !seen.has(prototype)) {
-      seen.add(prototype)
-      const descriptor = Object.getOwnPropertyDescriptor(prototype, "aborted")
-      if (descriptor?.get) {
-        return typeof Reflect.apply(descriptor.get, value, []) === "boolean"
-      }
-      prototype = Object.getPrototypeOf(prototype)
-    }
-  }
-  catch {
-    return false
-  }
-  return false
-}
-
 type HeadersInput = ConstructorParameters<typeof Headers>[0]
 
 /** Where Better Auth returns after one sign-in that a guard starts. */
@@ -137,7 +117,7 @@ function toRequest(request: AuthRequest): Request {
   // Preserve conversion failures instead of silently dropping authentication
   // headers such as cookies, authorization, or content type.
   init.headers = new Headers(headersInit(request.headers))
-  if (isAbortSignalLike(request.signal)) init.signal = request.signal
+  if (request.signal instanceof AbortSignal) init.signal = request.signal
   if (request.body) {
     init.body = request.body
     init.duplex = "half"
@@ -543,114 +523,6 @@ function sendableRuntimeResponse(value: Response, request: Pick<Request, "header
   }
 }
 
-const nativePromiseThen = Object.getOwnPropertyDescriptor(Promise.prototype, "then")?.value
-const nativePromiseResolve = Promise.resolve
-
-function hasNativePromiseBrand(value: object): boolean {
-  if (!nativePromiseThen) return false
-  // Object#toString is cross-realm safe for ordinary promises, while walking
-  // the chain also recognizes same-realm promises whose toStringTag or then
-  // method has been shadowed. Plain thenables never inherit Promise.prototype.
-  try {
-    let prototype = Object.getPrototypeOf(value)
-    const seen = new Set<object>()
-    while (prototype && !seen.has(prototype)) {
-      seen.add(prototype)
-      if (Object.prototype.hasOwnProperty.call(prototype, "then")
-        && Object.getOwnPropertyDescriptor(prototype, "then")?.value === nativePromiseThen) return true
-      prototype = Object.getPrototypeOf(prototype)
-    }
-    // A promise from another realm has a different Promise.prototype.then,
-    // and its tag may be shadowed. The intrinsic then brand check is the
-    // remaining realm-independent way to recognize it. Use no-op handlers so
-    // a rejected source promise is observed while probing.
-    const valueDescriptor = Object.getOwnPropertyDescriptor(value, "constructor")
-    let valueOverridden = false
-    try {
-      if (!valueDescriptor || valueDescriptor.configurable) {
-        Object.defineProperty(value, "constructor", { configurable: true, writable: true, value: Promise })
-        valueOverridden = true
-      }
-      else if ("value" in valueDescriptor && valueDescriptor.writable) {
-        Object.defineProperty(value, "constructor", { value: Promise })
-        valueOverridden = true
-      }
-    } catch { /* intrinsic probe below will reject non-promises */ }
-    let probe: unknown
-    try {
-      probe = Reflect.apply(nativePromiseThen, value, [() => undefined, () => undefined])
-    }
-    finally {
-      if (valueOverridden) {
-        if (valueDescriptor) Object.defineProperty(value, "constructor", valueDescriptor)
-        else Reflect.deleteProperty(value, "constructor")
-      }
-    }
-    // Consume the derived promise without creating another species-derived
-    // rejection. Shadow its constructor while it is configurable, then the
-    // intrinsic call returns a native promise whose own cleanup is safe.
-    if (probe && (typeof probe === "object" || typeof probe === "function")) {
-      const descriptor = Object.getOwnPropertyDescriptor(probe, "constructor")
-      let overridden = false
-      try {
-        if (!descriptor || descriptor.configurable) {
-          Object.defineProperty(probe, "constructor", { configurable: true, writable: true, value: Promise })
-          overridden = true
-        }
-        else if ("value" in descriptor && descriptor.writable) {
-          Object.defineProperty(probe, "constructor", { value: Promise })
-          overridden = true
-        }
-        const cleanup = Reflect.apply(nativePromiseThen, probe, [() => undefined, () => undefined])
-        if (cleanup && (typeof cleanup === "object" || typeof cleanup === "function")) {
-          // The first cleanup call returns a promise too. Consume that result
-          // while forcing native construction, so hostile species cannot leave
-          // a rejected derived promise unhandled.
-          const cleanupDescriptor = Object.getOwnPropertyDescriptor(cleanup, "constructor")
-          let cleanupOverridden = false
-          try {
-            if (!cleanupDescriptor || cleanupDescriptor.configurable) {
-              Object.defineProperty(cleanup, "constructor", { configurable: true, writable: true, value: Promise })
-              cleanupOverridden = true
-            }
-            else if ("value" in cleanupDescriptor && cleanupDescriptor.writable) {
-              Object.defineProperty(cleanup, "constructor", { value: Promise })
-              cleanupOverridden = true
-            }
-            const cleanupResult = Reflect.apply(nativePromiseThen, cleanup, [() => undefined, () => undefined])
-            // This final result is native by construction and its no-op
-            // handlers ensure any rejection is observed.
-            if (cleanupResult && (typeof cleanupResult === "object" || typeof cleanupResult === "function")) {
-              const finalCleanup = Reflect.apply(nativePromiseThen, cleanupResult, [() => undefined, () => undefined])
-              // Keep the final derived promise reachable until its handlers
-              // are installed. Native construction above makes this call
-              // species-safe, so no further adoption is required.
-              void finalCleanup
-            }
-          }
-          finally {
-            if (cleanupOverridden) {
-              if (cleanupDescriptor) Object.defineProperty(cleanup, "constructor", cleanupDescriptor)
-              else Reflect.deleteProperty(cleanup, "constructor")
-            }
-          }
-        }
-      }
-      finally {
-        if (overridden) {
-          if (descriptor) Object.defineProperty(probe, "constructor", descriptor)
-          else Reflect.deleteProperty(probe, "constructor")
-        }
-      }
-    }
-    return true
-  }
-  catch {
-    return false
-  }
-  return false
-}
-
 /**
  * Only `true` grants access. A Response of this runtime is sent as the rejection. Every other value gets `deny()`, `403` by default.
  */
@@ -664,78 +536,7 @@ async function runAccessAuthorize<TContext extends Pick<AuthAccessAuthorizationC
   // still be treated as a Response rather than assimilated as a promise.
   if (isRuntimeResponse(result)) return { response: sendableRuntimeResponse(result, context.request) }
 
-  let resolved: unknown
-  if (result !== null && (typeof result === "object" || typeof result === "function")
-    && hasNativePromiseBrand(result)) {
-    // Promise.prototype.then performs the intrinsic Promise brand check and
-    // bypasses an overridden `then` method on Promise subclasses. Plain
-    // thenables fail that check and fall back to normal await semantics below.
-    let nativePromise: Promise<unknown> | undefined
-    let constructorDescriptor: PropertyDescriptor | undefined
-    let speciesDescriptor: PropertyDescriptor | undefined
-    let speciesOverridden = false
-    let constructorOverridden = false
-    try {
-      // Shadow an inherited constructor so intrinsic `then` uses the native
-      // Promise constructor instead of consulting a throwing Symbol.species.
-      constructorDescriptor = Object.getOwnPropertyDescriptor(result, "constructor")
-      if (!constructorDescriptor || constructorDescriptor.configurable) {
-        Object.defineProperty(result, "constructor", { configurable: true, writable: true, value: Promise })
-        constructorOverridden = true
-      }
-      else if (typeof constructorDescriptor.value === "function") {
-        speciesDescriptor = Object.getOwnPropertyDescriptor(constructorDescriptor.value, Symbol.species)
-        if (!speciesDescriptor || speciesDescriptor.configurable) {
-          Object.defineProperty(constructorDescriptor.value, Symbol.species, { configurable: true, value: Promise })
-          speciesOverridden = true
-        }
-        else if ("value" in constructorDescriptor && constructorDescriptor.writable) {
-          // A non-configurable own constructor can still be replaced when its
-          // data slot is writable. This avoids consulting a hostile species
-          // getter while preserving the descriptor and value afterwards.
-          Object.defineProperty(result, "constructor", { value: Promise })
-          constructorOverridden = true
-        }
-      }
-      nativePromise = new Promise((resolve, reject) => {
-        // Use a native promise as the adoption target. The returned derived
-        // promise may reject because of a hostile species constructor, but
-        // the source callbacks still observe the original settlement.
-        Promise.prototype.then.call(result, resolve, reject)
-      })
-    }
-    catch (error) {
-      try {
-        // Native resolution adopts the source without creating a species
-        // derived promise, so immutable species descriptors cannot hide the
-        // source settlement.
-        nativePromise = Reflect.apply(nativePromiseResolve, Promise, [result])
-      }
-      catch {
-        nativePromise = Promise.reject(error)
-      }
-    }
-    finally {
-      if (constructorOverridden) {
-        if (constructorDescriptor) Object.defineProperty(result, "constructor", constructorDescriptor)
-        else Reflect.deleteProperty(result, "constructor")
-      }
-      if (speciesOverridden && constructorDescriptor && typeof constructorDescriptor.value === "function") {
-        if (speciesDescriptor) Object.defineProperty(constructorDescriptor.value, Symbol.species, speciesDescriptor)
-        else Reflect.deleteProperty(constructorDescriptor.value, Symbol.species)
-      }
-    }
-    // If species construction is completely unreplaceable, the probe above
-    // has still observed the source settlement. Do not await the original
-    // value here: that would dispatch its mutable/species-sensitive `then`
-    // again and can rethrow a hostile species error.
-    resolved = nativePromise ? await nativePromise : undefined
-  }
-  else {
-    resolved = result !== null && (typeof result === "object" || typeof result === "function")
-      ? await result
-      : result
-  }
+  const resolved: unknown = await result
   if (resolved === true) return {}
   if (isRuntimeResponse(resolved)) return { response: sendableRuntimeResponse(resolved, context.request) }
   return { response: deny() }
