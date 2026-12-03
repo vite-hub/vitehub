@@ -133,6 +133,23 @@ A browser with a preview cookie reads drafts on every page. A request with `?vit
 
 `contentPreviewPublishedParameter` from `vite-hub/content` and `vite-hub/content/client` holds the parameter name.
 
+## Draft and Published on the page
+
+In an app with Comments and a [ViteHub Console](/docs/console), the page tools pill has a **Content** tool. On a page that shows one document with `contentField()`, the tool shows a tab with **Draft** and **Published**:
+
+- **Published** loads the page with `?vitehub-content-published`, as a guest sees it.
+- **Draft** opens the document in the Console. The Console signs the person in, checks that they may read the draft, and sends the browser back to the page with the stored draft. The page shows the saved draft, not edits that are not saved yet.
+
+The tool shows to a Site access person with the `console` role, and to every visitor on a development server.
+
+To share the draft of a document, open it in the Console and select **Copy share link** in the menu. The link is the page URL with `?vitehub=content`, such as `https://example.com/blog/hello?vitehub=content`. It holds no token and does not expire. A person who opens it goes through Console sign-in and then sees the draft, if they are a member of the Console project and `authorize` allows them `read-draft`. Other people see the published page. A document has one draft, so the link always shows its latest saved version.
+
+Limits:
+
+- Only the Console team can open the draft. The link gives no access to guests.
+- A prerendered page never reaches Nitro, so it always shows the published version.
+- A `github()` Source is read-only. Its documents have no draft to show. Use [pull request previews](#branch-commit-and-pull-request-previews) for them.
+
 ## Signing key
 
 Content signs preview tokens with HMAC-SHA256 and `VITEHUB_CONTENT_KEY`: 32 random bytes as base64 or hex.

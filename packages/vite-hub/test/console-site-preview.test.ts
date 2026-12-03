@@ -77,7 +77,7 @@ describe("Content preview with a signed Site access token", () => {
     expect(page.headers.get("content-security-policy")).toMatch(/script-src 'sha256-[\w+/=]+'; form-action 'self'/)
     expect(page.headers.getSetCookie()).toEqual([expect.stringContaining(`__Host-vitehub-site-state-${visit.intent}=; Path=/; Max-Age=0`)])
     const { action, value } = previewForm(await page.text())
-    expect(action).toBe(`${origin}/blog/hello?vitehub-content-preview=`)
+    expect(action).toBe(`${origin}/blog/hello?vitehub=content&vitehub-content-preview=`)
     expect(users).toEqual([expect.objectContaining({ id: "console-ada" }), expect.objectContaining({ id: "console-ada", email: "ada@example.com" })])
 
     const nitroApp: { fetch: (request: Request) => Promise<Response>, hooks: { hook(): void } } = {
@@ -119,7 +119,7 @@ describe("Content preview with a signed Site access token", () => {
     const app = `${origin}/portal`
     const visit = await siteActionBrowser(siteActionRoute, app)
     const page = await visit.open(await visit.token({ key: key.key, kind: "preview", target, claims: { ...adaClaims, aud: app, path: "/blog/hello?draft=1" } }))
-    expect(previewForm(await page.text()).action).toBe(`${origin}/portal/blog/hello?draft=1&vitehub-content-preview=`)
+    expect(previewForm(await page.text()).action).toBe(`${origin}/portal/blog/hello?draft=1&vitehub=content&vitehub-content-preview=`)
   })
 
   it("refuses a document whose page is on another site", async () => {

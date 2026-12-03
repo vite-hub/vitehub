@@ -24,7 +24,8 @@ export interface ViteHubPageTool extends ViteHubPageToolInfo {
    * Whether this visitor may use the tool. The session route calls it, and the loader imports only the scripts of
    * allowed tools. It does not replace the access checks of the tool's own API, which must check each call again.
    * `"lazy"` allows the tool but loads its script only when the visitor opens it, such as a sign-in prompt that most
-   * visitors never open.
+   * visitors never open. The request URL has `?page=<path>`, the page of the loader, and `&open=<tool id>` when the page
+   * address has `?vitehub=<tool id>`.
    */
   allowed(visitor: ViteHubPageToolVisitor): Promise<boolean | "lazy">
   /**

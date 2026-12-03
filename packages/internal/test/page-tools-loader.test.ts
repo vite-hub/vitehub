@@ -139,6 +139,13 @@ describe("loadViteHubPageTools", () => {
     expect(fetch).toHaveBeenCalledWith("/portal/_vitehub/page/tools?page=%2Fportal%2F", { credentials: "same-origin", headers: { accept: "application/json" } })
   })
 
+  it("names the tool of a `?vitehub=<tool id>` link to the session route", async () => {
+    page("/blog/hello?vitehub=content")
+    const fetch = session({ tools: [] })
+    await loadViteHubPageTools({ load: modules().load })
+    expect(fetch).toHaveBeenCalledWith("/_vitehub/page/tools?page=%2Fblog%2Fhello&open=content", { credentials: "same-origin", headers: { accept: "application/json" } })
+  })
+
   it("does nothing more when no tool is allowed, or when the session fails", async () => {
     page("/")
     const { load } = modules()
