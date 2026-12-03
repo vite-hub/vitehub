@@ -129,9 +129,11 @@ function isKit0CasedUniqueName(entity: Record<string, unknown>): boolean {
  * `drizzle-kit up` keeps a 0.x `.unique()` constraint name that came from the key as an explicit name, so the next
  * `generate` asks to rename it to the name of Drizzle Kit 1.0. This marks these names as generated. Returns how many.
  */
-export function markKit0CasedUniqueNames(snapshot: { ddl?: unknown }): number {
+export function markKit0CasedUniqueNames(snapshot: { ddl?: unknown, deltas?: unknown }): number {
+  const rows: unknown[] = Array.isArray(snapshot.ddl) ? snapshot.ddl : []
+  const additions: unknown[] = Array.isArray(snapshot.deltas) ? snapshot.deltas : []
   let marked = 0
-  for (const entity of Array.isArray(snapshot.ddl) ? snapshot.ddl : []) {
+  for (const entity of [...rows, ...additions.flatMap(delta => isPlainObject(delta) && delta.op === "create" ? [delta.row] : [])]) {
     if (!isPlainObject(entity) || entity.nameExplicit !== true || !isKit0CasedUniqueName(entity)) continue
     entity.nameExplicit = false
     marked++

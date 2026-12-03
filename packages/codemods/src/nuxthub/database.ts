@@ -164,8 +164,14 @@ export async function moveSchema(cwd: string, dialect: Dialect, options: HubData
         if (moved !== source.value) output.overwrite(source.from, source.to, moved)
       }
       if (casing) {
-        for (const at of rewriteTableCasing(code, program, output, casing, style)) {
+        const { unhandled, columns } = rewriteTableCasing(code, program, output, casing, style)
+        for (const at of unhandled) {
           result.followUps.push(casingFollowUp(casing, dialect, target, "The codemod cannot rewrite this reference.", at))
+        }
+        for (const [at, names] of columns) {
+          for (const [key, legacy] of names) {
+            result.followUps.push({ file: target, line: at, message: `Drizzle 1.0 changes how hub.db.casing handles the key ${JSON.stringify(key)}. If this is an implicitly named column, set its SQL name to ${JSON.stringify(legacy)} to keep the existing name.` })
+          }
         }
       }
     }

@@ -2,6 +2,7 @@ import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { parse } from "@babel/parser"
 import { subset } from "semver"
 import { glob } from "tinyglobby"
 import { afterAll, describe, expect, it } from "vitest"
@@ -548,6 +549,62 @@ describe("nuxthub", () => {
         "",
       ].join("\n"))
       expect(messages(result).join("\n")).not.toContain("hub.db.casing")
+    })
+
+    it("uses one collision-free helper and only rewrites Drizzle import bindings", async () => {
+      const result = await migrate("casing-bindings", {
+        "nuxt.config.ts": nuxtConfig("{ dialect: 'postgresql', casing: 'snake_case' }"),
+        "server/db/schema.ts": [
+          "import { pgTable, pgTableCreator, text } from 'drizzle-orm/pg-core'",
+          "import { pgView } from 'drizzle-orm/pg-core'",
+          "import * as pg from 'drizzle-orm/pg-core'",
+          "export { pgTable }",
+          "export const snakeCase = 1",
+          "export const notes = pgTable('notes', { titleText: text() })",
+          "export const views = pgView('views')",
+          "export function local(pgTable: () => void, pgTableCreator: (name: string) => void, pg: { pgTable: () => void }) {",
+          "  pgTable(); pgTableCreator('local'); pg.pgTable()",
+          "}",
+          "export function nested(drizzleSnakeCase: () => void) { return pgTable('more', {}) }",
+        ].join("\n"),
+      })
+      const schema = result.edits.find(edit => edit.path === "server/databases/default/schema.ts")?.after ?? ""
+      expect(() => parse(schema, { sourceType: "module", plugins: ["typescript"] })).not.toThrow()
+      expect(schema).toContain("export { pgTable }")
+      expect(schema).toContain("snakeCase as drizzleSnakeCase2")
+      expect(schema).toContain("notes = drizzleSnakeCase2.table('notes'")
+      expect(schema).toContain("views = drizzleSnakeCase2.view('views')")
+      expect(schema).toContain("pgTable(); pgTableCreator('local'); pg.pgTable()")
+      expect(schema).toContain("return drizzleSnakeCase2.table('more', {})")
+    })
+
+    it.each([
+      ["snake_case", "snakeCase", "caf_name"],
+      ["camelCase", "camelCase", "cafName"],
+    ])("rewrites the SQLite view alias with %s and flags unresolved builders and legacy column names", async (casing, helper, column) => {
+      const result = await migrate("casing-manual", {
+        "nuxt.config.ts": nuxtConfig(`{ casing: '${casing}' }`),
+        "server/db/schema.ts": [
+          "import { integer, view } from 'drizzle-orm/sqlite-core'",
+          "import * as sqlite from 'drizzle-orm/sqlite-core'",
+          "export { sqliteTable as table } from 'drizzle-orm/sqlite-core'",
+          "export const counts = view('counts', { caféName: integer() }).existing()",
+          "export const more = sqlite['sqliteTable']('more', {})",
+          "export const { sqliteView } = sqlite",
+        ].join("\n"),
+      })
+      const schema = result.edits.find(edit => edit.path === "server/databases/default/schema.ts")?.after
+      expect(schema).toContain(`${helper}.view('counts', { caféName: integer() })`)
+      expect(result.followUps).toEqual(expect.arrayContaining([3, 5, 6].map(at => expect.objectContaining({
+        file: "server/databases/default/schema.ts",
+        line: at,
+        message: expect.stringContaining("The codemod cannot rewrite this reference."),
+      }))))
+      expect(result.followUps).toContainEqual(expect.objectContaining({
+        file: "server/databases/default/schema.ts",
+        line: 4,
+        message: expect.stringContaining(`set its SQL name to "${column}"`),
+      }))
     })
 
     it("moves camelCase to SQLite tables and lists what it cannot rewrite", async () => {

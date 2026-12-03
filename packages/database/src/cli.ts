@@ -1305,7 +1305,7 @@ async function markConvertedCasedUniques(migrationsDir: string): Promise<void> {
   for (const folder of await listMigrationFolders(migrationsDir)) {
     const file = join(migrationsDir, folder, "snapshot.json")
     if (!existsSync(file)) continue
-    const snapshot = JSON.parse(await readFile(file, "utf8")) as { ddl?: unknown }
+    const snapshot = JSON.parse(await readFile(file, "utf8")) as Parameters<typeof markKit0CasedUniqueNames>[0]
     if (markKit0CasedUniqueNames(snapshot)) await writeFile(file, JSON.stringify(snapshot, null, 2))
   }
 }

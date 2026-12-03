@@ -248,16 +248,43 @@ describe("vitehub database up", () => {
     }
     const migrationsDir = project.database.migrationsDir
     await cp(join(import.meta.dirname, dialect === "sqlite" ? "fixtures/drizzle-kit-0x-casing" : "fixtures/drizzle-kit-0x-casing-postgres"), migrationsDir, { recursive: true })
+    const laterSql = 'ALTER TABLE "users" ADD CONSTRAINT "users_displayName_unique" UNIQUE("display_name");\n'
+    if (dialect === "postgresql") {
+      const metadata = join(migrationsDir, "meta")
+      const initial = JSON.parse(await readFile(join(metadata, "0000_snapshot.json"), "utf8")) as {
+        id: string
+        tables: Record<"public.users", { uniqueConstraints: Record<string, { name: string, nullsNotDistinct: boolean, columns: string[] }> }>
+      }
+      const later = { ...initial, id: "f616332b-272c-4501-9710-d607469ee93b", prevId: initial.id }
+      later.tables["public.users"].uniqueConstraints.users_displayName_unique = {
+        name: "users_displayName_unique",
+        nullsNotDistinct: false,
+        columns: ["display_name"],
+      }
+      await writeFile(join(metadata, "0001_snapshot.json"), JSON.stringify(later))
+      const journalPath = join(metadata, "_journal.json")
+      const journal = JSON.parse(await readFile(journalPath, "utf8")) as { entries: [{ idx: number, version: string, when: number, tag: string, breakpoints: boolean }] }
+      journal.entries.push({ ...journal.entries[0], idx: 1, when: journal.entries[0].when + 1_000, tag: "0001_add_unique" })
+      await writeFile(journalPath, JSON.stringify(journal))
+      await writeFile(join(migrationsDir, "0001_add_unique.sql"), laterSql)
+    }
     await writeFile(join(project.rootDir, "schema.ts"), [
       `import { index, integer, snakeCase, text } from 'drizzle-orm/${dialect === "sqlite" ? "sqlite" : "pg"}-core'`,
-      "export const users = snakeCase.table('users', { id: integer().primaryKey(), displayName: text().notNull(), emailAddress: text().notNull().unique(), legacyId: text('legacyId') })",
+      `export const users = snakeCase.table('users', { id: integer().primaryKey(), displayName: text().notNull()${dialect === "postgresql" ? ".unique()" : ""}, emailAddress: text().notNull().unique(), legacyId: text('legacyId') })`,
       "export const posts = snakeCase.table('posts', { id: integer().primaryKey(), authorId: integer().notNull().references(() => users.id), postTitle: text() }, table => [index('posts_author_idx').on(table.authorId)])",
       "",
     ].join("\n"))
 
     await expect(project.run("up")).resolves.toMatchObject({ exitCode: 0, stderr: "" })
     const tags = await migrationTags(migrationsDir)
-    await expect(project.run("generate")).resolves.toMatchObject({ exitCode: 0 })
+    if (dialect === "postgresql") {
+      expect(tags).toHaveLength(2)
+      await expect(readFile(join(migrationsDir, tags[1]!, "migration.sql"), "utf8")).resolves.toBe(laterSql)
+      const later = JSON.parse(await readFile(join(migrationsDir, tags[1]!, "snapshot.json"), "utf8")) as unknown
+      expect(later).toMatchObject({ deltas: expect.arrayContaining([expect.objectContaining({ row: expect.objectContaining({ name: "users_displayName_unique", nameExplicit: false }) })]) })
+    }
+    const generated = await project.run("generate")
+    expect(generated.exitCode, `${generated.stdout}\n${generated.stderr}`).toBe(0)
     await expect(migrationTags(migrationsDir)).resolves.toEqual(tags)
   }, 120_000)
 
