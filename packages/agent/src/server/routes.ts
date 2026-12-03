@@ -21,7 +21,7 @@ import { awaitAgentInvocationResult } from "../agent-invocation.ts"
 import type { AgentInvocationController } from "../agent-invocation.ts"
 import { appendLatestFinalText, hasTraceableStreamResult, isAsyncIterable, streamAgentOutputToEvents } from "../agent-output.ts"
 import { toAgentPublicError } from "../agent-error.ts"
-import { getAccessCapabilityOptions, holdsChannelAuthority } from "../capabilities/access.ts"
+import { channelAuthorityCapabilityIds, getAccessCapabilityOptions } from "../capabilities/access.ts"
 import { assertChatDeliveryOptions, CHAT_FINISH_EXTENSION_CONTEXT_KEY, getChatCapabilityOptions, resolveChatErrorFallbackText } from "../chat-trigger.ts"
 import {
   chatMessageHookArgs,
@@ -5877,6 +5877,20 @@ function withAgentInvokerRunAnnotation(
   }
 }
 
+const channelsRefusingAllAuthors = new Set<string>()
+
+function warnChannelRefusesAllAuthors(agent: string, channelId: string, capabilities: string[], resolvesCapabilities: boolean): void {
+  const key = JSON.stringify([agent, channelId, capabilities])
+  if (channelsRefusingAllAuthors.has(key)) return
+  channelsRefusingAllAuthors.add(key)
+  const diagnostic = agentDiagnostics.AGENT_CHANNELS_REFUSE_ALL_AUTHORS({
+    agent,
+    capabilities: capabilities.join(", "),
+    admissionChannel: resolvesCapabilities ? channelId : undefined,
+  })
+  console.warn(`[vitehub] ${diagnostic.code} (Channel "${channelId}"): ${diagnostic.why} ${diagnostic.fix}`)
+}
+
 async function isChatMessageAuthorized(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
   context: ViteAgentRouteRuntimeContext,
@@ -5887,7 +5901,7 @@ async function isChatMessageAuthorized(
   run: AgentRunMetadata | undefined,
   simulated: boolean,
   messageContext?: MessageContext,
-): Promise<AgentInvoker | undefined> {
+): Promise<AgentInvoker | "no-chat-access" | undefined> {
   const invocationContext = createAgentInvocationContextStore(input.context)
   const derivedInvoker = derivedChatTriggerInvoker(invocationContext.get("invoker"))
   const invoker = await resolveAgentInvoker(
@@ -5902,7 +5916,13 @@ async function isChatMessageAuthorized(
   const capabilities = getAgentCapabilities(agent, run?.channelId || registration.channelId)
   const chatAccess = getAccessCapabilityOptions(capabilities).flatMap(options => options.chat ? [options.chat] : [])
   const resolvesCapabilities = isRecord(agent) && typeof Reflect.get(agent, baseAgentCapabilitiesResolver) === "function"
-  if (!chatAccess.length && (resolvesCapabilities || holdsChannelAuthority(capabilities))) return
+  if (!chatAccess.length) {
+    const authority = resolvesCapabilities ? ["a per-Invocation Capability resolver"] : channelAuthorityCapabilityIds(capabilities).map(id => `${id}()`)
+    if (authority.length) {
+      warnChannelRefusesAllAuthors(routeAgentInvocationName(agent, context.agentIdentity) || "agent", registration.channelId || chatRegistrationOrigin(registration), authority, resolvesCapabilities)
+      return "no-chat-access"
+    }
+  }
   for (const chat of chatAccess) {
     const result = await chat.resolve({
       ...context,
@@ -6082,8 +6102,8 @@ async function admitChatSdkMessage(
     input.run,
   )
   const invoker = await isChatMessageAuthorized(agent, context, registration, thread, message, authorizationInput, input.run, simulated, messageContext)
-  if (!invoker) {
-    await recordChannelDeliveryEvidence(delivery, { reason: "unauthorized", type: "rejected" })
+  if (!invoker || invoker === "no-chat-access") {
+    await recordChannelDeliveryEvidence(delivery, { reason: invoker || "unauthorized", type: "rejected" })
     return
   }
   const parsedChannelContext = authorizationInput.context?.channel

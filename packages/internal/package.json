@@ -517,6 +517,7 @@
     "@valibot/to-json-schema": "catalog:runtime",
     "esbuild": "catalog:tooling",
     "exsolve": "catalog:unjs",
+    "fast-check": "catalog:tooling",
     "happy-dom": "21.0.4",
     "nitro": "catalog:unjs",
     "sharp": "0.35.5",

@@ -2945,6 +2945,7 @@
       ],
       "dataAttributes": [
         "data-copied",
+        "data-copy-button-loader",
         "data-loading",
         "data-size",
         "data-variant"

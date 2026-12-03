@@ -480,7 +480,9 @@ export interface AgentChannelDeliveryEventInput {
  * Why a chat message started no work:
  * - `not-addressed`: a group message that does not mention the Agent, in a thread it does not follow.
  * - `bot-author`: another bot wrote it, and the Channel does not set `allowBots`.
- * - `unauthorized`: the Channel's access rules refused its author.
+ * - `unauthorized`: the Channel's `access({ chat })` refused its author.
+ * - `no-chat-access`: the Agent writes or uses Connections on this Channel and has no `access({ chat })`, so the Channel
+ *   refuses every author. The server logs `AGENT_CHANNELS_REFUSE_ALL_AUTHORS` once per Channel.
  * - `empty`: it has no text or attachment for the Agent.
  * - `filtered`: the Channel's `filter` returned false.
  * - `edit-without-mention`, `edit-already-mentioned`, `edit-in-direct-message`: an edit that does not add the first mention.
@@ -493,6 +495,7 @@ export type AgentChannelDeliveryRejection =
   | "edit-without-mention"
   | "empty"
   | "filtered"
+  | "no-chat-access"
   | "not-addressed"
   | "unauthorized"
   | "unhandled"

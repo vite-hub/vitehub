@@ -53,7 +53,8 @@ Each message that a chat Channel receives has a delivery record. `vitehub channe
 | --- | --- |
 | `not-addressed` | A group message that does not mention the Agent, in a thread that the Agent does not follow |
 | `bot-author` | Another bot wrote it, and `messages.allowBots` is not set |
-| `unauthorized` | `access()` refused its author, or the Agent [acts with the owner's authority](/docs/agents/capabilities/access#chat-admission) and has no `access({ chat })` |
+| `unauthorized` | `access({ chat })` refused its author |
+| `no-chat-access` | The Agent [acts with the owner's authority](/docs/agents/capabilities/access#chat-admission) and has no `access({ chat })`, so the Channel refuses every author. The server logs `AGENT_CHANNELS_REFUSE_ALL_AUTHORS` once |
 | `empty` | It has no text or attachment |
 | `filtered` | `messages.filter` returned `false` |
 | `edit-without-mention`, `edit-already-mentioned`, `edit-in-direct-message` | An edit that does not add the first mention |

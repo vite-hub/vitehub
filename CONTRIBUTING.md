@@ -104,6 +104,8 @@ Replace `vite-hub` with a manifest package name, such as `@vite-hub/agent`, and 
 
 `console:weight` builds a small app with the Console off and on, on Cloudflare and Node, and prints what the Console adds: startup code, page HTML, public files, server size, tables, Auth schema, env and memory. It fails while any row misses its target, so it is not a CI job; add `--json <file>` for machine output.
 
+A fix for a bug gets a property test when the bug has a rule that holds for many inputs. Name the file `test/<area>.property.test.ts`, put the pull request number in the test title, such as `(#6045)`, and build inputs from the shared arbitraries in [`packages/internal/test-utils/property.ts`](packages/internal/test-utils/property.ts): hostile JSON, values from another realm, hostile paths, and durations. Pass `propertyRuns()` to `fc.assert()`. CI uses seed 6099 and 100 runs; `VITEHUB_PROPERTY_SEED` and `VITEHUB_PROPERTY_RUNS` replay a counterexample or run more cases. Prove the test: reverse the fix with `git show <sha> -- packages/<pkg>/src | git apply -R --3way`, or write the smallest mutant that puts the bug back when the patch does not apply, run only the property file and see it fail with a counterexample, then restore the source and see it pass with `VITEHUB_PROPERTY_RUNS=1000` on 3 seeds.
+
 A package test that needs a real Postgres or Redis reads `VITEHUB_TEST_POSTGRES_URL` or `VITEHUB_TEST_REDIS_URL` and skips when the variable is not set. The `postgres and redis tests` CI job finds these files by the variable they read and runs them against `postgres:17` and `redis:8` service containers, so a new file needs no CI change.
 
 Package typechecks use the pinned `tsrs` Rust port of TypeScript in its default compatibility mode. The shared `test/package-typecheck.mjs` launcher retains native TypeScript 7 through the `typescript-native` alias on hosts without a `tsrs` payload. Keep `typescript` on version 6 for Vue checks and tools that use the JavaScript compiler API, including Sandbox Task discovery. `tsrs` is experimental; check compatibility before upgrading its pinned version. Package path mappings are relative to their config file because TypeScript 7 no longer supports `baseUrl`.
@@ -118,9 +120,7 @@ Report the observed user result, exact commands, failures, and unverified parts.
 
 ## Load relevant guidance
 
-Use the [ViteHub Dev skill](.agents/skills/vitehub-dev/SKILL.md) for every change to this repository. It holds the judgment behind these rules: when to add a primitive, how to keep the public API small, when to break a contract, and what proof a pull request needs. Agents find it in `.agents/skills/`, Claude Code through the `.claude/skills` link, and every agent through `AGENTS.md`. Add repository skills to `.agents/skills/` only.
-
-For package-specific contracts, read the affected package README and [user reference](docs/content/docs/reference/index.md). Do not copy those contracts into contributor instructions. Keep skill purposes separate from repository rules and from Skills loaded by product Agents.
+For package-specific contracts, read the affected package README and [user reference](docs/content/docs/reference/index.md). Do not copy those contracts into contributor instructions.
 
 ## Design and implementation
 
