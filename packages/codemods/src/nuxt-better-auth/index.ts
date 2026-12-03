@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
-import { join, posix, relative, resolve, sep } from "node:path"
+import { join, posix } from "node:path"
 
 import { detectStyle, findProperty, keyName, line, quoteString } from "@vite-hub/internal/ast"
 import { glob } from "tinyglobby"
@@ -8,20 +8,20 @@ import { glob } from "tinyglobby"
 import packageJson from "../../package.json" with { type: "json" }
 import { addViteHubOptions, ConfigEditor, createLineResolver, findViteHubOption, removeModuleEntry, useViteHubModule } from "../shared/config-editor.ts"
 import { detectNuxtModule } from "../shared/detect.ts"
-import { resolvePackageLayer } from "../shared/layers.ts"
-import { findModuleEntry, findNuxtConfigName, literalValue, objectProperty, readNuxtConfig, staticOptionsObject, unwrapExpression } from "../shared/nuxt-config.ts"
+import { findModuleEntry, literalValue, objectProperty, readNuxtConfig, staticOptionsObject, unwrapExpression } from "../shared/nuxt-config.ts"
 import { editPackageJson } from "../shared/package-json.ts"
 import { codemodError, isCodemodError } from "../error-diagnostics.ts"
 import { clientFollowUpsFor, rewriteServerFile } from "./call-sites.ts"
 import { moveClientDefinition, moveServerDefinition } from "./definitions.ts"
+import { moduleName, readLayers } from "./layers.ts"
 import { editPage, pageMeta, pageRoute, pathMatches, ruleFor } from "./pages.ts"
 
 import type { Node, ObjectExpression } from "@babel/types"
 import type { NuxtConfigFile } from "../shared/nuxt-config.ts"
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
+import type { LayerConfig } from "./layers.ts"
 import type { AuthRouteRule } from "./pages.ts"
 
-const moduleName = "@nuxtjs/better-auth"
 /** The Better Auth range that ViteHub Auth supports. */
 const betterAuthRange = "^1.7.15"
 const scripts = "{ts,mts,js,mjs}"
@@ -44,119 +44,71 @@ const optionFollowUps: Record<string, string> = {
   "clientPluginSources": "List the client plugins in app/auth.client.ts.",
 }
 
-interface LayerConfig {
-  dir: string
-  config: NuxtConfigFile
-  listsModule: boolean
-  readonly?: boolean
-}
-
 interface ConfigPlan {
   layer: LayerConfig
   removals: Node[]
 }
 
-/** Walk local and package layers without guessing at configs that cannot be inspected. */
-async function readLayers(cwd: string, root: NuxtConfigFile, dependencyRoot: string, block?: (message: string) => void): Promise<LayerConfig[]> {
-  const layers: LayerConfig[] = [{ dir: ".", config: root, listsModule: Boolean(findModuleEntry(root, moduleName)) }]
-  const seen = new Set(["."])
-  const automatic = (await glob(["layers/*"], { cwd, onlyDirectories: true })).sort().map(dir => dir.replace(/\/$/, ""))
-  async function add(dir: string, readonly?: boolean) {
-    if (seen.has(dir)) return
-    seen.add(dir)
-    try {
-      const config = await readNuxtConfig(join(cwd, dir))
-      layers.push({ dir, config, listsModule: Boolean(findModuleEntry(config, moduleName)), readonly })
-    }
-    catch (error) {
-      if (!isCodemodError(error)) throw error
-      block?.(`${dir}: The codemod could not read this layer config: ${error.message}`)
-    }
-  }
-  for (const dir of automatic) {
-    if (findNuxtConfigName(join(cwd, dir))) await add(dir)
-  }
-  for (const layer of layers) {
-    const property = findProperty(layer.config.root, "extends")
-    if (!property) continue
-    const value = unwrapExpression(property.value)
-    for (const entry of value.type === "ArrayExpression" ? value.elements : [value]) {
-      const source = entry?.type === "ArrayExpression" ? entry.elements[0] : entry
-      const options = entry?.type === "ArrayExpression" ? entry.elements[1] : undefined
-      const file = posix.join(layer.dir, layer.config.fileName)
-      if (options) {
-        const object = staticOptionsObject(options)
-        if (!object || findProperty(object, "overrides")) {
-          block?.(`${file}:${line(options)}: The codemod cannot verify Auth with extends overrides or computed layer options. Migrate Auth by hand.`)
-        }
-      }
-      const path = source && literalValue(source)
-      let dir = typeof path === "string" && path.startsWith(".") ? posix.join(layer.dir, path) : undefined
-      let readonly = layer.readonly
-      if (typeof path === "string" && !dir) {
-        const resolved = await resolvePackageLayer(resolve(readonly ? cwd : dependencyRoot, layer.dir), path)
-        dir = resolved && relative(cwd, resolved).split(sep).join("/")
-        readonly = true
-      }
-      if (!dir || (!readonly && (dir === ".." || dir.startsWith("../"))) || !findNuxtConfigName(join(cwd, dir))) {
-        block?.(`${file}:${line(entry ?? property)}: The codemod cannot verify the Auth configuration of the extends entry ${typeof path === "string" ? JSON.stringify(path) : "here"}, because it found no nuxt.config for it on disk. Install the dependencies and run the codemod again, or migrate Auth by hand.`)
-        continue
-      }
-      await add(dir, readonly)
-    }
-  }
-  return layers
-}
-
 /** The module options of one config: the `auth` key and the inline options of its `modules` entry. */
-function moduleOptions(layer: LayerConfig): Array<{ object: ObjectExpression, property?: Node }> {
+function moduleOptions(layer: LayerConfig, block: (message: string) => void): Array<{ object: ObjectExpression, property?: Node }> {
   const options: Array<{ object: ObjectExpression, property?: Node }> = []
+  const file = posix.join(layer.dir, layer.config.fileName)
   const inline = findModuleEntry(layer.config, moduleName)?.inlineOptions
   const inlineObject = inline && staticOptionsObject(inline)
-  if (inline && !inlineObject) throw codemodError(`${layer.dir}/${layer.config.fileName}: Use literal module options before migrating Auth.`)
+  if (inline && !inlineObject) block(`${file}:${line(inline)}: Use literal module options before migrating Auth.`)
   if (inlineObject) options.push({ object: inlineObject })
   const property = findProperty(layer.config.root, "auth")
   const object = property && staticOptionsObject(property.value)
   if (property && object) options.push({ object, property })
-  else if (property) throw codemodError(`${layer.config.fileName} sets auth options that cannot be read completely. Use an object literal with explicit, unique property names, then run the codemod again.`)
+  else if (property) block(`${file}:${line(property)}: This config sets auth options that cannot be read completely. Use an object literal with explicit, unique property names, then run the codemod again.`)
   return options
 }
 
 /** Reads `routeRules` and `nitro.routeRules` entries with `auth`, and plans their removal. */
-function readRouteRules(layer: LayerConfig, plan: ConfigPlan): AuthRouteRule[] {
+function readRouteRules(layer: LayerConfig, plan: ConfigPlan, block: (message: string) => void): AuthRouteRule[] {
   const { config } = layer
   const style = detectStyle(config.code, config.program)
   const file = posix.join(layer.dir, config.fileName)
   const rules: AuthRouteRule[] = []
   const nitro = objectProperty(config.root, "nitro")
-  const unsupported = (message: string, node: Node) => codemodError(`${file}:${line(node)}: ${message} Migrate this rule by hand before removing ${moduleName}.`)
-  if (!staticOptionsObject(config.root)) throw codemodError(`${file}: Use explicit Nuxt config keys so the codemod can check the Auth policy.`)
+  const unsupported = (message: string, node: Node) => block(`${file}:${line(node)}: ${message} Migrate this rule by hand before removing ${moduleName}.`)
+  if (!staticOptionsObject(config.root)) block(`${file}: Use explicit Nuxt config keys so the codemod can check the Auth policy.`)
   const nitroProperty = findProperty(config.root, "nitro")
-  if (nitroProperty && !staticOptionsObject(nitroProperty.value)) throw unsupported("The Nitro options are not a static object.", nitroProperty)
+  if (nitroProperty && !staticOptionsObject(nitroProperty.value)) unsupported("The Nitro options are not a static object.", nitroProperty)
   for (const owner of [config.root, nitro]) {
     const routeRulesProperty = owner && findProperty(owner, "routeRules")
     if (!routeRulesProperty) continue
-    const routeRules = staticOptionsObject(routeRulesProperty.value)
-    if (!routeRules) throw unsupported("The routeRules are not a static object.", routeRulesProperty)
+    const routeRules = unwrapExpression(routeRulesProperty.value)
+    if (!staticOptionsObject(routeRules)) unsupported("The routeRules are not a static object.", routeRulesProperty)
+    if (routeRules.type !== "ObjectExpression") continue
     let removed = 0
     const removals: Node[] = []
     for (const entry of routeRules.properties) {
       if (entry.type !== "ObjectProperty") continue
       const pattern = keyName(entry.key, entry.computed)
+      if (pattern === undefined) continue
       const rule = staticOptionsObject(entry.value)
-      if (!rule) throw unsupported("The route rule is not a static object.", entry)
+      if (!rule) {
+        unsupported("The route rule is not a static object.", entry)
+        continue
+      }
       const auth = findProperty(rule, "auth")
       if (!auth) continue
       if (!pattern || !/^\/(?:[\w.-]+(?:\/[\w.-]+)*(?:\/\*\*)?)?$/.test(pattern) || pattern.split("/").some(part => part === "." || part === "..")) {
-        throw unsupported(`Found an unsupported auth path: ${pattern}.`, entry)
+        unsupported(`Found an unsupported auth path: ${pattern}.`, entry)
+        continue
       }
       const { meta, user, dropped } = pageMeta(config.code, auth.value, style)
-      if (!meta || dropped.length) throw unsupported(`Found an unsupported auth rule for ${pattern}.`, auth)
+      if (!meta || dropped.length) {
+        unsupported(`Found an unsupported auth rule for ${pattern}.`, auth)
+        continue
+      }
       const value = staticOptionsObject(auth.value)
       const redirect = value && findProperty(value, "redirectTo")
       const redirectTo = redirect && literalValue(redirect.value)
       if (redirect && typeof redirectTo !== "string") {
-        throw unsupported(`Use a literal redirectTo for ${pattern}.`, redirect)
+        unsupported(`Use a literal redirectTo for ${pattern}.`, redirect)
+        continue
       }
       if (rule.properties.length === 1) {
         removals.push(entry)
@@ -167,9 +119,13 @@ function readRouteRules(layer: LayerConfig, plan: ConfigPlan): AuthRouteRule[] {
       const literal = literalValue(auth.value)
       const isPublic = literal === false
       if (server && !user && !isPublic) {
-        throw unsupported(`ViteHub cannot move the guest-only API rule for ${pattern}.`, auth)
+        unsupported(`ViteHub cannot move the guest-only API rule for ${pattern}.`, auth)
+        continue
       }
-      if (server && redirect) throw unsupported(`The API rule for ${pattern} sets a redirect.`, auth)
+      if (server && redirect) {
+        unsupported(`The API rule for ${pattern} sets a redirect.`, auth)
+        continue
+      }
       const mode = quoteString(user ? "user" : "guest", style)
       const pageValue = typeof redirectTo === "string"
         ? `{ only: ${mode}, redirectTo: ${quoteString(redirectTo, style)} }`
@@ -236,6 +192,7 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
 
   // Module options.
   const redirects: { signIn?: string, afterSignIn?: string } = {}
+  let database = false
   for (const layer of layers) {
     const file = posix.join(layer.dir, layer.config.fileName)
     for (const property of layer.config.root.properties) {
@@ -254,15 +211,17 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
     if (["srcDir", "serverDir", "dir", "hooks"].some(key => findProperty(layer.config.root, key))) {
       block(`${file}: The codemod cannot verify Auth discovery with custom Nuxt directories or hooks. Migrate the Auth config by hand.`)
     }
-    const vitehub = findProperty(layer.config.root, "vitehub")
-    if (vitehub && !staticOptionsObject(vitehub.value)) block(`${file}: Use a static vitehub options object so the codemod can check whether Auth is enabled.`)
-    const auth = attempt(() => findViteHubOption(layer.config, "auth"))
+    const auth = attempt(() => {
+      const option = findViteHubOption(layer.config, "auth")
+      if (layer.dir === ".") database = hasDatabase(layer.config)
+      return option
+    })
     if (auth && literalValue(auth.value) !== true) {
       block(staticOptionsObject(auth.value)
         ? `${file}:${line(auth)}: The vitehub.auth options object is no longer supported. Merge its settings into server/auth.ts by hand.`
         : `${file}:${line(auth)}: Auth is disabled or computed in vitehub.auth. Enable it explicitly before migrating.`)
     }
-    for (const { object, property } of attempt(() => moduleOptions(layer)) ?? []) {
+    for (const { object, property } of moduleOptions(layer, block)) {
       if (property) plans.get(layer)!.removals.push(property)
       for (const option of object.properties) {
         if (option.type !== "ObjectProperty") continue
@@ -291,7 +250,7 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
   }
 
   // Route rules.
-  const rules = layers.flatMap(layer => attempt(() => readRouteRules(layer, plans.get(layer)!)) ?? [])
+  const rules = layers.flatMap(layer => readRouteRules(layer, plans.get(layer)!, block))
   for (const [index, rule] of rules.entries()) {
     for (const other of rules.slice(index + 1)) {
       const [broad, narrow] = pathMatches(rule.pattern, other.pattern.replace(/\/\*\*$/, "")) ? [rule, other] : [other, rule]
@@ -336,7 +295,6 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
   }
 
   // Auth Definitions.
-  const database = hasDatabase(rootConfig)
   const targetScripts = "{ts,mts,cts,js,mjs,cjs}"
   for (const layer of layers) {
     const patterns = [`server/auth.${targetScripts}`]
@@ -406,6 +364,10 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
 
   for (const layer of layers) {
     if (!layer.readonly) continue
+    if (layer.dir === ".") {
+      block(`${layer.config.fileName}: The app config also resolves as a package layer. Migrate Auth by hand.`)
+      continue
+    }
     const files = edits.filter(edit => edit.path.startsWith(`${layer.dir}/`)).map(edit => edit.path)
     if (plans.get(layer)!.removals.length || layer.listsModule) files.unshift(posix.join(layer.dir, layer.config.fileName))
     if (files.length) block(`${layer.dir}: This layer holds Auth settings or code that the migration changes (${[...new Set(files)].join(", ")}), and the codemod does not edit a layer that extends names by package. Migrate Auth in that layer first, or migrate Auth by hand.`)
@@ -417,6 +379,7 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
   let host: string | undefined
   let hostNote: string | undefined
   for (const layer of layers) {
+    if (layer.readonly) continue
     const { config } = layer
     const plan = plans.get(layer)!
     const editor = new ConfigEditor(config)

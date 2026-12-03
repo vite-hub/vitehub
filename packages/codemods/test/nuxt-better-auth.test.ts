@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { runInNewContext } from "node:vm"
@@ -267,6 +267,50 @@ describe("nuxt-better-auth", () => {
     await expect(runCodemod("nuxt-better-auth", { cwd })).rejects.toThrow(message)
     expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toBe(config)
     expect(await readFile(join(cwd, "node_modules/@acme/ui-layer", file), "utf8")).toBe(source)
+  })
+
+  it.each(["@acme/ui-layer", "@acme/ui-layer/custom"])("checks the exact export for %s instead of main or a neighboring config", async (source) => {
+    const cwd = await createApp({
+      "nuxt.config.ts": `export default defineNuxtConfig({ extends: ['${source}'], modules: ['@nuxtjs/better-auth'] })`,
+      "server/auth.config.ts": serverConfig,
+      ...packageLayer({
+        "package.json": JSON.stringify({ main: "./nuxt.config.ts", exports: { ".": "./published/custom.mjs", "./custom": "./published/custom.mjs" } }),
+        "published/nuxt.config.ts": "export default defineNuxtConfig({})",
+        "published/custom.mjs": "export default defineNuxtConfig({ routeRules: { '/api/reports': { auth: 'user' } } })",
+      }),
+    })
+    await expect(runCodemod("nuxt-better-auth", { cwd, dryRun: true })).rejects.toThrow("published/custom.mjs)")
+  })
+
+  it("keeps an automatically discovered layer read-only when it is also a package", async () => {
+    const config = "export default defineNuxtConfig({ modules: ['@nuxtjs/better-auth'] })"
+    const cwd = await createApp({
+      "nuxt.config.ts": "export default defineNuxtConfig({ extends: ['@acme/ui-layer'] })",
+      "server/auth.config.ts": serverConfig,
+      "layers/ui/package.json": JSON.stringify({ name: "@acme/ui-layer", main: "./nuxt.config.ts" }),
+      "layers/ui/nuxt.config.ts": config,
+    })
+    await mkdir(join(cwd, "node_modules/@acme"), { recursive: true })
+    await symlink(join(cwd, "layers/ui"), join(cwd, "node_modules/@acme/ui-layer"), "junction")
+    await expect(runCodemod("nuxt-better-auth", { cwd })).rejects.toThrow("does not edit a layer that extends names by package")
+    expect(await readFile(join(cwd, "layers/ui/nuxt.config.ts"), "utf8")).toBe(config)
+  })
+
+  it("reports independent blockers in options and route rules", async () => {
+    const cwd = await createApp({
+      "nuxt.config.ts": `export default defineNuxtConfig({
+        extends: ['@acme/missing'],
+        modules: [['@nuxtjs/better-auth', options]],
+        vitehub: options,
+        auth: { clientOnly: true },
+        routeRules: { '/api/one': { auth: 'guest' }, '/api/two': { auth: 'guest' } },
+        nitro: { routeRules: { '/api/three': { auth: 'guest' } } },
+      })`,
+      "server/auth.config.ts": serverConfig,
+    })
+    const error = await runCodemod("nuxt-better-auth", { cwd }).catch((error: Error) => error.message)
+    expect(error).toContain("The codemod found 7 blockers and changed nothing:")
+    for (const blocker of ["@acme/missing", "literal module options", "sets vitehub options", "clientOnly", "/api/one", "/api/two", "/api/three"]) expect(error).toContain(blocker)
   })
 
   it("names every blocker in one run", async () => {

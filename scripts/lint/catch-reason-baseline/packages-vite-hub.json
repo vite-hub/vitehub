@@ -1,0 +1,12 @@
+{
+  "packages/vite-hub/src/console/project.ts": 1,
+  "packages/vite-hub/src/console/runtime/client/chunk-recovery.ts": 1,
+  "packages/vite-hub/src/console/runtime/client/project-session.ts": 2,
+  "packages/vite-hub/src/console/runtime/client/sidebar.ts": 1,
+  "packages/vite-hub/src/console/runtime/components/console-account-home.vue": 1,
+  "packages/vite-hub/src/console/runtime/components/console-setup.vue": 1,
+  "packages/vite-hub/src/console/runtime/components/console-wrap.ts": 2,
+  "packages/vite-hub/src/console/runtime/components/invocation/internal/payload-text.ts": 2,
+  "packages/vite-hub/src/console/runtime/sections.ts": 1,
+  "packages/vite-hub/src/page/content.ts": 2
+}

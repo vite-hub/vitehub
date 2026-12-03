@@ -1251,6 +1251,9 @@ importers:
       evlog:
         specifier: ^2.37.1
         version: 2.37.1(09005e46834d211317660ffcb02793a8)
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       forges:
         specifier: 'catalog:'
         version: 0.4.1
@@ -1849,6 +1852,9 @@ importers:
       diff:
         specifier: catalog:runtime
         version: 9.0.0
+      exsolve:
+        specifier: catalog:unjs
+        version: 1.2.0
       jiti:
         specifier: catalog:unjs
         version: 2.7.0
