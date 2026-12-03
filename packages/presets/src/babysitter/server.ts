@@ -3433,7 +3433,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             // A blocker named without a push is not progress. New bot feedback can wake
             // the same head again, so the budget bounds these passes.
             recorded = await pullRequestInbox.finish(inboxClaim, { text: resultText, progress: { kind: "no-progress" },
-              wait: await externalWait(inboxClaim.snapshot, passResult.wait.wake, passResult.wait.reason) });
+              wait: { ...await externalWait(inboxClaim.snapshot, passResult.wait.wake, passResult.wait.reason), headSha: pullRequest.headRefOid } });
           } else if (disposition === "park" && current?.pr?.head?.sha === pullRequest.headRefOid && (hasPendingChecks(inboxClaim.snapshot, waitPolicy)
             || !rejectedAssessment && (passResult?.wait?.kind === "checks" && passResult.wait.headSha === pullRequest.headRefOid || passResult?.waitForChecksHead === pullRequest.headRefOid))) {
             // A reproduced external gate waits on this head until its evidence changes.
