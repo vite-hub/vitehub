@@ -31,7 +31,6 @@ afterEach(async () => {
 /** Observations as the journal records them: the stream events go through the Agent stream tracer. */
 async function traced(events: StreamEvent[]) {
   const traceLog = createTraceEventLog({ content: "content" })
-  // SAFETY: Stream tracing only reads the context store and runtime trace fields.
   const tracer = createAgentStreamEventTracer({ context: createAgentInvocationContextStore(), runtime: { traceLog } } as AgentTraceContext)
   for (const event of events) await tracer.write(event)
   await tracer.flush()
@@ -87,7 +86,6 @@ async function run(args: string[]) {
   const stdout = stream()
   const stderr = stream()
   const fetch = vi.fn()
-  // SAFETY: The mock only proves that a journal file read sends no request.
   const exitCode = await runAgentInvocationsCli(args, { env: {}, stderr, stdout }, { fetch: fetch as unknown as typeof globalThis.fetch })
   return { exitCode, stderr: stderr.output(), stdout: stdout.output() }
 }

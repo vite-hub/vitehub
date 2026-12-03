@@ -33,11 +33,9 @@ function telegramAdapter() {
     editMessage: vi.fn(async (threadId: string, messageId: string, message: unknown) => ({ id: messageId, raw: { message }, threadId })),
     fetchMessages: vi.fn(async () => ({ messages: [] })),
     handleWebhook: vi.fn(async (request: Request, webhookOptions?: WebhookOptions) => {
-      // SAFETY: The test sends the Telegram update shape that this fake reads.
       const body = await request.json() as { message?: { chat: { id: number }, message_id: number, text: string } }
       if (!body.message || !chat) return Response.json({ ok: true })
       const message = telegramMessage(body.message.message_id, body.message.chat.id, body.message.text)
-      // SAFETY: The fake implements the adapter methods that ChatInstance calls.
       chat.processMessage(adapter as unknown as Adapter, message.threadId, message, webhookOptions).catch(() => undefined)
       return Response.json({ ok: true })
     }),
@@ -100,7 +98,6 @@ async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prom
   const agent = defineAgent({
     capabilities: [
       defineChatCapability({
-        // SAFETY: The fake implements the Adapter methods that the chat route calls.
         platforms: { telegram: () => adapter as unknown as Adapter },
         webhooks: { telegram: {} },
       }),
@@ -121,7 +118,6 @@ async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prom
     name: "support",
     runtime: options.workflow ? agentWorkflow("support") : false,
   })
-  // SAFETY: The test Agent supplies the route contract through defineAgent.
   const handler = createChannelWebhookRouteHandler(agent as never)
   await state.connect()
   const stops: (() => Promise<void>)[] = []

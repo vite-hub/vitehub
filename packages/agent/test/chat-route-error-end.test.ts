@@ -37,13 +37,11 @@ function failingSseResponse(): Response {
 describe("Agent chat route errors", () => {
   it("ends the response after it sends the error frame", async () => {
     const handler = createChannelChatRouteHandler(
-      // SAFETY: The minimal Agent definition exercises only the route's UI message stream.
       defineAgent({ capabilities: [defineChatCapability()], driver: { run: () => (async function* () {
         yield { error: agentDiagnostics.AGENT_R1016({ connection: "chatgpt", problem: "sign-in" }), type: "error" }
       })() } }) as never,
     )
     const body = JSON.stringify({ id: "chat-1", messages: [{ id: "message-1", parts: [{ text: "hello", type: "text" }], role: "user" }] })
-    // SAFETY: agentName is the only route option this test needs.
     const response = await handler(new Request("https://example.com/_vitehub/agents/support/chat", { body, headers: { "content-type": "application/json" }, method: "POST" }), { agentName: "support" } as never)
 
     const text = await response.text()
@@ -56,10 +54,8 @@ describe("Agent chat route errors", () => {
     const failing = async () => { throw agentDiagnostics.AGENT_R1016({ connection: "chatgpt", problem: "sign-in" }) }
     const model = { specificationVersion: "v4" as const, provider: "chatgpt", modelId: "gpt-5.5", supportedUrls: {}, doGenerate: failing, doStream: failing }
     const handler = createChannelChatRouteHandler(
-      // SAFETY: The minimal Agent definition exercises only the route's UI message stream.
       defineAgent({ capabilities: [defineChatCapability()], driver: { model } }) as never,
     )
-    // SAFETY: agentName is the only route option this test needs.
     const response = await handler(new Request("https://example.com/_vitehub/agents/support/chat", { body: chatBody, headers: { "content-type": "application/json" }, method: "POST" }), { agentName: "support" } as never)
     expect(await response.text()).toContain('"errorText":"AGENT_R1016: The ChatGPT Connection cannot provide plan access (sign-in)."')
   })
@@ -85,13 +81,11 @@ describe("Agent chat route errors", () => {
 
   it("names the ChatGPT gateway diagnostic when it fails before the stream starts", async () => {
     const handler = createChannelChatRouteHandler(
-      // SAFETY: The minimal Agent definition exercises only the route's error response.
       defineAgent({ capabilities: [defineChatCapability()], driver: { run: () => {
         throw agentDiagnostics.AGENT_R1016({ connection: "chatgpt", problem: "sign-in" })
       } } }) as never,
     )
     const body = JSON.stringify({ id: "chat-1", messages: [{ id: "message-1", parts: [{ text: "hello", type: "text" }], role: "user" }] })
-    // SAFETY: agentName is the only route option this test needs.
     const response = await handler(new Request("https://example.com/_vitehub/agents/support/chat", { body, headers: { "content-type": "application/json" }, method: "POST" }), { agentName: "support" } as never)
 
     expect(response.status).toBe(503)
@@ -104,10 +98,8 @@ describe("Agent chat route errors", () => {
   it("reports a failure after a tool output that contains an error object", async () => {
     const deliveryLog = vi.spyOn(console, "info").mockImplementation(() => {})
     const handler = createChannelChatRouteHandler(
-      // SAFETY: The minimal Agent definition exercises only the route's UI message stream.
       defineAgent({ capabilities: [defineChatCapability()], driver: { run: () => failingSseResponse() } }) as never,
     )
-    // SAFETY: agentName is the only route option this test needs.
     const response = await handler(new Request("https://example.com/_vitehub/agents/support/chat", { body: chatBody, headers: { "content-type": "application/json" }, method: "POST" }), { agentName: "support" } as never)
 
     const text = await response.text()

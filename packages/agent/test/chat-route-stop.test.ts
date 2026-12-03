@@ -87,12 +87,10 @@ async function serveLikeSrvx(handler: ReturnType<typeof createChannelChatRouteHa
     for await (const chunk of incoming) chunks.push(chunk as Buffer)
     const request = new Request(new URL(incoming.url!, "http://127.0.0.1"), {
       ...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
-      // SAFETY: Node's incoming headers are strings or string arrays, which Headers accepts after the test sends plain headers.
       headers: incoming.headers as Record<string, string>,
       method: incoming.method,
       signal: abort.signal,
     })
-    // SAFETY: agentName is the only route option this test needs.
     const response = await handler(request, { agentName: "support" } as never)
     outgoing.writeHead(response.status, Object.fromEntries(response.headers))
     if (!response.body) return outgoing.end()
@@ -127,7 +125,6 @@ describe("Agent chat route Stop", () => {
     vi.stubGlobal("window", {})
     const { agent, model, sent, signals } = emailAgent()
     const api = await serveLikeSrvx(createChannelChatRouteHandler(
-      // SAFETY: The minimal Agent definition exercises only the route.
       agent as never,
       scope ? { resumable: { owner: () => "user-1", scope } } : {},
     ))
@@ -150,7 +147,6 @@ describe("Agent chat route Stop", () => {
     vi.stubGlobal("window", {})
     const { agent, sent } = emailAgent()
     const handler = createChannelChatRouteHandler(
-      // SAFETY: The minimal Agent definition exercises only the route.
       agent as never,
       { resumable: { owner: () => "user-1", scope: "process" } },
     )
@@ -182,7 +178,6 @@ describe("Agent chat route Stop", () => {
   it("stops a run without resumable when the client disconnects", async () => {
     const { agent, sent, signals } = emailAgent()
     const api = await serveLikeSrvx(createChannelChatRouteHandler(
-      // SAFETY: The minimal Agent definition exercises only the route.
       agent as never,
     ))
     const disconnect = new AbortController()
