@@ -13,7 +13,16 @@ describe("markKit0CasedUniqueNames", () => {
       { entityType: "indexes", table: "users", name: "users_emailAddress_unique", nameExplicit: true, columns: ["email_address"] },
     ] }
 
-    expect(markKit0CasedUniqueNames(snapshot)).toBe(2)
+    expect(markKit0CasedUniqueNames(snapshot)).toEqual(["users_emailAddress_unique", "users_display_name_unique"])
     expect(snapshot.ddl.map(entity => entity.nameExplicit)).toEqual([false, false, true, true, true])
+  })
+
+  it("matches a table name with underscores, as in polar_order_polarId_unique", () => {
+    const snapshot = { ddl: [
+      { entityType: "uniques", table: "polar_order", name: "polar_order_polarId_unique", nameExplicit: true, columns: ["polar_id"] },
+      { entityType: "uniques", table: "polar_order", name: "polar_order_checkoutID_unique", nameExplicit: true, columns: ["checkout_id"] },
+    ] }
+
+    expect(markKit0CasedUniqueNames(snapshot)).toEqual(["polar_order_polarId_unique", "polar_order_checkoutID_unique"])
   })
 })
