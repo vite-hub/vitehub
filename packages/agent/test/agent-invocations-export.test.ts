@@ -51,7 +51,6 @@ function appConsole(records: Summary[], observations: Record<string, Observation
     // The Console has no status filter, so the CLI filters the records.
     return operationRpcResponse(init?.body, { ok: true, value: { invocations: records } })
   })
-  // SAFETY: The mock implements the fetch call shape that the CLI uses.
   return { details, fetch: fetch as unknown as typeof globalThis.fetch }
 }
 
@@ -169,7 +168,6 @@ describe("vitehub agent invocations export", () => {
       if (operation === "invocations.get") return operationRpcResponse(init?.body, { ok: true, value: { invocation: summary(input.id, { status: input.id === "a" ? "running" : "cancelled" }), observations: [] } })
       return operationRpcResponse(init?.body, { ok: true, value: pages.shift() })
     })
-    // SAFETY: The mock implements the fetch call shape that the CLI uses.
     const result = await run(["export", "--url", app], fetch as unknown as typeof globalThis.fetch)
 
     expect(lines(result.stdout).map(line => line.id)).toEqual(["a", "b"])
@@ -185,7 +183,6 @@ describe("vitehub agent invocations export", () => {
     [["export", "ainv_1"], "Unexpected argument: ainv_1."],
   ])("rejects %j", async (args, message) => {
     const fetch = vi.fn()
-    // SAFETY: The mock is never called; the arguments fail first.
     const result = await run(args, fetch as unknown as typeof globalThis.fetch)
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain(message)

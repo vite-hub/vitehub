@@ -104,7 +104,6 @@ async function harness(kind: typeof kinds[number], options: ForgejoChannelOption
     name: `review-${kind}`, channels: { [kind]: channel }, driver: { run },
     capabilities: [defineCapability({ id: "status", prepare(context) { context.delivery.effect({ kind: "status", payload: { state: "success" } }) } })],
   })
-  // SAFETY: The route owns this Agent runtime boundary, as in the existing webhook route fixtures.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const send = async (delivery: Request) => {
     const tasks: Promise<unknown>[] = []
@@ -453,7 +452,6 @@ describe("Forge Channels through the webhook route", { timeout: 20_000 }, () => 
     const provider = await forgeProvider({ forge: "gitlab", baseUrl: baseUrl.gitlab, token: "token", fetch: fixture.fetch as typeof fetch })
     const effects = forgeDeliveryEffects({ provider: async () => provider, target: () => ({ forge: "gitlab", instance: provider.instance, repository: repository.gitlab, number: 42 }), statusContext: "Agent", reactions: "content" })
     if (typeof effects.review !== "function") throw new Error("Missing review effect.")
-    // SAFETY: These fixtures supply all callback fields that the review effect uses.
     const context = (payload: unknown) => ({ effect: { kind: "review", payload }, input: { context: {} } }) as AgentChannelDeliveryEffectContext
     await effects.review(context({ body: "Looks good", event: "APPROVE" }))
     expect(fixture.calls.filter(call => call.method === "POST").map(call => [call.url, call.body])).toEqual([
