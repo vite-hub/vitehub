@@ -20,6 +20,7 @@ pnpm vitehub database migrate
 - Run both from the Database project root, also when Nuxt uses `app/`. The CLI finds Drizzle Kit in your dependencies or in `vite-hub`.
 - URLs and tokens can be literals or runtime env declarations. Remote libSQL uses the Turso dialect.
 - `generate` and `--dry-run` never create the database file.
+- When a Definition declares tables and its folder has no migrations, `migrate` and `reset` change nothing and fail with `DATABASE_MIGRATIONS_MISSING`. Run `generate` first.
 - A Drizzle Kit 0.x folder needs [`vitehub database up`](#upgrade-to-drizzle-10) once. A ledger row that would get two folder names stops the upgrade. Repair it on a copy first.
 
 `--dry-run` prints the pending SQL. `migrate` refuses data loss with `DATABASE_MIGRATION_DATA_LOSS`, and `--dry-run` exits with code 1. Data loss is `DROP TABLE`, `DROP SCHEMA`, a column drop, `TRUNCATE`, `DELETE` without `WHERE`, or a SQLite rebuild that does not copy every column of the previous snapshot.
