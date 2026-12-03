@@ -230,7 +230,8 @@ function readPostgresServerOptions(env: NodeJS.ProcessEnv) {
 
 /** Opens a postgres.js client for the CLI with `connection.url` or the PG* variables, like the generated Kit config. */
 export function connectPostgres(target: { url?: string }, projectRoot: string, env: NodeJS.ProcessEnv): postgres.Sql {
-  const connect = requireProjectDriver("postgres", projectRoot) as typeof postgres
+  const commonJsOrEsmNamespace = requireProjectDriver("postgres", projectRoot) as typeof postgres | { default: typeof postgres }
+  const connect = typeof commonJsOrEsmNamespace === "function" ? commonJsOrEsmNamespace : commonJsOrEsmNamespace.default
   const options = { ...readPostgresServerOptions(env), connect_timeout: 10, max: 1, onnotice: () => {} }
   return target.url ? connect(target.url, options) : connect(options)
 }
