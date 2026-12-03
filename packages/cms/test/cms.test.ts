@@ -247,7 +247,6 @@ describe("hubCms()", () => {
   const presetContent = "import { defineContent } from 'vite-hub/content'\nimport cms from 'vite-hub/cms'\nexport default defineContent({ extends: cms })\n"
 
   function resolvedConfig(root: string, plugins: Array<{ name: string, api?: unknown }>): ResolvedConfig {
-    // SAFETY: configResolved reads only the root and plugin names and APIs.
     return { plugins, root } as unknown as ResolvedConfig
   }
   const blobPlugin = (blob: unknown) => ({ name: "@vite-hub/blob/vite", api: { getConfig: () => ({ blob }) } })
@@ -483,9 +482,7 @@ describe("the cms preset on the GitHub store", () => {
     await expect(readFile(join(root, ".vitehub/content/workspace.mjs"), "utf8")).resolves.toContain("driver: \"github\"")
     expect(await plugin.vitehub.databases({ projectRoot: root, root, rootDir: root })).toEqual([{ database: "default", definition: { export: "contentSessionsSchema", module: "@vite-hub/content/database" }, name: "content-sessions", reason: "Stores presence and edit leases of Content documents." }])
     const configResolved = plugin.configResolved as (config: ResolvedConfig) => Promise<void>
-    // SAFETY: configResolved reads only the root and plugin names.
     await expect(configResolved({ root, plugins: [{ name: "@vite-hub/workspace/vite" }, { name: "@vite-hub/database/vite" }] } as unknown as ResolvedConfig)).resolves.toBeUndefined()
-    // SAFETY: configResolved reads only the root and plugin names.
     await expect(configResolved({ root, plugins: [{ name: "@vite-hub/database/vite" }] } as unknown as ResolvedConfig)).rejects.toThrow("it needs workspace enabled")
   })
 })

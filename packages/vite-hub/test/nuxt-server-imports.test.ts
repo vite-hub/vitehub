@@ -8,7 +8,6 @@ import { describe, expect, it, vi } from "vitest"
 import { resolveViteHubServerImports, viteHubServerImports, type ViteHubServerImportFeature } from "../src/nuxt-server-imports.ts"
 import { linkFixtureModules } from "./content-preview-fixture.ts"
 
-// SAFETY: `Object.keys` widens the keys of the const table to string.
 const features = Object.keys(viteHubServerImports) as ViteHubServerImportFeature[]
 const names = Object.values(viteHubServerImports).flatMap(sources => Object.values(sources).flat())
 

@@ -591,7 +591,6 @@ describe("Workflow dev registry", () => {
     }
     const configureServer = plugin.configureServer
     if (typeof configureServer !== "function") throw new TypeError("Expected the hubWorkflow configureServer hook.")
-    // SAFETY: The hook reads only `config.logger`, the active server environment module graph and hot channel, and `watcher`.
     await configureServer.call({} as never, server as never)
 
     const report = join(projectRoot, "server/workflows/report.ts")

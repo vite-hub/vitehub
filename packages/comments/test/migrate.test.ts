@@ -53,7 +53,6 @@ async function liveDatabase() {
   // The scope handed out number 5 before its thread went away.
   await client.execute("INSERT INTO vitehub_comment_scope_counters (scope, last_number) VALUES ('pages', 5), ('drop:42', 1)")
   await client.execute("INSERT INTO vitehub_comment_forge (id, thread_id, repository, pull_request, remote_id, updated_at) VALUES ('c1', 't1', 'acme/site', 7, '99', 100)")
-  // SAFETY: libSQL implements the batch contract of the Database runtime.
   return { client, db: drizzle({ client }) as unknown as CommentsDatabase }
 }
 
@@ -171,7 +170,6 @@ describe("migrateComments", () => {
       "CREATE TABLE vitehub_comment_counters (scope text PRIMARY KEY NOT NULL, next integer NOT NULL);",
       "INSERT INTO vitehub_comment_threads VALUES ('t', 'site', 1, 'page', '/', '{\"kind\":\"page\"}', 'open', NULL, NULL, 'ada', 'Ada', NULL, NULL, 1, 1);",
     ].join("\n"))
-    // SAFETY: libSQL implements the batch contract of the Database runtime.
     const db = drizzle({ client }) as unknown as CommentsDatabase
     expect(await commentsSchemaState(db)).toEqual({ state: "outdated", missing: ["metadata", "context", "revision", "request_id"] })
     expect((await migrateComments(db)).from).toBe("outdated")
@@ -186,7 +184,6 @@ describe("migrateComments", () => {
   it("leaves an empty Database to the tables of the build", async () => {
     const client = createClient({ url: ":memory:" })
     clients.push(client)
-    // SAFETY: libSQL implements the batch contract of the Database runtime.
     const db = drizzle({ client }) as unknown as CommentsDatabase
     expect(await migrateComments(db)).toEqual({ from: "empty", statements: [] })
     expect((await client.execute("SELECT name FROM sqlite_master")).rows).toEqual([])
@@ -239,7 +236,6 @@ describe("the custom migration of a ViteHub Database", () => {
     for (const folder of ["20261103111846_comments_one_model", "20261109045320_comments_request_id"]) {
       await client.executeMultiple(migration(folder).replaceAll("--> statement-breakpoint", ""))
     }
-    // SAFETY: libSQL implements the batch contract of the Database runtime.
     const db = drizzle({ client }) as unknown as CommentsDatabase
     expect((await commentsSchemaState(db)).state).toBe("current")
     const comments = defineComments()

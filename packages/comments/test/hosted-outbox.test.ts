@@ -25,7 +25,6 @@ function projectFrame() {
     async call(method: EmbedMethod, input: unknown) {
       if (!project.online) throw commentsUnansweredError(0)
       if (method === "create") project.creates.push((input as { body: string }).body)
-      // SAFETY: the test sends only the methods of the overlay transport, with their inputs.
       const value: unknown = await (memory[method as "create"] as (input: unknown) => Promise<unknown>)(input)
       return { id: 0, ok: true, value, people: [] }
     },

@@ -44,7 +44,6 @@ type Hooks = {
 
 function server(definition: Partial<RealtimeDefinition>, options?: RealtimeHandlerOptions) {
   const { adapter } = createMemoryAdapter({ "guides/welcome.md": { body: "Welcome" } })
-  // SAFETY: Each test passes the access fields that a Definition needs.
   const docs = { document: adapter, ...definition } as RealtimeDefinition
   const handler = createRealtimeHandler({ docs: async () => ({ default: docs }) } as never, options)
   return (path: string, init: { origin?: string, log?: ReturnType<typeof requestLogger>, method?: string, body?: ArrayBuffer } = {}) => {

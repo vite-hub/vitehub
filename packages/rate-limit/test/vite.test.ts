@@ -15,12 +15,11 @@ afterEach(async () => {
 })
 
 function runBuildEnd(plugin: ReturnType<typeof hubRateLimit>): void {
-  // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: hubRateLimit owns this callable Vite lifecycle hook in the focused test.
+  // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
   ;(plugin.buildEnd as unknown as () => void)()
 }
 
 async function runBuildStart(plugin: ReturnType<typeof hubRateLimit>): Promise<void> {
-  // SAFETY: This focused test invokes Rate Limit's buildStart hook without a Rollup context; it does not use one.
   await (plugin.buildStart as () => Promise<void>)()
 }
 
@@ -179,7 +178,6 @@ describe("hubRateLimit", () => {
   it("rejects the former provider key instead of picking the host driver", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-provider-key-"))
     roots.push(root)
-    // SAFETY: An app config without types still passes the former key.
     const plugin = hubRateLimit({ provider: "kv" } as never)
     const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" }) => void
 

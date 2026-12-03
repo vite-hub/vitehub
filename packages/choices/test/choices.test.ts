@@ -344,7 +344,6 @@ describe("defineChoices() errors", () => {
     { name: "aliases that are not a list of text", options: [{ aliases: "a", label: "A", value: 1 }] },
   ])("returns DECISIONS_R0002 when an options function returns $name", async ({ options }) => {
     const { ask, gateway } = spiedGateway()
-    // SAFETY: The test sends malformed options from a dynamic source, past the types.
     const choices = defineChoices({ gateway, groups: { all: { label: "All", options: async () => options as never } } })
     const [error, selection] = await choices.resolve("a")
     expect(error?.code).toBe("DECISIONS_R0002")

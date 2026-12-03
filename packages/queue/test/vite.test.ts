@@ -23,7 +23,7 @@ afterEach(async () => {
 })
 
 async function runBuildEnd(plugin: ReturnType<typeof hubQueue>) {
-  // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- SAFETY: hubQueue owns this callable Vite lifecycle hook in the focused test.
+  // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
   await (plugin.buildEnd as unknown as () => void | Promise<void>)()
 }
 
@@ -954,7 +954,6 @@ describe("hubQueue", () => {
     await (plugin.configResolved as (config: unknown) => Promise<void>)(config as never)
     await (plugin.configResolved as (config: unknown) => Promise<void>)(config as never)
 
-    // SAFETY: hubQueue writes Nitro handler records with string handler paths and routes.
     const handlers = Reflect.get(config.nitro, "handlers") as Array<{ handler: string, meta?: object, route?: string }>
     const consumers = handlers.filter(handler => handler.route?.startsWith("/api/vitehub/queues/vercel/"))
     expect(consumers.map(handler => handler.route).sort()).toEqual(["/api/vitehub/queues/vercel/emails/digest", "/api/vitehub/queues/vercel/welcome"])
