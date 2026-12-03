@@ -1,4 +1,4 @@
-import { resolve } from "node:path"
+import { resolve, sep } from "node:path"
 
 import { browserTarget } from "@vite-hub/internal/package-exports"
 import { defineConfig } from "vite"
@@ -10,7 +10,7 @@ import { overlayAliases, standaloneStyles, standaloneUI } from "./overlay.aliase
 const root = import.meta.dirname
 
 const packages = resolve(root, "..")
-const entryPackages = ["comments", "internal", "ui"].map(name => resolve(packages, name))
+const entryPackages = ["comments", "internal", "ui"].map(name => resolve(packages, name).split(sep).join("/"))
 
 function lazyDiagnostics(): Plugin {
   return {
