@@ -17,9 +17,9 @@ function mountButton(props: CopyButtonProps & Listeners, slots: Record<string, (
 }
 
 const announcement = () => document.querySelector("[data-slot=live-announcer]");
-/** The Lucide icon that the button shows, such as `copy`, `check`, or `loader-circle`. */
+/** The Lucide icon that the button shows, such as `copy`, `check`, or `loader-circle`. The old icon stays while it leaves. */
 const icon = (wrapper: ReturnType<typeof mountButton>) =>
-  wrapper.get("[data-slot=copy-button-icon]").classes().find((name) => name.startsWith("lucide-"))?.slice("lucide-".length);
+  wrapper.findAll("[data-slot=copy-button-icon]").at(-1)?.classes().find((name) => name.startsWith("lucide-"))?.slice("lucide-".length);
 
 afterEach(() => {
   vi.useRealTimers();
