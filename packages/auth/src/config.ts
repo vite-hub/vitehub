@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
-import { dirname, resolve } from "node:path"
+import { basename, dirname, relative, resolve } from "node:path"
 
 import { defaultExportExpression, objectProperties, scanModule, staticString, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
 
@@ -7,7 +7,7 @@ import type { CallExpression, Expression, Node, ObjectExpression, ScannedModule 
 
 import { assertAuthPages } from "./access-pages.ts"
 import { accessRouteSyntaxError } from "./application-path.ts"
-import { discoverAuthAbilities, discoverProjectAuthDefinition } from "./discovery.ts"
+import { discoverAuthAbilities, discoverLayerAuthDefinitions, discoverProjectAuthDefinition } from "./discovery.ts"
 import { normalizeAuthBasePath } from "./shared.ts"
 
 import type {
@@ -28,6 +28,19 @@ interface DefinitionObjectBody {
   authDatabase: ReadonlySet<string>
   /** The plugins of `AuthSchemaPlugin` that the Definition module and the local modules it imports call. */
   plugins: AuthSchemaPlugin[]
+  pluginFields: PluginSchemaFields[]
+}
+
+interface PluginSchemaFields {
+  plugin: string
+  file: string
+  fields: Array<{ model: string, field: string }>
+}
+
+type LayerRootsByAlias = Readonly<Record<string, string>>
+
+function readLayerRootsByAlias(serverDirs: readonly string[] = []): LayerRootsByAlias {
+  return Object.fromEntries(serverDirs.slice(1).map(serverDir => [`#layers/${basename(dirname(serverDir))}`, dirname(serverDir)]))
 }
 
 const authDatabaseModules: ReadonlySet<string> = new Set(["@vite-hub/auth/database", "vite-hub/auth/database"])
@@ -113,9 +126,13 @@ function addBoundNames(pattern: Node, names: string[]): void {
   })
 }
 
-function readModuleBindings(module: ScannedModule): ModuleBindings {
+function readModuleBindings(module: ScannedModule, layers: LayerRootsByAlias): ModuleBindings {
   const bindings: ModuleBindings = { declarations: new Map(), imports: new Map(), exports: new Map(), exportAll: [], exportAllFactories: [], pluginFactories: new Map(), pluginNamespaces: new Map() }
-  const localFile = (specifier: string) => specifier.startsWith("./") || specifier.startsWith("../") ? resolveLocalModule(module.file, specifier) : undefined
+  const localFile = (specifier: string) => {
+    if (specifier.startsWith("./") || specifier.startsWith("../")) return resolveLocalModule(module.file, specifier)
+    const alias = Object.keys(layers).find(name => specifier.startsWith(`${name}/`))
+    return alias ? resolveLocalModule(module.file, resolve(layers[alias]!, specifier.slice(alias.length + 1))) : undefined
+  }
   const declare = (name: string, node: Node) => bindings.declarations.set(name, [...bindings.declarations.get(name) ?? [], node])
   const readDeclaration = (declaration: Node, exported: boolean) => {
     const names: string[] = []
@@ -184,9 +201,10 @@ function readModuleBindings(module: ScannedModule): ModuleBindings {
  * local modules it imports. The whole module counts for the Definition. In an imported module, only the exports that
  * the importer uses count, with the declarations and imports that they use.
  */
-function readModuleNeeds(module: ScannedModule, needs: ModuleNeeds, exportedFactory: (file: string, name: string) => AuthSchemaPlugin | undefined): { plugins: AuthSchemaPlugin[], imports: Array<[string, ModuleNeeds]> } {
-  const bindings = readModuleBindings(module)
+function readModuleNeeds(module: ScannedModule, needs: ModuleNeeds, layers: LayerRootsByAlias, exportedFactory: (file: string, name: string) => AuthSchemaPlugin | undefined): { plugins: AuthSchemaPlugin[], pluginFields: PluginSchemaFields[], imports: Array<[string, ModuleNeeds]> } {
+  const bindings = readModuleBindings(module, layers)
   const plugins = new Set<AuthSchemaPlugin>()
+  const pluginFields: PluginSchemaFields[] = []
   const imports: Array<[string, ModuleNeeds]> = []
   const need = (file: string, imported: string) => imports.push([file, new Set([imported])])
   const needImport = ({ file, imported }: { file: string, imported: string }) => imported === "*" ? imports.push([file, "all"]) : need(file, imported)
@@ -207,6 +225,8 @@ function readModuleNeeds(module: ScannedModule, needs: ModuleNeeds, exportedFact
     if (child.type === "ImportDeclaration") return false
     const plugin = child.type === "CallExpression" ? calledFactory(child.callee as Node) : undefined
     if (plugin) plugins.add(plugin)
+    const written = child.type === "ObjectExpression" ? readPluginSchemaFields(child, module.file) : undefined
+    if (written) pluginFields.push(written)
     if (child.type !== "Identifier") return
     if (parent?.type === "MemberExpression") {
       if (parent.property === child && !parent.computed) return
@@ -226,7 +246,7 @@ function readModuleNeeds(module: ScannedModule, needs: ModuleNeeds, exportedFact
     collectCalls(module.program, references)
     for (const [name, imported] of bindings.imports) if (references.has(name)) needImport(imported)
     for (const target of bindings.exports.values()) if ("file" in target) needImport(target)
-    return { plugins: [...plugins], imports }
+    return { plugins: [...plugins], pluginFields, imports }
   }
   const locals: string[] = []
   for (const name of needs) {
@@ -245,15 +265,28 @@ function readModuleNeeds(module: ScannedModule, needs: ModuleNeeds, exportedFact
     for (const declaration of bindings.declarations.get(local) ?? []) collectCalls(declaration, references)
     for (const reference of references) if (bindings.declarations.has(reference) || bindings.imports.has(reference)) locals.push(reference)
   }
-  return { plugins: [...plugins], imports }
+  return { plugins: [...plugins], pluginFields, imports }
+}
+
+function readPluginSchemaFields(object: ObjectExpression, file: string): PluginSchemaFields | undefined {
+  const plugin = staticString(readObjectPropertyValue(object, "id"))
+  const objectAt = (body: ObjectExpression | undefined, key: string) => {
+    const value = readObjectPropertyValue(body, key)
+    return objectLiteral(value && unwrapExpression(value))
+  }
+  const schema = objectAt(object, "schema")
+  if (!plugin || !schema) return
+  const fields = readObjectEntries(schema).flatMap(({ key: model }) => readObjectEntries(objectAt(objectAt(schema, model), "fields")).map(({ key: field }) => ({ model, field })))
+  return { plugin, file, fields }
 }
 
 /**
  * The plugins of `AuthSchemaPlugin` that the Definition module calls, and that the local modules it imports call in
  * the exports it uses, such as `stripe()` in `src/server/auth-plugins.ts` that returns the plugins of `server/auth.ts`.
  */
-function readDefinitionSchemaPlugins(definition: ScannedModule): AuthSchemaPlugin[] {
+function readDefinitionSchemaPlugins(definition: ScannedModule, layers: LayerRootsByAlias): Pick<DefinitionObjectBody, "plugins" | "pluginFields"> {
   const plugins = new Set<AuthSchemaPlugin>()
+  const pluginFields: PluginSchemaFields[] = []
   const modules = new Map<string, ScannedModule>([[definition.file, definition]])
   const moduleOf = (file: string): ScannedModule => {
     let module = modules.get(file)
@@ -266,7 +299,7 @@ function readDefinitionSchemaPlugins(definition: ScannedModule): AuthSchemaPlugi
     if (seen.has(key)) return undefined
     seen.add(key)
     let bindings = bindingsByFile.get(file)
-    if (!bindings) bindingsByFile.set(file, bindings = readModuleBindings(moduleOf(file)))
+    if (!bindings) bindingsByFile.set(file, bindings = readModuleBindings(moduleOf(file), layers))
     const target = bindings.exports.get(name)
     if (target && "plugin" in target) return target.plugin
     if (target && "file" in target) return exportedFactory(target.file, target.imported, seen)
@@ -291,11 +324,12 @@ function readDefinitionSchemaPlugins(definition: ScannedModule): AuthSchemaPlugi
     const fresh: ModuleNeeds = needs === "all" ? "all" : new Set([...needs].filter(name => !previous?.has(name)))
     if (fresh !== "all" && !fresh.size) continue
     done.set(file, fresh === "all" ? "all" : new Set([...previous ?? [], ...fresh]))
-    const result = readModuleNeeds(moduleOf(file), fresh, exportedFactory)
+    const result = readModuleNeeds(moduleOf(file), fresh, layers, exportedFactory)
     for (const plugin of result.plugins) plugins.add(plugin)
+    pluginFields.push(...result.pluginFields)
     queue.push(...result.imports)
   }
-  return [...plugins].sort()
+  return { plugins: [...plugins].sort(), pluginFields }
 }
 
 const authFieldTypes: ReadonlySet<string> = new Set(["boolean", "date", "json", "number", "number[]", "string", "string[]"])
@@ -399,7 +433,7 @@ function exportedDefineAuthCall(module: ScannedModule): CallExpression | undefin
   return call?.type === "CallExpression" && call.callee.type === "Identifier" && call.callee.name === "defineAuth" ? call : undefined
 }
 
-function readDefinitionObjectBody(file: string): DefinitionObjectBody | undefined {
+function readDefinitionObjectBody(file: string, layers: LayerRootsByAlias): DefinitionObjectBody | undefined {
   const module = scanModule(readFileSync(file, "utf8"), file)
   const authDatabase = readAuthDatabaseImports(module)
   const call = exportedDefineAuthCall(module)
@@ -407,18 +441,18 @@ function readDefinitionObjectBody(file: string): DefinitionObjectBody | undefine
   const argument = call.arguments[0]
   if (argument === undefined || argument.type === "SpreadElement") return
   const options = unwrapExpression(argument)
-  const plugins = readDefinitionSchemaPlugins(module)
+  const schemaPlugins = readDefinitionSchemaPlugins(module, layers)
   if (hasObjectProperty(objectLiteral(options) ?? readReturnedObject(options), "runtime")) {
     throw authErrorDiagnostics.AUTH_C0039({ message: "`defineAuth()` no longer takes `runtime`. Pass one callback that returns all options, so no option replaces another." })
   }
   if (options.type === "ObjectExpression") {
     assertAuthDatabasePlacement(options, options, authDatabase)
-    return { authDatabase, body: options, callback: false, plugins }
+    return { authDatabase, body: options, callback: false, ...schemaPlugins }
   }
   const returned = readReturnedObject(options)
   assertAuthDatabasePlacement(options, returned, authDatabase)
   assertOneReturnWithPages(options)
-  return returned === undefined ? undefined : { authDatabase, body: returned, callback: true, plugins }
+  return returned === undefined ? undefined : { authDatabase, body: returned, callback: true, ...schemaPlugins }
 }
 
 /** Owned tables must have the same target in every request and in the build-time contribution. */
@@ -671,8 +705,8 @@ function readAuthDatabaseCall(body: ObjectExpression | undefined, authDatabase: 
  * The Database that gets the Better Auth tables (the name that `authDatabase()` receives, `"default"` without one), and
  * the plugins and additional fields that add tables and columns.
  */
-function readAuthTablesConfig(definition: DefinitionObjectBody): ResolvedAuthViteConfig["tables"] {
-  const { authDatabase, body, plugins } = definition
+function readAuthTablesConfig(definition: DefinitionObjectBody, rootDir: string): ResolvedAuthViteConfig["tables"] {
+  const { authDatabase, body, plugins, pluginFields } = definition
   const call = readAuthDatabaseCall(body, authDatabase)
   if (!call) return false
   const [argument, ...rest] = call.arguments
@@ -682,10 +716,28 @@ function readAuthTablesConfig(definition: DefinitionObjectBody): ResolvedAuthVit
   }
   const additionalFields = readAuthAdditionalFields(body)
   const schema: AuthSchemaOptions = { ...(plugins.length ? { plugins } : {}), ...(additionalFields ? { additionalFields } : {}) }
-  if (!plugins.length && !additionalFields) return { database: name }
   // Report a field that a plugin or a core table already has with another type now, not when the schema loads.
-  resolveAuthTableSpecs(schema)
-  return { database: name, schema }
+  const specs = resolveAuthTableSpecs(schema)
+  for (const { plugin, file, fields } of pluginFields) {
+    const missing = fields.filter(({ model, field }) => Object.hasOwn(specs, model) && !Object.hasOwn(specs[model]!.fields, field)).map(({ model, field }) => `${model}.${field}`)
+    if (missing.length) throw authErrorDiagnostics.AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA({ plugin, file: relative(rootDir, file), fields: missing })
+  }
+  return plugins.length || additionalFields ? { database: name, schema } : { database: name }
+}
+
+function assertAppKeepsLayerTables(app: { handler: string, tables: ResolvedAuthViteConfig["tables"] }, rootDir: string, serverDirs: readonly string[] | undefined, layers: LayerRootsByAlias): void {
+  const appSpecs = (database: string) => app.tables && app.tables.database === database ? resolveAuthTableSpecs(app.tables.schema) : {}
+  for (const layer of discoverLayerAuthDefinitions(serverDirs)) {
+    if (layer.handler === app.handler) continue
+    const definition = readDefinitionObjectBody(layer.handler, layers)
+    const tables = definition && readAuthTablesConfig({ ...definition, pluginFields: [] }, rootDir)
+    if (!tables) continue
+    const kept = appSpecs(tables.database)
+    const dropped = Object.entries(resolveAuthTableSpecs(tables.schema)).flatMap(([model, spec]) => Object.hasOwn(kept, model)
+      ? Object.keys(spec.fields).filter(field => !Object.hasOwn(kept[model]!.fields, field)).map(field => `${model}.${field}`)
+      : [model])
+    if (dropped.length) throw authErrorDiagnostics.AUTH_LAYER_DEFINITION_REPLACED({ app: relative(rootDir, app.handler), layer: relative(rootDir, layer.handler), dropped })
+  }
 }
 
 /** Reports `true`, `false`, or an object literal with only `keys`: the removed placement forms, which create no storage. */
@@ -734,7 +786,8 @@ export function resolveAuthViteConfig(
   const { definition } = found
   rootDir = found.rootDir
 
-  const definitionObject = readDefinitionObjectBody(definition.handler)
+  const layers = readLayerRootsByAlias(discovery.serverDirs)
+  const definitionObject = readDefinitionObjectBody(definition.handler, layers)
   if (typeof definitionObject === "undefined") {
     throw authErrorDiagnostics.AUTH_C0019({ message: "`defineAuth()` options must be an inline object literal." })
   }
@@ -746,6 +799,9 @@ export function resolveAuthViteConfig(
   const abilities = discoverAuthAbilities(rootDir, { serverDirs: discovery.serverDirs?.slice() })
   const publicRoutes = readAuthAccessPublicConfig(body)
   const components = readAuthComponentsConfig(body)
+  const projectRoot = discovery.projectRoot ?? rootDir
+  const tables = readAuthTablesConfig(definitionObject, projectRoot)
+  assertAppKeepsLayerTables({ handler: definition.handler, tables }, projectRoot, discovery.serverDirs, layers)
   return {
     ...(abilities ? { abilities } : {}),
     access: {
@@ -759,7 +815,7 @@ export function resolveAuthViteConfig(
     definition,
     rootDir,
     route: readAuthRouteConfig(body),
-    tables: readAuthTablesConfig(definitionObject),
+    tables,
     ...(!definitionObject.callback && !["database", "preset"].some(key => hasObjectProperty(body, key)) ? { implicitMemory: true as const } : {}),
   }
 }

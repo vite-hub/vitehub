@@ -147,7 +147,13 @@ layers/
 The app wins over its layers:
 
 - An Auth Definition in the app replaces the layer ones. Two layers with an
-  Auth Definition fail discovery until the app defines one.
+  Auth Definition fail discovery until the app defines one. The app
+  Definition must keep the plugins and the fields that add tables and columns
+  in a layer Definition, or the build fails with
+  `AUTH_LAYER_DEFINITION_REPLACED`.
+- Auth loads one `app/auth.client.ts`. Without an app file, one layer can
+  supply it. A layer file that Auth would not load fails the build with
+  `AUTH_LAYER_CLIENT_IGNORED`.
 - Database Definitions with the same name merge into one database. See
   [Tables from Nuxt layers](/docs/database/layers-and-packages#tables-from-nuxt-layers).
 - Other Definitions keep one identity per name. Two layers, or a layer and the

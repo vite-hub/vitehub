@@ -529,7 +529,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       resolved = config
       serverEnv = hasServerEnvIntegration(config)
       const runtimeConfig = refreshRuntimeConfig()
-      clientFile = options === false ? undefined : discoverAuthClient(config.root)
+      clientFile = options === false ? undefined : discoverAuthClient(config.root, { serverDirs })
       await refreshAuthGeneratedFiles(resolveViteHubProjectRoot(config.root), runtimeConfig, { client: clientFile, importBase, serverEnv })
     },
     configureServer(server) {
