@@ -69,7 +69,9 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
+const testHostLogin = "repair-bot";
+
+async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; verifyHostIdentity?: boolean; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
   const number = preset.number ?? 12;
   // Other open PRs by number, with their mergeable state.
   const others = new Map<number, string>();
@@ -297,7 +299,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     }
   });
   const github: GitHubHost = {
-    identity: () => "repair-bot",
+    identity: () => testHostLogin,
     forge: async () => provider,
     channel: (options) => {
       const channel = githubChannel({ ...options, app: { token: async (_context, scope) => (await github.access(scope)).token } });
@@ -343,7 +345,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
       },
     })] as never,
     // SAFETY: tests pass invalid merge values on purpose to cover runtime validation.
-    options: { filter: { labels: { allow: ["repair"] } }, merge: (preset.merge ?? (autoMerge ? "auto" : false)) as false, ...(preset.driver ? { driver: preset.driver as "codex" } : {}), ...(preset.mentionAllowlist ? { mentionAllowlist: preset.mentionAllowlist } : {}), ...(placement ? { placement } : {}), ...preset.options },
+    options: { filter: { labels: { allow: ["repair"] } }, merge: (preset.merge ?? (autoMerge ? "auto" : false)) as false, ...(preset.driver ? { driver: preset.driver as "codex" } : {}), ...(preset.mentionAllowlist ? { mentionAllowlist: preset.mentionAllowlist } : {}), ...(placement ? { placement } : {}), ...(preset.verifyHostIdentity ? { status: { comment: false, checkRun: false } } : {}), ...preset.options },
     ...(preset.sandbox ? { sandbox: { runtime: "trusted-host" as const, requires: ["sh"], ...(preset.sandboxCheckout ? { checkout: { remote: "https://github.com/acme/other.git", ref: "main", sha: "d".repeat(40) } } : {}) } } : {}),
     driver: codexDriver({ ...(preset.sandbox || preset.placement ? { providerSettings: { binaryPath: "/bin/true" } } : {}), ...(preset.workerCapacity ? { capacity: preset.workerCapacity } : {}), env: { GH_TOKEN: "must-not-leak", OPENAI_API_KEY: "provider-only", ...preset.driverEnv } }),
   }), "Preserve the documented API contract.");
@@ -354,7 +356,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     inboxPath: preset.inboxPath ?? join(root, "inbox.sqlite"),
     repositories: preset.repositories ?? ["acme/app"],
     concurrency: preset.concurrency ?? 1,
-    activityAuthors: preset.activityBarrier ? ["repair-bot"] : ["vitehub-agent"],
+    activityAuthors: preset.activityBarrier || preset.verifyHostIdentity ? [testHostLogin] : ["vitehub-agent"],
     admission: preset.admission,
     error: errors,
     event: events,
@@ -2344,11 +2346,12 @@ describe("Babysitter preset runtime", () => {
   });
 
   it.each([
-    ["the pass's own edit", "vite-hub[bot]", "Own body", false],
-    ["another person's edit", "developer", "Maintainer body", true],
-    ["another person matching the pending edit", "developer", "Own body", true],
-  ] as const)("ends the pass after a description edit only when it is not %s", async (_name, login, edited, ends) => {
-    const f = await fixture(false, false, { merge: false, operationCount: 2, operationInputs: [{ body: "Own body" }, { title: "Fix value now" }],
+    ["the pass's own edit", testHostLogin, "Bot", "Own body", false],
+    ["another person's edit", "developer", "User", "Maintainer body", true],
+    ["another person matching the pending edit", "developer", "User", "Own body", true],
+    ["an unverified bot matching the pending edit", "other[bot]", "Bot", "Own body", true],
+  ] as const)("ends the pass after a description edit only when it is not %s", async (_name, login, type, edited, ends) => {
+    const f = await fixture(false, false, { merge: false, verifyHostIdentity: true, operationCount: 2, operationInputs: [{ body: "Own body" }, { title: "Fix value now" }],
       ...ends ? { expectedOperationErrorAt: 1 } : {} });
     f.choose("updatePullRequest");
     const command = f.command.getMockImplementation()!;
@@ -2356,7 +2359,7 @@ describe("Babysitter preset runtime", () => {
       const result = await command(args, request);
       if (args.includes("PATCH") && args.includes("body=Own body")) {
         await f.runtime.inbox.ingest(`edited-${login}`, "pull_request", { repository: { full_name: "acme/app" }, action: "edited",
-          sender: { login, type: login.endsWith("[bot]") ? "Bot" : "User" }, changes: { body: { from: f.pr().body } }, pull_request: { ...f.pr(), body: edited } });
+          sender: { login, type }, changes: { body: { from: f.pr().body } }, pull_request: { ...f.pr(), body: edited } });
       }
       return result;
     });
@@ -2373,7 +2376,7 @@ describe("Babysitter preset runtime", () => {
   });
 
   it("refuses the next write when a maintainer restores the first of two descriptions", async () => {
-    const f = await fixture(false, false, { merge: false, operationCount: 3, expectedOperationErrorAt: 2,
+    const f = await fixture(false, false, { merge: false, verifyHostIdentity: true, operationCount: 3, expectedOperationErrorAt: 2,
       operationInputs: [{ body: "First body" }, { body: "Second body" }, { title: "Fix value now" }] });
     f.choose("updatePullRequest");
     const command = f.command.getMockImplementation()!;
@@ -2382,9 +2385,9 @@ describe("Babysitter preset runtime", () => {
     });
     f.command.mockImplementation(async (args, request) => {
       const result = await command(args, request);
-      if (args.includes("PATCH") && args.includes("body=First body")) await edit("First body", "vite-hub[bot]", "Bot");
+      if (args.includes("PATCH") && args.includes("body=First body")) await edit("First body", testHostLogin, "Bot");
       if (args.includes("PATCH") && args.includes("body=Second body")) {
-        await edit("Second body", "vite-hub[bot]", "Bot");
+        await edit("Second body", testHostLogin, "Bot");
         await edit("First body", "developer", "User");
       }
       return result;
