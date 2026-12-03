@@ -485,18 +485,7 @@ async function runReset(args: string[], context: ViteHubCliContext, getConfig: R
     return fail(`\`vitehub database migrate\` does not apply migrations to the deployed D1 database of a binding. Run \`vitehub database drop --remote\`, then \`wrangler d1 migrations apply ${database.cloudflare?.databaseName ?? "<database>"} --remote\`.`)
   }
   // Read the migrations before the drop, so a missing or broken migrations folder does not leave an empty database.
-  if (!await writeMissingMigrationsDiagnostics(resolved.config, [database], context, getAlias?.())) return 1
-  const { readMigrations } = await import("./internal/migration-journal.ts")
-  try {
-    readMigrations(resolve(projectRoot, database.migrationsDir), database.name, { flat: isD1Http(database) })
-  }
-  catch (error) {
-    if (isRuntimeDiagnostic(error)) {
-      context.stderr.write(`${formatRuntimeDiagnosticError(error)}\n`)
-      return 1
-    }
-    return fail(`Its migrations cannot be read, so nothing was dropped. ${error instanceof Error ? error.message : String(error)}`, error)
-  }
+  if (!await checkMigrationFiles(resolved.config, [database], context, getAlias?.(), "reset")) return 1
   const dropped = await dropTables("reset", parsed, resolved, context, io)
   if (dropped !== 0) return dropped
   // The tables are gone, so a migration that drops a column or deletes rows loses nothing.
@@ -652,7 +641,7 @@ async function runDrizzleKit(
 
   if (feature === "migrate") {
     const env = context.env ?? process.env
-    if (config && !await writeMissingMigrationsDiagnostics(config, runs.flatMap(run => run.database ?? []), context, getAlias?.())) return 1
+    if (config && !await checkMigrationFiles(config, runs.flatMap(run => run.database ?? []), context, getAlias?.(), "migrate")) return 1
     const pgliteDatabases = runs.flatMap(({ database }) =>
       database?.dialect === "postgresql" && runsOnPglite(database.driver, resolveConfigValue(database.connection?.url, env), env) ? [database] : [],
     )
@@ -676,21 +665,6 @@ async function runDrizzleKit(
   }
   const dryRun = feature === "migrate" && args.includes("--dry-run")
   const allowDataLoss = args.includes("--allow-data-loss")
-  if (feature === "migrate" && allowDataLoss && !dryRun) {
-    // Bypassing the data-loss check still requires complete migration files, as Kit 0.x did.
-    const { readMigrations } = await import("./internal/migration-journal.ts")
-    for (const { database } of runs) {
-      if (!database) continue
-      try {
-        readMigrations(resolve(projectRoot, database.migrationsDir), database.name, { flat: isD1Http(database) })
-      }
-      catch (error) {
-        const problem = error instanceof Error ? error.message : String(error)
-        context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem }))}\n`)
-        return 1
-      }
-    }
-  }
   // Databases that already have every migration of their journal. Drizzle Kit would start only to apply nothing.
   const upToDate = new Map<ResolvedDrizzleDatabaseConfig, MigrationPlan>()
   if (feature === "migrate" && (dryRun || !allowDataLoss)) {
@@ -823,9 +797,7 @@ function listOldLayoutFolders(config: ResolvedDBViteConfig) {
   return [...folders].map(([dir, folder]) => ({ ...folder, dir }))
 }
 
-async function listTablesWithoutMigrations(config: ResolvedDBViteConfig, database: ResolvedDrizzleDatabaseConfig, alias: Record<string, string> | undefined): Promise<string[]> {
-  const entries = await readdir(resolve(config.rootDir, database.migrationsDir), { withFileTypes: true }).catch(() => [])
-  if (entries.some(entry => entry.isDirectory() || (isD1Http(database) && entry.name.endsWith(".sql")))) return []
+async function listDeclaredTables(config: ResolvedDBViteConfig, database: ResolvedDrizzleDatabaseConfig, alias: Record<string, string> | undefined): Promise<string[]> {
   const { loadContributedDatabaseSchema, loadDefinitionSchemas } = await import("./internal/schema-tables.ts")
   const options = { alias, onFallback: () => {} }
   const schemas = await Promise.all([
@@ -835,12 +807,32 @@ async function listTablesWithoutMigrations(config: ResolvedDBViteConfig, databas
   return [...new Set(schemas.flat().flatMap(schema => schema.tableNames))]
 }
 
-async function writeMissingMigrationsDiagnostics(config: ResolvedDBViteConfig, databases: ResolvedDrizzleDatabaseConfig[], context: ViteHubCliContext, alias: Record<string, string> | undefined): Promise<boolean> {
+async function checkMigrationFiles(config: ResolvedDBViteConfig, databases: ResolvedDrizzleDatabaseConfig[], context: ViteHubCliContext, alias: Record<string, string> | undefined, command: "migrate" | "reset"): Promise<boolean> {
+  const { readMigrations } = await import("./internal/migration-journal.ts")
   let complete = true
   for (const database of databases) {
-    const tables = await listTablesWithoutMigrations(config, database, alias)
+    const dir = resolve(config.rootDir, database.migrationsDir)
+    try {
+      const flat = isD1Http(database)
+      const entries = readMigrations(dir, database.name, { flat })
+      if (flat) {
+        const { listD1Migrations } = await import("./internal/d1-migrations.ts")
+        if (listD1Migrations(dir).length) continue
+      }
+      else if (entries.length) continue
+    }
+    catch (cause) {
+      const problem = cause instanceof Error ? cause.message : String(cause)
+      const diagnostic = isRuntimeDiagnostic(cause) ? cause : command === "reset"
+        ? databaseErrorDiagnostics.DATABASE_DROP_FAILED({ cause, command, database: database.name, problem: `Its migrations cannot be read, so nothing was dropped. ${problem}` })
+        : databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ cause, database: database.name, problem })
+      context.stderr.write(`${formatRuntimeDiagnosticError(diagnostic)}\n`)
+      complete = false
+      continue
+    }
+    const tables = await listDeclaredTables(config, database, alias)
     if (!tables.length) continue
-    context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_MIGRATIONS_MISSING({ database: database.name, dir: resolve(config.rootDir, database.migrationsDir), tables }))}\n`)
+    context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_MIGRATIONS_MISSING({ database: database.name, dir, tables }))}\n`)
     complete = false
   }
   return complete

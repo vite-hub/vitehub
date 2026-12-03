@@ -128,12 +128,17 @@ describe.each(["sqlite", "postgresql"] as const)("vitehub database reset on %s",
     expect(await project.query("SELECT title FROM notes")).toEqual([])
   }, 120_000)
 
-  it("drops nothing when the Definition declares tables and no migration exists", async () => {
+  it.each([false, true])("drops nothing when the Definition declares tables and no migration exists (unrelated folder: %s)", async (unrelatedFolder) => {
     const project = await createProject(dialect)
     await expect(project.run("generate", ["--name", "init"])).resolves.toMatchObject({ exitCode: 0 })
     await expect(project.run("migrate")).resolves.toMatchObject({ exitCode: 0 })
     await project.query("INSERT INTO notes (id, title) VALUES (1, 'Groceries')")
     await rm(project.database.migrationsDir, { recursive: true })
+    if (unrelatedFolder) {
+      const fixtures = join(project.database.migrationsDir, "fixtures")
+      await mkdir(fixtures, { recursive: true })
+      await writeFile(join(fixtures, ".gitkeep"), "")
+    }
 
     const reset = await project.run("reset", ["--yes"])
     expect(reset).toMatchObject({ exitCode: 1, stdout: "" })

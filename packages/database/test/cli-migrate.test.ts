@@ -1013,7 +1013,12 @@ describe("vitehub database migrate", () => {
         expect(missing.stderr).toContain(`${project.database.migrationsDir} has no migrations`)
         expect(missing.stderr).toContain("\n  - notes")
         expect(missing.stderr).toContain("Run `vitehub database generate`")
-        await mkdir(project.database.migrationsDir, { recursive: true })
+        if (args.includes("--dry-run")) {
+          const unrelated = join(project.database.migrationsDir, project.database.cloudflare?.http ? "0000_init.sql" : "fixtures")
+          await mkdir(unrelated, { recursive: true })
+          await writeFile(join(unrelated, ".gitkeep"), "")
+        }
+        else await mkdir(project.database.migrationsDir, { recursive: true })
       }
     }
     finally {
