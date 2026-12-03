@@ -18,9 +18,10 @@ export function consoleScriptSource(scriptUrl: string): { base: string, consoleO
 /**
  * The Console path of the Content document that a page shows, from the `data-content-field` values of its elements, such
  * as `/content/posts/hello`. A page that shows one document gets it. A page that shows several, such as a post in a layout
- * with a settings singleton, gets the one document with an id. Otherwise `/`, the project overview.
+ * with a settings singleton, gets the one document with an id, unless `requireSingle` is set. Otherwise `/`, the
+ * project overview.
  */
-export function consoleDocumentPath(fields: readonly string[]): string {
+export function consoleDocumentPath(fields: readonly string[], { requireSingle = false } = {}): string {
   const documents = new Map<string, { collection: string, id?: string }>()
   for (const value of fields) {
     const address = parseContentField(value)
@@ -28,7 +29,7 @@ export function consoleDocumentPath(fields: readonly string[]): string {
   }
   const all = [...documents.values()]
   const withId = all.filter(document => document.id !== undefined)
-  const document = all.length === 1 ? all[0] : withId.length === 1 ? withId[0] : undefined
+  const document = all.length === 1 ? all[0] : !requireSingle && withId.length === 1 ? withId[0] : undefined
   if (!document) return "/"
   const segments = [document.collection, ...document.id?.split("/") ?? []]
   return `/content/${segments.map(encodeURIComponent).join("/")}`

@@ -2161,7 +2161,18 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return result
     }
 
-    return { name, single, compiled, comarkSchema, collection, entries, idFor, locales, localeOf, parseEntry, parseText, pathFor, routes: single ? undefined : routes, sessionCollection }
+    async function resolveFrame(path: string): Promise<ContentResolved | undefined> {
+      const target = framed({})
+      if (!target || single) return
+      const document = await frameDraft(target)
+      if (!document) return
+      const url = definition.url === undefined ? defaultRoute(document.id) : document.url
+      if (typeof url === "string" && normalizeRoute(url) === path) {
+        return { collection: name, id: document.id, ...localeKey(document.locale) }
+      }
+    }
+
+    return { name, single, compiled, comarkSchema, collection, entries, idFor, locales, localeOf, parseEntry, parseText, pathFor, resolveFrame, routes: single ? undefined : routes, sessionCollection }
   }
 
   for (const [name, definition] of Object.entries(options.collections)) {
@@ -2472,6 +2483,11 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   async function resolve(path: string, resolveOptions: ContentResolveOptions = {}): Promise<ContentResolved | null> {
     if (String(path) !== path) throw contentErrorDiagnostics.CONTENT_RESOLVE_PATH_INVALID()
     const target = normalizeRoute(path)
+    const frame = resolveOptions.ref === undefined ? previewFrame() : undefined
+    if (frame) {
+      const match = await collections.get(frame.collection)?.resolveFrame(target)
+      if (match) return match
+    }
     const state = await refState(assertRef(resolveOptions.ref, defaultRef()))
     if (!state.opened) return null
     const opened = state.opened

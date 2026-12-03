@@ -1,6 +1,9 @@
 /** The query that turns the page tools on for a page. `?vitehub=<tool id>` also opens that tool. */
 export const viteHubPageToolsQuery = "vitehub"
 
+/** The id of the Content page tool. A page link with `?vitehub=content` opens the tool and shows the draft of the page. */
+export const contentPageToolId = "content"
+
 /**
  * Query parameters of links into a tool, such as `?comment=3` of Comments. Like `?vitehub`, they load the page tools,
  * so a person who follows a link sees what it points at. The tool with that `param` opens.
