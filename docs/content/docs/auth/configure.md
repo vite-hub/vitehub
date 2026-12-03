@@ -463,7 +463,7 @@ export default defineHandler(async (event) => {
 })
 ```
 
-`authSqliteSchema` and `authPostgresSchema` from `vite-hub/auth/schema` have only the core tables. Use them for foreign keys to `user` or `organization`, not to read your fields.
+`authSqliteSchema` and `authPostgresSchema` from `vite-hub/auth/schema` are the same tables, with the same columns. Use them where you build your own tables and relations.
 
 - Write `additionalFields` inline, with a literal `type` and literal `required`, `unique`, `index`, and `bigint`. A list of values, such as `['en', 'es']`, is a text column. Otherwise Auth fails with `AUTH_C0055`. On a new table, `required: true` makes the column `NOT NULL`. On an existing SQLite table, the generated types keep the snapshot's nullability and defaults, and a new required field without a default stays nullable so old rows still work.
 - Auth adds the tables of these plugins when `server/auth.ts` imports and calls them: `admin()`, `twoFactor()`, `username()`, `anonymous()`, `phoneNumber()`, and `lastLoginMethod()` from `better-auth/plugins`, `apiKey()` from `@better-auth/api-key`, and `stripe()` from `@better-auth/stripe`. Auth also finds them in the exports that `server/auth.ts` imports with a relative path, such as `authPlugins()` from `../src/server/auth-plugins.ts`, and in the code those exports use. Import each plugin by name, such as `import { admin } from "better-auth/plugins"`, or as a namespace from its package. Auth does not read a default import of a plugin, a namespace that a local file re-exports, aliases such as `~/`, or the code of other packages.
@@ -490,6 +490,39 @@ export default defineDatabase({ schema: { budget } })
 Then run `vitehub database generate`. On SQLite, libSQL, and Cloudflare D1, Auth reads its tables from the latest migration and keeps what SQLite changes only with a table rebuild: column defaults, unique keys and indexes, and foreign keys. The migration then adds columns, tables, and indexes. A rebuild drops the old table, and D1 deletes the rows of each table that references it with `ON DELETE CASCADE`. A column that Auth adds to an existing table is nullable, because SQLite adds a `NOT NULL` column only with a default. `vitehub database migrate` refuses a migration that rebuilds a table that other tables reference with an `ON DELETE` action.
 
 The tables of `authSqliteSchema` and `authPostgresSchema` are typed, so queries on them and foreign keys to them type-check.
+
+### Relate your tables to the Auth tables
+
+Import the Auth tables from `vite-hub/auth/schema`, and pass them to Drizzle's `defineRelationsPart()` with your own tables. With `authDatabase()`, the import gives the tables that Auth adds to the Database, with the columns of your plugins and `additionalFields`. A Nuxt layer writes the same code in its own Database Definition.
+
+```ts [server/databases/default.ts]
+import { defineRelationsPart } from 'drizzle-orm'
+import { pgTable, serial, text } from 'drizzle-orm/pg-core'
+import { authPostgresSchema } from 'vite-hub/auth/schema'
+import { defineDatabase } from 'vite-hub/database'
+
+const { user } = authPostgresSchema
+
+export const order = pgTable('order', {
+  id: serial('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+})
+
+export default defineDatabase({
+  dialect: 'postgresql',
+  schema: { order },
+  relations: defineRelationsPart({ user, order }, r => ({
+    order: { user: r.one.user({ from: r.order.userId, to: r.user.id }) },
+    user: { orders: r.many.order() },
+  })),
+})
+```
+
+```ts [server/api/orders.get.ts] fragment
+const orders = await useDatabase('default').db.query.order.findMany({ with: { user: true } })
+```
+
+Each order has its `user`, with the plugin and additional columns such as `role` and `language`. Use `authSqliteSchema` for SQLite, libSQL, and Cloudflare D1. Keep the Auth tables out of `schema`: Auth adds them. A relation that holds another object for an Auth table, such as a table that you build with `createAuthPostgresSchema()`, fails with `DATABASE_INVALID_RELATIONS`.
 
 Better Auth's own adapters still work. To use another database, return one from the Definition callback.
 
