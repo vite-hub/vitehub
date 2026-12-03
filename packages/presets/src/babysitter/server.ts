@@ -1587,8 +1587,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
 
   async function cancelledRequiredCheck(snapshot: Snapshot, signal: AbortSignal) {
     if (checksStillRunning(snapshot, Date.now(), waitPolicy)) return false;
-    const failedRequired = new Set((await requiredCheckEvaluation(snapshot, signal))?.checks.filter(check => check.state === "failed").map(check => check.context));
-    return latestCheckSignals(snapshot).some(check => failedRequired.has(String(check.name)) && check.conclusion === "cancelled");
+    return (await requiredCheckEvaluation(snapshot, signal))?.checks.some(check => check.cancelled) ?? false;
   }
 
   async function hasRepairableActionsFailure(snapshot: Snapshot, signal: AbortSignal) {
@@ -1797,7 +1796,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     return new Set(snapshot.threads.filter(thread => thread.isResolved !== true).map(thread => String(thread.node_id ?? thread.id)).filter(id => held.has(id)));
   }
 
-  /** Wakes a parked PR only when its new events need a model pass or a direct merge. */
+  /** Retests deferred checks on a fixed base, or wakes a parked PR when its new events need work. */
   async function evaluateWaits(step: (name: string, subject?: string) => void, signal: AbortSignal) {
     signal.throwIfAborted();
     // Idle waits too: a parked stack child has no event, wake or retryAt that would list it.
@@ -1839,8 +1838,13 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       signal.throwIfAborted();
       const owner = { pullRequest: snapshot.number, repository: snapshot.repository };
       if (!reasons.length) {
+        const retested = merge.mode === "direct" && snapshot.wait?.defer === "checks"
+          && snapshot.pr?.state === "open" && snapshot.wait.headSha === snapshot.pr.head?.sha
+          && snapshot.generation > snapshot.handled
+          && await retestOnCurrentBase(snapshot, owner, checkSignal);
         await pullRequestInbox.acknowledgeWait(snapshot, signal);
-        schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: snapshot.pr?.head?.sha, avoided_invocation: true });
+        schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: snapshot.pr?.head?.sha, avoided_invocation: true,
+          ...retested && { reason: "retest-on-current-base" } });
       } else if (await pullRequestInbox.wake(snapshot, `evaluated:${snapshot.generation}:${snapshot.revision ?? 0}`, { signal })) {
         schedulerEvent("babysitter.wait.woken", { ...owner, head_sha: snapshot.pr?.head?.sha, reasons });
       }
