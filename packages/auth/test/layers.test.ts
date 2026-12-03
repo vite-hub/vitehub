@@ -3,10 +3,13 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
+import { resolveConfig } from "vite"
 
 import { resolveAuthViteConfig } from "../src/config.ts"
 import { discoverAuthClient } from "../src/discovery.ts"
+import hubAuthNuxt from "../src/nuxt.ts"
 import { resolveAuthTableSpecs } from "../src/table-specs.ts"
+import { AUTH_VITE_PLUGIN_NAME, type AuthVitePlugin } from "../src/vite.ts"
 
 const tempDirs: string[] = []
 
@@ -19,7 +22,9 @@ function createLayeredProject(layerNames: string[]) {
     writeFileSync(file, [...source, ""].join("\n"))
     return file
   }
-  return { rootDir, serverDirs: [join(rootDir, "server"), ...layerNames.map(name => join(rootDir, "layers", name, "server"))], write }
+  const layerAppDirs = layerNames.map(name => join(rootDir, "layers", name, "app"))
+  const layerAliases = Object.fromEntries(layerNames.map(name => [`#layers/${name}`, join(rootDir, "layers", name)]))
+  return { rootDir, serverDirs: [join(rootDir, "server"), ...layerNames.map(name => join(rootDir, "layers", name, "server"))], layerAppDirs, layerAliases, write }
 }
 
 const definition = (options: string[], imports: string[] = []) => [
@@ -94,7 +99,7 @@ describe("Auth Definitions of Nuxt layers", () => {
   })
 
   it("reads the plugins that the app imports through the #layers alias", () => {
-    const { rootDir, serverDirs, write } = createLayeredProject(["accounts", "billing"])
+    const { rootDir, serverDirs, layerAliases, write } = createLayeredProject(["accounts", "billing"])
     write("layers/accounts/server/plugins.ts", ["import { admin } from 'better-auth/plugins'", "export const accountPlugins = () => [admin()]"])
     write("layers/billing/server/plugins/index.ts", ["import { stripe } from '@better-auth/stripe'", "export const billingPlugins = () => [stripe({})]"])
     write("server/auth.ts", definition(["  plugins: [...accountPlugins(), ...billingPlugins()],"], [
@@ -102,7 +107,57 @@ describe("Auth Definitions of Nuxt layers", () => {
       "import { billingPlugins } from '#layers/billing/server/plugins'",
     ]))
 
-    expect(resolveAuthViteConfig(undefined, rootDir, { serverDirs })?.tables).toEqual({ database: "default", schema: { plugins: ["admin", "stripe"] } })
+    expect(resolveAuthViteConfig(undefined, rootDir, { serverDirs, layerAliases })?.tables).toEqual({ database: "default", schema: { plugins: ["admin", "stripe"] } })
+  })
+
+  it("keeps layer columns through the resolved alias when the server directory is nested", () => {
+    const { rootDir, write } = createLayeredProject(["accounts"])
+    const serverDirs = [join(rootDir, "server"), join(rootDir, "layers/accounts/backend/server")]
+    const layerAliases = { "#layers/identity": join(rootDir, "layers/accounts") }
+    const discovery = { serverDirs, layerAliases }
+    write("layers/accounts/backend/server/plugins.ts", ["export { admin } from 'better-auth/plugins'"])
+    write("layers/accounts/backend/server/auth.ts", definition(["  plugins: [admin()],"], ["import { admin } from './plugins'"]))
+    write("server/auth.ts", definition(["  plugins: [admin()],"], ["import { admin } from '#layers/identity/backend/server/plugins'"]))
+
+    expect(resolveAuthViteConfig(undefined, rootDir, discovery)?.tables?.schema?.plugins).toEqual(["admin"])
+  })
+
+  it("does not validate a custom plugin factory that the Definition does not register", () => {
+    const { rootDir, write } = createLayeredProject([])
+    write("server/auth.ts", definition(["  plugins: [],"], [
+      "const unused = () => ({ id: 'unused', schema: { user: { fields: { missing: { type: 'string' } } } } })",
+    ]))
+
+    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "default" })
+  })
+
+  it("validates a registered plugin's schema binding and resolves its field spread", () => {
+    const { rootDir, write } = createLayeredProject([])
+    const bindings = [
+      "const fields = { customerId: { type: 'string' } }",
+      "const schema = { user: { fields: { ...fields } } }",
+      "const billing = () => ({ id: 'billing', schema })",
+      "const plugins = [billing()]",
+    ]
+    write("server/auth.ts", definition(["  plugins,"], bindings))
+
+    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({
+      code: "AUTH_PLUGIN_FIELD_NOT_IN_SCHEMA",
+      why: expect.stringContaining("user.customerId"),
+    }))
+
+    write("server/auth.ts", definition(["  plugins,", "  user: { additionalFields: { customerId: { type: 'string' } } },"], bindings))
+    expect(resolveAuthViteConfig(undefined, rootDir)?.tables?.schema?.additionalFields?.user).toHaveProperty("customerId")
+  })
+
+  it("does not turn unresolved spreads or computed keys into empty field names", () => {
+    const { rootDir, write } = createLayeredProject([])
+    write("server/auth.ts", definition(["  plugins: [billing()],"], [
+      "import { fields, key } from 'external-package'",
+      "const billing = () => ({ id: 'billing', schema: { user: { fields: { ...fields, [key]: { type: 'string' } } } } })",
+    ]))
+
+    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "default" })
   })
 
   it("fails when a plugin written in the app adds a field that the generated schema does not have", () => {
@@ -130,29 +185,85 @@ describe("Auth Definitions of Nuxt layers", () => {
 })
 
 describe("Auth client options of Nuxt layers", () => {
+  it("passes Nuxt's resolved alias and app directories to Vite and Database discovery", async () => {
+    const { rootDir, write } = createLayeredProject([])
+    const srcDir = join(rootDir, "frontend")
+    const serverDir = join(rootDir, "server")
+    const layerRoot = join(rootDir, "layers/accounts")
+    const layerServerDir = join(layerRoot, "backend/server")
+    const layerAppDir = join(layerRoot, "ui")
+    const withAdmin = definition(["  plugins: [admin()],"], ["import { admin } from '#layers/identity/backend/server/plugins'"])
+    write("layers/accounts/backend/server/plugins.ts", ["export { admin } from 'better-auth/plugins'"])
+    write("layers/accounts/backend/server/auth.ts", withAdmin)
+    write("server/auth.ts", withAdmin)
+    const layerClient = write("layers/accounts/ui/auth.client.ts", ["export default {}"])
+    const nuxt = {
+      options: {
+        rootDir,
+        srcDir,
+        serverDir,
+        alias: { "#layers/identity": layerRoot },
+        _layers: [
+          { config: { rootDir, srcDir, serverDir } },
+          { config: { rootDir: layerRoot, srcDir: layerAppDir, serverDir: layerServerDir } },
+        ],
+        vite: { plugins: [] as AuthVitePlugin[] },
+      },
+    }
+    hubAuthNuxt({ env: false }, nuxt)
+    const plugin = nuxt.options.vite.plugins.find(plugin => plugin.name === AUTH_VITE_PLUGIN_NAME)!
+    write("server/auth.ts", definition([]))
+    await expect(plugin.vitehub.databases({
+      root: rootDir, rootDir, projectRoot: rootDir, serverDirs: [serverDir, layerServerDir],
+    })).rejects.toMatchObject({ code: "AUTH_LAYER_DEFINITION_REPLACED", why: expect.stringContaining("user.role") })
+
+    write("server/auth.ts", withAdmin)
+    const appClient = write("frontend/auth.client.ts", ["export default {}"])
+    await expect(resolveConfig({ ...nuxt.options.vite, configFile: false, root: rootDir }, "build")).rejects.toMatchObject({
+      code: "AUTH_LAYER_CLIENT_IGNORED",
+      why: expect.stringContaining(`${appClient} and would ignore the \`auth.client.ts\` of a Nuxt layer: ${layerClient}`),
+    })
+
+  })
+
   it("loads the auth.client.ts of one layer when the app has none", () => {
-    const { rootDir, serverDirs, write } = createLayeredProject(["accounts", "billing"])
+    const { rootDir, layerAppDirs, write } = createLayeredProject(["accounts", "billing"])
     const client = write("layers/billing/app/auth.client.ts", ["export default {}"])
 
-    expect(discoverAuthClient(join(rootDir, "app"), { serverDirs })).toBe(client)
+    expect(discoverAuthClient(join(rootDir, "app"), { layerAppDirs })).toBe(client)
   })
 
   it("fails when the app file would replace a layer file", () => {
-    const { rootDir, serverDirs, write } = createLayeredProject(["billing"])
+    const { rootDir, layerAppDirs, write } = createLayeredProject(["billing"])
     const layer = write("layers/billing/app/auth.client.ts", ["export default {}"])
     const app = write("app/auth.client.ts", ["export default {}"])
 
-    expect(() => discoverAuthClient(join(rootDir, "app"), { serverDirs })).toThrow(expect.objectContaining({
+    expect(() => discoverAuthClient(join(rootDir, "app"), { layerAppDirs })).toThrow(expect.objectContaining({
       code: "AUTH_LAYER_CLIENT_IGNORED",
       why: `Auth uses the client options of ${app} and would ignore the \`auth.client.ts\` of a Nuxt layer: ${layer}.`,
     }))
   })
 
+  it("finds client conflicts using the layer app directory, not its server directory", () => {
+    const { rootDir, write } = createLayeredProject([])
+    const layer = write("layers/accounts/frontend/auth.client.ts", ["export default {}"])
+    const app = write("app/auth.client.ts", ["export default {}"])
+    const discovery = {
+      serverDirs: [join(rootDir, "server"), join(rootDir, "layers/accounts/backend/server")],
+      layerAppDirs: [join(rootDir, "layers/accounts/frontend")],
+    }
+
+    expect(() => discoverAuthClient(join(rootDir, "app"), discovery)).toThrow(expect.objectContaining({
+      code: "AUTH_LAYER_CLIENT_IGNORED",
+      why: expect.stringContaining(`${app} and would ignore the \`auth.client.ts\` of a Nuxt layer: ${layer}`),
+    }))
+  })
+
   it("fails when two layers have a file", () => {
-    const { rootDir, serverDirs, write } = createLayeredProject(["accounts", "billing"])
+    const { rootDir, layerAppDirs, write } = createLayeredProject(["accounts", "billing"])
     const files = [write("layers/accounts/app/auth.client.ts", ["export default {}"]), write("layers/billing/app/auth.client.ts", ["export default {}"])]
 
-    expect(() => discoverAuthClient(join(rootDir, "app"), { serverDirs })).toThrow(expect.objectContaining({
+    expect(() => discoverAuthClient(join(rootDir, "app"), { layerAppDirs })).toThrow(expect.objectContaining({
       code: "AUTH_LAYER_CLIENT_IGNORED",
       why: expect.stringContaining(files.join(", ")),
     }))
