@@ -93,28 +93,45 @@ export async function botLogin() {
 
 ## Act as a person
 
-With the client ID and secret of the GitHub App, `forge.user` gets a token that acts as a person, so a review or a comment shows their name instead of the App's. Send the person to `authorizeUrl()`, then trade the `code` of the callback in `exchange()`:
+With the client ID and secret of the GitHub App, `forge.user` gets a token that acts as a person. A review or comment uses their name, not the App's.
 
-```ts [server/api/github/callback.get.ts]
-import { defineEventHandler, getQuery, HTTPError } from 'h3'
+Before redirecting to `authorizeUrl()`, generate a random `state` and save it in the current browser session on the server. In the callback, use a session function that reads and deletes the saved state in one operation. It must return `undefined` if the state expired or was already used.
+
+```ts [server/utils/github-callback.ts]
+import { getQuery, HTTPError } from 'h3'
 import { useForge } from 'vite-hub/forge'
+import type { H3Event } from 'h3'
 
-export default defineEventHandler(async (event) => {
+export async function exchangeGitHubCode(
+  event: H3Event,
+  takeSessionState: (event: H3Event) => Promise<string | undefined>,
+) {
   const user = useForge().user
   if (!user) throw new HTTPError({ status: 404 })
-  const { code } = getQuery(event)
-  const [error, grant] = await user.exchange({ code: String(code), redirectUri: 'https://app.example.com/api/github/callback' })
+  const { code, state } = getQuery(event)
+  if (typeof code !== 'string' || !code || typeof state !== 'string' || !state) {
+    throw new HTTPError({ status: 400 })
+  }
+  const expectedState = await takeSessionState(event)
+  if (state !== expectedState) throw new HTTPError({ status: 400 })
+  const [error, grant] = await user.exchange({ code, redirectUri: 'https://app.example.com/api/github/callback' })
   if (error) throw new HTTPError({ status: 400, message: error.why })
-  // Store grant.token, grant.refreshToken and their expiries for grant.login.
-  return { login: grant.login }
-})
+  return grant
+}
 ```
 
-Check that `state` in the callback is the value you sent to `authorizeUrl()` before you call `exchange()`. Then call the API as the person:
+Use the same redirect URI in `authorizeUrl()` and `exchange()`. Keep the grant on the server. Use the stored user token to call the API as that person:
 
 ```ts
-const github = useForge().user!.provider({ token })
-await github.request('POST', '/repos/acme/web/pulls/1/reviews', { body: { event: 'APPROVE', body: 'Looks good.' } })
+import { useForge } from 'vite-hub/forge'
+
+export async function approveReview(token: string) {
+  const user = useForge().user
+  if (!user) throw new Error('GitHub user authorization is not configured.')
+  return user.provider({ token }).request('POST', '/repos/acme/web/pulls/1/reviews', {
+    body: { event: 'APPROVE', body: 'Looks good.' },
+  })
+}
 ```
 
 A user token expires after 8 hours when the App has user token expiry on. Trade the refresh token for a new one with `refresh({ refreshToken })`. GitHub revokes the old refresh token, so store the new one. GitHub answers a wrong code or refresh token with HTTP 200 and an `error` field, and `forge.user` returns it as `FORGE_USER_AUTH_FAILED`.

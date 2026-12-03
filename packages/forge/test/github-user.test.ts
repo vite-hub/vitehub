@@ -41,17 +41,17 @@ describe("forge.user", () => {
     expect(useForge({ forge: "gitlab", env: { VITEHUB_GITLAB_TOKEN: "glpat", ...userEnv } }).user).toBeUndefined()
   })
 
-  it("throws FORGE_MISSING_ENV when only one of the client ID and secret is set", () => {
-    expect(() => useForge({ env: { VITEHUB_GITHUB_TOKEN: "ghp", VITEHUB_GITHUB_CLIENT_ID: "id" } }))
-      .toThrow(expect.objectContaining({ code: "FORGE_MISSING_ENV", why: expect.stringContaining("VITEHUB_GITHUB_CLIENT_SECRET") }))
-    expect(() => useForge({ env: { VITEHUB_GITHUB_TOKEN: "ghp", VITEHUB_GITHUB_CLIENT_SECRET: "secret" } }))
-      .toThrow(expect.objectContaining({ code: "FORGE_MISSING_ENV", why: expect.stringContaining("VITEHUB_GITHUB_CLIENT_ID") }))
+  it.each(["VITEHUB_GITHUB_CLIENT_ID", "VITEHUB_GITHUB_CLIENT_SECRET"])("keeps token auth available with only %s", async (name) => {
+    const forge = useForge({ env: { VITEHUB_GITHUB_TOKEN: "ghp", [name]: "value" } })
+    expect(forge.user).toBeUndefined()
+    expect(await forge.token()).toEqual([undefined, { token: "ghp", expiresAt: undefined }])
   })
 
   it.each([
     [undefined, "https://github.com/login/oauth/authorize"],
     ["https://api.github.com", "https://github.com/login/oauth/authorize"],
     ["https://github.example.test/api/v3", "https://github.example.test/login/oauth/authorize"],
+    ["https://api.git.example.test:8443/api/v3", "https://api.git.example.test:8443/login/oauth/authorize"],
     ["https://api.acme.ghe.com", "https://acme.ghe.com/login/oauth/authorize"],
   ])("builds the authorize URL for the API base %s", (baseUrl, page) => {
     const user = useForge({ env: { ...userEnv, ...(baseUrl ? { VITEHUB_GITHUB_BASE_URL: baseUrl } : {}) } }).user!
@@ -103,13 +103,13 @@ describe("forge.user", () => {
 
   it("refreshes a user token on the GitHub Enterprise Server web host", async () => {
     const { sent, fetcher } = fakeGitHub(() => Response.json({ access_token: "ghu_new", expires_in: 28800, refresh_token: "ghr_new", refresh_token_expires_in: 15897600 }))
-    const user = useForge({ env: { ...userEnv, VITEHUB_GITHUB_BASE_URL: "https://github.example.test/api/v3" }, fetch: fetcher }).user!
+    const user = useForge({ env: { ...userEnv, VITEHUB_GITHUB_BASE_URL: "https://api.git.example.test/api/v3" }, fetch: fetcher }).user!
 
     const [error, grant] = await user.refresh({ refreshToken: "ghr_old" })
 
     expect(error).toBeUndefined()
     expect(grant).toMatchObject({ token: "ghu_new", refreshToken: "ghr_new", login: "octocat", id: 1 })
-    expect(sent.map(request => request.url)).toEqual(["https://github.example.test/login/oauth/access_token", "https://github.example.test/api/v3/user"])
+    expect(sent.map(request => request.url)).toEqual(["https://api.git.example.test/login/oauth/access_token", "https://api.git.example.test/api/v3/user"])
     expect(sent[0]!.body).toEqual({ client_id: "Iv1.client", client_secret: "secret", grant_type: "refresh_token", refresh_token: "ghr_old" })
   })
 
@@ -157,7 +157,7 @@ describe("checkForge() user auth", () => {
   it("reports whether forge.user is set", async () => {
     expect(await checkForge({ env: { VITEHUB_GITHUB_TOKEN: "ghp" } })).toEqual([undefined, { kind: "github", auth: "token", user: false }])
     expect(await checkForge({ env: userEnv })).toEqual([undefined, { kind: "github", auth: "token", user: true }])
-    const [error] = await checkForge({ env: { VITEHUB_GITHUB_TOKEN: "ghp", VITEHUB_GITHUB_CLIENT_ID: "id" } })
-    expect(error).toMatchObject({ code: "FORGE_MISSING_ENV", why: expect.stringContaining("VITEHUB_GITHUB_CLIENT_SECRET") })
+    expect(await checkForge({ env: { VITEHUB_GITHUB_TOKEN: "ghp", VITEHUB_GITHUB_CLIENT_ID: "id" } }))
+      .toEqual([undefined, { kind: "github", auth: "token", user: false }])
   })
 })

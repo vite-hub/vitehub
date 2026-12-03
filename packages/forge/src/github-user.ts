@@ -57,8 +57,10 @@ interface TokenResponse {
 function githubWebUrl(baseUrl: string | undefined): string {
   if (!baseUrl) return "https://github.com"
   const url = new URL(baseUrl)
-  const host = url.host.startsWith("api.") ? url.host.slice(4) : url.host
-  return `${url.protocol}//${host}`
+  if (url.hostname === "api.github.com" || /^api\.[a-z0-9-]+\.ghe\.com$/.test(url.hostname)) {
+    url.hostname = url.hostname.slice(4)
+  }
+  return url.origin
 }
 
 function expiry(seconds: unknown, now: number): Date | undefined {

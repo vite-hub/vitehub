@@ -151,9 +151,7 @@ function readGitHubUser(env: ForgeEnvSource): GitHubUserConfig | undefined {
   const { github } = forgeEnv
   const clientId = readForgeEnv(github.clientId, env)
   const clientSecret = readForgeEnv(github.clientSecret, env)
-  if (!clientId && !clientSecret) return undefined
-  if (!clientId) throw forgeErrors.FORGE_MISSING_ENV({ forge: "github", names: primaryName(github.clientId) })
-  if (!clientSecret) throw forgeErrors.FORGE_MISSING_ENV({ forge: "github", names: primaryName(github.clientSecret) })
+  if (!clientId || !clientSecret) return undefined
   return { clientId, clientSecret }
 }
 
