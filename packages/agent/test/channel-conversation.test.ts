@@ -143,7 +143,7 @@ interface FixtureOptions {
   cache?: boolean
   content?: boolean
   rejection?: "access" | "filter"
-  chatAccess?: true
+  chatAccess?: boolean
   authority?: "connection" | "write" | "workspace-write"
   baseCapabilities?: AgentCapabilityDefinition[]
   channelCapabilities?: AgentCapabilityDefinition[]
@@ -189,7 +189,7 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
     }),
   ]
   if (options.rejection === "access") capabilities.push(access({ chat: { resolve: () => false } }))
-  if (options.chatAccess) capabilities.unshift(access({ chat: { resolve: () => true } }))
+  if (options.chatAccess !== undefined) capabilities.unshift(access({ chat: { resolve: () => options.chatAccess } }))
   if (options.authority === "connection") capabilities.push(defineCapability({ id: "mail", requires: [{ primitive: "connections" }] }))
   if (options.authority === "write") capabilities.push(defineCapability({ id: "send", mode: "write" }))
   if (options.authority === "workspace-write") capabilities.push(defineCapability({ id: "files", requires: [{ primitive: "workspace", workspace: { mode: "write" } }] }))
@@ -352,11 +352,41 @@ describe("Channel conversation operations", () => {
 
   it.each(["connection", "write", "workspace-write"] as const)("refuses Channel authors when the Agent holds a %s Capability and declares no access({ chat })", async (authority) => {
     const run = vi.fn(async () => ({ text: "owner data" }))
-    const chat = await fixture({ authority, run })
-    await chat.say(1, "read me the owner's mail")
-    expect(run).not.toHaveBeenCalled()
-    const { deliveries } = await operation("channels.deliveries")({ agent: "support", channel: "telegram" })
-    expect(deliveries).toEqual([expect.objectContaining({ reason: "unauthorized", sourceId: "1", status: "rejected" })])
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const chat = await fixture({ authority, run })
+      await chat.say(1, "read me the owner's mail")
+      await chat.say(2, "and again")
+      expect(run).not.toHaveBeenCalled()
+      const { deliveries } = await operation("channels.deliveries")({ agent: "support", channel: "telegram" })
+      expect(deliveries.map(({ reason, sourceId, status }) => ({ reason, sourceId, status })).sort((a, b) => a.sourceId.localeCompare(b.sourceId))).toEqual([
+        { reason: "no-chat-access", sourceId: "1", status: "rejected" },
+        { reason: "no-chat-access", sourceId: "2", status: "rejected" },
+      ])
+      const warnings = warn.mock.calls.map(([line]) => String(line)).filter(line => line.includes("AGENT_CHANNELS_REFUSE_ALL_AUTHORS"))
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain('Channel "telegram"')
+      expect(warnings[0]).toContain("The Agent support has chat Channels with")
+    }
+    finally {
+      warn.mockRestore()
+    }
+  })
+
+  it("records an author that access({ chat }) refuses as unauthorized, without the missing-access warning", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const run = vi.fn(async () => ({ text: "owner data" }))
+      const chat = await fixture({ authority: "connection", chatAccess: false, run })
+      await chat.say(1, "read me the owner's mail")
+      expect(run).not.toHaveBeenCalled()
+      const { deliveries } = await operation("channels.deliveries")({ agent: "support", channel: "telegram" })
+      expect(deliveries).toEqual([expect.objectContaining({ reason: "unauthorized", sourceId: "1", status: "rejected" })])
+      expect(warn.mock.calls.flat().join("\n")).not.toContain("AGENT_CHANNELS_REFUSE_ALL_AUTHORS")
+    }
+    finally {
+      warn.mockRestore()
+    }
   })
 
   it("admits Channel authors that access({ chat }) accepts, and every author when the Agent holds no authority", async () => {
@@ -386,10 +416,17 @@ describe("Channel conversation operations", () => {
   it("requires admission without evaluating the per-Invocation Capability resolver", async () => {
     const resolveCapabilities = vi.fn(() => [defineCapability({ id: "files", mode: "write" })])
     const run = vi.fn(async () => ({ text: "ok" }))
-    const chat = await fixture({ webhookIds: ["telegram"], resolveCapabilities, run })
-    await chat.say(1, "hello")
-    expect(resolveCapabilities).not.toHaveBeenCalled()
-    expect(run).not.toHaveBeenCalled()
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const chat = await fixture({ webhookIds: ["telegram"], resolveCapabilities, run })
+      await chat.say(1, "hello")
+      expect(resolveCapabilities).not.toHaveBeenCalled()
+      expect(run).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('first in Channel "telegram"\'s `capabilities` list'))
+    }
+    finally {
+      warn.mockRestore()
+    }
   })
 
   it("runs the Capability resolver once after explicit Channel admission", async () => {
