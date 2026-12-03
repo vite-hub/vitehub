@@ -1,8 +1,7 @@
 import { registerViteHubPageAccount, registerViteHubPageTool, installViteHubSiteVisitor, viteHubPageGrants } from "@vite-hub/internal/runtime/page-tools"
+import { contentPageToolId } from "@vite-hub/internal/runtime/page-tools-shared"
 import { configuredConsoleOrigin } from "@vite-hub/runtime/internal/console"
 import { installRequestStandardContext } from "@vite-hub/runtime/internal/h3"
-
-import { contentPageToolId } from "../../../page/content-tool-id.ts"
 
 import type { ViteHubPageAccount, ViteHubSiteVisitor, ViteHubSiteVisitorReader } from "@vite-hub/internal/runtime/page-tools"
 

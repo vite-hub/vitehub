@@ -550,6 +550,49 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect(await titleOf(await contentApi.request("/api/content/get/posts/a", { headers: { cookie: `${contentPreviewCookieName}=${token}` } }))).toBe("A published")
   })
 
+  it("resolves the shared draft URL in a scoped preview without resolving other drafts", async () => {
+    vi.stubEnv("VITEHUB_CONTENT_KEY", key)
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      collections: { posts: documents({ path: "posts/*.md", fields: { slug: z.string() }, url: "/blog/:slug" }) },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const posts = content.collection("posts")
+    await posts.save("moved", { data: { slug: "old" } })
+    await posts.save("published", { data: { slug: "published" } })
+    await content.publish()
+    await posts.save("moved", { data: { slug: "new" } })
+    await posts.save("unpublished", { data: { slug: "unpublished" } })
+    await posts.save("private", { data: { slug: "private" } })
+    const app = new H3().get("/blog/:slug", async (event) => {
+      const path = event.url.pathname
+      const page = await content.resolve(path)
+      if (!page) return new Response(null, { status: 404 })
+      return {
+        id: page.id,
+        slug: (await posts.get(page.id, { locale: page.locale }))?.data.slug,
+        published: await content.resolve(path, { ref: "published" }),
+        otherDraft: await content.resolve("/blog/private"),
+        otherPublished: await content.resolve("/blog/published"),
+      }
+    })
+    const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
+    defineContentPreviewPlugin(content)(nitroApp)
+    for (const [id, slug] of [["moved", "new"], ["unpublished", "unpublished"]] as const) {
+      const url = `https://site.test/blog/${slug}`
+      expect((await nitroApp.fetch(new Request(url))).status).toBe(404)
+      const { token } = await content.preview.sign({ collection: "posts", id })
+      const response = await nitroApp.fetch(new Request(`${url}?${contentPreviewFrameParameter}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://site.test" },
+        body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token }) }),
+      }))
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({ id, slug, published: null, otherDraft: null, otherPublished: { collection: "posts", id: "published" } })
+    }
+  })
+
   it("refuses preview frames without a valid token or from another site", async () => {
     const { content } = await setup()
     const handler = vi.fn(() => "page")
