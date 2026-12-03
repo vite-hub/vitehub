@@ -240,6 +240,27 @@ describe("vitehub database up", () => {
     expect(converted.stdout).toContain("[vitehub] Database \"default\": the snapshots record 1 unique index of `.unique()` columns as UNIQUE constraints")
   }, 120_000)
 
+  it.each(["sqlite", "postgresql"] as const)("keeps the %s columns of a NuxtHub app with hub.db.casing, once the codemod moves the casing to each table", async (dialect) => {
+    const project = await createProject()
+    if (dialect === "postgresql") {
+      Object.assign(project.database, { connection: undefined, dialect })
+      await writeFile(join(project.rootDir, "drizzle.config.ts"), "export default { dialect: 'postgresql', out: './migrations', schema: './schema.ts' }\n")
+    }
+    const migrationsDir = project.database.migrationsDir
+    await cp(join(import.meta.dirname, dialect === "sqlite" ? "fixtures/drizzle-kit-0x-casing" : "fixtures/drizzle-kit-0x-casing-postgres"), migrationsDir, { recursive: true })
+    await writeFile(join(project.rootDir, "schema.ts"), [
+      `import { index, integer, snakeCase, text } from 'drizzle-orm/${dialect === "sqlite" ? "sqlite" : "pg"}-core'`,
+      "export const users = snakeCase.table('users', { id: integer().primaryKey(), displayName: text().notNull(), emailAddress: text().notNull().unique(), legacyId: text('legacyId') })",
+      "export const posts = snakeCase.table('posts', { id: integer().primaryKey(), authorId: integer().notNull().references(() => users.id), postTitle: text() }, table => [index('posts_author_idx').on(table.authorId)])",
+      "",
+    ].join("\n"))
+
+    await expect(project.run("up")).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    const tags = await migrationTags(migrationsDir)
+    await expect(project.run("generate")).resolves.toMatchObject({ exitCode: 0 })
+    await expect(migrationTags(migrationsDir)).resolves.toEqual(tags)
+  }, 120_000)
+
   it("repairs folders that drizzle-kit up converted before ViteHub recorded the constraints, so generate keeps the tables", async () => {
     const project = await createProject()
     const migrationsDir = project.database.migrationsDir

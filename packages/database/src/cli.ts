@@ -900,6 +900,9 @@ async function runUp(args: string[], context: ViteHubCliContext, getConfig?: Res
     if (dialect === "sqlite") {
       await recordConvertedUniques(context, { bin, configFile: resolve(projectRoot, configFile), database: database.name, migrationsDir: dir, projectRoot })
     }
+    else {
+      await markConvertedCasedUniques(dir)
+    }
   }
   return 0
 }
@@ -1294,6 +1297,16 @@ async function generateWithKeptTables(
   }
   finally {
     if (dir) await rm(dir, { force: true, recursive: true })
+  }
+}
+
+async function markConvertedCasedUniques(migrationsDir: string): Promise<void> {
+  const { markKit0CasedUniqueNames } = await import("./internal/snapshot-uniques.ts")
+  for (const folder of await listMigrationFolders(migrationsDir)) {
+    const file = join(migrationsDir, folder, "snapshot.json")
+    if (!existsSync(file)) continue
+    const snapshot = JSON.parse(await readFile(file, "utf8")) as { ddl?: unknown }
+    if (markKit0CasedUniqueNames(snapshot)) await writeFile(file, JSON.stringify(snapshot, null, 2))
   }
 }
 
