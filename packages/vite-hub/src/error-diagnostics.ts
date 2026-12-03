@@ -113,8 +113,12 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: ({ install, off }: { definitions: string, install: string, off: string, packages: string }) => `Run \`pnpm add ${install}\` in your app. To keep the feature off, set ${off} in the ViteHub options.`,
     },
     VITE_HUB_DEFINITION_ROOT_MISMATCH: {
-      why: ({ keys, projectRoot, workingDirectory }: { keys: string, projectRoot: string, workingDirectory: string }) => `\`vitehub()\` turns features on from the Definition files of ${workingDirectory}, the project of the working directory, but the Vite root is in ${projectRoot}, which has other Definition files for ${keys}.`,
-      fix: ({ keys }: { keys: string, projectRoot: string, workingDirectory: string }) => `Run Vite from the project folder, or set ${keys} to \`true\` or \`false\` in the ViteHub options.`,
+      why: ({ keys, projectRoot, workingDirectory }: { keys: string, projectRoot: string, workingDirectory: string }) => projectRoot === workingDirectory
+        ? `\`vitehub()\` turns features on from the Definition files in the server folder of ${workingDirectory}, but the server folders of the app and its Nuxt layers have other Definition files for ${keys}. A config file that Nuxt does not load, such as \`vitest.config.ts\`, reads the layers after it turns the features on.`
+        : `\`vitehub()\` turns features on from the Definition files of ${workingDirectory}, the project of the working directory, but the Vite root is in ${projectRoot}, which has other Definition files for ${keys}.`,
+      fix: ({ keys, projectRoot, workingDirectory }: { keys: string, projectRoot: string, workingDirectory: string }) => projectRoot === workingDirectory
+        ? `Set ${keys} to \`true\` or \`false\` in the ViteHub options of that config file.`
+        : `Run Vite from the project folder, or set ${keys} to \`true\` or \`false\` in the ViteHub options.`,
     },
     VITE_HUB_DEPLOY_CHECK_INVALID: {
       why: ({ value }: { value: string }) => `A \`deploy.check\` path must be a path on the deployed site that starts with one \`/\`, such as \`/api/health\`, but it is ${value}.`,

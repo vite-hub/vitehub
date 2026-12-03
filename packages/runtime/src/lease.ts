@@ -39,8 +39,9 @@ export interface LeaseRecord {
 export interface Lease extends LeaseRecord {
   /**
    * Moves the end of the lease to `ttl` seconds from now. The default is the TTL of `acquire()`. Resolves `false` when
-   * the lease is no longer this caller's, because another caller acquired it after it expired. On `true`, `expiresAt`
-   * has the new end.
+   * the lease expired or another caller holds it now. An expired lease stays ended, also when no other caller took the
+   * key. On `true`, `expiresAt` has the new end. On an error, the store can have the new end or the old one, and
+   * `expiresAt` keeps the old one, so a renew that shortens the lease must not trust `expiresAt` after an error.
    */
   renew(options?: { ttl?: number }): Promise<Result<boolean, LeaseErrorCode>>
   /** Frees the lease. Resolves `false` and changes nothing when another caller holds the key now. */
@@ -152,9 +153,10 @@ export function createMemoryLeaseStore(): LeaseStore {
       return expiresAt
     },
     async renew(key, id, ttlMs) {
-      const entry = leases.get(key)
+      const now = Date.now()
+      const entry = live(key, now)
       if (entry?.id !== id) return undefined
-      entry.expiresAt = Date.now() + ttlMs
+      entry.expiresAt = now + ttlMs
       return entry.expiresAt
     },
     async release(key, id) {
@@ -277,12 +279,14 @@ export function createSqlLeaseStore(client: LeaseSqlClient): LeaseStore {
     async renew(key, id, ttlMs) {
       const [row] = await run(() => client.dialect === "postgresql"
         ? query(
-            `with held as (select "key", id from ${table} where "key" = ? and id = ? for update)
-             update ${table} set expires_at = ${now} + cast(? as bigint) from held
-             where ${table}."key" = held."key" and ${table}.id = held.id returning ${table}.expires_at`,
+            `with held as (select "key", id, expires_at from ${table} where "key" = ? and id = ? for update),
+             checked as materialized (select "key", id, expires_at, ${now} as checked_at from held)
+             update ${table} set expires_at = checked.checked_at + cast(? as bigint) from checked
+             where ${table}."key" = checked."key" and ${table}.id = checked.id and checked.expires_at > checked.checked_at
+             returning ${table}.expires_at`,
             [key, id, ttlMs],
           )
-        : query(`update ${table} set expires_at = ${now} + cast(? as bigint) where "key" = ? and id = ? returning expires_at`, [ttlMs, key, id]))
+        : query(`update ${table} set expires_at = ${now} + cast(? as bigint) where "key" = ? and id = ? and expires_at > ${now} returning expires_at`, [ttlMs, key, id]))
       return row ? end(row.expires_at) : undefined
     },
     async release(key, id) {
