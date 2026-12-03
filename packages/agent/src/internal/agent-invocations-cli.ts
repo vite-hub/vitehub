@@ -522,7 +522,7 @@ function parseInvocationList(value: unknown): AgentInvocationListResult {
 function parseInvocationDetail(value: unknown): AgentInvocationDetailResult {
   return parseInvocationDetailResponse(value, failure => failure === "observation"
     ? agentDiagnostics.AGENT_R0510({ message: "Invocation inspection returned an invalid observation." })
-    : agentDiagnostics.AGENT_R0509({ message: "Invocation inspection returned an invalid detail response." }))
+    : agentDiagnostics.AGENT_R0509({ message: "Invocation inspection returned an invalid detail response." }), { observationType: "optional" })
 }
 
 /** Console RPC contract owned by `vite-hub/console`. Its tests drive this client against the real handler. */

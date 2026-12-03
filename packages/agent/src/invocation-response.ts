@@ -1,13 +1,13 @@
-import { isRecord } from "@vite-hub/internal/object"
-
-import type { TraceEventLogEntry } from "@vite-hub/runtime"
-import type { AgentInvocationListResult, AgentInvocationRecordStatus, AgentInvocationSummary } from "./invocations.ts"
-
 /**
  * Decodes the Agent Invocation list and detail responses that the Vue client and the CLI read from an app.
  * This module must stay small and free of the Agent diagnostic catalog, because the browser client loads it.
  * Each caller passes `fail`, which returns the error for its own surface.
  */
+
+import { isRecord } from "@vite-hub/internal/object"
+
+import type { TraceEventLogEntry } from "@vite-hub/runtime"
+import type { AgentInvocationListResult, AgentInvocationRecordStatus, AgentInvocationSummary } from "./invocations.ts"
 
 export interface AgentInvocationDetailResult {
   appendObservations?: boolean
@@ -28,6 +28,11 @@ export type InvocationResponseFailure =
   | "summary"
 
 export type InvocationResponseFail = (failure: InvocationResponseFailure) => Error
+
+export interface InvocationDetailResponseOptions {
+  /** `optional` accepts an observation without `type`. Use it only in a caller that does not read `type`. Default `required`. */
+  observationType?: "optional" | "required"
+}
 
 export function isInvocationStatus(value: unknown): value is AgentInvocationRecordStatus {
   return value === "pending" || value === "running" || value === "completed" || value === "failed" || value === "cancelled"
@@ -61,23 +66,24 @@ function parseInvocationSummary(value: unknown, fail: InvocationResponseFail): A
   }
 }
 
-function parseObservation(value: unknown, fail: InvocationResponseFail): TraceEventLogEntry {
+function parseObservation(value: unknown, fail: InvocationResponseFail, observationType: "optional" | "required"): TraceEventLogEntry {
   if (
     !isRecord(value)
     || typeof value.name !== "string"
     || typeof value.sequence !== "number"
     || typeof value.timestamp !== "string"
-    || !isTraceEventType(value.type)
   ) {
     throw fail("observation")
   }
-  return {
-    ...value,
-    name: value.name,
-    sequence: value.sequence,
-    timestamp: value.timestamp,
-    type: value.type,
-  }
+  const entry = { ...value, name: value.name, sequence: value.sequence, timestamp: value.timestamp }
+  if (isTraceEventType(value.type)) return { ...entry, type: value.type }
+  if (value.type !== undefined || observationType === "required") throw fail("observation")
+  return untypedObservation(entry)
+}
+
+function untypedObservation(entry: Omit<TraceEventLogEntry, "type">): TraceEventLogEntry {
+  // SAFETY: Only a caller that passes `observationType: "optional"` gets this value, and that caller does not read `type`.
+  return entry as TraceEventLogEntry
 }
 
 export function parseInvocationListResponse(value: unknown, fail: InvocationResponseFail): AgentInvocationListResult {
@@ -93,9 +99,9 @@ export function parseInvocationListResponse(value: unknown, fail: InvocationResp
   }
 }
 
-export function parseInvocationDetailResponse(value: unknown, fail: InvocationResponseFail): AgentInvocationDetailResult {
+export function parseInvocationDetailResponse(value: unknown, fail: InvocationResponseFail, options: InvocationDetailResponseOptions = {}): AgentInvocationDetailResult {
   if (!isRecord(value) || !Array.isArray(value.observations)) throw fail("detail")
-  const observations = value.observations.map(observation => parseObservation(observation, fail))
+  const observations = value.observations.map(observation => parseObservation(observation, fail, options.observationType ?? "required"))
   if (value.appendObservations !== undefined && typeof value.appendObservations !== "boolean") throw fail("observation-page")
   const observationCursor = value.observationCursor
   if (observationCursor !== undefined && typeof observationCursor !== "string") throw fail("observation-cursor")
