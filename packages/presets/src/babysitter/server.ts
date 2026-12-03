@@ -1021,6 +1021,24 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     return readForgePullRequestThreads(provider, repository, number, signal);
   }
 
+  function changedEvidence(before: Snapshot, after: Snapshot): string[] {
+    const changes: string[] = [];
+    if (before.pr?.head?.sha !== after.pr?.head?.sha) changes.push("head");
+    if (before.pr?.base?.ref !== after.pr?.base?.ref) changes.push("base");
+    for (const field of ["title", "body", "draft"] as const) if (before.pr?.[field] !== after.pr?.[field]) changes.push(`pr.${field}`);
+    for (const field of ["comments", "reviews", "reviewComments", "checks", "statuses"] as const) {
+      for (const [key, value] of Object.entries(after[field])) {
+        if (JSON.stringify(before[field][key]) !== JSON.stringify(value)) changes.push(`${field}:${key}`);
+      }
+    }
+    const threads = new Map(before.threads.map(thread => [String(thread.node_id ?? thread.id), JSON.stringify(thread)]));
+    for (const thread of after.threads) {
+      const id = String(thread.node_id ?? thread.id);
+      if (threads.get(id) !== JSON.stringify(thread)) changes.push(`threads:${id}`);
+    }
+    return changes.length > 20 ? [...changes.slice(0, 20), `+${changes.length - 20} more`] : changes;
+  }
+
   function isAbortError(error: unknown): boolean {
     return (
       (error instanceof DOMException && error.name === "AbortError") ||
@@ -2229,6 +2247,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         schedulerEvent("babysitter.owner.started", { maxOwners: ownerLimit, ...owner });
         const passController = new AbortController();
         let evidenceChanged: DOMException | undefined;
+        let evidenceChanges: string[] | undefined;
         const passSignal = AbortSignal.any([
           AbortSignal.timeout(60 * 60 * 1000),
           passController.signal,
@@ -2774,15 +2793,18 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 if (pushedHead && observedHead === pushedHead) {
                   pendingInboxHeads.clear(); pendingInboxHeads.add(pushedHead);
                 }
-                // Merge and feedback mutations require the original generation.
-                // Repair publication may coalesce base and successful-check updates
-                // when its head, requirements and actionable feedback are unchanged.
+                // A newer generation ends the pass only when it changes the head, base branch, feedback, failing checks
+                // or threads. A passing check, a base-branch push or a bot editing its panel comment changes none of
+                // them; ending the pass for those discarded 95 of 117 passes on 2026-12-03.
                 const selfHead = observedHead !== pullRequest.headRefOid && verifiedPushHeads.has(observedHead ?? "");
+                const sameHead = observedHead === pullRequest.headRefOid;
                 if (current.generation !== inboxClaim.generation
-                  && !((selfHead || repairOperation.getStore()) && repairEvidenceKey(current) === repairEvidenceKey(inboxClaim.snapshot, current))) {
+                  && !((selfHead || sameHead || repairOperation.getStore()) && repairEvidenceKey(current) === repairEvidenceKey(inboxClaim.snapshot, current))) {
                   // Every later write would be refused too, so end the pass and let the claim requeue.
                   const changed = evidenceChanged ??= new DOMException("Pull request evidence changed.", "AbortError");
-                  schedulerEvent("babysitter.pass.evidence_changed", { ...owner, head_sha: pullRequest.headRefOid, observed_head: observedHead });
+                  evidenceChanges ??= changedEvidence(inboxClaim.snapshot, current);
+                  schedulerEvent("babysitter.pass.evidence_changed", { ...owner, head_sha: pullRequest.headRefOid, observed_head: observedHead,
+                    claim_generation: inboxClaim.generation, generation: current.generation, changes: evidenceChanges });
                   // End the pass on the next turn of the event loop. Ending it now closes the tool server before it
                   // sends this refusal, and the Agent gets a dropped connection instead of the reason.
                   setTimeout(() => passController.abort(changed), 0);
@@ -3417,7 +3439,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             // A blocker named without a push is not progress. New bot feedback can wake
             // the same head again, so the budget bounds these passes.
             recorded = await pullRequestInbox.finish(inboxClaim, { text: resultText, progress: { kind: "no-progress" },
-              wait: await externalWait(inboxClaim.snapshot, passResult.wait.wake, passResult.wait.reason) });
+              wait: { ...await externalWait(inboxClaim.snapshot, passResult.wait.wake, passResult.wait.reason), headSha: pullRequest.headRefOid } });
           } else if (disposition === "park" && current?.pr?.head?.sha === pullRequest.headRefOid && (hasPendingChecks(inboxClaim.snapshot, waitPolicy)
             || !rejectedAssessment && (passResult?.wait?.kind === "checks" && passResult.wait.headSha === pullRequest.headRefOid || passResult?.waitForChecksHead === pullRequest.headRefOid))) {
             // A reproduced external gate waits on this head until its evidence changes.
@@ -3486,6 +3508,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             });
             schedulerEvent("babysitter.owner.cancelled", {
               reason: "pull-request-state-changed-or-aborted",
+              cause: (error instanceof Error ? error.message : String(error)).slice(0, 200),
+              ...evidenceChanges ? { evidence_changes: evidenceChanges } : {},
               ...owner,
             });
           } else if (error instanceof RateLimitedError) {
