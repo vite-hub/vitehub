@@ -31,7 +31,7 @@ export default defineEventHandler(async (event) => {
     if (blobs.length > 0) {
       await Promise.all(
         blobs.map(b =>
-          blob.del(b.pathname).catch(error =>
+          blob.delete(b.pathname).catch(error =>
             console.error('[delete-chat] Failed to delete file:', b.pathname, error)
           )
         )

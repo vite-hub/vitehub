@@ -34,16 +34,16 @@ const replacedSources: Record<string, string> = {
 const schemaSources = new Set(["hub:db:schema", "@nuxthub/db/schema"])
 
 /** Names that each ViteHub path exports for a NuxtHub import. */
-const knownExports: Record<string, ReadonlySet<string>> = {
+export const knownExports: Record<string, ReadonlySet<string>> = {
   "vite-hub/database": new Set(["db", "schema"]),
   "vite-hub/kv": new Set(["kv"]),
   "vite-hub/blob": new Set(["blob", "ensureBlob", "BlobObject", "BlobListResult", "BlobPutOptions"]),
 }
 
 /** Methods that return an `[error, value]` tuple in ViteHub. */
-const tupleMethods: Record<Feature, ReadonlySet<string>> = {
-  kv: new Set(["clear", "del", "get", "getAndDelete", "has", "increment", "keys", "list", "set", "setIfAbsent"]),
-  blob: new Set(["createMultipartUpload", "del", "get", "handleMultipartUpload", "handleUpload", "head", "list", "put", "resumeMultipartUpload", "sign"]),
+export const tupleMethods: Record<Feature, ReadonlySet<string>> = {
+  kv: new Set(["clear", "delete", "get", "getAndDelete", "has", "increment", "list", "set", "setIfAbsent"]),
+  blob: new Set(["createMultipartUpload", "delete", "get", "handleMultipartUpload", "handleUpload", "head", "list", "put", "resumeMultipartUpload", "sign"]),
 }
 
 const legacyHelpers: Record<string, (features: HubFeatures) => string> = {
@@ -168,9 +168,9 @@ function rewriteCalls(file: string, code: string, program: File, output: MagicSt
   for (const site of sites) {
     const { call, member, feature, receiver, ancestors } = site
     const method = keyName(member.property, member.computed)
-    const renamed = feature === "blob" && method === "delete"
-    const propertyText = member.computed ? `${code[start(member.property)]}del${code[start(member.property)]}` : "del"
-    const name = renamed ? "del" : method
+    const renamed = method === "del"
+    const propertyText = member.computed ? `${code[start(member.property)]}delete${code[start(member.property)]}` : "delete"
+    const name = renamed ? "delete" : method
     const label = `${receiver}.${name ?? "[method]"}()`
     if (feature === "blob" && name === "serve") {
       const argument = call.arguments[0]
@@ -192,7 +192,9 @@ function rewriteCalls(file: string, code: string, program: File, output: MagicSt
       if (renamed) output.overwrite(start(member.property), end(member.property), propertyText)
       followUps.push({ file, line: line(call), message: name === "store"
         ? `${receiver}.store() returns a named store. Its methods resolve to [error, value] tuples too. Check the calls on it.`
-        : `ViteHub ${feature === "kv" ? "KV" : "Blob"} has no ${name ?? "computed"} method. Rewrite this call with the ViteHub API. See https://vitehub.dev/docs/${feature}/server-api.` })
+        : feature === "kv" && name === "keys"
+          ? `ViteHub KV has no keys method. Use ${receiver}.list(), or ${receiver}.list({ prefix: "base:" }) for keys("base"). It resolves to an [error, page] tuple. Read page.keys. See https://vitehub.dev/docs/kv/server-api.`
+          : `ViteHub ${feature === "kv" ? "KV" : "Blob"} has no ${name ?? "computed"} method. Rewrite this call with the ViteHub API. See https://vitehub.dev/docs/${feature}/server-api.` })
       continue
     }
     const callText = renamed
@@ -202,7 +204,7 @@ function rewriteCalls(file: string, code: string, program: File, output: MagicSt
     const declarator = awaited ? ancestors.at(-2) : undefined
     const declaration = declarator?.type === "VariableDeclarator" ? ancestors.at(-3) : undefined
     const expression = awaited && ancestors.at(-2)?.type === "ExpressionStatement" ? ancestors.at(-2) : undefined
-    // `return blob.del(p)` and `return await kv.get(k)`. The rewrite adds `await`, so only inside an async function.
+    // `return blob.delete(p)` and `return await kv.get(k)`. The rewrite adds `await`, so only inside an async function.
     const returned = ancestors.at(awaited ? -2 : -1)
     const returnStatement = returned?.type === "ReturnStatement" && insideAsyncFunction(ancestors) ? returned : undefined
     const statement = declaration?.type === "VariableDeclaration" && declaration.declarations.length === 1 ? declaration : expression ?? returnStatement

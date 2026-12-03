@@ -215,13 +215,13 @@ describe("nuxthub", () => {
       "  let count = result;",
       "  const [error3] = await store.set('a', value);",
       "  if (error3) throw error3;",
-      "  const [blobError] = await blob.del('x');",
+      "  const [blobError] = await blob.delete('x');",
       "  if (blobError) throw blobError;",
-      "  if (count) await store.del('a');",
+      "  if (count) await store.delete('a');",
       "  store.set('b', 1);",
       "  const keys = (await store.keys()).length;",
       "  await store.getItem('c');",
-      "  const [error4, blobResult] = await blob.del('x');",
+      "  const [error4, blobResult] = await blob.delete('x');",
       "  if (error4) throw error4;",
       "  return blobResult;",
       "})",
@@ -234,7 +234,7 @@ describe("nuxthub", () => {
       [
         [
           9,
-          "store.del() is used inside an expression",
+          "store.delete() is used inside an express",
         ],
         [
           10,
@@ -242,7 +242,7 @@ describe("nuxthub", () => {
         ],
         [
           11,
-          "store.keys() is used inside an expressio",
+          "ViteHub KV has no keys method. Use store",
         ],
         [
           12,
