@@ -17,13 +17,14 @@ import { installConsoleSections } from "../src/console/runtime/server/sections.t
 import { consolePillScript, installConsolePill } from "../src/console/runtime/server/pill.ts"
 import { consoleVitePlugin } from "../src/console/vite.ts"
 import { consoleDocumentPath, consolePageLink, consoleScriptSource } from "../src/page/console-link.ts"
+import { asksForPublished, contentDraftUrl, contentPageView, contentPublishedUrl } from "../src/page/content-view.ts"
 import { vitehub } from "../src/index.ts"
 import { readViteHubVersion } from "../src/version.ts"
 
 import type { Plugin } from "vite"
 
-async function tools(app: object) {
-  const request = new Request("http://site.test/portal/_vitehub/page/tools")
+async function tools(app: object, query = "") {
+  const request = new Request(`http://site.test/portal/_vitehub/page/tools${query}`)
   return readViteHubPageSession(await (await respondViteHubPageSession(app, request)).json()).tools
 }
 
@@ -60,6 +61,54 @@ describe("the Console segment of the Comments pill", () => {
   })
 })
 
+describe("the Content tool of the Comments pill", () => {
+  const content = { id: "content", label: "Content", icon: "i-lucide-file-pen-line", script: "https://console.vitehub.dev/page/0.4.0/content-tool.js?base=%2Fportal" }
+
+  it("shows it with the Console segment in an app with Content", async () => {
+    const app = {}
+    installConsolePill(app, { base: "/portal/", development: true, version: "0.4.0", content: true })
+    expect((await tools(app)).map(tool => tool.id)).toEqual(["console", "content"])
+    expect((await tools(app)).at(1)).toEqual(content)
+  })
+
+  it("shows it to every visitor of a `?vitehub=content` link, and the Console checks their draft access", async () => {
+    installConsoleAccess({ mode: "token", authorize: () => true })
+    const app = {}
+    installConsolePill(app, { base: "/portal/", version: "0.4.0", content: true })
+    expect(await tools(app, "?page=%2Fblog%2Fhello")).toEqual([])
+    expect(await tools(app, "?page=%2Fblog%2Fhello&open=content")).toEqual([content])
+  })
+
+  it("has no Content tool in an app without Content", async () => {
+    const app = {}
+    installConsolePill(app, { development: true, version: "0.4.0" })
+    expect(await tools(app, "?open=content")).toEqual([expect.objectContaining({ id: "console" })])
+  })
+})
+
+describe("the Content tool views", () => {
+  it("reads the view from the page address", () => {
+    expect(contentPageView("?vitehub-content-preview=")).toBe("draft")
+    expect(contentPageView("?vitehub-content-published")).toBe("published")
+    expect(contentPageView("")).toBe("published")
+    expect(asksForPublished("?a=1&vitehub-content-published=")).toBe(true)
+    expect(asksForPublished("?vitehub-content-preview=")).toBe(false)
+  })
+
+  it("opens the published view on the page itself", () => {
+    expect(contentPublishedUrl("https://app.example.com/blog/hello?q=1&vitehub-content-preview=#top"))
+      .toBe("https://app.example.com/blog/hello?q=1&vitehub-content-published=&vitehub=content#top")
+  })
+
+  it("opens the draft view through the Console that served the script", () => {
+    expect(contentDraftUrl("https://app.example.com", "/portal", ["posts:hello#title"], "https://console.example.com"))
+      .toBe("https://console.example.com/open?project=https%3A%2F%2Fapp.example.com%2Fportal&path=%2Fcontent%2Fposts%2Fhello%3Fdraft")
+    expect(contentDraftUrl("https://app.example.com", "", [])).toBeUndefined()
+    expect(contentDraftUrl("https://app.example.com", "", ["posts:a#title", "posts:b#title"])).toBeUndefined()
+    expect(contentDraftUrl("http://192.168.0.38:3000", "", ["posts:hello#title"])).toBeUndefined()
+  })
+})
+
 describe("vitehub() with Comments", () => {
   it.each([
     { consoleOn: true, overlay: true, authorize: false },
@@ -78,7 +127,7 @@ describe("vitehub() with Comments", () => {
       const generated = await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
       if (consoleOn && overlay) {
         expect(generated).toMatch(/import \{ installConsolePill as pillSegment0 \} from "[^"]+\/console\/runtime\/server\/pill\.(?:ts|js)"/)
-        expect(generated).toContain(`...{"version":${JSON.stringify(readViteHubVersion())},"useCurrentGrants":${!authorize}}`)
+        expect(generated).toContain(`...{"version":${JSON.stringify(readViteHubVersion())},"useCurrentGrants":${!authorize},"content":true}`)
       }
       else {
         expect(generated).not.toContain("installConsolePill")

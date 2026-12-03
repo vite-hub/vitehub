@@ -101,8 +101,8 @@ export type { BuiltContentCommit, BuiltContentSnapshot, ContentCommitSnapshotInd
 export { renderContentHtml } from "./html.ts"
 export type { ContentHtmlOptions } from "./html.ts"
 export type { ContentHandlerOptions, ContentReadAccess } from "./read-gate.ts"
-export { contentKeyVariable, contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentPreviewShareParameter, contentRefTokenParameter, contentShareUrl, defineContentPreviewPlugin } from "./preview.ts"
-export type { ContentPreview, ContentPreviewCookie, ContentPreviewDocument, ContentPreviewEvent, ContentPreviewFrame, ContentPreviewFrameOptions, ContentPreviewHost, ContentPreviewHostLoader, ContentPreviewOptions, ContentPreviewShare, ContentPreviewShareOptions, ContentPreviewToken } from "./preview.ts"
+export { contentKeyVariable, contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContentPreviewPlugin } from "./preview.ts"
+export type { ContentPreview, ContentPreviewCookie, ContentPreviewDocument, ContentPreviewEvent, ContentPreviewFrame, ContentPreviewFrameOptions, ContentPreviewHost, ContentPreviewHostLoader, ContentPreviewOptions, ContentPreviewToken } from "./preview.ts"
 export { contentScheduleOverdueMs, contentSchedulesRef } from "./defaults.ts"
 export type {
   ContentDocumentSchedule,

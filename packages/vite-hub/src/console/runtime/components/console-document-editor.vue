@@ -46,7 +46,7 @@ import { splitConsoleFrontmatter } from "../client/editor";
 import { useConsoleLiveDocument } from "../client/live";
 import { isRemoteProject, resolveProjectUrl } from "../client/project";
 import { consoleLiveDefinition, consoleLiveLabel, consoleLiveUnavailable, consoleTabSession, useConsoleDocumentPresence } from "../client/presence";
-import { clearConsoleLocalDraft, consolePreviewUrl, consolePreviewWidth, consolePublishPreviewUrl, consoleShareUrl, readConsoleLocalDraft, writeConsoleLocalDraft } from "../client/preview";
+import { clearConsoleLocalDraft, consoleDraftShareUrl, consolePreviewUrl, consolePreviewWidth, consolePublishPreviewUrl, readConsoleLocalDraft, writeConsoleLocalDraft } from "../client/preview";
 import { useConsoleToast } from "../client/toast";
 import ConsoleDocumentDiff from "./console-document-diff.vue";
 import ConsoleDocumentHistory from "./console-document-history.vue";
@@ -1807,11 +1807,11 @@ const openingPreview = ref(false);
  * A Console on another origin cannot frame the page. It opens the page with its saved draft in a new tab, through the
  * app's `/_vitehub/site` with a `preview` token. Edits that are not saved yet do not show there.
  */
-async function openPreviewTab(): Promise<void> {
+async function openPreviewTab(sameTab = false): Promise<void> {
   if (!props.documentId || openingPreview.value) return;
   openingPreview.value = true;
   try {
-    await props.client.openPreview(props.collection.name, props.documentId!);
+    await props.client.openPreview(props.collection.name, props.documentId!, { sameTab });
   }
   catch (error) {
     toast.error(consoleErrorMessage(error, "The Console could not open the preview."));
@@ -1821,6 +1821,13 @@ async function openPreviewTab(): Promise<void> {
   }
 }
 const previewOpen = computed(() => route.query.preview !== undefined && !creating.value && Boolean(previewUrl.value));
+watch(() => route.query.draft, (draft) => {
+  if (draft === undefined || !props.documentId || props.locale) return;
+  const query = { ...route.query };
+  delete query.draft;
+  if (!remote) query.preview = null;
+  void router.replace({ query }).then(() => { if (remote) void openPreviewTab(true); });
+}, { immediate: true });
 const previewView = ref<ConsolePreviewView>("draft");
 const previewViewport = ref<ConsolePreviewViewport>("desktop");
 const previewReloads = ref(0);
@@ -2045,24 +2052,10 @@ onBeforeUnmount(() => {
   window.removeEventListener("beforeunload", onBeforeUnload);
 });
 
-const sharing = ref(false);
-const shareExpiry = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-async function copyShareLink(): Promise<void> {
-  if (!props.documentId || sharing.value) return;
-  sharing.value = true;
-  try {
-    const share = await props.client.share(props.collection.name, props.documentId);
-    const link = consoleShareUrl(resolveProjectUrl(share.url), remote ? undefined : window.location.origin);
-    if (!link) toast.error("Couldn't build the share link. Set seo.site in defineContent().");
-    else if (await clipboard.copy(link)) toast.show({ title: `Share link copied. It shows the saved draft until ${shareExpiry.format(new Date(share.expiresAt))}.` });
-    else toast.error("Couldn't copy the share link.");
-  }
-  catch (error) {
-    toast.error(consoleErrorMessage(error, "The Console could not create the share link."));
-  }
-  finally {
-    sharing.value = false;
-  }
+function copyShareLink(): void {
+  const link = base.value?.url ? consoleDraftShareUrl(resolveProjectUrl(base.value.url), remote ? undefined : window.location.origin) : undefined;
+  if (link) void copyMenuValue(link, "Share link");
+  else toast.error("Couldn't build the share link of this page.");
 }
 
 const menuItems = computed(() => [[
@@ -2071,7 +2064,7 @@ const menuItems = computed(() => [[
   ...(canPublish.value && schedule.value
     ? [{ label: schedule.value.status === "failed" ? "Dismiss failed schedule" : "Cancel schedule", icon: "i-lucide-calendar-x", onSelect: () => void unscheduleDraft() }]
     : []),
-  ...(base.value?.url && !creating.value && !props.locale ? [{ label: "Copy share link", icon: "i-lucide-link", onSelect: () => void copyShareLink() }] : []),
+  ...(base.value?.url && !creating.value && !props.locale ? [{ label: "Copy share link", icon: "i-lucide-link", onSelect: copyShareLink }] : []),
   { label: "Copy id", icon: "i-lucide-copy", onSelect: () => void copyMenuValue(id.value, "Id") },
   ...(base.value ? [{ label: "Copy path", icon: "i-lucide-folder", onSelect: () => void copyMenuValue(base.value!.path, "Path") }] : []),
 ], ...(editable.value && !local.value && base.value && !single.value ? [[{ label: "Delete", icon: "i-lucide-trash-2", color: "error" as const, onSelect: () => (deleteOpen.value = true) }]] : [])]);

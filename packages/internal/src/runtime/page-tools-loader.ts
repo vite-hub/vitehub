@@ -390,6 +390,7 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
     else {
       const sessionUrl = new URL(sessionRoute, location.href)
       sessionUrl.searchParams.set("page", location.pathname)
+      if (activation) sessionUrl.searchParams.set("open", activation)
       const response = await fetch(sessionUrl.origin === location.origin ? `${sessionUrl.pathname}${sessionUrl.search}` : sessionUrl.href, { credentials: "same-origin", headers: { accept: "application/json" } })
       if (!response.ok) return []
       session = readViteHubPageSession(await response.json())

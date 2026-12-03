@@ -2,6 +2,8 @@ import { registerViteHubPageAccount, registerViteHubPageTool, installViteHubSite
 import { configuredConsoleOrigin } from "@vite-hub/runtime/internal/console"
 import { installRequestStandardContext } from "@vite-hub/runtime/internal/h3"
 
+import { contentPageToolId } from "../../../page/content-tool-id.ts"
+
 import type { ViteHubPageAccount, ViteHubSiteVisitor, ViteHubSiteVisitorReader } from "@vite-hub/internal/runtime/page-tools"
 
 /** What the Comments pill passes to each segment that it loads. */
@@ -13,6 +15,8 @@ export interface ConsolePillOptions {
   /** The `vite-hub` version of the app. The Console serves the segment script of this version. */
   version: string
   useCurrentGrants?: boolean
+  /** Whether the app can have Content. It adds the Content tool, which switches a page between its draft and published views. */
+  content?: boolean
 }
 
 const siteSignOutPath = "/_vitehub/site"
@@ -32,10 +36,11 @@ export function consolePageAccount(visitor: ViteHubSiteVisitor, signOut: string)
 /**
  * The URL of the Console segment script on the ViteHub Console, such as
  * `https://console.vitehub.dev/page/0.4.0/page-tool.js?base=/portal`, or the same path on the Console of
- * `vitehub({ console: { url } })`. The script reads the app base from `base`.
+ * `vitehub({ console: { url } })`. The script reads the app base from `base`. `file` names another script of the pill,
+ * such as `content-tool.js` of the Content tool.
  */
-export function consolePillScript(version: string, base = "/"): string {
-  return `${configuredConsoleOrigin()}/page/${encodeURIComponent(version)}/page-tool.js?${new URLSearchParams({ base: base.replace(/\/+$/, "") })}`
+export function consolePillScript(version: string, base = "/", file = "page-tool.js"): string {
+  return `${configuredConsoleOrigin()}/page/${encodeURIComponent(version)}/${file}?${new URLSearchParams({ base: base.replace(/\/+$/, "") })}`
 }
 
 /**
@@ -44,6 +49,11 @@ export function consolePillScript(version: string, base = "/"): string {
  * the `console` role, a member of the Console team, and on a development server to every visitor. The Console checks
  * the person and the team itself, so the segment gives no access. It also installs the reader of the Site access
  * cookie, which Comments reads, and the account of the pill: the Site access person and a sign-out of Site access.
+ *
+ * With `content`, it adds the **Content** tool too: a tab with Draft and Published that switches the page between the
+ * stored draft of its document and the published version. It shows to the same people, and to every visitor of a link
+ * with `?vitehub=content`. The tool gives no access: the Console signs the person in and checks their `read-draft`
+ * access before it shows a draft.
  */
 export function installConsolePill(nitroApp: unknown, options: ConsolePillOptions): void {
   const base = options.base || "/"
@@ -60,15 +70,26 @@ export function installConsolePill(nitroApp: unknown, options: ConsolePillOption
     const visitor = await site(request)
     return visitor && consolePageAccount(visitor, signOut)
   })
+  const consoleMember = async (request: Request) => {
+    if (development) return true
+    installRequestStandardContext(request)
+    return (await site(request))?.roles.includes("console") === true
+  }
   registerViteHubPageTool(nitroApp, {
     id: "console",
     label: "Console",
     icon: "i-lucide-square-terminal",
     script: consolePillScript(options.version, base),
+    allowed: ({ request }) => consoleMember(request),
+  })
+  if (!options.content) return
+  registerViteHubPageTool(nitroApp, {
+    id: contentPageToolId,
+    label: "Content",
+    icon: "i-lucide-file-pen-line",
+    script: consolePillScript(options.version, base, "content-tool.js"),
     async allowed({ request }) {
-      if (development) return true
-      installRequestStandardContext(request)
-      return (await site(request))?.roles.includes("console") === true
+      return new URL(request.url).searchParams.get("open") === contentPageToolId || await consoleMember(request)
     },
   })
 }

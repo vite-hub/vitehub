@@ -75,7 +75,6 @@ function fakeActions(overrides: Partial<ConsoleDocumentActions> = {}): ConsoleDo
     search: unused,
     session: unused,
     sessions: unused,
-    share: unused,
     unschedule: unused,
     ...overrides,
   }
