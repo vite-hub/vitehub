@@ -18,6 +18,7 @@ Forge has no `vitehub()` option. It reads its credentials from the env when you 
 | `VITEHUB_GITHUB_INSTALLATION_ID` | Optional. The installation of `VITEHUB_GITHUB_APP_OWNER`, which it needs. |
 | `VITEHUB_GITHUB_APP_OWNER` | The repository owner of `VITEHUB_GITHUB_INSTALLATION_ID`, such as `acme`. |
 | `VITEHUB_GITHUB_APP_INSTALLATIONS` | Optional. A JSON object that maps repository owners to installation IDs, such as `{"acme":123,"other":456}`. |
+| `VITEHUB_GITHUB_CLIENT_ID`, `VITEHUB_GITHUB_CLIENT_SECRET` | Optional. The client ID and a client secret of the GitHub App. With both, `forge.user` signs people in to act as themselves. See [Act as a person](/docs/forge/server-api#act-as-a-person). |
 | `VITEHUB_GITHUB_TOKEN` | A token to use when there is no App, such as `${{ secrets.GITHUB_TOKEN }}` in GitHub Actions. |
 | `VITEHUB_GITHUB_BASE_URL` | Optional. The API base of GitHub Enterprise Server, such as `https://github.example.com/api/v3`. Without it, `https://api.github.com`. |
 | `VITEHUB_GITLAB_TOKEN`, `VITEHUB_GITLAB_BASE_URL` | GitLab. |
@@ -49,6 +50,8 @@ Each field reads its `VITEHUB_` name first, then the `FORGES_` name that the [`f
 | `github.baseUrl` | `VITEHUB_GITHUB_BASE_URL`, `FORGES_GITHUB_BASE_URL` |
 | `github.privateKey` | `VITEHUB_GITHUB_PRIVATE_KEY`, `FORGES_GITHUB_PRIVATE_KEY` |
 | `github.privateKeyPath` | `VITEHUB_GITHUB_PRIVATE_KEY_PATH` |
+| `github.clientId` | `VITEHUB_GITHUB_CLIENT_ID`, `FORGES_GITHUB_CLIENT_ID` |
+| `github.clientSecret` | `VITEHUB_GITHUB_CLIENT_SECRET`, `FORGES_GITHUB_CLIENT_SECRET` |
 | `github.installationId` | `VITEHUB_GITHUB_INSTALLATION_ID`, `FORGES_GITHUB_INSTALLATION_ID` |
 | `github.appOwner` | `VITEHUB_GITHUB_APP_OWNER` |
 | `github.appInstallations` | `VITEHUB_GITHUB_APP_INSTALLATIONS` |

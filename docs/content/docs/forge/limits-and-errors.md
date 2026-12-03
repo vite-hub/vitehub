@@ -9,6 +9,7 @@ icon: i-lucide-circle-alert
 ## Limits
 
 - A GitHub App installation token expires after one hour. `useForge()` caches it until one minute before that. Pass `refresh: true` to mint a new one.
+- A GitHub App user token expires after 8 hours, and its refresh token after 6 months, when the App has user token expiry on. `forge.user.refresh()` trades the refresh token for new ones.
 - `VITEHUB_GITHUB_TOKEN`, GitLab, Forgejo, and Gitea tokens have no expiry that `useForge()` knows, so `expiresAt` is `undefined`.
 
 ## Errors
@@ -24,6 +25,10 @@ The GitHub App is not installed on the repository. Install the App on it, or map
 ### FORGE_REQUEST_FAILED
 
 A GitHub request failed. `error.cause` has the Forge error. A 401 means that the App ID, the private key, or the token is wrong. Retry after a 5xx or a network error.
+
+### FORGE_USER_AUTH_FAILED
+
+GitHub refused the code or the refresh token of `forge.user`. The code expired or was used, the refresh token was revoked, the redirect URI is not a callback URL of the App, or the client ID and secret do not belong to the App. Send the person through the authorization again.
 
 ### Configuration errors
 
