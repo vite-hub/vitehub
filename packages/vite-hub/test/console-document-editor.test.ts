@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createConsoleDocumentsClient } from "../src/console/runtime/client/documents"
 import { readConsoleLocalDraft, writeConsoleLocalDraft } from "../src/console/runtime/client/preview"
+import { setConsoleProject } from "../src/console/runtime/client/project"
 import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import { useConsoleToast } from "../src/console/runtime/client/toast"
 import ConsoleDocumentEditor from "../src/console/runtime/components/console-document-editor.vue"
@@ -81,6 +82,7 @@ const wrappers: Array<{ unmount(): void }> = []
 afterEach(() => {
   for (const wrapper of wrappers.splice(0)) wrapper.unmount()
   sessionStorage.clear()
+  setConsoleProject({ origin: "", base: "" })
   claimLease.mockClear()
   beforeRouteLeave.mockClear()
   beforeRouteUpdate.mockClear()
@@ -115,6 +117,24 @@ async function mountEditor(published: () => Promise<ConsoleDocument | null>, ini
   await flushPromises()
   return { wrapper, client }
 }
+
+describe("Remote draft preview", () => {
+  it("keeps the editor open when the preview button opens a new tab", async () => {
+    setConsoleProject({ origin: "https://site.test", base: "" })
+    const client = {
+      ...createConsoleDocumentsClient("", "content"),
+      get: vi.fn(async () => ({ ...draft, url: "/blog/hello", conflict: undefined })),
+      openPreview: vi.fn(async () => undefined),
+    }
+    const wrapper = shallowMount(ConsoleDocumentEditor, { props: { changes: 0, client, collection, documentId: "hello" }, global: { stubs } })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    await wrapper.get('[aria-label="Open the preview in a new tab"]').trigger("click")
+
+    expect(client.openPreview).toHaveBeenCalledExactlyOnceWith("posts", "hello", { sameTab: false })
+  })
+})
 
 describe("Embedded editor exit guards", () => {
   it.each(["shared", "local", "deleted"] as const)("reports pending %s edits to the page tools and clears the guard on unmount", async (mode) => {

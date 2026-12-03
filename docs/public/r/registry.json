@@ -213,7 +213,8 @@
         "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
-        "@vitehub/core"
+        "@vitehub/core",
+        "@vitehub/motion"
       ],
       "files": [
         {
