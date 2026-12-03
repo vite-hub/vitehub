@@ -111,7 +111,7 @@ describe("migrateComments", () => {
     if (migration === "runtime") await migrateComments(db)
     else {
       for (const folder of ["20261103111846_comments_one_model", "20261109045320_comments_request_id"]) {
-        await client.executeMultiple(readFileSync(new URL(`../../../playground/content/server/databases/content/migrations/${folder}/migration.sql`, import.meta.url), "utf8").replaceAll("--> statement-breakpoint", ""))
+        await client.executeMultiple(readFileSync(new URL(`./fixtures/live-site-migrations/${folder}/migration.sql`, import.meta.url), "utf8").replaceAll("--> statement-breakpoint", ""))
       }
     }
     const comments = defineComments({ subjects })
@@ -222,10 +222,10 @@ describe("migrateComments", () => {
 })
 
 describe("the custom migration of a ViteHub Database", () => {
-  const migrations = new URL("../../../playground/content/server/databases/content/migrations/", import.meta.url)
+  const migrations = new URL("./fixtures/live-site-migrations/", import.meta.url)
   const migration = (folder: string) => readFileSync(new URL(`${folder}/migration.sql`, migrations), "utf8")
 
-  it.each([ada, guest, legacyGuest])("moves authors %j from the playground's live-site migrations", async (author) => {
+  it.each([ada, guest, legacyGuest])("moves authors %j from the live-site migrations of an old Comments app", async (author) => {
     const client = createClient({ url: ":memory:" })
     clients.push(client)
     for (const name of ["20261023103000_comments", "20261026080000_comments_context", "20261027080000_comments_scope", "20261027200000_comments_scope_counters"]) {
