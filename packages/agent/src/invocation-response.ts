@@ -29,11 +29,6 @@ export type InvocationResponseFailure =
 
 export type InvocationResponseFail = (failure: InvocationResponseFailure) => Error
 
-export interface InvocationDetailResponseOptions {
-  /** `optional` accepts an observation without `type`. Use it only in a caller that does not read `type`. Default `required`. */
-  observationType?: "optional" | "required"
-}
-
 export function isInvocationStatus(value: unknown): value is AgentInvocationRecordStatus {
   return value === "pending" || value === "running" || value === "completed" || value === "failed" || value === "cancelled"
 }
@@ -66,24 +61,17 @@ function parseInvocationSummary(value: unknown, fail: InvocationResponseFail): A
   }
 }
 
-function parseObservation(value: unknown, fail: InvocationResponseFail, observationType: "optional" | "required"): TraceEventLogEntry {
+function parseObservation(value: unknown, fail: InvocationResponseFail): TraceEventLogEntry {
   if (
     !isRecord(value)
     || typeof value.name !== "string"
     || typeof value.sequence !== "number"
     || typeof value.timestamp !== "string"
+    || !isTraceEventType(value.type)
   ) {
     throw fail("observation")
   }
-  const entry = { ...value, name: value.name, sequence: value.sequence, timestamp: value.timestamp }
-  if (isTraceEventType(value.type)) return { ...entry, type: value.type }
-  if (value.type !== undefined || observationType === "required") throw fail("observation")
-  return untypedObservation(entry)
-}
-
-function untypedObservation(entry: Omit<TraceEventLogEntry, "type">): TraceEventLogEntry {
-  // SAFETY: Only a caller that passes `observationType: "optional"` gets this value, and that caller does not read `type`.
-  return entry as TraceEventLogEntry
+  return { ...value, name: value.name, sequence: value.sequence, timestamp: value.timestamp, type: value.type }
 }
 
 export function parseInvocationListResponse(value: unknown, fail: InvocationResponseFail): AgentInvocationListResult {
@@ -99,9 +87,9 @@ export function parseInvocationListResponse(value: unknown, fail: InvocationResp
   }
 }
 
-export function parseInvocationDetailResponse(value: unknown, fail: InvocationResponseFail, options: InvocationDetailResponseOptions = {}): AgentInvocationDetailResult {
+export function parseInvocationDetailResponse(value: unknown, fail: InvocationResponseFail): AgentInvocationDetailResult {
   if (!isRecord(value) || !Array.isArray(value.observations)) throw fail("detail")
-  const observations = value.observations.map(observation => parseObservation(observation, fail, options.observationType ?? "required"))
+  const observations = value.observations.map(observation => parseObservation(observation, fail))
   if (value.appendObservations !== undefined && typeof value.appendObservations !== "boolean") throw fail("observation-page")
   const observationCursor = value.observationCursor
   if (observationCursor !== undefined && typeof observationCursor !== "string") throw fail("observation-cursor")
