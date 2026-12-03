@@ -10,7 +10,6 @@ it('generates the route used by the drain CLI by default', async () => {
   try {
     const hook = processAgentHost({ entry: 'host.ts' }).config
     if (typeof hook !== 'function') throw new Error('Expected a config hook')
-    // SAFETY: This plugin config hook uses only the supplied config root, not its Vite context.
     const result = await hook.call({} as never, { root }, { command: 'build', mode: 'production' })
     const drain = await readFile(join(root, '.vitehub/process-host/drain.ts'), 'utf8')
     // The CLI polls its default status URL; a drained answer makes it return without signaling this process.
@@ -34,7 +33,6 @@ it.each([undefined, 'default', 'host', '$host', 'π', '变量', 'host\u200Cname'
   try {
     const hook = processAgentHost({ entry: 'agent.ts', exportName, drainRoute: '/drain' }).config
     if (typeof hook !== 'function') throw new Error('Expected a config hook')
-    // SAFETY: This plugin config hook uses only the supplied config root, not its Vite context.
     const result = await hook.call({} as never, { root }, { command: 'build', mode: 'production' })
     const plugin = await readFile(join(root, '.vitehub/process-host/plugin.ts'), 'utf8')
     const drain = await readFile(join(root, '.vitehub/process-host/drain.ts'), 'utf8')
@@ -55,7 +53,6 @@ it.each([undefined, 'default', 'host', '$host', 'π', '变量', 'host\u200Cname'
 it.each(['', 'host"name', 'host;throw', 'a.b', '1host', '\u200Chost', '💥'])('rejects invalid export name %j', async (exportName) => {
   const hook = processAgentHost({ entry: 'agent.ts', exportName }).config
   if (typeof hook !== 'function') throw new Error('Expected a config hook')
-  // SAFETY: This plugin config hook uses only the supplied config, not its Vite context.
   await expect(hook.call({} as never, {}, { command: 'build', mode: 'production' }))
     .rejects.toThrow('exportName must be a JavaScript identifier')
 })

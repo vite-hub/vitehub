@@ -302,7 +302,7 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
     return await collectQueueContributions(plugins, { projectRoot, root, serverDirs: dirs })
   }
   function discoverViteQueueDefinitions(viteRoot: string, outputRoot: string, found: CollectedQueueContribution[]): DiscoveredQueueDefinition[] {
-    return resolve(viteRoot) === outputRoot
+    return resolve(viteRoot) === outputRoot && !serverDirs
       ? discoverQueueDefinitions({ contributions: found, rootDir: viteRoot })
       : discoverQueueDefinitions({ contributions: found, rootDir: outputRoot, serverDirs })
   }

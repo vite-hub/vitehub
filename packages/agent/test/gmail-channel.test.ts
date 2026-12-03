@@ -197,7 +197,6 @@ async function createGoogle(options: { emailAddress?: string, inlineAttachment?:
   })
 
   const writes = () => calls.filter(call => call.method !== "GET").map(call => `${call.method} ${call.path}`)
-  // SAFETY: The fake implements the fetch calls that the Gmail Channel makes.
   return { calls, fetch: fetch as typeof globalThis.fetch, history, expiredHistory, labels, otherKey: otherKeyPair.privateKey, token, watchExpiration, writes }
 }
 
@@ -212,7 +211,6 @@ function stubGmailEnv() {
 }
 
 function runtimeContext(): AgentRuntimeContext {
-  // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
   return { memo: vi.fn(), runtime: "unknown" as const, traceLog: createTraceEventLog(), waitUntil: vi.fn() } as AgentRuntimeContext
 }
 
@@ -436,7 +434,6 @@ describe("gmail() Channel", () => {
   it("rejects custom State without atomic mutations before changing mailbox state", async () => {
     const acquireLock = vi.fn()
     const set = vi.fn()
-    // SAFETY: This deliberately incomplete adapter verifies the required atomic contract.
     const state = { acquireLock, set } as unknown as StateAdapter
     await expect(syncGmailMailbox({ bodyLimit: 1000, client: gmailClientFromSettings({ clientId: "client", clientSecret: "secret", refreshToken: "refresh-token" }), dispatch: vi.fn(), notificationHistoryId: "105", state: { keyPrefix: "mail:", state } })).rejects.toThrow("atomic lease-fenced")
     expect(acquireLock).not.toHaveBeenCalled()
@@ -491,7 +488,6 @@ describe("gmail() Channel", () => {
       releaseLock: async (held: Lock) => { if (lock?.token === held.token) lock = undefined },
       set: async (key: string, value: unknown) => { values.set(key, value) },
     }
-    // SAFETY: This fixture implements the State methods used by mailbox synchronization, including lease ownership and expiry.
     const state = adapter as StateAdapter
     let release!: () => void
     let started!: () => void
@@ -1355,7 +1351,6 @@ describe("gmail() Channel", () => {
       releaseLock: async (held: Lock) => { if (lock?.token === held.token) lock = undefined },
       set: async (key: string, value: unknown, ttl?: number) => { values.set(key, { value, ...(ttl === undefined ? {} : { expires: Date.now() + ttl }) }) },
     }
-    // SAFETY: The fixture implements synchronization State methods and expiry.
     const state = adapter as StateAdapter
     let release!: () => void
     let started!: () => void
@@ -2456,7 +2451,6 @@ describe("gmail() Channel", () => {
       channel: `gmail-${index}`,
       mode: "account" as const,
       provider: "gmail",
-      // SAFETY: Gmail synchronization resolves only the configured client and Server Env.
       sync: (await getAgentChannelSyncDefinition(channel)!.resolve({} as never, channel))!,
     })))
     const stdout = stream()
@@ -2488,7 +2482,6 @@ describe("gmail() Channel", () => {
         Work: { color: { backgroundColor: "#fad165", textColor: "#000000" }, description: "Work email" },
       },
     })
-    // SAFETY: Gmail synchronization reads only Server Env and process environment from the callback context.
     const sync = await getAgentChannelSyncDefinition(channel)!.resolve({} as never, channel)
     const target = { agent: "labeller", channel: "gmail", mode: "account" as const, provider: "gmail", sync: sync! }
     const run = async (args: string[]) => {
@@ -2626,7 +2619,6 @@ describe("gmail() Channel", () => {
     expect(google.labels.find(label => label.name === "__proto__")).toMatchObject({ labelListVisibility: "labelShow" })
     await expect(syncGmailChannel(channel, { apply: true })).resolves.toMatchObject({ result: { labels: { created: [], hidden: [], updated: [] } } })
 
-    // SAFETY: Gmail synchronization reads only Server Env and process environment from the callback context.
     const sync = await getAgentChannelSyncDefinition(channel)!.resolve({} as never, channel)
     const plan = await sync!.plan({ fetch: google.fetch, force: false })
     expect(plan.desired.labels).toHaveProperty("__proto__", { description: "Prototype mail" })
@@ -2640,11 +2632,8 @@ describe("gmail() Channel", () => {
       .toThrow(/gmail\(\) label "Work" color backgroundColor "#4a86e9" is not in Gmail's label palette/)
     expect(() => gmail({ labels: { Work: { color: { backgroundColor: "#4a86e8", textColor: "white" } } } }))
       .toThrow(/label "Work" color textColor "white" is not in Gmail's label palette/)
-    // SAFETY: The cast models an untyped configuration value.
     expect(() => gmail({ labels: { Work: { labelListVisibility: "hidden" as never } } })).toThrow(/labelListVisibility must be/)
-    // SAFETY: The cast models an untyped configuration value.
     expect(() => gmail({ labels: { Work: { messageListVisibility: "labelHide" as never } } })).toThrow(/messageListVisibility must be/)
-    // SAFETY: The cast models an untyped configuration value.
     expect(() => gmail({ hideUnmanagedLabels: "yes" as never })).toThrow(/hideUnmanagedLabels must be a boolean/)
   })
 
@@ -2829,9 +2818,7 @@ async function createGmailConnection(gmailFetch: typeof globalThis.fetch, access
     if (url === "https://oauth2.googleapis.com/revoke") return new Response(null, { status: 200 })
     return await gmailFetch(url, init)
   }
-  // SAFETY: Each test passes access rules in the shape that defineConnection() validates.
   const definition = defineConnection({ access: access as never, provider: googleProvider({ clientId: "connection-client", clientSecret: "connection-secret" }), scopes: [scope] })
-  // SAFETY: The test registers one Definition under the name that the Channel uses.
   const runtime = createConnectionsRuntime({ definitions: { google: definition } as never, fetch, store })
   async function connect() {
     const { state } = await runtime.authorize({ actor: "user:owner", name: "google", redirectUri: "http://localhost/callback" })
