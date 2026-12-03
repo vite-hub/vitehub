@@ -17,7 +17,7 @@ import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { shouldBypassCache } from "@vite-hub/internal/runtime/cache-bypass"
 
 import { documents } from "../src/collections.ts"
-import { contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContent, defineContentHandler, defineContentPreviewPlugin } from "../src/index.ts"
+import { contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentPreviewShareParameter, contentRefTokenParameter, contentShareUrl, defineContent, defineContentHandler, defineContentPreviewPlugin } from "../src/index.ts"
 
 const migration = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
 const cleanup: Array<() => Promise<void> | void> = []
@@ -548,6 +548,76 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect((await frame({ token: moved })).status).toBe(403)
     // A frame token in the preview cookie previews nothing.
     expect(await titleOf(await contentApi.request("/api/content/get/posts/a", { headers: { cookie: `${contentPreviewCookieName}=${token}` } }))).toBe("A published")
+  })
+
+  it("opens the stored draft of one document through a share link, for a reader without a cookie", async () => {
+    const { content, posts } = await setup()
+    const seen: string[] = []
+    const app = new H3()
+      .get("/blog/hello", async (event) => {
+        seen.push(event.req.url)
+        return {
+          get: (await posts.get("hello"))?.data.title,
+          other: (await posts.get("new"))?.data.title ?? null,
+          list: (await posts.list()).items.map(item => item.data.title),
+          shared: content.preview.frame(),
+          active: content.preview.active(),
+          bypass: shouldBypassCache(),
+        }
+      })
+      .get("/old", () => redirect("/blog/hello?utm=1#top", 302))
+      .get("/away", () => redirect("https://other.test/blog/hello", 302))
+      .post("/blog/hello", async () => ({ get: (await posts.get("hello"))?.data.title }))
+    const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
+    defineContentPreviewPlugin(content)(nitroApp)
+    const { token, expiresAt } = await content.preview.share({ collection: "posts", id: "hello" })
+    expect(token).toMatch(/^s1\./)
+    expect(expiresAt.getTime() - Date.now()).toBeGreaterThan(23 * 60 * 60 * 1000)
+    expect(contentShareUrl("/blog/hello?a=1#top", token)).toBe(`/blog/hello?a=1&${contentPreviewShareParameter}=${token}#top`)
+    const open = (path: string, value: string, init: RequestInit = {}) => nitroApp.fetch(new Request(`https://site.test${contentShareUrl(path, value)}`, init))
+
+    const response = await open("/blog/hello", token)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("cache-control")).toBe("private, no-store")
+    expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow")
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer")
+    expect(await response.json()).toEqual({ get: "Draft", other: null, list: ["Draft"], shared: { collection: "posts", id: "hello", shared: true }, active: false, bypass: true })
+    expect(seen).toEqual(["https://site.test/blog/hello"])
+
+    expect((await open("/old", token)).headers.get("location")).toBe(`/blog/hello?utm=1&${contentPreviewShareParameter}=${token}#top`)
+    expect((await open("/away", token)).headers.get("location")).toBe("https://other.test/blog/hello")
+
+    expect(await (await nitroApp.fetch(new Request("https://site.test/blog/hello"))).json()).toMatchObject({ get: "Published", list: ["Published"], active: false, bypass: false })
+    expect(await (await open("/blog/hello", token, { method: "POST" })).json()).toEqual({ get: "Published" })
+
+    const parts = token.split(".")
+    const other = (await content.preview.share({ collection: "posts", id: "new" })).token.split(".")
+    const frame = (await content.preview.sign({ collection: "posts", id: "hello" })).token
+    for (const forged of ["", "nope", `${parts[0]}.${parts[1]}.${other[2]}.${parts[3]}`, `${parts[0]}.${Number(parts[1]) + 60}.${parts[2]}.${parts[3]}`, frame, frame.replace(/^f1/, "s1"), tokenOf(await previewCookie(content))]) {
+      const refused = await open("/blog/hello", forged)
+      expect(refused.status).toBe(403)
+      expect(await refused.text()).toContain("This link to the draft expired or is not valid")
+    }
+    const asFrame = await nitroApp.fetch(new Request(`https://site.test/blog/hello?${contentPreviewFrameParameter}`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin", origin: "https://site.test" },
+      body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token }) }),
+    }))
+    expect(asFrame.status).toBe(403)
+    expect(await (await nitroApp.fetch(new Request("https://site.test/blog/hello", { headers: { cookie: `${contentPreviewCookieName}=${token}` } }))).json()).toMatchObject({ get: "Published" })
+
+    vi.useFakeTimers({ now: Date.now() + 24 * 60 * 60 * 1000 + 1000, toFake: ["Date"] })
+    expect((await open("/blog/hello", token)).status).toBe(403)
+  })
+
+  it("signs share links from one minute to seven days, for one named document", async () => {
+    const { content } = await setup()
+    const week = await content.preview.share({ collection: "posts", id: "hello", maxAge: 7 * 24 * 60 * 60 })
+    expect(week.expiresAt.getTime() - Date.now()).toBeGreaterThan(6.9 * 24 * 60 * 60 * 1000)
+    await expect(content.preview.share({ collection: "posts", id: "hello", maxAge: 7 * 24 * 60 * 60 + 1 })).rejects.toMatchObject({ code: "CONTENT_PREVIEW_MAX_AGE_INVALID" })
+    await expect(content.preview.share({ collection: "posts", id: "hello", maxAge: 59 })).rejects.toMatchObject({ code: "CONTENT_PREVIEW_MAX_AGE_INVALID" })
+    await expect(content.preview.share({ collection: "posts", id: "" })).rejects.toMatchObject({ code: "CONTENT_PREVIEW_DOCUMENT_INVALID" })
+    await expect(content.preview.sign({ collection: "posts", id: "hello", maxAge: 7 * 24 * 60 * 60 })).rejects.toMatchObject({ code: "CONTENT_PREVIEW_MAX_AGE_INVALID" })
   })
 
   it("refuses preview frames without a valid token or from another site", async () => {

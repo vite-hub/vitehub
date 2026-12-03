@@ -43,7 +43,7 @@ import type { ContentDocumentSessions, ContentSession } from "../sessions.ts"
 import { contentErrorDiagnostics } from "../error-diagnostics.ts"
 import { contentDefinitionErrorCodes, contentInputErrorCodes } from "../input-errors.ts"
 import { contentLive } from "../live.ts"
-import { contentPreviewFrameParameter } from "../preview.ts"
+import { contentPreviewFrameParameter, contentShareUrl } from "../preview.ts"
 
 type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "unschedule">
   & Partial<Pick<ContentDocumentsRuntime, "hasPolicy" | "live" | "preview" | "sessions">>
@@ -649,6 +649,22 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
         // A short token for this document only: the editor asks again before it expires. The rest of the page reads published.
         const { token, expiresAt } = await preview.sign({ collection: collection.name, id, maxAge: previewMaxAge })
         return { parameter: contentPreviewFrameParameter, token, expiresAt: expiresAt.toISOString() }
+      })
+    },
+
+    async share(input, context) {
+      if (!isRecord(input)) throw invalidInput("share() requires { collection, id }.")
+      const collection = open(input.collection)
+      const id = text(input.id, "id")
+      await allow(context, collection, "read-draft", id)
+      if (!content.preview) throw failure(404, "CONTENT_PREVIEW_UNAVAILABLE", "This Content runtime has no draft preview.")
+      const preview = content.preview
+      return await attempt(async () => {
+        const document = await collection.get(id, { ref: "draft" })
+        if (!document) throw failure(404, "CONTENT_NOT_FOUND", "The document has no draft to share.")
+        if (!document.url) throw failure(409, "CONTENT_SHARE_NO_PAGE", "The document has no page. Set url on its collection to share its drafts.")
+        const { token, expiresAt } = await preview.share({ collection: collection.name, id })
+        return { url: contentShareUrl(document.url, token), expiresAt: expiresAt.toISOString() }
       })
     },
 

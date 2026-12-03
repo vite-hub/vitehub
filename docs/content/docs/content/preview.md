@@ -6,7 +6,7 @@ navigation.order: 8
 icon: i-lucide-eye
 ---
 
-A preview cookie lets one browser see drafts through your real pages. Requests without it read `published`, and the site shows no editing UI. Your app sets the cookie from its own route. An editor that shows one document in a frame uses [preview frames](#preview-frames).
+A preview cookie lets one browser see drafts through your real pages. Requests without it read `published`, and the site shows no editing UI. Your app sets the cookie from its own route. An editor that shows one document in a frame uses [preview frames](#preview-frames). A [share link](#share-a-draft) shows the draft of one document to a reader without an account.
 
 ## Enable preview
 
@@ -56,7 +56,8 @@ export default defineEventHandler(event => content.preview.disable(event))
 | `content.preview.run(event, callback)` | Runs `callback` in preview if the event has a valid cookie, else unchanged. |
 | `content.preview.active()` | `true` in a request with a valid preview cookie, where every read uses `draft`. `false` in a preview frame and with [`?vitehub-content-published`](#published-reads). |
 | `content.preview.sign({ collection, id, maxAge? })` | Returns `{ token, expiresAt }` for a [preview frame](#preview-frames) of one document, without a cookie. Check `content.can({ user, collection, id, action: 'read-draft' })` first. |
-| `content.preview.frame()` | In a preview frame request, `{ collection, id, document? }`: the signed document and the on-screen version the frame posted. Else `undefined`. |
+| `content.preview.share({ collection, id, maxAge? })` | Returns `{ token, expiresAt }` for a [share link](#share-a-draft) to the stored draft of one document. `maxAge` is in seconds: 60 to 604800, default 86400. Check `content.can({ user, collection, id, action: 'read-draft' })` first. |
+| `content.preview.frame()` | In a preview frame request, `{ collection, id, document? }`: the signed document and the on-screen version the frame posted. In a share link request, `{ collection, id, shared: true }`. Else `undefined`. |
 
 `event` is an H3 event or a Web `Request`. With a `Request`, set the returned `setCookie` header yourself.
 
@@ -119,6 +120,44 @@ A same-origin redirect, such as a locale, canonical, or sign-in redirect, keeps 
 
 Pages must allow a frame from their own origin: `frame-ancestors 'self'` or none, and no `X-Frame-Options: DENY`. Data the page fetches from the browser after load has no frame scope. It reads `published`, or `draft` with a preview cookie.
 
+## Share a draft
+
+A share link shows the saved draft of one document on its page to anyone who has the link. The reader needs no account and no cookie. In the Console, open the menu of a document and select **Copy share link**. The link works for one day.
+
+In server code, sign the token and add it to the page URL:
+
+```ts [server/api/share.post.ts] fragment
+import { contentShareUrl } from 'vite-hub/content'
+import content from '../content'
+
+export default defineEventHandler(async (event) => {
+  const user = await getUser(event) // your Auth session
+  if (!await content.can({ user, collection: 'posts', id: 'hello', action: 'read-draft' }))
+    throw new HTTPError({ status: 403 })
+  const { token, expiresAt } = await content.preview.share({ collection: 'posts', id: 'hello', maxAge: 3 * 86400 })
+  return { url: contentShareUrl('/blog/hello', token), expiresAt } // /blog/hello?vitehub-content-draft=s1...
+})
+```
+
+A `GET` of the page with `?vitehub-content-draft=<token>` reads as a [preview frame](#preview-frames) without a posted version:
+
+- `content.collection(name).get(id)` and that collection's `list()`, without `ref` or `revision`, return the stored draft of the signed document. Every other read is `published`: other documents, other collections, drafts that were never published, and Comark reads.
+- The page runs at its URL without the parameter. The response is `private, no-store`, `noindex`, and `Referrer-Policy: no-referrer`, and skips Nitro's cache. The browser sends no `Referer` from the page, so the token does not reach other sites.
+- A redirect to the same origin, such as a locale redirect, keeps the token in its `Location`. A redirect to another origin does not get it.
+- A token that is expired, changed, or of another kind gets `403`. A share token is not a frame token or a preview cookie, and it never accepts a posted document. A `POST` with the parameter reads `published`.
+- `content.preview.frame()` returns `{ collection, id, shared: true }`. Use it to show a note such as "You are reading a draft".
+
+::warning
+A share link is a bearer link. Anyone who has it reads the draft of that page until the link expires. Content stores no list of links, so one link cannot be revoked. A new `VITEHUB_CONTENT_KEY` ends every link, and every open preview with it.
+::
+
+Limits:
+
+- The collection needs a `url`. The reader follows saves: the link shows the draft that is stored when the page loads.
+- Data that the page fetches from the browser after load reads `published`. In Nuxt, render the document on the server, where the payload is part of the HTML.
+- A page that the host serves as a prerendered file never reaches Nitro, so the link shows the published page. Serve document pages from the server, or exclude them from the prerender.
+- A link to a page that needs your app's sign-in still asks the reader to sign in. Content does not skip your app's own checks.
+
 ## Published reads
 
 A browser with a preview cookie reads drafts on every page. A request with `?vitehub-content-published` reads `published` with the same cookie:
@@ -156,7 +195,7 @@ Rotating the key ends every open preview. ViteHub has no app-wide secret to reus
 
 The cookie is `vitehub-content-preview` with `Path=/`, `HttpOnly`, `SameSite=Strict`, and `Max-Age` set to the token lifetime. It is `Secure` unless the request used plain `http`, such as `http://localhost`. Behind a proxy, the protocol comes from `x-forwarded-proto`.
 
-The token is `v1.<expiry>.<signature>`. The signature covers the expiry and a purpose string. Content checks it in constant time with `crypto.subtle.verify()`. A bad signature, a past expiry, or an expiry over 24 hours ahead is ignored.
+The token is `v1.<expiry>.<signature>`. Frame tokens (`f1`) and share tokens (`s1`) also carry the document that they sign. The signature covers the expiry and a purpose string, so a token of one kind never passes as another. Content checks it in constant time with `crypto.subtle.verify()`. A bad signature, a past expiry, or an expiry over 24 hours ahead is ignored.
 
 ::warning
 The token is not bound to a user or session. Anyone with the cookie reads drafts until it expires. `disable()` clears it only in the browser that sends the request. Keep `maxAge` short.

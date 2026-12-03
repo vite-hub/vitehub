@@ -12,6 +12,7 @@ import {
   consolePreviewUrl,
   consolePreviewWidth,
   consolePublishPreviewUrl,
+  consoleShareUrl,
   readConsoleLocalDraft,
   writeConsoleLocalDraft,
 } from "../src/console/runtime/client/preview.ts"
@@ -47,6 +48,13 @@ describe("console preview", () => {
     expect(consolePublishPreviewUrl(previews, "a", undefined)).toBeUndefined()
     expect(consolePublishPreviewUrl([{ id: "a", url: "javascript:alert(1)" }], "a", undefined)).toBeUndefined()
     expect(consolePublishPreviewUrl(undefined, "a", "https://site.test")).toBeUndefined()
+  })
+
+  it("builds the share link of a draft on the app origin, and refuses one that no reader can open", () => {
+    expect(consoleShareUrl("/blog/a?vitehub-content-draft=t", "https://site.test")).toBe("https://site.test/blog/a?vitehub-content-draft=t")
+    expect(consoleShareUrl("https://site.test/blog/a?vitehub-content-draft=t", undefined)).toBe("https://site.test/blog/a?vitehub-content-draft=t")
+    expect(consoleShareUrl("/blog/a?vitehub-content-draft=t", undefined)).toBeUndefined()
+    expect(consoleShareUrl("javascript:alert(1)", undefined)).toBeUndefined()
   })
 
   it("loads the published view with the published parameter, and hides the view parameters from the address", () => {

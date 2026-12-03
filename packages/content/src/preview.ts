@@ -3,7 +3,7 @@ import { defineGrant } from "@vite-hub/runtime/internal/grant"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { frameAnswer, frameError, frameHop, framePageUrl } from "./preview-frame.ts"
-import { contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter } from "./preview-parameters.ts"
+import { contentPreviewFrameParameter, contentPreviewPublishedParameter, contentPreviewShareParameter, contentRefTokenParameter } from "./preview-parameters.ts"
 
 /** Name of the cookie that carries the Content preview token. */
 export const contentPreviewCookieName = "vitehub-content-preview"
@@ -22,13 +22,28 @@ const tokenPattern = /^v1\.(\d{1,12})\.([\w-]{43})$/
 const frameTokenVersion = "f1"
 const frameTokenPurpose = "vitehub.content.preview.frame"
 const frameTokenPattern = /^f1\.(\d{1,12})\.([\w-]{1,1400})\.([\w-]{43})$/
+const defaultShareMaxAge = 24 * 60 * 60
+const maximumShareMaxAge = 7 * 24 * 60 * 60
+const shareTokenPattern = /^s1\.(\d{1,12})\.([\w-]{1,1400})\.([\w-]{43})$/
+
+interface DocumentTokenKind {
+  version: string
+  purpose: string
+  pattern: RegExp
+  method: "sign" | "share"
+  defaultMaxAge: number
+  maximumMaxAge: number
+}
+
+const frameTokenKind: DocumentTokenKind = { version: frameTokenVersion, purpose: frameTokenPurpose, pattern: frameTokenPattern, method: "sign", defaultMaxAge, maximumMaxAge }
+const shareTokenKind: DocumentTokenKind = { version: "s1", purpose: "vitehub.content.preview.share", pattern: shareTokenPattern, method: "share", defaultMaxAge: defaultShareMaxAge, maximumMaxAge: maximumShareMaxAge }
 
 // A ref token signs one ref of one Source. Its purpose and shape differ from the other tokens, so none passes as another.
 const refTokenVersion = "r1"
 const refTokenPurpose = "vitehub.content.preview.ref"
 const refTokenPattern = /^r1\.(\d{1,12})\.([\w-]{1,600})\.([\w-]{43})$/
 
-export { contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter } from "./preview-parameters.ts"
+export { contentPreviewFrameParameter, contentPreviewPublishedParameter, contentPreviewShareParameter, contentRefTokenParameter } from "./preview-parameters.ts"
 /** The largest preview frame form, in bytes. It carries a whole Markdown document. */
 const maximumFrameBytes = 1024 * 1024
 
@@ -73,6 +88,22 @@ export interface ContentPreviewFrame {
   collection: string
   id: string
   document?: ContentPreviewDocument
+  /** True when a share link from `content.preview.share()` opened the request. */
+  shared?: true
+}
+
+/** The one document that a share link lets its reader see as a draft. */
+export interface ContentPreviewShareOptions {
+  collection: string
+  id: string
+  /** Seconds the link stays valid. Default 86400 (one day), from 60 to 604800 (seven days). */
+  maxAge?: number
+}
+
+export interface ContentPreviewShare {
+  /** The signed token. A share link carries it in `?vitehub-content-draft`. */
+  token: string
+  expiresAt: Date
 }
 
 export interface ContentPreviewToken {
@@ -118,6 +149,14 @@ export interface ContentPreview {
    * the frame posted for it. Every other read is published. See {@link defineContentPreviewPlugin}.
    */
   sign(options: ContentPreviewFrameOptions): Promise<ContentPreviewToken>
+  /**
+   * Sign a share link token for one document, for a reader without an account. This is trusted server API: check
+   * `content.can({ user, collection, id, action: "read-draft" })` before calling it. A `GET` of the page with
+   * `?vitehub-content-draft=<token>` reads the stored draft of that document only, as a preview frame without a posted
+   * version does. Every other read is published. The link works for anyone who has it until it expires; it cannot be
+   * revoked without a new `VITEHUB_CONTENT_KEY`. Build the link with {@link contentShareUrl}.
+   */
+  share(options: ContentPreviewShareOptions): Promise<ContentPreviewShare>
   /**
    * Whether Content reads in the current request use the `draft` ref: true with a preview cookie, false in a frame and
    * in a request with `?vitehub-content-published`.
@@ -291,8 +330,8 @@ function tokenMessage(expires: number): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(`${tokenPurpose}.${tokenVersion}.${expires}`)
 }
 
-function frameTokenMessage(expires: number, scope: string): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode(`${frameTokenPurpose}.${frameTokenVersion}.${expires}.${scope}`)
+function documentTokenMessage(kind: DocumentTokenKind, expires: number, scope: string): Uint8Array<ArrayBuffer> {
+  return new TextEncoder().encode(`${kind.purpose}.${kind.version}.${expires}.${scope}`)
 }
 
 function encodeScope(collection: string, id: string): string {
@@ -311,9 +350,9 @@ function decodeScope(value: string): { collection: string, id: string } | undefi
   }
 }
 
-function unexpired(expires: number): boolean {
+function unexpired(expires: number, maximum: number = maximumMaxAge): boolean {
   const now = Date.now()
-  return expires * 1000 > now && expires * 1000 <= now + (maximumMaxAge + 60) * 1000
+  return expires * 1000 > now && expires * 1000 <= now + (maximum + 60) * 1000
 }
 
 /** Return the expiry in seconds of a valid, unexpired token, or undefined. The HMAC check is constant-time. */
@@ -327,16 +366,31 @@ async function verifyToken(key: HmacKey, token: string): Promise<number | undefi
   return unexpired(expires) ? expires : undefined
 }
 
-/** Return the expiry and document of a valid, unexpired frame token, or undefined. The HMAC check is constant-time. */
-async function verifyFrameToken(key: HmacKey, token: string): Promise<{ expires: number, collection: string, id: string } | undefined> {
-  const match = frameTokenPattern.exec(token)
+/** Return the expiry and document of a valid, unexpired frame or share token, or undefined. The HMAC check is constant-time. */
+async function verifyDocumentToken(kind: DocumentTokenKind, key: HmacKey, token: string): Promise<{ expires: number, collection: string, id: string } | undefined> {
+  const match = kind.pattern.exec(token)
   if (!match) return
   const expires = Number(match[1])
   const signature = fromBase64url(match[3]!)
   if (signature.byteLength !== 32) return
-  if (!await globalThis.crypto.subtle.verify("HMAC", key, signature, frameTokenMessage(expires, match[2]!))) return
+  if (!await globalThis.crypto.subtle.verify("HMAC", key, signature, documentTokenMessage(kind, expires, match[2]!))) return
   const scope = decodeScope(match[2]!)
-  return scope && unexpired(expires) ? { expires, ...scope } : undefined
+  return scope && unexpired(expires, kind.maximumMaxAge) ? { expires, ...scope } : undefined
+}
+
+/**
+ * The share link of a page: `url` with the token of `content.preview.share()` in `?vitehub-content-draft`. The rest of
+ * the URL stays as it is.
+ */
+export function contentShareUrl(url: string, token: string): string {
+  return withParameter(url, `${contentPreviewShareParameter}=${token}`)
+}
+
+function withParameter(url: string, parameter: string): string {
+  const hash = url.indexOf("#")
+  const head = hash < 0 ? url : url.slice(0, hash)
+  const separator = !head.includes("?") ? "?" : /[?&]$/.test(head) ? "" : "&"
+  return `${head}${separator}${parameter}${hash < 0 ? "" : url.slice(hash)}`
 }
 
 function refTokenMessage(expires: number, scope: string): Uint8Array<ArrayBuffer> {
@@ -461,24 +515,39 @@ export function createContentPreview(options: { enabled: boolean }): ContentPrev
     return state && "grant" in state && previewGrant.check(state.grant) !== undefined ? state : undefined
   }
 
-  async function sign(signOptions: ContentPreviewOptions, method: string, scope?: string): Promise<{ maxAge: number, expires: number, token: string }> {
+  async function sign(signOptions: ContentPreviewOptions, method: string, document?: { kind: DocumentTokenKind, scope: string }): Promise<{ maxAge: number, expires: number, token: string }> {
     requireEnabled(method)
-    const maxAge = signOptions.maxAge ?? defaultMaxAge
-    if (!Number.isSafeInteger(maxAge) || maxAge < minimumMaxAge || maxAge > maximumMaxAge) {
-      throw contentErrorDiagnostics.CONTENT_PREVIEW_MAX_AGE_INVALID({ option: `content.preview.${method}({ maxAge })`, min: minimumMaxAge, max: maximumMaxAge })
+    const maximum = document?.kind.maximumMaxAge ?? maximumMaxAge
+    const maxAge = signOptions.maxAge ?? document?.kind.defaultMaxAge ?? defaultMaxAge
+    if (!Number.isSafeInteger(maxAge) || maxAge < minimumMaxAge || maxAge > maximum) {
+      throw contentErrorDiagnostics.CONTENT_PREVIEW_MAX_AGE_INVALID({ option: `content.preview.${method}({ maxAge })`, min: minimumMaxAge, max: maximum })
     }
     const key = await signingKey()
     if (!key) throw contentErrorDiagnostics.CONTENT_R0010({ message: missingKeyMessage })
     const expires = Math.floor(Date.now() / 1000) + maxAge
-    if (scope === undefined) {
+    if (document === undefined) {
       const signature = await globalThis.crypto.subtle.sign("HMAC", key, tokenMessage(expires))
       return { maxAge, expires, token: `${tokenVersion}.${expires}.${base64url(signature)}` }
     }
-    const signature = await globalThis.crypto.subtle.sign("HMAC", key, frameTokenMessage(expires, scope))
-    return { maxAge, expires, token: `${frameTokenVersion}.${expires}.${scope}.${base64url(signature)}` }
+    const { kind, scope } = document
+    const signature = await globalThis.crypto.subtle.sign("HMAC", key, documentTokenMessage(kind, expires, scope))
+    return { maxAge, expires, token: `${kind.version}.${expires}.${scope}.${base64url(signature)}` }
   }
 
-  async function frameForToken(token: string): Promise<{ grant: Grant, collection: string, id: string } | undefined> {
+  async function signDocument(kind: DocumentTokenKind, signOptions: unknown): Promise<{ token: string, expiresAt: Date }> {
+    const { collection, id, maxAge }: { collection?: unknown, id?: unknown, maxAge?: number } = isObject(signOptions) ? signOptions : {}
+    if (String(collection) !== collection || !collection || String(id) !== id || !id) {
+      throw contentErrorDiagnostics.CONTENT_PREVIEW_DOCUMENT_INVALID({ method: kind.method, tooLong: false })
+    }
+    const scope = encodeScope(collection, id)
+    if (!kind.pattern.test(`${kind.version}.0.${scope}.${"A".repeat(43)}`)) {
+      throw contentErrorDiagnostics.CONTENT_PREVIEW_DOCUMENT_INVALID({ method: kind.method, tooLong: true })
+    }
+    const { expires, token } = await sign(maxAge === undefined ? {} : { maxAge }, kind.method, { kind, scope })
+    return { token, expiresAt: new Date(expires * 1000) }
+  }
+
+  async function documentForToken(kind: DocumentTokenKind, token: string): Promise<{ grant: Grant, collection: string, id: string } | undefined> {
     let key: HmacKey | undefined
     try {
       key = await signingKey()
@@ -487,7 +556,7 @@ export function createContentPreview(options: { enabled: boolean }): ContentPrev
       return
     }
     if (!key) return
-    const verified = await verifyFrameToken(key, token)
+    const verified = await verifyDocumentToken(kind, key, token)
     return verified && { grant: previewGrant.issue(verified.expires), collection: verified.collection, id: verified.id }
   }
 
@@ -528,18 +597,8 @@ export function createContentPreview(options: { enabled: boolean }): ContentPrev
       appendResponseHeader(event, "cache-control", "private, no-store", "set")
       return { setCookie, expiresAt: new Date(expires * 1000) }
     },
-    async sign(signOptions) {
-      const { collection, id } = isObject(signOptions) ? signOptions : {}
-      if (String(collection) !== collection || !collection || String(id) !== id || !id) {
-        throw contentErrorDiagnostics.CONTENT_PREVIEW_DOCUMENT_INVALID({ tooLong: false })
-      }
-      const scope = encodeScope(collection, id)
-      if (!frameTokenPattern.test(`${frameTokenVersion}.0.${scope}.${"A".repeat(43)}`)) {
-        throw contentErrorDiagnostics.CONTENT_PREVIEW_DOCUMENT_INVALID({ tooLong: true })
-      }
-      const { expires, token } = await sign(signOptions, "sign", scope)
-      return { token, expiresAt: new Date(expires * 1000) }
-    },
+    sign: signOptions => signDocument(frameTokenKind, signOptions),
+    share: shareOptions => signDocument(shareTokenKind, shareOptions),
     disable(event) {
       assertEvent(event, "disable")
       const setCookie = cookie("", 0, secureRequest(event))
@@ -585,13 +644,20 @@ export function createContentPreview(options: { enabled: boolean }): ContentPrev
     },
     async run(form, callback) {
       if (!options.enabled) return
-      const verified = await frameForToken(form.token)
+      const verified = await documentForToken(frameTokenKind, form.token)
       if (!verified) return
       const { grant, collection, id } = verified
       // The token signs one document: a form that posts any other document is refused, not partly applied.
       if (form.document && (form.document.collection !== collection || form.document.id !== id)) return
       const frame: ContentPreviewFrame = form.document ? { collection, id, document: form.document } : { collection, id }
       return { result: await scope.run({ grant, frame }, callback) }
+    },
+    async share(token, callback) {
+      if (!options.enabled) return
+      const verified = await documentForToken(shareTokenKind, token)
+      if (!verified) return
+      const { grant, collection, id } = verified
+      return { result: await scope.run({ grant, frame: { collection, id, shared: true } }, callback) }
     },
   })
   return preview
@@ -607,6 +673,7 @@ interface ContentPreviewFrames {
   published(): boolean
   /** Runs a preview frame request with the grant of its token. Undefined when the token is not valid. */
   run<TResult>(form: ContentPreviewFrameForm, callback: () => TResult | Promise<TResult>): Promise<{ result: Awaited<TResult> } | undefined>
+  share<TResult>(token: string, callback: () => TResult | Promise<TResult>): Promise<{ result: Awaited<TResult> } | undefined>
 }
 
 const frames = new WeakMap<ContentPreview, ContentPreviewFrames>()
@@ -736,6 +803,32 @@ function publishedLocation(location: string, event: ContentPreviewEvent): string
   const head = hash < 0 ? location : location.slice(0, hash)
   const separator = !head.includes("?") ? "?" : /[?&]$/.test(head) ? "" : "&"
   return `${head}${separator}${contentPreviewPublishedParameter}${hash < 0 ? "" : location.slice(hash)}`
+}
+
+function shareRequest(request: Request): { token: string, page: URL } | undefined {
+  if (!mayCarryParameter(request.url, contentPreviewShareParameter)) return
+  const method = request.method.toUpperCase()
+  if (method !== "GET" && method !== "HEAD") return
+  const url = frameUrl(request.url, request.headers, secureRequest(request))
+  const token = url?.searchParams.get(contentPreviewShareParameter) ?? undefined
+  if (!url || token === undefined) return
+  const page = new URL(url)
+  page.searchParams.delete(contentPreviewShareParameter)
+  return { token, page }
+}
+
+function shareAnswer<TResult>(result: TResult, page: URL, token: string): TResult {
+  if (!isResponseLike(result)) return result
+  const headers = new Headers(result.headers)
+  for (const [name, value] of privateHeaders) headers.set(name, value)
+  headers.set("referrer-policy", "no-referrer")
+  const location = isRedirect(result.status) ? headers.get("location") : null
+  const target = location !== null && URL.canParse(location, page.href) ? new URL(location, page) : undefined
+  if (location !== null && target?.origin === page.origin && !target.searchParams.has(contentPreviewShareParameter)) {
+    headers.set("location", contentShareUrl(location, token))
+  }
+  // SAFETY: The copy is a Response, the same type as the result it replaces.
+  return new Response(result.body, { status: result.status, statusText: result.statusText, headers }) as TResult
 }
 
 function isRedirect(status: unknown): boolean {
@@ -940,10 +1033,19 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
       const ran = form && frame ? await frame.run(form, next) : undefined
       return ran ? privateResponse(ran.result) : forbidden("The preview expired. Open the preview again.")
     }
+    async function runShare(share: { token: string, page: URL }, request: Request, run: (request: Request) => unknown): Promise<unknown> {
+      const preview = await source.load()
+      const shares = preview && frames.get(preview)
+      const next = new Request(share.page, { method: request.method, headers: request.headers, signal: request.signal })
+      const ran = shares ? await shares.share(share.token, () => run(next)) : undefined
+      return ran ? shareAnswer(ran.result, share.page, share.token) : forbidden("This link to the draft expired or is not valid. Ask for a new link.")
+    }
     // The Web fetch entry that every preset and internal fetch calls.
     if (nitroApp.fetch instanceof Function) {
       const fetch = nitroApp.fetch
       nitroApp.fetch = (request: unknown, ...rest: unknown[]) => {
+        const share = request instanceof Request ? shareRequest(request) : undefined
+        if (request instanceof Request && share) return runShare(share, request, next => Reflect.apply(fetch, nitroApp, [next, ...rest]))
         // Only a POST can be a preview frame, so other requests skip parsing their URL.
         const url = request instanceof Request && String(request.method).toUpperCase() === "POST" ? frameUrl(request.url, request.headers, secureRequest(request)) : undefined
         if (!(request instanceof Request) || !isFrameRequest(request.method, url)) {

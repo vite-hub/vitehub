@@ -44,9 +44,9 @@ import {
 } from "../client/schema-form";
 import { splitConsoleFrontmatter } from "../client/editor";
 import { useConsoleLiveDocument } from "../client/live";
-import { isRemoteProject } from "../client/project";
+import { isRemoteProject, resolveProjectUrl } from "../client/project";
 import { consoleLiveDefinition, consoleLiveLabel, consoleLiveUnavailable, consoleTabSession, useConsoleDocumentPresence } from "../client/presence";
-import { clearConsoleLocalDraft, consolePreviewUrl, consolePreviewWidth, consolePublishPreviewUrl, readConsoleLocalDraft, writeConsoleLocalDraft } from "../client/preview";
+import { clearConsoleLocalDraft, consolePreviewUrl, consolePreviewWidth, consolePublishPreviewUrl, consoleShareUrl, readConsoleLocalDraft, writeConsoleLocalDraft } from "../client/preview";
 import { useConsoleToast } from "../client/toast";
 import ConsoleDocumentDiff from "./console-document-diff.vue";
 import ConsoleDocumentHistory from "./console-document-history.vue";
@@ -2045,12 +2045,33 @@ onBeforeUnmount(() => {
   window.removeEventListener("beforeunload", onBeforeUnload);
 });
 
+const sharing = ref(false);
+const shareExpiry = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+async function copyShareLink(): Promise<void> {
+  if (!props.documentId || sharing.value) return;
+  sharing.value = true;
+  try {
+    const share = await props.client.share(props.collection.name, props.documentId);
+    const link = consoleShareUrl(resolveProjectUrl(share.url), remote ? undefined : window.location.origin);
+    if (!link) toast.error("Couldn't build the share link. Set seo.site in defineContent().");
+    else if (await clipboard.copy(link)) toast.show({ title: `Share link copied. It shows the saved draft until ${shareExpiry.format(new Date(share.expiresAt))}.` });
+    else toast.error("Couldn't copy the share link.");
+  }
+  catch (error) {
+    toast.error(consoleErrorMessage(error, "The Console could not create the share link."));
+  }
+  finally {
+    sharing.value = false;
+  }
+}
+
 const menuItems = computed(() => [[
   ...(!creating.value ? [{ label: "History", icon: "i-lucide-history", onSelect: openHistory }] : []),
   ...(!creating.value && hasBody.value ? [{ label: mode.value === "rich" ? "View source" : "Edit rich text", icon: "i-lucide-file-code", kbds: ["meta", "/"], onSelect: toggleMode }] : []),
   ...(canPublish.value && schedule.value
     ? [{ label: schedule.value.status === "failed" ? "Dismiss failed schedule" : "Cancel schedule", icon: "i-lucide-calendar-x", onSelect: () => void unscheduleDraft() }]
     : []),
+  ...(base.value?.url && !creating.value && !props.locale ? [{ label: "Copy share link", icon: "i-lucide-link", onSelect: () => void copyShareLink() }] : []),
   { label: "Copy id", icon: "i-lucide-copy", onSelect: () => void copyMenuValue(id.value, "Id") },
   ...(base.value ? [{ label: "Copy path", icon: "i-lucide-folder", onSelect: () => void copyMenuValue(base.value!.path, "Path") }] : []),
 ], ...(editable.value && !local.value && base.value && !single.value ? [[{ label: "Delete", icon: "i-lucide-trash-2", color: "error" as const, onSelect: () => (deleteOpen.value = true) }]] : [])]);

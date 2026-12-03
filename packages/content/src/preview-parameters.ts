@@ -22,3 +22,9 @@ export const contentPreviewErrorName = "vitehub-content-preview-error"
  * `content.sources.sign()` makes the token and `content.sources.allow()` checks it.
  */
 export const contentRefTokenParameter = "vitehub-content-token"
+
+/**
+ * The search parameter of a share link to the draft of one document, such as `/blog/hello?vitehub-content-draft=…`.
+ * `content.preview.share()` makes the token. The parameter without a valid token gets 403.
+ */
+export const contentPreviewShareParameter = "vitehub-content-draft"

@@ -63,6 +63,7 @@ function actions(): ConsoleDocumentActions {
     search: unused,
     session: unused,
     sessions: unused,
+    share: unused,
     unschedule: unused,
   }
 }

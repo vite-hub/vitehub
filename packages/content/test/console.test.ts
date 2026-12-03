@@ -140,6 +140,29 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     await expect(actions.publish({ collection: "posts", expect: [{ id: "hello", digest: saved.digest }] }, editor)).resolves.toMatchObject({ documents: [{ collection: "posts", id: "hello", change: "add" }] })
   })
 
+  it("signs a share link of a draft page for a person who may read the draft", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      collections: {
+        posts: documents({ path: "posts/**/*.md", url: "/blog/:id", fields: { title: z.string() } }),
+        notes: documents({ path: "notes/*.md", fields: { title: z.string() } }),
+      },
+      authorize: roles,
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const actions = createContentConsoleActions({ default: content })
+    await content.collection("posts").save("hello", { data: { title: "Hello" }, body: "# Hello" })
+    await content.collection("notes").save("todo", { data: { title: "Todo" }, body: "" })
+
+    const share = await actions.share({ collection: "posts", id: "hello" }, reader)
+    expect(share.url).toMatch(/^\/blog\/hello\?vitehub-content-draft=s1\.\d+\.[\w-]+\.[\w-]{43}$/)
+    expect(Date.parse(share.expiresAt) - Date.now()).toBeGreaterThan(23 * 60 * 60 * 1000)
+    await expect(failure(actions.share({ collection: "posts", id: "hello" }, anonymous))).resolves.toMatchObject({ status: 403, code: "CONTENT_FORBIDDEN" })
+    await expect(failure(actions.share({ collection: "posts", id: "missing" }, reader))).resolves.toMatchObject({ status: 404, code: "CONTENT_NOT_FOUND" })
+    await expect(failure(actions.share({ collection: "notes", id: "todo" }, reader))).resolves.toMatchObject({ status: 409, code: "CONTENT_SHARE_NO_PAGE" })
+  })
+
   it("saves drafts with invalid fields and refuses to publish them", async () => {
     const { actions } = await setup()
     const draft = await actions.save({ ...hello, data: { title: "", date: "soon" } }, editor)

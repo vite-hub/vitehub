@@ -387,15 +387,15 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: () => "[vitehub] Content preview needs an async request context (AsyncLocalStorage). On Cloudflare Workers, enable the nodejs_als compatibility flag.",
     },
     CONTENT_PREVIEW_DOCUMENT_INVALID: {
-      fix: "Pass `{ collection, id }` of the one document that the frame previews to `content.preview.sign()`, with a short collection name and id.",
-      why: ({ tooLong }: { tooLong: boolean }) => tooLong ? "[vitehub] content.preview.sign() received a collection and id that are too long." : "[vitehub] content.preview.sign() requires { collection, id }: the one document the frame previews.",
+      fix: "Pass `{ collection, id }` of the one document that the frame or the share link shows to `content.preview.sign()` or `content.preview.share()`, with a short collection name and id.",
+      why: ({ method, tooLong }: { method: "sign" | "share", tooLong: boolean }) => tooLong ? `[vitehub] content.preview.${method}() received a collection and id that are too long.` : `[vitehub] content.preview.${method}() requires { collection, id }: the one document the ${method === "sign" ? "frame previews" : "link shares"}.`,
     },
     CONTENT_PREVIEW_EVENT_INVALID: {
       fix: "Pass the H3 event of the route, or its `Request`, to the `content.preview` method.",
       why: ({ method }: { method: string }) => `[vitehub] content.preview.${method}() requires an H3 event or a Request.`,
     },
     CONTENT_PREVIEW_MAX_AGE_INVALID: {
-      fix: "Pass `maxAge` as whole seconds from 60 to 86400, or omit it.",
+      fix: "Pass `maxAge` as whole seconds in the range that the message names, or omit it.",
       why: ({ option, min, max }: { option: string, min: number, max: number }) => `[vitehub] ${option} must be whole seconds from ${min} to ${max}.`,
     },
     CONTENT_PREVIEW_NITRO_REQUIRED: {

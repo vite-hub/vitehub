@@ -239,6 +239,13 @@ export interface ConsoleDocumentPreview {
   expiresAt: string
 }
 
+/** A link to the draft of one document for a reader without an account. Mirrors `ViteHubConsoleDocumentShare`. */
+export interface ConsoleDocumentShare {
+  /** The page URL with the link token. A path when the app has no site URL. */
+  url: string
+  expiresAt: string
+}
+
 /** Every open tab in readable collections. */
 export interface ConsoleDocumentSessions {
   available: boolean
@@ -265,6 +272,7 @@ interface ConsoleDocumentActionResults {
   schedule: ConsoleDocumentScheduled
   session: ConsoleDocumentPresence
   sessions: ConsoleDocumentSessions
+  share: ConsoleDocumentShare
   unschedule: null
 }
 
@@ -281,6 +289,8 @@ export interface ConsoleDocumentsClient {
   preview(collection: string, id: string): Promise<ConsoleDocumentPreview>
   /** Opens the page of the document with its saved draft on the app origin, in a new browser tab. */
   openPreview(collection: string, id: string): Promise<void>
+  /** A link to the page of the document that shows its saved draft to anyone who has it, until it expires. */
+  share(collection: string, id: string): Promise<ConsoleDocumentShare>
   /** Publishes exactly these drafts. A draft saved after review fails with a conflict and nothing is published. */
   publish(collection: string, expect: readonly ConsoleDocumentPublishExpectation[]): Promise<ConsoleDocumentPublished>
   /** Reads the stored file on the draft, or at an earlier revision, without validating it. */
@@ -330,6 +340,7 @@ export function createConsoleDocumentsClient(base: string, section: string, loca
     get: (collection: string, id: string, ref?: "draft" | "published") => call("get", ref === "published" ? { collection, id, ref } : { collection, id }),
     preview: (collection: string, id: string) => call("preview", { collection, id }),
     openPreview: (collection: string, id: string) => openSiteAction("preview", { collection, id, section }),
+    share: (collection: string, id: string) => call("share", { collection, id }),
     raw: (collection: string, id: string, revision?: string) => call("raw", revision ? { collection, id, revision } : { collection, id }),
     save: (collection: string, id: string, input: { body: string, data: Record<string, unknown>, ifDigest: string | null, ifPublishedDigest?: string | null, live?: boolean, session?: string, sourceDigest?: string }) =>
       call("save", { collection, id, ...input }),

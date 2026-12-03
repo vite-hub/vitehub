@@ -49,6 +49,16 @@ export function consolePublishPreviewUrl(previews: ReadonlyArray<{ id: string, u
   return url.protocol === "http:" || url.protocol === "https:" ? url.href : undefined
 }
 
+/**
+ * The share link of a draft as a URL that a reader can open. Content returns a path when the app has no `seo.site`,
+ * and a path needs the app origin, so a Console on another origin gets undefined.
+ */
+export function consoleShareUrl(url: string, origin: string | undefined): string | undefined {
+  if (!URL.canParse(url, origin)) return
+  const link = new URL(url, origin)
+  return link.protocol === "http:" || link.protocol === "https:" ? link.href : undefined
+}
+
 /** The form action of a draft view: the page URL with the preview parameter. The parameter alone grants nothing. */
 export function consolePreviewFormAction(url: URL, parameter: string): string {
   const action = new URL(url)

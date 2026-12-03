@@ -17,4 +17,4 @@ export type {
 } from "./head.ts"
 export { contentField, contentFieldAttribute, formatContentField, parseContentField } from "./field.ts"
 export type { ContentFieldAddress } from "./field.ts"
-export { contentPreviewErrorName, contentPreviewFrameParameter, contentPreviewPublishedParameter } from "./preview-parameters.ts"
+export { contentPreviewErrorName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentPreviewShareParameter } from "./preview-parameters.ts"

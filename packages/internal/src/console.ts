@@ -814,6 +814,14 @@ export interface ViteHubConsoleDocumentPreview {
   expiresAt: string
 }
 
+/** A link to the draft of one document for a reader without an account, from the `share` action. */
+export interface ViteHubConsoleDocumentShare {
+  /** The page URL of the document with the link token. A path when the app has no site URL. */
+  url: string
+  /** ISO timestamp. */
+  expiresAt: string
+}
+
 /** The document that a page of the site shows, from the `resolve` action. */
 export interface ViteHubConsoleDocumentResolved {
   collection: string
@@ -848,6 +856,11 @@ export interface ViteHubConsoleDocumentActions {
    * document first.
    */
   preview(input: { collection: string, id: string }, context: ViteHubConsoleDocumentActionContext): MaybePromise<ViteHubConsoleDocumentPreview>
+  /**
+   * Signs a link to the page of this one document that shows its stored draft to anyone who has the link, until it
+   * expires. Every other read of the page stays published. Check read access to the document first.
+   */
+  share(input: { collection: string, id: string }, context: ViteHubConsoleDocumentActionContext): MaybePromise<ViteHubConsoleDocumentShare>
   /**
    * Finds the document that the page at `path` shows, such as `/blog/hello`, from the collection `url` patterns. It
    * looks in `published` first, then in `draft`. Null when no readable document has that URL. The page tools use it to
@@ -902,7 +915,7 @@ export interface ViteHubConsoleDocumentActions {
 
 export type ViteHubConsoleDocumentActionName = Exclude<keyof ViteHubConsoleDocumentActions, "collections" | "mediaAccess" | "setup">
 
-export const viteHubConsoleDocumentActionNames: readonly ViteHubConsoleDocumentActionName[] = ["get", "list", "overview", "preview", "publish", "raw", "references", "remove", "resolve", "restore", "revisions", "save", "schedule", "search", "session", "sessions", "unschedule"]
+export const viteHubConsoleDocumentActionNames: readonly ViteHubConsoleDocumentActionName[] = ["get", "list", "overview", "preview", "publish", "raw", "references", "remove", "resolve", "restore", "revisions", "save", "schedule", "search", "session", "sessions", "share", "unschedule"]
 
 /** Creates the document actions from the namespace of the application module that `entry` found. */
 export type ViteHubConsoleDocumentActionsFactory = (module: Record<string, unknown>) => ViteHubConsoleDocumentActions
