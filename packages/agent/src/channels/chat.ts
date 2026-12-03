@@ -546,6 +546,7 @@ function withChatSend<TChannel extends object, TMessage = ChatMessage>(channel: 
 }
 
 /** The adapter option of a chat adapter, as its connector takes it. `true` builds the adapter from Server Env. */
+// doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- Each chat connector names the adapter option type it takes, and the developer passed this value for that adapter.
 function chatSendAdapterInput<TInput>(adapter: unknown): TInput | undefined {
   if (adapter === undefined || adapter === true) return undefined
   // A `{ resolve(context) }` resolver: the connector has no Agent context.

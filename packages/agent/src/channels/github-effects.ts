@@ -304,6 +304,7 @@ export function githubPullRequestWorkspaceCapability<TRuntimeConfig extends Agen
   return trustGitHubPullRequestWorkspaceCapability(Object.freeze(capability))
 }
 
+// doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The Channel's Agent runs this Capability, so the Channel's runtime configuration types it. It reads no runtime configuration.
 export function githubPullRequestSkillCapability<TRuntimeConfig extends AgentRuntimeConfig>(
   workspace: GitHubPullRequestWorkspacePolicy | undefined,
 ): AgentCapabilityDefinition<TRuntimeConfig> | undefined {
