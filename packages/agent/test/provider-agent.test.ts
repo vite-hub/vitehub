@@ -4818,6 +4818,62 @@ cli_auth_credentials_store = "keyring"
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
+  it.each(["claude-code", "codex"] as const)("sends a Teams image declared as image/* with the type its bytes name on %s", async (driver) => {
+    const threadId = `thread-image-wildcard-${driver}`
+    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const adapter = createProviderAgentAdapter({ provider: driver })
+    const traceLog = createTraceEventLog({ content: "content" })
+    const base = context(threadId)
+    const png = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0])
+    const jpeg = new Uint8Array([0xFF, 0xD8, 0xFF, 0xE0])
+
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await adapter.generate({
+      ...base,
+      messages: [
+        { id: "m-1", parts: [{ fetchData: async () => jpeg, id: "attachment-1", mediaType: "image/*", name: "earlier", type: "image" }], role: "user" },
+        { id: "m-2", parts: [{ text: "what is this?", type: "text" }, { data: png, id: "attachment-1", mediaType: "image/*", name: "pasted", type: "image" }], role: "user" },
+      ],
+      runtime: { ...base.runtime, run: { messageId: "m-2", runId: `run-${threadId}`, threadId }, traceLog },
+    } as never)
+
+    expect(traceLog.entries().find(entry => entry.name === "agent.input.attachments")?.attributes).toMatchObject({
+      "input.attachments.sent": [
+        { bytes: 4, mediaType: "image/jpeg", messageId: "m-1", name: "earlier", origin: "history", partId: "attachment-1" },
+        { bytes: 9, mediaType: "image/png", messageId: "m-2", name: "pasted", origin: "current", partId: "attachment-1" },
+      ],
+      "input.attachments.skipped": [],
+    })
+    expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
+      attachments: [expect.objectContaining({ mimeType: "image/jpeg", name: "earlier" }), expect.objectContaining({ mimeType: "image/png", name: "pasted" })],
+    }))
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
+  })
+
+  it("leaves out a current image that Claude Code cannot read instead of failing the turn", async () => {
+    const threadId = "thread-image-unreadable-claude"
+    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const adapter = createProviderAgentAdapter({ provider: "claude-code" })
+    const traceLog = createTraceEventLog({ content: "content" })
+    const base = context(threadId)
+
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await adapter.generate({
+      ...base,
+      messages: [{ id: "m-1", parts: [{ text: "what is this?", type: "text" }, { data: new Uint8Array([1, 2]), id: "attachment-1", mediaType: "image/*", name: "unknown", type: "image" }], role: "user" }],
+      runtime: { ...base.runtime, run: { messageId: "m-1", runId: `run-${threadId}`, threadId }, traceLog },
+    } as never)
+
+    expect(traceLog.entries().find(entry => entry.name === "agent.input.attachments")?.attributes).toMatchObject({
+      "input.attachments.sent": [],
+      "input.attachments.skipped": [{ bytes: 2, mediaType: "image/*", messageId: "m-1", name: "unknown", origin: "current", partId: "attachment-1", reason: "not-inline" }],
+    })
+    expect(provider.sendTurn).toHaveBeenCalledWith(expect.not.objectContaining({ attachments: expect.anything() }))
+    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
+    await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
+  })
+
   it("records an image type that the provider runtime does not send as image input", async () => {
     const threadId = "thread-attachment-report-heic"
     const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
