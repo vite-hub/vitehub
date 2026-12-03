@@ -284,7 +284,7 @@ interface PluginScope {
   locals?: ReadonlyMap<string, Expression | undefined>
 }
 
-function pluginFunctionScope(scope: PluginScope, factory: Extract<Node, { type: "ArrowFunctionExpression" | "FunctionExpression" | "FunctionDeclaration" }>): PluginScope {
+function pluginFunctionScope(scope: PluginScope, factory: { params: readonly Node[], body?: Node | null }): PluginScope {
   const locals = new Map(scope.locals)
   for (const param of factory.params) {
     const names: string[] = []

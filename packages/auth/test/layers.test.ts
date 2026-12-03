@@ -121,7 +121,7 @@ describe("Auth Definitions of Nuxt layers", () => {
     write("layers/accounts/backend/server/auth.ts", definition(["  plugins: [admin()],"], ["import { admin } from './plugins'"]))
     write("server/auth.ts", definition(["  plugins: [admin()],"], ["import { admin } from '#layers/identity/backend/server/plugins'"]))
 
-    expect(resolveAuthViteConfig(undefined, rootDir, discovery)?.tables?.schema?.plugins).toEqual(["admin"])
+    expect(resolveAuthViteConfig(undefined, rootDir, discovery)?.tables).toEqual({ database: "default", schema: { plugins: ["admin"] } })
   })
 
   it("does not validate a custom plugin factory that the Definition does not register", () => {
@@ -143,10 +143,11 @@ describe("Auth Definitions of Nuxt layers", () => {
     ]
     write("server/auth.ts", definition(["  plugins,"], bindings))
 
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables?.schema?.additionalFields?.user).toEqual({ customerId: { type: "string" } })
+    const tables = { database: "default", schema: { additionalFields: { user: { customerId: { type: "string" } } } } }
+    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual(tables)
 
     write("server/auth.ts", definition(["  plugins,", "  user: { additionalFields: { customerId: { type: 'string' } } },"], bindings))
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables?.schema?.additionalFields?.user).toHaveProperty("customerId")
+    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual(tables)
   })
 
   it("does not turn unresolved spreads or computed keys into empty field names", () => {
@@ -429,8 +430,10 @@ describe("Auth client options of Nuxt layers", () => {
 
     write("server/auth.ts", withAdmin)
     await resolveConfig({ ...nuxt.options.vite, configFile: false, root: rootDir }, "build")
-    expect(plugin.api.getConfig()?.sources.map(source => source.file)).toEqual([join(rootDir, "server/auth.ts"), layerExtension])
-    expect(plugin.api.getConfig()?.tables?.schema?.additionalFields?.user).toHaveProperty("polarCustomerId", { type: "string" })
+    expect(plugin.api.getConfig()).toMatchObject({
+      sources: [{ file: join(rootDir, "server/auth.ts") }, { file: layerExtension }],
+      tables: { schema: { additionalFields: { user: { polarCustomerId: { type: "string" } } } } },
+    })
     const types = readFileSync(join(rootDir, ".vitehub/types/auth.d.ts"), "utf8")
     expect(types).toContain("frontend/auth.client.extend.js")
     expect(types).toContain("layers/accounts/ui/auth.client.extend.js")
