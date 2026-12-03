@@ -792,6 +792,9 @@ importers:
       '@vite-hub/schedule':
         specifier: workspace:*
         version: link:packages/schedule
+      '@vite-hub/source':
+        specifier: workspace:*
+        version: link:packages/source
       '@vite-hub/workflow':
         specifier: workspace:*
         version: link:packages/workflow

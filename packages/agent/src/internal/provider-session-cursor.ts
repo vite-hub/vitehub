@@ -7,6 +7,8 @@ export interface ProviderSessionCursorRecord {
   [providerSessionCursorRecordKey]: "invalidated" | "ready"
   /** Digest of the Codex developer instructions that started the provider session. */
   instructions?: string
+  /** The Driver provider that started the session. A record without it resumes under any provider. */
+  provider?: string
   value?: unknown
 }
 

@@ -2,7 +2,7 @@ import { createExecutionContext, formatRuntimeDiagnosticError } from "@vite-hub/
 import { join } from "node:path"
 
 import { createGitHubWorkspaceStore } from "@vite-hub/workspace/internal/stores/github"
-import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { assertViteHubDevRequestGrant } from "@vite-hub/internal/dev-endpoint"
 import { redactInspectionText } from "@vite-hub/internal/inspect"
 import { isRecord } from "@vite-hub/internal/object"
@@ -298,8 +298,10 @@ async function discoverStreamAgents(server: ViteDevServer): Promise<AgentInvocat
   const serverDirs = (server.config as typeof server.config & {
     [VITEHUB_SERVER_DIRS]?: string[]
   })[VITEHUB_SERVER_DIRS] ?? [join(server.config.root, "server")]
+  const projectRoot: unknown = Reflect.get(server.config, VITEHUB_PROJECT_ROOT)
   const definitions = discoverAgentDefinitions({
     mode: "server-agents",
+    rootDir: resolveViteHubProjectRoot(server.config.root, { projectRoot: typeof projectRoot === "string" ? projectRoot : undefined }),
     scanDirs: serverDirs,
   })
   const loaded = []

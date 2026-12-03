@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { useMediaQuery } from "@vueuse/core";
 import { computed, ref, watch } from "vue";
 
@@ -7,6 +8,7 @@ import { consoleLinkPrompt } from "../client/prompts/link";
 import ConsoleAccountLinkKind from "./console-account-link-kind.vue";
 import ConsoleAccountSnippet from "./console-account-snippet.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import Icon from "./console-icon.vue";
 
 const open = defineModel<boolean>("open", { required: true });
 const props = defineProps<{ url?: string }>();
@@ -75,8 +77,8 @@ async function link(): Promise<void> {
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton color="neutral" variant="outline" label="Cancel" class="pointer-coarse:h-11" @click="open = false" />
-        <UButton type="submit" form="vitehub-account-link" :label="kind === 'site' ? 'Register site' : 'Link app'" :loading="busy" class="pointer-coarse:h-11" />
+        <Button class="pointer-coarse:h-11" data-variant="outline" data-size="sm" @click="open = false"><span data-slot="label">Cancel</span></Button>
+        <Button class="pointer-coarse:h-11" form="vitehub-account-link" data-variant="solid" data-size="sm" type="submit" :disabled="busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ kind === 'site' ? 'Register site' : 'Link app' }}</span></Button>
       </div>
     </template>
   </UModal>

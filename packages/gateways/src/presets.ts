@@ -7,12 +7,12 @@ import type { AskQuestions } from "./ask.ts"
 import type { AiGatewayEnvFieldName, AiGatewayEnvPreset } from "./env.ts"
 import type { JevRequestContext, JevRoute } from "./jev.ts"
 import type { AiGatewayModelCredentialsResolver, AiGatewayOptionalCredentials } from "./definition.ts"
-import type { AiGateway, AiGatewayCapabilities, AiGatewayAsk, AiGatewayAskResult, AiGatewayContext, AiGatewayDefinition, AiGatewayRoute, AiGatewaySealedSecret, AiGatewaySecret, AiGatewayUsage, AiGatewayValue } from "./types.ts"
+import type { AiGateway, AiGatewayCapabilities, AiGatewayAsk, AiGatewayAskResult, AiGatewayContext, AiGatewayDefinition, AiGatewayRoute, AiGatewayApiKey, AiGatewaySealedSecret, AiGatewaySecret, AiGatewayUsage, AiGatewayValue } from "./types.ts"
 
 /** Options shared by every gateway preset. */
 export interface AiGatewayPresetOptions {
-  /** API key. When it is not set, the preset reads its Server Env value, such as `CLIPROXY_API_KEY`. */
-  apiKey?: AiGatewaySecret
+  /** API key, or a list of keys that Agent Invocations share in round-robin order. When it is not set, the preset reads its Server Env value, such as `CLIPROXY_API_KEY`. */
+  apiKey?: AiGatewayApiKey
   /** Extra request headers, such as `cloudflareAccess()`. */
   headers?: Record<string, AiGatewaySecret>
 }
@@ -123,7 +123,7 @@ function hostedBaseURL(root: GatewayRoot): Record<HostedRoutes, AiGatewayValue<s
 }
 
 interface JevAskSpec {
-  apiKey: AiGatewaySecret
+  apiKey: AiGatewayApiKey
   baseURL: (context: AiGatewayContext) => Promise<string>
   fetch?: typeof globalThis.fetch
   headers?: Record<string, AiGatewaySecret>

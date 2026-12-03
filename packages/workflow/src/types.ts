@@ -422,5 +422,6 @@ export interface DiscoveredWorkflowDefinition {
   handler: string
   name: string
   source?: "agent-workflow" | "agent-workflow-recovery" | "inline" | "server-workflows" | "vite-suffix"
+  sourceRootDir?: string
   steps?: string[]
 }

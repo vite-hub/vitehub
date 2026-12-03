@@ -13,7 +13,7 @@ import { commentsApiCan } from "../api-can.ts"
 import { commentsAgentPrompt, commentsPagePrompt, commentsT3CodeLink } from "../agent-prompt.ts"
 import { commentNoticeRoom, commentRoom, commentsApiRoute, commentsNoticeDefinition, commentsRealtimeDefinition, commentsRoute, normalizeCommentPage } from "../page.ts"
 import { readCommentsGuest, saveCommentsGuest } from "../guest.ts"
-import { api, createOverlayTransport, overlayOutboxNamespace } from "./api.ts"
+import { api, createOverlayTransport, onOverlayBackendChange, overlayOutboxNamespace } from "./api.ts"
 import { captureContext } from "./context.ts"
 import { createInlineEdit } from "./edit.ts"
 import { usePillClearance } from "./island-top.ts"
@@ -410,6 +410,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     clearTimeout(roomRefresh)
     roomRefresh = setTimeout(refresh, 100)
   }
+  const stopBackendChanges = onOverlayBackendChange(refreshFromRoom)
   const fileUrls = (key: string) => {
     const url = transport.attachmentUrl(key)
     return url ? [new URL(url, location.href).href] : []
@@ -1307,6 +1308,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       clearTimeout(toastTimer)
       void edit.finish(false)
       leaveRoom()
+      stopBackendChanges()
       app.unmount()
       pageWindow?.destroy()
       for (const stop of stopMotion) stop()

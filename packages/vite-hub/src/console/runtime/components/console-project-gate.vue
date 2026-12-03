@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, defineAsyncComponent, inject, onMounted, ref } from "vue";
 
 import type { DropdownMenuItem } from "@nuxt/ui";
@@ -110,8 +111,8 @@ onMounted(() => {
           <p class="vitehub-project-gate__text">{{ siteRefusal.text }}</p>
         </div>
         <div class="flex flex-wrap gap-2">
-          <UButton v-if="siteRefusal.link" icon="i-lucide-link" label="Link this app" @click="projects.linkOpen.value = true" />
-          <UButton :color="siteRefusal.link ? 'neutral' : 'primary'" :variant="siteRefusal.link ? 'outline' : 'solid'" icon="i-lucide-arrow-left" :label="`Back to ${siteRefusal.host}`" :href="siteRefusal.back" />
+          <Button v-if="siteRefusal.link" data-variant="solid" data-size="sm" @click="projects.linkOpen.value = true"><Icon name="i-lucide-link" data-slot="leadingIcon" /><span data-slot="label">Link this app</span></Button>
+          <a data-slot="button" :data-variant="siteRefusal.link ? 'outline' : 'solid'" :data-color="siteRefusal.link ? 'neutral' : 'primary'" data-size="sm" :href="siteRefusal.back"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /><span data-slot="label">{{ `Back to ${siteRefusal.host}` }}</span></a>
         </div>
       </template>
 
@@ -126,14 +127,18 @@ onMounted(() => {
           <ConsoleDocsButton :href="gate.problem.docs" />
         </ConsoleCopyPrompt>
         <div class="flex flex-wrap gap-2">
-          <UButton
-            color="primary"
-            variant="solid"
-            :icon="gate.home ? 'i-lucide-arrow-left' : 'i-lucide-refresh-cw'"
-            :label="gate.home ? 'Back to the Console' : 'Try again'"
-            :loading="busy"
+          <Button
+            data-variant="solid"
+            data-color="primary"
+            data-size="sm"
+            :disabled="busy"
+            :aria-busy="busy || undefined"
             @click="retry"
-          />
+          >
+            <Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" />
+            <Icon v-else :name="gate.home ? 'i-lucide-arrow-left' : 'i-lucide-refresh-cw'" data-slot="leadingIcon" />
+            <span data-slot="label">{{ gate.home ? 'Back to the Console' : 'Try again' }}</span>
+          </Button>
           <ConsoleDocsButton v-if="!problemPrompt" :href="gate.problem.docs" variant="ghost" size="md" />
         </div>
       </template>
@@ -141,7 +146,7 @@ onMounted(() => {
       <div v-if="projects.mode !== 'embedded' && current && gate.kind !== 'empty' && gate.kind !== 'account' && gate.kind !== 'site-refused'" class="vitehub-project-gate__host">
         <span class="min-w-0 truncate font-mono">{{ current.url }}</span>
         <UDropdownMenu :items="switchItems" :content="{ align: 'end' }" :ui="{ content: 'min-w-60', item: 'pointer-coarse:min-h-11' }">
-          <UButton variant="ghost" size="xs" trailing-icon="i-lucide-chevron-down" label="Switch project" />
+          <Button data-variant="ghost" data-size="xs"><span data-slot="label">Switch project</span><Icon name="i-lucide-chevron-down" data-slot="trailingIcon" /></Button>
         </UDropdownMenu>
       </div>
     </div>

@@ -417,6 +417,8 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_CHANNEL_DELIVERY_REMINDER_INSTRUCTION_INVALID",
   "AGENT_CHANNEL_DELIVERY_REMINDER_NOT_REQUIRED",
   "AGENT_CHANNEL_DELIVERY_REMINDER_TURNS_INVALID",
+  "AGENT_CHANNEL_DRIVER_EXTERNAL",
+  "AGENT_CHANNEL_DRIVER_OUTPUT",
   "AGENT_CHANNEL_PULL_OPTIONS_INVALID",
   "AGENT_CHANNEL_PULL_PAGE_INVALID",
   "AGENT_CHANNEL_SKIP_REPLY_REASON_MISSING",
@@ -4239,6 +4241,14 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_CHANNEL_DELIVERY_REMINDER_TURNS_INVALID: {
       why: "[vitehub] channelDelivery({ reminder: { turns } }) must be a positive integer.",
       fix: "Set `channelDelivery({ reminder: { turns } })` to an integer of 1 or more.",
+    },
+    AGENT_CHANNEL_DRIVER_EXTERNAL: {
+      why: ({ channel }: { channel: string }) => `[vitehub] The Channel "${channel}" sets driver: "external". An external Driver runs outside the app, so a Channel cannot start Invocations with it.`,
+      fix: "Set `driver` of the Channel to a Driver that ViteHub runs, such as `codexDriver()` or `claudeCodeDriver()`, or remove it.",
+    },
+    AGENT_CHANNEL_DRIVER_OUTPUT: {
+      why: ({ channel }: { channel: string }) => `[vitehub] The Channel "${channel}" cannot replace the Agent Driver's output contract.`,
+      fix: "Reuse the Agent Driver's output schema or remove the Channel output override. If the Agent uses `driver.ask`, remove the Channel Driver override or use a separate Agent.",
     },
     AGENT_CHANNEL_HOST_NAME_TAKEN: {
       why: ({ agent, channel }: { agent: string, channel: string }) => `[vitehub] Channel ${channel} serves its webhooks as "${agent}", which is also the name of an Agent Definition. Rename the Channel folder or the Agent.`,
