@@ -53,7 +53,7 @@ Area: `packages/runtime`. Read this file before you change `src/response.ts`, `s
   `Headers` and `AbortSignal` brands. The old `core.ts` checked `Function.prototype.toString` output,
   captured `WebAssembly.Module.exports` at import, and used `node:util` `isProxy` for capability
   handles. They only defended against fake objects, Proxies, throwing getters, and patched globals.
-  This PR deleted them, together with their tests, because such a case is not a finding (`AGENTS.md:77`, #6138).
+  #6164 deleted them, together with their tests, because such a case is not a finding (`AGENTS.md:77`, #6138).
 - A structural check that reads `status`, `headers`, or `url` to recognize a Response or Request.
   It calls getters of the value and still accepts a plain object that copies the shape. The tag check
   is shorter and gives the same answer for every real value (`packages/runtime/src/response.ts:167`).
