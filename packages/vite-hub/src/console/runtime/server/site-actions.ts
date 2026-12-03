@@ -1,6 +1,5 @@
-import { viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-shared"
+import { contentPageToolId, viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-shared"
 
-import { contentPageToolId } from "../../../page/content-tool-id.ts"
 import { consoleImpersonation } from "./access.ts"
 import { consoleRequestError, type ConsoleRequestEvent } from "./request.ts"
 import { loadConsoleRuntime } from "./runtime.ts"

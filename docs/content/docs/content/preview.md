@@ -142,7 +142,7 @@ In an app with Comments and a [ViteHub Console](/docs/console), the page tools p
 
 The tool shows to a Site access person with the `console` role, and to every visitor on a development server.
 
-To share the draft of a document, open it in the Console and select **Copy share link** in the menu. The link is the page URL with `?vitehub=content`, such as `https://example.com/blog/hello?vitehub=content`. It holds no token and does not expire. A person who opens it goes through Console sign-in and then sees the draft, if they are a member of the Console project and `authorize` allows them `read-draft`. Other people see the published page. A document has one draft, so the link always shows its latest saved version.
+To share the draft of a document, open it in the Console and select **Copy share link** in the menu. You can also get the link with `vitehub content share <collection> [id]`, or with the `content.share` operation on the [ViteHub MCP](/docs/console/mcp). The link is the page URL with `?vitehub=content`, such as `https://example.com/blog/hello?vitehub=content`. It holds no token and does not expire. A person who opens it goes through Console sign-in and then sees the draft, if they are a member of the Console project and `authorize` allows them `read-draft`. Other people see the published page. A document has one draft, so the link always shows its latest saved version.
 
 Limits:
 
