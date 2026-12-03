@@ -141,8 +141,10 @@ The contract with an app's page tools loader:
 | Variable | Use |
 | --- | --- |
 | `BETTER_AUTH_SECRET` | The key that signs sessions, at least 32 characters. |
-| `BETTER_AUTH_URL` | The supplied Compose file requires this variable. Set it to the public URL. Plain Node and Vercel do not need it for sign-in. |
-| `VITEHUB_CONSOLE_PUBLIC_URL` | Build-time public URL of this Console, such as `https://console.example.com`. Sign-in uses this URL when set and the request origin otherwise. Required on Node (including Docker) to accept signed calls through a Console link. Rebuild and redeploy when it changes. `BETTER_AUTH_URL` does not configure this origin. |
+| `VITEHUB_PUBLIC_URL` | The public URL of this Console, such as `https://console.example.com`, read when the server starts. Sign-in uses this URL, and the Console accepts signed calls through a Console link only for it. Required on Node, including Docker. A change needs a restart, not a new build. |
+| `BETTER_AUTH_URL` | Optional. The supplied Compose file sets it to `VITEHUB_PUBLIC_URL`. |
+| `VITEHUB_CONSOLE_PUBLIC_URL` | Optional, build time. Writes the public URL into the build, where it wins over `VITEHUB_PUBLIC_URL`. The Docker image does not set it. |
+| `VITEHUB_TRUST_PROXY` | Optional. `1` trusts `X-Forwarded-Proto` and `X-Forwarded-Host` from the proxy in front of the Console. |
 | `VITEHUB_CONSOLE_SECRET` | The key that encrypts the private keys of the project links, at least 32 characters. Create it with `openssl rand -hex 32`. If it changes, the Console cannot open the keys, and teams must link their projects again. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Optional. GitHub sign-in. |
 | `VITEHUB_MEMBERS` | Optional. Who may sign up and sign in, such as `github-org:acme`. Unset lets anyone sign up. See [Let only members sign in](#let-only-members-sign-in). |
@@ -153,12 +155,13 @@ The contract with an app's page tools loader:
 | `VITEHUB_CONSOLE_ENV_KEYS` | Optional. In place of `VITEHUB_CONSOLE_ENV_KEY` during a rotation: comma-separated keys, the current key first. See [Rotate the env key](#rotate-the-env-key). |
 | `VITEHUB_CONSOLE_KEY_<NAME>` | Optional. The public key of a link to this Console from a Console, such as itself. See [Link the Console to itself](#link-the-console-to-itself). |
 | `PORT`, `HOST` | Optional, Node only. The port and the address that `node .output/server/index.mjs` listens on. The defaults are `3000` and all addresses. The Docker image sets `PORT=3000` and `HOST=0.0.0.0`. |
+| `GET /api/health` | Not a variable: the route that answers `200` with `{ "ok": true, "commit" }` while the server runs. The Docker image checks it. |
 
 ## Link the Console to itself
 
 The Console is a ViteHub app with Comments and `console: true`, so you can comment on its pages and triage the comments in a Console, as with any app:
 
-On Node (including Docker), first build and deploy with `VITEHUB_CONSOLE_PUBLIC_URL` set to the Console's own public URL, as in the VPS steps below. This configures the trusted origin for signed calls; setting it only when starting the server is too late.
+On Node (including Docker), first start the Console with `VITEHUB_PUBLIC_URL` set to its own public URL, as in the VPS steps below. Signed calls trust only that origin.
 
 1. Set `VITEHUB_CONSOLE_COMMENTERS` to your email, such as `wrangler secret put VITEHUB_CONSOLE_COMMENTERS --config .output/server/wrangler.json`. On the next page you open, the tools pill shows **Comments**.
 2. In the Console, **Link an app** with the Console's own URL, such as `https://console.vitehub.dev`. The next page shows a line `VITEHUB_CONSOLE_KEY_CONSOLE_<ID>=<public key>`.
@@ -218,42 +221,62 @@ Other paths answer with the Console page, built by `pnpm --filter vite-hub build
 | Cloudflare Workers | D1 | Cannot reach private addresses. The build sets `global_fetch_strictly_public`, without which a Worker that fetches another Worker on the same zone gets error 1042. |
 | Vercel | Hosted libSQL, such as Turso from the Vercel Marketplace | Request bodies stop at 4.5 MB, so Blob and Media uploads above that fail through the Console. Cannot reach private addresses. |
 
+Pages with Hosted Comments show a change to a thread at once, through Realtime. Before each notice the Console checks the session of each page again. A page whose session expired or lost access gets no more notices, and it closes its socket. On Node the rooms are in the server process. On Cloudflare the build adds a Durable Object to `wrangler.json`, with the migration tag `vitehub-realtime-v1`. Vercel has no Realtime, so these pages load their threads again on tab focus and every 30 seconds while visible.
+
 ### VPS with Docker
 
-Build on Linux with glibc and Node.js 24, matching the CPU architecture (x64 or arm64) of the `node:24-slim` image on the server. The output contains the build machine's native libSQL module. Output built on macOS, Windows, or Linux with musl (such as Alpine) is incompatible with this image.
+The image `ghcr.io/vite-hub/console` runs the Console on Node with SQLite in `/data`. Tags: `latest` is the newest release, `0.7` and `0.7.0` are releases, `main` follows the main branch, and `sha-<commit>` is one commit. It runs as the `node` user and checks `GET /api/health`.
 
-First build the Console page from the `vite-hub` package. Without it, the build only warns and the Console shows a placeholder page. Compose publishes the Console on `127.0.0.1:3000`; set `VITEHUB_CONSOLE_PORT` to use another port.
-
-Inside the container, `localhost` refers to the container, not the host. To link an app on the host, use an HTTPS URL the container can reach, such as `https://app.example.com`, with a certificate the container trusts. If the app uses a private address, set `VITEHUB_CONSOLE_ALLOW_PRIVATE=true` before running Compose. This setting does not allow plain HTTP to the host.
-
-Run these commands from `packages/console` in the checkout:
+The image takes its public URL when it starts, so one image serves any URL. Create each secret with `openssl rand -hex 32` and export it as `BETTER_AUTH_SECRET` or `VITEHUB_CONSOLE_SECRET` before running Docker. Keep `VITEHUB_CONSOLE_SECRET` in a password manager: without it, the Console cannot open the private keys of the project links.
 
 ```sh
-pnpm install
-pnpm --filter vite-hub build:console-account
-VITEHUB_CONSOLE_PUBLIC_URL=https://console.example.com VITEHUB_DATA_DIR=/data pnpm exec vp build
-export BETTER_AUTH_URL=https://console.example.com BETTER_AUTH_SECRET=$(openssl rand -hex 32) VITEHUB_CONSOLE_SECRET=$(openssl rand -hex 32)
-docker compose up -d --build
+docker run -d --name vitehub-console --restart unless-stopped \
+  -p 127.0.0.1:3000:3000 -v vitehub-console:/data \
+  -e VITEHUB_PUBLIC_URL=https://console.example.com \
+  -e BETTER_AUTH_SECRET -e VITEHUB_CONSOLE_SECRET \
+  ghcr.io/vite-hub/console:latest
 ```
 
-Keep `VITEHUB_CONSOLE_SECRET` in a password manager: without it, the Console cannot open the private keys of the project links. The `console-data` volume holds the database. The build writes the database path, so build with the `VITEHUB_DATA_DIR` that the server uses.
+Or use `compose.yaml` in this folder: set `VITEHUB_PUBLIC_URL`, `BETTER_AUTH_SECRET`, and `VITEHUB_CONSOLE_SECRET`, then run `docker compose up -d`. It publishes the Console on `127.0.0.1:3000`; set `VITEHUB_CONSOLE_PORT` to use another port. Put a TLS proxy such as Caddy in front of it. To build the image from this checkout, run `docker compose up -d --build`, or from the root of the repository:
+
+```sh
+docker build -f packages/console/Dockerfile -t vitehub-console .
+```
+
+Inside the container, `localhost` refers to the container, not the host. To link an app on the host, use an HTTPS URL the container can reach, such as `https://app.example.com`, with a certificate the container trusts. If the app uses a private address, set `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. This setting does not allow plain HTTP to the host.
+
+To check an image, run `node scripts/host-smoke.mjs docker <image>` from this folder. It starts the image with only runtime variables and runs the host smoke checks, the env value checks, and a signed link from the Console to itself.
+
+#### Upgrade an existing Compose volume
+
+Older Compose images ran as root. Before starting the new image, stop the old Console, back up its volume, and give the `node` user ownership. Use the same Compose project and the same secrets to keep your data and project links. Run these commands from `packages/console` after pulling the new image with `docker compose pull console` (or building it with `docker compose build console`):
+
+```sh
+docker compose stop console &&
+  (umask 077; set -C; docker compose run --rm --no-deps --pull never -T --user 0:0 \
+    --entrypoint tar console -C /data -cf - . > "$HOME/console-data-backup.tar") &&
+  docker compose run --rm --no-deps --pull never --user 0:0 \
+    --entrypoint chown console -R node:node /data &&
+  docker compose up -d --no-build --pull never
+```
 
 ### VPS without Docker
 
 Before you build, create a persistent directory for SQLite, such as `/var/lib/vitehub-console`. The Console service user must be able to write there. Set `VITEHUB_DATA_DIR` to that path at build time. The server runs the migrations when it starts.
 
-Set `VITEHUB_CONSOLE_PUBLIC_URL` to the URL that people open. Put a TLS proxy such as Caddy in front of the Console and send traffic to `127.0.0.1:3000`.
+Set `VITEHUB_PUBLIC_URL` to the URL that people open when the server starts. Put a TLS proxy such as Caddy in front of the Console and send traffic to `127.0.0.1:3000`.
 
 Create each secret with `openssl rand -hex 32`, save it, and set `BETTER_AUTH_SECRET` and `VITEHUB_CONSOLE_SECRET` in your shell before you run these commands. Reuse the same secrets when you restart the Console.
 
 ```sh
-VITEHUB_CONSOLE_PUBLIC_URL=https://console.example.com VITEHUB_DATA_DIR=/var/lib/vitehub-console vp build &&
+VITEHUB_DATA_DIR=/var/lib/vitehub-console vp build &&
+VITEHUB_PUBLIC_URL=https://console.example.com \
 BETTER_AUTH_SECRET="${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET first}" \
 VITEHUB_CONSOLE_SECRET="${VITEHUB_CONSOLE_SECRET:?Set VITEHUB_CONSOLE_SECRET first}" \
 PORT=3000 HOST=127.0.0.1 node .output/server/index.mjs
 ```
 
-To try it on your computer, build with `VITEHUB_CONSOLE_PUBLIC_URL=http://localhost:4795` and omit `VITEHUB_DATA_DIR` to use the default `.data` directory in the writable Console checkout. Start with `PORT=4795`. Add `VITEHUB_CONSOLE_ALLOW_PRIVATE=true` at start to link apps that run on your computer.
+To try it on your computer, omit `VITEHUB_DATA_DIR` at build to use the default `.data` directory in the writable Console checkout. Start with `PORT=4795 VITEHUB_PUBLIC_URL=http://localhost:4795`. Add `VITEHUB_CONSOLE_ALLOW_PRIVATE=true` at start to link apps that run on your computer.
 
 ### Cloudflare
 

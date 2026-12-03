@@ -82,6 +82,9 @@ runs:
     # The source checks run before a synthetic version changes the manifests.
     - name: Run the source checks
       shell: bash
+      env:
+        # The vite-hub type tests need the heap that the CI vite-hub shard has.
+        NODE_OPTIONS: --max-old-space-size=6144
       run: vp run verify:source
 
     - name: Apply release version

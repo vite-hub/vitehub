@@ -26,6 +26,13 @@ export interface AiGatewaySealedSecret {
  */
 export type AiGatewaySecret = AiGatewayValue<string | AiGatewaySealedSecret | undefined>
 
+/**
+ * One API key, or a list of keys. With a list, an Agent Invocation uses the next usable key in round-robin order. A key
+ * that resolves to `undefined` or an empty string is skipped. A key whose provider rejects it or reports an exhausted quota
+ * rests until the provider's reset time, or one hour, and the Invocation then runs once on the next key.
+ */
+export type AiGatewayApiKey = AiGatewaySecret | readonly AiGatewaySecret[]
+
 /** The provider Drivers that a gateway can serve. */
 export type AiGatewayDriver = "claude-code" | "codex"
 
@@ -98,7 +105,7 @@ export interface AiGatewayDefinition {
    */
   baseURL: Partial<Record<AiGatewayRoute, AiGatewayValue<string>>>
   /** API key. When it is not set, the first non-empty variable in `apiKeyEnv` is read. */
-  apiKey?: AiGatewaySecret
+  apiKey?: AiGatewayApiKey
   /** Process environment variables that supply the API key, in lookup order. */
   apiKeyEnv?: readonly string[]
   /**

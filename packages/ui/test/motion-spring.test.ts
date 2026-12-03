@@ -94,6 +94,16 @@ describe("createSpring", () => {
     expect(peak(springs.snappy)).toBeLessThan(1.05);
   });
 
+  it("never passes rest with the glide preset, and is within 1% of it after 250ms", () => {
+    let max = 0;
+    const spring = createSpring(0, value => (max = Math.max(max, value)), springs.glide);
+    spring.to(1);
+    tick(15);
+    expect(spring.value).toBeGreaterThan(0.99);
+    framesUntilIdle();
+    expect(max).toBeLessThanOrEqual(1);
+  });
+
   it("asks for frames only while a spring moves", () => {
     const spring = createSpring(0, () => {});
     expect(queue).toHaveLength(0);

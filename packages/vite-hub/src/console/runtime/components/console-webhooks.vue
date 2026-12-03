@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { Status, StatusIndicator, StatusLabel } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
@@ -34,6 +35,7 @@ import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import { invocationBrand, invocationBrandMark } from "./invocation/internal/invocation-brand";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleConfirm from "./console-confirm.vue";
+import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
@@ -278,7 +280,7 @@ onBeforeUnmount(() => {
       <ConsolePageHeader :title="details.label" :toggle="false">
         <template #right>
           <UTooltip text="Refresh">
-            <UButton aria-label="Refresh" icon="i-lucide-refresh-cw" size="xs" variant="ghost" :loading="loading" @click="load" />
+            <Button aria-label="Refresh" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </UTooltip>
         </template>
       </ConsolePageHeader>
@@ -329,15 +331,17 @@ onBeforeUnmount(() => {
                       </Status>
                     </td>
                     <td v-if="!readOnly" class="whitespace-nowrap px-3 py-2 text-right">
-                      <UButton
-                        size="xs"
-                        variant="ghost"
-                        color="neutral"
-                        :label="endpoint.disabledAt === null ? 'Disable' : 'Enable'"
+                      <Button
                         :aria-label="`${endpoint.disabledAt === null ? 'Disable' : 'Enable'} the endpoint of ${memberEndpointOwner(endpoint)}`"
-                        :loading="busy.has(endpoint.id)"
+                        data-variant="ghost"
+                        data-size="xs"
+                        :disabled="busy.has(endpoint.id)"
+                        :aria-busy="(busy.has(endpoint.id)) || undefined"
                         @click="toggleEndpoint(endpoint)"
-                      />
+                      >
+                        <Icon v-if="busy.has(endpoint.id)" name="i-lucide-loader-circle" data-slot="spinner" />
+                        <span data-slot="label">{{ endpoint.disabledAt === null ? 'Disable' : 'Enable' }}</span>
+                      </Button>
                     </td>
                   </tr>
                 </tbody>
@@ -370,17 +374,18 @@ onBeforeUnmount(() => {
                   </span>
                 </span>
                 <UTooltip v-if="!readOnly" :text="webhook.urlSet && webhook.secretSet ? 'Send a test delivery now, without the debounce' : 'Set the URL and secret in Env first'">
-                  <UButton
-                    size="xs"
-                    variant="ghost"
-                    color="neutral"
-                    icon="i-lucide-send"
-                    label="Send test"
+                  <Button
                     :aria-label="`Send a test to ${webhook.name}`"
-                    :disabled="!webhook.urlSet || !webhook.secretSet"
-                    :loading="busy.has(`test:${webhook.name}`)"
+                    data-variant="ghost"
+                    data-size="xs"
+                    :disabled="(!webhook.urlSet || !webhook.secretSet) || (busy.has(`test:${webhook.name}`))"
+                    :aria-busy="(busy.has(`test:${webhook.name}`)) || undefined"
                     @click="sendTest(webhook)"
-                  />
+                  >
+                    <Icon v-if="busy.has(`test:${webhook.name}`)" name="i-lucide-loader-circle" data-slot="spinner" />
+                    <Icon v-else name="i-lucide-send" data-slot="leadingIcon" />
+                    <span data-slot="label">Send test</span>
+                  </Button>
                 </UTooltip>
               </li>
             </ul>
@@ -396,8 +401,8 @@ onBeforeUnmount(() => {
                 </span>
                 <span class="ms-auto shrink-0 text-xs tabular-nums text-muted" :title="consoleDateTime(entry.dueAt)">{{ webhookCountdown(entry.dueAt, now) }}</span>
                 <template v-if="!readOnly">
-                  <UButton v-if="canSendNow(entry)" size="xs" variant="ghost" color="neutral" label="Send now" :aria-label="`Send ${entry.event} to ${deliveryTarget(entry)} now`" :disabled="busy.has(entry.id)" @click="sendNow(entry)" />
-                  <UButton size="xs" variant="ghost" color="neutral" label="Cancel" :aria-label="`Cancel ${entry.event} to ${deliveryTarget(entry)}`" :disabled="busy.has(entry.id)" @click="cancelling = entry" />
+                  <Button v-if="canSendNow(entry)" :aria-label="`Send ${entry.event} to ${deliveryTarget(entry)} now`" data-variant="ghost" data-size="xs" :disabled="busy.has(entry.id)" @click="sendNow(entry)"><span data-slot="label">Send now</span></Button>
+                  <Button :aria-label="`Cancel ${entry.event} to ${deliveryTarget(entry)}`" data-variant="ghost" data-size="xs" :disabled="busy.has(entry.id)" @click="cancelling = entry"><span data-slot="label">Cancel</span></Button>
                 </template>
               </li>
             </ul>
@@ -427,17 +432,17 @@ onBeforeUnmount(() => {
                   <span class="truncate text-xs text-dimmed">{{ deliveryTarget(entry) }} · {{ entry.attempts ? `${webhookAttempts(entry.attempts)} · ${deliveryLastResult(entry, memberList)}` : deliveryLastResult(entry, memberList) }}</span>
                 </span>
                 <span class="relative shrink-0 text-xs text-muted tabular-nums max-sm:hidden"><ConsoleRelativeTime :value="isoTime(entry.createdAt)" /></span>
-                <UButton
+                <Button
                   v-if="!readOnly && canRedeliver(entry)"
                   class="relative ms-auto"
-                  size="xs"
-                  variant="ghost"
-                  color="neutral"
-                  label="Redeliver"
                   :aria-label="`Redeliver ${entry.event} to ${deliveryTarget(entry)}`"
+                  data-variant="ghost"
+                  data-size="xs"
                   :disabled="busy.has(entry.id)"
                   @click="redeliver(entry)"
-                />
+                >
+                  <span data-slot="label">Redeliver</span>
+                </Button>
               </li>
             </ul>
             <p v-else class="rounded-lg border border-dashed border-default px-3 py-4 text-center text-xs text-dimmed">

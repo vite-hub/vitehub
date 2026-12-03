@@ -337,7 +337,7 @@ async function renderTitleTemplate(options: TitleOptions, input: TitleTemplateIn
 async function resolveTitleModel(context: AgentCapabilityRuntimeContext, options: TitleOptions, abortSignal: AbortSignal): Promise<unknown | undefined> {
   if (options.model) return await context.model.resolve(options.model, { abortSignal })
   try {
-    return await context.model.resolve(undefined, { abortSignal })
+    return await context.model.resolve(undefined, { abortSignal, source: "definition" })
   }
   catch (error) {
     if (error instanceof Error && error.message.includes("requires a model option or an agent model")) {
@@ -514,7 +514,7 @@ async function generateTitle(context: AgentCapabilityRuntimeContext, options: Ti
   // environment, launch path, and permissions. A string model override only
   // changes the model name on that inherited driver.
   // SAFETY: The invocation runtime supplies the normalized enclosing driver.
-  const inheritedDriver = context.agentDriver as NormalizedAgentDriver | undefined
+  const inheritedDriver = (context.definitionDriver ?? context.agentDriver) as NormalizedAgentDriver | undefined
   if (inheritedDriver?.kind === "provider" && (options.model === undefined || typeof options.model === "string")) {
     try {
       const prompt = await raceTimeout(renderTitleTemplate(options, timedTemplateInput))
@@ -1105,7 +1105,7 @@ export function title<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
     },
     output(context) {
       // SAFETY: The invocation runtime supplies the normalized enclosing driver.
-      const driver = context.agentDriver as NormalizedAgentDriver | undefined
+      const driver = (context.definitionDriver ?? context.agentDriver) as NormalizedAgentDriver | undefined
       if (!options.execute && !options.driver && (options.model === undefined || typeof options.model === "string")
         && driver?.kind === "provider" && driver.provider !== "codex" && options.reasoningEffort !== undefined) {
         throw agentDiagnostics.AGENT_R0924({ message: "[vitehub] title({ reasoningEffort }) requires an inherited Codex provider." })

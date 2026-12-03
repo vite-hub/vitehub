@@ -2,6 +2,7 @@ import { createScheduleError } from "./errors.ts"
 import { runScheduleErrors } from "./run-errors.ts"
 import { parseScheduledAt } from "./runtime/date.ts"
 import { executeManualSchedule, resolveManualSchedule } from "./runtime/execute.ts"
+import { waitForProcessScheduleRuntime } from "./runtime/state.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type { RunScheduleErrorCode } from "./run-errors.ts"
@@ -31,6 +32,7 @@ export function runSchedule(name: ScheduleName, options?: RunScheduleOptions): P
 /** Runs the Static Schedule Definition with a name that the code reads at runtime. An unknown name throws. */
 export function runSchedule<TName extends string>(name: DynamicScheduleName<TName>, options?: RunScheduleOptions): Promise<Result<ScheduleRunRecord, RunScheduleErrorCode>>
 export async function runSchedule(name: string, options: RunScheduleOptions = {}): Promise<Result<ScheduleRunRecord, RunScheduleErrorCode>> {
+  await waitForProcessScheduleRuntime()
   const registry = await loadScheduleRegistry()
   const definition = await resolveManualSchedule(registry, name)
   let scheduledAt: Date

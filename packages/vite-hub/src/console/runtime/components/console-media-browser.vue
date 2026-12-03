@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { createDropField, type DropField } from "@vite-hub/ui/motion";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
@@ -525,15 +526,16 @@ defineExpose({
       <nav v-if="mode === 'picker'" class="flex min-w-0 basis-full items-center gap-0.5 text-[13px] sm:basis-auto sm:flex-1" aria-label="Folders">
         <template v-for="(path, index) in trail" :key="path || '/'">
           <Icon v-if="index" name="i-lucide-chevron-right" class="size-3.5 shrink-0 text-dimmed" aria-hidden="true" />
-          <UButton
-            variant="ghost"
-            size="xs"
-            class="max-w-48"
+          <Button
             :class="index === trail.length - 1 && !searching ? 'text-highlighted' : 'text-muted'"
-            :label="folderLabel(path)"
+            class="max-w-48"
             :aria-current="index === trail.length - 1 && !searching ? 'page' : undefined"
+            data-variant="ghost"
+            data-size="xs"
             @click="open(path)"
-          />
+          >
+            <span data-slot="label">{{ folderLabel(path) }}</span>
+          </Button>
         </template>
       </nav>
       <UInput v-model="search" class="w-full sm:w-56" icon="i-lucide-search" :placeholder="searchPlaceholder ?? 'Search file names…'" :aria-label="searchPlaceholder ?? 'Search file names'" />
@@ -552,19 +554,19 @@ defineExpose({
         <!-- The Media page moves its actions into the page header, next to the title, like New on a collection. -->
         <Teleport v-if="canWrite" :to="actionsTarget ?? 'body'" :disabled="!actionsTarget">
           <UPopover v-if="client.capabilities?.folders !== false" v-model:open="folderOpen" :content="{ align: 'end' }">
-            <UButton variant="outline" icon="i-lucide-folder-plus" :label="actionsTarget ? 'New folder' : undefined" aria-label="New folder" />
+            <Button aria-label="New folder" data-variant="outline" data-size="sm" :data-square="(actionsTarget ? 'New folder' : undefined) == null || undefined"><Icon name="i-lucide-folder-plus" data-slot="leadingIcon" /><span v-if="(actionsTarget ? 'New folder' : undefined) != null" data-slot="label">{{ actionsTarget ? 'New folder' : undefined }}</span></Button>
             <template #content>
               <form class="grid w-64 gap-2 p-3" @submit.prevent="createFolder">
                 <UInput v-model="folderName" placeholder="Folder name" aria-label="Folder name" autofocus />
                 <p class="text-xs text-dimmed">In {{ folderLabel(folder) }}</p>
                 <div class="flex justify-end gap-2">
-                  <UButton size="xs" variant="ghost" label="Cancel" @click="folderOpen = false" />
-                  <UButton type="submit" size="xs" label="Create" :loading="creatingFolder" :disabled="!folderName.trim()" />
+                  <Button data-variant="ghost" data-size="xs" @click="folderOpen = false"><span data-slot="label">Cancel</span></Button>
+                  <Button data-variant="solid" data-size="xs" type="submit" :disabled="(!folderName.trim()) || creatingFolder" :aria-busy="creatingFolder || undefined"><Icon v-if="creatingFolder" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create</span></Button>
                 </div>
               </form>
             </template>
           </UPopover>
-          <UButton icon="i-lucide-upload" label="Upload" @click="fileInput?.click()" />
+          <Button data-variant="solid" data-size="sm" @click="fileInput?.click()"><Icon name="i-lucide-upload" data-slot="leadingIcon" /><span data-slot="label">Upload</span></Button>
         </Teleport>
         <input ref="fileInput" type="file" multiple class="hidden" :accept="mode === 'picker' && accept?.length ? accept.join(',') : undefined" aria-label="Files to upload" @change="chooseFiles">
       </div>
@@ -582,13 +584,13 @@ defineExpose({
 
         <div v-if="!searching && folders.length" class="vitehub-media-folders mb-4" :class="view === 'list' ? 'is-list' : ''">
           <div v-for="path in folders" :key="path" class="vitehub-media-folder group">
-            <UButton variant="ghost" icon="i-lucide-folder" class="min-w-0 flex-1 text-highlighted" :label="consoleFolderName(path)" @click="open(path)" />
+            <Button class="min-w-0 flex-1 text-highlighted" data-variant="ghost" data-size="sm" @click="open(path)"><Icon name="i-lucide-folder" data-slot="leadingIcon" /><span data-slot="label">{{ consoleFolderName(path) }}</span></Button>
             <UDropdownMenu
               v-if="mode === 'page' && access.manage && client.capabilities?.folders !== false"
               :content="{ align: 'end' }"
               :items="[[{ label: 'Rename or move…', icon: 'i-lucide-pencil', onSelect: () => askMoveFolder(path) }], [{ label: 'Delete folder', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => askRemoveFolder(path) }]]"
             >
-              <UButton variant="ghost" size="xs" icon="i-lucide-ellipsis" class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" :aria-label="`Actions for folder ${consoleFolderName(path)}`" />
+              <Button class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" :aria-label="`Actions for folder ${consoleFolderName(path)}`" data-variant="ghost" data-size="xs" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
             </UDropdownMenu>
           </div>
         </div>
@@ -688,7 +690,7 @@ defineExpose({
         </table>
 
         <div v-if="cursor && !searching" class="mt-4 flex justify-center">
-          <UButton variant="outline" label="Load more" :loading="loadingMore" @click="load({ more: true })" />
+          <Button data-variant="outline" data-size="sm" :disabled="loadingMore" :aria-busy="loadingMore || undefined" @click="load({ more: true })"><Icon v-if="loadingMore" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Load more</span></Button>
         </div>
       </template>
     </div>
@@ -696,10 +698,10 @@ defineExpose({
     <div v-if="mode === 'page' && selecting" class="vitehub-media-bulk" role="toolbar" aria-label="Selected files">
       <span class="ps-1 text-[13px] text-highlighted tabular-nums">{{ selected.length }} selected</span>
       <span class="h-4 w-px bg-(--border)" aria-hidden="true" />
-      <UButton v-if="selectionManageable && client.capabilities?.move !== false" variant="ghost" icon="i-lucide-folder-input" label="Move…" @click="askMove(selectedFiles())" />
-      <UButton v-if="selectionManageable" variant="ghost" icon="i-lucide-trash-2" label="Delete" @click="askRemove(selectedFiles())" />
+      <Button v-if="selectionManageable && client.capabilities?.move !== false" data-variant="ghost" data-size="sm" @click="askMove(selectedFiles())"><Icon name="i-lucide-folder-input" data-slot="leadingIcon" /><span data-slot="label">Move…</span></Button>
+      <Button v-if="selectionManageable" data-variant="ghost" data-size="sm" @click="askRemove(selectedFiles())"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /><span data-slot="label">Delete</span></Button>
       <UTooltip text="Clear selection" :kbds="['esc']">
-        <UButton variant="ghost" icon="i-lucide-x" aria-label="Clear selection" @click="selected = []" />
+        <Button aria-label="Clear selection" data-variant="ghost" data-size="sm" data-square @click="selected = []"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
       </UTooltip>
     </div>
 

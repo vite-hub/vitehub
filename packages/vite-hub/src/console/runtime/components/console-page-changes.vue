@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref } from "vue";
 
 import { requestConsoleOperation } from "../client/request";
+import Icon from "./console-icon.vue";
 import { invocationPageChangeViews } from "./invocation/internal/invocation-page-changes";
 
 import type { AgentInvocationView } from "./invocation";
@@ -77,20 +79,20 @@ async function undo(change: InvocationPageChangeView): Promise<void> {
           <p v-if="notices[change.id]" class="console-page-changes__notice" :class="notices[change.id]!.error ? 'text-error' : 'text-success'" role="status">{{ notices[change.id]!.text }}</p>
         </div>
         <span v-if="change.undone" class="console-page-changes__undone">Undone</span>
-        <UButton
+        <Button
           v-else
-          data-slot="page-change-undo"
-          icon="i-lucide-undo-2"
-          size="xs"
-          color="neutral"
-          variant="outline"
-          :loading="pending === change.id"
-          :disabled="!!pending"
+          data-part="page-change-undo"
           :aria-label="`Undo ${change.label ?? change.ref}`"
+          data-variant="outline"
+          data-size="xs"
+          :disabled="!!pending || (pending === change.id)"
+          :aria-busy="(pending === change.id) || undefined"
           @click="undo(change)"
         >
+          <Icon v-if="pending === change.id" name="i-lucide-loader-circle" data-slot="spinner" />
+          <Icon v-else name="i-lucide-undo-2" data-slot="leadingIcon" />
           Undo
-        </UButton>
+        </Button>
       </li>
     </ol>
   </section>
