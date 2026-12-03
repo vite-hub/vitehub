@@ -4,7 +4,7 @@ import { readNuxtConfig } from "../shared/nuxt-config.ts"
 import { nuxtServerLayout } from "../shared/nuxt-server-layout.ts"
 import { allowsNuxt5 } from "../shared/nuxt-version.ts"
 import { editPackageJson } from "../shared/package-json.ts"
-import { editConfig, moduleName, readDatabaseOptions, readHub } from "./config.ts"
+import { appFeatures, editConfig, moduleName, readDatabaseOptions, readHub } from "./config.ts"
 import { findLayerSchemas, moveSchema } from "./database.ts"
 import { findRedisKVSource } from "./kv-env.ts"
 import { rewriteSources } from "./sources.ts"
@@ -68,7 +68,7 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, d1: boolea
 async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<CodemodResult> {
   const config = await readNuxtConfig(cwd)
   const plan = readHub(config, await findRedisKVSource(cwd, config.fileName, config.code))
-  const { features } = plan
+  const features = appFeatures(plan)
   const wranglerFile = findWranglerFile(cwd)
   const configResult = editConfig(config, plan, wranglerFile, await readCloudflareResourceOptions(cwd, wranglerFile, plan.bindings))
   const cloudflare = configResult.host === "cloudflare"

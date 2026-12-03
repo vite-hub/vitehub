@@ -179,6 +179,84 @@ describe("nuxthub", () => {
     expect(run.result.followUps).toContainEqual({ file: definition, message: `${definition} already exists, so the codemod did not move the schema in server/db/schema.ts. Add its tables to this Definition by hand.` })
   })
 
+  it("moves hub under Nuxt environment keys to vitehub and names what it cannot move", async () => {
+    const directory = await app("env-overrides", {
+      "nuxt.config.ts": [
+        "const shared = { kv: true }",
+        "export default defineNuxtConfig({",
+        "  modules: ['@nuxthub/core'],",
+        "  hub: {",
+        "    blob: true,",
+        "    db: 'postgresql',",
+        "  },",
+        "  $production: {",
+        "    hub: {",
+        "      blob: {",
+        "        driver: 'cloudflare-r2',",
+        "        binding: 'BLOB',",
+        "        bucketName: 'my-bucket',",
+        "      },",
+        "      db: {",
+        "        dialect: 'postgresql',",
+        "        connection: {",
+        "          hyperdriveId: '00000000000000000000000000000000',",
+        "        },",
+        "      },",
+        "    },",
+        "  },",
+        "  $development: { hub: { blob: false, kv: true, db: 'sqlite', dir: '.hub' } },",
+        "  $test: { hub: shared },",
+        "  $env: {",
+        "    staging: { hub: { kv: true }, vitehub: { host: 'node' } },",
+        "    preview: { hub: { db: true } },",
+        "  },",
+        "})",
+        "",
+      ].join("\n"),
+      "package.json": JSON.stringify({ dependencies: { "@nuxthub/core": "^0.10.0", "nuxt": "npm:nuxt-nightly@5x" } }, null, 2),
+    })
+    const { result } = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
+    expect(result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).toBe([
+      "const shared = { kv: true }",
+      "export default defineNuxtConfig({",
+      "  modules: ['vite-hub/nuxt'],",
+      "  vitehub: {",
+      "    host: 'node',",
+      "    database: true,",
+      "    blob: true,",
+      "  },",
+      "  $production: {",
+      "    vitehub: {",
+      "      database: true,",
+      "      blob: true,",
+      "    },",
+      "  },",
+      "  $development: { vitehub: {",
+      "    database: true,",
+      "    kv: true,",
+      "    blob: false",
+      "  } },",
+      "  $test: { hub: shared },",
+      "  $env: {",
+      "    staging: { hub: { kv: true }, vitehub: { host: 'node' } },",
+      "    preview: { vitehub: {",
+      "      database: true",
+      "    } },",
+      "  },",
+      "})",
+      "",
+    ].join("\n"))
+    expect(result.followUps.filter(followUp => followUp.file === "nuxt.config.ts" && followUp.message.startsWith("$")).map(followUp => [followUp.line, followUp.message])).toEqual([
+      [12, "$production.hub.blob was { driver: 'cloudflare-r2', binding: 'BLOB', bucketName: 'my-bucket', }. The codemod set blob: true, which uses the default driver of the host. NuxtHub and ViteHub name drivers differently, so set the driver options under vitehub.blob by hand. See https://vitehub.dev/docs/blob."],
+      [11, "$production.hub.db also set connection: { hyperdriveId: '00000000000000000000000000000000', }. ViteHub reads the connection, the Cloudflare binding, and the Drizzle options from server/databases/default/index.ts, which is the same in every environment. Move them there by hand. See https://vitehub.dev/docs/database/configure."],
+      [15, "$development.hub.dir set the local data folder. ViteHub keeps local data in .vitehub/data/. Set dataDir under vitehub to keep another folder. The codemod dropped it."],
+      [16, "$development.hub.db uses sqlite, and hub.db uses postgresql. ViteHub has one Database Definition for every environment, server/databases/default/index.ts, and the codemod wrote it for postgresql. Set the dialect and the connection of $development there by hand. See https://vitehub.dev/docs/database/configure."],
+      [20, "$test.hub is still in nuxt.config.ts, because it is an expression. ViteHub does not read it. Move its options to $test.vitehub by hand, as the codemod did for hub."],
+      [22, "$env.staging.hub is still in nuxt.config.ts, because $env.staging has vitehub too. ViteHub does not read it. Move its options to $env.staging.vitehub by hand, as the codemod did for hub."],
+    ])
+    expect(JSON.parse(result.edits.find(edit => edit.path === "package.json")!.after!).dependencies).toHaveProperty("@vite-hub/kv")
+  })
+
   it("rewrites the statement and async return forms of KV and Blob calls", async () => {
     const directory = await app("calls", {
       "nuxt.config.ts": "export default defineNuxtConfig({ modules: ['@nuxthub/core'], hub: { kv: true, blob: true } })\n",
