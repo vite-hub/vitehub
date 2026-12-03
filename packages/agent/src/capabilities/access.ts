@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { attachedWorkspaceOverride, isTrustedSourceFreeInspection, grantWorkspaceAccessScope, markTrustedWorkspaceSourceResolutionDefinition, registerWorkspaceAccessWrapper } from "../access-runtime.ts"
 import { defineCapability } from "../capability-runtime.ts"
 import { agentInvocationSourceContext } from "../invocation-context.ts"
@@ -359,12 +360,13 @@ export function getAccessCapabilityOptions(
 }
 
 /**
- * Checks normalized Capabilities for write or Connection authority, including authority selected at Invocation time.
+ * The ids of the normalized Capabilities that hold write or Connection authority, including authority selected at
+ * Invocation time. Chat Channels of an Agent with any of them need `access({ chat })`.
  */
-export function holdsChannelAuthority(capabilities: readonly AgentCapabilityDefinition[]): boolean {
-  return capabilities.some(capability => capability.mode === "write"
+export function channelAuthorityCapabilityIds(capabilities: readonly AgentCapabilityDefinition[]): string[] {
+  return [...new Set(capabilities.filter(capability => capability.mode === "write"
     || capability.requires?.some(requirement => requirement.primitive === "connections" || requirement.workspace?.mode === "write") === true
-    || capability.metadata?.mayHoldChannelAuthority === true)
+    || capability.metadata?.mayHoldChannelAuthority === true).map(capability => capability.id))]
 }
 
 export function access<
@@ -533,10 +535,6 @@ function overridePrototypeMethods<T extends object>(target: T, overrides: Partia
       return descriptor ? { ...descriptor, configurable: true } : undefined
     },
   })
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function toWorkspaceSelectedScope(scope: ResolvedWorkspaceScope) {

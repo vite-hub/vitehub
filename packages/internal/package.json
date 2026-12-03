@@ -313,6 +313,16 @@
       "import": "./dist/runtime/user-data.js",
       "default": "./dist/runtime/user-data.js"
     },
+    "./runtime/client-request": {
+      "types": "./dist/runtime/client-request.d.ts",
+      "import": "./dist/runtime/client-request.js",
+      "default": "./dist/runtime/client-request.js"
+    },
+    "./runtime/client-request-plugin": {
+      "types": "./dist/runtime/client-request-plugin.d.ts",
+      "import": "./dist/runtime/client-request-plugin.js",
+      "default": "./dist/runtime/client-request-plugin.js"
+    },
     "./runtime/request-origin": {
       "types": "./dist/runtime/request-origin.d.ts",
       "import": "./dist/runtime/request-origin.js",
@@ -483,6 +493,7 @@
   "scripts": {
     "build": "vp pack",
     "test": "vp run --cache -t @vite-hub/internal#build && vp run --cache -t @vite-hub/markdown-template#build && vp test --exclude test/vite-e2e-output.test.ts && vp test test/vite-e2e-output.test.ts && vp test --config vitest.workerd.config.ts",
+    "test:browser": "node --test test/page-pill-ring.browser.mjs",
     "typecheck": "vp run --cache -t @vite-hub/internal#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.browser.json"
   },
   "dependencies": {
@@ -507,6 +518,7 @@
     "@valibot/to-json-schema": "catalog:runtime",
     "esbuild": "catalog:tooling",
     "exsolve": "catalog:unjs",
+    "fast-check": "catalog:tooling",
     "happy-dom": "21.0.4",
     "nitro": "catalog:unjs",
     "sharp": "0.35.5",

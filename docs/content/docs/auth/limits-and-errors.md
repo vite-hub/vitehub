@@ -163,7 +163,10 @@ The access token fails a check on its signature, issuer, audience (the resource)
 | `user_gone` | names a user that is deleted or banned |
 | `not_allowed` | names a user that `access.policy` or `VITEHUB_MEMBERS` does not allow |
 | `client_disabled` | names an OAuth client that is deleted or disabled |
+| `grant_revoked` | names a token that the person's consent no longer covers, because they disconnected the client |
 | `session_ended` | names a session that ended, without `offline_access` |
+
+New `mcpOAuth()` tokens name the consent that covers them. Older tokens issued in the same second as the current consent must be refreshed or replaced by signing in again.
 
 `error.data.clientId` is the OAuth client id once the signature and the claims pass, and `undefined` before.
 

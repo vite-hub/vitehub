@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { copyAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
 import { supportsSkillPersistence } from "./internal/skill-persistence.ts"
 import { markCapabilityInspection } from "./internal/capability-inspection.ts"
@@ -185,6 +186,9 @@ export interface AgentCapabilityInvocationOptions<
   context?: AgentInvocationContextStore
   driverKind?: AgentDriverKind
   driver?: unknown
+  /** The Driver of the Agent Definition when a Channel Driver runs the Invocation. */
+  definitionDriver?: unknown
+  definitionModel?: AgentModelResolver<TRuntimeConfig, Name>
   deferPreparation?: boolean
   invocationKind?: "run" | "stream"
   invoker?: AgentInvoker
@@ -514,10 +518,6 @@ function compactWorkspacePaths(paths: readonly string[]): string[] {
 
 function pathsConflict(left: string, right: string): boolean {
   return pathContains(left, right) || pathContains(right, left)
-}
-
-function isPlainRecord(input: unknown): input is Record<string, unknown> {
-  return !!input && typeof input === "object" && !Array.isArray(input)
 }
 
 const builtinTags = [
@@ -1144,9 +1144,9 @@ function assertStaticWorkspaceContributionSourcesInScope(
 
 function withInvocationReadableSource(input: WorkspaceSourceInput): WorkspaceSourceInput {
   if (typeof input === "string") return { source: input, materialize: "lazy" }
-  if (!isPlainRecord(input)) return input
+  if (!isRecord(input)) return input
   const mount = input.mount
-  if (input.materialize !== undefined || input.sync !== undefined || isPlainRecord(mount) && mount.materialize !== undefined) {
+  if (input.materialize !== undefined || input.sync !== undefined || isRecord(mount) && mount.materialize !== undefined) {
     return input
   }
   // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
@@ -1663,6 +1663,7 @@ export async function resolveAgentCapabilities<
         capabilityContext = {
           ...metadataContext,
           ...(invocationOptions.driver ? { agentDriver: invocationOptions.driver } : {}),
+          ...(invocationOptions.definitionDriver ? { definitionDriver: invocationOptions.definitionDriver } : {}),
           capability,
           mode: capability.mode,
           input,
@@ -1688,7 +1689,9 @@ export async function resolveAgentCapabilities<
           },
           model: {
             async resolve(model, options) {
-              const resolver = model ?? invocationOptions.model
+              const resolver = model ?? (options?.source === "definition" && invocationOptions.definitionDriver
+                ? invocationOptions.definitionModel
+                : invocationOptions.model)
               if (resolver === undefined) {
                 throw agentDiagnostics.AGENT_R0336({ message: `[vitehub] ${capability.id}() requires a model option or an agent model.` })
               }

@@ -1,6 +1,5 @@
 import { viteHubPillButtonStyles } from "@vite-hub/internal/runtime/page-tools-shared"
 import commentMarks from "@vite-hub/ui/comment-marks.css?inline"
-import commentSend from "@vite-hub/ui/comment-send.css?inline"
 
 import { fieldElementOf } from "../anchor.ts"
 import { commentsClientDiagnostics, warnDiagnostic } from "../client-diagnostics.ts"
@@ -52,7 +51,7 @@ class CommentsOverlay extends HTMLElement {
       busy.disabled = true
       busy.setAttribute("aria-busy", "true")
       busy.textContent = this.context?.tool.label ?? "Comments"
-      segment.replaceChildren(style(viteHubPillButtonStyles + pillBarStyles + commentSend), this.toolbar)
+      segment.replaceChildren(style(viteHubPillButtonStyles + pillBarStyles), this.toolbar)
       this.toolbar.replaceChildren(busy)
     }
     this.restoreDocumentState()
@@ -64,8 +63,13 @@ class CommentsOverlay extends HTMLElement {
     this.cleanups.push(() => this.areas.remove())
     this.followTheme()
 
-    const [error, session] = await api.session(normalizeCommentPage(location.pathname))
+    const page = normalizeCommentPage(location.pathname)
+    const threadsRequest = new AbortController()
+    this.cleanups.push(() => threadsRequest.abort())
+    const pageThreads = api.pageThreads(page, threadsRequest.signal)
+    const [error, session] = await api.session(page)
     const allowed = this.active && !error && session.can.read
+    if (!allowed) threadsRequest.abort()
     if (bar) bar.hidden = !allowed
     if (!this.active) return
     this.toolbar.replaceChildren()
@@ -75,6 +79,7 @@ class CommentsOverlay extends HTMLElement {
       ...(bar ? { toolbar: this.toolbar } : {}),
       areas: areaRoot,
       ...(error ? { failure: error } : { session }),
+      ...(allowed && pageThreads ? { pageThreads } : {}),
       onMode: (mode) => {
         this.mode = mode
         this.restoreDocumentState()

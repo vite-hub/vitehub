@@ -127,6 +127,27 @@ describe("Workflow dev registry", () => {
     expect(registry).toContain("server/workflows/welcome.ts")
   })
 
+  it.each([
+    ["a CLI command", { vitehubCliDiscovery: true }, ".vitehub/cli/nitro/workflow"],
+    ["the Node test runner", { vitehubCliDiscovery: true, vitehubNodeTest: true }, ".vitehub/node-test/nitro/workflow"],
+  ])("writes the current registry for %s into its own root and leaves the dev server's registry alone", async (_owner, markers, generatedDir) => {
+    const projectRoot = await createApp()
+    const directory = join(projectRoot, workflowDevGeneratedDir)
+    await mkdir(directory, { recursive: true })
+    const devRegistryFile = join(directory, "dev-registry.mjs")
+    await writeFile(devRegistryFile, "export default 'from the dev server'\n")
+    await writeFile(join(projectRoot, "server/workflows/onboard.ts"), workflowModule("onboard"))
+    const config: Record<string, unknown> = { nitro: {}, root: projectRoot, ...markers }
+
+    const result = await configHook({ driver: "openworkflow" })(config, { command: "serve", mode: "development" })
+
+    const ownDirectory = join(projectRoot, generatedDir)
+    expect(config.nitro).toMatchObject({ plugins: [join(ownDirectory, "dev-plugin.mjs")] })
+    expect(result).toEqual({ test: { setupFiles: [join(ownDirectory, "test-setup.mjs")] } })
+    expect(await readFile(join(ownDirectory, "dev-registry.mjs"), "utf8")).toContain("\"onboard\"")
+    expect(await readFile(devRegistryFile, "utf8")).toBe("export default 'from the dev server'\n")
+  })
+
   it("discovers Workflows from the resolved project root for a nested Vite root", async () => {
     const projectRoot = await createApp()
     const appRoot = join(projectRoot, "app")

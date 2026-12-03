@@ -6,6 +6,7 @@
 // session's own timestamps, so the Console shows it like a session that ran in the app: messages, thinking, commands
 // with their output, file changes as diffs, and usage.
 
+import { isRecord } from "@vite-hub/internal/object"
 import type { TraceEventLogEntry } from "@vite-hub/runtime"
 
 import { agentDiagnostics } from "./agent-diagnostics.ts"
@@ -129,10 +130,6 @@ function parseLines(text: string): JsonRecord[] {
     }
   }
   return values
-}
-
-function isRecord(value: unknown): value is JsonRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function record(value: unknown): JsonRecord {

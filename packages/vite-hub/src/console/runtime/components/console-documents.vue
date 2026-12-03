@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { consoleDiagnostic } from "../diagnostics";
@@ -318,7 +319,7 @@ onBeforeUnmount(() => {
         <div v-if="!collapsed" class="vitehub-console__panel-title">
           <span class="min-w-0 flex-1 truncate">{{ details.label }}</span>
           <UTooltip text="Reload">
-            <UButton aria-label="Reload collections and counts" icon="i-lucide-refresh-cw" size="xs" variant="ghost" :loading="loading" @click="reload" />
+            <Button aria-label="Reload collections and counts" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="reload"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </UTooltip>
           <UTooltip text="Collapse sidebar">
             <UDashboardSidebarCollapse class="hidden lg:inline-flex" size="xs" aria-label="Collapse sidebar" />

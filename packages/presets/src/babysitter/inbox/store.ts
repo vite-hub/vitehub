@@ -1345,7 +1345,8 @@ export class PullRequestInbox {
       s.ownedReviewCommentIds = incoming.ownedReviewCommentIds
       const semantic = (items: GitHubReviewThread[]) => items.map(thread => ({
         id: thread.node_id ?? thread.id, isResolved: thread.isResolved, isOutdated: thread.isOutdated,
-        comments: (Array.isArray(thread.comments) ? thread.comments : thread.comments?.nodes ?? []).map((comment: GitHubEvidence) => String(comment.node_id ?? comment.id)).sort(),
+        comments: (Array.isArray(thread.comments) ? thread.comments : thread.comments?.nodes ?? []).map((comment: GitHubEvidence) =>
+          `${String(comment.node_id ?? comment.id)}:${String((comment.user ?? comment.author)?.login ?? '')}`).sort(),
       })).sort((a, b) => String(a.id).localeCompare(String(b.id)))
       const changed = digest(semantic(s.threads)) !== digest(semantic(threads))
       s.threads = threads; s.threadsHydrated = true; s.feedbackRefresh = false

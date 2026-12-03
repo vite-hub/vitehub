@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { CopyButton, useCopy } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute } from "vue-router";
@@ -166,9 +167,9 @@ const facts = computed(() => [
           ]] : []),
         ]"
       >
-        <UButton variant="ghost" icon="i-lucide-ellipsis" aria-label="File actions" />
+        <Button aria-label="File actions" data-variant="ghost" data-size="sm" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
       </UDropdownMenu>
-      <UButton variant="ghost" icon="i-lucide-x" aria-label="Close details" @click="emit('close')" />
+      <Button aria-label="Close details" data-variant="ghost" data-size="sm" data-square @click="emit('close')"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
     </header>
 
     <div class="min-h-0 flex-1 overflow-y-auto">
@@ -256,7 +257,7 @@ const facts = computed(() => [
       <ConsoleSection :level="3" title="Used in" class="p-4">
         <div v-if="usageError" class="flex items-center gap-2 text-xs text-muted">
           <span class="min-w-0 flex-1">Couldn't find the documents that use this file.</span>
-          <UButton variant="ghost" size="xs" label="Try again" @click="loadUsage" />
+          <Button data-variant="ghost" data-size="xs" @click="loadUsage"><span data-slot="label">Try again</span></Button>
         </div>
         <USkeleton v-else-if="!usage" class="h-7 w-2/3" />
         <UEmpty v-else-if="!usage.length" variant="naked" size="xs" icon="i-lucide-file-text" title="Not used yet" description="A document that links or embeds this file shows here." />

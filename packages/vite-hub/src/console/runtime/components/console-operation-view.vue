@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import type { ConsoleContributedSection, ConsoleOperationAction, ConsoleOperationView } from "../definitions";
@@ -11,6 +12,7 @@ import { useConsoleToast } from "../client/toast";
 import { querySelection, queryText, useConsoleQuery } from "../client/route-query";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleConfirm from "./console-confirm.vue";
+import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
@@ -183,7 +185,7 @@ onBeforeUnmount(() => controller?.abort());
         <ConsolePageHeader :title="details.label" :toggle="false">
           <template #right>
             <UTooltip text="Refresh">
-              <UButton aria-label="Refresh" icon="i-lucide-refresh-cw" size="xs" variant="ghost" :loading="loading" @click="load" />
+              <Button aria-label="Refresh" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
             </UTooltip>
             <ConsoleCommentOnSite v-if="detail?.kind === 'comment-thread'" :pages="threadPages" size="xs" />
           </template>
@@ -273,34 +275,35 @@ onBeforeUnmount(() => controller?.abort());
                   </td>
                   <td v-if="hasActions && !readOnly" class="px-2 py-1 text-right align-top whitespace-nowrap">
                     <!-- Above the row button, so an action does not open the item. -->
-                    <UButton
+                    <Button
                       v-for="action in operationActions(item, view)"
                       :key="action.label"
                       class="relative"
-                      color="neutral"
-                      variant="ghost"
-                      size="xs"
-                      :label="action.label"
-                      :disabled="acting.has(itemId(item))"
                       :aria-label="`${action.label} ${operationCell(item, view.columns[0]!)}`"
+                      data-variant="ghost"
+                      data-size="xs"
+                      :disabled="acting.has(itemId(item))"
                       @click="ask(item, action)"
-                    />
+                    >
+                      <span data-slot="label">{{ action.label }}</span>
+                    </Button>
                   </td>
                   <td v-if="view.link" class="px-2 py-1 text-right align-top">
                     <!-- Above the row button, so the link still opens the page. One icon keeps the row on one line. -->
                     <UTooltip v-if="operationLink(item, view)" :text="view.link.label ?? 'Open'">
-                      <UButton
+                      <a
+                        data-slot="button"
                         class="relative"
-                        icon="i-lucide-external-link"
-                        color="neutral"
-                        variant="ghost"
-                        size="sm"
                         :aria-label="view.link.label ?? 'Open'"
+                        data-variant="ghost"
+                        data-size="sm"
+                        data-square
                         :href="operationLink(item, view)"
-                        external
                         target="_blank"
                         rel="noreferrer"
-                      />
+                      >
+                        <Icon name="i-lucide-external-link" data-slot="leadingIcon" />
+                      </a>
                     </UTooltip>
                   </td>
                 </tr>

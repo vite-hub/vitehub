@@ -64,7 +64,7 @@ describe("@vitehub registry", () => {
 
   it("derives the item and package dependencies from the imports", () => {
     expect(item("status")?.registryDependencies).toEqual(["@vitehub/core"]);
-    expect(item("copy-button")?.registryDependencies).toEqual(["@vitehub/core"]);
+    expect(item("copy-button")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/motion"]);
     expect(item("copy-button")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`]);
     expect(item("core")?.dependencies).toEqual(["tw-animate-css", `@ui-sdk/core@${pins["@ui-sdk/core"]}`]);
     expect(item("example-status")?.registryDependencies).toEqual(["@vitehub/status"]);
@@ -78,7 +78,7 @@ describe("@vitehub registry", () => {
     expect(item("code-view")?.dependencies).toEqual([ui]);
     expect(item("file-tree")?.dependencies).toEqual([ui]);
     expect(item("example-code-block")?.dependencies).toEqual([ui]);
-    expect(item("comments")?.registryDependencies).toEqual(["@vitehub/avatar-stack", "@vitehub/copy-button", "@vitehub/core", "@vitehub/motion", "@vitehub/relative-time"]);
+    expect(item("comments")?.registryDependencies).toEqual(["@vitehub/avatar-stack", "@vitehub/core", "@vitehub/motion", "@vitehub/relative-time"]);
     expect(item("comments")?.dependencies).toEqual(["@lucide/vue", "@vite-hub/comments", "@vite-hub/ui@^0.6.1"]);
     expect(dependenciesOf("mixed", ['import "@vite-hub/ui/motion"; import("@vite-hub/ui/diffs");'], {}).packages).toEqual([ui]);
     expect(item("markdown")?.registryDependencies).toEqual(["@vitehub/code-block", "@vitehub/core"]);
@@ -91,16 +91,6 @@ describe("@vitehub registry", () => {
     expect(item("trace-run")?.dependencies).toEqual(["@lucide/vue"]);
     expect(item("agent-session")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/markdown"]);
     expect(item("agent-session")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`]);
-  });
-
-  it("ships the Send stylesheet next to the installed component", () => {
-    const files = item("comments")?.files;
-    const send = files?.find((file) => file.path === "components/vitehub/comments/CommentSend.vue");
-    expect(importsOf(send?.content ?? "")).toContain("./comment-send.css");
-    expect(files).toContainEqual(expect.objectContaining({
-      path: "components/vitehub/comments/comment-send.css",
-      content: source.read("comment-send.css"),
-    }));
   });
 
   it("reads import statements and CSS imports, and pins ui-sdk to the npm package's release", () => {

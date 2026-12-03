@@ -213,8 +213,10 @@ const config: KnipConfiguration = {
     ".": {
       entry: [
         "scripts/*.mjs",
+        "scripts/bench/*.mjs",
         "scripts/bench-vercel-runtime-packages/*.mjs",
         "scripts/lint/delete-comments.mjs",
+        "scripts/lint/update-baseline.mjs",
         "scripts/lint/update-comment-baseline.mjs",
         ".github/scripts/claim-npm-packages.mjs",
         "test/local/vercel-bridge-server.mjs",
@@ -225,6 +227,7 @@ const config: KnipConfiguration = {
       ignoreDependencies: [
         "oxlint",
         "@vercel/blob",
+        "@vite-hub/source",
         "sharp",
       ],
       vitest: { config: ["vitest.config.ts", "test/consumer/vitest.config.ts", "test/output/vitest.config.ts", "test/templates/vitest.config.ts"] },
@@ -281,6 +284,15 @@ const config: KnipConfiguration = {
     "templates/nuxt/*": { ignoreDependencies: ["vue-tsc"] },
     "templates/nuxt/agent": { entry: matching("templates/nuxt/agent", ["app/components/*.vue", "app/composables/*.ts", ...viteHubAppEntries, "server/connections-actor.ts"]), ignoreDependencies: ["vue-tsc", "@chat-adapter/slack", "chat"], paths: { "@/*": ["app/*"], "~/*": ["app/*"] } },
     "templates/nuxt/dashboard": { entry: [...matching("templates/nuxt/dashboard", viteHubAppEntries), "app/components/**/*.vue", "app/composables/*.ts", "server/mcp.ts"], ignoreDependencies: ["vue-tsc"], paths: { "@/*": ["app/*"], "~~/*": ["./*"] } },
+    "templates/nuxt/jobs": {
+      entry: [
+        ...appEntries("templates/nuxt/jobs"),
+        "app/{pages,layouts,components}/**/*.vue",
+        "app/composables/*.ts",
+      ],
+      paths: { "@/*": ["./app/*"], "~/*": ["./app/*"], "#shared/*": ["./shared/*"] },
+      ignoreDependencies: ["vue-tsc"],
+    },
   },
   ignoreWorkspaces: [
     "fixtures/tutorials/chat-app",

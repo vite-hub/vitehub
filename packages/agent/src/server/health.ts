@@ -64,6 +64,16 @@ export function createAgentHealth(options: AgentHealthOptions): () => Promise<Ag
     diagnostics.push({ label: 'Agent', status: 'ok', value: agent.name ?? options.name })
     const model = driver?.provider?.model ?? driver?.model?.id
     if (model) diagnostics.push({ label: 'Model', status: 'ok', value: model, detail: driver?.provider?.reasoningEffort ? `${driver.provider.reasoningEffort} reasoning effort` : undefined })
+    for (const [channel, channelDriver] of Object.entries(createAgentInspectionMetadata(agent).config?.channelDrivers ?? {})) {
+      const channelModel = channelDriver.provider?.model ?? channelDriver.model?.id
+      diagnostics.push({ label: `Driver (${channel})`, status: 'ok', value: channelDriver.provider?.provider ?? channelDriver.kind, detail: channelModel })
+      const channelCapacity = channelDriver.capacity
+      if (channelCapacity) diagnostics.push({
+        label: `Admission (${channel})`, status: channelCapacity.reason?.startsWith('sample-error:') ? 'warning' : 'ok',
+        value: `${channelCapacity.active} active · ${channelCapacity.effectiveConcurrency ?? channelCapacity.concurrency} admitted`,
+        detail: `${channelCapacity.pending} queued · hard max ${channelCapacity.concurrency}${channelCapacity.reason ? ` · ${channelCapacity.reason}` : ''}`,
+      })
+    }
     const capacity = driver?.capacity
     if (capacity) diagnostics.push({
       label: 'Admission', status: capacity.reason?.startsWith('sample-error:') ? 'warning' : 'ok',

@@ -143,6 +143,11 @@ export interface ContentDevPublishResult {
   previews?: Array<{ collection: string, id: string, locale?: string, url: string, expiresAt: string }>
 }
 
+/** `content.share`: the page URL of one document with `?vitehub=content`, which opens its draft for a person who may read it. */
+export interface ContentDevShareResult {
+  url: string
+}
+
 export interface ContentDevSchedulesResult {
   schedules: ContentSchedule[]
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import * as v from "valibot";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -6,6 +7,7 @@ import { ConsoleRequestError, requestConsole } from "../client/request";
 import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import { rememberConsoleSection } from "../sections";
 import { consoleSkillFileSchema, consoleSkillsSchema, type ConsoleSkillFile, type ConsoleSkills } from "../skills";
+import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
@@ -132,7 +134,7 @@ onBeforeUnmount(() => { catalogRequest?.abort(); fileRequest?.abort(); });
           <template #right>
             <USelect v-if="agents.length" :model-value="selectedAgent" :items="agents" aria-label="Agent" class="w-28 sm:w-44" @update:model-value="selectAgent" />
             <UTooltip text="Refresh Skills">
-              <UButton aria-label="Refresh Skills" icon="i-lucide-refresh-cw" variant="ghost" :disabled="loading" @click="loadCatalog" />
+              <Button aria-label="Refresh Skills" data-variant="ghost" data-size="sm" data-square :disabled="loading" @click="loadCatalog"><Icon name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
             </UTooltip>
           </template>
         </ConsolePageHeader>

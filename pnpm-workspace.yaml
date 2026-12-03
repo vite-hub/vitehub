@@ -17,7 +17,7 @@ catalog:
   proper-lockfile: 4.1.2
   comark-chat: 0.12.2
   vite-doctor: 0.1.5
-  wrangler: 4.166.0
+  wrangler: 4.168.0
 
 catalogMode: prefer
 linkWorkspacePackages: true
@@ -192,6 +192,7 @@ catalogs:
     "@types/node": ^24.19.2
     "@types/picomatch": ^4.0.3
     esbuild: ^0.28.2
+    fast-check: ^4.11.0
     knip: 6.48.0
     local-pkg: ^2.0.0
     oxlint: ^1.94.0

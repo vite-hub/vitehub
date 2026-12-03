@@ -15,12 +15,13 @@ import {
   startAgentInvocation,
   streamAgentTrigger,
 } from "../index.ts"
+import { channelDriverAgents } from "../internal/channel-driver.ts"
 import { runAgentInline, runAgentWithContext, streamAgentInline } from "../internal/agent-run.ts"
 import { awaitAgentInvocationResult } from "../agent-invocation.ts"
 import type { AgentInvocationController } from "../agent-invocation.ts"
 import { appendLatestFinalText, hasTraceableStreamResult, isAsyncIterable, streamAgentOutputToEvents } from "../agent-output.ts"
 import { toAgentPublicError } from "../agent-error.ts"
-import { getAccessCapabilityOptions, holdsChannelAuthority } from "../capabilities/access.ts"
+import { channelAuthorityCapabilityIds, getAccessCapabilityOptions } from "../capabilities/access.ts"
 import { assertChatDeliveryOptions, CHAT_FINISH_EXTENSION_CONTEXT_KEY, getChatCapabilityOptions, resolveChatErrorFallbackText } from "../chat-trigger.ts"
 import {
   chatMessageHookArgs,
@@ -444,16 +445,16 @@ function firstString(...values: unknown[]): string | undefined {
 }
 
 function isReadableStreamLike(value: unknown): value is ReadableStream<unknown> {
-  return isRecord(value) && typeof value.getReader === "function" && typeof value.pipeThrough === "function"
+  return isRuntimeRecord(value) && typeof value.getReader === "function" && typeof value.pipeThrough === "function"
 }
 
 function isHeadersLike(value: unknown): value is Headers {
-  return isRecord(value) && typeof value.entries === "function" && typeof value.get === "function"
+  return isRuntimeRecord(value) && typeof value.entries === "function" && typeof value.get === "function"
 }
 
 function isResponseLike(value: unknown): value is Response & { body: ReadableStream<unknown> } {
   return (
-    isRecord(value) && isReadableStreamLike(value.body) && isHeadersLike(value.headers) && typeof value.status === "number" && typeof value.statusText === "string"
+    isRuntimeRecord(value) && isReadableStreamLike(value.body) && isHeadersLike(value.headers) && typeof value.status === "number" && typeof value.statusText === "string"
   )
 }
 
@@ -572,14 +573,10 @@ function createRuntimeRequest(request: Request, body?: string | Uint8Array): Req
   }))
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
 function isResolvableObject<T, TContext extends AgentRuntimeContext>(
   value: MaybeResolvable<T, TContext>,
 ): value is { resolve: (context: TContext) => T | Promise<T> } {
-  if (!isRecord(value)) return false
+  if (!isRuntimeRecord(value)) return false
   if (Object.hasOwn(value, "resolve")) return typeof value.resolve === "function"
   let prototype = Object.getPrototypeOf(value)
   while (prototype && prototype !== Object.prototype) {
@@ -616,14 +613,14 @@ async function resolveWebhookSecret(
   if (typeof value === "function") {
     return await value(context)
   }
-  if (isRecord(value) && Object.hasOwn(value, "resolve") && typeof value.resolve === "function") {
+  if (isRuntimeRecord(value) && Object.hasOwn(value, "resolve") && typeof value.resolve === "function") {
     return await value.resolve(context)
   }
   return value
 }
 
 function getAgentCapabilities(agent: unknown, channelId?: string): AgentCapabilityDefinition[] {
-  if (!isRecord(agent)) return []
+  if (!isRuntimeRecord(agent)) return []
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
   const definition = agent as AgentDefinitionWithCapabilities & Pick<AgentDefinition, "channels">
   const capabilities = definition.capabilities || definition.__vitehubWorkspaceAgentOptions?.capabilities
@@ -635,7 +632,7 @@ function getAgentCapabilities(agent: unknown, channelId?: string): AgentCapabili
 const baseAgentDriverKind = Symbol.for("vitehub.baseAgentDriverKind")
 
 function getAgentChatOptions(agent: unknown): AgentChatOptions | undefined {
-  if (!isRecord(agent)) return undefined
+  if (!isRuntimeRecord(agent)) return undefined
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
   const definition = agent as AgentDefinitionWithCapabilities
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
@@ -643,11 +640,13 @@ function getAgentChatOptions(agent: unknown): AgentChatOptions | undefined {
 }
 
 function getChannelChatOptions(agent: unknown, channelId: string | undefined, options: AgentChatOptions | undefined): AgentChatOptions | undefined {
-  const driverKind = isRecord(agent) ? Reflect.get(agent, baseAgentDriverKind) : undefined
-  if (!channelId || !isRecord(agent) || !isRecord(agent.channels)) return withDriverTriggerHistoryDefaults(options, driverKind)
+  const agentDriverKind = isRuntimeRecord(agent) ? Reflect.get(agent, baseAgentDriverKind) : undefined
+  if (!channelId || !isRuntimeRecord(agent) || !isRuntimeRecord(agent.channels)) return withDriverTriggerHistoryDefaults(options, agentDriverKind)
   const channel = agent.channels[channelId]
-  if (!isRecord(channel)) return withDriverTriggerHistoryDefaults(options, driverKind)
-  const merged = isRecord(channel.messages) ? { ...options, ...channel.messages } : options
+  if (!isRuntimeRecord(channel)) return withDriverTriggerHistoryDefaults(options, agentDriverKind)
+  const channelAgent = channel.driver ? channelDriverAgents(agent).find(found => found.channel === channelId)?.agent : undefined
+  const driverKind = channelAgent ? Reflect.get(channelAgent, baseAgentDriverKind) : agentDriverKind
+  const merged = isRuntimeRecord(channel.messages) ? { ...options, ...channel.messages } : options
   // `channels.<name>.transcripts` sets the transcripts of this Channel only.
   return withDriverTriggerHistoryDefaults(
     channel.transcripts === undefined ? merged : { ...merged, transcripts: channel.transcripts as AgentChatOptions["transcripts"] },
@@ -668,16 +667,16 @@ function effectiveTranscripts(options: AgentChatOptions | undefined, state: Stat
 }
 
 function hasExplicitNonStreamingMessages(agent: unknown, channelId?: string): boolean {
-  if (!isRecord(agent)) return false
-  if (isRecord(agent.messages) && agent.messages.stream === false) return true
-  if (!isRecord(agent.channels)) return true
+  if (!isRuntimeRecord(agent)) return false
+  if (isRuntimeRecord(agent.messages) && agent.messages.stream === false) return true
+  if (!isRuntimeRecord(agent.channels)) return true
   if (channelId) {
     const channel = agent.channels[channelId]
-    return isRecord(channel) && isRecord(channel.messages) && channel.messages.stream === false
+    return isRuntimeRecord(channel) && isRuntimeRecord(channel.messages) && channel.messages.stream === false
   }
   const channels = Object.values(agent.channels)
-  if (!channels.some((channel) => isRecord(channel) && channel.adapter && channel.messages !== false)) return true
-  return channels.some((channel) => isRecord(channel) && isRecord(channel.messages) && channel.messages.stream === false)
+  if (!channels.some((channel) => isRuntimeRecord(channel) && channel.adapter && channel.messages !== false)) return true
+  return channels.some((channel) => isRuntimeRecord(channel) && isRuntimeRecord(channel.messages) && channel.messages.stream === false)
 }
 
 function webhookRegistrationPathMatches(request: Request, registration: AgentWebhookRegistrationDefinition): boolean {
@@ -794,7 +793,7 @@ async function terminalChannelDeliveryResponse(
   type?: "completed" | "failed" | "rejected",
 ): Promise<Response> {
   const body: unknown = response.status >= 500 ? await response.clone().json().catch(() => undefined) : undefined
-  const error = isRecord(body) && typeof body.message === "string" ? body.message : undefined
+  const error = isRuntimeRecord(body) && typeof body.message === "string" ? body.message : undefined
   await recordChannelDeliveryEvidence(delivery, { ...(error ? { error } : {}), type: type ?? (error ? "failed" : "rejected") })
   return response
 }
@@ -803,7 +802,7 @@ async function terminalChannelDeliveryResponse(
 async function handledResponseReason(response: Response): Promise<string | undefined> {
   if (!response.headers.get("content-type")?.includes("json")) return undefined
   const body: unknown = await response.clone().json().catch(() => undefined)
-  return isRecord(body) && typeof body.reason === "string" ? body.reason : undefined
+  return isRuntimeRecord(body) && typeof body.reason === "string" ? body.reason : undefined
 }
 
 async function observeHandledChannelDeliveryResponse(response: Response, delivery: AgentChannelDeliveryTracker): Promise<Response> {
@@ -886,7 +885,7 @@ async function recordChatSteerAttempt(
   runId: string,
   attempt: { deliveryId: string, messageId?: string, outcome: ChatSteerOutcome, reason?: string },
 ): Promise<void> {
-  if (!isRecord(agent) || !agent.invocations) return
+  if (!isRuntimeRecord(agent) || !agent.invocations) return
   try {
     // SAFETY: Agent Definitions own this field; the journal boundary validates it.
     const invocations = agent.invocations as AgentInvocations
@@ -1144,8 +1143,8 @@ const webhookLateReconciliationPollMs = 1_000
 
 function webhookQueueExecutionTimeout(agent: unknown, input: unknown): number {
   const options = getAgentChatOptions(agent)
-  const messages = isRecord(agent) && isRecord(agent.messages) ? agent.messages : undefined
-  const requested = (isRecord(input) ? input.timeout : undefined) ?? options?.timeout ?? messages?.timeout
+  const messages = isRuntimeRecord(agent) && isRuntimeRecord(agent.messages) ? agent.messages : undefined
+  const requested = (isRuntimeRecord(input) ? input.timeout : undefined) ?? options?.timeout ?? messages?.timeout
   return typeof requested === "number" && Number.isFinite(requested) && requested > 0 && requested <= maxWebhookQueueExecutionMs
     ? requested
     : defaultWebhookQueueExecutionMs
@@ -1236,9 +1235,9 @@ function isJsonSafe(value: unknown, seen = new Set<object>()): boolean {
 
 function migratePersistedForgeContext(input: Record<string, unknown>): Record<string, unknown> {
   const context = input.context
-  if (!isRecord(context)) return input
+  if (!isRuntimeRecord(context)) return input
   const forge = context.forge || context.codeHost
-  const pullRequest = isRecord(context.pullRequest)
+  const pullRequest = isRuntimeRecord(context.pullRequest)
     ? { ...context.pullRequest, ...(!context.pullRequest.forge && context.pullRequest.host ? { forge: context.pullRequest.host } : {}) }
     : context.pullRequest
   return { ...input, context: { ...context, ...(forge ? { forge } : {}), ...(pullRequest ? { pullRequest } : {}) } }
@@ -1288,7 +1287,7 @@ function queuedWebhookTaskKey(
 ): string | undefined {
   if (saved?.task !== undefined) return saved.task
   const savedRun: unknown = saved?.run
-  const origin = isRecord(savedRun) && typeof savedRun.origin === "string" ? savedRun.origin : run?.origin
+  const origin = isRuntimeRecord(savedRun) && typeof savedRun.origin === "string" ? savedRun.origin : run?.origin
   return origin !== undefined && trigger.tasks && Object.hasOwn(trigger.tasks, origin) ? origin : undefined
 }
 
@@ -1492,7 +1491,7 @@ function webhookDebounce(ownership: { busy?: string, debounce?: unknown }): { de
   if (ownership.busy === "steer") {
     throw agentDiagnostics.AGENT_R0776({ message: "[vitehub] Webhook delivery ownership debounce is not available with busy: \"steer\"." })
   }
-  if (!isRecord(debounce) || typeof debounce.key !== "string" || !debounce.key.trim() || typeof debounce.delayMs !== "number" || !Number.isSafeInteger(debounce.delayMs) || debounce.delayMs < 0) {
+  if (!isRuntimeRecord(debounce) || typeof debounce.key !== "string" || !debounce.key.trim() || typeof debounce.delayMs !== "number" || !Number.isSafeInteger(debounce.delayMs) || debounce.delayMs < 0) {
     throw agentDiagnostics.AGENT_R0776({ message: "[vitehub] Webhook delivery ownership debounce needs a non-empty key and a non-negative integer delayMs." })
   }
   return { delayMs: debounce.delayMs, key: debounce.key }
@@ -1519,7 +1518,7 @@ async function hasActiveWorkflowRuntime(
   context: ViteAgentRouteRuntimeContext,
   requireAvailable = false,
 ): Promise<boolean> {
-  if (!isRecord(agent) || !isRecord(agent.runtime) || agent.runtime.kind !== "workflow") return false
+  if (!isRuntimeRecord(agent) || !isRuntimeRecord(agent.runtime) || agent.runtime.kind !== "workflow") return false
   if (!(await hasOnlyPortableAgentWorkflowCapabilities(context.capabilities))) return false
   if (agent.runtime.discoveryDefault !== true && !requireAvailable) return true
   if (agent.runtime.discoveryDefault === true && !context.agentIdentity) return false
@@ -1701,7 +1700,7 @@ async function failOpenQueuedWebhookInvocation(
 ): Promise<void> {
   // SAFETY: The queue persists run metadata from this route contract.
   const run = (invocation?.run ?? delivery.invocation?.run) as AgentRunMetadata | undefined
-  if (!run?.runId || !isRecord(agent) || !agent.invocations) return
+  if (!run?.runId || !isRuntimeRecord(agent) || !agent.invocations) return
   try {
     // SAFETY: Agent Definitions own this field; the journal boundary validates it.
     const invocations = agent.invocations as AgentInvocations
@@ -2421,7 +2420,7 @@ async function collectAgentOutput(
         .clone()
         .json()
         .catch(() => undefined)
-      if (isRecord(body) && typeof body.text === "string") {
+      if (isRuntimeRecord(body) && typeof body.text === "string") {
         return body.text
       }
     }
@@ -2470,8 +2469,8 @@ async function collectAgentOutput(
 const manualDeliveryProgressDrainTimeoutMs = 100
 
 function progressSummaryFromEvent(event: unknown): string | undefined {
-  if (!isRecord(event) || event.type !== "data-progress-summary") return
-  const summary = isRecord(event.data) && typeof event.data.summary === "string" ? event.data.summary.trim() : ""
+  if (!isRuntimeRecord(event) || event.type !== "data-progress-summary") return
+  const summary = isRuntimeRecord(event.data) && typeof event.data.summary === "string" ? event.data.summary.trim() : ""
   return summary || undefined
 }
 
@@ -2496,7 +2495,7 @@ function createManualDeliveryProgressUpdater(
     if (options?.updates === "commentary") {
       // Codex sends most of its live progress as reasoning summaries, such as "**Inspecting the config**".
       // Only a provider Driver emits `reasoning-delta`; reasoning text that a custom Driver marks with a phase stays hidden.
-      const progress = isRecord(event) && typeof event.text === "string"
+      const progress = isRuntimeRecord(event) && typeof event.text === "string"
         && ((event.type === "text-delta" && event.phase === "commentary") || event.type === "reasoning-delta")
       if (!progress) return
       // Show the current step, not the whole run: a new commentary segment replaces the previous one.
@@ -2720,7 +2719,7 @@ function streamAgentOutputToChatText(result: Promise<unknown>, onToolResult?: (r
             .clone()
             .json()
             .catch(() => undefined)
-          if (isRecord(body)) {
+          if (isRuntimeRecord(body)) {
             if (typeof body.text === "string") {
               collected += body.text
               yield body.text
@@ -3401,12 +3400,12 @@ function stateResolverOwnsScope(state: unknown): boolean {
     // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
     return (state as typeof state & { ownsScope?: boolean }).ownsScope !== false
   }
-  return isRecord(state) && typeof state.resolve === "function"
+  return isRuntimeRecord(state) && typeof state.resolve === "function"
 }
 
 function stateResolverSupportsWorkflowCustody(state: unknown): boolean {
   // SAFETY: The surrounding route guards establish this record shape before the value crosses the internal boundary.
-  return (typeof state === "function" || isRecord(state)) && (state as { workflowCustody?: unknown }).workflowCustody === true
+  return (typeof state === "function" || isRuntimeRecord(state)) && (state as { workflowCustody?: unknown }).workflowCustody === true
 }
 
 async function resolveChatState(
@@ -3571,11 +3570,11 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
               context: {
                 ...restored.message.input.context,
                 [agentChannelDeliveryWorkflowContextKey]: {
-                  ...(isRecord(recoveredDelivery) ? recoveredDelivery : {}),
+                  ...(isRuntimeRecord(recoveredDelivery) ? recoveredDelivery : {}),
                   steer: {
                     ...binding.steer,
                     claimId: recoveredClaimId,
-                    deliveryIds: durableSteerMergedDeliveryIds(restored.message, isRecord(recoveredDelivery) ? recoveredDelivery.deliveryId : undefined),
+                    deliveryIds: durableSteerMergedDeliveryIds(restored.message, isRuntimeRecord(recoveredDelivery) ? recoveredDelivery.deliveryId : undefined),
                     lock: recoveredLock,
                     pendingQueue: ownedPendingQueue,
                   },
@@ -3860,7 +3859,7 @@ export const agentChannelDeliveryWorkflowOwnershipResolver: Parameters<typeof se
         context: {
           ...queuedInput.context,
           [agentChannelDeliveryWorkflowContextKey]: {
-            ...(isRecord(queuedDelivery) ? queuedDelivery : {}),
+            ...(isRuntimeRecord(queuedDelivery) ? queuedDelivery : {}),
             steer: {
               ...binding.steer,
               claimId: successorClaimId,
@@ -4177,7 +4176,7 @@ function durableSteerDeliveryIds(message: DurableSteerQueueMessage | undefined):
 
 function durableSteerPrimaryDeliveryId(input: AgentRunInput | undefined): string | undefined {
   const binding = input?.context?.[agentChannelDeliveryWorkflowContextKey]
-  return isRecord(binding) && typeof binding.deliveryId === "string" ? binding.deliveryId : undefined
+  return isRuntimeRecord(binding) && typeof binding.deliveryId === "string" ? binding.deliveryId : undefined
 }
 
 function durableSteerMergedDeliveryIds(message: DurableSteerQueueMessage | undefined, primaryDeliveryId: unknown): string[] {
@@ -4483,7 +4482,7 @@ function createChatLockTracker(state: StateAdapter, beforeEnqueue?: (enqueue: bo
       if (property === "dequeue") {
         return async (threadId: string) => {
           const entry = await target.dequeue(threadId)
-          if (entry && "channelDeliveryId" in entry && typeof entry.channelDeliveryId === "string" && isRecord(entry.message.raw)) {
+          if (entry && "channelDeliveryId" in entry && typeof entry.channelDeliveryId === "string" && isRuntimeRecord(entry.message.raw)) {
             queuedDeliveries.set(entry.message.raw, entry.channelDeliveryId)
           }
           return entry
@@ -4523,7 +4522,7 @@ function createChatLockTracker(state: StateAdapter, beforeEnqueue?: (enqueue: bo
   })
 
   return {
-    queuedDeliveryId: (message) => isRecord(message.raw) ? queuedDeliveries.get(message.raw) : undefined,
+    queuedDeliveryId: (message) => isRuntimeRecord(message.raw) ? queuedDeliveries.get(message.raw) : undefined,
     refresh(lockKey) {
       const tracked = locks.get(lockKey)
       if (!tracked) return () => undefined
@@ -5031,7 +5030,7 @@ function chatSteeringUiMessage(uiMessage: UIMessageLike, message: ChatSdkMessage
   return {
     ...uiMessage,
     parts: uiMessage.parts.map(part => chatPartType(part) === "data-chat-reply-context"
-      ? { ...part, data: { ...("data" in part && isRecord(part.data) ? part.data : {}), modelText: replyLine } }
+      ? { ...part, data: { ...("data" in part && isRuntimeRecord(part.data) ? part.data : {}), modelText: replyLine } }
       : part),
   }
 }
@@ -5103,7 +5102,7 @@ function decorateChatTriggerMessages(
       parts: [
         { data: { modelText: header, ...(omittedAttachments.length ? { omittedAttachments } : {}) }, id: "message-header", type: chatMessageHeaderPartType },
         ...kept.map(part => isChatReplyModelPart(part)
-          ? { ...part, data: { ...("data" in part && isRecord(part.data) ? part.data : {}), modelText: part.type === "data-chat-reply-context" && replyLine ? replyLine : "" } }
+          ? { ...part, data: { ...("data" in part && isRuntimeRecord(part.data) ? part.data : {}), modelText: part.type === "data-chat-reply-context" && replyLine ? replyLine : "" } }
           : part),
       ],
     }
@@ -5360,7 +5359,7 @@ function chatMessageDeliveryArtifacts(message: AgentChatMessage): readonly Publi
 function chatReplyTargetId(thread: Thread): string | undefined {
   if (!thread.adapter.reply) return undefined
   const target: unknown = Reflect.get(thread, "_currentMessage")
-  if (!isRecord(target) || target.threadId !== thread.id || (isRecord(target.author) && (target.author.isMe === true || target.author.isBot === true))) return undefined
+  if (!isRuntimeRecord(target) || target.threadId !== thread.id || (isRuntimeRecord(target.author) && (target.author.isMe === true || target.author.isBot === true))) return undefined
   return isChatReplyTargetId(target.id) ? target.id : undefined
 }
 
@@ -5562,7 +5561,7 @@ export async function postChatErrorFallback(
     await transcript.recorder.outbound(
       transcript.thread.adapter,
       transcript.thread.id,
-      isRecord(fallbackPost) && typeof fallbackPost.id === "string" ? fallbackPost.id : undefined,
+      isRuntimeRecord(fallbackPost) && typeof fallbackPost.id === "string" ? fallbackPost.id : undefined,
       fallback,
       transcript.userKey,
     )
@@ -5874,6 +5873,20 @@ function withAgentInvokerRunAnnotation(
   }
 }
 
+const channelsRefusingAllAuthors = new Set<string>()
+
+function warnChannelRefusesAllAuthors(agent: string, channelId: string, capabilities: string[], resolvesCapabilities: boolean): void {
+  const key = JSON.stringify([agent, channelId, capabilities])
+  if (channelsRefusingAllAuthors.has(key)) return
+  channelsRefusingAllAuthors.add(key)
+  const diagnostic = agentDiagnostics.AGENT_CHANNELS_REFUSE_ALL_AUTHORS({
+    agent,
+    capabilities: capabilities.join(", "),
+    admissionChannel: resolvesCapabilities ? channelId : undefined,
+  })
+  console.warn(`[vitehub] ${diagnostic.code} (Channel "${channelId}"): ${diagnostic.why} ${diagnostic.fix}`)
+}
+
 async function isChatMessageAuthorized(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
   context: ViteAgentRouteRuntimeContext,
@@ -5884,7 +5897,7 @@ async function isChatMessageAuthorized(
   run: AgentRunMetadata | undefined,
   simulated: boolean,
   messageContext?: MessageContext,
-): Promise<AgentInvoker | undefined> {
+): Promise<AgentInvoker | "no-chat-access" | undefined> {
   const invocationContext = createAgentInvocationContextStore(input.context)
   const derivedInvoker = derivedChatTriggerInvoker(invocationContext.get("invoker"))
   const invoker = await resolveAgentInvoker(
@@ -5898,8 +5911,14 @@ async function isChatMessageAuthorized(
   if (derivedInvoker) markDerivedChatTriggerInvoker(invoker, derivedInvoker)
   const capabilities = getAgentCapabilities(agent, run?.channelId || registration.channelId)
   const chatAccess = getAccessCapabilityOptions(capabilities).flatMap(options => options.chat ? [options.chat] : [])
-  const resolvesCapabilities = isRecord(agent) && typeof Reflect.get(agent, baseAgentCapabilitiesResolver) === "function"
-  if (!chatAccess.length && (resolvesCapabilities || holdsChannelAuthority(capabilities))) return
+  const resolvesCapabilities = isRuntimeRecord(agent) && typeof Reflect.get(agent, baseAgentCapabilitiesResolver) === "function"
+  if (!chatAccess.length) {
+    const authority = resolvesCapabilities ? ["a per-Invocation Capability resolver"] : channelAuthorityCapabilityIds(capabilities).map(id => `${id}()`)
+    if (authority.length) {
+      warnChannelRefusesAllAuthors(routeAgentInvocationName(agent, context.agentIdentity) || "agent", registration.channelId || chatRegistrationOrigin(registration), authority, resolvesCapabilities)
+      return "no-chat-access"
+    }
+  }
   for (const chat of chatAccess) {
     const result = await chat.resolve({
       ...context,
@@ -6079,8 +6098,8 @@ async function admitChatSdkMessage(
     input.run,
   )
   const invoker = await isChatMessageAuthorized(agent, context, registration, thread, message, authorizationInput, input.run, simulated, messageContext)
-  if (!invoker) {
-    await recordChannelDeliveryEvidence(delivery, { reason: "unauthorized", type: "rejected" })
+  if (!invoker || invoker === "no-chat-access") {
+    await recordChannelDeliveryEvidence(delivery, { reason: invoker || "unauthorized", type: "rejected" })
     return
   }
   const parsedChannelContext = authorizationInput.context?.channel
@@ -6206,7 +6225,7 @@ async function updateInterruptedChatIndex(
   try {
     const current = await state.get(key)
     // SAFETY: This private index is written only with InterruptedChatRecord values below.
-    const records = isRecord(current) ? { ...current } as Record<string, InterruptedChatRecord> : {}
+    const records = isRuntimeRecord(current) ? { ...current } as Record<string, InterruptedChatRecord> : {}
     await update(records)
     const committed = await mutationState.mutateWithLock(lock, [Object.keys(records).length
       ? { type: "set", key, value: records }
@@ -6245,7 +6264,7 @@ function registerInlineChatInvocation(options: {
       abort.abort(hostRestartedError("pending"))
     },
     setPlaceholder(placeholder) {
-      const placeholderId = isRecord(placeholder) ? placeholder.id : undefined
+      const placeholderId = isRuntimeRecord(placeholder) ? placeholder.id : undefined
       if (!runId || typeof placeholderId !== "string") return
       entry.persisted = entry.persisted
         .then(() => updateInterruptedChatIndex(state, keyPrefix, (records) => {
@@ -6336,14 +6355,14 @@ async function resumeInterruptedChatInvocation(options: {
   waitUntil: ViteAgentRouteRuntimeContext["waitUntil"]
 }): Promise<boolean> {
   const { adapter, adapterName, agent, agentName, chat, chatOptions, persistNotice, record, waitUntil } = options
-  if (!isRecord(record) || typeof record.threadId !== "string" || !isRecord(record.message) || typeof record.message.id !== "string") return false
+  if (!isRuntimeRecord(record) || typeof record.threadId !== "string" || !isRuntimeRecord(record.message) || typeof record.message.id !== "string") return false
   // SAFETY: Agent Definitions expose the invocation journal; only its optional summary reader is used.
-  const invocations = isRecord(agent) && isRecord(agent.invocations) ? agent.invocations as { getSummary?: (id: string) => unknown } : undefined
+  const invocations = isRuntimeRecord(agent) && isRuntimeRecord(agent.invocations) ? agent.invocations as { getSummary?: (id: string) => unknown } : undefined
   const summary = await Promise.resolve()
     .then(async () => await invocations?.getSummary?.(await agentInvocationId(record.runId, agentName)))
     .catch(() => undefined)
   // The previous process finished the work after all.
-  if (isRecord(summary) && summary.status === "completed") return true
+  if (isRuntimeRecord(summary) && summary.status === "completed") return true
   const message = Message.fromJSON(record.message)
   const thread = chat.thread(record.threadId)
   const exhausted = Boolean(record.recoveryToken) || interruptedChatRetryAttempt(record.message.id) >= 1
@@ -6390,7 +6409,7 @@ async function resumeInterruptedChatInvocations(
   handlerOptions: AgentChannelWebhookRouteOptions,
   recoveryBefore: number,
 ): Promise<void> {
-  if (!isRecord(agent) || await hasActiveWorkflowRuntime(agent, context)) return
+  if (!isRuntimeRecord(agent) || await hasActiveWorkflowRuntime(agent, context)) return
   const agentName = firstString(agent.name, context.agentIdentity?.name)
   if (!agentName) return
   const baseChatOptions = getAgentChatOptions(agent)
@@ -6405,9 +6424,9 @@ async function resumeInterruptedChatInvocations(
     await state.state.connect()
     const records: InterruptedChatRecord[] = []
     const current = await state.state.get<Record<string, InterruptedChatRecord>>(interruptedChatIndexKey(state.titleKeyPrefix))
-    if (isRecord(current)) {
+    if (isRuntimeRecord(current)) {
       for (const record of Object.values(current)) {
-        if (!isRecord(record) || record.agentName !== agentName || record.channelId !== registration.channelId) continue
+        if (!isRuntimeRecord(record) || record.agentName !== agentName || record.channelId !== registration.channelId) continue
         if (!await isInterruptedChatRecord(agent.invocations, agentName, record, recoveryBefore)) continue
         records.push(record)
       }
@@ -6953,9 +6972,9 @@ async function handleChatSdkMessage(
             if (recoveredInvoker) workflowInput = withResolvedAgentInvokerInput(workflowInput, recoveredInvoker)
           }
           const recoveredDelivery = workflowInput.context?.[agentChannelDeliveryWorkflowContextKey]
-          const recoveredPrimaryDeliveryId = isRecord(recoveredDelivery) ? recoveredDelivery.deliveryId : undefined
+          const recoveredPrimaryDeliveryId = isRuntimeRecord(recoveredDelivery) ? recoveredDelivery.deliveryId : undefined
           workflowInput.context![agentChannelDeliveryWorkflowContextKey] = {
-            ...(isRecord(recoveredDelivery) ? recoveredDelivery : workflowBinding),
+            ...(isRuntimeRecord(recoveredDelivery) ? recoveredDelivery : workflowBinding),
             steer: {
               claimId: workflowClaimId!,
               lock: steerLock,
@@ -6991,7 +7010,7 @@ async function handleChatSdkMessage(
         }
         if (steerLock && steerQueue) {
           const workflowDelivery = workflowInput.context?.[agentChannelDeliveryWorkflowContextKey]
-          const workflowSteer = isRecord(workflowDelivery) && isRecord(workflowDelivery.steer) ? workflowDelivery.steer : undefined
+          const workflowSteer = isRuntimeRecord(workflowDelivery) && isRuntimeRecord(workflowDelivery.steer) ? workflowDelivery.steer : undefined
           steerPending = {
             enqueuedAt: Date.now(),
             expiresAt: Number.MAX_SAFE_INTEGER,
@@ -7081,9 +7100,9 @@ async function handleChatSdkMessage(
                         context: {
                           ...workflowInput.context,
                           [agentChannelDeliveryWorkflowContextKey]: {
-                            ...(isRecord(recoveredDelivery) ? recoveredDelivery : {}),
+                            ...(isRuntimeRecord(recoveredDelivery) ? recoveredDelivery : {}),
                             steer: {
-                              ...(isRecord(recoveredDelivery) && isRecord(recoveredDelivery.steer) ? recoveredDelivery.steer : {}),
+                              ...(isRuntimeRecord(recoveredDelivery) && isRuntimeRecord(recoveredDelivery.steer) ? recoveredDelivery.steer : {}),
                               claimId: recoveredClaimId,
                               lock: recoveredLock,
                             },
@@ -7334,7 +7353,7 @@ async function handleChatSdkMessage(
     invocationDeadlineAbort ??= new AbortController()
     inlineRestartEntry = registerInlineChatInvocation({
       abort: invocationDeadlineAbort,
-      agentName: firstString(isRecord(agent) ? agent.name : undefined, context.agentIdentity?.name) || "agent",
+      agentName: firstString(isRuntimeRecord(agent) ? agent.name : undefined, context.agentIdentity?.name) || "agent",
       keyPrefix: state.keyPrefix,
       message,
       registration,
@@ -7830,12 +7849,12 @@ const transcriptRecorders = new WeakMap<Chat, TranscriptRecorder>()
 const transcriptThreads = new WeakMap<Thread, { thread: Thread, recorder: TranscriptRecorder, userKey: string | null }>()
 
 function sentText(sent: unknown): string {
-  return isRecord(sent) && typeof sent.text === "string" ? sent.text : ""
+  return isRuntimeRecord(sent) && typeof sent.text === "string" ? sent.text : ""
 }
 
 /** A message that the thread sent. Editing it records the new text under the same id. */
 function recordTranscriptsOfSent<T>(sent: T, adapter: Adapter, threadId: string, recorder: TranscriptRecorder, userKey: string | null): T {
-  if (!isRecord(sent) || typeof sent.edit !== "function") return sent
+  if (!isRuntimeRecord(sent) || typeof sent.edit !== "function") return sent
   return new Proxy(sent as object, {
     get(target, property) {
       const value = Reflect.get(target, property, target)
@@ -7862,7 +7881,7 @@ export function recordTranscriptsOfThread(thread: Thread, recorder: TranscriptRe
       if (property === "post" || property === "reply") {
         return async (...args: unknown[]) => {
           const sent = await (Reflect.get(target, property, target) as (...input: unknown[]) => Promise<unknown>).apply(target, args)
-          await recorder.outbound(target.adapter, target.id, isRecord(sent) && typeof sent.id === "string" ? sent.id : undefined, postableText(args.at(-1)) || sentText(sent), userKey)
+          await recorder.outbound(target.adapter, target.id, isRuntimeRecord(sent) && typeof sent.id === "string" ? sent.id : undefined, postableText(args.at(-1)) || sentText(sent), userKey)
           return recordTranscriptsOfSent(sent, target.adapter, target.id, recorder, userKey)
         }
       }
@@ -7877,7 +7896,7 @@ export function recordTranscriptsOfThread(thread: Thread, recorder: TranscriptRe
 
 function postableText(message: unknown): string {
   if (typeof message === "string") return message
-  if (!isRecord(message)) return ""
+  if (!isRuntimeRecord(message)) return ""
   for (const key of ["markdown", "raw"]) if (typeof message[key] === "string") return message[key]
   return ""
 }
@@ -7912,7 +7931,7 @@ function recordTranscriptsOfAdapter(adapter: Adapter, sourceThreadId: string, re
           const collected = (async function* () {
             for await (const chunk of textStream) {
               if (typeof chunk === "string") streamed += chunk
-              else if (isRecord(chunk) && chunk.type === "markdown_text" && typeof chunk.text === "string") streamed += chunk.text
+              else if (isRuntimeRecord(chunk) && chunk.type === "markdown_text" && typeof chunk.text === "string") streamed += chunk.text
               yield chunk
             }
           })()
@@ -8353,14 +8372,14 @@ async function channelHistoryMessage(
   return objectWithoutUndefined({
     attachments,
     author: message.author,
-    deleted: isRecord(message) && message.deleted === true ? true : undefined,
+    deleted: isRuntimeRecord(message) && message.deleted === true ? true : undefined,
     formatted: message.formatted,
     id: message.id,
     isMention: message.isMention,
     links: message.links,
     metadata: objectWithoutUndefined({
       dateSent: message.metadata.dateSent.toISOString(),
-      deleted: isRecord(message.metadata) && message.metadata.deleted === true ? true : undefined,
+      deleted: isRuntimeRecord(message.metadata) && message.metadata.deleted === true ? true : undefined,
       edited: message.metadata.edited,
       editedAt: isoDate(message.metadata.editedAt),
     }),
@@ -8463,7 +8482,7 @@ async function createCollectionChannelHistoryResponse(
   request: Request,
 ): Promise<Response> {
   const body: unknown = await request.json().catch(() => undefined)
-  if (!isRecord(body) || (body.cursor !== undefined && (typeof body.cursor !== "string" || !body.cursor)) || (body.threadId !== undefined && (typeof body.threadId !== "string" || !body.threadId.trim())) || (body.invocations !== undefined && typeof body.invocations !== "boolean") || (body.query !== undefined && !channelHistoryQuery(body.query))) {
+  if (!isRuntimeRecord(body) || (body.cursor !== undefined && (typeof body.cursor !== "string" || !body.cursor)) || (body.threadId !== undefined && (typeof body.threadId !== "string" || !body.threadId.trim())) || (body.invocations !== undefined && typeof body.invocations !== "boolean") || (body.query !== undefined && !channelHistoryQuery(body.query))) {
     return createBadRequest("Channel history export request is invalid.")
   }
   const rawQuery = body.query || {}
@@ -8580,7 +8599,7 @@ export interface AgentChannelConversation {
 const channelTranscriptReadLimit = 500
 
 function channelRetention(chatOptions: AgentChatOptions | undefined, state: StateAdapter): AgentChannelRetention {
-  const configuredHistory = isRecord(chatOptions?.threadHistory) ? chatOptions.threadHistory : {}
+  const configuredHistory = isRuntimeRecord(chatOptions?.threadHistory) ? chatOptions.threadHistory : {}
   const transcripts = effectiveTranscripts(chatOptions, state) !== undefined
   return {
     durable: transcripts && isDurableAgentState(state),
@@ -8597,9 +8616,9 @@ function channelInvocationPrompt(record: JournalObservations): string | undefine
   const start = record.observations.find(observation => observation.name === "agent.invocation.start")
   const messages = start?.attributes?.["input.messages"]
   if (!Array.isArray(messages)) return undefined
-  const last = messages.findLast(message => isRecord(message) && message.role === "user")
-  if (!isRecord(last) || !Array.isArray(last.parts)) return undefined
-  const body = last.parts.flatMap(part => isRecord(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : []).join("\n")
+  const last = messages.findLast(message => isRuntimeRecord(message) && message.role === "user")
+  if (!isRuntimeRecord(last) || !Array.isArray(last.parts)) return undefined
+  const body = last.parts.flatMap(part => isRuntimeRecord(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : []).join("\n")
   return stripChannelModelHeader(body).trim() || undefined
 }
 
@@ -8697,7 +8716,7 @@ async function channelJournalThreads(
 }
 
 function channelTranscriptEntry(value: unknown): ChannelTranscriptEntry | undefined {
-  if (!isRecord(value) || typeof value.id !== "string" || typeof value.text !== "string" || typeof value.timestamp !== "number") return undefined
+  if (!isRuntimeRecord(value) || typeof value.id !== "string" || typeof value.text !== "string" || typeof value.timestamp !== "number") return undefined
   const role = value.role === "assistant" || value.role === "system" ? value.role : "user"
   return {
     id: value.id,
@@ -8840,7 +8859,7 @@ async function readChannelConversation(
   if (retention.transcripts) {
     for (const message of chatMessages) {
       const author: unknown = message.author
-      if (!isRecord(author) || author.isBot === true || author.isMe === true) continue
+      if (!isRuntimeRecord(author) || author.isBot === true || author.isMe === true) continue
       try {
         const key = identity ? await identity({ adapter: adapterName!, author: author as never, message: message as never }) : typeof author.userId === "string" ? `${adapterName}:${author.userId}` : null
         if (typeof key === "string" && key) keys.add(key)
@@ -8976,7 +8995,7 @@ function parseAgentChannelChatRouteBody(raw: string): { body: AgentChannelChatRo
   if (!raw.trim()) throw createRouteBodyError("Missing agent chat payload.")
   try {
     const parsed: unknown = JSON.parse(raw)
-    if (!isRecord(parsed) || Array.isArray(parsed)) throw createRouteBodyError("Agent chat payload must be a JSON object.")
+    if (!isRuntimeRecord(parsed) || Array.isArray(parsed)) throw createRouteBodyError("Agent chat payload must be a JSON object.")
     // SAFETY: every named field is optional and consumers validate the string fields before use.
     const body = parsed as AgentChannelChatRouteBody
     return { body, rawBody: raw }
@@ -8988,7 +9007,7 @@ function parseAgentChannelChatRouteBody(raw: string): { body: AgentChannelChatRo
 
 function optionalBodyRecord(value: unknown, label: string): Record<string, unknown> | undefined {
   if (value === undefined) return undefined
-  if (!isRecord(value)) throw createRouteBodyError(`${label} must be an object when provided.`)
+  if (!isRuntimeRecord(value)) throw createRouteBodyError(`${label} must be an object when provided.`)
   return { ...value }
 }
 
@@ -9017,7 +9036,7 @@ function validateAgentChannelChatRouteBody(body: AgentChannelChatRouteBody): Age
     throw createRouteBodyError("Agent chat payload requires at least one message.")
   }
   for (const [index, message] of body.messages.entries()) {
-    if (!isRecord(message) || Array.isArray(message)) {
+    if (!isRuntimeRecord(message) || Array.isArray(message)) {
       throw createRouteBodyError(`Agent chat payload message ${index + 1} must be an object.`)
     }
     if (message.role !== "user" && message.role !== "assistant") {
@@ -9084,7 +9103,7 @@ function mergeAgentChannelChatRouteInput(
   patch: AgentChannelChatRouteInputPatch | undefined | void,
 ): AgentChatMessageTriggerInput {
   if (patch === undefined) return input
-  if (!isRecord(patch)) throw createRouteBodyError("Agent chat route input mapper must return an object.")
+  if (!isRuntimeRecord(patch)) throw createRouteBodyError("Agent chat route input mapper must return an object.")
   const { run, session, ...rest } = patch
   return {
     ...input,
@@ -9097,7 +9116,7 @@ function mergeAgentChannelChatRouteInput(
 
 /** The `errorText` of an AI SDK UI message `error` part. */
 function uiMessageErrorText(part: unknown): string | undefined {
-  if (!isRecord(part) || part.type !== "error") return
+  if (!isRuntimeRecord(part) || part.type !== "error") return
   return typeof part.errorText === "string" ? part.errorText : "Agent stream failed."
 }
 
@@ -9195,7 +9214,7 @@ export function createChannelChatRouteHandler(
   const processResumable = routeOptions.resumable?.scope === "process"
   const resumableCustody = routeOptions.resumable
     ? createResumableChatCustody<AgentChannelChatRouteResumableContext>(routeOptions.resumable, {
-        journal: () => isRecord(agent) ? agent.invocations : undefined,
+        journal: () => isRuntimeRecord(agent) ? agent.invocations : undefined,
       })
     : undefined
   const respond = async (request: Request, handlerOptions: AgentChannelChatRouteRequestOptions = {}): Promise<Response> => {
@@ -9497,7 +9516,7 @@ async function recoverInterruptedWebhookAgentInvocations(
   queues: { owns: (scope: string) => boolean, state: AgentWebhookQueueStateAdapter }[],
   options: { waitForBlocked?: boolean, canRecover?: () => boolean, discoveredJournalNames?: readonly string[] } = {},
 ): Promise<void> {
-  if (options.canRecover?.() === false || !isRecord(agent) || !agent.invocations) return
+  if (options.canRecover?.() === false || !isRuntimeRecord(agent) || !agent.invocations) return
   const agentName = firstString(agent.name, context.agentIdentity?.name)
   if (!agentName) return
   const workflowRoute = await hasActiveWorkflowRuntime(agent, context)
@@ -9513,7 +9532,7 @@ async function recoverInterruptedWebhookAgentInvocations(
       for (const delivery of await state.webhookDeliveries(scope)) {
         if (options.canRecover?.() === false) return
         const run = delivery.invocation?.run
-        if (isRecord(run) && typeof run.runId === "string" && run.runId) {
+        if (isRuntimeRecord(run) && typeof run.runId === "string" && run.runId) {
           const deliveryAgentName = delivery.invocation?.agentName
           resumed.add(await agentInvocationId(run.runId, deliveryAgentName || agentName))
           if (discovered && !deliveryAgentName) resumed.add(await agentInvocationId(run.runId, undefined))
@@ -9789,7 +9808,7 @@ function createQueuedChannelDispatch(
         throw agentDiagnostics.AGENT_DISPATCH_ITEM_KEY_MISSING({ channelId })
       }
       const { order } = item
-      if (order !== undefined && (!isRecord(order) || typeof order.key !== "string" || !order.key.trim() || typeof order.version !== "number" || !Number.isFinite(order.version))) {
+      if (order !== undefined && (!isRuntimeRecord(order) || typeof order.key !== "string" || !order.key.trim() || typeof order.version !== "number" || !Number.isFinite(order.version))) {
         throw agentDiagnostics.AGENT_DISPATCH_ITEM_ORDER_INVALID({ channelId, key: item.key })
       }
       const commit = createAgentChannelStateCommit(webhookState.state)
@@ -9870,7 +9889,7 @@ function createQueuedChannelDispatch(
 
 /** The Channels of the Agent that run on the simulated chat, in definition order. */
 function simulatedChannels(agent: unknown): Array<{ id: string, kind: string }> {
-  if (!isRecord(agent) || !isRecord(agent.channels)) return []
+  if (!isRuntimeRecord(agent) || !isRuntimeRecord(agent.channels)) return []
   return Object.entries(agent.channels).flatMap(([id, channel]) =>
     isRuntimeRecord(channel) && typeof channel.kind === "string" && isChannelSimulated(channel.kind) ? [{ id, kind: channel.kind }] : [])
 }
@@ -10583,7 +10602,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
               (await response
                 .clone()
                 .json()
-                .then((body) => isRecord(body) && body.ignored === true)
+                .then((body) => isRuntimeRecord(body) && body.ignored === true)
                 .catch(() => false))
             if (!response.ok) {
               await recordChannelDeliveryEvidence(channelDelivery, { status: response.status, type: response.status >= 500 ? "failed" : "rejected" })
@@ -10848,7 +10867,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
     let sweep: AgentRecoverySweep | undefined
     let stopped = false
     function startSweep(context: ViteAgentRouteRuntimeContext, queues: Parameters<typeof recoverInterruptedWebhookAgentInvocations>[3]) {
-      const agentName = firstString(isRecord(agent) ? agent.name : undefined, context.agentIdentity?.name)
+      const agentName = firstString(isRuntimeRecord(agent) ? agent.name : undefined, context.agentIdentity?.name)
       if (!recoverySweep || !agentName || sweep || stopped) return
       sweep = startAgentRecoverySweep({
         ...recoverySweep,
@@ -10955,10 +10974,10 @@ export function createTelegramPollingRouteHandler(
       routeAgentIdentity(handlerOptions),
     )
     return await runWithRuntimeCloudflareEnv(context, async () => {
-      const channels = isRecord(agent.channels) ? agent.channels : {}
+      const channels = isRuntimeRecord(agent.channels) ? agent.channels : {}
       const entries = Object.entries(channels).filter(
         (entry): entry is [string, AgentChannelDefinition] =>
-          isRecord(entry[1]) &&
+          isRuntimeRecord(entry[1]) &&
           entry[1].kind === "telegram" &&
           entry[1].listener?.kind === "telegram-polling" &&
           entry[1].messages !== false &&

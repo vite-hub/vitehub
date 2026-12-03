@@ -213,7 +213,8 @@
         "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
-        "@vitehub/core"
+        "@vitehub/core",
+        "@vitehub/motion"
       ],
       "files": [
         {
@@ -2055,7 +2056,6 @@
       ],
       "registryDependencies": [
         "@vitehub/avatar-stack",
-        "@vitehub/copy-button",
         "@vitehub/core",
         "@vitehub/motion",
         "@vitehub/relative-time"
@@ -2082,15 +2082,7 @@
           "type": "registry:component"
         },
         {
-          "path": "components/vitehub/comments/CommentSend.vue",
-          "type": "registry:component"
-        },
-        {
           "path": "components/vitehub/comments/CommentToolbar.vue",
-          "type": "registry:component"
-        },
-        {
-          "path": "components/vitehub/comments/agent-logos.ts",
           "type": "registry:component"
         },
         {
@@ -2115,10 +2107,6 @@
         },
         {
           "path": "components/vitehub/comments/types.ts",
-          "type": "registry:component"
-        },
-        {
-          "path": "components/vitehub/comments/comment-send.css",
           "type": "registry:component"
         }
       ]

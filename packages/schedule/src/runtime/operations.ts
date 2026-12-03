@@ -5,7 +5,7 @@ import { createScheduleError } from "../errors.ts"
 import { loadScheduleRegistry } from "../run.ts"
 import { loadStaticScheduleDefinition, runScheduleFrom } from "./execute.ts"
 import { startedSchedulesTickName } from "./started-name.ts"
-import { getHostScheduleInventory, getProcessScheduleDefinitions, getScheduleRunStore, getStartedScheduleRuntime } from "./state.ts"
+import { getHostScheduleInventory, getProcessScheduleDefinitions, getScheduleRunStore, getStartedScheduleRuntime, waitForProcessScheduleRuntime } from "./state.ts"
 import { cancelSchedule, listSchedules, startSchedule } from "../started.ts"
 
 import type { ResultError } from "@vite-hub/runtime"
@@ -189,11 +189,15 @@ export interface ScheduleRunResult {
 }
 
 export async function runScheduleRuns(input: { id?: string, limit?: number }): Promise<ScheduleRunsResult> {
-  return await attempt(async () => ({ runs: await listScheduleRuns(input.id, { limit: input.limit ?? 100 }) }))
+  return await attempt(async () => {
+    await waitForProcessScheduleRuntime()
+    return { runs: await listScheduleRuns(input.id, { limit: input.limit ?? 100 }) }
+  })
 }
 
 export async function runScheduleAttempts(input: { id: string }): Promise<ScheduleAttemptsResult> {
   return await attempt(async () => {
+    await waitForProcessScheduleRuntime()
     const run = await getScheduleRunStore().getRun(input.id)
     if (!run) throw scheduleErrorDiagnostics.SCHEDULE_RUN_NOT_FOUND()
     return { attempts: await listScheduleRunAttempts(input.id), run: summarizeScheduleRun(run) }
@@ -208,6 +212,7 @@ const consoleSchedulesKey = Symbol.for("vitehub.console.schedules")
  */
 export async function runScheduleNow(input: { at?: string, name: string }, registry: ScheduleDefinitionRegistry = Reflect.get(globalThis, consoleSchedulesKey) ?? {}): Promise<ScheduleRunResult> {
   return await attempt(async () => {
+    await waitForProcessScheduleRuntime()
     if (!Object.hasOwn(registry, input.name)) {
       const definitions = await loadScheduleRegistry().catch((cause: unknown) => {
         throw scheduleErrorDiagnostics.SCHEDULE_DEFINITION_NOT_FOUND({ cause })
@@ -247,6 +252,7 @@ const startedErrorStatus: Readonly<Record<string, number>> = {
   SCHEDULE_INVALID_OPTIONS: 400,
   SCHEDULE_NOT_FOUND: 404,
   SCHEDULE_NOT_STARTABLE: 404,
+  SCHEDULE_RUNTIME_INSTALL_FAILED: 503,
   SCHEDULE_STORE_FAILED: 503,
   SCHEDULE_STORE_MISSING: 503,
 }
@@ -293,6 +299,7 @@ async function listStaticSchedules(filter?: string): Promise<ScheduleDefinitionS
  * for started Schedules, so it lists only its Definitions.
  */
 export async function runScheduleList(input: { name?: string }): Promise<ScheduleListResult> {
+  await waitForProcessScheduleRuntime()
   const definitions = await listStaticSchedules(input.name)
   if (!getStartedScheduleRuntime()) return { definitions, schedules: [] }
   const [error, schedules] = await listSchedules(input.name === undefined ? {} : { name: input.name })

@@ -155,7 +155,8 @@
 
   /* The bar over selected text: a flat surface in the ink color, so it is dark on a light page and light on a dark one.
      It floats over any page, such as in the ViteHub pill's shadow root, so its sizes are in px and do not follow the
-     page's root font size: the page places it by its fixed 38px height. */
+     page's root font size: the page places it by its fixed 38px height. It shows at once, with no motion: people select
+     text many times a day, and the bar is a menu they read and pick from. */
   [data-slot="comment-selection-bar"] {
     --vh-selection-bar-text: color-mix(in oklab, var(--vh-inverted) 82%, var(--vh-highlighted));
     align-items: center;
@@ -170,12 +171,7 @@
     gap: 4px;
     line-height: 1;
     padding: 4px;
-    transform-origin: 50% 100%;
     width: max-content;
-  }
-
-  [data-slot="comment-selection-bar"][data-side="bottom"] {
-    transform-origin: 50% 0;
   }
 
   [data-slot="comment-selection-bar-action"] {
@@ -390,7 +386,8 @@
   /* The whole-page island: a 32px capsule at the top center of the screen with the card's surface, so it follows the
      page's theme. `data-state` is "none", "count", "hint", or "open"; with "none" it renders no card. The motion layer
      moves it: the card comes down from the top edge (`data-motion-appear`, `data-side="bottom"`), the label morphs with
-     the width following, and the trigger squashes. Open, the card is wider at once. `--vh-comment-island-top` puts it
+     the width following, and the trigger squashes. Open, the card is wider at once, with the 12px corners of a floating
+     card. `--vh-comment-island-top` puts it
      under a pill that docks to the top edge. A card that leaves goes up as a copy in the same grid cell, so a card
      that shows again meanwhile stays centered. */
   [data-slot="comment-layer"] > [data-slot="comment-page-island"] {
@@ -422,6 +419,7 @@
   }
 
   [data-slot="comment-page-island-card"][data-open] {
+    border-radius: 0.75rem;
     width: min(21.25rem, 100vw - 1.5rem);
   }
 
@@ -431,7 +429,8 @@
     }
   }
 
-  /* The 18px faces sit 7px inside the 16px corner, so they are concentric with it. */
+  /* The 18px faces sit 7px inside the 16px corner, so they are concentric with it. The letters of a label that
+     leaves blur out inside the capsule while it narrows, not past its edge. */
   [data-slot="comment-page-island-trigger"] {
     align-items: center;
     background: none;
@@ -446,6 +445,7 @@
     font-weight: 500;
     gap: 0.375rem;
     height: 2rem;
+    overflow: clip;
     padding: 0 0.75rem 0 0.4375rem;
     text-align: start;
     white-space: nowrap;

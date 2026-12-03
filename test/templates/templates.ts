@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { createServer as createHttpServer } from "node:http"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { createServer } from "node:net"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -34,8 +35,8 @@ const requested = process.env.VITEHUB_TEMPLATE?.split(",").filter(Boolean) ?? []
 for (const name of requested) {
   if (!templates.some(template => template.name === name)) throw new Error(`Unknown template "${name}". Use one of: ${templates.map(template => template.name).join(", ")}.`)
 }
-export const selectedTemplates = templates.filter(template => requested.length === 0 || requested.includes(template.name))
 export const selectedMode: Mode = parse(picklist(modes), process.env.VITEHUB_TEMPLATE_MODE || "dev")
+export const selectedTemplates = templates.filter(template => (requested.length === 0 || requested.includes(template.name)))
 
 export const templateEnv: Record<string, Record<string, string>> = {}
 
@@ -63,8 +64,8 @@ export function nuxt(template: Template, args: string[]) {
   return run(join(template.dir, "node_modules/.bin/nuxt"), args, template.dir, { ...process.env, NUXT_TELEMETRY_DISABLED: "1" })
 }
 
-function vitehub(template: Template, args: string[]) {
-  return run(join(template.dir, "node_modules/.bin/vitehub"), args, template.dir)
+function vitehub(template: Template, args: string[], env: NodeJS.ProcessEnv = process.env) {
+  return run(join(template.dir, "node_modules/.bin/vitehub"), args, template.dir, env)
 }
 
 const hasDatabase = (template: Template) => existsSync(join(template.dir, "server/databases"))
@@ -76,6 +77,8 @@ const placeholderKVId = "00000000000000000000000000000000"
 const productionSecret = "vitehub-template-smoke-test-secret-0123456789"
 export const dashboardClaimCode = process.env.VITEHUB_TEMPLATE_DASHBOARD_CLAIM_CODE ?? randomBytes(16).toString("hex")
 const dashboardClaim = `sha256:${createHash("sha256").update(dashboardClaimCode.toUpperCase()).digest("hex")}`
+export const jobsClaimCode = process.env.VITEHUB_TEMPLATE_JOBS_CLAIM_CODE ?? randomBytes(16).toString("hex")
+const jobsClaim = `sha256:${createHash("sha256").update(jobsClaimCode.toUpperCase()).digest("hex")}`
 
 async function writePlaceholderProvisionState(template: Template) {
   const viteRoot = existsSync(join(template.dir, "app")) ? join(template.dir, "app") : template.dir
@@ -125,6 +128,73 @@ async function waitForOrigin(origin: string, server: { exited: () => boolean, lo
     }
   }
   throw new Error(`${origin} did not answer in 5 minutes.\n${server.logs()}`)
+}
+
+const redisImage = "redis:8-alpine"
+const upstashRestImage = "hiett/serverless-redis-http@sha256:65128347949bca511e448fd7238780d624573d74c22b79155a7563db19e9b678"
+const libsqlImage = "ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67"
+
+async function freeHostPort() {
+  const server = createServer()
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+  const address = server.address()
+  await new Promise(resolve => server.close(resolve))
+  if (!address || typeof address === "string") throw new Error("The system did not give a free port.")
+  return address.port
+}
+
+async function startLibsql(name: string) {
+  const port = await freeHostPort()
+  await run("docker", ["run", "--detach", "--rm", "--name", `${name}-libsql`, "--network", name, "--publish", `127.0.0.1:${port}:8080`, libsqlImage], repoRoot)
+  const url = `http://127.0.0.1:${port}`
+  const deadline = Date.now() + 60_000
+  while ((await fetch(`${url}/health`).catch(() => undefined))?.ok !== true) {
+    if (Date.now() > deadline) throw new Error(`The local libSQL server ${url} did not answer in 60 seconds.`)
+    await new Promise(resolve => setTimeout(resolve, 500))
+  }
+  return { TURSO_DATABASE_URL: url }
+}
+
+async function startVercelServices(template: Template, port: number, origin: string) {
+  const name = `vitehub-template-${template.name}-${port}`
+  const token = "local-upstash-token"
+  const workflowDataDir = mkdtempSync(join(tmpdir(), `vitehub-${template.name}-workflow-`))
+  const stop = async () => {
+    await run("docker", ["rm", "--force", `${name}-redis`, `${name}-upstash`, `${name}-libsql`], repoRoot).catch(() => undefined)
+    await run("docker", ["network", "rm", name], repoRoot).catch(() => undefined)
+    rmSync(workflowDataDir, { force: true, recursive: true })
+  }
+  await stop()
+  try {
+    await run("docker", ["network", "create", name], repoRoot)
+    const redisPort = await freeHostPort()
+    await run("docker", ["run", "--detach", "--rm", "--name", `${name}-redis`, "--network", name, "--publish", `127.0.0.1:${redisPort}:6379`, redisImage], repoRoot)
+    const kvPort = await freeHostPort()
+    await run("docker", ["run", "--detach", "--rm", "--name", `${name}-upstash`, "--network", name, "--publish", `127.0.0.1:${kvPort}:80`, "--env", "SRH_MODE=env", "--env", `SRH_TOKEN=${token}`, "--env", `SRH_CONNECTION_STRING=redis://${name}-redis:6379`, upstashRestImage], repoRoot)
+    const kvUrl = `http://127.0.0.1:${kvPort}`
+    const database = hasDatabase(template) ? await startLibsql(name) : {}
+    const deadline = Date.now() + 60_000
+    while ((await fetch(kvUrl, { body: "[\"PING\"]", headers: { "authorization": `Bearer ${token}`, "content-type": "application/json" }, method: "POST" }).catch(() => undefined))?.ok !== true) {
+      if (Date.now() > deadline) throw new Error(`The local Upstash REST endpoint ${kvUrl} did not answer in 60 seconds.`)
+      await new Promise(resolve => setTimeout(resolve, 500))
+    }
+    return {
+      env: {
+        KV_REST_API_TOKEN: token,
+        KV_REST_API_URL: kvUrl,
+        REDIS_URL: `redis://127.0.0.1:${redisPort}`,
+        ...database,
+        WORKFLOW_LOCAL_BASE_URL: origin,
+        WORKFLOW_LOCAL_DATA_DIR: workflowDataDir,
+        WORKFLOW_TARGET_WORLD: "local",
+      },
+      stop,
+    }
+  }
+  catch (error) {
+    await stop()
+    throw error
+  }
 }
 
 interface BlobEmulator { close: () => Promise<void>, url: string }
@@ -191,21 +261,36 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
   const port = Number(process.env.VITEHUB_TEMPLATE_PORT) || ports[template.name] || 29644
   await waitForFreePort(port)
   const origin = `http://127.0.0.1:${port}`
+  const isAgent = template.name === "agent"
+  const isJobs = template.name === "jobs"
+  const claim = isJobs ? jobsClaim : template.name === "dashboard" ? dashboardClaim : undefined
+  const productionEnv = { VITEHUB_SECRET: productionSecret, ...claim ? { VITEHUB_ADMIN_CLAIM: claim } : {}, ...templateEnv[template.name] }
 
-  const env = { VITEHUB_SECRET: productionSecret, ...template.name === "dashboard" ? { VITEHUB_ADMIN_CLAIM: dashboardClaim } : {}, ...templateEnv[template.name] }
   if (mode === "vercel") {
     await nuxtBuild(template.dir, "vercel")
-    if (hasDatabase(template)) await vitehub(template, ["database", "migrate"])
-    const blob = process.env.VERCEL_BLOB_API_URL && template.name === "agent" ? undefined : await startVercelBlobEmulator()
-    const bridge = await createVercelBridge({
-      env: { ...blob ? { BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_templates_local", VERCEL_BLOB_API_URL: `${blob.url}/api/blob` } : {}, ...env },
-      outputDir: join(template.dir, ".vercel/output"),
-      port,
-    })
-    return { logs: () => "", origin, stop: async () => {
-      await bridge.close()
-      await blob?.close()
-    } }
+    const services = isJobs ? await startVercelServices(template, port, origin) : undefined
+    const stopServices = () => services?.stop()
+    const defaults = { ...productionEnv, ...services?.env }
+    const blob = isJobs || (isAgent && process.env.VERCEL_BLOB_API_URL) ? undefined : await startVercelBlobEmulator()
+    const stop = async () => {
+      await Promise.all([stopServices(), blob?.close()])
+    }
+    try {
+      if (hasDatabase(template)) await vitehub(template, ["database", "migrate"], { ...process.env, ...defaults })
+      const bridge = await createVercelBridge({
+        env: { ...defaults, ...blob ? { BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_templates_local", VERCEL_BLOB_API_URL: `${blob.url}/api/blob` } : {} },
+        outputDir: join(template.dir, ".vercel/output"),
+        port,
+      })
+      return { logs: () => "", origin, stop: async () => {
+        try { await bridge.close() }
+        finally { await stop() }
+      } }
+    }
+    catch (error) {
+      await stop()
+      throw error
+    }
   }
 
   let server: ReturnType<typeof spawnServer>
@@ -214,24 +299,26 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
       await nuxt(template, ["prepare"])
       await vitehub(template, ["database", "migrate"])
     }
-    server = spawnServer(join(template.dir, "node_modules/.bin/nuxt"), ["dev", "--no-fork", "--host", "127.0.0.1", "--port", String(port)], template.dir, env)
+    server = spawnServer(join(template.dir, "node_modules/.bin/nuxt"), ["dev", "--no-fork", "--host", "127.0.0.1", "--port", String(port)], template.dir, productionEnv)
   }
   else if (mode === "cloudflare") {
     if (hasDatabase(template)) await writePlaceholderProvisionState(template)
     await nuxtBuild(template.dir, "cloudflare_module")
     if (hasDatabase(template)) await applyLocalD1Migrations(template)
-    server = spawnServer(join(repoRoot, "node_modules/.bin/wrangler"), ["dev", "--config", ".output/server/wrangler.json", "--persist-to", ".wrangler/state", "--ip", "127.0.0.1", "--port", String(port), "--local", ...Object.entries(env).flatMap(([name, value]) => ["--var", `${name}:${value}`]), "--show-interactive-dev-session=false"], template.dir)
+    server = spawnServer(join(repoRoot, "node_modules/.bin/wrangler"), ["dev", "--config", ".output/server/wrangler.json", "--persist-to", ".wrangler/state", "--ip", "127.0.0.1", "--port", String(port), "--local", "--show-interactive-dev-session=false", ...isJobs ? ["--enable-containers=false"] : [], ...Object.entries(productionEnv).map(([name, value]) => `--var=${name}:${value}`)], template.dir)
   }
   else {
     const image = `vitehub-template-${template.name}:test`
     const container = `vitehub-template-${template.name}-${port}`
     await nuxtBuild(template.dir, "node-server")
     await run("docker", ["build", "--tag", image, template.dir], template.dir)
-    const isAgent = template.name === "agent"
     const volume = !isAgent && hasDatabase(template) ? ["--volume", `${join(template.dir, ".vitehub/data")}:/app/.vitehub/data`] : []
     if (!isAgent && hasDatabase(template)) await vitehub(template, ["database", "migrate"])
-    const network = isAgent ? ["--network", "host", "--env", "HOST=127.0.0.1", "--env", `PORT=${port}`] : ["--publish", `127.0.0.1:${port}:3000`]
-    const docker = spawnServer("docker", ["run", "--rm", "--name", container, ...network, ...Object.entries(env).flatMap(([name, value]) => ["--env", `${name}=${value}`]), ...volume, image], template.dir)
+    const hostSocket = process.env.DOCKER_HOST?.startsWith("unix://") ? process.env.DOCKER_HOST.slice("unix://".length) : "/var/run/docker.sock"
+    const rootlessDockerNeedsRoot = hostSocket === "/var/run/docker.sock" ? [] : ["--user", "root"]
+    const sandboxContainersThroughHostDocker = template.primitives.includes("sandbox") ? ["--volume", `${hostSocket}:/var/run/docker.sock`, ...rootlessDockerNeedsRoot] : []
+    const network = isAgent || isJobs ? ["--network", "host", "--env", "HOST=127.0.0.1", "--env", `PORT=${port}`] : ["--publish", `127.0.0.1:${port}:3000`]
+    const docker = spawnServer("docker", ["run", "--rm", "--name", container, ...network, ...sandboxContainersThroughHostDocker, ...Object.entries(productionEnv).flatMap(([name, value]) => ["--env", `${name}=${value}`]), ...volume, image], template.dir)
     server = { ...docker, stop: async () => {
       await run("docker", ["rm", "--force", container], template.dir).catch(() => undefined)
       await docker.stop()
