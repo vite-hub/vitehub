@@ -2,7 +2,7 @@
 
 ViteHub is an open source server layer for the UnJS ecosystem: server primitives and portable Agents that run the same on every Vite host. Keep each contract clear enough that a developer or an Agent can use it without learning the internal machinery first.
 
-[CONTRIBUTING.md](CONTRIBUTING.md) has the procedures and commands.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the procedures and commands. [.agents/README.md](.agents/README.md) lists the area docs: read the doc of an area, such as `packages/workspace`, before you change it.
 
 ## How we work
 
