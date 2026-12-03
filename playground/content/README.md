@@ -3,15 +3,24 @@
 A real ViteHub app with Content documents. It uses app Auth, the Blob + Database Store for the
 `site` Workspace, and two document collections in `server/content.ts`.
 
+If you ran `db:migrate` before the migration squash, stop the dev server and move
+`playground/content/.vitehub/data/database/content.sqlite.db` to a backup directory before you
+run the commands below. Move its `-wal` and `-shm` files too if they exist. The new migration
+cannot run on the old database. The fresh database will not contain your existing local rows.
+Keep the rest of `.vitehub/data` in place; it holds other stores, including Blob files.
+
 ```bash
 mkdir -p playground/content/.vitehub/data/database
 pnpm --dir playground/content run db:migrate
 pnpm --dir playground/content run dev
 ```
 
-The migrations in `server/databases/content/migrations` are committed. `0000` to `0005` were written by hand;
-`vitehub database generate` wrote `20261102185656_auth`. Generation needs the literal schema keys in `server/databases/content/index.ts`
-until #2377 lands.
+The playground has no production database. `server/databases/content/migrations/20261203172321_init`
+is the single migration that `vitehub database generate` wrote from the schema.
+After a schema change, run `pnpm --dir playground/content run db:generate` to add a migration
+without resetting the local database. To squash the history again, delete the `migrations` folder before
+you generate. Then back up and reset the local Content database as described above before you
+run `db:migrate`.
 
 Open <http://localhost:5173/login> and sign in as one of the playground users. `server/auth.ts` installs the Better
 Auth `admin` plugin with the CMS roles, `admin(cmsAccess)`, and gives each playground user its role at sign-up. Other
@@ -70,9 +79,8 @@ pnpm vitehub pull   # brings back content/docs/es/guide.md with derivedFrom
 and click the page to pin a comment; open the same page as a second user in another browser profile to see their
 pins, avatar, and cursor live. Press `E` and click the site title or a post title, which carry `contentField()`
 attributes, to edit the text in place: the edit saves a draft that the Content section of the Console shows and publishes. The
-writer edits but cannot publish, and the reviewer only comments. The Comments section of the Console lists every thread. Migrations `0002_comments` to
-`0004_comments_scope` add the tables; they are written by hand.
+writer edits but cannot publish, and the reviewer only comments. The Comments section of the Console lists every thread.
+The `20261203172321_init` migration creates the Comments and Better Auth tables.
 Users and sessions live in the `content` Database: `authDatabase("content")` in `server/auth.ts` adds the Better Auth
-tables to it, and `20261102185656_auth` is the migration that `vitehub database generate --name auth` wrote for them. The accounts
-in `server/roles.ts` get their CMS role at sign-up. `admin@vitehub.dev` is the admin.
+schema to it. The accounts in `server/roles.ts` get their CMS role at sign-up. `admin@vitehub.dev` is the admin.
 Documents persist in `.data`.
