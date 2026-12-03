@@ -1,3 +1,7 @@
+/*
+ * Converts Chat SDK messages into Agent inputs and UI messages.
+ * Selects trigger history and decorates replies without dispatching invocations.
+ */
 import type { Adapter, Attachment, Message as ChatSdkMessage, MessageContext, Thread } from "chat"
 import type { AgentChatMessageTriggerInput } from "../chat-trigger.ts"
 import { chatTriggerHistoryImages, chatTriggerHistoryLimit, resolveChatTriggerHistory, type UIMessageLike } from "../chat-message-input.ts"

@@ -1,3 +1,7 @@
+/*
+ * Assembles channel exports and conversation history from messages, transcripts, and journal entries.
+ * Route handlers own authorization and resolve the channel state before calling these helpers.
+ */
 import { isDurableAgentState } from "../internal/state-lock.ts"
 import type { Adapter, Attachment, Message as ChatSdkMessage, StateAdapter, TranscriptsConfig } from "chat"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
