@@ -129,13 +129,13 @@ The Console refuses private MCP addresses, such as `localhost` and `10.0.0.8`, a
 
 ## Page tools for apps
 
-The Console serves the Console segment of the page tools pill (`page-tool.js`) and the account item (`account.js`). `/page/<version>/<file>` moves with `307` to `/page/<version>/<hash>/<file>`, which never changes and has `cache-control: public, max-age=31536000, immutable`. The move keeps the query. The files are public, with `access-control-allow-origin: *`, so a page loads them as cross-origin modules without cookies.
+The Console serves the Console tool of the page tools pill (`page-tool.js`) and the menu of the pill (`account.js`). `/page/<version>/<file>` moves with `307` to `/page/<version>/<hash>/<file>`, which never changes and has `cache-control: public, max-age=31536000, immutable`. The move keeps the query. The files are public, with `access-control-allow-origin: *`, so a page loads them as cross-origin modules without cookies.
 
 The contract with an app's page tools loader:
 
 - The app decides who sees the pill. Its session route `<base>/_vitehub/page/tools` reads the app's Site access cookie and gives the Console tool only to a token with the `console` role. Apps on the same origin use separate cookies for each base path. The Console never reads a cookie for these files: browsers block third-party cookies.
-- The `script` of the Console tool is `<console origin>/page/<vite-hub version>/page-tool.js?base=<app base>`. The segment reads the app base from `base` and opens the Console that served it.
-- The account item is `<console origin>/page/<vite-hub version>/account.js`. Its default export is `mountViteHubPageAccount` from `@vite-hub/internal/runtime/page-account`.
+- The `script` of the Console tool is `<console origin>/page/<vite-hub version>/page-tool.js?base=<app base>`. The tool reads the app base from `base` and opens the Console that served it. It adds the item **Open in the Console** to the menu of the pill and draws no button in the bar. In an app whose loader is older and has no such menu, it draws its button in the bar.
+- The menu of the pill, with the person who is signed in, is `<console origin>/page/<vite-hub version>/account.js`. Its default export is `mountViteHubPageAccount` from `@vite-hub/internal/runtime/page-account`.
 - An app with a Content Security Policy adds the Console origin to `script-src`, for example `script-src 'self' https://console.vitehub.dev`. A policy with `'strict-dynamic'` ignores origins, so the app must then serve the same files itself.
 
 ## Configure

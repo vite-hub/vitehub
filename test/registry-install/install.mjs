@@ -23,7 +23,8 @@ const versions = {
   tailwind: "^4.1.0",
   typescript: "^6.0.0",
   nuxt: "npm:nuxt-nightly@5.0.0-2611222336-0ed8910",
-  nuxtUI: "^4.13.0",
+  nuxtUI: "4.13.0",
+  vueVirtual: "3.13.52",
 };
 
 const index = JSON.parse(readFileSync(join(published, "registry.json"), "utf8"));
@@ -127,6 +128,9 @@ const nuxtFiles = (modules = []) => ({
       tailwindcss: versions.tailwind,
     },
     devDependencies: { typescript: versions.typescript },
+    ...(modules.includes("@nuxt/ui") ? {
+      overrides: { "@nuxt/ui": { "@tanstack/vue-virtual": versions.vueVirtual } },
+    } : {}),
   }, null, 2),
   "nuxt.config.ts": modules.includes("@nuxt/ui")
     ? `export default defineNuxtConfig({

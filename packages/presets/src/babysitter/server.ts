@@ -1092,6 +1092,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     return await forgeBranchRules(provider, repo, branch);
   });
 
+  const mergeBlockers = new WeakMap<Claim, string>();
   /**
    * Merges a PR that inbox evidence, the merge policy, and GitHub's live state all report ready.
    * Returns `not-ready` for a normal pass, and `blocked` while a merge outcome is unknown.
@@ -1100,6 +1101,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     if (merge.mode !== "direct") return "not-ready";
     const { snapshot } = claim;
     const { repository, number } = snapshot;
+    mergeBlockers.delete(claim);
+    const mergeSkipped = (reason: string) => {
+      mergeBlockers.set(claim, reason);
+      schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason });
+    };
     const base = snapshot.pr?.base?.ref;
     if (!base) return "not-ready";
     const pending = await pullRequestInbox.directMergeAttempt(repository, number);
@@ -1180,7 +1186,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         }
       } catch (error) {
         await noteForgeQuota(error, "merge-reconcile");
-        schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason: `merge outcome unknown: ${(error instanceof Error ? error.message : String(error)).slice(0, 160)}` });
+        mergeSkipped(`merge outcome unknown: ${(error instanceof Error ? error.message : String(error)).slice(0, 160)}`);
         return await parkMerge("GitHub merge outcome could not be reconciled; retrying the provider read.");
       }
     }
@@ -1212,7 +1218,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       if (ready !== true) decision = { ready: false, reason: ready };
     }
     if (!decision.ready) {
-      schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason: decision.reason });
+      mergeSkipped(decision.reason);
       return pending?.asynchronous ? await parkMerge(`Unconfirmed merge is waiting for ${decision.reason}.`) : "not-ready";
     }
     const everyCheckGates = policy.status === "known" && !policy.required.length;
@@ -1222,7 +1228,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       if (!isRuntimeRecord(saved) || saved.head !== decision.head) await pullRequestInbox.setMeta(firstCheckKey, { head: decision.head, since });
       const until = since + firstCheckWaitMs;
       if (until > pullRequestInbox.now()) {
-        schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason: "no check reported for the head yet" });
+        mergeSkipped("no check reported for the head yet");
         return await parkMerge(`GitHub has reported no check for ${decision.head} yet; waiting until ${new Date(until).toISOString()} for its first check.`, until);
       }
     }
@@ -1236,7 +1242,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     let mergeStarted = false;
     const bypass = evaluation.bypassedRequiredChecks.length > 0;
     if (foldInto !== undefined && bypass) {
-      schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason: "a fold never merges past failing required checks" });
+      mergeSkipped("a fold never merges past failing required checks");
       return pending?.asynchronous ? await parkMerge("Unconfirmed fold is waiting for passing required checks.") : "not-ready";
     }
     let inheritedProof: Exclude<Awaited<ReturnType<typeof verifyInheritedMerge>>, { refused: string }> | undefined;
@@ -1258,7 +1264,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         ...foldInto === undefined ? {} : { foldInto: base },
       });
       if (!current.ready) {
-        schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason: current.reason });
+        mergeSkipped(current.reason);
         // A base that requires up-to-date branches never merges a PR that is only behind it.
         if (!pending && current.reason === "mergeable_state behind") {
           if (!await updateBranch(owner, repository, number, decision.head, signal, live, { reopenFork: false })) return "not-ready";
@@ -1273,7 +1279,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         const overlap = await staleBaseOverlap(freshnessReader, snapshot, { head: { sha: live.head.sha }, base: { ref: live.base.ref } }, signal, bypass ? new Set(["success", ...failedConclusions]) : undefined);
         if (overlap.length) {
           const files = overlap.slice(0, 3).join(", ") + (overlap.length > 3 ? ` and ${overlap.length - 3} more` : "");
-          schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason: `${base} changed files this PR touches after its checks ran: ${files}` });
+          mergeSkipped(`${base} changed files this PR touches after its checks ran: ${files}`);
           if (!await updateBranch(owner, repository, number, decision.head, signal, live)) {
             const reopened = isForkHead(live, repository) ? await pullRequestInbox.meta(forkReopenKey(repository, number)) : undefined;
             const at = isRuntimeRecord(reopened) ? Number(reopened.at) : Number.NaN;
@@ -1315,7 +1321,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         if (retargeted.length) schedulerEvent("babysitter.stack.children_retargeted", { ...owner, children: retargeted, base: parentBase });
       }
       if (branchSafety !== true) {
-        schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason: branchSafety });
+        mergeSkipped(branchSafety);
         return pending?.asynchronous ? await parkMerge(`Unconfirmed merge is waiting for ${branchSafety}.`) : "not-ready";
       }
       if (foldInto !== undefined) {
@@ -1325,7 +1331,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         const reason = folded?.number !== foldInto ? `parent #${foldInto} no longer owns ${base}`
           : await pullRequestInbox.directMergeAttempt(repository, foldInto) ? `parent #${foldInto} has a merge in flight` : undefined;
         if (reason) {
-          schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason });
+          mergeSkipped(reason);
           return pending?.asynchronous ? await parkMerge(`Unconfirmed fold is waiting: ${reason}.`) : "not-ready";
         }
       }
@@ -1335,7 +1341,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         const freshEvaluation = await checkEvaluation(fresh, policy, signal);
         const freshDecision = readiness(fresh, freshEvaluation.state, freshEvaluation.inheritedCheckIds);
         if (!freshDecision.ready) {
-          schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason: `GitHub reports checks the inbox lacks: ${freshDecision.reason}` });
+          mergeSkipped(`GitHub reports checks the inbox lacks: ${freshDecision.reason}`);
           if (await pullRequestInbox.hydrate(claim, reported)) {
             return pending ? await parkMerge(`Unconfirmed merge is waiting for ${freshDecision.reason}.`) : "not-ready";
           }
@@ -1347,13 +1353,13 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       // immediately before the irreversible merge request. A webhook or another
       // worker that changed the inbox invalidates this claim.
       if (!(await pullRequestInbox.isClaimCurrent(claim))) {
-        schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason: "claim changed before merge" });
+        mergeSkipped("claim changed before merge");
         return "not-ready";
       }
       if (bypass && isRuntimeRecord(live)) {
         const proof = await verifyInheritedMerge(snapshot, live, signal);
         if ("refused" in proof) {
-          schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason: proof.refused });
+          mergeSkipped(proof.refused);
           return pending?.asynchronous ? await parkMerge("Unconfirmed merge is waiting for inherited-check verification.") : "not-ready";
         }
         inheritedProof = proof;
@@ -1362,7 +1368,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       }
       signal.throwIfAborted();
       if (!pending && !(await pullRequestInbox.beginDirectMerge(claim, decision.head, true, foldInto))) {
-        schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason: "merge attempt already in flight or claim changed" });
+        mergeSkipped("merge attempt already in flight or claim changed");
         return "blocked";
       }
       if (inheritedProof) {
@@ -1386,7 +1392,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       }
     } catch (error) {
       await noteForgeQuota(error, "direct-merge");
-      schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason: (error instanceof Error ? error.message : String(error)).slice(0, 200) });
+      mergeSkipped((error instanceof Error ? error.message : String(error)).slice(0, 200));
       // Definite HTTP rejections did not enqueue a merge. Keep the fence for
       // timeouts and transport failures, which may have delivered the request.
       // A 409 can name another pending merge request.
@@ -1404,7 +1410,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     await pullRequestInbox.finish(claim, {
       text: inheritedProof
         ? `Merged ${decision.head} directly past ${inheritedProof.evaluation.bypassedRequiredChecks.join(", ")}, which fail the same way on base ${inheritedProof.baseSha}; every other merge rule was satisfied.`
-        : `Merged ${decision.head} directly: required checks passed and review threads were resolved.`,
+        : `Merged ${decision.head} directly: required checks and review gates passed.`,
       terminal: true,
     });
     schedulerEvent("babysitter.owner.merged", { ...owner, head_sha: decision.head, avoided_invocation: true });
@@ -2283,7 +2289,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             text: providerBlocked
               ? `CI reconciliation completed; provider quota cooldown ends at ${new Date(providerBlockedUntil).toISOString()}.`
               : admitted
-                ? "CI reconciliation completed; the same-head repair budget is exhausted."
+                ? `CI reconciliation completed; the same-head repair budget is exhausted.${mergeBlockers.has(inboxClaim) ? ` It does not merge yet: ${mergeBlockers.get(inboxClaim)}.` : ""}`
                 : "CI reconciliation completed; model work is waiting for host admission.",
             ...(pushedHead ? { progress: pushProgress(pushedHead, reviewDrivenPush()), verifiedPushHeads: [...verifiedPushHeads] } : {}),
             wait: { ...createCheckWait(inboxClaim.snapshot, waitPolicy),

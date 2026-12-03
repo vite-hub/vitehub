@@ -193,6 +193,10 @@ function mergeTarget(snapshot: Snapshot, legacy = false) {
 
 /** Assessment is bound to full feedback bodies and failed check evidence, never prose heuristics. */
 export function mergeReviewEvidenceKey(snapshot: Snapshot, policy: FeedbackPolicy = {}, legacy = false): string {
+  return reviewEvidenceKey(snapshot, policy, legacy, true);
+}
+
+function reviewEvidenceKey(snapshot: Snapshot, policy: FeedbackPolicy, legacy: boolean, includeThreadAuthors: boolean): string {
   const head = snapshot.pr?.head?.sha;
   const failures = [...Object.values(snapshot.checks), ...Object.values(snapshot.statuses)]
     .filter(value => !value.deleted && (value.head_sha ?? value.sha) === head && !isBabysitterCheckRun(value)
@@ -203,7 +207,7 @@ export function mergeReviewEvidenceKey(snapshot: Snapshot, policy: FeedbackPolic
   const threads = snapshot.threads.map(thread => ({ id: thread.node_id ?? thread.id, path: thread.path, isResolved: thread.isResolved,
     comments: (Array.isArray(thread.comments) ? thread.comments : thread.comments?.nodes ?? [])
       .filter(comment => !comment.deleted).map(comment => ({ id: comment.node_id ?? comment.id,
-        body: comment.body, user: comment.user ?? comment.author, commit: comment.commit_id ?? comment.commit?.oid })) }))
+        body: comment.body, user: includeThreadAuthors ? (comment.user ?? comment.author) : undefined, commit: comment.commit_id ?? comment.commit?.oid })) }))
     .sort((left, right) => String(left.id).localeCompare(String(right.id)));
   return createHash("sha256").update(JSON.stringify({ head, headRef: snapshot.pr?.head?.ref, headRepository: snapshot.pr?.head?.repo?.full_name,
     draft: snapshot.pr?.draft, title: snapshot.pr?.title, body: snapshot.pr?.body,
@@ -214,9 +218,12 @@ export function mergeReviewEvidenceKey(snapshot: Snapshot, policy: FeedbackPolic
     reviewComments: feedback(snapshot.reviewComments, policy), threads, failures })).digest("hex");
 }
 
-/** Whether a stored evidence key covers this snapshot, including a key stored with the base commit. */
+/** Whether a stored evidence key covers this snapshot, including keys with the base commit or without thread authors. */
 export function matchesMergeReviewEvidence(key: unknown, snapshot: Snapshot, policy: FeedbackPolicy = {}): boolean {
-  return hasRuntimeType(key, "string") && (key === mergeReviewEvidenceKey(snapshot, policy) || key === mergeReviewEvidenceKey(snapshot, policy, true));
+  return hasRuntimeType(key, "string") && (
+    key === mergeReviewEvidenceKey(snapshot, policy) || key === mergeReviewEvidenceKey(snapshot, policy, true)
+    || key === reviewEvidenceKey(snapshot, policy, false, false) || key === reviewEvidenceKey(snapshot, policy, true, false)
+  );
 }
 
 /**

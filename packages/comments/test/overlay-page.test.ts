@@ -78,10 +78,12 @@ afterEach(() => {
   getSelection()?.removeAllRanges()
 })
 
+const editing = () => tools.bar.shadowRoot!.querySelector('[data-action="stop-editing"][aria-pressed="true"]') !== null
+
 async function startEdit() {
   const title = document.querySelector("h1")!
-  await vi.waitFor(() => expect(tool(tools.bar, "Edit text (E)")).not.toBeNull())
-  if (tool(tools.bar, "Edit text (E)")!.getAttribute("aria-pressed") !== "true") tool(tools.bar, "Edit text (E)")!.click()
+  await vi.waitFor(() => expect(tool(tools.bar, "Edit text")).not.toBeNull())
+  if (!editing()) tool(tools.bar, "Edit text")!.click()
   title.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 10, clientY: 10 }))
   await vi.waitFor(() => expect(title.textContent).toBe("Unpublished"))
   return title
@@ -180,12 +182,12 @@ describe("the Comments overlay on a page", () => {
     press(document.body, "c")
     held.resolve()
     await vi.waitFor(() => expect(commentsButton(tools.bar)!.getAttribute("aria-pressed")).toBe("true"))
-    expect(tool(tools.bar, "Edit text (E)")!.getAttribute("aria-pressed")).toBe("false")
+    expect(editing()).toBe(false)
   })
 
   it("keeps edit mode when edit mode, pressed after comment mode while the new page loads, came last", async () => {
     await open()
-    await vi.waitFor(() => expect(tool(tools.bar, "Edit text (E)")).not.toBeNull())
+    await vi.waitFor(() => expect(tool(tools.bar, "Edit text")).not.toBeNull())
     const session = vi.mocked(api.session).getMockImplementation()!
     const held = deferred<void>()
     vi.mocked(api.session).mockImplementation(async (next) => {
@@ -195,17 +197,17 @@ describe("the Comments overlay on a page", () => {
     history.pushState(null, "", "/next")
     await vi.waitFor(() => expect(vi.mocked(api.session)).toHaveBeenCalledWith("/next"))
     press(document.body, "c")
-    tool(tools.bar, "Edit text (E)")!.click()
+    tool(tools.bar, "Edit text")!.click()
     held.resolve()
     await vi.waitFor(() => expect(shadow.querySelector("[data-slot='comment-layer']")).not.toBeNull())
     await new Promise(resolve => setTimeout(resolve, 0))
-    expect(tool(tools.bar, "Edit text (E)")!.getAttribute("aria-pressed")).toBe("true")
+    expect(editing()).toBe(true)
     expect(commentsButton(tools.bar)!.getAttribute("aria-pressed")).toBe("false")
   })
 
   it("ends edit mode on Esc while the new page loads", async () => {
     await open()
-    await vi.waitFor(() => expect(tool(tools.bar, "Edit text (E)")).not.toBeNull())
+    await vi.waitFor(() => expect(tool(tools.bar, "Edit text")).not.toBeNull())
     const session = vi.mocked(api.session).getMockImplementation()!
     const held = deferred<void>()
     vi.mocked(api.session).mockImplementation(async (next) => {
@@ -214,14 +216,14 @@ describe("the Comments overlay on a page", () => {
     })
     history.pushState(null, "", "/next")
     await vi.waitFor(() => expect(vi.mocked(api.session)).toHaveBeenCalledWith("/next"))
-    tool(tools.bar, "Edit text (E)")!.click()
-    await vi.waitFor(() => expect(tool(tools.bar, "Edit text (E)")!.getAttribute("aria-pressed")).toBe("true"))
+    tool(tools.bar, "Edit text")!.click()
+    await vi.waitFor(() => expect(editing()).toBe(true))
     press(document.body, "Escape")
-    await vi.waitFor(() => expect(tool(tools.bar, "Edit text (E)")!.getAttribute("aria-pressed")).toBe("false"))
+    await vi.waitFor(() => expect(editing()).toBe(false))
     held.resolve()
     await vi.waitFor(() => expect(shadow.querySelector("[data-slot='comment-layer']")).not.toBeNull())
     await new Promise(resolve => setTimeout(resolve, 0))
-    expect(tool(tools.bar, "Edit text (E)")!.getAttribute("aria-pressed")).toBe("false")
+    expect(editing()).toBe(false)
   })
 
   it.each([["another subject", false], ["the same subject", true]])("opens the composer on text selected while a page of %s loads", async (_, shared) => {
@@ -262,7 +264,7 @@ describe("the Comments overlay on a page", () => {
     document.body.append(second)
     const pending = deferred<Awaited<ReturnType<typeof api.field>>>()
     vi.mocked(api.field).mockImplementationOnce(() => pending.promise)
-    tool(tools.bar, "Edit text (E)")!.click()
+    tool(tools.bar, "Edit text")!.click()
     first.dispatchEvent(new MouseEvent("click", { bubbles: true }))
     await vi.waitFor(() => expect(api.field).toHaveBeenCalledTimes(1))
     Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [second] })
@@ -281,7 +283,7 @@ describe("the Comments overlay on a page", () => {
     const title = document.querySelector("h1")!
     const pending = deferred<Awaited<ReturnType<typeof api.field>>>()
     vi.mocked(api.field).mockImplementationOnce(() => pending.promise)
-    tool(tools.bar, "Edit text (E)")!.click()
+    tool(tools.bar, "Edit text")!.click()
     title.dispatchEvent(new MouseEvent("click", { bubbles: true }))
     await vi.waitFor(() => expect(api.field).toHaveBeenCalledOnce())
     if (action === "teardown") overlay.remove()
@@ -329,7 +331,7 @@ describe("the Comments overlay on a page", () => {
   it.each(["comment", "edit"])("restores %s styling after an Astro root, head, and body swap", async (mode) => {
     await open()
     const button = await vi.waitFor(() => {
-      const found = tool(tools.bar, mode === "comment" ? "Comment on the page (C)" : "Edit text (E)")
+      const found = tool(tools.bar, mode === "comment" ? "Comment on the page (C)" : "Edit text")
       expect(found).not.toBeNull()
       return found!
     })
@@ -430,8 +432,8 @@ describe("the Comments overlay on a page", () => {
   it("names the hosted Console for a field that is not plain text, and opens no page tool", async () => {
     vi.mocked(api.field).mockResolvedValue([undefined, { field: "settings#title", value: null, editable: false, digest: "draft", collection: "settings", id: "home/hero" }])
     await open()
-    await vi.waitFor(() => expect(tool(tools.bar, "Edit text (E)")).not.toBeNull())
-    tool(tools.bar, "Edit text (E)")!.click()
+    await vi.waitFor(() => expect(tool(tools.bar, "Edit text")).not.toBeNull())
+    tool(tools.bar, "Edit text")!.click()
     document.querySelector("h1")!.dispatchEvent(new MouseEvent("click", { bubbles: true }))
     await vi.waitFor(() => expect(shadow.querySelector(".toast")?.textContent).toContain("Edit it in the Console."))
     expect(shadow.querySelector(".toast a")).toBeNull()
@@ -454,7 +456,7 @@ describe("the Comments overlay on a page", () => {
     tools = pageTools()
     ;({ shadow } = await startOverlay(tools))
     await vi.waitFor(() => expect(commentsButton(tools.bar)).not.toBeNull())
-    expect(tool(tools.bar, "Edit text (E)")).toBeNull()
+    expect(tool(tools.bar, "Edit text")).toBeNull()
     expect(tool(tools.bar, "Comment on the page (C)")).toBeNull()
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "e", bubbles: true }))
     expect(document.documentElement.classList.contains("vitehub-edit-mode")).toBe(false)
