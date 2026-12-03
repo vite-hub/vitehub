@@ -213,6 +213,7 @@ const config: KnipConfiguration = {
     ".": {
       entry: [
         "scripts/*.mjs",
+        "scripts/bench/*.mjs",
         "scripts/bench-vercel-runtime-packages/*.mjs",
         "scripts/lint/delete-comments.mjs",
         "scripts/lint/update-comment-baseline.mjs",
