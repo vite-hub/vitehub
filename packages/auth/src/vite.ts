@@ -10,10 +10,10 @@ import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 
 import { assertNoCachedAccessRoutes } from "./access-route-cache.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
-import { resolveAuthViteConfig, usesAuthDatabase } from "./config.ts"
+import { readAuthClientSources, resolveAuthViteConfig, usesAuthDatabase } from "./config.ts"
 import { authDeploymentEnv } from "./deployment-env.ts"
 import { authMemoryDatabaseError } from "./database-options.ts"
-import { authAbilitiesCandidates, discoverAuthClient, discoverAuthDefinitions } from "./discovery.ts"
+import { authAbilitiesCandidates, discoverAuthClient, discoverAuthClientExtensions, discoverAuthDefinitions } from "./discovery.ts"
 import { resetAuth } from "./runtime-state.ts"
 import { authTableNames } from "./table-names.ts"
 import { readAuthExistingTables } from "./existing-tables.ts"
@@ -27,6 +27,7 @@ import type { Plugin, ResolvedConfig, UserConfig } from "vite"
 import type { AuthExistingTables } from "./existing-tables.ts"
 import type { AuthSchemaOptions } from "./table-specs.ts"
 import type {
+  AuthSourceSummary,
   AuthOptions,
   ResolvedAuthViteConfig,
 } from "./types.ts"
@@ -131,14 +132,30 @@ async function readTargetDatabase(context: AuthDatabaseContributionContext, data
 }
 
 interface AuthInspectionOptions {
+  client?: readonly AuthSourceSummary[]
+  config?: ResolvedAuthViteConfig
   projectRoot: string
   rootDir: string
   serverDirs?: string[]
 }
 
-/** Lists the Auth Definition as a serializable inspection summary. */
+/** Lists each file of the resolved source list, with the plugins and fields it adds, as serializable inspection summaries. */
 function inspectAuthDefinitions(options: AuthInspectionOptions): ViteHubDefinitionSummary[] {
-  return summarizeDefinitions(options.projectRoot, discoverAuthDefinitions(options.rootDir, { serverDirs: options.serverDirs }), "server-auth")
+  if (!options.config) return summarizeDefinitions(options.projectRoot, discoverAuthDefinitions(options.rootDir, { serverDirs: options.serverDirs }), "server-auth")
+  const summary = (source: AuthSourceSummary, kind: string): ViteHubDefinitionSummary => ({
+    fields: [
+      ...source.plugins.length ? [{ label: "Plugins", value: source.plugins.join(", ") }] : [],
+      ...source.fields.length ? [{ label: "Fields", value: source.fields.join(", ") }] : [],
+    ],
+    file: source.name,
+    name: "default",
+    source: kind,
+  })
+  const { definition, sources } = options.config
+  return [
+    ...sources.map((source, index) => summary(source, index ? "server-auth-extend" : definition.source)),
+    ...(options.client ?? []).map(source => summary(source, /\.extend\.[cm]?[jt]s$/.test(source.file) ? "auth-client-extend" : "auth-client")),
+  ]
 }
 
 export function createAuthNitroConfig(plugin: AuthVitePlugin, options: {
@@ -169,8 +186,16 @@ function renderAuthDefinitionModule(config: ResolvedAuthViteConfig | undefined, 
     return "export const definition = undefined\nexport const getAuthApp = () => undefined\nexport default definition\n"
   }
   const runtimeServer = JSON.stringify(options.runtimeServer ?? privateAuthImport(options.importBase ?? authPackageName, "runtime/server"))
+  const [source, ...extensions] = config.sources
   return [
-    `import definition from ${JSON.stringify(config.definition.handler)}`,
+    ...extensions.length
+      ? [
+          `import authDefinition from ${JSON.stringify(config.definition.handler)}`,
+          ...extensions.map((extension, index) => `import extension${index} from ${JSON.stringify(extension.file)}`),
+          `import { applyAuthExtensions } from ${runtimeServer}`,
+          `const definition = applyAuthExtensions(authDefinition, ${JSON.stringify(source?.name)}, [${extensions.map((extension, index) => `{ file: ${JSON.stringify(extension.name)}, extension: extension${index} }`).join(", ")}])`,
+        ]
+      : [`import definition from ${JSON.stringify(config.definition.handler)}`],
     options.testMode ? "export const getAuthApp = () => undefined" : 'export { useNitroApp as getAuthApp } from "nitro/app"',
     // The Auth server module imports this module, so the Env resolver is set before the first Auth instance.
     ...(options.serverEnv
@@ -254,15 +279,33 @@ function authServerTypesPath(root: string): string {
   return resolve(root, ".vitehub", "types", "auth-server.d.ts")
 }
 
-function renderAuthAmbientTypes(options: { abilities?: string, client?: string, definition?: string, importBase?: string, serverEnv: boolean } = { serverEnv: false }): string {
+function renderAuthClientModule(client: string | undefined, extensions: readonly AuthSourceSummary[]): string {
+  return [
+    client ? `import options from ${JSON.stringify(client)}` : "const options = undefined",
+    ...extensions.map((extension, index) => `import extension${index} from ${JSON.stringify(extension.file)}`),
+    "export default options",
+    `export const extensions = [${extensions.map((extension, index) => `{ file: ${JSON.stringify(extension.name)}, extension: extension${index} }`).join(", ")}]`,
+    "",
+  ].join("\n")
+}
+
+function renderAuthAmbientTypes(options: { abilities?: string, client?: string, clientExtensions?: string[], definition?: string, extensions?: string[], importBase?: string, serverEnv: boolean } = { serverEnv: false }): string {
+  const importBase = options.importBase ?? authPackageName
+  const defaultOf = (file: string) => `typeof import(${JSON.stringify(file)}).default`
+  const definition = options.definition && (options.extensions?.length
+    ? `import(${JSON.stringify(importBase)}).ExtendedAuthDefinition<${defaultOf(options.definition)}, [${options.extensions.map(defaultOf).join(", ")}]>`
+    : defaultOf(options.definition))
+  const client = options.clientExtensions?.length
+    ? `import(${JSON.stringify(`${importBase}/vue`)}).ExtendedAuthClientOptions<${options.client ? defaultOf(options.client) : "{}"}, [${options.clientExtensions.map(defaultOf).join(", ")}]>`
+    : options.client && defaultOf(options.client)
   const entries = [
-    ...options.definition ? [`definition: typeof import(${JSON.stringify(options.definition)}).default`] : [],
+    ...definition ? [`definition: ${definition}`] : [],
     ...options.abilities ? [`abilities: typeof import(${JSON.stringify(options.abilities)}).default`] : [],
-    ...options.client ? [`client: typeof import(${JSON.stringify(options.client)}).default`] : [],
+    ...client ? [`client: ${client}`] : [],
   ]
   const registry = entries.length ? [`interface AuthRegistry { ${entries.join("; ")} }`] : []
-  if (options.definition) {
-    const session = `Pick<import(${JSON.stringify(options.importBase ?? authPackageName)}).AuthAuthorization<{ definition: typeof import(${JSON.stringify(options.definition)}).default }>, "user" | "session">`
+  if (definition) {
+    const session = `Pick<import(${JSON.stringify(importBase)}).AuthAuthorization<{ definition: ${definition} }>, "user" | "session">`
     registry.push(`interface AuthRegistry { sessionResult: ${session} }`)
   }
   // The ServerEnv import makes this file a module, so its global names need `declare global`.
@@ -303,13 +346,16 @@ function renderAuthServerTypes(importBase: string = authPackageName): string {
   ].join("\n")
 }
 
-async function refreshAuthGeneratedFiles(root: string, config?: ResolvedAuthViteConfig, options: { client?: string, importBase?: string, serverEnv?: boolean } = {}): Promise<void> {
+async function refreshAuthGeneratedFiles(root: string, config?: ResolvedAuthViteConfig, options: { client?: string, clientExtensions?: readonly AuthSourceSummary[], importBase?: string, serverEnv?: boolean } = {}): Promise<void> {
+  const typeImport = (file: string) => typeImportSpecifier(dirname(authAmbientTypesPath(root)), file)
   await Promise.all([
     writeFileIfChanged(resolve(root, generatedAuthAccessMiddlewareHandler), renderAuthAccessMiddlewareHandler(config, options.importBase)),
     writeFileIfChanged(authAmbientTypesPath(root), renderAuthAmbientTypes({
-      abilities: config?.abilities && typeImportSpecifier(dirname(authAmbientTypesPath(root)), config.abilities),
-      client: options.client && typeImportSpecifier(dirname(authAmbientTypesPath(root)), options.client),
-      definition: config && typeImportSpecifier(dirname(authAmbientTypesPath(root)), config.definition.handler),
+      abilities: config?.abilities && typeImport(config.abilities),
+      client: options.client && typeImport(options.client),
+      clientExtensions: options.clientExtensions?.map(extension => typeImport(extension.file)),
+      definition: config && typeImport(config.definition.handler),
+      extensions: config?.sources.slice(1).map(extension => typeImport(extension.file)),
       importBase: options.importBase,
       serverEnv: Boolean(options.serverEnv),
     })),
@@ -414,6 +460,8 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
   let runtimeConfig: ResolvedAuthViteConfig | undefined
   // The app's `auth.client.ts`, which the default Vue client loads with Better Auth.
   let clientFile: string | undefined
+  let clientSources: AuthSourceSummary[] = []
+  const clientExtensions = () => clientSources.filter(source => source.file !== clientFile)
   let serverDirs: string[] | undefined
   let serverEnv = false
 
@@ -479,7 +527,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
             label: "Auth",
             list: () => {
               const rootDir = resolve(resolved?.root ?? process.cwd())
-              return inspectAuthDefinitions({ projectRoot: resolveViteHubProjectRoot(rootDir), rootDir, serverDirs })
+              return inspectAuthDefinitions({ client: clientSources, config: runtimeConfig, projectRoot: resolveViteHubProjectRoot(rootDir), rootDir, serverDirs })
             },
           }],
         }
@@ -529,8 +577,10 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       resolved = config
       serverEnv = hasServerEnvIntegration(config)
       const runtimeConfig = refreshRuntimeConfig()
+      const projectRoot = resolveViteHubProjectRoot(config.root)
       clientFile = options === false ? undefined : discoverAuthClient(config.root, { serverDirs })
-      await refreshAuthGeneratedFiles(resolveViteHubProjectRoot(config.root), runtimeConfig, { client: clientFile, importBase, serverEnv })
+      clientSources = options === false ? [] : readAuthClientSources(clientFile, discoverAuthClientExtensions(config.root, { serverDirs }), projectRoot)
+      await refreshAuthGeneratedFiles(projectRoot, runtimeConfig, { client: clientFile, clientExtensions: clientExtensions(), importBase, serverEnv })
     },
     configureServer(server) {
       const root = server.config.root
@@ -546,7 +596,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
         if (!candidates.has(resolve(file))) return
         refresh = refresh.then(async () => {
           const config = refreshRuntimeConfig()
-          await refreshAuthGeneratedFiles(projectRoot, config, { client: clientFile, importBase, serverEnv })
+          await refreshAuthGeneratedFiles(projectRoot, config, { client: clientFile, clientExtensions: clientExtensions(), importBase, serverEnv })
           for (const environment of Object.values(server.environments)) {
             for (const id of [RESOLVED_AUTH_ABILITIES_ID, RESOLVED_AUTH_DEFINITION_ID, RESOLVED_AUTH_SERVER_ID]) {
               const module = environment.moduleGraph.getModuleById(id)
@@ -570,12 +620,12 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
     async handleHotUpdate(context) {
       const changed = context.file.replace(/\\/g, "/")
       const authDefinition = runtimeConfig?.definition.handler.replace(/\\/g, "/")
-      if (changed !== authDefinition && !/\/?server\.auth\.(?:c|m)?[jt]s$/i.test(changed) && !/\/server\/auth\.(?:c|m)?[jt]s$/i.test(changed)) {
+      if (changed !== authDefinition && !/\/?server\.auth\.(?:c|m)?[jt]s$/i.test(changed) && !/\/server\/auth(?:\.extend)?\.(?:c|m)?[jt]s$/i.test(changed)) {
         return
       }
 
       const config = refreshRuntimeConfig()
-      await refreshAuthGeneratedFiles(resolveViteHubProjectRoot(context.server.config.root), config, { client: clientFile, importBase, serverEnv })
+      await refreshAuthGeneratedFiles(resolveViteHubProjectRoot(context.server.config.root), config, { client: clientFile, clientExtensions: clientExtensions(), importBase, serverEnv })
       for (const id of [RESOLVED_AUTH_ABILITIES_ID, RESOLVED_AUTH_DEFINITION_ID, RESOLVED_AUTH_SERVER_ID]) {
         const module = context.server.moduleGraph.getModuleById(id)
         if (module) context.server.moduleGraph.invalidateModule(module)
@@ -585,7 +635,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       filter: { id: /^#vitehub\/auth\/(?:abilities|client|definition|server)$/ },
       handler(id) {
         if (id === AUTH_ABILITIES_ID) return RESOLVED_AUTH_ABILITIES_ID
-        if (id === AUTH_CLIENT_ID) return clientFile ?? RESOLVED_AUTH_CLIENT_ID
+        if (id === AUTH_CLIENT_ID) return clientExtensions().length ? RESOLVED_AUTH_CLIENT_ID : clientFile ?? RESOLVED_AUTH_CLIENT_ID
         if (id === AUTH_DEFINITION_ID) return RESOLVED_AUTH_DEFINITION_ID
         if (id === AUTH_SERVER_ID) return RESOLVED_AUTH_SERVER_ID
       },
@@ -594,7 +644,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       filter: { id: /^\0(?:virtual:vitehub\/auth\/(?:abilities|client)|#vitehub\/auth\/(?:definition|server))$/ },
       handler(id) {
         if (id === RESOLVED_AUTH_ABILITIES_ID) return renderAuthAbilitiesModule(runtimeConfig)
-        if (id === RESOLVED_AUTH_CLIENT_ID) return "export default undefined\n"
+        if (id === RESOLVED_AUTH_CLIENT_ID) return clientExtensions().length ? renderAuthClientModule(clientFile, clientExtensions()) : "export default undefined\n"
         if (id === RESOLVED_AUTH_DEFINITION_ID) return renderAuthDefinitionModule(runtimeConfig, { importBase, serverEnv, testMode: resolved?.mode === "test" })
         if (id === RESOLVED_AUTH_SERVER_ID) return renderAuthServerModule({ importBase })
       },

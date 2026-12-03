@@ -438,6 +438,52 @@ describe("hubAuth", () => {
     expect(ambientTypes).toContain("interface AuthRegistry { definition: typeof import(\"../../server/auth.js\").default; client: typeof import(\"../../app/auth.client.js\").default }")
   })
 
+  it("feeds the parts of a Nuxt layer to the runtime, the types, the client, and inspection", async () => {
+    const root = await createTempProject()
+    const appRoot = join(root, "app")
+    const layer = join(root, "layers/payments")
+    await writeFile(join(root, "package.json"), "{}")
+    const definition = await writeAuth(root)
+    const write = async (file: string, source: string) => {
+      await mkdir(dirname(file), { recursive: true })
+      await writeFile(file, source)
+      return file
+    }
+    const extension = await write(join(layer, "server/auth.extend.ts"), "import { extendAuth } from '@vite-hub/auth'\nexport default extendAuth({ plugins: [{ id: 'billing', schema: { user: { fields: { polarCustomerId: { type: 'string', required: false } } } } }] })\n")
+    const clientExtension = await write(join(layer, "app/auth.client.extend.ts"), "import { extendAuthClient } from '@vite-hub/auth/vue'\nexport default extendAuthClient({ plugins: [billingClient()] })\n")
+    await mkdir(appRoot)
+
+    const plugin = hubAuth()
+    ;(plugin.config as (config: object) => unknown)({ root: appRoot, [VITEHUB_SERVER_DIRS]: [join(root, "server"), join(layer, "server")] })
+    await resolvePluginConfig(plugin, appRoot)
+    const load = (id: string) => (plugin.load as { handler: (id: string) => string | undefined }).handler(id)
+
+    expect(load(`\0${AUTH_DEFINITION_ID}`)).toContain([
+      `import authDefinition from ${JSON.stringify(definition)}`,
+      `import extension0 from ${JSON.stringify(extension)}`,
+      `import { applyAuthExtensions } from "@vite-hub/auth/runtime/server"`,
+      `const definition = applyAuthExtensions(authDefinition, "server/auth.ts", [{ file: "layers/payments/server/auth.extend.ts", extension: extension0 }])`,
+    ].join("\n"))
+    expect(resolveAuthModule(plugin, AUTH_CLIENT_ID)).toBe(RESOLVED_AUTH_CLIENT_ID)
+    expect(load(RESOLVED_AUTH_CLIENT_ID)).toBe([
+      "const options = undefined",
+      `import extension0 from ${JSON.stringify(clientExtension)}`,
+      "export default options",
+      `export const extensions = [{ file: "layers/payments/app/auth.client.extend.ts", extension: extension0 }]`,
+      "",
+    ].join("\n"))
+    const extended = `import("@vite-hub/auth").ExtendedAuthDefinition<typeof import("../../server/auth.js").default, [typeof import("../../layers/payments/server/auth.extend.js").default]>`
+    const ambientTypes = await readFile(join(root, ".vitehub", "types", "auth.d.ts"), "utf8")
+    expect(ambientTypes).toContain(`interface AuthRegistry { definition: ${extended}; client: import("@vite-hub/auth/vue").ExtendedAuthClientOptions<{}, [typeof import("../../layers/payments/app/auth.client.extend.js").default]> }`)
+    expect(ambientTypes).toContain(`AuthAuthorization<{ definition: ${extended} }>`)
+    const inspect = plugin.vitehub?.inspect
+    expect(typeof inspect === "function" && (await inspect())?.definitions?.[0]?.list()).toEqual([
+      { fields: [], file: "server/auth.ts", name: "default", source: "server-auth" },
+      { fields: [{ label: "Plugins", value: "billing" }, { label: "Fields", value: "user.polarCustomerId" }], file: "layers/payments/server/auth.extend.ts", name: "default", source: "server-auth-extend" },
+      { fields: [{ label: "Plugins", value: "billingClient()" }], file: "layers/payments/app/auth.client.extend.ts", name: "default", source: "auth-client-extend" },
+    ])
+  })
+
   it("keeps the Vue client out of dependency prebundling when the app has auth.client.ts", async () => {
     const root = await createTempProject()
     await writeAuth(root)

@@ -251,6 +251,18 @@ export interface AuthDefinition<TOptions extends AuthDefinitionInput = AuthDefin
   options: TOptions
 }
 
+/** One file of the resolved source list, with what it adds. `vitehub inspect definitions` lists them. */
+export interface AuthSourceSummary {
+  /** The absolute path of the file. */
+  file: string
+  /** The path from the project root, which diagnostics and `vitehub inspect definitions` show. */
+  name: string
+  /** The entries of `plugins` as the file writes them, without arguments, such as `admin()`. */
+  plugins: string[]
+  /** The fields that the file declares, as `model.field`. */
+  fields: string[]
+}
+
 export interface DiscoveredAuthDefinition {
   handler: string
   name: "default"
@@ -291,6 +303,11 @@ export interface ResolvedAuthViteConfig {
   /** `true` when the static Definition sets no `database` or `preset`, so only a development server can run it. */
   implicitMemory?: true
   definition: DiscoveredAuthDefinition
+  /**
+   * The resolved source list: the Auth Definition first, then each `server/auth.extend.ts` in merge order, with the
+   * plugins and fields that the file adds.
+   */
+  sources: AuthSourceSummary[]
   rootDir: string
   route: false | string
 }
