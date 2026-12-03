@@ -1,0 +1,176 @@
+/**
+ * One process-wide view of the application source files that discovery reads. Every primitive walks the same server
+ * folders and reads the same Definition files, often many times while the dev server starts. This module walks a
+ * folder and reads a file once, and checks a cheap `stat` before it gives back a stored result.
+ *
+ * A stored result is trusted only while the `stat` of the folder or file does not change, and only when its last
+ * change is older than `racyWindowMs` from when the result was stored. A newer change can share its timestamp with a
+ * later write, so such a result is read again (as Git does for its index).
+ */
+import type { BigIntStats, Dirent } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+
+import { resolve } from "pathe"
+
+const ignoredDirs = new Set(["node_modules", "dist", ".output", ".nuxt", ".vercel", ".git", ".vitehub"])
+const racyWindowNs = 2_000_000_000n
+
+interface SourceFileEntry {
+  readonly hidden: boolean
+  readonly name: string
+  readonly path: string
+}
+
+interface TreeEntry {
+  readonly directories: ReadonlyMap<string, string>
+  readonly files: readonly SourceFileEntry[]
+}
+
+interface TextEntry {
+  readonly signature: string
+  readonly text: string
+  readonly trusted: boolean
+}
+
+interface DerivedEntry {
+  readonly source: string
+  readonly value: unknown
+}
+
+interface SourceFilesStore {
+  readonly derived: Map<string, readonly DerivedEntry[]>
+  readonly texts: Map<string, TextEntry>
+  readonly trees: Map<string, TreeEntry>
+}
+
+const storeKey = Symbol.for("vite-hub.source-files.v1")
+
+function store(): SourceFilesStore {
+  const existing: unknown = Reflect.get(globalThis, storeKey)
+  if (isStore(existing)) return existing
+  const created: SourceFilesStore = { derived: new Map(), texts: new Map(), trees: new Map() }
+  Reflect.set(globalThis, storeKey, created)
+  return created
+}
+
+function isStore(value: unknown): value is SourceFilesStore {
+  return typeof value === "object" && value !== null && "texts" in value && "trees" in value && "derived" in value
+}
+
+function errorCode(error: unknown): unknown {
+  return typeof error === "object" && error !== null && "code" in error ? error.code : undefined
+}
+
+function statOrMissing(path: string): BigIntStats | undefined {
+  try {
+    return statSync(path, { bigint: true })
+  }
+  catch (error) {
+    if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") return
+    throw error
+  }
+}
+
+function signature(stats: BigIntStats): string {
+  return `${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`
+}
+
+function isSettled(stats: BigIntStats): boolean {
+  const changed = stats.mtimeNs > stats.ctimeNs ? stats.mtimeNs : stats.ctimeNs
+  return BigInt(Date.now()) * 1_000_000n - changed > racyWindowNs
+}
+
+function readDirEntries(root: string): Dirent[] {
+  try {
+    return readdirSync(root, { withFileTypes: true })
+  }
+  catch (error) {
+    if (errorCode(error) === "ENOENT") return []
+    throw error
+  }
+}
+
+function walkTree(root: string, directories: Map<string, string>, files: SourceFileEntry[]): boolean {
+  const before = statOrMissing(root)
+  const entries = readDirEntries(root)
+  let trusted = before !== undefined && isSettled(before)
+  if (before) directories.set(root, signature(before))
+  for (const entry of entries) {
+    const path = resolve(root, entry.name)
+    if (entry.isDirectory() && !entry.isSymbolicLink()) {
+      if (entry.name.startsWith(".") || ignoredDirs.has(entry.name) || existsSync(resolve(path, ".git"))) continue
+      if (!walkTree(path, directories, files)) trusted = false
+      continue
+    }
+    if (entry.isFile()) files.push({ hidden: entry.name.startsWith("."), name: entry.name, path })
+  }
+  return trusted
+}
+
+function isCurrent(tree: TreeEntry): boolean {
+  for (const [directory, stored] of tree.directories) {
+    const stats = statOrMissing(directory)
+    if (!stats || signature(stats) !== stored) return false
+  }
+  return true
+}
+
+function sourceTree(root: string): TreeEntry {
+  const trees = store().trees
+  const cached = trees.get(root)
+  if (cached && isCurrent(cached)) return cached
+  const directories = new Map<string, string>()
+  const files: SourceFileEntry[] = []
+  const trusted = walkTree(root, directories, files)
+  files.sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0)
+  const tree = { directories, files }
+  if (trusted) trees.set(root, tree)
+  else trees.delete(root)
+  return tree
+}
+
+/**
+ * The files below `root` whose name matches `predicate`, sorted by path. The walk skips hidden folders, Git
+ * repositories, and build output folders such as `node_modules`, `dist`, and `.vitehub`. Hidden files need
+ * `includeHidden`. Symbolic links are skipped.
+ */
+export function listSourceTreeFiles(root: string, predicate: (name: string) => boolean, options: { includeHidden?: boolean } = {}): string[] {
+  const files: string[] = []
+  for (const file of sourceTree(resolve(root)).files) {
+    if (file.hidden && !options.includeHidden) continue
+    if (predicate(file.name)) files.push(file.path)
+  }
+  return files
+}
+
+/** The UTF-8 text of a source file. A file that did not change since the last read is not read again. */
+export function readSourceText(file: string): string {
+  const path = resolve(file)
+  const texts = store().texts
+  const stats = statOrMissing(path)
+  if (!stats) return readFileSync(path, "utf8")
+  const current = signature(stats)
+  const cached = texts.get(path)
+  if (cached?.trusted && cached.signature === current) return cached.text
+  const read = readFileSync(path, "utf8")
+  const text = cached?.text === read ? cached.text : read
+  texts.set(path, { signature: current, text, trusted: isSettled(stats) })
+  return text
+}
+
+/**
+ * A value that `compute` derives from the text of a source file, such as its syntax tree. The value is computed again
+ * only when the text changes. `kind` separates the values of different callers for one file. The last two texts of a
+ * file are kept, because some callers read both the file and its transformed code.
+ */
+export function deriveFromSource<T>(kind: string, file: string, source: string, compute: () => T): T {
+  const derived = store().derived
+  const key = `${kind}\0${file}`
+  const entries = derived.get(key) ?? []
+  const cached = entries.find(entry => entry.source === source)
+  // SAFETY: `kind` names one `compute` result type, so a stored value for this key was produced by the same caller.
+  if (cached) return cached.value as T
+  const value = compute()
+  derived.set(key, [{ source, value }, ...entries.slice(0, 1)])
+  return value
+}
