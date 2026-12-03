@@ -42,6 +42,7 @@ async function createProject(dialect: "postgresql" | "sqlite", io: DbCliIo = {})
   const credentials = dialect === "sqlite" ? `dbCredentials: { url: 'file:${sqliteFile}' }` : `driver: 'pglite', dbCredentials: { url: '${pgliteDir}' }`
   await writeFile(join(rootDir, "drizzle.config.ts"), `export default { dialect: '${dialect}', out: './migrations', schema: './schema.ts', ${credentials} }\n`)
   await writeFile(join(rootDir, "schema.ts"), schemas[dialect])
+  await writeFile(join(rootDir, "database.ts"), "import { notes } from './schema.ts'\nexport default { schema: { notes } }\n")
   const database = {
     dialect,
     migrationsDir: join(rootDir, "migrations"),
@@ -52,9 +53,11 @@ async function createProject(dialect: "postgresql" | "sqlite", io: DbCliIo = {})
   const contributor = createDbCliContributor(undefined, () => ({
     databaseNames: Object.keys(databases),
     databases,
+    definitions: [{ name: "default", schemaSources: [{ handler: join(rootDir, "database.ts") }] }],
     generatedDrizzleConfigFile: join(rootDir, "drizzle.config.ts"),
     generatedDrizzleConfigFilesByDatabase: Object.fromEntries(Object.keys(databases).map(name => [name, join(rootDir, "drizzle.config.ts")])),
     rootDir,
+    tableContributionsByDatabase: {},
   }) as unknown as ResolvedDBViteConfig, undefined, io)!
 
   async function run(feature: "generate" | "migrate" | "reset", args: string[] = []) {
@@ -125,6 +128,24 @@ describe.each(["sqlite", "postgresql"] as const)("vitehub database reset on %s",
     expect(await project.query("SELECT title FROM notes")).toEqual([])
   }, 120_000)
 
+  it.each([false, true])("drops nothing when the Definition declares tables and no migration exists (unrelated folder: %s)", async (unrelatedFolder) => {
+    const project = await createProject(dialect)
+    await expect(project.run("generate", ["--name", "init"])).resolves.toMatchObject({ exitCode: 0 })
+    await expect(project.run("migrate")).resolves.toMatchObject({ exitCode: 0 })
+    await project.query("INSERT INTO notes (id, title) VALUES (1, 'Groceries')")
+    await rm(project.database.migrationsDir, { recursive: true })
+    if (unrelatedFolder) {
+      const fixtures = join(project.database.migrationsDir, "fixtures")
+      await mkdir(fixtures, { recursive: true })
+      await writeFile(join(fixtures, ".gitkeep"), "")
+    }
+
+    const reset = await project.run("reset", ["--yes"])
+    expect(reset).toMatchObject({ exitCode: 1, stdout: "" })
+    expect(reset.stderr).toContain("DATABASE_MIGRATIONS_MISSING")
+    expect(await project.query("SELECT title FROM notes")).toEqual([{ title: "Groceries" }])
+  }, 120_000)
+
   it("needs --yes without a terminal", async () => {
     const project = await createProject(dialect)
     await expect(project.run("generate", ["--name", "init"])).resolves.toMatchObject({ exitCode: 0 })
@@ -191,6 +212,8 @@ describe("vitehub database reset refusals", () => {
 
   it("refuses a remote database without --remote, and the deployed D1 database of a binding", async () => {
     const project = await createProject("sqlite")
+    await mkdir(join(project.database.migrationsDir, "20260101000000_init"), { recursive: true })
+    await writeFile(join(project.database.migrationsDir, "20260101000000_init/migration.sql"), "CREATE TABLE notes (id integer PRIMARY KEY, title text);\n")
     Object.assign(project.database, { connection: { url: "libsql://db.example.turso.io" } })
     const remote = await project.run("reset", ["--yes"])
     expect(remote.exitCode).toBe(1)
