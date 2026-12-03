@@ -106,7 +106,6 @@ describe("Channel Driver", () => {
     })
 
     const [{ agent: channelAgent }] = channelDriverAgents(agent)
-    // SAFETY: Agent Definitions hold their settings in this private field.
     const settings = (channelAgent as { __vitehubAgentSettings: { driver: Record<string, unknown> } }).__vitehubAgentSettings
     expect(settings.driver).toMatchObject({ instructions: "Answer in one line.", kind: "claude-code", model: "claude-opus-5-5" })
     expect(createAgentInspectionMetadata(agent).config).toMatchObject({

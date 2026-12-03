@@ -29,12 +29,10 @@ async function setup(debounce: unknown) {
         triggers: {
           webhook: {
             invoke: (_context, input) => {
-              // SAFETY: The GitHub Channel supplies the delivery header as github.deliveryId.
               const deliveryId = (input as { github: { deliveryId: string } }).github.deliveryId
               return {
                 input: { prompt: "check" },
                 run: { runId: deliveryId },
-                // SAFETY: Invalid debounce values are part of this test.
                 webhook: { concurrencyLimit: 1, debounce: debounce as never, deliveryId },
               }
             },
@@ -45,7 +43,6 @@ async function setup(debounce: unknown) {
     },
     driver: { run },
   })
-  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const stop = handler.resume({ agentName: "review", webhookState: state })
   cleanups.push(async () => {

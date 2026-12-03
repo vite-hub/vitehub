@@ -53,7 +53,6 @@ async function resolveWithWorkspace(capability: ReturnType<typeof mcp>, sources:
     workspaceDefinition: { ...definition, name },
   })
   const inspection = getAgentTelemetryConfiguration(context)?.value.capabilities?.find(item => item.id === "mcp")?.inspection
-  // SAFETY: mcp() publishes its inspection state as a list of server records.
   const servers = (inspection?.state as { servers: Array<Record<string, unknown>> } | undefined)?.servers ?? []
   return { resolved, skills: Object.fromEntries(servers.map(server => [server.name, server.skills])), workspace }
 }

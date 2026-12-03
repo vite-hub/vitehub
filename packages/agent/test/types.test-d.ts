@@ -44,7 +44,6 @@ describe("agent public types", () => {
   })
 
   it("preserves native Capability context inference in static capabilities", () => {
-    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
     const native = defineCapability({ id: "native" }) as AgentCapabilityDefinition<
       AgentRuntimeConfig,
       any,
@@ -270,7 +269,6 @@ describe("agent public types", () => {
 
   it("types declarative and concrete Agent models", () => {
     const descriptor = { apiKey: "token", id: "zai/glm-5v-turbo" } satisfies AgentGatewayModel
-    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
     const concrete = {} as LanguageModel
 
     defineAgent({ driver: { model: "zai/glm-5v-turbo" } })
@@ -331,10 +329,8 @@ describe("agent public types", () => {
   it("types event.message from the Agent's Channels", () => {
     const mailSchema = {
       "~standard": {
-        // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
         validate: (input: unknown) => ({ value: input as { id: string } }),
         vendor: "test",
-        // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
         version: 1 as const,
       },
     } satisfies StandardSchemaV1<unknown, { id: string }>
@@ -441,7 +437,6 @@ describe("agent public types", () => {
 
   it("types the Email capability as one explicit send grant", () => {
     const policy: EmailCapabilityToolPolicy = "require-approval"
-    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
     const options = { from: "agent@example.com", policy, recipients: ["owner@example.com"] as const } satisfies EmailCapabilityOptions
 
     expectTypeOf(email(options)).toMatchTypeOf<AgentCapabilityDefinition>()
@@ -499,10 +494,8 @@ describe("agent public types", () => {
   it("infers structured Agent output from its Standard Schema", () => {
     const schema = {
       "~standard": {
-        // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
         validate: (input: unknown) => ({ value: input as { summary: string, title: string } }),
         vendor: "test",
-        // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
         version: 1 as const,
       },
     } satisfies StandardSchemaV1<unknown, { summary: string, title: string }>
@@ -515,12 +508,9 @@ describe("agent public types", () => {
       },
       runtime: false,
     })
-    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
     const result = runAgentInline(agent, {} as AgentRuntimeContext, {})
-    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
     const rawResult = runAgentInline(agent, {} as AgentRuntimeContext, {}, { output: "raw" })
     const standaloneResult = runAgent(agent, {})
-    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
     const controlled = startAgentInvocation(agent, {} as AgentRuntimeContext, {})
 
     expectTypeOf(result).toEqualTypeOf<Promise<Response | { summary: string, title: string }>>()
@@ -555,7 +545,6 @@ describe("agent public types", () => {
     function schemaFor<TOutput, TInput = TOutput>(): StandardSchemaV1<TInput, TOutput> {
       return {
         "~standard": {
-          // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
           validate: (input: unknown) => ({ value: input as TOutput }),
           vendor: "test",
           version: 1,
@@ -587,14 +576,12 @@ describe("agent public types", () => {
       runtime: false,
     })
 
-    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
     const inline = runAgentInline(agent, {} as AgentRuntimeContext, { data: { from: "a@example.com", subject: "Hi" } })
     expectTypeOf(inline).toEqualTypeOf<Promise<Response | JevDecision | RuleDecision>>()
     const standalone = runAgent(agent, { data: { from: "a@example.com", subject: "Hi" }, prompt: "a@example.com: Hi" })
     expectTypeOf<NonNullable<Awaited<typeof standalone>[1]>["output"]>().toEqualTypeOf<JevDecision | RuleDecision | undefined>()
     // @ts-expect-error Invocation data follows the Agent data schema.
     void runAgent(agent, { data: { from: "a@example.com" } })
-    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
     void startAgentInvocation(agent, {} as AgentRuntimeContext, { data: { from: "a@example.com", subject: "Hi" } })
     // @ts-expect-error Controlled invocations use the same data type.
     void startAgentInvocation(agent, {} as AgentRuntimeContext, { data: { subject: "Hi" } })
@@ -604,7 +591,6 @@ describe("agent public types", () => {
       driver: { output: { schema: schemaFor<JevDecision>() }, run: () => "{}" },
       runtime: false,
     })
-    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
     expectTypeOf(runAgentInline(withoutIntercept, {} as AgentRuntimeContext, {})).toEqualTypeOf<Promise<Response | JevDecision>>()
     const untyped = defineAgent({ driver: { run: () => "ok" }, runtime: false })
     void runAgent(untyped, { data: { anything: true } })
@@ -704,7 +690,6 @@ describe("agent public types", () => {
       runtime: false,
       workspace: {},
     })
-    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
     expectTypeOf(runAgentInline(workspaceAgent, {} as AgentRuntimeContext, { data: { from: "a@example.com", subject: "Hi" } })).toEqualTypeOf<Promise<Response | JevDecision | RuleDecision>>()
 
     const transformedWorkspaceAgent = defineAgent({
@@ -969,7 +954,6 @@ describe("agent public types", () => {
       },
     } satisfies StandardSchemaV1
 
-    // SAFETY: This compile-time fixture never executes the model and tests only Model Driver output configuration.
     const typeOnlyModel = {} as LanguageModel
     defineAgent({
       driver: { model: typeOnlyModel, output: { maxAttempts: 2, schema } },
@@ -1085,7 +1069,6 @@ describe("agent public types", () => {
           messages: { delivery: "manual", triggerHistory: "none" },
         }),
       },
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       driver: { maxRetries: 0, model: () => ({}) as never },
     })
 
@@ -1130,10 +1113,8 @@ describe("agent public types", () => {
           input: () => ({ properties: { message: { type: "string" } }, type: "object" }),
           output: () => ({ properties: { message: { type: "string" } }, type: "object" }),
         },
-        // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
         validate: (input: unknown) => ({ value: input as { message: string } }),
         vendor: "test",
-        // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
         version: 1 as const,
       },
     } satisfies AgentToolSchema<{ message: string }>
@@ -1159,13 +1140,10 @@ describe("agent public types", () => {
 
     const validationOnlySchema = {
       "~standard": {
-        // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
         validate: (input: unknown) => ({ value: input as { message: string } }),
         vendor: "test",
-        // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
         version: 1 as const,
       },
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       type: "object" as const,
     } satisfies StandardSchemaV1<unknown, { message: string }> & { type: "object" }
 
@@ -1182,13 +1160,11 @@ describe("agent public types", () => {
   it("accepts flat Capability CLI contributions", () => {
     const inputSchema = {
       "~standard": {
-        // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
         validate: (input: unknown) => ({ value: input as { limit?: number } }),
       },
     }
     const outputSchema = {
       "~standard": {
-        // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
         validate: (input: unknown) => ({ value: input as { items: string[] } }),
       },
     }
@@ -1428,14 +1404,12 @@ describe("agent public types", () => {
         }),
         // `webChat()` types the route body and auth. `channelAdapter("http")` keeps an old `http()` Channel, untyped.
         portal: webChat({
-          // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
           adapter: () => ({}) as never,
           route: {
             admission: {
               body: {
                 "~standard": {
                   validate: (input: unknown) => ({
-                    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
                     value: input as { messages: unknown[], tenant: string },
                   }),
                 },
@@ -1452,7 +1426,6 @@ describe("agent public types", () => {
           webhooks: { path: "/api/support/chat" },
         }),
         teams: teams({
-          // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
           adapter: () => ({}) as never,
         }),
         telegram: telegram({
@@ -1467,7 +1440,6 @@ describe("agent public types", () => {
               expectTypeOf(body.messages).toEqualTypeOf<unknown>()
               expectTypeOf(event).toEqualTypeOf<unknown>()
               expectTypeOf(request).toEqualTypeOf<Request>()
-              // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
               return { meta: body.meta as Record<string, unknown> }
             },
           },
@@ -1489,7 +1461,6 @@ describe("agent public types", () => {
               body: {
                 "~standard": {
                   validate: (input: unknown) => ({
-                    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
                     value: input as { messages: unknown[], meta: { customer: string }, user: { email: string } },
                   }),
                 },
@@ -1571,7 +1542,6 @@ describe("agent public types", () => {
     type _PublicTeams = ChannelExports["teams"]
 
     // @ts-expect-error Message metadata schemas belong to Agent or Channel definitions, not the legacy chat() Capability.
-    // SAFETY: the type fixture needs only the Standard Schema type to verify this rejected legacy option.
     chat({ meta: {} as StandardSchemaV1<unknown, Record<string, unknown>> })
     // @ts-expect-error Message metadata revisions belong to Agent or Channel definitions, not the legacy chat() Capability.
     chat({ metaRevision: "v1" })
@@ -1697,7 +1667,6 @@ describe("agent public types", () => {
     interface SupportChatUser {
       email?: string
     }
-    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
     const teamsAdapter = () => ({}) as never
     const supportChat = chat({
       identity: ({ adapter, author }) => `${adapter}:${author.userId}`,
@@ -1754,7 +1723,6 @@ describe("agent public types", () => {
       { id: "support-technical", kind: "technical", meta: { audience: "technical" } },
     ]
     expectTypeOf(supportProfiles[0]?.meta?.customer).toEqualTypeOf<"acme" | undefined>()
-    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
     expectTypeOf({} as AgentRunInput<unknown, SupportInputContext>["context"]).toEqualTypeOf<SupportInputContext | undefined>()
     type ChildInvocationContext = { previewUrl: string }
     const childAgentInput: AgentRunInput<{ mode: "fast" }, ChildInvocationContext> = {
@@ -1797,7 +1765,6 @@ describe("agent public types", () => {
     type SupportAccessContract = NonNullable<typeof supportAccessCapability["__vitehubTypeContract"]>
     type SupportAccessInputContext = SupportAccessContract["inputContext"]
     expectTypeOf(supportAccessCapability.__vitehubTypeContract?.inputContext).toMatchTypeOf<SupportInputContext | undefined>()
-    // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
     expectTypeOf({} as SupportInputContext).toMatchTypeOf<SupportAccessInputContext>()
     expectTypeOf(supportAccessCapability)
       .toMatchTypeOf<AgentCapabilityDefinition<AgentRuntimeConfig, "support">>()
@@ -1851,7 +1818,6 @@ describe("agent public types", () => {
         run() {
           return "ok"
         },
-        // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
         model: {} as never
       },
       invoker: defineAgentInvoker({
@@ -1913,7 +1879,6 @@ describe("agent public types", () => {
           },
         }),
       ],
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       driver: { model: {} as never },
       // @ts-expect-error access source grants are checked against defineAgent({ workspace.sources })
       workspace: {
@@ -1924,7 +1889,6 @@ describe("agent public types", () => {
     })
 
     defineAgent({
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       capabilities: () => [
         access({
           workspace: {
@@ -1934,7 +1898,6 @@ describe("agent public types", () => {
           },
         }),
       ] as const,
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       driver: { model: {} as never },
       // @ts-expect-error callback access source grants are checked against defineAgent({ workspace.sources })
       workspace: {
@@ -1960,7 +1923,6 @@ describe("agent public types", () => {
           },
         }),
       ],
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       driver: { model: {} as never },
     })
 
@@ -1975,7 +1937,6 @@ describe("agent public types", () => {
         access({
           workspace: {
             resolve() {
-              // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
               return "technical" as const
             },
             scopes: {
@@ -1984,7 +1945,6 @@ describe("agent public types", () => {
           },
         }),
       ],
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       driver: { model: {} as never },
     })
 
@@ -2011,7 +1971,6 @@ describe("agent public types", () => {
         }),
         reviewWorkspaceBundle,
       ],
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       driver: { model: {} as never },
     })
 
@@ -2030,7 +1989,6 @@ describe("agent public types", () => {
           },
         },
       },
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       driver: { model: {} as never },
     })
 
@@ -2051,7 +2009,6 @@ describe("agent public types", () => {
           },
         },
       },
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       driver: { model: {} as never },
     })
 
@@ -2075,7 +2032,6 @@ describe("agent public types", () => {
       // @ts-expect-error Capability-contributed Workspace Sources do not own access scopes.
       workspace: { sources: {} },
       capabilities: [capabilityWithScopedSource],
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       driver: { model: {} as never },
     })
 
@@ -2125,7 +2081,6 @@ describe("agent public types", () => {
         },
       },
       capabilities: broadCapabilities,
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       driver: { model: {} as never },
     })
 
@@ -2145,7 +2100,6 @@ describe("agent public types", () => {
         },
       },
       capabilities: [widenedAccessCapability],
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       driver: { model: {} as never },
     })
 
@@ -2170,7 +2124,6 @@ describe("agent public types", () => {
         },
       },
       capabilities: [bundledAccessCapability],
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       driver: { model: {} as never },
     })
   })
@@ -2222,7 +2175,6 @@ describe("agent public types", () => {
           expectTypeOf(invoker.meta).toEqualTypeOf<Record<string, unknown> | undefined>()
         },
       },
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       driver: { model: {} as never },
       workspace: {
         sources: {
@@ -2237,7 +2189,6 @@ describe("agent public types", () => {
     const capabilityScorer: AgentScorer = hasCapabilityExtension("chat")
     const definition: AgentEvalDefinition = {
       agent: defineAgent({
-        // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
         driver: { model: {} as never },
       }),
       scenarios: [{
@@ -2247,7 +2198,6 @@ describe("agent public types", () => {
         scorers: [scorer],
       }],
       scorers: [scorer],
-      // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
       variants: [{ name: "strict", instructions: "Be strict.", model: {} as AgentModelInput }],
     }
 
@@ -2255,7 +2205,6 @@ describe("agent public types", () => {
 
     defineEval({
       agent: defineAgent({
-        // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
         driver: { model: {} as never },
       }),
       async test(t) {
@@ -2295,7 +2244,6 @@ describe("agent public types", () => {
     const agent = defineAgent<TestRuntimeConfig>({
       driver: { model: ({ runtimeConfig }: AgentRuntimeContext<TestRuntimeConfig> & { runtimeConfig: TestRuntimeConfig }) => {
           runtimeConfig.service.token.toUpperCase()
-          // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
           return {} as never
         } },
       workspace: { mode: "read" },
@@ -2317,7 +2265,6 @@ describe("agent public types", () => {
     defineEval<TestRuntimeConfig>({
       // @ts-expect-error eval agent runtime config must match the eval runtime config
       agent: defineAgent<{ other: string }>({
-        // SAFETY: This compile-time fixture intentionally supplies the exact asserted public contract.
         driver: { model: {} as never },
         workspace: { mode: "read" },
       }),
@@ -2372,7 +2319,6 @@ describe("agent public types", () => {
   it("accepts a consumer-shaped Agent Sandbox for a built-in provider Driver", () => {
     interface PullRequestContext { head: { ref: string, repo?: { full_name: string }, sha: string }, number: number }
     const pullRequestOf = (input: AgentRunInput) => {
-      // SAFETY: The fixture reads an application-owned invocation context value.
       const value = input.context?.pullRequest as PullRequestContext | undefined
       if (!value) throw new Error("missing pull request")
       return value
