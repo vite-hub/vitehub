@@ -1,6 +1,8 @@
 /**
- * The account item of the page tools pill: the picture or the initials of the person who is signed in to the app, and a
- * menu with their name, their email, how they signed in, and a way to sign out of this app only.
+ * The menu of the page tools pill: the "More" button at the end of the bar. It holds what a person needs seldom, so the
+ * bar keeps only each tool's main action. The menu shows the person who is signed in to the app, with their name and
+ * their email, then the items that each tool adds, such as Highlight of Comments, then a way to sign out of this app
+ * only. Without a signed-in person and without items, the button does not show.
  *
  * The menu is an auto popover that the button opens with `popovertarget`, so it shows in the top layer (the pill's bar
  * clips everything inside it), and the browser closes it on Escape and on a press outside. It is a menu button of
@@ -19,19 +21,34 @@ import { viteHubPageToolsLinkParams, viteHubPageToolsQuery, viteHubPillButtonSty
 
 import type { ViteHubPageAccount } from "./page-tools-shared.ts"
 
+/** One item that a tool adds to the menu of the pill. */
+export interface ViteHubPageMenuItem {
+  /** A name that is unique in the tool, such as `highlight`. The item has it as `data-item`. */
+  id: string
+  /** The text of the item, such as `Highlight`. */
+  label: string
+  /** The path data of an icon in a 24 by 24 box that a 2px stroke draws, such as the `d` of a Lucide icon. */
+  icon?: string
+  /** The key that does the same, as the menu shows it, such as `B`. */
+  keys?: string
+  press: () => void
+}
+
 export interface ViteHubPageAccountOptions {
-  account: ViteHubPageAccount
-  /** The account segment of the pill, such as `<vitehub-account slot="account">`, a child of the pill. */
+  /** The person who is signed in to the app. Without one, the menu holds only the items of the tools. */
+  account?: ViteHubPageAccount
+  /** The menu segment of the pill, such as `<vitehub-account slot="vitehub-account">`, a child of the pill. */
   bar: HTMLElement
-  /** The ViteHub mark, a path in a 20 by 18 box. The line "Signed in with ViteHub Console" shows it. */
-  mark: string
-  /**
-   * The action of the item "Open in the Console", or `undefined` when the pill shows no Console link. The menu asks each
-   * time it opens.
-   */
-  openConsole?: () => (() => void) | undefined
-  /** Removes the item when it aborts. */
+  /** The items of the tools, one group for each tool, in the order of the tools. The menu asks each time it opens. */
+  items: () => ReadonlyArray<readonly ViteHubPageMenuItem[]>
+  /** Removes the menu when it aborts. */
   signal: AbortSignal
+}
+
+/** The menu of the pill, as its owner controls it. */
+export interface ViteHubPageMenu {
+  /** Reads the items again: call it when a tool changes its items. */
+  update: () => void
 }
 
 const menuStyles = `[role=menu]{position:fixed;inset:auto;box-sizing:border-box;width:max-content;min-width:220px;max-width:min(300px,calc(100vw - 16px));margin:0;padding:6px;overflow:visible;border:1px solid var(--vitehub-pill-line);border-radius:12px;background:#171717;color:var(--vitehub-pill-text);font:500 13px/1.3 ui-sans-serif,system-ui,sans-serif;box-shadow:0 16px 40px rgb(0 0 0/30%);color-scheme:dark;pointer-events:auto}
@@ -39,25 +56,25 @@ const menuStyles = `[role=menu]{position:fixed;inset:auto;box-sizing:border-box;
 [role=menuitem] svg{width:15px;height:15px;color:var(--vitehub-pill-muted)}
 [role=menuitem][hidden]{display:none}
 [role=menuitem][aria-disabled=true]{cursor:progress}
+[role=menuitem] kbd{margin-left:auto;padding-left:16px;font:inherit;font-size:11px;color:var(--vitehub-pill-muted)}
+[role=menu] hr{height:1px;margin:4px 0;border:0;background:var(--vitehub-pill-line)}
 @media(any-pointer:coarse){[role=menuitem]{height:44px}}`
 
 const styles = `${viteHubPillButtonStyles}
 ${menuStyles}
-.who{align-self:flex-start;padding:0 3px}
-.avatar{box-sizing:border-box;display:grid;place-items:center;width:22px;height:22px;flex:none;overflow:hidden;border-radius:50%;background:#404040;color:var(--vitehub-pill-strong);font-size:10px;font-weight:600;line-height:1}
+.who{align-self:flex-start;width:28px;padding:0;justify-content:center}
+.avatar{box-sizing:border-box;display:grid;place-items:center;width:32px;height:32px;flex:none;overflow:hidden;border-radius:50%;background:#404040;color:var(--vitehub-pill-strong);font-size:12px;font-weight:600;line-height:1}
 .avatar img{display:block;width:100%;height:100%;object-fit:cover}
 .me{display:flex;align-items:center;gap:10px;margin-bottom:4px;padding:8px 8px 10px;border-bottom:1px solid var(--vitehub-pill-line)}
-.me .avatar{width:32px;height:32px;font-size:12px}
 .me div{min-width:0}
 .me b,.me small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .me b{color:var(--vitehub-pill-strong);font-weight:500}
 .me small{margin-top:2px;color:var(--vitehub-pill-muted);font-size:12px}
-.via{display:flex;align-items:center;gap:6px;padding:6px 8px;color:var(--vitehub-pill-muted);font-size:12px}
-.via svg{width:11px;height:10px;flex:none;fill:var(--vitehub-pill-text)}
 `
 
-/** Lucide `arrow-up-right`, as the Console link of the pill. */
-const openIcon = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10M7 17 17 7"/></svg>`
+const strokeIcon = (path: string) => viteHubPageSvgIcon("0 0 24 24", path, { fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" })
+
+const morePath = "M5 12h.01M12 12h.01M19 12h.01"
 const turnOffIcon = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143M2 2l20 20"/></svg>`
 /** Lucide `log-out`. */
 const signOutIcon = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></svg>`
@@ -88,7 +105,7 @@ function menuItem(icon: string, text: string): { item: HTMLButtonElement, label:
   item.type = "button"
   item.setAttribute("role", "menuitem")
   item.tabIndex = -1
-  item.insertAdjacentHTML("beforeend", icon)
+  if (icon) item.insertAdjacentHTML("beforeend", icon)
   const label = document.createElement("span")
   label.textContent = text
   item.append(label)
@@ -103,14 +120,14 @@ function pageWithoutTools(): URL {
 }
 
 /**
- * Draws the account item in `bar`. Sign out posts to `account.signOut`, which ends the app session only. Auth's answer
+ * Draws the menu button in `bar`. Sign out posts to `account.signOut`, which ends the app session only. Auth's answer
  * clears the `vitehub_session` marker and the `vitehub-tools` hint, so the page reloads without the pill.
  */
-export function mountViteHubPageAccount(options: ViteHubPageAccountOptions): void {
+export function mountViteHubPageAccount(options: ViteHubPageAccountOptions): ViteHubPageMenu {
   const { account, bar, signal } = options
   const pill = bar.parentElement
   const shadow = bar.attachShadow({ mode: "open" })
-  // The motion layer watches the states inside the account item, such as its menu button.
+  // The motion layer watches the states inside the segment, such as its menu button.
   signal.addEventListener("abort", installMotion(shadow, viteHubPillMotion), { once: true })
   const style = document.createElement("style")
   style.textContent = styles
@@ -119,62 +136,69 @@ export function mountViteHubPageAccount(options: ViteHubPageAccountOptions): voi
   menu.id = "account-menu"
   menu.setAttribute("popover", "auto")
   menu.setAttribute("role", "menu")
-  menu.setAttribute("aria-label", account.name)
+  menu.setAttribute("aria-label", account?.name ?? "More")
 
   const button = document.createElement("button")
   button.type = "button"
   button.className = "who"
   button.dataset.motionPress = ""
-  button.title = account.email ? `${account.name} (${account.email})` : account.name
-  button.setAttribute("aria-label", `Account: ${account.name}`)
+  button.title = account ? `More. Signed in as ${account.email ? `${account.name} (${account.email})` : account.name}` : "More"
+  button.setAttribute("aria-label", account ? `More. Signed in as ${account.name}` : "More")
   button.setAttribute("aria-haspopup", "menu")
   button.setAttribute("aria-expanded", "false")
   button.setAttribute("aria-controls", menu.id)
   button.setAttribute("popovertarget", menu.id)
-  button.append(avatar(account))
+  button.append(strokeIcon(morePath))
 
-  const me = document.createElement("div")
-  me.className = "me"
-  me.setAttribute("role", "none")
-  const names = document.createElement("div")
-  const name = document.createElement("b")
-  name.textContent = account.name
-  names.append(name)
-  if (account.email) {
-    const email = document.createElement("small")
-    email.textContent = account.email
-    names.append(email)
+  const fixed: Node[] = []
+  if (account) {
+    const me = document.createElement("div")
+    me.className = "me"
+    me.setAttribute("role", "none")
+    const names = document.createElement("div")
+    const name = document.createElement("b")
+    name.textContent = account.name
+    names.append(name)
+    if (account.email) {
+      const email = document.createElement("small")
+      email.textContent = account.email
+      names.append(email)
+    }
+    me.append(avatar(account), names)
+    fixed.push(me)
   }
-  me.append(avatar(account), names)
-  menu.append(me)
-  if (account.via === "console") {
-    const via = document.createElement("div")
-    via.className = "via"
-    via.setAttribute("role", "none")
-    via.append(viteHubPageSvgIcon("0 0 20 18", options.mark, {}), "Signed in with ViteHub Console")
-    menu.append(via)
-  }
-  const open = menuItem(openIcon, "Open in the Console")
-  const signOut = menuItem(signOutIcon, `Sign out of ${location.host}`)
-  menu.append(open.item, signOut.item)
+  const signOut = account ? menuItem(signOutIcon, `Sign out of ${location.host}`) : undefined
   shadow.append(style, button, menu)
 
-  let openConsole: (() => void) | undefined
-  wireMenu({
-    menu,
-    button,
-    pill,
-    beforeOpen: () => {
-      openConsole = options.openConsole?.()
-      open.item.hidden = !openConsole
+  const draw = () => {
+    const groups = options.items().filter(group => group.length > 0)
+    bar.hidden = !account && groups.length === 0
+    const nodes: Node[] = [...fixed]
+    for (const [index, group] of groups.entries()) {
+      if (index > 0) nodes.push(Object.assign(document.createElement("hr"), { role: "separator" }))
+      for (const entry of group) {
+        const { item } = menuItem("", entry.label)
+        if (entry.icon) item.prepend(strokeIcon(entry.icon))
+        item.dataset.item = entry.id
+        if (entry.keys) item.append(Object.assign(document.createElement("kbd"), { textContent: entry.keys }))
+        item.addEventListener("click", () => {
+          if (button.getAttribute("aria-expanded") === "true") menu.hidePopover()
+          entry.press()
+        }, { signal })
+        nodes.push(item)
+      }
+    }
+    if (signOut) nodes.push(signOut.item)
+    menu.replaceChildren(...nodes)
+  }
+  draw()
+  wireMenu({ menu, button, pill, beforeOpen: draw, signal })
+  if (account && signOut) wireSignOut(account, signOut, signal)
+  return {
+    update: () => {
+      if (button.getAttribute("aria-expanded") !== "true") draw()
     },
-    signal,
-  })
-  open.item.addEventListener("click", () => {
-    menu.hidePopover()
-    openConsole?.()
-  }, { signal })
-  wireSignOut(account, signOut, signal)
+  }
 }
 
 /**
@@ -213,6 +237,9 @@ export function viteHubPageExitMenu(options: { account: ViteHubPageAccount, butt
 
 function wireMenu(options: { menu: HTMLElement, button: HTMLButtonElement, pill: HTMLElement | null, beforeOpen?: () => void, signal: AbortSignal }): void {
   const { menu, button, pill, signal } = options
+  const close = () => {
+    if (button.getAttribute("aria-expanded") === "true") menu.hidePopover()
+  }
   const active = () => {
     const root = menu.getRootNode()
     return root instanceof ShadowRoot || root instanceof Document ? root.activeElement : null
@@ -274,18 +301,18 @@ function wireMenu(options: { menu: HTMLElement, button: HTMLButtonElement, pill:
     // The browser closes the menu on Escape. The page's own Escape keys, such as the one that leaves comment mode, do
     // not see it.
     else if (event.key === "Escape") event.stopPropagation()
-    else if (event.key === "Tab") menu.hidePopover()
+    else if (event.key === "Tab") close()
   }, { signal })
 
   if (pill) {
     // The pill sets `edge` again each time it measures itself, so only a new value counts.
     const watched = new MutationObserver((records) => {
-      if (records.some(record => record.oldValue !== pill.getAttribute(record.attributeName ?? ""))) menu.hidePopover()
+      if (records.some(record => record.oldValue !== pill.getAttribute(record.attributeName ?? ""))) close()
     })
     watched.observe(pill, { attributes: true, attributeOldValue: true, attributeFilter: ["collapsed", "dragging", "edge"] })
     signal.addEventListener("abort", () => watched.disconnect(), { once: true })
   }
-  signal.addEventListener("abort", () => menu.hidePopover(), { once: true })
+  signal.addEventListener("abort", close, { once: true })
 }
 
 function wireSignOut(account: ViteHubPageAccount, signOut: { item: HTMLButtonElement, label: HTMLSpanElement }, signal: AbortSignal, canSignOut?: () => boolean): void {

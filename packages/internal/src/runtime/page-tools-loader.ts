@@ -5,9 +5,11 @@ import { invariant } from "../invariant.ts"
 import { closeViteHubPagePill, dragViteHubPageDock, mountViteHubPagePill, storedViteHubPageDock, viteHubPageHexagonSize, viteHubPageMarkPath, viteHubPagePillStyles, viteHubPageSvgIcon, viteHubPillMotion } from "./page-pill.ts"
 import { createViteHubPageWindow, dockViteHubPageWindows, hideViteHubPageWindows, viteHubPageWindowShown, watchViteHubPageWindows } from "./page-tools-window.ts"
 import { keepViteHubPageToolAboveTopLayer } from "./page-top-layer.ts"
+import type { ViteHubPageMenuItem } from "./page-account.ts"
 import type { ViteHubPageToolsDock, ViteHubPageWindow, ViteHubPageWindowOptions } from "./page-tools-window.ts"
 
 export { viteHubPageToolsEdgeAt } from "./page-pill.ts"
+export type { ViteHubPageMenuItem } from "./page-account.ts"
 /**
  * The browser side of the page tools. The page gets one script, the loader. It asks `<base>/_vitehub/page/tools`
  * which tools this visitor may use, draws the pill, then imports the script of each tool and calls its default export.
@@ -50,6 +52,12 @@ export interface ViteHubPageToolContext {
    */
   createTab(): HTMLElement
   openTool(id: string, path?: string): Promise<boolean>
+  /**
+   * Sets the items of this tool in the pill's menu, the "More" button at the end of the bar. Each call replaces the
+   * tool's items. Put the actions there that a person needs seldom, so the bar keeps only the tool's main action. A tool
+   * that only adds items and draws nothing in `bar` has no segment.
+   */
+  menu(items: readonly ViteHubPageMenuItem[]): void
   onOpen(handler: (path?: string) => void): void
   beforeExit(check: () => boolean): void
   /**
@@ -102,7 +110,7 @@ const collapsedKey = "vitehub-tools-collapsed"
 /** The key in `localStorage` that keeps the edge and the place where the pill docks. */
 const dockKey = "vitehub-tools-dock"
 
-/** The slot of the account item in the pill. Tool ids name the other slots. */
+/** The slot of the menu in the pill, with the account of the person. Tool ids name the other slots. */
 const accountSlot = "vitehub-account"
 
 function storedOff(key: string): boolean {
@@ -450,8 +458,8 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
     name: controls.name,
     label: controls.label,
     mark: viteHubPageSvgIcon("0 0 20 18", viteHubPageMarkPath, { fill: "currentColor" }),
-    // The account item ends the bar, before the exit button.
-    slots: [...session.tools.map(tool => tool.id), ...session.account ? [accountSlot] : []],
+    // The menu ends the bar, before the exit button.
+    slots: [...session.tools.map(tool => tool.id), accountSlot],
     storage: { collapsed: controls.collapsed, dock: controls.dock },
     ...(controls.initialDock ? { initial: { dock: controls.initialDock } } : {}),
     exit: {
@@ -466,22 +474,16 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
   })
   // A tab of a tool comes out from under the bar with the appear effect, so the page tools add it to the press of the pill.
   pillController.signal.addEventListener("abort", installMotion(pill, { effects: [pressEffect, appearEffect] }), { once: true })
-  if (session.account) {
-    const bar = document.createElement("vitehub-account")
-    bar.slot = accountSlot
-    pill.append(bar)
-    mountViteHubPageAccount({
-      account: session.account,
-      bar,
-      mark: viteHubPageMarkPath,
-      // The Console segment draws nothing on an origin that the Console cannot open, so the menu leaves its item out too.
-      openConsole: () => {
-        const segment = pill.querySelector<HTMLElement>(`vitehub-tool[slot="console"]`)
-        return segment && !segment.hidden ? () => void openTool("console") : undefined
-      },
-      signal: pillController.signal,
-    })
-  }
+  const menuItems = new Map<string, readonly ViteHubPageMenuItem[]>()
+  const menuBar = document.createElement("vitehub-account")
+  menuBar.slot = accountSlot
+  pill.append(menuBar)
+  const menu = mountViteHubPageAccount({
+    ...(session.account ? { account: session.account } : {}),
+    bar: menuBar,
+    items: () => session.tools.map(tool => menuItems.get(tool.id) ?? []),
+    signal: pillController.signal,
+  })
   const windows = new Map<string, ViteHubPageWindow>()
   const windowKey = (id: string) => `vitehub-open:${options.pill?.name ?? sessionRoute}:${id}`
   const remember = (id: string, value: boolean) => { try { sessionStorage.setItem(windowKey(id), String(value)) } catch {} }
@@ -528,6 +530,9 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
         const attempt = new AbortController()
         const stop = () => attempt.abort()
         signal.addEventListener("abort", stop, { once: true })
+        attempt.signal.addEventListener("abort", () => {
+          if (menuItems.delete(tool.id)) menu.update()
+        }, { once: true })
         try {
           bar.setAttribute("aria-busy", "true")
           const start = startOf(await preload())
@@ -566,6 +571,11 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
               windows.set(tool.id, retained)
               return retained
             }, openTool,
+            menu: (items) => {
+              if (attempt.signal.aborted) return
+              menuItems.set(tool.id, items)
+              menu.update()
+            },
             createTab: () => {
               const tab = document.createElement("vitehub-tab")
               tab.slot = "tab"
