@@ -2820,6 +2820,59 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  function headCheckRuns(f: Awaited<ReturnType<typeof fixture>>, runs: { id: number; name: string; status: string; conclusion?: string }[], routes: Record<string, unknown> = {}) {
+    const command = f.command.getMockImplementation()!;
+    const startedAt = new Date().toISOString();
+    f.command.mockImplementation(async (args, request) => {
+      const path = args.find(arg => arg.startsWith("repos/")) ?? "";
+      const route = Object.entries(routes).find(([prefix]) => path.startsWith(prefix));
+      if (route) return { stdout: JSON.stringify(route[1]), stderr: "" };
+      if (path.includes(`/commits/${f.pr().head.sha}/check-runs`)) {
+        return { stdout: runs.map(run => JSON.stringify({ head_sha: f.pr().head.sha, conclusion: null, started_at: startedAt,
+          ...run.status === "completed" && { completed_at: startedAt }, ...run,
+          app: { slug: "github-actions", id: 15368 }, html_url: `https://github.com/acme/app/actions/runs/7/job/${run.id}` })).join("\n"), stderr: "" };
+      }
+      return await command(args, request);
+    });
+  }
+
+  it("updates a branch whose only required check was cancelled, once per head, instead of a pass", async () => {
+    const f = await fixture(false, false, { merge: "direct", options: { ciRecovery: false } });
+    headCheckRuns(f, [{ id: 1, name: "test", status: "completed", conclusion: "cancelled" }]);
+    const updates = () => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
+    try {
+      await f.reconcile();
+      expect(updates()).toHaveLength(1);
+      expect(createProviderRuntime).not.toHaveBeenCalled();
+      expect(f.events).toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "cancelled-check-retest" }));
+      await f.runtime.inbox.ingest("same-head-feedback", "issue_comment", {
+        repository: { full_name: "acme/app" }, action: "created", issue: { number: 12, pull_request: {} },
+        comment: { id: 701, body: "Any news?", user: { login: "developer" } },
+      });
+      await f.reconcile();
+      expect(updates()).toHaveLength(1);
+    } finally { await f.runtime.inbox.close(); }
+  }, 30_000);
+
+  it("retests a failure on an old base without waiting for the head's queued checks", async () => {
+    const f = await fixture(false, false, { merge: "direct", options: { ciRecovery: false } });
+    const testedBase = "d".repeat(40);
+    headCheckRuns(f, [
+      { id: 1, name: "test", status: "queued" },
+      { id: 2, name: "fast checks", status: "completed", conclusion: "failure" },
+      { id: 3, name: "package tests", status: "queued" },
+    ], {
+      "repos/acme/app/actions/runs/7": { id: 7, event: "pull_request", head_sha: "a".repeat(40), created_at: new Date().toISOString(), pull_requests: [{ number: 12, base: { ref: "main", sha: testedBase } }] },
+      [`repos/acme/app/compare/${testedBase}...main`]: { ahead_by: 1, behind_by: 0 },
+    });
+    try {
+      await f.reconcile();
+      expect(f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"))).toHaveLength(1);
+      expect(f.events).toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "retest-on-current-base" }));
+      expect(f.events).not.toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "deferred:running checks" }));
+    } finally { await f.runtime.inbox.close(); }
+  });
+
   describe("merge.foldStacks", () => {
     const parent = { number: 7, state: "open", head: { ref: "feat/parent", sha: "d".repeat(40), repo: { full_name: "acme/app", owner: { login: "acme" } } }, base: { ref: "main" } };
     /** A stack child of open PR #7, whose live record the fixture serves. */
