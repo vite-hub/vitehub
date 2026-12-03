@@ -5879,11 +5879,15 @@ function withAgentInvokerRunAnnotation(
 
 const channelsRefusingAllAuthors = new Set<string>()
 
-function warnChannelRefusesAllAuthors(agent: string, channelId: string, capabilities: string[]): void {
+function warnChannelRefusesAllAuthors(agent: string, channelId: string, capabilities: string[], resolvesCapabilities: boolean): void {
   const key = JSON.stringify([agent, channelId, capabilities])
   if (channelsRefusingAllAuthors.has(key)) return
   channelsRefusingAllAuthors.add(key)
-  const diagnostic = agentDiagnostics.AGENT_CHANNELS_REFUSE_ALL_AUTHORS({ agent, capabilities: capabilities.join(", ") })
+  const diagnostic = agentDiagnostics.AGENT_CHANNELS_REFUSE_ALL_AUTHORS({
+    agent,
+    capabilities: capabilities.join(", "),
+    admissionChannel: resolvesCapabilities ? channelId : undefined,
+  })
   console.warn(`[vitehub] ${diagnostic.code} (Channel "${channelId}"): ${diagnostic.why} ${diagnostic.fix}`)
 }
 
@@ -5915,7 +5919,7 @@ async function isChatMessageAuthorized(
   if (!chatAccess.length) {
     const authority = resolvesCapabilities ? ["a per-Invocation Capability resolver"] : channelAuthorityCapabilityIds(capabilities).map(id => `${id}()`)
     if (authority.length) {
-      warnChannelRefusesAllAuthors(routeAgentInvocationName(agent, context.agentIdentity) || "agent", registration.channelId || chatRegistrationOrigin(registration), authority)
+      warnChannelRefusesAllAuthors(routeAgentInvocationName(agent, context.agentIdentity) || "agent", registration.channelId || chatRegistrationOrigin(registration), authority, resolvesCapabilities)
       return "no-chat-access"
     }
   }

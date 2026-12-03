@@ -416,10 +416,17 @@ describe("Channel conversation operations", () => {
   it("requires admission without evaluating the per-Invocation Capability resolver", async () => {
     const resolveCapabilities = vi.fn(() => [defineCapability({ id: "files", mode: "write" })])
     const run = vi.fn(async () => ({ text: "ok" }))
-    const chat = await fixture({ webhookIds: ["telegram"], resolveCapabilities, run })
-    await chat.say(1, "hello")
-    expect(resolveCapabilities).not.toHaveBeenCalled()
-    expect(run).not.toHaveBeenCalled()
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const chat = await fixture({ webhookIds: ["telegram"], resolveCapabilities, run })
+      await chat.say(1, "hello")
+      expect(resolveCapabilities).not.toHaveBeenCalled()
+      expect(run).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('first in Channel "telegram"\'s `capabilities` list'))
+    }
+    finally {
+      warn.mockRestore()
+    }
   })
 
   it("runs the Capability resolver once after explicit Channel admission", async () => {
