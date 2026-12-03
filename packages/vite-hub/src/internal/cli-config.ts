@@ -3,7 +3,7 @@ import { createRequire } from "node:module"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import { createCliDiscoveryNitroCloser, rethrowCliViteImportError, viteCliProjectConfig } from "@vite-hub/internal/cli"
+import { createCliDiscoveryNitroCloser, createNuxtConfigImport, rethrowCliViteImportError, viteCliProjectConfig } from "@vite-hub/internal/cli"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 
 import type { ConfigEnv, InlineConfig, ResolvedConfig } from "vite"
@@ -25,6 +25,7 @@ type LoadNuxt = (options: {
   dev: boolean
   dotenv?: false
   envName?: string
+  import?: (id: string) => Promise<unknown>
   overrides: { dev?: boolean, devtools: { enabled: false }, vite?: { mode: string }, vitehubCliDiscovery: true, vitehubNodeTest?: true }
   ready: true
 }) => Promise<{
@@ -44,10 +45,13 @@ type NuxtKit = {
   writeTypes: (nuxt: Awaited<ReturnType<LoadNuxt>>) => Promise<void>
 }
 
+function resolveNuxtKitPath(rootDir: string): string {
+  return createRequire(join(rootDir, "package.json")).resolve("nuxt/kit")
+}
+
 async function resolveNuxtKit(rootDir: string): Promise<NuxtKit> {
-  const require = createRequire(join(rootDir, "package.json"))
   // SAFETY: nuxt/kit owns these public config loaders and require.resolve selects that installed module.
-  return await import(pathToFileURL(require.resolve("nuxt/kit")).href) as NuxtKit
+  return await import(pathToFileURL(resolveNuxtKitPath(rootDir)).href) as NuxtKit
 }
 
 async function defaultResolveViteConfig(
@@ -90,9 +94,11 @@ export async function loadViteHubCliConfig(
   }
 
   const loadNuxt = dependencies.loadNuxt ?? (await resolveNuxtKit(rootDir)).loadNuxt
+  const importConfig = dependencies.loadNuxt ? undefined : await createNuxtConfigImport(rootDir, resolveNuxtKitPath(rootDir))
   const options: Parameters<LoadNuxt>[0] = {
     cwd: rootDir,
     dev: command === "serve",
+    ...(importConfig ? { import: importConfig.import } : {}),
     // Nuxt reads `$development` and `$production` from NODE_ENV, which `nuxt dev` and `nuxt build` set and a CLI command
     // does not. Without it, discovery would resolve another config than the dev server and rewrite its generated files.
     envName: resolvedMode,
@@ -123,7 +129,7 @@ export async function loadViteHubCliConfig(
       ...markers,
     } as InlineConfig, command, resolvedMode)
     const layers = (nuxt.options._layers ?? []).flatMap(layer => layer.config.rootDir ? [layer.config.rootDir] : [])
-    return { ...config, inputs: [...layers, ...config.configFileDependencies ?? []], vitehubConfigResolved: true }
+    return { ...config, inputs: [...layers, ...config.configFileDependencies ?? [], ...importConfig?.files ?? []], vitehubConfigResolved: true }
   }
   finally {
     await nuxt.close?.()

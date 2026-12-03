@@ -44,9 +44,8 @@ function cacheFile(rootDir: string): string {
   return join(rootDir, ".vitehub/cli/help.json")
 }
 
-function hasCacheableProjectConfig(rootDir: string): boolean {
-  return configExtensions.some(extension => existsSync(join(rootDir, `vite.config.${extension}`)))
-    && !configExtensions.some(extension => existsSync(join(rootDir, `nuxt.config.${extension}`)))
+function hasProjectConfig(rootDir: string): boolean {
+  return ["vite", "nuxt"].some(name => configExtensions.some(extension => existsSync(join(rootDir, `${name}.config.${extension}`))))
 }
 
 function statLine(path: string): string {
@@ -129,7 +128,7 @@ function isDirectory(path: string): boolean {
 }
 
 export function readHelpCache(rootDir: string, env: NodeJS.ProcessEnv): CachedHelp | undefined {
-  if (!hasCacheableProjectConfig(rootDir)) return
+  if (!hasProjectConfig(rootDir)) return
   let cached: Partial<CacheFile>
   try {
     cached = JSON.parse(readFileSync(cacheFile(rootDir), "utf8"))
@@ -149,7 +148,7 @@ export interface HelpCacheRecording {
 }
 
 export function recordHelpCache(rootDir: string, env: NodeJS.ProcessEnv): HelpCacheRecording | undefined {
-  if (!hasCacheableProjectConfig(rootDir)) return
+  if (!hasProjectConfig(rootDir)) return
   const startEnv = { ...env }
   const before = projectLines(rootDir, startEnv)
   if (!before) return

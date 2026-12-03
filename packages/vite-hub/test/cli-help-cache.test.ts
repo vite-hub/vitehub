@@ -55,7 +55,7 @@ it("keeps Vite help cacheable and invalidates it when a sibling Operation input 
   expect((await app.help()).stdout).toContain("List new reports.")
 }, 60_000)
 
-it("refreshes Nuxt help after a jiti-loaded sibling changes", async () => {
+it("keeps Nuxt help cacheable and refreshes it after a jiti-loaded sibling changes", async () => {
   const app = await createApp()
   await writeFile(join(app.cwd, "nuxt.config.ts"), `
 import { description } from '../shared'
@@ -66,8 +66,10 @@ export default { vite: { plugins: [{ name: 'reports', vitehub: { cli: { namespac
   await writeFile(app.shared, "export const description = 'List reports.'\n")
 
   expect(await app.help()).toMatchObject({ stdout: expect.stringContaining("List reports.") })
+  await expect(readFile(app.cache, "utf8")).resolves.toContain("List reports.")
   await writeFile(app.shared, "export const description = 'List new reports.'\n")
   expect((await app.help()).stdout).toContain("List new reports.")
+  await expect(readFile(app.cache, "utf8")).resolves.toContain("List new reports.")
 }, 60_000)
 
 it("reports failed Operation discovery every time it prints partial help", async () => {

@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { readdir } from "node:fs/promises"
+import { createRequire } from "node:module"
 import { dirname, join, relative, resolve } from "node:path"
 import { createInterface } from "node:readline/promises"
+import { pathToFileURL } from "node:url"
 
 import { redactInspectionText, redactInspectionValue } from "./inspect.ts"
 import type { HostCliRun } from "./host-credentials.ts"
@@ -292,6 +294,44 @@ export function viteCliProjectConfig(rootDir: string): ViteCliProjectConfig {
         handler: ({ root }: { root?: string }) => ({ root: resolve(rootDir, root || ".") }),
       },
     }],
+  }
+}
+
+interface NuxtConfigJiti {
+  createJiti: (id: string, options: { interopDefault: true }) => { import: (id: string) => Promise<unknown> }
+}
+
+export interface NuxtConfigImport {
+  files: Set<string>
+  import: (id: string) => Promise<unknown>
+}
+
+export async function createNuxtConfigImport(rootDir: string, kitPath: string): Promise<NuxtConfigImport | undefined> {
+  const require = createRequire(kitPath)
+  let jitiPath: string
+  try {
+    jitiPath = require.resolve("jiti", { paths: [dirname(kitPath), rootDir] })
+  }
+  catch {
+    return
+  }
+  const { createJiti }: NuxtConfigJiti = await import(pathToFileURL(jitiPath).href)
+  const jiti = createJiti(join(rootDir, "nuxt.config"), { interopDefault: true })
+  const files = new Set<string>()
+  return {
+    files,
+    async import(id) {
+      const before = new Set(Object.keys(require.cache))
+      try {
+        return await jiti.import(id)
+      }
+      finally {
+        for (const file of Object.keys(require.cache).filter(file => !before.has(file))) {
+          files.add(file)
+          Reflect.deleteProperty(require.cache, file)
+        }
+      }
+    },
   }
 }
 

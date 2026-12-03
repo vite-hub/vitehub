@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import process from "node:process"
+import { fileURLToPath } from "node:url"
 
-import { collectViteHubCliContribution, createCliDiscoveryNitroCloser, getStableStdoutWrite, isCliViteMissing, rethrowCliViteImportError, viteCliProjectConfig, withStdoutOnStderr } from "@vite-hub/internal/cli"
+import { collectViteHubCliContribution, createCliDiscoveryNitroCloser, createNuxtConfigImport, getStableStdoutWrite, isCliViteMissing, rethrowCliViteImportError, viteCliProjectConfig, withStdoutOnStderr } from "@vite-hub/internal/cli"
 import { quoteSupportedInstallSpecifier } from "@vite-hub/internal/features"
 import { reservedOperationNamespaces, setupCommandNames } from "@vite-hub/internal/operations"
 import { loadAllEnv, withViteStageEnvironment } from "@vite-hub/internal/vite-stage"
@@ -138,10 +139,12 @@ async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", m
   catch {
     throw cliErrorDiagnostics.CLI_R0001({ message: "[vitehub] Nuxt config was found, but Nuxt could not be loaded for CLI discovery." })
   }
+  const importConfig = await createNuxtConfigImport(rootDir, fileURLToPath(import.meta.resolve("nuxt/kit")))
   // SAFETY: vitehubCliDiscovery is an internal marker consumed by ViteHub's Nuxt module during config loading.
   const options = {
     cwd: rootDir,
     dev: command === "serve",
+    ...(importConfig ? { import: importConfig.import } : {}),
     envName: mode ?? (command === "build" ? "production" : "development"),
     overrides: { devtools: { enabled: false }, ...(mode ? { vite: { mode } } : {}), vitehubCliDiscovery: true },
     ready: true,
@@ -169,7 +172,7 @@ async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", m
     }
     const config = await resolveConfig(inlineConfig, command, mode ?? (command === "build" ? "production" : "development"))
     return {
-      inputs: nuxt.options._layers.map(layer => layer.config.rootDir),
+      inputs: [...nuxt.options._layers.map(layer => layer.config.rootDir), ...importConfig?.files ?? []],
       nitro: { handlers: [
         ...resolveRouteHandlers({
           ...Object(Reflect.get(config, "nitro")),
