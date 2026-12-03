@@ -384,10 +384,6 @@ export interface AgentWebhookVerificationResult {
   verified: boolean
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
 async function resolveWebhookSecret(
   value: unknown,
   context: AgentCallbackContext,
@@ -398,7 +394,7 @@ async function resolveWebhookSecret(
   if (typeof value === "function") {
     return unsealWebhookSecret(await value(context))
   }
-  if (isRecord(value) && Object.hasOwn(value, "resolve") && typeof value.resolve === "function") {
+  if (isRuntimeRecord(value) && Object.hasOwn(value, "resolve") && typeof value.resolve === "function") {
     return unsealWebhookSecret(await value.resolve(context))
   }
   return unsealWebhookSecret(value)
@@ -406,7 +402,7 @@ async function resolveWebhookSecret(
 
 /** A sealed Server Env secret (`{ unseal() }`) resolves to its value. */
 function unsealWebhookSecret(value: unknown): unknown {
-  return isRecord(value) && typeof value.unseal === "function" ? value.unseal() : value
+  return isRuntimeRecord(value) && typeof value.unseal === "function" ? value.unseal() : value
 }
 
 /** `signature: "bearer"` reads `Authorization` unless `secretHeader` names another header. */
@@ -434,7 +430,7 @@ type HmacSignaturePreset = Extract<NonNullable<AgentWebhookRegistrationDefinitio
 
 function hmacSignaturePreset(signature: AgentWebhookRegistrationDefinition["signature"]): HmacSignaturePreset | undefined {
   if (signature === "github") return { type: "hmac-sha256", ...githubHmacSignatureFormat }
-  if (isRecord(signature) && "type" in signature && signature.type === "hmac-sha256") return signature
+  if (isRuntimeRecord(signature) && "type" in signature && signature.type === "hmac-sha256") return signature
   return undefined
 }
 
@@ -449,7 +445,7 @@ async function constantTimeEqual(left: string, right: string): Promise<boolean> 
 
 function stripeSignatureTolerance(signature: AgentWebhookRegistrationDefinition["signature"]): number | undefined {
   if (signature === "stripe") return stripeSignatureToleranceSeconds
-  if (isRecord(signature) && "type" in signature && signature.type === "stripe") {
+  if (isRuntimeRecord(signature) && "type" in signature && signature.type === "stripe") {
     return signature.tolerance === undefined ? stripeSignatureToleranceSeconds : parseDuration(signature.tolerance, "tolerance") / 1000
   }
   return undefined
@@ -680,7 +676,7 @@ export async function resolveAgentTriggerInvocation<
   const eventTarget = channelWebhookEventTarget(trigger.definition)
   if (eventTarget && options?.rawBody !== undefined) {
     const request = context.request
-    const name = eventTarget.webhook.event?.(isRecord(input) ? input.payload : undefined, {
+    const name = eventTarget.webhook.event?.(isRuntimeRecord(input) ? input.payload : undefined, {
       headers: request ? Object.fromEntries(request.headers.entries()) : {},
       method: request?.method ?? "POST",
       url: request?.url ?? "",

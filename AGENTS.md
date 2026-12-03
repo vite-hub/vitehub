@@ -48,7 +48,13 @@ Use the web platform before JavaScript, and JavaScript before a dependency.
 
 ## Comments
 
-Write no comments. Name the code so it needs none, and file an issue for a workaround. The `vitehub/no-comments` lint rule keeps only comments that a tool reads, such as `// SAFETY:` and `@ts-expect-error`, and JSDoc on exported API in `packages/*/src`. When the rule fails, list the comments with `node scripts/lint/delete-comments.mjs --list <paths>`, delete them with `node scripts/lint/delete-comments.mjs <paths>`, then lower the counts with `node scripts/lint/update-comment-baseline.mjs`.
+Write comments in three places only. The `vitehub/no-comments` rule deletes the rest.
+
+- **Module contract.** A module in `packages/*/src` can start with one block comment before the imports: what the module owns, the invariants its callers rely on, and what it does not do. Write one for each new module and each module you split. Maximum 30 lines, no history.
+- **Empty `catch`.** Only on cleanup and close paths, with one line inside that says why the error does not matter. On other paths, log the error, return it, or throw it again.
+- **`// SAFETY:`** above a type assertion in `packages/*/src`, with a reason true for that line only. Do not repeat a reason in a file. Write none in tests. If you need a reason twice, put the assertion in one typed helper.
+
+JSDoc on exported API and comments that a tool reads, such as `@ts-expect-error`, stay. When the rule fails, list the comments with `node scripts/lint/delete-comments.mjs --list <paths>`, delete them with `node scripts/lint/delete-comments.mjs <paths>`, then lower the counts with `node scripts/lint/update-comment-baseline.mjs`.
 
 ## Diagnostic codes
 

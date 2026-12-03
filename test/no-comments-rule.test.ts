@@ -1,10 +1,13 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 
+import { noChainedTypeAssertions } from "vite-doctor/rule-packs/typescript/rules"
+import { runRuleFixture } from "vite-doctor/testkit"
 import { RuleTester } from "vite-plus/lint/plugins-dev"
 import { describe, expect, it } from "vitest"
 
 import plugin from "../scripts/lint/comments.mjs"
-import { deleteSpans } from "../scripts/lint/delete-comments.mjs"
+import { bannedComments, deleteSpans, fileSpans } from "../scripts/lint/delete-comments.mjs"
 
 RuleTester.describe = describe
 RuleTester.it = it
@@ -14,6 +17,9 @@ const source = resolve(repoRoot, "packages/example/src/index.ts")
 const tests = resolve(repoRoot, "packages/example/test/index.test.ts")
 const windowsSource = resolve(repoRoot, "packages\\example\\src\\index.ts")
 const windowsFixture = resolve(repoRoot, "packages\\example\\test\\fixtures\\app.ts")
+const sourceTest = resolve(repoRoot, "packages/example/src/index.test.ts")
+const script = resolve(repoRoot, "scripts/example.mjs")
+const contract = Array.from({ length: 28 }, (_, line) => ` * Line ${line}.`).join("\n")
 
 new RuleTester().run("vitehub/no-comments", plugin.rules["no-comments"], {
   valid: [
@@ -32,15 +38,61 @@ new RuleTester().run("vitehub/no-comments", plugin.rules["no-comments"], {
     { filename: source, code: "const env = () => import(/* @vite-ignore */ /* @vitehub-env */ \"#env\")" },
     { filename: resolve(repoRoot, "scripts/example.mjs"), code: "/** @type {number} */\nconst f = 1" },
     { filename: resolve(repoRoot, "packages/example/test/fixtures/app.ts"), code: "// A fixture comment.\nconst g = 1" },
+    { filename: source, code: "/*\n * This module owns the store.\n */\nimport { a } from \"a\"\nexport const k = a" },
+    { filename: source, code: `/*\n${contract}\n */\nimport { a } from "a"` },
+    { filename: source, code: "#!/usr/bin/env node\n/* The CLI entry. */\nimport \"a\"" },
+    { filename: source, code: "try {\n  close()\n}\ncatch {\n  // The socket is already closed.\n}" },
+    { filename: tests, code: "try {\n  close()\n}\ncatch {\n  // The socket is already closed.\n}" },
+    { filename: source, code: "export const l = {\n  // SAFETY: the caller checked the shape.\n  m: value as Shape,\n}" },
+    { filename: source, code: "const n = ready\n  ? // SAFETY: ready means the value is loaded.\n    value as Shape\n  : undefined" },
+    { filename: source, code: "// SAFETY: the caller checked the shape.\nexport const o = value as Shape\n// SAFETY: the parser checked the shape.\nconst p = other as Shape" },
+    { filename: source, code: "// SAFETY: the caller checked the shape.\nconst q = <Shape>value" },
+    { filename: source, code: "// SAFETY: the list has one entry.\nconst q2 = list[0]!" },
+    { filename: source, code: "// SAFETY: a function value is a resolver.\nif (typeof value === \"function\") return (value as Resolver)(context)" },
+    { filename: source, code: "if (ready) {\n  close()\n}\n// SAFETY: a function value is a resolver.\nelse if (typeof value === \"function\")\n  return (value as Resolver)(context)" },
+    { filename: source, code: "const r = isAdapter(value)\n  ? value\n  // SAFETY: the checks above leave only a factory.\n  : (value as Factory)()" },
   ],
   invalid: [
     { filename: source, code: "// Opens a store.\nexport function open() {}", errors: [{ messageId: "banned" }] },
     { filename: source, code: "/** Not exported. */\nfunction close() {}", errors: [{ messageId: "banned" }] },
     { filename: tests, code: "/** Test helpers are not public API. */\nexport function helper() {}", errors: [{ messageId: "banned" }] },
     { filename: source, code: "const codes = {\n  // A store answered with an error.\n  other: 1,\n}", errors: [{ messageId: "banned" }] },
-    { filename: source, code: "// SAFETY: checked.\nconst h = 1\n// A later note.\nconst i = 2", errors: [{ messageId: "banned" }] },
+    { filename: source, code: "// SAFETY: checked.\nconst h = value as number\n// A later note.\nconst i = 2", errors: [{ messageId: "banned" }] },
     { filename: source, code: "const j = 1 // trailing note", errors: [{ messageId: "banned" }] },
     { filename: windowsSource, code: "// A new comment.\nconst value = 1", errors: [{ messageId: "banned" }] },
+    { filename: source, code: "import { a } from \"a\"\n/* Not before the imports. */\nexport const r = a", errors: [{ messageId: "banned" }] },
+    { filename: source, code: "/* The first contract. */\n/* A second contract. */\nimport { a } from \"a\"", errors: [{ messageId: "banned" }] },
+    { filename: source, code: `/*\n${contract}\n * Line 29.\n */\nimport { a } from "a"`, errors: [{ messageId: "banned" }] },
+    { filename: sourceTest, code: "/* A test is not a module contract. */\nimport { a } from \"a\"", errors: [{ messageId: "banned" }] },
+    { filename: script, code: "/* Scripts have no module contract. */\nimport { a } from \"a\"", errors: [{ messageId: "banned" }] },
+    { filename: source, code: "/* No imports follow. */\nfunction s() {}", errors: [{ messageId: "banned" }] },
+    { filename: source, code: "try {\n  close()\n}\ncatch {\n  // The socket is already closed.\n  // A second line.\n}", errors: [{ messageId: "banned" }] },
+    { filename: source, code: "try {\n  close()\n}\ncatch {\n  close()\n  // Not an empty catch.\n}", errors: [{ messageId: "banned" }] },
+    { filename: tests, code: "// SAFETY: the test built the value.\nconst t = value as Shape", errors: [{ messageId: "banned" }] },
+    { filename: sourceTest, code: "// SAFETY: the test built the value.\nconst u = value as Shape", errors: [{ messageId: "banned" }] },
+    { filename: source, code: "// SAFETY: the caller checked the shape.\nconst v = value as Shape\n// SAFETY: the caller checked the shape.\nconst w = other as Shape", errors: [{ messageId: "safetyRewrite" }] },
+    { filename: source, code: "// SAFETY: the caller checked the shape,\n// and nothing changed it.\nconst x = value as Shape\n// SAFETY: the caller checked the shape,\n// and nothing changed it.\nconst y = other as Shape", errors: [{ messageId: "safetyRewrite" }, { messageId: "safetyRewrite" }] },
+    { filename: source, code: "// SAFETY: nothing is asserted.\nconst z = value", errors: [{ messageId: "safetyRewrite" }] },
+    { filename: source, code: "// SAFETY: const is not an assertion.\nconst aa = [1] as const", errors: [{ messageId: "safetyRewrite" }] },
+    { filename: source, code: "// SAFETY: satisfies is checked.\nconst ab = value satisfies Shape", errors: [{ messageId: "safetyRewrite" }] },
+    { filename: source, code: "// SAFETY: the assertion is in the statement after.\nconst ac = 1\nconst ad = value as Shape", errors: [{ messageId: "safetyRewrite" }] },
+    { filename: source, code: "// SAFETY: the assertion is in a nested statement.\nfunction ae() {\n  return value as Shape\n}", errors: [{ messageId: "safetyRewrite" }] },
+  ],
+})
+
+new RuleTester().run("vitehub/catch-reason", plugin.rules["catch-reason"], {
+  valid: [
+    { filename: source, code: "try {\n  close()\n}\ncatch {\n  // The socket is already closed.\n}" },
+    { filename: source, code: "try {\n  close()\n}\ncatch (error) {\n  log(error)\n}" },
+    { filename: tests, code: "try {\n  close()\n}\ncatch {}" },
+    { filename: sourceTest, code: "try {\n  close()\n}\ncatch {}" },
+    { filename: windowsFixture, code: "try {\n  close()\n}\ncatch {}" },
+  ],
+  invalid: [
+    { filename: source, code: "try {\n  close()\n}\ncatch {}", errors: [{ messageId: "missing" }] },
+    { filename: source, code: "try {\n  close()\n}\ncatch (error) {\n}", errors: [{ messageId: "missing" }] },
+    { filename: script, code: "try {\n  close()\n}\ncatch {}", errors: [{ messageId: "missing" }] },
+    { filename: source, code: "try {\n  close()\n}\ncatch {\n  /* Two\n  lines. */\n}", errors: [{ messageId: "missing" }] },
   ],
 })
 
@@ -52,3 +104,28 @@ describe("deleteSpans", () => {
     expect(deleteSpans(before + comment + after, [{ offset: before.length, length: comment.length }])).toBe(expected)
   })
 })
+
+it("keeps Doctor's SAFETY notes during cleanup but still lists lint violations", async () => {
+  const dir = mkdtempSync("scripts/lint/cleanup-probe-")
+  const path = `${dir}/probe.ts`
+  const testPath = `${dir}/probe.test.ts`
+  const reason = "// SAFETY:\n// The caller checked the shape."
+  const text = `// Ordinary comment.\n${reason}\nconst first = input as object as Shape\n${reason}\nconst second = input as object as Shape\n/* SAFETY: verified by the fallback. */\nconst third = input as object as Shape\n`
+  let cleaned: string
+  try {
+    writeFileSync(path, text)
+    writeFileSync(testPath, `${reason}\nconst test = input as object as Shape\n`)
+    const listed = bannedComments([path, testPath], { includeManual: true })
+    expect(listed.get(path)?.filter(span => span.manual)).toHaveLength(3)
+    const deletable = bannedComments([path, testPath])
+    expect(deletable.get(path)).toHaveLength(1)
+    expect(deletable.get(testPath)).toHaveLength(2)
+    cleaned = deleteSpans(text, fileSpans(text, deletable.get(path) ?? []))
+    expect(cleaned).toBe(text.replace("// Ordinary comment.\n", ""))
+  }
+  finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  const result = await runRuleFixture({ rule: noChainedTypeAssertions, files: { "src/probe.ts": cleaned } })
+  expect(result.diagnostics).toEqual([])
+}, 30_000)
