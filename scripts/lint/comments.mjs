@@ -1,9 +1,9 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join, relative, resolve } from "node:path"
 
 import { definePlugin, defineRule } from "vite-plus/lint/plugins"
 
-const repoRoot = resolve(import.meta.dirname, "../..")
+export const repoRoot = resolve(import.meta.dirname, "../..")
 export const baselineDir = join(import.meta.dirname, "comment-baseline")
 export const normalizePath = file => file.replaceAll("\\", "/")
 
@@ -28,13 +28,28 @@ export function areaOf(file) {
   return parts[0] === "packages" ? `packages-${parts[1]}` : parts[0].replace(/^\./, "")
 }
 
-export function readBaseline() {
+export function readBaseline(dir = baselineDir) {
   const baseline = {}
-  if (!existsSync(baselineDir)) return baseline
-  for (const name of readdirSync(baselineDir).filter(name => name.endsWith(".json"))) {
-    Object.assign(baseline, JSON.parse(readFileSync(join(baselineDir, name), "utf8")))
+  if (!existsSync(dir)) return baseline
+  for (const name of readdirSync(dir).filter(name => name.endsWith(".json"))) {
+    Object.assign(baseline, JSON.parse(readFileSync(join(dir, name), "utf8")))
   }
   return baseline
+}
+
+export function writeBaseline(dir, counts) {
+  const areas = new Map()
+  for (const [file, count] of Object.entries(counts).sort(([a], [b]) => a.localeCompare(b))) {
+    const area = areas.get(areaOf(file)) ?? {}
+    area[file] = count
+    areas.set(areaOf(file), area)
+  }
+  mkdirSync(dir, { recursive: true })
+  for (const name of readdirSync(dir)) {
+    if (!areas.has(name.replace(/\.json$/, ""))) rmSync(join(dir, name))
+  }
+  for (const [area, entries] of areas) writeFileSync(join(dir, `${area}.json`), `${JSON.stringify(entries, null, 2)}\n`)
+  return areas.size
 }
 
 const baseline = process.env.VITEHUB_COMMENT_BASELINE === "off" ? {} : readBaseline()

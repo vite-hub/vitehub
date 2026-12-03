@@ -11,9 +11,12 @@ function providerOutputTask(provider: "cloudflare" | "vercel") {
 
 export default defineConfig({
   lint: {
-    jsPlugins: ["./scripts/lint/comments.mjs"],
+    jsPlugins: ["./scripts/lint/comments.mjs", "./scripts/lint/ratchets.mjs"],
     rules: {
       "vitehub/no-comments": "error",
+      "vitehub-ratchet/max-file-lines": "error",
+      "vitehub-ratchet/no-local-guards": "error",
+      "vitehub-ratchet/no-realm-probes": "error",
     },
   },
   run: {
