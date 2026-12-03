@@ -153,9 +153,9 @@ The diff compares stored files, so it shows frontmatter keys without a field and
 https://example.com/blog/hello?vitehub=content
 ```
 
-`share` prints the page URL of one document with `?vitehub=content`, the same link as **Copy share link** in the Console. A person who opens it sees the draft when they may read it. See [Draft and Published on the page](/docs/content/preview#draft-and-published-on-the-page). The link holds no token. The command needs the same `read-draft` access as the other draft reads, and `--json` prints `{ "url" }`.
+`share` prints the page URL of one document with `?vitehub=content` when its published version is at the same address. For an unpublished draft or one whose URL has changed, it prints a link that opens the document preview through the Console without first loading the public page. The link holds no token and the recipient must have draft read access. See [Draft and Published on the page](/docs/content/preview#draft-and-published-on-the-page). The command needs the same `read-draft` access as the other draft reads, and `--json` prints `{ "url" }`.
 
-The document must exist on the draft, and its collection must have a page `url`. The origin comes from `seo.site`, else from the request of the call. Without them, the command fails with `CONTENT_PAGE_URL_MISSING`. A missing or deleted document fails with `CONTENT_NOT_FOUND`.
+The document must exist on the draft, and its collection must have a page `url`. Relative page URLs use `seo.site` or, if unset, the request origin and app base path. Direct Console preview links use the app URL from the request, or `seo.site` when there is no suitable request URL. If the required URL cannot be built, the command fails with [`CONTENT_PAGE_URL_MISSING`](/docs/content/diagnostics/content_page_url_missing). A missing or deleted document fails with `CONTENT_NOT_FOUND`.
 
 ## Revisions
 

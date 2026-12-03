@@ -851,7 +851,7 @@ describe("Content operations", () => {
     expect(sitemap).toMatchObject({ ok: true, value: { entries: [{ id: "visible-a" }, { id: "visible-b" }, { collection: "guides", id: "guides/start" }] } })
   })
 
-  it("shares a draft with the same access as other draft reads, and takes the origin of the request without a site", async () => {
+  it("shares a draft with the same access as other draft reads and preserves the request mount", async () => {
     const content = defineContent({
       workspace: await historyWorkspace(),
       authorize: ({ id }) => id === undefined || id.startsWith("visible"),
@@ -860,18 +860,50 @@ describe("Content operations", () => {
     })
     cleanup.push(() => content.dispose())
     for (const id of ["hidden", "visible"]) await content.collection("posts").save(id, { data: { title: id } })
+    await content.publish()
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    const request = new Request("https://app.example.com/_vitehub/rpc", { method: "POST" })
-    const share = (id: string, surface: "agent" | "console" | "mcp", withRequest = true) => runOperation(registry, "content.share", { collection: "posts", id }, {
-      access: { mode: "open", sections: "all" }, surface, user: { id: "editor" }, ...(withRequest ? { request } : {}),
+    const share = (id: string, surface: "agent" | "cli" | "console" | "mcp", mount = "") => runOperation(registry, "content.share", { collection: "posts", id }, {
+      access: { mode: "open", sections: "all" }, surface, user: { id: "editor" },
+      ...(surface === "agent" ? {} : { request: new Request(`https://app.example.com${mount}/_vitehub/rpc`, { method: "POST" }) }),
     })
     expect(registry.get("content.share")).toMatchObject({ kind: "read" })
     expect(await share("visible", "mcp")).toEqual({ ok: true, value: { url: "https://app.example.com/blog/visible?vitehub=content" } })
     expect(await share("visible", "console")).toEqual({ ok: true, value: { url: "https://app.example.com/blog/visible?vitehub=content" } })
+    expect(await share("visible", "cli", "/portal")).toEqual({ ok: true, value: { url: "https://app.example.com/portal/blog/visible?vitehub=content" } })
+    expect(await share("visible", "mcp", "/blog")).toEqual({ ok: true, value: { url: "https://app.example.com/blog/visible?vitehub=content" } })
     expect(await share("hidden", "mcp")).toMatchObject({ ok: false, code: "CONTENT_FORBIDDEN", status: 403 })
-    expect(await share("visible", "agent", false)).toMatchObject({ ok: false, code: "CONTENT_PAGE_URL_MISSING", status: 409, message: expect.stringContaining("\"/blog/visible\"") })
+    expect(await share("visible", "agent")).toMatchObject({ ok: false, code: "CONTENT_PAGE_URL_MISSING", status: 409, message: expect.stringContaining("\"/blog/visible\"") })
+  })
+
+  it("links unpublished and moved drafts directly to their Console preview", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      authorize: ({ user }) => user?.id === "editor",
+      collections: { posts: documents({ path: "posts/*.md", fields: { slug: z.string() }, url: "/blog/:slug" }) },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const posts = content.collection("posts")
+    await posts.save("moved", { data: { slug: "old" } })
+    await content.publish()
+    await posts.save("moved", { data: { slug: "new" } })
+    await posts.save("unpublished", { data: { slug: "unpublished" } })
+    Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
+    cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
+    const registry = createOperationRegistry([{ operations: contentOperations }])
+    for (const id of ["unpublished", "moved"]) {
+      const result = await runOperation(registry, "content.share", { collection: "posts", id }, {
+        access: { mode: "open", sections: "all" }, surface: "mcp", user: { id: "editor" },
+        request: new Request("https://app.example.com/portal/_vitehub/rpc", { method: "POST" }),
+      })
+      if (!result.ok) throw new Error(result.message)
+      const { url } = v.parse(v.object({ url: v.string() }), result.value)
+      const link = new URL(url)
+      expect(link.pathname).toBe("/open")
+      expect(Object.fromEntries(link.searchParams)).toEqual({ project: "https://app.example.com/portal", path: `/content/posts/${id}?draft` })
+    }
   })
 
   it("does not trust runtime NODE_ENV as production Content authorization", async () => {
