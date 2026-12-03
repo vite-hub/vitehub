@@ -1,5 +1,5 @@
 import { defu } from "defu"
-import { basename, normalize } from "pathe"
+import { basename, normalize, resolve } from "pathe"
 
 import { readEnv, trimmed } from "@vite-hub/internal/env"
 import { normalizeHosting } from "@vite-hub/internal/hosting"
@@ -511,6 +511,71 @@ function assertServeStore(
   throw blobErrorDiagnostics.BLOB_C0006({ message: `\`blob.serve.store\` must reference a configured Blob store: ${JSON.stringify(serve.store)}.` })
 }
 
+interface BlobStoreLocation {
+  folder?: string
+  id: string
+}
+
+function fsLocation(store: ResolvedFsBlobStoreConfig): BlobStoreLocation {
+  const folder = resolve(store.base)
+  return { folder, id: `the folder ${folder}` }
+}
+
+function bucketLocation(bucket: string | undefined, endpoint: string | undefined): BlobStoreLocation {
+  const origin = trimmed(endpoint)?.replace(/\/+$/, "").toLowerCase()
+  return { id: origin ? `the bucket \`${bucket}\` at ${origin}` : `the S3 bucket \`${bucket}\`` }
+}
+
+function storeLocations(store: ResolvedBlobStoreConfig): BlobStoreLocation[] {
+  switch (store.driver) {
+    case "fs":
+      return [fsLocation(store)]
+    case "cloudflare":
+      return [
+        { id: `the R2 binding \`${store.binding}\`` },
+        ...(store.bucketName ? [{ id: `the R2 bucket \`${store.bucketName}\`${store.jurisdiction ? ` in the ${store.jurisdiction} jurisdiction` : ""}` }] : []),
+        ...(store.localFallback ? [fsLocation(store.localFallback)] : []),
+      ]
+    case "s3":
+    case "minio":
+      return [bucketLocation(store.bucket, store.endpoint)]
+    case "gcs":
+      return [{ id: `the GCS bucket \`${store.bucket}\`` }]
+    case "azure": {
+      const secret = store.secretEnv?.connectionString ?? store.secretEnv?.endpoint
+      const account = secret ? `the account in \`${secret}\`` : store.accountName ? `the account \`${store.accountName}\`` : store.endpoint
+      return [{ id: `the Azure container \`${store.container}\`${account ? ` of ${account}` : ""}` }]
+    }
+    case "netlify-blobs":
+      return [{ id: `the Netlify Blobs store \`${store.name}\`${store.siteID ? ` of the site \`${store.siteID}\`` : ""}${store.deployScoped ? " of the deploy" : ""}` }]
+    case "vercel":
+      return [{ id: `the Vercel Blob store of ${store.secretEnv?.token ? `\`${store.secretEnv.token}\`` : "the project"}` }]
+  }
+}
+
+function sharedLocation(left: BlobStoreLocation, right: BlobStoreLocation): string | undefined {
+  if (left.id === right.id) return left.id
+  if (!left.folder || !right.folder) return
+  if (left.folder.startsWith(`${right.folder}/`)) return left.id
+  if (right.folder.startsWith(`${left.folder}/`)) return right.id
+}
+
+function assertSeparateStoreLocations(stores: Record<string, ResolvedBlobStoreConfig>): void {
+  const seen: Array<{ locations: BlobStoreLocation[], name: string }> = []
+  for (const [name, store] of Object.entries(stores)) {
+    const locations = storeLocations(store)
+    for (const other of seen) {
+      for (const left of other.locations) {
+        for (const right of locations) {
+          const location = sharedLocation(left, right)
+          if (location) throw blobErrorDiagnostics.BLOB_STORES_SHARE_LOCATION({ left: other.name, location, right: name })
+        }
+      }
+    }
+    seen.push({ locations, name })
+  }
+}
+
 function createResolvedConfig(
   env: Record<string, string | undefined>,
   configuredStore: ResolvedBlobModuleOptions["store"],
@@ -519,6 +584,7 @@ function createResolvedConfig(
   images?: ResolvedBlobModuleOptions["images"],
 ): ResolvedBlobModuleOptions {
   const stores = configuredStores && Object.fromEntries(Object.entries(configuredStores).map(([name, store]) => [name, hideConfiguredSecrets(store, env, `blob.stores.${name}`)]))
+  if (stores) assertSeparateStoreLocations(stores)
   const store = stores?.default ?? hideConfiguredSecrets(configuredStore, env, "blob")
   assertServeStore(serve, stores ? { default: store, ...stores } : { default: store })
   const shared = { ...(serve ? { serve } : {}), ...(images === undefined ? {} : { images }) }

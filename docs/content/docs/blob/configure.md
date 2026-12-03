@@ -74,7 +74,7 @@ export default defineConfig({
 | --- | --- |
 | `blob: false` | Turns Blob off. |
 | `blob: BlobStoreConfig` | One default store with a `driver` and its provider options. Without a driver, ViteHub picks S3 when the build has `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_BUCKET`. Otherwise it picks Cloudflare R2, Netlify Blobs, Vercel Blob, or the local filesystem from the host and runtime env. In `vite dev`, an inferred store stays local unless it sets `remote: true`. See [Use the real store in development](#use-the-real-store-in-development). |
-| `blob: { stores: Record<string, BlobStoreConfig> }` | Named stores. `stores.default` is required. |
+| `blob: { stores: Record<string, BlobStoreConfig> }` | Named stores. `stores.default` is required. Each store needs its own storage, or config resolution fails with `BLOB_STORES_SHARE_LOCATION`. |
 | `blob: { serve: false }` | No serve route. This is the default. |
 | `blob: { serve: { access: 'public' } }` | Adds a Nitro route at `/_vitehub/blob/**` that sends every file of the default store to anyone. |
 | `blob: { serve: { authorize: true } }` | Adds the same route, but each request needs a signed-in Auth session. |
@@ -257,6 +257,20 @@ export const authorize: BlobServeAnonymousAuthorize = ({ request, user }) => {
 ## Serve blob-backed assets
 
 Set `serve` to add a Nitro route that sends stored files to the browser through `blob.serve()`. It is off by default. Each route says who may read the files: `access: 'public'` sends every file of the store to anyone who has its URL, and `authorize: true` requires a signed-in session (see [Protect served objects](#protect-served-objects)). Keep private files in a store that the route does not serve, or use `authorize: true`. `put()` has no `access` option: one file cannot be private in a public store, and `put()` with `access` throws `BLOB_R0045`.
+
+A store that the route does not serve keeps files private only when it has its own storage. Two stores on one storage location share every object, so the route would also send the files of the other store. `vite dev`, `nuxt dev`, and the build fail with `BLOB_STORES_SHARE_LOCATION` when two stores of `blob.stores` resolve to the same location. The message names both stores and the location.
+
+| Driver | Two stores share a location when they have |
+| --- | --- |
+| `fs` | The same `base` after path resolution, so `./files` and `files/` match, or one `base` inside the other. |
+| `cloudflare` | The same `binding`, which is `BLOB` by default, or the same `bucketName` in the same `jurisdiction`. |
+| `s3`, `minio` | The same `bucket` on the same `endpoint`. |
+| `gcs` | The same `bucket`. |
+| `azure` | The same `container` in the same account. |
+| `netlify-blobs` | The same `name` on the same site. |
+| `vercel` | The same token, or no `token` on both stores. |
+
+No driver has a key prefix option, so two stores cannot split one bucket. ViteHub compares the resolved config. It cannot see two R2 bindings that your own Wrangler config points at one bucket, two folders that a symlink joins, or one account that two stores name in different ways, such as `accountName` and a connection string.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
