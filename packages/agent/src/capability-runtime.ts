@@ -54,9 +54,9 @@ import type {
   AgentFinishEvent,
   AgentFinishExtensionProvider,
   AgentHookObserverHooks,
+  AgentFinishExtensions,
   AgentFinishExtensionValues,
   AgentInvocationExtensions,
-  AgentOutputExtensionValues,
   AgentOutputExtensions,
   AgentOutputExtensionProvider,
   AgentInvocationContextStore,
@@ -2092,7 +2092,8 @@ export async function applyOutputRenderers(
   let current = result
   let rendered = false
   let providerIndex = 0
-  const extensions = createAgentExtensionReader<AgentOutputExtensionValues>(values)
+  // SAFETY: Each output extension provider stores only the value of its own Capability ID.
+  const extensions = createAgentExtensionReader(values) as AgentOutputExtensions
   const delayedRenderers: Array<{ extensions: AgentOutputExtensions, renderer: ResolvedAgentOutputRenderer }> = []
   for (const renderer of renderers) {
     while (providerIndex < renderer.providerCount) {
@@ -2120,24 +2121,41 @@ export async function applyOutputRenderers(
   return current
 }
 
-function createAgentExtensionReader<TValues extends object>(values: Map<string, unknown>): AgentInvocationExtensions<TValues> {
-  const reader: AgentInvocationExtensions = {
+function createAgentExtensionReader(values: Map<string, unknown>): AgentInvocationExtensions {
+  return {
     entries() {
       return Array.from(values.entries())
     },
     get(capabilityId: string, key?: string): unknown {
-      const value = values.get(capabilityId)
-      if (key === undefined) return value
-      if (typeof value !== "object" || value === null) return undefined
-      // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
-      return (value as Record<string, unknown>)[key]
+      return readAgentExtension(values, capabilityId, key)
     },
     toJSON() {
       return Object.fromEntries(values.entries())
     },
   }
-  // SAFETY: Each provider stores only the value of its own Capability ID, which is the key that TValues declares for it.
-  return reader as AgentInvocationExtensions<TValues>
+}
+
+function readAgentExtension(values: Map<string, unknown>, capabilityId: string, key?: string): unknown {
+  const value = values.get(capabilityId)
+  if (key === undefined) return value
+  if (typeof value !== "object" || value === null) return undefined
+  // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
+  return (value as Record<string, unknown>)[key]
+}
+
+/** Each finish extension provider stores only the value of its own Capability ID, so `get` returns the declared type of that ID. */
+function createAgentFinishExtensionReader(values: Map<string, unknown>): AgentFinishExtensions {
+  function get<TKey extends keyof AgentFinishExtensionValues & string>(capabilityId: TKey): AgentFinishExtensionValues[TKey] | undefined
+  function get<TKey extends keyof AgentFinishExtensionValues & string, TField extends keyof NonNullable<AgentFinishExtensionValues[TKey]> & string>(
+    capabilityId: TKey,
+    key: TField
+  ): NonNullable<AgentFinishExtensionValues[TKey]>[TField] | undefined
+  function get(capabilityId: string): unknown
+  function get(capabilityId: string, key: string): unknown
+  function get(capabilityId: string, key?: string): unknown {
+    return readAgentExtension(values, capabilityId, key)
+  }
+  return { ...createAgentExtensionReader(values), get }
 }
 
 export async function createAgentInvocationExtensions(
@@ -2145,7 +2163,7 @@ export async function createAgentInvocationExtensions(
   providers: ResolvedAgentFinishExtensionProvider[] = [],
 ): Promise<AgentFinishEvent["extensions"]> {
   const values = new Map<string, unknown>()
-  const extensions = createAgentExtensionReader<AgentFinishExtensionValues>(values)
+  const extensions = createAgentFinishExtensionReader(values)
   // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
   const finishEvent = { ...event, extensions } as AgentFinishEvent
   for (const provider of providers) {
