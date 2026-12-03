@@ -19,7 +19,6 @@ async function generateQueuePlugin(options: { host?: string, shutdown?: false | 
       ...(options.shutdown === undefined ? {} : { shutdown: options.shutdown }),
     })
     if (typeof plugin.configResolved !== "function") throw new TypeError("Expected Agent configResolved hook.")
-    // SAFETY: The hook reads only command, vitehub.host, and root from this test config.
     await plugin.configResolved.call({} as never, { command: "build", ...(options.host ? { vitehub: { host: options.host } } : {}), root } as never)
     return await readFile(join(root, ".vitehub/agent/webhook-queue-plugin.ts"), "utf8")
   }
@@ -39,7 +38,6 @@ function runQueuePlugin(source: string, options: { dev?: boolean, env?: Record<s
     .replaceAll("import.meta.dev", String(Boolean(options.dev)))
     .replaceAll("import.meta.prerender", "false")
     .replace("export default ", "return ")
-  // SAFETY: The generated plugin module returns its default export after the replacements above.
   const plugin = new Function("resumeWebhookQueues", "warmWebhookRoutes", "waitUntilFromContext", "drainInlineChatInvocations", "onShutdown", "webhookQueueShutdown", "process", "setTimeout", "onAgentRoutesLoad", "registerChannelTaskQueueStarter", body)(
     () => queueStop,
     async () => {},

@@ -38,7 +38,6 @@ async function setup(options: { ackTimeoutMs?: number | false, signature?: "gith
         triggers: {
           webhook: defineChannelTrigger({
             async invoke(_context, input) {
-              // SAFETY: The test sends JSON bodies of this shape.
               const n = (input as { payload: { n: number } }).payload.n
               invokes.push(n)
               await gate
