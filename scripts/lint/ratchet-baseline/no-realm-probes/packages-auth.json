@@ -1,0 +1,4 @@
+{
+  "packages/auth/src/internal/server.ts": 5,
+  "packages/auth/src/session-cookies.ts": 1
+}
