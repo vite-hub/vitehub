@@ -95,6 +95,7 @@ it("serves share links from the built Node entry after an earlier async plugin",
       cwd: root,
       env: {
         ...process.env,
+        TEST: "",
         NITRO_HOST: "127.0.0.1", NITRO_PORT: "0", VITEHUB_TRUST_PROXY: trustProxy ? "1" : "0",
         VITEHUB_CONTENT_KEY: Buffer.alloc(32, 7).toString("base64"),
       },
@@ -103,22 +104,25 @@ it("serves share links from the built Node entry after an earlier async plugin",
     let stderr = ""
     child.stderr.setEncoding("utf8").on("data", (text: string) => { stderr += text })
     const output = createInterface({ input: child.stdout })
+    const closed = once(child, "close").catch(() => undefined)
+    const signal = AbortSignal.timeout(10_000)
     try {
       const base = await new Promise<URL>((resolve, reject) => {
         child.once("error", reject)
-        child.once("close", (code, signal) => reject(new Error(`Nitro stopped before listening (${code ?? signal}): ${stderr}`)))
+        child.once("close", (code, exitSignal) => reject(new Error(`Nitro stopped before listening (${code ?? exitSignal}): ${stderr}`)))
+        signal.addEventListener("abort", () => reject(new Error(`Nitro did not report its listening address: ${stderr}`)), { once: true })
         output.on("line", (line) => {
           const url = /Listening on: (http:\/\/\S+)/.exec(line)?.[1]
           if (url) resolve(new URL(url))
         })
       })
-      const { token } = await (await fetch(new URL("/link", base))).json() as { token: string }
+      const { token } = await (await fetch(new URL("/link", base), { signal })).json() as { token: string }
       expect(token).toMatch(/^s1\./)
       const query = `vitehub-content-draft=${token}`
-      const page = await fetch(new URL(`/page?${query}`, base))
+      const page = await fetch(new URL(`/page?${query}`, base), { signal })
       expect(page.headers.get("cache-control")).toBe("private, no-store")
       expect(await page.json()).toEqual({ shared: true, path: "/page" })
-      const forward = { redirect: "manual", headers: { "x-forwarded-proto": "https" } } as const
+      const forward = { redirect: "manual", headers: { "x-forwarded-proto": "https" }, signal } as const
       const redirect = await fetch(new URL(`/redirect?${query}`, base), forward)
       expect(redirect.headers.get("location")).toBe(`https://${base.host}/page${trustProxy ? `?${query}` : ""}`)
       const away = await fetch(new URL(`/redirect?${query}&away=1`, base), forward)
@@ -126,8 +130,8 @@ it("serves share links from the built Node entry after an earlier async plugin",
     }
     finally {
       output.close()
-      const closed = once(child, "close")
-      if (child.kill()) await closed
+      child.kill("SIGKILL")
+      await closed
     }
   }
   await checkServer(true)

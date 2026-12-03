@@ -2058,7 +2058,7 @@ async function copyShareLink(): Promise<void> {
     }));
     const copied = await clipboard.copy(async () => {
       const { link } = await pending;
-      if (!link) throw new Error("Couldn't build the share link.");
+      if (!link) throw new DOMException("No share link to copy.", "AbortError");
       return link;
     });
     const { link, expiresAt } = await pending;
