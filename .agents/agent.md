@@ -36,9 +36,9 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 
 **A durable steer error fallback is posted at least once.** The delivery is marked `reserved` before the post and `delivered` after it, and recovery posts a `reserved` delivery again, because adapters have no idempotency key (`src/server/durable-steer.ts:250-280`).
 
-**A queued webhook delivery runs at most 3 leases**, and has 15 minutes unless a `timeout` is set (`src/server/webhook-queue.ts:172-174`). After the last lease, the failure is delivered once and the delivery is not retried (`src/server/webhook-queue.ts:878-891`). The webhook inbox admits a stored request at most 3 times (`src/server/webhook-inbox.ts:10-11`).
+**A queued webhook delivery runs at most 3 leases**, and has 15 minutes unless a `timeout` is set (`src/server/webhook-queue.ts:173-175`). After the last lease, the failure is delivered once and the delivery is not retried (`src/server/webhook-queue.ts:879-892`). The webhook inbox admits a stored request at most 3 times (`src/server/webhook-inbox.ts:10-11`).
 
-**A queued retry runs under its failed Invocation.** The retry reopens a `failed` record to `pending`. Completed, cancelled, and running records do not change (`src/invocations.ts:1748-1751`, `src/server/webhook-queue.ts:1168`, #3224).
+**A queued retry runs under its failed Invocation.** The retry reopens a `failed` record to `pending`. Completed, cancelled, and running records do not change (`src/invocations.ts:1748-1751`, `src/server/webhook-queue.ts:1169`, #3224).
 
 **On Cloudflare, a chat Invocation gets 28 of the 30 seconds of background time**, so the error fallback has time to post (`src/server/chat-delivery.ts:980-984`).
 
