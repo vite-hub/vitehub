@@ -244,6 +244,7 @@ export function normalizedAgentUsage(value: unknown): AgentUsage | undefined {
     }
   }
   // SAFETY: The canonical keys above construct the AgentUsage contract while omitting unreadable metadata.
+  // doctor-disable-next-line typescript/evidence/no-widen-then-assert -- The loop above copies only the AgentUsage keys from the provider usage object, as the provider reports them.
   return usage as AgentUsage
 }
 
