@@ -29,7 +29,7 @@ import type { App, VNode } from "vue"
 import type { CommentsClientFiles } from "../client.ts"
 import type { CommentsAgentPromptInput, CommentsAgentPromptThread } from "../agent-prompt.ts"
 import type { CommentAnchor, CommentContext, CommentCreateInput, CommentEvent, CommentStatus, CommentSubject, CommentThread, CommentUser } from "../types.ts"
-import type { CommentsApiError, CommentsSession } from "./api.ts"
+import type { CommentsApiError, CommentsSession, PageThreads } from "./api.ts"
 import type { MarkerBox, MarkerColor, MarkerSession, MarkerTip } from "./marker.ts"
 
 interface Cursor {
@@ -66,6 +66,8 @@ export interface OverlayAppOptions {
   /** The answer of `/session`. Undefined when it failed: `failure` says why. */
   session?: CommentsSession
   failure?: CommentsApiError
+  /** The threads of the page, asked for next to `/session`. Give them only when the session allows reading. */
+  pageThreads?: PageThreads
   /** Sets the `vitehub-<mode>-mode` class on `<html>`, for page styles. */
   onMode: (mode: Mode) => void
   /** Turns the page tools off on every page. */
@@ -371,6 +373,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       known.value = [...next.values()]
     },
     onChange: () => room?.setLocal("commentsChange", crypto.randomUUID()),
+    ...(options.pageThreads && session?.can.read ? { pageThreads: { ...options.pageThreads, subject: subject.value } } : {}),
   })
   function createClient(user: CommentUser | undefined) {
     const namespace = overlayOutboxNamespace()

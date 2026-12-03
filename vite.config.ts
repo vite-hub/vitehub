@@ -18,6 +18,10 @@ export default defineConfig({
   },
   run: {
     tasks: {
+      bench: {
+        cache: false,
+        command: "node scripts/bench/lib.mjs",
+      },
       "blob:e2e": {
         cache: false,
         command: "node packages/blob/test/e2e.mjs",

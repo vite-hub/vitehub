@@ -687,6 +687,7 @@ export interface ContentCollectionsOptions {
 export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime, "documentSchedules"> {
   readonly collections: ReadonlyMap<string, AnyContentCollection>
   collection(name: string): AnyContentCollection
+  draftDigest(collection: string, id: string): Promise<string | null>
   publish(options?: ContentPublishOptions): Promise<ContentPublishResult>
   /**
    * The document that an app path shows, such as `/blog/hello`, or null. Each `documents()` collection maps a document
@@ -849,6 +850,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   const texts = new BoundedCache<string>(32 * 1024 * 1024, text => text.length * 2)
   const lineages = new BoundedCache<Promise<{ digest: string, derivedFrom?: ContentDerivedFrom }>>(10_000)
   const revisions = new BoundedCache<Promise<OpenedRevision>>(16)
+  const revisionViews = new BoundedCache<Promise<WorkspaceRevisionView>>(16)
   const publishListeners: Array<(collections: string[]) => Promise<void> | void> = []
   let historyPromise: Promise<WorkspaceRetainedHistory> | undefined
 
@@ -896,6 +898,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     }
   }
 
+  function revisionView(id: string): Promise<WorkspaceRevisionView> {
+    return memoize(revisionViews, id, async () => await (await history()).open(id))
+  }
+
   /**
    * Only the document paths of collections: a repository root holds many other files that Content never reads. The
    * `schedules` ref holds files that are not documents, so schedules open every file.
@@ -903,7 +909,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   async function openRevision(revision: WorkspaceRevision | string, scope: "documents" | "all" = "documents"): Promise<OpenedRevision> {
     const id = typeof revision === "string" ? revision : revision.id
     return await memoize(revisions, scope === "all" ? `all:${id}` : id, async () => {
-      const view = await (await history()).open(id)
+      const view = await revisionView(id)
       const files = new Map<string, string>()
       // Document paths are under the folders of the collection globs, so only those folders are listed.
       const listed = scope === "all" ? [""] : documentFolders()
@@ -2634,6 +2640,22 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   return {
     collections: new Map([...collections].map(([name, runtime]) => [name, runtime.collection])),
     collection: name => requireCollection(name).collection,
+    async draftDigest(name, id) {
+      const collection = requireCollection(name)
+      const paths = (collection.locales ?? [undefined]).map(locale => collection.pathFor(id, locale))
+      const retained = await history()
+      const head = await retained.head({ ref: "draft" }) ?? await retained.head({ ref: "published" })
+      if (!head) return null
+      const view = await revisionView(head.id)
+      const digests = await Promise.all(paths.map(async (path) => {
+        const entry = await view.stat(path).catch((error: unknown) => {
+          if (error instanceof ViteHubError && error.code === "WORKSPACE_NOT_FOUND") return undefined
+          throw error
+        })
+        return entry?.type === "file" ? entry.digest ?? await sha256(await view.readFile(path)) : null
+      }))
+      return digests.some(digest => digest !== null) ? digests.map(digest => digest ?? "none").join(".") : null
+    },
     publish,
     resolve,
     supportsScheduling,
