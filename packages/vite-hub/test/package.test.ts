@@ -817,9 +817,10 @@ describe("framework package contract", () => {
         expect(existsSync(handler), handler).toBe(true);
       }
       expect(Reflect.get(Object(nitro), "publicAssets")).toBeUndefined();
-      // The ViteHub Console serves the Console segment of the pill and the account menu from these built files.
+      // The ViteHub Console serves the Console segment of the pill, the account menu, and the Content tool from these built files.
       expect(existsSync(`${packageRoot}/dist/console/runtime/page-tool/page-tool.js`)).toBe(true);
       expect(existsSync(`${packageRoot}/dist/console/runtime/page-tool/account.js`)).toBe(true);
+      expect(existsSync(`${packageRoot}/dist/console/runtime/page-tool/content-tool.js`)).toBe(true);
       expect(existsSync(`${packageRoot}/dist/console/runtime/public`)).toBe(false);
     } finally {
       await rm(root, { recursive: true, force: true });

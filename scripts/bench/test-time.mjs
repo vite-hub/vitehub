@@ -1,13 +1,14 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
-import { writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { loadavg, tmpdir } from "node:os"
-import { basename, join, relative } from "node:path"
+import { basename, dirname, join, relative } from "node:path"
 import { parseArgs } from "node:util"
 
 import { fingerprint, repoRoot, summarize, timeCommand } from "./lib.mjs"
 
 const LEADING_BUILD = /^vp run (?:--cache )?-t [@\w./-]+#build$/
 const VITEST = /^vp test(?:\s|$)/
+const REPORT_PATH = process.platform === "win32" ? '"%VITEHUB_BENCH_REPORT%"' : '"$VITEHUB_BENCH_REPORT"'
 
 const usage = `Usage:
   node scripts/bench/test-time.mjs [--packages a,b] [--runs N] [--out file]
@@ -40,8 +41,8 @@ function splitScript(script) {
   return { builds: segments.slice(0, firstTest), tests: segments.slice(firstTest) }
 }
 
-function exec(pkg, command) {
-  return timeCommand("corepack", ["pnpm", "--dir", pkg.dir, "--shell-mode", "exec", command])
+function exec(pkg, command, env) {
+  return timeCommand("corepack", ["pnpm", "--dir", pkg.dir, "--shell-mode", "exec", command], { env })
 }
 
 function configLabel(command) {
@@ -64,10 +65,11 @@ async function runOnce(pkg, tests, outputDir, index) {
   const load = loadavg().map(value => Math.round(value * 10) / 10)
   const segments = []
   for (const [position, command] of tests.entries()) {
-    const output = join(outputDir, `run-${index}-${position}.json`)
+    const reportPath = join(outputDir, `run-${index}-${position}.json`)
+    const output = REPORT_PATH
     const timed = VITEST.test(command) ? `${command} --reporter=dot --reporter=json --outputFile.json=${output}` : command
-    const result = await exec(pkg, timed)
-    const { failedTests, files } = VITEST.test(command) ? readReport(output, configLabel(command)) : { failedTests: undefined, files: [] }
+    const result = await exec(pkg, timed, { VITEHUB_BENCH_REPORT: reportPath })
+    const { failedTests, files } = VITEST.test(command) ? readReport(reportPath, configLabel(command)) : { failedTests: undefined, files: [] }
     segments.push({ code: result.code, command, failedTests, files, wallMs: result.ms })
   }
   return {
@@ -172,8 +174,10 @@ async function main() {
     return 2
   }
   const out = values.out ?? join(repoRoot, "test-results/test-time.json")
+  const packages = selectPackages(loadPackages(), values.packages)
+  await mkdir(dirname(out), { recursive: true })
   let failed = false
-  for (const pkg of selectPackages(loadPackages(), values.packages)) {
+  for (const pkg of packages) {
     const result = await measurePackage(pkg, runs)
     failed ||= !result.wall || result.runs.some(run => !run.passed)
     const results = readResults(out)

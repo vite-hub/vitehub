@@ -31,6 +31,21 @@ afterEach(() => {
   document.documentElement.replaceChildren(document.createElement("head"), document.createElement("body"))
 })
 
+it("marks the pill as folding until the shape rests, so the hexagon's ring shows only on the closed shape", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] })
+  try {
+    const { element, mark } = mount()
+    mark.click()
+    expect(element.hasAttribute("collapsed")).toBe(true)
+    expect(element.hasAttribute("folding")).toBe(true)
+    await vi.runAllTimersAsync()
+    expect(element.hasAttribute("folding")).toBe(false)
+  }
+  finally {
+    vi.useRealTimers()
+  }
+})
+
 describe("mountViteHubPagePill", () => {
   it("does not mount or observe when its signal is already aborted", () => {
     const controller = new AbortController()
@@ -328,18 +343,6 @@ describe("pill folds", () => {
     const { element } = mount({ fold: "mark" })
     expect(element.getAttribute("fold")).toBe("mark")
     expect(element.shadowRoot!.querySelector("[role=toolbar] > svg")).toBeNull()
-  })
-
-  it("marks the pill as folding until the shape rests, so the hexagon's ring shows only on the closed shape", async () => {
-    const { element } = mount()
-    const toolbar = element.shadowRoot!.querySelector("div")!
-    vi.spyOn(toolbar, "offsetWidth", "get").mockReturnValue(300)
-    vi.spyOn(toolbar, "offsetHeight", "get").mockReturnValue(40)
-    const closing = closeViteHubPagePill(element)
-    expect(element.hasAttribute("folding")).toBe(true)
-    await closing
-    expect(element.hasAttribute("collapsed")).toBe(true)
-    expect(element.hasAttribute("folding")).toBe(false)
   })
 
   it("closes into its collapsed shape without keeping that as the browser's choice", async () => {
