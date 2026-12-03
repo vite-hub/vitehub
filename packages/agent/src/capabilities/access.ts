@@ -359,12 +359,13 @@ export function getAccessCapabilityOptions(
 }
 
 /**
- * Checks normalized Capabilities for write or Connection authority, including authority selected at Invocation time.
+ * The ids of the normalized Capabilities that hold write or Connection authority, including authority selected at
+ * Invocation time. Chat Channels of an Agent with any of them need `access({ chat })`.
  */
-export function holdsChannelAuthority(capabilities: readonly AgentCapabilityDefinition[]): boolean {
-  return capabilities.some(capability => capability.mode === "write"
+export function channelAuthorityCapabilityIds(capabilities: readonly AgentCapabilityDefinition[]): string[] {
+  return [...new Set(capabilities.filter(capability => capability.mode === "write"
     || capability.requires?.some(requirement => requirement.primitive === "connections" || requirement.workspace?.mode === "write") === true
-    || capability.metadata?.mayHoldChannelAuthority === true)
+    || capability.metadata?.mayHoldChannelAuthority === true).map(capability => capability.id))]
 }
 
 export function access<
