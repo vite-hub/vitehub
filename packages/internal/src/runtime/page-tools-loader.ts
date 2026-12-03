@@ -88,7 +88,7 @@ const offMarkStyles = `:host([off]){--vitehub-hex-h:14px;filter:drop-shadow(0 1p
 :host([off][closing]) button{opacity:1}
 :host([off][dragging]) button{opacity:1;cursor:grabbing}
 :host([off]) button::before{content:"";position:absolute;inset:-6px}
-svg{display:block;width:100%;height:100%;overflow:visible;fill:rgb(17 17 17/92%);stroke:rgb(255 255 255/18%);stroke-width:1px;vector-effect:non-scaling-stroke;transition:fill 150ms ease-out}
+svg{display:block;width:100%;height:100%;overflow:visible;fill:rgb(17 17 17/92%);stroke:oklch(0.95 0 0);stroke-width:1px;vector-effect:non-scaling-stroke;transition:fill 150ms ease-out}
 :host([off]) button:focus-visible{opacity:1}
 :host([off][dragging]) svg{scale:none}
 @media(hover:hover){:host([off]) button:hover{opacity:1;background:none}button:hover svg{fill:rgb(38 38 38/94%)}}
