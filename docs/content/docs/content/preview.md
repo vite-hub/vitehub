@@ -142,6 +142,7 @@ export default defineEventHandler(async (event) => {
 A `GET` of the page with `?vitehub-content-draft=<token>` reads as a [preview frame](#preview-frames) without a posted version:
 
 - `content.collection(name).get(id)` and that collection's `list()`, without `ref` or `revision`, return the stored draft of the signed document. Every other read is `published`: other documents, other collections, drafts that were never published, and Comark reads.
+- `content.resolve(path)` without `ref` can match the signed draft at its draft URL, even before its first publish. Other routes still use the published index.
 - The page runs at its URL without the parameter. The response is `private, no-store`, `noindex`, and `Referrer-Policy: no-referrer`, and skips Nitro's cache. The browser sends no `Referer` from the page, so the token does not reach other sites.
 - A redirect to the same origin, such as a locale redirect, keeps the token in its `Location`. A redirect to another origin does not get it.
 - A token that is expired, changed, or of another kind gets `403`. A share token is not a frame token or a preview cookie, and it never accepts a posted document. A `POST` with the parameter reads `published`.

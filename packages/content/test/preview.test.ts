@@ -8,7 +8,7 @@ import { H3, redirect } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
+import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 import { defineCollectionHandler } from "@vite-hub/source/server"
 
@@ -45,12 +45,12 @@ async function historyWorkspace() {
 }
 
 /** One published post whose draft has a different title, plus a draft-only post. */
-async function setup() {
+async function setup(url?: string) {
   vi.stubEnv("VITEHUB_CONTENT_KEY", key)
   const workspace = await historyWorkspace()
   const content = defineContent({
     workspace,
-    collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string() } }) },
+    collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string() }, ...(url === undefined ? {} : { url }) }) },
     logger: false,
   })
   cleanup.push(() => content.dispose())
@@ -553,9 +553,17 @@ describe("content preview", { timeout: 30_000 }, () => {
   it("opens the stored draft of one document through a share link, for a reader without a cookie", async () => {
     const { content, posts } = await setup()
     const seen: string[] = []
+    const runtime = { cloudflare: { env: { EXAMPLE: "binding" } } }
+    const waitUntil = vi.fn()
     const app = new H3()
       .get("/blog/hello", async (event) => {
         seen.push(event.req.url)
+        if (content.preview.frame()?.shared) {
+          expect(event.req.runtime).toBe(runtime)
+          expect(event.req.ip).toBe("192.0.2.1")
+          expect(event.context.example).toBe("context")
+          event.waitUntil(Promise.resolve())
+        }
         return {
           get: (await posts.get("hello"))?.data.title,
           other: (await posts.get("new"))?.data.title ?? null,
@@ -574,7 +582,9 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect(token).toMatch(/^s1\./)
     expect(expiresAt.getTime() - Date.now()).toBeGreaterThan(23 * 60 * 60 * 1000)
     expect(contentShareUrl("/blog/hello?a=1#top", token)).toBe(`/blog/hello?a=1&${contentPreviewShareParameter}=${token}#top`)
-    const open = (path: string, value: string, init: RequestInit = {}) => nitroApp.fetch(new Request(`https://site.test${contentShareUrl(path, value)}`, init))
+    const open = (path: string, value: string, init: RequestInit = {}) => nitroApp.fetch(Object.assign(new Request(`https://site.test${contentShareUrl(path, value)}`, init), {
+      runtime, waitUntil, ip: "192.0.2.1", context: { example: "context" },
+    }))
 
     const response = await open("/blog/hello", token)
     expect(response.status).toBe(200)
@@ -583,6 +593,7 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect(response.headers.get("referrer-policy")).toBe("no-referrer")
     expect(await response.json()).toEqual({ get: "Draft", other: null, list: ["Draft"], shared: { collection: "posts", id: "hello", shared: true }, active: false, bypass: true })
     expect(seen).toEqual(["https://site.test/blog/hello"])
+    expect(waitUntil).toHaveBeenCalledOnce()
 
     expect((await open("/old", token)).headers.get("location")).toBe(`/blog/hello?utm=1&${contentPreviewShareParameter}=${token}#top`)
     expect((await open("/away", token)).headers.get("location")).toBe("https://other.test/blog/hello")
@@ -608,6 +619,34 @@ describe("content preview", { timeout: 30_000 }, () => {
 
     vi.useFakeTimers({ now: Date.now() + 24 * 60 * 60 * 1000 + 1000, toFake: ["Date"] })
     expect((await open("/blog/hello", token)).status).toBe(403)
+  })
+
+  it("resolves the signed draft's page in a catch-all handler without using other draft routes", async () => {
+    const { content, posts } = await setup("/blog/:title")
+    const app = new H3().get("/**", async (event) => {
+      const match = await content.resolve(event.url.pathname)
+      if (!match) return new Response(null, { status: 404 })
+      return {
+        title: (await posts.get(match.id))?.data.title,
+        explicitPublished: await content.resolve(event.url.pathname, { ref: "published" }),
+        relatedPublished: await content.resolve("/blog/Published"),
+        unrelatedDraft: await content.resolve("/blog/Other"),
+      }
+    })
+    const fetch = (request: Request) => app.fetch(request)
+    defineContentPreviewPlugin(content)({ fetch, h3: app })
+    await posts.save("other", { data: { title: "Other" }, body: "# Other" })
+    const { token } = await content.preview.share({ collection: "posts", id: "new" })
+
+    const open = (path: string, share?: string) => fetch(new Request(`https://site.test${share ? contentShareUrl(path, share) : path}`))
+    expect(await (await open("/blog/New", token)).json()).toEqual({
+      title: "New", explicitPublished: null, relatedPublished: { collection: "posts", id: "hello" }, unrelatedDraft: null,
+    })
+    expect((await open("/blog/New")).status).toBe(404)
+    expect((await open("/blog/Other", token)).status).toBe(404)
+    expect(await (await open("/blog/Published", token)).json()).toMatchObject({ title: "Published" })
+    const moved = await content.preview.share({ collection: "posts", id: "hello" })
+    expect(await (await open("/blog/Draft", moved.token)).json()).toMatchObject({ title: "Draft", explicitPublished: null })
   })
 
   it("signs share links from one minute to seven days, for one named document", async () => {

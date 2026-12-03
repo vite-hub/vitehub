@@ -2048,13 +2048,22 @@ onBeforeUnmount(() => {
 const sharing = ref(false);
 const shareExpiry = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 async function copyShareLink(): Promise<void> {
-  if (!props.documentId || sharing.value) return;
+  const documentId = props.documentId;
+  if (!documentId || sharing.value) return;
   sharing.value = true;
   try {
-    const share = await props.client.share(props.collection.name, props.documentId);
-    const link = consoleShareUrl(resolveProjectUrl(share.url), remote ? undefined : window.location.origin);
+    const pending = props.client.share(props.collection.name, documentId).then(share => ({
+      ...share,
+      link: consoleShareUrl(resolveProjectUrl(share.url), remote ? undefined : window.location.origin),
+    }));
+    const copied = await clipboard.copy(async () => {
+      const { link } = await pending;
+      if (!link) throw new Error("Couldn't build the share link.");
+      return link;
+    });
+    const { link, expiresAt } = await pending;
     if (!link) toast.error("Couldn't build the share link. Set seo.site in defineContent().");
-    else if (await clipboard.copy(link)) toast.show({ title: `Share link copied. It shows the saved draft until ${shareExpiry.format(new Date(share.expiresAt))}.` });
+    else if (copied) toast.show({ title: `Share link copied. It shows the saved draft until ${shareExpiry.format(new Date(expiresAt))}.` });
     else toast.error("Couldn't copy the share link.");
   }
   catch (error) {

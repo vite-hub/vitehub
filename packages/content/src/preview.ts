@@ -4,6 +4,7 @@ import { defineGrant } from "@vite-hub/runtime/internal/grant"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { frameAnswer, frameError, frameHop, framePageUrl } from "./preview-frame.ts"
 import { contentPreviewFrameParameter, contentPreviewPublishedParameter, contentPreviewShareParameter, contentRefTokenParameter } from "./preview-parameters.ts"
+import { requestWithUrl } from "./request-url.ts"
 
 /** Name of the cookie that carries the Content preview token. */
 export const contentPreviewCookieName = "vitehub-content-preview"
@@ -995,7 +996,12 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
     const signed = signedScope
     const removeSignedBypass = signed ? addCacheBypass(() => signed.getStore() === true) : () => {}
     const hooks = nitroApp.hooks
+    const shareRequests = new WeakMap<object, { event?: { url: URL } }>()
     if (isObject(hooks) && hooks.hook instanceof Function) {
+      Reflect.apply(hooks.hook, hooks, ["request", (event: { req: Request, url: URL }) => {
+        const share = shareRequests.get(event.req)
+        if (share) share.event = event
+      }])
       const dispose = () => {
         removeCacheBypass()
         removeSignedBypass()
@@ -1036,16 +1042,16 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
     async function runShare(share: { token: string, page: URL }, request: Request, run: (request: Request) => unknown): Promise<unknown> {
       const preview = await source.load()
       const shares = preview && frames.get(preview)
-      const next = new Request(share.page, { method: request.method, headers: request.headers, signal: request.signal })
+      const next = requestWithUrl(request, share.page.href)
+      const dispatched: { event?: { url: URL } } = {}
+      shareRequests.set(next, dispatched)
       const ran = shares ? await shares.share(share.token, () => run(next)) : undefined
-      return ran ? shareAnswer(ran.result, share.page, share.token) : forbidden("This link to the draft expired or is not valid. Ask for a new link.")
+      return ran ? shareAnswer(ran.result, dispatched.event?.url ?? share.page, share.token) : forbidden("This link to the draft expired or is not valid. Ask for a new link.")
     }
     // The Web fetch entry that every preset and internal fetch calls.
     if (nitroApp.fetch instanceof Function) {
       const fetch = nitroApp.fetch
       nitroApp.fetch = (request: unknown, ...rest: unknown[]) => {
-        const share = request instanceof Request ? shareRequest(request) : undefined
-        if (request instanceof Request && share) return runShare(share, request, next => Reflect.apply(fetch, nitroApp, [next, ...rest]))
         // Only a POST can be a preview frame, so other requests skip parsing their URL.
         const url = request instanceof Request && String(request.method).toUpperCase() === "POST" ? frameUrl(request.url, request.headers, secureRequest(request)) : undefined
         if (!(request instanceof Request) || !isFrameRequest(request.method, url)) {
@@ -1065,8 +1071,14 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
           return await runFrame(blocked, body, async () => frameAnswer(await scoped(next, () => Reflect.apply(fetch, nitroApp, [next, ...rest])), page, frameHop(url)))
         })()
       }
-      return
     }
-    throw contentErrorDiagnostics.CONTENT_PREVIEW_NITRO_REQUIRED()
+    const owner = isObject(nitroApp.h3) && nitroApp.h3.fetch instanceof Function ? nitroApp.h3 : nitroApp
+    const dispatch = owner.fetch
+    if (!(dispatch instanceof Function)) throw contentErrorDiagnostics.CONTENT_PREVIEW_NITRO_REQUIRED()
+    owner.fetch = (request: unknown, ...rest: unknown[]) => {
+      const run = (next: unknown) => Reflect.apply(dispatch, owner, [next, ...rest])
+      const share = request instanceof Request ? shareRequest(request) : undefined
+      return request instanceof Request && share ? runShare(share, request, run) : run(request)
+    }
   }
 }

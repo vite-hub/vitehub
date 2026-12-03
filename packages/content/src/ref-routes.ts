@@ -270,33 +270,6 @@ export function previewLinkQuery(requestUrl: string, reason: ContentSourceAllowR
   return token ? `${contentRefTokenParameter}=${encodeURIComponent(token)}` : undefined
 }
 
-/**
- * A request for `url` that keeps everything else of `request`: the host fields that Nitro and srvx put on it, such as
- * `runtime`, `context`, `ip`, and `waitUntil`, and the raw Node request. `new Request(url, request)` drops them.
- */
-export function requestWithUrl(request: Request, url: string): Request {
-  const shadow: Record<PropertyKey, unknown> = { url, _url: undefined }
-  return new Proxy(request, {
-    get(target, property) {
-      if (Object.hasOwn(shadow, property)) return shadow[property]
-      const value: unknown = Reflect.get(target, property, target)
-      // Methods of Request such as `json()` and `clone()` need the real Request as `this`. A host field such as
-      // `waitUntil` is an own property, which a Proxy must return as it is.
-      return typeof value === "function" && property !== "constructor" && !Object.hasOwn(target, property) ? value.bind(target) : value
-    },
-    set(target, property, value) {
-      if (property === "url" || property === "_url") {
-        shadow[property] = value
-        return true
-      }
-      return Reflect.set(target, property, value, target)
-    },
-    has(target, property) {
-      return Object.hasOwn(shadow, property) || Reflect.has(target, property)
-    },
-  })
-}
-
 /** An application `Cache-Control` that keeps a response out of shared caches. Preview rules never loosen it. */
 const privateCache = /(?:^|[\s,])(?:private|no-store|no-cache)(?:$|[\s,=])/i
 

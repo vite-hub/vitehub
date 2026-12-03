@@ -675,7 +675,7 @@ export interface ContentCollectionsOptions {
    * frame posted for it. `get()` and `list()` of its collection without `ref` or `revision` read it; the rest of the
    * request reads `defaultRef()`.
    */
-  previewFrame?: () => { collection: string, id: string, document?: { data: Record<string, unknown>, body?: string } } | undefined
+  previewFrame?: () => { collection: string, id: string, shared?: boolean, document?: { data: Record<string, unknown>, body?: string } } | undefined
   /** `false` keeps one editor at a time even where live editing is installed. */
   live?: "auto" | false
   /** `pr` publishes through a pull request on a Store that has them. Defaults to `commit`. */
@@ -2122,6 +2122,14 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
 
     let warnedUrl = false
 
+    async function sharedRoute(id: string): Promise<{ path: string, locale: string | undefined } | undefined> {
+      const target = framed({})
+      if (target?.id !== id) return
+      const draft = await frameDraft(target)
+      if (!draft || draft.url === null) return
+      return { path: draft.url ?? defaultRoute(id), locale: sourceLocale }
+    }
+
     /**
      * The app path and id of each document on one revision, for `resolve()`. Without `url`, or with a pattern of `:id`
      * alone, the ids are enough; any other `url` reads the documents that `list()` reads.
@@ -2161,7 +2169,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return result
     }
 
-    return { name, single, compiled, comarkSchema, collection, entries, idFor, locales, localeOf, parseEntry, parseText, pathFor, routes: single ? undefined : routes, sessionCollection }
+    return { name, single, compiled, comarkSchema, collection, entries, idFor, locales, localeOf, parseEntry, parseText, pathFor, routes: single ? undefined : routes, sharedRoute: single ? undefined : sharedRoute, sessionCollection }
   }
 
   for (const [name, definition] of Object.entries(options.collections)) {
@@ -2472,6 +2480,11 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   async function resolve(path: string, resolveOptions: ContentResolveOptions = {}): Promise<ContentResolved | null> {
     if (String(path) !== path) throw contentErrorDiagnostics.CONTENT_RESOLVE_PATH_INVALID()
     const target = normalizeRoute(path)
+    const share = resolveOptions.ref === undefined ? previewFrame() : undefined
+    if (share?.shared) {
+      const route = await collections.get(share.collection)?.sharedRoute?.(share.id)
+      if (route && normalizeRoute(route.path) === target) return { collection: share.collection, id: share.id, ...(route.locale === undefined ? {} : { locale: route.locale }) }
+    }
     const state = await refState(assertRef(resolveOptions.ref, defaultRef()))
     if (!state.opened) return null
     const opened = state.opened
