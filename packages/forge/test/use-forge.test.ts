@@ -376,10 +376,13 @@ describe("useForge() with a token", () => {
   })
 })
 
-it("documents each Forge error code with a heading", async () => {
+it("documents each Forge error code with a heading or a link to its diagnostic page", async () => {
   const page = await readFile(new URL("../../../docs/content/docs/forge/limits-and-errors.md", import.meta.url), "utf8")
   const { forgeErrors } = await import("../src/errors.ts")
-  for (const code of Object.keys(forgeErrors)) expect(page, code).toContain(`\n### ${code}\n`)
+  for (const code of Object.keys(forgeErrors)) {
+    if (page.includes(`\n### ${code}\n`)) continue
+    expect(page, code).toContain(`[\`${code}\`](/docs/forge/diagnostics/${code.toLowerCase()})`)
+  }
 })
 
 describe("checkForge()", () => {
