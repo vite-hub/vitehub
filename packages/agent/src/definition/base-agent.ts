@@ -99,6 +99,7 @@ export function normalizeAgentChannels<TRuntimeConfig extends AgentRuntimeConfig
   return channels || (inputs as AgentChannels<TRuntimeConfig>)
 }
 
+// doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The Agent that owns the Channel record supplies the runtime config type; the guard checks only the Channel shape.
 function isAgentChannelDefinition<TRuntimeConfig extends AgentRuntimeConfig>(value: unknown): value is AgentChannelDefinition<TRuntimeConfig> {
   return isRuntimeRecord(value) && typeof value.kind === "string"
 }

@@ -85,6 +85,7 @@ export type CheckedInvocationTools<TTools> = {
  * Creates the Runtime Context of a `runAgent()` or `streamAgent()` Invocation from the caller's host values.
  * Without a caller `waitUntil`, the Invocation owns its background work and `flushWaitUntil()` waits for it.
  */
+// doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- runAgent() and streamAgent() pass the runtime config type of the Agent that they run.
 export function createInvocationRuntimeContext<TRuntimeConfig extends AgentRuntimeConfig>(
   callerContext: Partial<AgentRuntimeContextInput> | undefined,
   schedule?: ScheduleRunContextLike,
