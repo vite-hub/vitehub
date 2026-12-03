@@ -22,7 +22,8 @@ import type { ChannelsConsoleHost } from "./channels-console-host.ts"
 import type { AgentChannelStatus } from "./internal/channel-status.ts"
 import type { ChannelArchiveMedia, ChannelConversationMessage, ChannelCursor } from "./internal/channel-conversation.ts"
 import type { AgentChannelConversation, AgentChannelInfo, AgentChannelRetention } from "./server/channel-history.ts"
-import type { AgentChannelWebhookRouteHandler, AgentChannelWebhookRouteOptions } from "./server/routes.ts"
+import type { AgentChannelWebhookRouteHandler } from "./server/routes.ts"
+import type { AgentChannelWebhookRouteOptions } from "./server/route-runtime.ts"
 import type { AgentChannelDeliveryInspection, AgentChannelDeliveryStatus } from "./types.ts"
 
 /** The HTTP status that the CLI, the Console, and Agents report for each code of a failed Channels operation. */
