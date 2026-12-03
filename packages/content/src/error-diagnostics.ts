@@ -358,6 +358,12 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass a locale from the `locales` of the collection, or no locale when the collection has none.",
       why: ({ collection, locale, locales }: { collection: string, locale: unknown, locales: readonly string[] | undefined }) => locales === undefined ? `[vitehub] Content collection ${JSON.stringify(collection)} has no locales, so it takes no locale. Received ${JSON.stringify(locale)}.` : `[vitehub] Content collection ${JSON.stringify(collection)} has the locales ${JSON.stringify(locales)}, received ${JSON.stringify(locale)}.`,
     },
+    CONTENT_PAGE_URL_MISSING: {
+      fix: "Give the collection a page `url` in `defineContent()`, such as `url: \"/blog/:id\"`. When the call has no request origin, such as from an Agent, also set `defineContent({ seo: { site } })`.",
+      why: ({ document, path }: { document: string, path?: string }) => path === undefined
+        ? `[vitehub] Content document ${JSON.stringify(document)} has no page URL, so it has no share link.`
+        : `[vitehub] Content document ${JSON.stringify(document)} has the page path ${JSON.stringify(path)}, and there is no site origin to make it a full URL.`,
+    },
     CONTENT_PIN_SHA_INVALID: {
       fix: "Pass a full 40-character commit SHA to `content.sources.pin()`. `content.history()` and GitHub show the SHA of each commit.",
       why: ({ sha }: { sha: unknown }) => `[vitehub] content.sources.pin() needs a full 40-character commit SHA, received ${JSON.stringify(sha)}.`,

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest"
 
 import {
   clearConsoleLocalDraft,
-  consoleDraftShareUrl,
   consoleEditorMinWidth,
   consolePreviewAddress,
   consolePreviewField,
@@ -48,13 +47,6 @@ describe("console preview", () => {
     expect(consolePublishPreviewUrl(previews, "a", undefined)).toBeUndefined()
     expect(consolePublishPreviewUrl([{ id: "a", url: "javascript:alert(1)" }], "a", undefined)).toBeUndefined()
     expect(consolePublishPreviewUrl(undefined, "a", "https://site.test")).toBeUndefined()
-  })
-
-  it("shares the page of a document with the Content tool link, with no token", () => {
-    expect(consoleDraftShareUrl("https://site.test/blog/hello?lang=en&vitehub-content-published=#top")).toBe("https://site.test/blog/hello?lang=en&vitehub=content#top")
-    expect(consoleDraftShareUrl("/blog/hello", "https://site.test")).toBe("https://site.test/blog/hello?vitehub=content")
-    expect(consoleDraftShareUrl("/blog/hello")).toBeUndefined()
-    expect(consoleDraftShareUrl("javascript:alert(1)")).toBeUndefined()
   })
 
   it("loads the published view with the published parameter, and hides the view parameters from the address", () => {
