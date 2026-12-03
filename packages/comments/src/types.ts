@@ -88,6 +88,12 @@ export interface CommentsPageSubject extends CommentSubject {
 }
 
 export interface DefineCommentsOptions extends CommentsDefinition {
+  /**
+   * Race the page tools session against rendering. Enable only if all tools and the account reader get equivalent
+   * inputs on the navigation and browser session request, and the host never caches the personalized HTML publicly.
+   * Default: false.
+   */
+  pageToolsSessionHandoff?: boolean
   /** Resolves the user of a request. Without it, Comments reads the ViteHub Auth session. Return `null` for anonymous. */
   identify?: (context: CommentsIdentifyContext) => CommentsUser | null | undefined | Promise<CommentsUser | null | undefined>
   /** Name of the Database that stores comments. Defaults to the `default` Database, or the only one. */
