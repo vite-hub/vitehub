@@ -47,7 +47,6 @@ function localApp(options: { console?: (operation: string) => unknown, root?: st
     if (url.includes("/api/invocations")) return Response.json({ invocations: [] })
     return new Response("<!doctype html><title>App</title>", { headers: { "content-type": "text/html" } })
   })
-  // SAFETY: The mock implements the fetch call shape that the CLI uses.
   return { calls, fetch: fetch as unknown as typeof globalThis.fetch }
 }
 

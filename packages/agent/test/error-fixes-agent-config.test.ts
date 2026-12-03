@@ -43,7 +43,6 @@ const params = { capabilities: true, channelId: "c", id: "c", ms: 1, name: "n", 
 
 it("gives each Agent definition and Invocation code a fix and its own docs page", () => {
   for (const code of codes) {
-    // SAFETY: each code reads only the params it declares from this shared object.
     const error = (agentDiagnostics[code] as (input: typeof params) => Error & { fix?: string, docs?: string })(params)
     expect(error.message, code).toMatch(/\S/)
     expect(error.fix, code).toMatch(/\S/)

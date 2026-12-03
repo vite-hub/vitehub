@@ -69,9 +69,7 @@ vi.mock("@vite-hub/internal/build/provider-output-sources", async (importOrigina
 })
 
 async function runProviderOutputHooks(plugin: ReturnType<typeof import("../src/vite.ts").hubAgent>) {
-  // SAFETY: hubAgent defines buildEnd as a callable Vite hook.
   await (plugin.buildEnd as () => void | Promise<void>)()
-  // SAFETY: hubAgent defines closeBundle as an object hook with a callable handler.
   await (plugin.closeBundle as { handler: () => void | Promise<void> }).handler()
 }
 
@@ -83,7 +81,6 @@ async function resolveAgentViteConfig(
   environment: ConfigEnv = { command: "build", mode: "production" },
 ) {
   if (typeof plugin.config !== "function") throw new Error("Expected the Agent Vite config hook.")
-  // SAFETY: Fixtures supply only the config fields read by the Agent config hook, and the hook does not read the plugin context.
   const result = await plugin.config.call({} as never, config as UserConfig, environment)
   return result ? mergeConfig(config, result) : config
 }
@@ -126,7 +123,6 @@ function chatApprovedTools(context: AgentRunContext): string[] {
 }
 
 function registryTransformResult(plugin: { transform?: unknown }) {
-  // SAFETY: hubAgent installs its transform as an object hook with a handler that returns the code and its source map.
   return (plugin.transform as { handler: (code: string, id: string) => Promise<{ code: string, map: SourceMapPayload } | undefined> }).handler
 }
 
@@ -238,7 +234,6 @@ function createTestChatAdapter(
       if (options.secret && request.headers.get("x-test-secret") !== options.secret) {
         return Response.json({ ok: false }, { status: 401 })
       }
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const body = (await request.json().catch(() => undefined)) as
         | { edited_message?: Record<string, unknown>; message?: Record<string, unknown>; previous_message?: { isMention?: boolean }; update_id?: number }
         | undefined
@@ -246,9 +241,7 @@ function createTestChatAdapter(
       if (!rawMessage || !chatInstance) {
         return Response.json({ ignored: true, ok: true })
       }
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const chat = rawMessage.chat as { id?: number | string } | undefined
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const from = rawMessage.from as
         | {
             email?: string
@@ -259,7 +252,6 @@ function createTestChatAdapter(
             username?: string
           }
         | undefined
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const document = rawMessage.document as
         | {
             content?: string
@@ -270,7 +262,6 @@ function createTestChatAdapter(
             url?: string
           }
         | undefined
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const photos = rawMessage.photo as
         | Array<{
             file_id?: string
@@ -366,13 +357,11 @@ function createTestChatAdapter(
       }
       if (body?.edited_message) {
         const previousMessage = body.previous_message ? Message.fromJSON({ ...message.toJSON(), isMention: body.previous_message.isMention === true }) : undefined
-        // SAFETY: createTestChatAdapter implements the Adapter methods exercised by ChatInstance.
         await chatInstance.processMessageUpdated({ adapter: adapter as unknown as Adapter, message, previousMessage, threadId: message.threadId }, webhookOptions)
         return Response.json({ ok: true })
       }
       cacheMessage(message)
       const adapterBoundary: unknown = adapter
-      // SAFETY: createTestChatAdapter implements the Adapter methods exercised by ChatInstance.
       const task = chatInstance.processMessage(adapterBoundary as Adapter, message.threadId, message, webhookOptions)
       if (!options.deferMessageProcessing) {
         await task
@@ -426,7 +415,6 @@ function createTestChatAdapter(
     userName: "vitehub",
   }
   const adapterBoundary: unknown = adapter
-  // SAFETY: the returned intersection lists methods defined on the object above.
   return adapterBoundary as Adapter & {
     _chatInstance: () => ChatInstance | undefined
     deleteMessage: ReturnType<typeof vi.fn>
@@ -475,9 +463,7 @@ describe("agent Vite plugin", () => {
       await writeFile(join(root, "evals", "reference.xlsx"), "fixture", "utf8")
 
       const plugin = hubAgent()
-      // SAFETY: The plugin under test produced this hook, so the test invokes its documented callable shape.
       const configResolved = plugin.configResolved as (config: { [VITEHUB_SERVER_DIRS]?: string[]; command: "serve"; root: string }) => Promise<void>
-      // SAFETY: The plugin under test produced this hook, so the test invokes its documented callable shape.
       const cli = plugin.vitehub?.cli as () => Promise<{
         namespaces: Array<{ features: Array<{ name: string }> }>
       }>
@@ -523,10 +509,8 @@ describe("agent Vite plugin", () => {
         providers: { state: { driver: "sqlite", url: "file:.data/state.sqlite" } },
       })
       const configHook: unknown = plugin.config
-      // SAFETY: this test invokes the Vite config hook using Vite's documented function form.
       const config = configHook as (config: Record<string, unknown>, environment: { command: "build"; mode: "production" }) => Record<string, unknown>
       const configResolvedHook: unknown = plugin.configResolved
-      // SAFETY: hubAgent defines configResolved as an async Vite hook in this test setup.
       const configResolved = configResolvedHook as (config: Record<string, unknown>) => Promise<void>
       const privateConfig = {
         [VITEHUB_GENERATED_ROOT]: generatedRoot,
@@ -590,7 +574,6 @@ describe("agent Vite plugin", () => {
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
       const plugin = hubAgent({ runtime: "deno" })
       const configResolvedHook: unknown = plugin.configResolved
-      // SAFETY: hubAgent installs configResolved as an async Vite hook.
       const configResolved = configResolvedHook as (config: Record<string, unknown>) => Promise<void>
 
       await configResolved({
@@ -634,12 +617,9 @@ describe("agent Vite plugin", () => {
     const hook = plugin.configEnvironment
     const result = typeof hook === "function"
       ? hook.call(
-          // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
           {} as never,
           "ssr",
-          // SAFETY: This fixture supplies the environment fields read by the hook.
           environment as never,
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           {} as never,
         )
       : undefined
@@ -705,11 +685,9 @@ describe("agent Vite plugin", () => {
     }
     const result = typeof hook === "function"
       ? hook.call(
-          // SAFETY: This hook fixture does not read the Vite plugin context.
           {} as never,
           "ssr",
           config as never,
-          // SAFETY: This hook fixture does not read the environment options argument.
           {} as never,
         )
       : undefined
@@ -717,7 +695,6 @@ describe("agent Vite plugin", () => {
     expect(result).toMatchObject({
       build: { rolldownOptions: { external: [] } },
     })
-    // SAFETY: The server environment hook returns a Vite configuration fragment.
     expect(mergeConfig(config, result as never).build.rolldownOptions).toEqual({
       external: expected,
       input: ["server-entry"],
@@ -739,7 +716,6 @@ describe("agent Vite plugin", () => {
       await writeFile(join(root, "server", "agents", "support", "instructions.md"), "Use support instructions.\n", "utf8")
       const plugin = hubAgent()
       const configResolvedHook: unknown = plugin.configResolved
-      // SAFETY: hubAgent installs configResolved as an async Vite hook.
       const configResolved = configResolvedHook as (config: {
         agent?: unknown
         command: "serve"
@@ -765,7 +741,6 @@ describe("agent Vite plugin", () => {
       )
       expect(route).not.toContain("@vite-hub/schedule")
 
-      // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
       const filteredPlugin = hubAgent({
         runtimeCapabilityImports: {
           blob: false,
@@ -780,7 +755,6 @@ describe("agent Vite plugin", () => {
         },
       } as never)
       const filteredConfigResolvedHook: unknown = filteredPlugin.configResolved
-      // SAFETY: hubAgent installs the same configResolved hook contract for filtered plugins.
       const filteredConfigResolved = filteredConfigResolvedHook as typeof configResolved
       await filteredConfigResolved({
         command: "serve",
@@ -803,12 +777,10 @@ describe("agent Vite plugin", () => {
       expect(filteredRoute).toContain('sandboxTaskRuntimeState: () => import("/sandbox/dist/task/runtime/state.js")')
       expect(filteredRoute).toContain('sandboxTask: () => import("@vite-hub/sandbox/task")')
 
-      // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
       const composedBlobPlugin = hubAgent({
         runtimeCapabilityImports: { blob: false },
       } as never)
       const composedBlobConfigResolvedHook: unknown = composedBlobPlugin.configResolved
-      // SAFETY: hubAgent installs the same configResolved hook contract for composed plugins.
       const composedBlobConfigResolved = composedBlobConfigResolvedHook as typeof configResolved
       await composedBlobConfigResolved({
         command: "serve",
@@ -833,7 +805,6 @@ describe("agent Vite plugin", () => {
       await installStubPackages(root, ["@vite-hub/kv", "@vite-hub/local-email"])
       const plugin = hubAgent()
       const configResolvedHook: unknown = plugin.configResolved
-      // SAFETY: hubAgent installs configResolved as an async Vite hook.
       const configResolved = configResolvedHook as (config: Record<string, unknown>) => Promise<void>
       await configResolved({
         command: "serve",
@@ -887,7 +858,6 @@ describe("agent Vite plugin", () => {
       }
       const plugin = hubAgent()
       const configResolvedHook: unknown = plugin.configResolved
-      // SAFETY: hubAgent installs configResolved as an async Vite hook.
       const configResolved = configResolvedHook as (config: Record<string, unknown>) => Promise<void>
       const createResolver = vi.fn(() => { throw new Error("Can not found environment context for client") })
       await configResolved({ command: "serve", createResolver, plugins: [{ name: "@vite-hub/email/vite" }], resolve: { alias, conditions }, root })
@@ -927,7 +897,6 @@ describe("agent Vite plugin", () => {
       }
       const configure = async (plugin: ReturnType<typeof hubAgent>, plugins: unknown[]) => {
         const configResolvedHook: unknown = plugin.configResolved
-        // SAFETY: hubAgent installs configResolved as an async Vite hook.
         const configResolved = configResolvedHook as (config: Record<string, unknown>) => Promise<void>
         await configResolved({ command: "serve", plugins, root })
         return await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
@@ -940,7 +909,6 @@ describe("agent Vite plugin", () => {
 
       const withoutContent = await configure(hubAgent(), [{ ...sourcePlugin, api: { getContentDefinition: () => undefined } }])
       expect(withoutContent).not.toContain("vitehubContent")
-      // SAFETY: This synthetic test input exercises the internal runtimeCapabilityImports option.
       const disabled = await configure(hubAgent({ runtimeCapabilityImports: { content: false } } as never), [sourcePlugin])
       expect(disabled).not.toContain("vitehubContent")
     }
@@ -959,7 +927,6 @@ describe("agent Vite plugin", () => {
       const configure = async (plugins: unknown[]) => {
         const plugin = hubAgent()
         const configResolvedHook: unknown = plugin.configResolved
-        // SAFETY: hubAgent installs configResolved as an async Vite hook.
         const configResolved = configResolvedHook as (config: Record<string, unknown>) => Promise<void>
         await configResolved({ command: "serve", plugins, root })
         return await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
@@ -981,7 +948,6 @@ describe("agent Vite plugin", () => {
     try {
       const plugin = hubAgent()
       const configResolvedHook: unknown = plugin.configResolved
-      // SAFETY: hubAgent installs configResolved as an async Vite hook.
       const configResolved = configResolvedHook as (config: {
         command: "build"
         plugins: Array<{ name: string }>
@@ -989,7 +955,6 @@ describe("agent Vite plugin", () => {
       }) => Promise<void>
       const transform = registryTransform(plugin)
       await installStubPackages(root, ["@vite-hub/blob", "vite-hub/console/server", "@vite-hub/database/runtime/registry", "@vite-hub/email"])
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       await configResolved({
         command: "build",
         plugins: [{ name: "@vite-hub/blob/vite" }, { name: "vite-hub/console" }, { name: "@vite-hub/database/vite" }, { name: "@vite-hub/email/vite" }],
@@ -1006,7 +971,6 @@ describe("agent Vite plugin", () => {
         `C:\\app\\.vitehub\\${registryPath.replaceAll("/", "\\")}`,
       )
       const nitroPlugin = hubAgent()
-      // SAFETY: The plugin under test produced this hook, so the test invokes its documented callable shape.
       const nitroConfig = nitroPlugin.config as (config: Record<string | symbol, unknown>, environment: { command: "build"; mode: string }) => Promise<unknown>
       await nitroConfig(
         {
@@ -1014,9 +978,7 @@ describe("agent Vite plugin", () => {
           plugins: [{ name: "@vite-hub/blob/vite" }, { name: "vite-hub/console" }, { name: "@vite-hub/database/vite" }],
           root,
         },
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         { command: "build", mode: "production" } as never,
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       )
       const nitroRegistry = await nitroPlugin.vitehub?.agent?.transformWorkflowRegistry(
         "const registry = {}\nexport default registry\n",
@@ -1052,7 +1014,6 @@ describe("agent Vite plugin", () => {
         providers: { state: { driver: "libsql", url: "libsql://state.example.test" } },
       })
       const configResolvedHook: unknown = plugin.configResolved
-      // SAFETY: hubAgent installs configResolved as an async Vite hook.
       const configResolved = configResolvedHook as (config: {
         command: "build"
         plugins: Array<{ name: string }>
@@ -1076,12 +1037,9 @@ describe("agent Vite plugin", () => {
 
       const cloudflarePlugin = hubAgent()
       const cloudflareConfigResolvedHook: unknown = cloudflarePlugin.configResolved
-      // SAFETY: hubAgent installs the same configResolved hook contract for Cloudflare builds.
       const cloudflareConfigResolved = cloudflareConfigResolvedHook as typeof configResolved
       const cloudflareTransform = registryTransform(cloudflarePlugin)
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       await cloudflareConfigResolved({
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         command: "build",
         plugins: [],
         vitehub: { host: "cloudflare" },
@@ -1119,7 +1077,6 @@ describe("agent Vite plugin", () => {
       expect(written).toContain("createLibsqlAgentState")
 
       const configResolvedHook: unknown = plugin.configResolved
-      // SAFETY: hubAgent installs configResolved as an async Vite hook.
       const configResolved = configResolvedHook as (config: Record<string, unknown>) => Promise<void>
       const transform = registryTransform(plugin)
       await configResolved({ command: "build", plugins: [], vitehub: { host: "cloudflare" }, root })
@@ -1148,10 +1105,8 @@ describe("agent Vite plugin", () => {
       const plugin = hubAgent()
       const generatedRouteModule = { id: "generated-route" }
       const configResolvedHook: unknown = plugin.configResolved
-      // SAFETY: hubAgent installs configResolved as an async Vite hook.
       const configResolved = configResolvedHook as (config: { agent?: unknown; command: "serve"; plugins: never[]; root: string }) => Promise<void>
       const configHook: unknown = plugin.config
-      // SAFETY: hubAgent installs config as a Vite config hook.
       const config = configHook as (config: Record<string, unknown>) => void
       config({ __vitehubServerDirs: [join(root, "backend")] })
       await configResolved({ command: "serve", plugins: [], root })
@@ -1165,7 +1120,6 @@ describe("agent Vite plugin", () => {
       const environments = { nitro: { config: { consumer: "server" }, hot: { send: reloadNitro }, moduleGraph: { idToModuleMap: nitroModules, invalidateModule: invalidateNitroModule } } }
       const getModuleById = vi.fn((id: string) => modules.get(id))
       const invalidateModule = vi.fn()
-      // SAFETY: The plugin under test produced this hook, so the test invokes its documented callable shape.
       const handleHotUpdate = plugin.handleHotUpdate as (context: unknown) => Promise<void>
 
       await handleHotUpdate({
@@ -1200,16 +1154,13 @@ describe("agent Vite plugin", () => {
 
       const plugin = hubAgent()
       const configResolvedHook: unknown = plugin.configResolved
-      // SAFETY: hubAgent installs configResolved as an async Vite hook.
       const configResolved = configResolvedHook as (config: { agent?: unknown; command: "serve"; plugins: never[]; root: string }) => Promise<void>
       await configResolved({ command: "serve", plugins: [], root })
       const generatedRouteModule = { id: "generated-route" }
       const modules = new Map([[join(root, ".vitehub/agent/chat-webhook-route.ts"), generatedRouteModule]])
       const getModuleById = vi.fn((id: string) => modules.get(id))
       const invalidateModule = vi.fn()
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const handleHotUpdate = plugin.handleHotUpdate as (context: unknown) => Promise<void>
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
 
       await handleHotUpdate({
         file: join(agentRoot, "tone.md"),
@@ -1245,7 +1196,6 @@ describe("agent Vite plugin", () => {
       await writeFile(join(codexPackageDir, "package.json"), JSON.stringify({ name: "@openai/codex" }))
       await writeFile(join(platformPackageDir, "package.json"), JSON.stringify({ name: platformPackage }))
       const plugin = hubAgent()
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const configResolved = plugin.configResolved as (config: { command: "build"; root: string }) => Promise<void>
       addVercelRuntimePackages.mockClear()
       vi.mocked(resolveProviderRuntimePackages).mockReturnValueOnce([
@@ -1282,7 +1232,6 @@ describe("agent Vite plugin", () => {
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
       const plugin = hubAgent({ providers: { state: { driver: "memory" } } })
       const configResolvedHook: unknown = plugin.configResolved
-      // SAFETY: hubAgent installs configResolved as an async Vite hook.
       const configResolved = configResolvedHook as (config: {
         build?: { outDir?: string }
         command: "build"
@@ -1318,7 +1267,6 @@ describe("agent Vite plugin", () => {
       await mkdir(join(root, "server", "agents"), { recursive: true })
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
       const plugin = hubAgent({ providers: { state: { driver: "memory" } }, routes: { discordGateway: true } })
-      // SAFETY: hubAgent installs configResolved as an async Vite hook.
       const configResolved = plugin.configResolved as (config: {
         build?: { outDir?: string }
         command: "build"
@@ -1376,7 +1324,6 @@ describe("agent Vite plugin", () => {
       ])
       const plugin = hubAgent({ providers: { state: { driver: "memory" } } })
       const configResolvedHook: unknown = plugin.configResolved
-      // SAFETY: hubAgent installs configResolved as an async Vite hook.
       const configResolved = configResolvedHook as (config: {
         build?: { outDir?: string }
         command: "build"
@@ -1447,7 +1394,6 @@ describe("agent Vite plugin", () => {
       ])
       const plugin = hubAgent({ providers: { state: { driver: "memory" } } })
       const configResolvedHook: unknown = plugin.configResolved
-      // SAFETY: This test invokes hubAgent's configResolved hook with the Vite fields used by this fixture.
       const configResolved = configResolvedHook as (config: {
         build: { outDir: string }
         command: "build"
@@ -1486,7 +1432,6 @@ describe("agent Vite plugin", () => {
       await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
       await mkdir(join(root, "server", "agents"), { recursive: true })
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
-      // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
       const plugin = hubAgent({
         providerImportAliases: {
           "@vite-hub/kv/runtime/upstash-driver": "/vite-hub/dist/internal/disabled-upstash-driver.js",
@@ -1570,7 +1515,6 @@ describe("agent Vite plugin", () => {
     try {
       const plugin = hubAgent()
       const configResolvedHook: unknown = plugin.configResolved
-      // SAFETY: hubAgent installs configResolved as an async Vite hook.
       const configResolved = configResolvedHook as (config: {
         build?: { outDir?: string }
         command: "build"
@@ -1605,7 +1549,6 @@ describe("agent Vite plugin", () => {
     const { hubAgent } = await import("../src/vite.ts")
     const plugin = hubAgent()
     const result = await resolveAgentViteConfig(plugin, { root: hostedAgentRoot })
-    // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
     const handlers = (result as { nitro?: { handlers?: unknown[] } } | undefined)?.nitro?.handlers
     const webhook = {
       handler: join(hostedAgentRoot, ".vitehub/agent/http-route.ts"),
@@ -1630,7 +1573,6 @@ describe("agent Vite plugin", () => {
     const plugin = hubAgent({ routes: { inspection: "/internal/agents/[agent]/status" } })
     const result = await resolveAgentViteConfig(plugin, { root: hostedAgentRoot })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     expect((result as { nitro?: { handlers?: unknown[] } } | undefined)?.nitro?.handlers).toContainEqual({
       handler: join(hostedAgentRoot, ".vitehub/agent/http-route.ts"),
       lazy: true,
@@ -1643,7 +1585,6 @@ describe("agent Vite plugin", () => {
     const plugin = hubAgent()
     const result = await resolveAgentViteConfig(plugin, { root: join(import.meta.dirname, "fixtures") })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     expect((result as { nitro?: unknown } | undefined)?.nitro).toBeUndefined()
   })
 
@@ -1674,9 +1615,7 @@ describe("agent Vite plugin", () => {
     try {
       const configFor = async (command: "build" | "serve") => {
         const plugin = hubAgent()
-        // SAFETY: This fixture supplies the private Nitro config context consumed by the plugin.
         const config = { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, root } as never
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         if (typeof plugin.config === "function") await plugin.config.call({} as never, config, { command, mode: command === "serve" ? "development" : "production" })
         return JSON.stringify(config)
       }
@@ -1685,7 +1624,6 @@ describe("agent Vite plugin", () => {
       expect(await configFor("build")).not.toContain("invocations-dev-handler")
 
       const configResolvedHook: unknown = hubAgent().configResolved
-      // SAFETY: hubAgent installs configResolved as an async Vite hook.
       const configResolved = configResolvedHook as (config: { command: "build" | "serve", plugins: Array<{ name: string }>, root: string }) => Promise<void>
       await configResolved({ command: "serve", plugins: [], root })
       const source = await readFile(handler, "utf8")
@@ -1700,7 +1638,6 @@ describe("agent Vite plugin", () => {
   it("replaces the Agent app root in Nitro server code without overriding user replacements", async () => {
     const { hubAgent } = await import("../src/vite.ts")
     const plugin = hubAgent()
-    // SAFETY: This fixture supplies the private Nitro config context consumed by the plugin.
     const nitroConfig = {
       [VITEHUB_NITRO_CONFIG_CONTEXT]: true,
       nitro: {
@@ -1736,7 +1673,6 @@ describe("agent Vite plugin", () => {
     if (!platformPackage) throw new Error(`Unsupported test platform ${process.platform}/${process.arch}.`)
     const nitroRoot = await mkdtemp(join(tmpdir(), "vitehub-agent-codex-nitro-"))
     const root = join(nitroRoot, "app")
-    // SAFETY: Node's process report exposes its runtime header, but its public return type is intentionally broad.
     const runtimeReport = process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined
     const runtimeGlibc = runtimeReport?.header?.glibcVersionRuntime
     const claudePlatformPackage = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}${process.platform === "linux" && !runtimeGlibc ? "-musl" : ""}`
@@ -1762,11 +1698,9 @@ describe("agent Vite plugin", () => {
         nitro: { modules: ["existing"] },
         root,
       })
-      // SAFETY: The fixture above supplies Nitro configuration and the hook preserves its modules array.
       const modules = (result as { nitro: { modules: unknown[] } }).nitro.modules
       expect(modules.slice(1)).toEqual(["existing"])
       let compiled: (() => Promise<void>) | undefined
-      // SAFETY: The ViteHub config hook prepends its Nitro setup module to this array.
       ;(modules[0] as (nitro: unknown) => void)({
         hooks: {
           hook(name: string, callback: () => Promise<void>) {
@@ -1801,7 +1735,6 @@ describe("agent Vite plugin", () => {
       })
 
       const unsupportedHook = vi.fn()
-      // SAFETY: The ViteHub config hook prepends its Nitro setup module to this array.
       ;(modules[0] as (nitro: unknown) => void)({
         hooks: { hook: unsupportedHook },
         options: {
@@ -1813,7 +1746,6 @@ describe("agent Vite plugin", () => {
       expect(unsupportedHook).not.toHaveBeenCalled()
 
       const devHook = vi.fn()
-      // SAFETY: The ViteHub config hook prepends its Nitro setup module to this array.
       ;(modules[0] as (nitro: unknown) => void)({
         hooks: { hook: devHook },
         options: {
@@ -1895,7 +1827,6 @@ describe("agent Vite plugin", () => {
       : kind === "inspection" ? { routes: { inspection: route } } : { preparation: { route, workspace: "docs" } })
     const configHook = plugin.config
     if (typeof configHook !== "function") throw new Error("Expected an Agent config hook")
-    // SAFETY: This fixture supplies the private Nitro config context read by the hook.
     const config = { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, root: hostedAgentRoot } as never
     await expect(configHook.call({} as never, config, { command: "serve", mode: "development" })).rejects.toThrow(`${kind === "inspection" ? "development invocation" : kind} route conflicts`)
     await expect(configHook.call({} as never, config, { command: "build", mode: "production" })).resolves.toBeDefined()
@@ -1912,7 +1843,6 @@ describe("agent Vite plugin", () => {
     const plugin = hubAgent({ routes })
     const configHook = plugin.config
     if (typeof configHook !== "function") throw new Error("Expected an Agent config hook")
-    // SAFETY: This fixture supplies the private Nitro context and configured handlers read by the hook.
     const config = { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, root: hostedAgentRoot, nitro: { handlers } } as never
     await expect(configHook.call({} as never, config, { command: "serve", mode: "development" })).rejects.toThrow("development invocation route conflicts")
     await expect(configHook.call({} as never, config, { command: "build", mode: "production" })).resolves.toBeDefined()
@@ -1967,14 +1897,12 @@ describe("agent Vite plugin", () => {
       await writeFile(filename, "export default () => new Response('application route')")
       const plugin = hubAgent()
       if (typeof plugin.config !== "function") throw new Error("Expected an Agent config hook")
-      // SAFETY: This fixture supplies the private Nitro context and existing modules read by the hook.
       const config = {
         [VITEHUB_NITRO_CONFIG_CONTEXT]: true,
         root: hostedAgentRoot,
         nitro: { modules: [existingModule] },
       } as never
       await plugin.config.call({} as never, config, { command, mode: command === "serve" ? "development" : "production" })
-      // SAFETY: The Agent config hook preserves Nitro module and handler configuration.
       const generated = (config as { nitro: { modules: unknown[], handlers: unknown[] } }).nitro
       const options = {
         rootDir: root,
@@ -1984,7 +1912,6 @@ describe("agent Vite plugin", () => {
         compatibilityDate: "2026-01-01" as const,
         imports: false as const,
         logLevel: 0,
-        // SAFETY: The hook emits Nitro modules and handlers that the Nitro builder accepts.
         modules: generated.modules as NonNullable<Parameters<typeof import("nitro/builder").createNitro>[0]>["modules"],
         handlers: generated.handlers as Array<{ handler: string, route: string }>,
       }
@@ -2008,7 +1935,6 @@ describe("agent Vite plugin", () => {
     const configHook = plugin.config
     if (typeof configHook !== "function") throw new Error("Expected an Agent config hook")
     const middleware = { route: "/**", handler: "/app/middleware.ts", middleware: true }
-    // SAFETY: This fixture supplies the private Nitro context and configured middleware read by the hook.
     const config = { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, root: hostedAgentRoot, nitro: { handlers: [middleware] } } as never
     await configHook.call({} as never, config, { command: "serve", mode: "development" })
     expect(config).toMatchObject({ nitro: { handlers: expect.arrayContaining([
@@ -2058,9 +1984,7 @@ describe("agent Vite plugin", () => {
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
       const plugin = hubAgent({ routes: { discordGateway: true } })
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { command: "serve", root } as never)
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       }
 
       const gatewayRoute = await readFile(join(root, ".vitehub/agent/discord-gateway-route.ts"), "utf8")
@@ -2144,15 +2068,12 @@ describe("agent Vite plugin", () => {
     try {
       await mkdir(join(root, "server", "agents"), { recursive: true })
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const plugin = hubAgent({
         processDiscordGateway: true,
         routes: { discordGateway: true },
       } as never)
       const config = await resolveAgentViteConfig(plugin, { root })
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { command: "build", plugins: [], root } as never)
       }
 
@@ -2161,7 +2082,6 @@ describe("agent Vite plugin", () => {
           plugins: expect.arrayContaining([join(root, ".vitehub/agent/discord-gateway-plugin.ts")]),
         },
       })
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       expect((config as { nitro?: { handlers?: unknown[] } } | undefined)?.nitro?.handlers).not.toEqual(
         expect.arrayContaining([expect.objectContaining({ route: "/_vitehub/agents/**:agent/discord/gateway" })]),
       )
@@ -2194,11 +2114,8 @@ describe("agent Vite plugin", () => {
       const schedulePlugin = { name: "@vite-hub/schedule/vite" }
       if (typeof plugin.configResolved === "function") {
         await plugin.configResolved.call(
-          // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
           {} as never,
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             command: "build",
             plugins: [schedulePlugin, { name: "@vite-hub/connections/vite" }],
             root,
@@ -2222,11 +2139,8 @@ describe("agent Vite plugin", () => {
       const denoPlugin = hubAgent({ runtime: "deno" })
       if (typeof denoPlugin.configResolved === "function") {
         await denoPlugin.configResolved.call(
-          // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
           {} as never,
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             plugins: [schedulePlugin, { name: "@vite-hub/connections/vite" }, { name: "@vite-hub/database/vite" }],
             root,
           } as never,
@@ -2243,11 +2157,8 @@ describe("agent Vite plugin", () => {
       const netlifyPlugin = hubAgent({ providers: { state: { driver: "memory" } }, routes: { discordGateway: true } })
       if (typeof netlifyPlugin.configResolved === "function") {
         await netlifyPlugin.configResolved.call(
-          // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
           {} as never,
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             build: { outDir: "dist/client" },
             command: "build",
             plugins: [schedulePlugin],
@@ -2282,16 +2193,13 @@ describe("agent Vite plugin", () => {
       await installStubPackages(root, ["@vite-hub/database/runtime/registry", "@vite-hub/email"])
       const emailPlugin = hubEmail({ driver: "resend" })
       if (typeof emailPlugin.configResolved === "function") {
-        // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
         await emailPlugin.configResolved.call({} as never, { root } as never)
       }
 
       const denoPlugin = hubAgent({ runtime: "deno" })
       if (typeof denoPlugin.configResolved === "function") {
         await denoPlugin.configResolved.call(
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           {} as never,
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           {
             command: "build",
             plugins: [emailPlugin, { name: "@vite-hub/database/vite" }],
@@ -2322,9 +2230,7 @@ describe("agent Vite plugin", () => {
       const netlifyPlugin = hubAgent({ providers: { state: { driver: "memory" } } })
       if (typeof netlifyPlugin.configResolved === "function") {
         await netlifyPlugin.configResolved.call(
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           {} as never,
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           {
             build: { outDir: "dist/client" },
             command: "build",
@@ -2374,7 +2280,6 @@ describe("agent Vite plugin", () => {
 
       const plugin = hubAgent()
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { root } as never)
       }
 
@@ -2411,7 +2316,6 @@ describe("agent Vite plugin", () => {
 
       const plugin = hubAgent()
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { root } as never)
       }
 
@@ -2454,7 +2358,6 @@ describe("agent Vite plugin", () => {
       root: hostedAgentRoot,
     }
     const result = await resolveAgentViteConfig(plugin, config)
-    // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
     const output = result as {
       build?: { rolldownOptions?: unknown }
       nitro?: {
@@ -2591,9 +2494,7 @@ describe("agent Vite plugin", () => {
       vitehub: { host: "cloudflare" },
       root: hostedAgentRoot,
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const output = result as {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       nitro?: {
         rollupConfig?: {
           plugins?: Array<{
@@ -2622,7 +2523,6 @@ describe("agent Vite plugin", () => {
       vitehub: { host: "vercel" },
       root: hostedAgentRoot,
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const output = result as {
       nitro?: {
         cloudflare?: unknown
@@ -2653,7 +2553,6 @@ describe("agent Vite plugin", () => {
       root: hostedAgentRoot,
     })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     expect((result as { nitro?: { cloudflare?: unknown } } | undefined)?.nitro?.cloudflare).toBeUndefined()
   })
 
@@ -2666,7 +2565,6 @@ describe("agent Vite plugin", () => {
       root: hostedAgentRoot,
     })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     expect((result as { nitro?: { cloudflare?: unknown } } | undefined)?.nitro?.cloudflare).toBeDefined()
   })
 
@@ -2678,7 +2576,6 @@ describe("agent Vite plugin", () => {
       root: hostedAgentRoot,
     })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     expect((result as { nitro?: { cloudflare?: unknown } } | undefined)?.nitro?.cloudflare).toBeDefined()
   })
 
@@ -2686,7 +2583,6 @@ describe("agent Vite plugin", () => {
     const { hubAgent } = await import("../src/vite.ts")
     const plugin = hubAgent({ providers: { state: { driver: "memory" } } })
     const result = await resolveAgentViteConfig(plugin, { root: hostedAgentRoot })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const output = result as {
       build?: unknown
       nitro?: {
@@ -2721,7 +2617,6 @@ describe("agent Vite plugin", () => {
     expect(result).toMatchObject({
       server: { watch: { ignored: ["**/.vitehub/**"] } },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     expect((result as { nitro?: unknown } | undefined)?.nitro).toBeUndefined()
   })
 
@@ -2732,7 +2627,6 @@ describe("agent Vite plugin", () => {
       await mkdir(join(root, "server", "agents"), { recursive: true })
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
       const plugin = hubAgent({ runtime: "deno" })
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const configResolved = plugin.configResolved as (config: { command: "build"; root: string }) => Promise<void>
       addVercelRuntimePackages.mockClear()
 
@@ -2754,7 +2648,6 @@ describe("agent Vite plugin", () => {
       await writeFile(join(root, "server", "agents", "support", "instructions.md"), "Use support instructions.\n", "utf8")
       const plugin = hubAgent()
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { command: "serve", root } as never)
       }
 
@@ -2881,7 +2774,6 @@ export default defineAgent({
             : { routes },
         )
         if (typeof plugin.configResolved === "function") {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           await plugin.configResolved.call({} as never, { command, vitehub: { host: "cloudflare" }, root } as never)
         }
 
@@ -2914,7 +2806,6 @@ export default defineAgent({
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
       const plugin = hubAgent()
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { command: "build", vitehub: { host: "cloudflare" }, root } as never)
       }
 
@@ -2952,7 +2843,6 @@ export default defineAgent({
         : { root: viteRoot }
       await resolveAgentViteConfig(plugin, config, { command: "serve", mode: "development" })
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { command: "serve", ...config } as never)
       }
 
@@ -2973,7 +2863,6 @@ export default defineAgent({
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
       const plugin = hubAgent()
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { command: "build", vitehub: { host: "node" }, root } as never)
       }
 
@@ -2997,7 +2886,6 @@ export default defineAgent({
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
       const plugin = hubAgent({ providers: { state: { url: "libsql://state.example.turso.io" } } })
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { command: "build", vitehub: { host: "node" }, root } as never)
       }
 
@@ -3042,13 +2930,11 @@ export default defineAgent({
         mode: "development",
       })
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { command: "serve", vitehub: { host: "cloudflare" }, root } as never)
       }
 
       const webhookRoute = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
 
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       expect((result as { nitro?: { cloudflare?: unknown } } | undefined)?.nitro?.cloudflare).toBeUndefined()
       expect(webhookRoute).toContain(`import { createLibsqlAgentState } from ${JSON.stringify(agentRuntimeModule("state"))}`)
       expect(webhookRoute).toContain(
@@ -3077,7 +2963,6 @@ export default defineAgent({
         await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
         const plugin = hubAgent()
         if (typeof plugin.configResolved === "function") {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           await plugin.configResolved.call({} as never, { command: "build", logger: { info: vi.fn(), warn }, vitehub: { host }, root } as never)
         }
         return warn.mock.calls.map(call => String(call[0])).filter(message => message.includes("VITEHUB_AGENT_STATE_URL"))
@@ -3105,7 +2990,6 @@ export default defineAgent({
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
       const plugin = hubAgent()
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { command: "build", vitehub: { host: "vercel" }, root } as never)
       }
 
@@ -3133,9 +3017,7 @@ export default defineAgent({
 
       await expect(
         plugin.configResolved.call(
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           {} as never,
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           {
             command: "build",
             vitehub: { host: "netlify" },
@@ -3162,9 +3044,7 @@ export default defineAgent({
 
       await expect(
         plugin.configResolved.call(
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           {} as never,
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           {
             command: "build",
             root,
@@ -3179,7 +3059,6 @@ export default defineAgent({
   it("writes generated Nitro webhook handlers with sqlite state providers", async () => {
     const { hubAgent } = await import("../src/vite.ts")
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     for (const provider of ["sqlite", "libsql"] as const) {
       const root = await mkdtemp(join(tmpdir(), `vitehub-agent-${provider}-state-routes-`))
       try {
@@ -3196,7 +3075,6 @@ export default defineAgent({
           },
         })
         if (typeof plugin.configResolved === "function") {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           await plugin.configResolved.call({} as never, { command: "build", root } as never)
         }
 
@@ -3304,7 +3182,6 @@ export default defineAgent({
         providers: { state: { driver: "libsql", url: "libsql://state.example.com" } },
       })
       if (typeof plugin.configResolved !== "function") throw new TypeError("Expected Agent configResolved hook.")
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       await plugin.configResolved.call({} as never, { command: "build", vitehub: { host: "vercel" }, root } as never)
 
       const queuePlugin = await readFile(join(root, ".vitehub/agent/webhook-queue-plugin.ts"), "utf8")
@@ -3327,7 +3204,6 @@ export default defineAgent({
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
       const plugin = hubAgent()
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { command: "build", root } as never)
       }
 
@@ -3369,7 +3245,6 @@ export default defineAgent({
       )
       const plugin = hubAgent()
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { command: "build", root } as never)
       }
 
@@ -3411,7 +3286,6 @@ export default defineAgent({
       )
       const plugin = hubAgent()
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { command: "build", root } as never)
       }
 
@@ -3444,7 +3318,6 @@ export default defineAgent({
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
       const plugin = hubAgent({ runtime: "deno" })
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { root } as never)
       }
 
@@ -3464,7 +3337,6 @@ export default defineAgent({
       await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
       const plugin = hubAgent({ runtime: "deno" })
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { root, nitro: { preset: "netlify" } } as never)
       }
 
@@ -3525,7 +3397,6 @@ export default defineAgent({
       await writeFile(join(root, "server", "agents", "support", "skills", "review", "scripts", "review.bin"), Uint8Array.from([0, 255, 42]))
       const plugin = hubAgent({ runtime: "deno" })
       if (typeof plugin.configResolved === "function") {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         await plugin.configResolved.call({} as never, { root } as never)
       }
 
@@ -3623,7 +3494,6 @@ describe("server helpers", () => {
       const agent = defineAgent({
         driver: {
           async run({ workspace }) {
-            // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
             return await (workspace as { fs: { readFile(path: string): Promise<string> } }).fs.readFile("AGENTS.md")
           },
         },
@@ -3763,7 +3633,6 @@ describe("server helpers", () => {
       },
     }))
     const run = vi.fn(({ invoker, messages, run, runtime }) => {
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const text = messages[0]?.parts.find((part: { type?: string }) => part.type === "text") as { text?: string } | undefined
       return `echo ${text?.text} for ${invoker.id} via ${run.origin} on ${runtime} from ${invoker.meta.user} after ${invoker.meta.fallback}`
     })
@@ -3775,7 +3644,6 @@ describe("server helpers", () => {
       },
     })
     const callerAnnotations = Object.fromEntries(Array.from({ length: 32 }, (_, index) => [`caller.${index}`, index]))
-    // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
     const handler = createChannelChatRouteHandler(agent as never, {
       mapInput: () => ({ run: { annotations: callerAnnotations } }),
     })
@@ -3853,7 +3721,6 @@ describe("server helpers", () => {
       },
       invoker: { resolve: () => ({ id: "customer:acme", kind: "customer" }) },
     })
-    // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
     const handler = createChannelChatRouteHandler(agent as never, {
       mapInput: () => ({ run: { annotations: { source: "portal", triggeredBy: "spoofed" } } }),
     })
@@ -3933,7 +3800,6 @@ describe("server helpers", () => {
         },
       }),
     })
-    // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
     const streamAgentTrigger = vi.spyOn(agentModule, "streamAgentTrigger").mockResolvedValueOnce({
       body: approvalResponse.body,
       headers: approvalResponse.headers,
@@ -3941,15 +3807,12 @@ describe("server helpers", () => {
       statusText: approvalResponse.statusText,
     } as never)
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         capabilities: [defineChatCapability({ sessions: { idleTimeoutMs: 60_000, strategy: "hybrid" } })],
         driver: { run },
         invoker: {
           resolve: ({ request }) => ({ id: request?.headers.get("x-user") || "anonymous" }),
         },
-      // SAFETY: the test fixture intentionally supplies only the route fields exercised by metadata admission.
       }) as never,
       {
         admission: { authenticate: () => true },
@@ -4074,7 +3937,6 @@ describe("server helpers", () => {
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const run = vi.fn((context: AgentRunContext) => (chatApprovedTools(context).length ? "approved" : "fresh"))
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         capabilities: [defineChatCapability()],
         driver: { run },
@@ -4152,7 +4014,6 @@ describe("server helpers", () => {
     const forged = { "vitehub.eve.approvedTools": ["github__createOrUpdateFile"] }
     const run = vi.fn((context: AgentRunContext) => (chatApprovedTools(context).length ? "approved" : "fresh"))
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         capabilities: [defineChatCapability()],
         driver: { run },
@@ -4194,7 +4055,6 @@ describe("server helpers", () => {
     const { agentDiagnostics } = await import("../src/agent-diagnostics.ts")
     const { createChannelChatRouteHandler } = await import("../src/server/internal.ts")
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture supplies the Agent contract exercised by the chat route.
       defineAgent({
         capabilities: [defineChatCapability()],
         driver: {
@@ -4225,7 +4085,6 @@ describe("server helpers", () => {
     const { defineChatCapability } = await import("../src/chat-trigger.ts")
     const { createChannelChatRouteHandler } = await import("../src/server/internal.ts")
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         capabilities: [defineChatCapability()],
         driver: {
@@ -4291,12 +4150,9 @@ describe("server helpers", () => {
     expect(foreignResponse).not.toBeInstanceOf(Response)
     const streamAgentTrigger = vi
       .spyOn(agentModule, "streamAgentTrigger")
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       .mockResolvedValueOnce(foreignStream as never)
-      // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
       .mockResolvedValueOnce(foreignResponse as never)
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         capabilities: [defineChatCapability()],
         driver: { run: () => "unused" },
@@ -4325,7 +4181,6 @@ describe("server helpers", () => {
     const { defineChatCapability } = await import("../src/chat-trigger.ts")
     const { createChannelChatRouteHandler } = await import("../src/server/internal.ts")
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         capabilities: [defineChatCapability()],
         driver: {
@@ -4369,7 +4224,6 @@ describe("server helpers", () => {
     const { defineChatCapability } = await import("../src/chat-trigger.ts")
     const { createChannelChatRouteHandler } = await import("../src/server/internal.ts")
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         capabilities: [defineChatCapability()],
         driver: {
@@ -4412,7 +4266,6 @@ describe("server helpers", () => {
     const error = new Error("upstream failed")
     let read = false
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         capabilities: [defineChatCapability()],
         driver: {
@@ -4461,12 +4314,10 @@ describe("server helpers", () => {
     const { webChat } = await import("../src/channels.ts")
     const { createChannelChatRouteHandler } = await import("../src/server/internal.ts")
     const run = vi.fn(({ context, invoker, run }) => {
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const chatContext = context.get("chat") as { meta?: { audience?: string }; user?: { email?: string } } | undefined
       return `portal ${run.channelId} ${run.origin} ${run.threadId} ${invoker.id} ${chatContext?.user?.email} ${chatContext?.meta?.audience}`
     })
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           portal: webChat({
@@ -4477,10 +4328,8 @@ describe("server helpers", () => {
                 }
                 return {
                   invokerProfileId: "customer:acme",
-                  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                   meta: body.meta as Record<string, unknown>,
                   run: { origin: "portal" },
-                  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                   user: body.user as Record<string, unknown>,
                 }
               },
@@ -4536,9 +4385,7 @@ describe("server helpers", () => {
     const { webChat } = await import("../src/channels.ts")
     const { createChannelChatRouteHandler } = await import("../src/server/internal.ts")
     const run = vi.fn(() => "unreachable")
-    // SAFETY: the test fixture intentionally supplies only the route fields exercised by metadata admission.
     const handler = createChannelChatRouteHandler(
-      // SAFETY: the route handler test accepts this intentionally minimal Agent Definition fixture.
       defineAgent({
         channels: {
           portal: webChat({
@@ -4553,7 +4400,6 @@ describe("server helpers", () => {
           meta: {
             "~standard": {
               validate: (value: unknown) => {
-                // SAFETY: this schema fixture has asserted its metadata input contract for the test.
                 const meta = value as Record<string, unknown>
                 return meta.audience === "technical"
                   ? { value: meta }
@@ -4564,7 +4410,6 @@ describe("server helpers", () => {
             },
           },
         },
-      // SAFETY: the test fixture intentionally supplies only the route fields exercised by metadata admission.
       }) as never,
       { channelId: "portal" },
     )
@@ -4582,7 +4427,6 @@ describe("server helpers", () => {
     )
 
     expect(response.status).toBe(400)
-    // SAFETY: the route's JSON error response is intentionally inspected as an untyped test value.
     await expect(response.json()).resolves.toMatchObject({ error: expect.stringContaining("Invalid agent channel metadata") })
     expect(run).not.toHaveBeenCalled()
   })
@@ -4596,7 +4440,6 @@ describe("server helpers", () => {
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const resolveState = vi.fn(() => state)
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           portal: webChat({ messages: { state: resolveState } }),
@@ -4644,9 +4487,7 @@ describe("server helpers", () => {
     const bodySchema: AgentChannelChatRouteStandardSchemaV1<PortalBody> = {
       "~standard": {
         validate(input: unknown) {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           const body = input as PortalBody
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           if (!Array.isArray(body.messages)) return { issues: ["messages must be an array"] }
           return { value: body }
         },
@@ -4659,13 +4500,10 @@ describe("server helpers", () => {
       return request.headers.get("x-quiver-chat-token") === "trusted" ? { invokerProfileId: "customer:acme" } : false
     })
     const run = vi.fn(async ({ context, invoker, run, runtimeContext }) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const chatContext = context.get("chat") as { meta?: { audience?: string; customer?: string }; user?: { email?: string } } | undefined
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       return `web ${run.channelId} ${run.origin} ${run.threadId} ${invoker.id} ${chatContext?.user?.email} ${chatContext?.meta?.customer} ${chatContext?.meta?.audience} runtime-body:${await runtimeContext.request.text()}`
     })
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           portal: webChat({
@@ -4795,14 +4633,12 @@ describe("server helpers", () => {
     const { defineChatCapability } = await import("../src/chat-trigger.ts")
     const { createChannelChatRouteHandler } = await import("../src/server/internal.ts")
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         capabilities: [defineChatCapability()],
         driver: { run: () => "unused" },
       }) as never,
     )
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const invalidBodies = [
       [[], "Agent chat payload must be a JSON object."],
       [{ text: "hello" }, "Agent chat payload requires a messages array."],
@@ -4844,12 +4680,10 @@ describe("server helpers", () => {
     })
     const validate = vi.fn((input: unknown) => {
       expect(input).toMatchObject({ extension: { requestId: "request-1" }, messages: [message] })
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       return { value: input as { messages: unknown[] } }
     })
     const run = vi.fn(({ messages, run }) => `${run.messageId} ${run.threadId} ${JSON.stringify(messages)}`)
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           portal: channelAdapter("http", {
@@ -4900,7 +4734,6 @@ describe("server helpers", () => {
     const { defineChatCapability } = await import("../src/chat-trigger.ts")
     const { createChannelChatRouteHandler } = await import("../src/server/internal.ts")
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         capabilities: [defineChatCapability()],
         driver: { run: () => "unused" },
@@ -4947,12 +4780,10 @@ describe("server helpers", () => {
     const { createChannelChatRouteHandler } = await import("../src/server/internal.ts")
     const authenticate = vi.fn(({ request }) => (request.headers.get("x-quiver-chat-token") === "trusted" ? true : false))
     const run = vi.fn(({ context, input, invoker, run }) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const chatContext = context.get("chat") as { meta?: { audience?: string }; session?: { id?: string }; user?: { email?: string } } | undefined
       return `trusted ${run.channelId} ${run.origin} ${run.threadId} ${invoker.id} ${chatContext?.user?.email} ${chatContext?.meta?.audience} ${chatContext?.session?.id} ${input.timeout ?? "no-timeout"}`
     })
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           portal: webChat({
@@ -5033,12 +4864,10 @@ describe("server helpers", () => {
     const { webChat } = await import("../src/channels.ts")
     const { createChannelChatRouteHandler } = await import("../src/server/internal.ts")
     const run = vi.fn(({ context, input }) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const chatContext = context.get("chat") as { meta?: { audience?: string }; session?: { id?: string }; user?: { email?: string } } | undefined
       return `trusted ${chatContext?.user?.email} ${chatContext?.meta?.audience} ${chatContext?.session?.id ?? "no-session"} ${input.timeout ?? "no-timeout"}`
     })
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           portal: webChat({
@@ -5081,12 +4910,10 @@ describe("server helpers", () => {
     const { webChat } = await import("../src/channels.ts")
     const { createChannelChatRouteHandler } = await import("../src/server/internal.ts")
     const run = vi.fn(({ context }) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const chatContext = context.get("chat") as { meta?: { audience?: string; customer?: string } } | undefined
       return `trusted ${chatContext?.meta?.customer} ${chatContext?.meta?.audience}`
     })
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           portal: webChat({
@@ -5136,7 +4963,6 @@ describe("server helpers", () => {
     const { webChat } = await import("../src/channels.ts")
     const { createChannelChatRouteHandler } = await import("../src/server/internal.ts")
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           portal: webChat({
@@ -5177,12 +5003,10 @@ describe("server helpers", () => {
     const { defineChatCapability } = await import("../src/chat-trigger.ts")
     const { createChannelChatRouteHandler } = await import("../src/server/internal.ts")
     const run = vi.fn(({ context, invoker, run }) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const chatContext = context.get("chat") as { meta?: { audience?: string }; user?: { email?: string } } | undefined
       return `portal ${run.origin} ${invoker.id} ${invoker.meta.scope} ${chatContext?.user?.email} ${chatContext?.meta?.audience}`
     })
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         capabilities: [defineChatCapability()],
         invoker: {
@@ -5205,11 +5029,8 @@ describe("server helpers", () => {
           }
           return {
             invokerProfileId: "customer:acme",
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             meta: body.meta as Record<string, unknown>,
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             run: body.run as never,
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             user: body.user as Record<string, unknown>,
           }
         },
@@ -5258,19 +5079,15 @@ describe("server helpers", () => {
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         support: testTelegram(telegram, { adapter: () => adapter as never }),
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       },
       driver: { run },
       messages: {
         ...(options.isBot ? { allowBots: true } : {}),
         ...(options.identity ? { identity: options.identity } : {}),
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         ...(options.transcripts ? { transcripts: { maxPerUser: 50, retention: "30d" as const } } : {}),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const response = await handler(
       new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
@@ -5334,9 +5151,7 @@ describe("server helpers", () => {
       }
     })
     const run = vi.fn(({ messages }) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const text = messages[0]?.parts.find((part: { type?: string }) => part.type === "text") as { text?: string } | undefined
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       return {
         durationMs: 1200,
         response: {
@@ -5359,7 +5174,6 @@ describe("server helpers", () => {
         defineChatCapability({
           identity: ({ adapter, author }) => `${adapter}:${author.userId}`,
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           transcripts: {
@@ -5378,7 +5192,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -5555,12 +5368,10 @@ describe("server helpers", () => {
     const run = vi.fn((_context: AgentRunContext) => "ok")
     const agent = defineAgent({
       capabilities: [inputCommands({ commands: { delete: { call: ignoredReplyCommand } } })],
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       channels: { support: testTelegram(telegram, { adapter: () => adapter as never }) },
       driver: { run },
     })
 
-    // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
     const response = await createChannelWebhookRouteHandler(agent as never)(
       new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
         body: JSON.stringify({
@@ -5770,13 +5581,11 @@ describe("server helpers", () => {
     })
     const run = vi.fn((_context: AgentRunContext) => "ok")
     const agent = defineAgent({
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       channels: { support: testTelegram(telegram, { adapter: () => adapter as never }) },
       driver: { run },
       messages: { triggerHistory: { maxMessages: 10, source: "thread" } },
     })
 
-    // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
     const response = await createChannelWebhookRouteHandler(agent as never)(chatWebhookRequest(8_008, 456, "inspect this"), "support")
 
     expect(response.status).toBe(200)
@@ -5822,13 +5631,11 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ historyMessages: [question, answer], isDM: false })
     const run = vi.fn((_context: AgentRunContext) => "ok")
     const agent = defineAgent({
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       channels: { support: testTelegram(telegram, { adapter: () => adapter as never }) },
       driver: { run },
       messages: { triggerHistory: { maxMessages: 10, source: "thread" } },
     })
 
-    // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
     const response = await createChannelWebhookRouteHandler(agent as never)(new Request("https://example.com/_vitehub/agents/support/webhooks/channel", {
       body: JSON.stringify({
         message: { chat: { id: 456, type: "group" }, from: { id: 123, username: "maxi" }, isMention: true, message_id: 8_009, text: "thanks" },
@@ -5856,7 +5663,6 @@ describe("server helpers", () => {
     const resolvedBytes: number[][] = []
     const backgroundTasks: Array<Promise<unknown>> = []
     const telegramDate = Math.floor(Date.now() / 1000)
-    // SAFETY: This test restores the original fetch implementation in the finally block below.
     globalThis.fetch = vi.fn(async (input) => {
       const url = String(input)
       if (url.includes("/getMe")) {
@@ -5906,7 +5712,6 @@ describe("server helpers", () => {
           },
         },
       })
-      // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
       const response = await createChannelWebhookRouteHandler(agent as never)(
         new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
           body: JSON.stringify({
@@ -5967,14 +5772,11 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ replyTo })
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       channels: { support: testTelegram(telegram, { adapter: () => adapter as never }) },
       driver: { run },
     })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const response = await createChannelWebhookRouteHandler(agent as never)(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
         body: JSON.stringify({
           update_id: 43,
@@ -6007,7 +5809,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       capabilities: [
         defineChatCapability({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           platforms: { telegram: () => adapter as never },
           stream: false,
           webhooks: { telegram: {} },
@@ -6015,7 +5816,6 @@ describe("server helpers", () => {
       ],
       driver: { run: () => "agent answer" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const body = JSON.stringify({
       update_id: 42,
@@ -6091,7 +5891,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       capabilities: [
         defineChatCapability({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           platforms: { telegram: () => adapter as never },
           stream: false,
           webhooks: { telegram: {} },
@@ -6099,7 +5898,6 @@ describe("server helpers", () => {
       ],
       driver: { run: () => "agent answer" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const body = JSON.stringify({
       update_id: 43,
@@ -6171,7 +5969,6 @@ describe("server helpers", () => {
       },
       driver: { run: () => "unexpected" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const url = "https://example.com/_vitehub/agents/review/webhooks/github"
     const request = () =>
@@ -6214,14 +6011,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       capabilities: [
         defineChatCapability({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           platforms: { telegram: () => createTestChatAdapter() as never },
           webhooks: { telegram: {} },
         }),
       ],
       driver: { run: vi.fn() },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const body = JSON.stringify({ update_id: 43 })
     const request = new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", { body, method: "POST" })
@@ -6259,14 +6054,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { filter, stream: false },
         }),
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (message: Record<string, unknown>) =>
       new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
@@ -6333,7 +6126,6 @@ describe("server helpers", () => {
     const deliveryKinds: AgentMessageDeliveryKind[] = []
     const createHandler = (adapter: Adapter) =>
       createChannelWebhookRouteHandler(
-        // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
         defineAgent({
           channels: {
             telegram: testTelegram(telegram, {
@@ -6383,11 +6175,9 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ isDM: false })
     const run = vi.fn(() => "unexpected")
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           telegram: testTelegram(telegram, {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             adapter: () => adapter as never,
             messages: { concurrency, stream: false, triggerHistory: "none" },
           }),
@@ -6434,7 +6224,6 @@ describe("server helpers", () => {
     const run = vi.fn(() => "accepted")
     const deliveryKinds: AgentMessageDeliveryKind[] = []
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture omits host-only context that these routes do not inspect.
       defineAgent({
         messages: {
           concurrency,
@@ -6491,7 +6280,6 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ isDM: false })
     const run = vi.fn(() => "accepted")
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture omits host-only context that these routes do not inspect.
       defineAgent({
         messages: { concurrency, state, stream: false, triggerHistory: "none" },
         channels: { telegram: testTelegram(telegram, { adapter: () => adapter as never }) },
@@ -6540,7 +6328,6 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ isDM: false })
     const run = vi.fn(() => "Done.")
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture omits host-only context that these routes do not inspect.
       defineAgent({
         messages: { concurrency: "steer", state, stream: false, triggerHistory: "none" },
         channels: {
@@ -6602,7 +6389,6 @@ describe("server helpers", () => {
     }
     const adapter = createTestChatAdapter({ deferMessageProcessing: true, isDM: false })
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture omits host-only context that these routes do not inspect.
       defineAgent({
         messages: { concurrency: "steer", state, triggerHistory: "none" },
         channels: { telegram: testTelegram(telegram, { adapter: () => adapter as never }) },
@@ -6642,7 +6428,6 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ deferMessageProcessing: true, isDM: false })
     const run = vi.fn(() => "Done.")
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture omits host-only context that these routes do not inspect.
       defineAgent({
         // A non-streaming reply waits for the handlers before the answer, so this Channel streams.
         messages: { concurrency: "steer", state, triggerHistory: "none" },
@@ -6699,7 +6484,6 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ isDM: false })
     const run = vi.fn(() => "accepted")
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture omits host-only context that these routes do not inspect.
       defineAgent({
         messages: { concurrency: "queue", lockScope: "thread", state, stream: false, triggerHistory: "none" },
         channels: { telegram: testTelegram(telegram, { adapter: () => adapter as never }) },
@@ -6749,7 +6533,6 @@ describe("server helpers", () => {
     const run = vi.fn(() => "accepted")
     const filter = vi.fn(() => true)
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture omits host-only context that these routes do not inspect.
       defineAgent({
         messages: { state, stream: false, triggerHistory: "none" },
         channels: {
@@ -6801,11 +6584,9 @@ describe("server helpers", () => {
       return "ok"
     })
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           telegram: testTelegram(telegram, {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             adapter: () => adapter as never,
             messages: { concurrency: "serial", state, stream: false, triggerHistory: "none" },
           }),
@@ -6862,11 +6643,9 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ isDM: true })
     const run = vi.fn(() => "accepted")
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           telegram: testTelegram(telegram, {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             adapter: () => adapter as never,
             messages: { stream: false, triggerHistory: "none" },
           }),
@@ -6903,7 +6682,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         web: webChat,
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         telegram: testTelegram(telegram, { adapter: () => adapter as never }),
       },
       driver: { run },
@@ -6914,7 +6692,6 @@ describe("server helpers", () => {
         }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
 
@@ -6953,7 +6730,6 @@ describe("server helpers", () => {
     expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", { markdown: "final answer" })
     expect(adapter.editMessage).not.toHaveBeenCalled()
 
-    // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
     const streamResponse = await createChannelChatRouteHandler(agent as never)(
       new Request("https://example.com/_vitehub/agents/support/chat", {
         body: JSON.stringify({
@@ -6974,7 +6750,6 @@ describe("server helpers", () => {
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       channels: { discord: discord({ adapter: () => adapter as never }) },
       driver: {
         run: () => ({
@@ -6986,7 +6761,6 @@ describe("server helpers", () => {
       },
     })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const response = await createChannelWebhookRouteHandler(agent as never)(
       new Request("https://example.com/_vitehub/agents/support/webhooks/discord", {
         body: JSON.stringify({
@@ -7018,7 +6792,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         discord: discord({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { commentary: "message" },
         }),
@@ -7042,7 +6815,6 @@ describe("server helpers", () => {
       },
       hooks: { "agent:finish": finish },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
 
@@ -7100,7 +6872,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         discord: discord({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { commentary: "message" },
         }),
@@ -7114,7 +6885,6 @@ describe("server helpers", () => {
         }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -7149,7 +6919,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         discord: discord({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { commentary: "message" },
         }),
@@ -7163,7 +6932,6 @@ describe("server helpers", () => {
         }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(2018, 999), "discord")
@@ -7184,7 +6952,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         discord: discord({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { commentary: "message" },
         }),
@@ -7199,7 +6966,6 @@ describe("server helpers", () => {
       },
       hooks: { "agent:finish": finish },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -7233,12 +6999,10 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const agent = defineAgent({
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         discord: discord({ adapter: () => adapter as never, messages: { commentary: "message" } }),
       },
       driver: { run: () => Response.json({ text: "Final answer." }) },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -7274,7 +7038,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         discord: discord({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { commentary: "hidden", stream: false },
         }),
@@ -7289,7 +7052,6 @@ describe("server helpers", () => {
         }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -7323,7 +7085,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         discord: discord({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { commentary: "message", stream: true },
         }),
@@ -7338,7 +7099,6 @@ describe("server helpers", () => {
         }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -7375,12 +7135,10 @@ describe("server helpers", () => {
       { text: "stale partial text" },
     )
     const agent = defineAgent({
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       channels: { discord: discord({ adapter: () => adapter as never }) },
       driver: { run: () => stream },
     })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const response = await createChannelWebhookRouteHandler(agent as never)(
       new Request("https://example.com/_vitehub/agents/support/webhooks/discord", {
         body: JSON.stringify({
@@ -7414,19 +7172,16 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         final: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => finalAdapter as never,
           messages: { stream: false },
         }),
         progressive: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => progressiveAdapter as never,
           messages: { stream: true },
         }),
       },
       driver: { run: () => ({ text: "channel reply" }) },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (messageId: number) =>
       new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
@@ -7461,7 +7216,6 @@ describe("server helpers", () => {
     const { defineAgent } = await import("../src/index.ts")
     const { discord } = await import("../src/channels.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
-    // SAFETY: The plugin under test produced this hook, so the test invokes its documented callable shape.
     const adapter = createTestChatAdapter() as ReturnType<typeof createTestChatAdapter> & {
       formatConverter: { renderPostable: (message: unknown) => string }
       name: string
@@ -7483,7 +7237,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         discord: discord({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { stream: true },
         }),
@@ -7502,7 +7255,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (messageId: number) =>
       new Request("https://example.com/_vitehub/agents/support/webhooks/discord", {
@@ -7562,9 +7314,7 @@ describe("server helpers", () => {
     const { defineAgent } = await import("../src/index.ts")
     const { discord } = await import("../src/channels.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const adapter = createTestChatAdapter() as ReturnType<typeof createTestChatAdapter> & {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       formatConverter: { renderPostable: (message: unknown) => string }
       name: string
     }
@@ -7584,7 +7334,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         discord: discord({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { stream: false },
         }),
@@ -7593,7 +7342,6 @@ describe("server helpers", () => {
         run: () => ({ text: replyText }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -7632,12 +7380,10 @@ describe("server helpers", () => {
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         telegram: testTelegram(telegram, { adapter: () => adapter as never }),
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -7703,12 +7449,10 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         telegram: testTelegram(telegram, { adapter: () => adapter as never }),
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -7764,12 +7508,10 @@ describe("server helpers", () => {
     })
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       channels: { telegram: testTelegram(telegram, { adapter: () => adapter as never }) },
       driver: { run },
     })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const response = await createChannelWebhookRouteHandler(agent as never)(
       new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
         body: JSON.stringify({
@@ -7819,7 +7561,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => createTestChatAdapter() as never,
           webhookSecret: "secret-token",
         }),
@@ -7827,7 +7568,6 @@ describe("server helpers", () => {
       driver: { run },
     })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const response = await createChannelWebhookRouteHandler(agent as never)(
       new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
         method: "HEAD",
@@ -7848,12 +7588,10 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       channels: { telegram: testTelegram(telegram, { adapter: () => adapter as never }) },
       driver: { run },
     })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const response = await createChannelWebhookRouteHandler(agent as never)(
       new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
         body: JSON.stringify({
@@ -7917,7 +7655,6 @@ describe("server helpers", () => {
         if (representation === "foreign blob") {
           expect(await blob.arrayBuffer()).not.toBeInstanceOf(ArrayBuffer)
         }
-        // SAFETY: Exercise a Blob returned by an untyped adapter at the attachment boundary.
         return blob as unknown as Buffer
     })
     const adapter = createTestChatAdapter(representation !== "buffer" ? { attachmentFetchData } : {})
@@ -7930,12 +7667,10 @@ describe("server helpers", () => {
     )
     const agent = defineAgent({
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         telegram: testTelegram(telegram, { adapter: () => adapter as never }),
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -8009,7 +7744,6 @@ describe("server helpers", () => {
       "telegram",
       { maxBodyBytes: 2 * 1024 * 1024 },
     )
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const largePrompt = run.mock.results.at(-1)?.value as string | undefined
 
     expect(largeResponse.status).toBe(200)
@@ -8025,18 +7759,15 @@ describe("server helpers", () => {
     const blob = new Blob([new Uint8Array(8 * 1024 * 1024 + 1)], { type: "text/plain" })
     const arrayBuffer = vi.spyOn(blob, "arrayBuffer")
     const adapter = createTestChatAdapter({
-      // SAFETY: Exercise a Blob returned by an untyped adapter at the attachment boundary.
       attachmentFetchData: async () => blob as unknown as Buffer,
     })
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         telegram: testTelegram(telegram, { adapter: () => adapter as never }),
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     await expect(
@@ -8076,12 +7807,10 @@ describe("server helpers", () => {
     const run = vi.fn(({ messages }) => messages.at(-1)?.parts)
     const agent = defineAgent({
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         telegram: testTelegram(telegram, { adapter: () => adapter as never }),
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -8124,12 +7853,10 @@ describe("server helpers", () => {
     const run = vi.fn(({ messages }) => messages.at(-1)?.parts)
     const agent = defineAgent({
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         telegram: testTelegram(telegram, { adapter: () => adapter as never }),
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const copyAttachment = vi.fn()
@@ -8189,12 +7916,10 @@ describe("server helpers", () => {
         }),
       ],
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         telegram: testTelegram(telegram, { adapter: () => adapter as never }),
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -8262,12 +7987,10 @@ describe("server helpers", () => {
         }),
       ],
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         telegram: testTelegram(telegram, { adapter: () => adapter as never }),
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -8330,12 +8053,10 @@ describe("server helpers", () => {
     const agent = defineAgent({
       capabilities: [transcribe({ execute })],
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         telegram: testTelegram(telegram, { adapter: () => adapter as never }),
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -8395,14 +8116,12 @@ describe("server helpers", () => {
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const adapter = createTestChatAdapter()
     const run = vi.fn(({ messages }) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const text = messages[0]?.parts.find((part: { type?: string }) => part.type === "text") as { text?: string } | undefined
       return `echo: ${text?.text}`
     })
     const agent = defineAgent({
       channels: {
         support: channelAdapter("http", {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           webhooks: { id: "custom-support" },
         }),
@@ -8411,7 +8130,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -8458,7 +8176,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         discord: discord({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           webhooks: { id: "discord-events" },
         }),
@@ -8467,7 +8184,6 @@ describe("server helpers", () => {
         run: vi.fn(),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createDiscordGatewayRouteHandler(agent as never)
 
     const response = await handler(new Request("https://example.com/_vitehub/agents/support/discord/gateway"), {
@@ -8499,7 +8215,6 @@ describe("server helpers", () => {
     })
     const run = vi.fn(() => "ok")
     const adapterBoundary: unknown = adapter
-    // SAFETY: This test adapter is initialized by the Discord provider with its gateway handler.
     const gatewayAdapter = adapterBoundary as {
       handleGatewayMessage: (message: unknown, isMentioned: boolean) => Promise<void>
     }
@@ -8556,7 +8271,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createDiscordGatewayRouteHandler(agent as never)
 
     const response = await handler(new Request("https://example.com/_vitehub/agents/mini/discord/gateway"), {})
@@ -8593,14 +8307,12 @@ describe("server helpers", () => {
     }
     const agent = defineAgent({
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         discord: discord({ adapter: () => adapter as never }),
       },
       driver: {
         run: vi.fn(),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createDiscordGatewayRouteHandler(agent as never)
 
     const response = await handler(
@@ -8658,7 +8370,6 @@ describe("server helpers", () => {
       capabilities: [access({ chat: { resolve: admitChat } })],
       channels: {
         discord: discord({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           webhooks: { id: "discord-events" },
         }),
@@ -8667,9 +8378,7 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
     const webhookHandler = createChannelWebhookRouteHandler(agent as never)
-    // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
     const gatewayHandler = createDiscordGatewayRouteHandler(agent as never)
 
     try {
@@ -8781,12 +8490,10 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         alerts: discord({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => alertsAdapter as never,
           webhooks: { id: "alerts-events" },
         }),
         support: discord({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => supportAdapter as never,
           webhooks: { id: "support-events" },
         }),
@@ -8795,7 +8502,6 @@ describe("server helpers", () => {
         run: vi.fn(),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createDiscordGatewayRouteHandler(agent as never)
 
     const responsePromise = handler(new Request("https://example.com/_vitehub/agents/support/discord/gateway"), {
@@ -8849,14 +8555,12 @@ describe("server helpers", () => {
     }
     const agent = defineAgent({
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         support: discord({ adapter: () => adapter as never }),
       },
       driver: { run: vi.fn() },
     })
     const abortController = new AbortController()
 
-    // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
     const responsePromise = createDiscordGatewayRouteHandler(agent as never)(new Request("https://example.com/_vitehub/agents/support/discord/gateway"), {
       abortSignal: abortController.signal,
       state: stateResolver,
@@ -8897,12 +8601,10 @@ describe("server helpers", () => {
       startGatewayListener: vi.fn(async () => Response.json({ ok: true })),
     }
     const agent = defineAgent({
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       channels: { support: discord({ adapter: () => adapter as never }) },
       driver: { run: vi.fn() },
     })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const response = await createDiscordGatewayRouteHandler(agent as never)(new Request("https://example.com/_vitehub/agents/support/discord/gateway"), {
       webhookUrl: "https://example.com/_vitehub/agents/support/webhooks/support",
     })
@@ -8919,7 +8621,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         support: channelAdapter("http", {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           webhooks: {
             id: "custom-support",
@@ -8932,7 +8633,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -8965,7 +8665,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         support: channelAdapter("http", {
-          // SAFETY: This fixture models an untrusted registration with an inherited resolver.
           adapter: () => adapter as never,
           webhooks: {
             id: "custom-support",
@@ -8976,7 +8675,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -9029,7 +8727,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         support: channelAdapter("http", {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           webhooks: { id: "custom-support", secretHeader: "x-test-secret", secret: () => "" },
         }),
@@ -9038,7 +8735,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -9068,7 +8764,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           webhooks: { secret: () => "secret-token" },
         }),
@@ -9077,7 +8772,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -9106,12 +8800,10 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           mode: "polling",
         }),
         triggerOnly: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => triggerOnlyAdapter as never,
           messages: false,
           mode: "polling",
@@ -9121,7 +8813,6 @@ describe("server helpers", () => {
         run: vi.fn(),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createTelegramPollingRouteHandler(agent as never)
 
     const first = await handler(new Request("https://example.com/_vitehub/agents/support/telegram/polling"))
@@ -9147,7 +8838,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: The fixture implements the Adapter methods exercised by this listener.
           adapter: () => adapter as never,
           mode: "polling",
           messages: { concurrency, delivery: "manual", durable: false, state },
@@ -9203,7 +8893,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: The fixture implements the Adapter methods exercised by this listener.
           adapter: () => adapter as never,
           mode: "polling",
           messages: { concurrency, delivery: "manual", durable: false, state },
@@ -9265,7 +8954,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -9297,7 +8985,6 @@ describe("server helpers", () => {
       },
       driver: { run: () => "unexpected" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     vi.stubGlobal("process", undefined)
@@ -9331,7 +9018,6 @@ describe("server helpers", () => {
             webhook: {
               invoke: (_context, input) => {
                 triggerInputs.push(input)
-                // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
                 const deliveryId = (input as { github?: { deliveryId?: string } }).github?.deliveryId || "unknown"
                 return {
                   input: {
@@ -9354,7 +9040,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
     const payload = {
@@ -9463,7 +9148,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
     const body = JSON.stringify({ action: "opened" })
@@ -9508,7 +9192,6 @@ describe("server helpers", () => {
         method: "POST",
       })
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           github: github({
@@ -9569,7 +9252,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
     const responsePromise = handler(
@@ -9631,7 +9313,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
     const body = JSON.stringify({ action: "opened" })
@@ -9691,7 +9372,6 @@ describe("server helpers", () => {
       },
       runtime: agentWorkflow("support-agent"),
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
     const body = JSON.stringify({ action: "opened" })
@@ -9758,7 +9438,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const body = JSON.stringify({
       action: "edited",
@@ -9820,10 +9499,7 @@ describe("server helpers", () => {
       return "accepted"
     })
     const invoke = vi.fn((_context, input) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const deliveryId = (input as { github?: { deliveryId?: string } }).github?.deliveryId || ""
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const number = (input as { payload?: { number?: number } }).payload?.number || 0
       return {
         delivery: { finishEffects: () => undefined },
@@ -9849,7 +9525,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (deliveryId: string, number: number) =>
       new Request("https://example.com/api/github/webhook", {
@@ -9918,7 +9593,6 @@ describe("server helpers", () => {
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const appendToList = state.appendToList.bind(state)
     vi.spyOn(state, "appendToList").mockImplementation(async (key, value, options) => {
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const event = value as { type?: string }
       if (key.endsWith(":events") && (event.type === "queued" || event.type === "invocation.started")) {
         throw new Error("custody progress unavailable")
@@ -9935,7 +9609,6 @@ describe("server helpers", () => {
                 input: { prompt: "preserve execution" },
                 webhook: {
                   concurrencyLimit: 1,
-                  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                   deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
                 },
               }),
@@ -9946,7 +9619,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -9978,7 +9650,6 @@ describe("server helpers", () => {
     }
   })
 
-  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
   it.each([
     ["running", "queued"],
     ["failed", "failed"],
@@ -10008,7 +9679,6 @@ describe("server helpers", () => {
       },
       driver: {
         run: () =>
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           ({
             id: `workflow-${workflowStatus}`,
             provider: "vercel",
@@ -10016,7 +9686,6 @@ describe("server helpers", () => {
           }) as never,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = () =>
       new Request("https://example.com/api/github/webhook", {
@@ -10075,7 +9744,6 @@ describe("server helpers", () => {
                 },
                 webhook: {
                   concurrencyLimit: 1,
-                  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                   deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
                 },
               }),
@@ -10086,7 +9754,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -10128,7 +9795,6 @@ describe("server helpers", () => {
       input: { context: cyclic, options: { sequence: 1n }, prompt: "resolve again" },
       webhook: {
         concurrencyLimit: 1,
-        // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
         deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
       },
     }))
@@ -10141,7 +9807,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -10216,7 +9881,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture supplies the generated route contract exercised by the webhook queue.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const stop = handler.resume({ agentName: "review", webhookState: state })
     const request = (id: number) => new Request("https://example.com/api/github/webhook", {
@@ -10312,7 +9976,6 @@ describe("server helpers", () => {
     })
 
     try {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const response = await createChannelWebhookRouteHandler(agent as never)(
         new Request("https://example.com/api/github/webhook", {
           body: "{}",
@@ -10384,7 +10047,6 @@ describe("server helpers", () => {
       driver: { run },
     })
     await state.connect()
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const options = { agentName: "review", webhookState: state }
     const stop = handler.resume(options)
@@ -10470,7 +10132,6 @@ describe("server helpers", () => {
       driver: { run },
     })
     await state.connect()
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const options = { agentName: "review", webhookState: state }
     const stop = handler.resume(options)
@@ -10571,7 +10232,6 @@ describe("server helpers", () => {
       scope,
       webhookId: "github",
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const options = { agentName: "review", webhookState: state }
     const stop = handler.resume(options)
@@ -10719,7 +10379,6 @@ describe("server helpers", () => {
     })
 
     try {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const response = await createChannelWebhookRouteHandler(agent as never)(
         new Request("https://example.com/api/github/webhook", {
           body: "{}",
@@ -10760,7 +10419,6 @@ describe("server helpers", () => {
       input: { prompt: `fresh ${deliveryId}` },
       run: { runId: deliveryId },
       webhook: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         busy: "steer" as const,
         concurrencyGroup: "reviews",
         concurrencyKey: "pr-42",
@@ -10796,7 +10454,6 @@ describe("server helpers", () => {
           if (rejectSteer) throw new Error("closed")
           steeredInputs.push(input)
           await steerAccepted
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           return "accepted" as const
         },
         support: { steer: true },
@@ -10818,7 +10475,6 @@ describe("server helpers", () => {
           triggers: {
             webhook: {
               invoke: (_context, input) => {
-                // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                 const deliveryId = (input as { github: { deliveryId: string } }).github.deliveryId
                 return {
                   input: { prompt: deliveryId },
@@ -10841,7 +10497,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (deliveryId: string) =>
       new Request("https://example.com/api/github/webhook", {
@@ -11058,7 +10713,6 @@ describe("server helpers", () => {
     })
 
     try {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const response = await createChannelWebhookRouteHandler(agent as never)(
         new Request("https://example.com/api/github/webhook", {
           body: "{}",
@@ -11127,7 +10781,6 @@ describe("server helpers", () => {
           triggers: {
             webhook: {
               invoke: (_context, input) => {
-                // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                 const deliveryId = (input as { github: { deliveryId: string } }).github.deliveryId
                 return {
                   input: { prompt: deliveryId },
@@ -11147,7 +10800,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (deliveryId: string, tenant: keyof typeof stateUrls) =>
       new Request("https://example.com/api/github/webhook", {
@@ -11165,7 +10817,6 @@ describe("server helpers", () => {
       agentName: "review",
       waitUntil: (task: Promise<unknown>) => waitUntilTasks.push(task),
       webhookState: (context: { request?: Request }) => {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         const tenant = context.request?.headers.get("x-tenant") as keyof typeof stateUrls
         const state = createLibsqlAgentState({ url: stateUrls[tenant] })
         states.push(state)
@@ -11252,10 +10903,8 @@ describe("server helpers", () => {
                 input: { prompt: "resumed" },
                 webhook: {
                   concurrencyGroup: "reviews",
-                  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                   concurrencyKey: `pr-${(input as { payload: { number: number } }).payload.number}`,
                   concurrencyLimit: 2,
-                  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                   deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
                 },
               }),
@@ -11267,7 +10916,6 @@ describe("server helpers", () => {
       driver: { run },
     })
     const restoredState = createLibsqlAgentState({ url })
-    // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
     const stop = createChannelWebhookRouteHandler(agent as never).resume({
       agentName: "review",
       webhookState: restoredState,
@@ -11317,7 +10965,6 @@ describe("server helpers", () => {
                 input: { prompt: "resumed" },
                 webhook: {
                   concurrencyLimit: 1,
-                  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                   deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
                 },
               }),
@@ -11353,7 +11000,6 @@ describe("server helpers", () => {
         webhookId: "github",
       })
       const resolveState = vi.fn().mockRejectedValueOnce(new Error("database unavailable")).mockResolvedValue(state)
-      // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
       stop = createChannelWebhookRouteHandler(agent as never).resume({
         agentName: "review",
         webhookState: resolveState,
@@ -11418,7 +11064,6 @@ describe("server helpers", () => {
                 input: { prompt: "stop" },
                 webhook: {
                   concurrencyLimit: 1,
-                  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                   deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
                 },
               }),
@@ -11429,7 +11074,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (deliveryId: string) =>
       new Request("https://example.com/api/github/webhook", {
@@ -11517,7 +11161,6 @@ describe("server helpers", () => {
                 webhook: {
                   concurrencyLimit: 1,
                   concurrencyTtlMs: 1_000,
-                  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                   deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
                 },
               }),
@@ -11528,7 +11171,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     let stop: () => void | Promise<void> = () => undefined
 
@@ -11589,7 +11231,6 @@ describe("server helpers", () => {
                 input: { prompt: "retry" },
                 webhook: {
                   concurrencyLimit: 1,
-                  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                   deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
                 },
               }),
@@ -11600,7 +11241,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     let stop: () => void = () => undefined
     const request = () =>
@@ -11678,7 +11318,6 @@ describe("server helpers", () => {
                 input: { prompt: "fail" },
                 webhook: {
                   concurrencyLimit: 1,
-                  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                   deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
                 },
               }),
@@ -11689,7 +11328,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = () =>
       new Request("https://example.com/api/github/webhook", {
@@ -11802,7 +11440,6 @@ describe("server helpers", () => {
       },
       driver: { run: options.run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = () => new Request("https://example.com/api/github/webhook", {
       body: "{}",
@@ -12035,7 +11672,6 @@ describe("server helpers", () => {
                 input: { prompt: "retry" },
                 webhook: {
                   concurrencyLimit: 1,
-                  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                   deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
                 },
               }),
@@ -12046,7 +11682,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntil = vi.fn((_task: Promise<unknown>) => undefined)
 
@@ -12103,12 +11738,10 @@ describe("server helpers", () => {
       { busy: "steer", concurrencyKey: "shared", deliveryId: "invalid-steer" },
     ]) {
       const handler = createChannelWebhookRouteHandler(
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         defineAgent({
           channels: {
             github: github({
               triggers: {
-                // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                 webhook: { invoke: () => ({ input: { prompt: "ignored" }, webhook }) as never },
               },
               webhooks: { secret: false },
@@ -12151,7 +11784,6 @@ describe("server helpers", () => {
           triggers: {
             webhook: {
               invoke: (_context, input) => {
-                // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                 const deliveryId = (input as { github?: { deliveryId?: string } }).github?.deliveryId || ""
                 return {
                   input: { prompt: "github delivery" },
@@ -12168,7 +11800,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
     const webhookStateContexts: unknown[] = []
@@ -12257,7 +11888,6 @@ describe("server helpers", () => {
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-lost-lease-"))
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const extendLock = vi.fn(async (lock: { threadId: string }, ttlMs: number) =>
-      // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
       lock.threadId.endsWith("deliveries:index:lock") || lock.threadId.endsWith(":journal-lock") ? await state.extendLock(lock as never, ttlMs) : false,
     )
     const losingState = new Proxy(state, {
@@ -12286,7 +11916,6 @@ describe("server helpers", () => {
                 webhook: {
                   concurrencyKey: "acme/app:42:head-sha",
                   concurrencyTtlMs: 1_000,
-                  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
                   deliveryId: (input as { github: { deliveryId: string } }).github.deliveryId,
                 },
               }),
@@ -12297,7 +11926,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
     const request = (deliveryId: string) =>
@@ -12362,7 +11990,6 @@ describe("server helpers", () => {
       driver: { run },
     })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const response = await createChannelWebhookRouteHandler(agent as never)(
       new Request("https://example.com/api/github/webhook", {
         body: JSON.stringify({ action: "labeled" }),
@@ -12410,7 +12037,6 @@ describe("server helpers", () => {
       runtime: agentWorkflow("review"),
     })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const response = await createChannelWebhookRouteHandler(agent as never)(
       new Request("https://example.com/api/github/webhook", {
         body: JSON.stringify({ action: "labeled" }),
@@ -12472,9 +12098,7 @@ describe("server helpers", () => {
       scope: "webhook:review:github:github:",
       webhookId: "github",
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const stop = createChannelWebhookRouteHandler(agent as never).resume({
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       agentName: "review",
       webhookState: state,
     })
@@ -12543,7 +12167,6 @@ describe("server helpers", () => {
       scope: "webhook:review:github:interrupted:",
       webhookId: "missing-registration",
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const stop = createChannelWebhookRouteHandler(agent as never).resume({
       agentName: "review",
       recoverInterruptedBefore: Date.parse("2026-09-30T11:00:00.000Z"),
@@ -12603,7 +12226,6 @@ describe("server helpers", () => {
       scope: "webhook:review:github:timeout:",
       webhookId: "missing-registration",
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const stop = createChannelWebhookRouteHandler(agent as never).resume({
       agentName: "review",
       webhookState: state,
@@ -12696,7 +12318,6 @@ describe("server helpers", () => {
       scope: "webhook:review:github:replay-timeout:",
       webhookId: "github",
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const stop = createChannelWebhookRouteHandler(agent as never).resume({ agentName: "review", webhookState: state })
     try {
       // #2646: a queue waits one retry interval (1 s) before its first drain of a scope that it finds through its prefix.
@@ -12747,7 +12368,6 @@ describe("server helpers", () => {
       scope: "webhook:review:github:late:",
       webhookId: "missing-registration",
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const stop = createChannelWebhookRouteHandler(agent as never).resume({
       agentName: "review",
       webhookState: state,
@@ -12831,7 +12451,6 @@ describe("server helpers", () => {
       scope: "webhook:review:github:github:",
       webhookId: "github",
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const stop = createChannelWebhookRouteHandler(agent as never).resume({
       agentName: "review",
       webhookState: state,
@@ -12868,7 +12487,6 @@ describe("server helpers", () => {
       scope: "webhook:review:github:removed-registration:",
       webhookId: "removed-registration",
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const stop = createChannelWebhookRouteHandler(agent as never).resume({
       agentName: "review",
       webhookState: state,
@@ -12919,7 +12537,6 @@ describe("server helpers", () => {
       webhookId: "github",
     })
     const claim = vi.spyOn(state, "claimWebhookDelivery")
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const stop = createChannelWebhookRouteHandler(agent as never).resume({
       agentName: "review:triage",
       webhookState: state,
@@ -12981,7 +12598,6 @@ describe("server helpers", () => {
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
     try {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const response = await createChannelWebhookRouteHandler(agent as never)(
         new Request("https://example.com/api/github/webhook", {
           body: JSON.stringify({ action: "labeled" }),
@@ -12995,7 +12611,6 @@ describe("server helpers", () => {
         "github",
         {
           agentIdentity: { name: "review" },
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           capabilities: { kv: {} as never },
           webhookState: state,
           waitUntil: (task) => waitUntilTasks.push(task),
@@ -13019,14 +12634,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         support: channelAdapter("http", {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => createTestChatAdapter() as never,
           webhooks: [{ path: "/api/support/primary" }, { path: "/api/support/fallback" }],
         }),
       },
       driver: { run: () => "ok" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -13075,7 +12688,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const waitUntilTasks: Promise<unknown>[] = []
     const options = {
@@ -13107,12 +12719,10 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         sales: channelAdapter("http", {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => createTestChatAdapter() as never,
           webhooks: { id: "sales-hook" },
         }),
         support: channelAdapter("http", {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => createTestChatAdapter() as never,
           webhooks: { id: "support-hook" },
         }),
@@ -13121,7 +12731,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -13160,7 +12769,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -13184,21 +12792,17 @@ describe("server helpers", () => {
     const prefixes: string[] = []
     const agent = defineAgent({
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         sales: channelAdapter("http", { adapter: () => createTestChatAdapter() as never }),
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         support: channelAdapter("http", { adapter: () => createTestChatAdapter() as never }),
       },
       messages: {
         state: ({ chat }) => {
           prefixes.push(chat.stateKeyPrefix)
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           return undefined as never
         },
       },
       driver: { run: () => "ok" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (webhook: string) =>
       new Request(`https://example.com/_vitehub/agents/support/webhooks/${webhook}`, {
@@ -13228,12 +12832,9 @@ describe("server helpers", () => {
     const brujulaRun = vi.fn(() => "brujula")
     const handler = (run: () => string, explicitState?: typeof state) =>
       createChannelWebhookRouteHandler(
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         defineAgent({
           channels: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             discord: channelAdapter("http", { adapter: () => createTestChatAdapter() as never }),
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             slack: channelAdapter("http", { adapter: () => createTestChatAdapter() as never }),
           },
           driver: { run },
@@ -13305,13 +12906,9 @@ describe("server helpers", () => {
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const createHandler = (discordAdapter: ReturnType<typeof createTestChatAdapter>, slackAdapter: ReturnType<typeof createTestChatAdapter>) =>
       createChannelWebhookRouteHandler(
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         defineAgent({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           channels: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             discord: channelAdapter("http", { adapter: () => discordAdapter as never }),
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             slack: channelAdapter("http", { adapter: () => slackAdapter as never }),
           },
           driver: { run: () => "ok" },
@@ -13347,20 +12944,16 @@ describe("server helpers", () => {
       expect(savedByMini).toBeGreaterThanOrEqual(2)
       expect(savedByCoordinator).toBeGreaterThanOrEqual(1)
       await miniDiscordTranscripts.append(
-        // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
         { adapter: { name: "discord" }, id: "discord:456" } as never,
         { role: "user", text: "discord" },
         { userKey: "account:verified" },
       )
       await miniSlackTranscripts.append(
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         { adapter: { name: "slack" }, id: "slack:789" } as never,
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         { role: "user", text: "slack" },
         { userKey: "account:verified" },
       )
       await coordinatorTranscripts.append(
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         { adapter: { name: "discord" }, id: "discord:456" } as never,
         { role: "user", text: "other agent" },
         { userKey: "account:verified" },
@@ -13395,11 +12988,9 @@ describe("server helpers", () => {
     const finish = vi.fn()
     const createHandler = () =>
       createChannelWebhookRouteHandler(
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         defineAgent({
           capabilities: [title({ execute })],
           channels: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             channel: channelAdapter("http", { adapter: () => createTitleChatAdapter(setThreadTitle) as never }),
           },
           driver: { run },
@@ -13451,7 +13042,6 @@ describe("server helpers", () => {
     const context = createAgentInvocationContextStore()
     context.set(messageChannelStateContextKey, { keyPrefix: "chat:mini:discord:", state })
 
-    // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
     await expect(claimMessageChannelTitleDelivery(context, { threadId: "discord:123" } as never)).resolves.toEqual({
       deliver: true,
       error: readError,
@@ -13472,11 +13062,8 @@ describe("server helpers", () => {
       deliver: true,
     }
 
-    // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
     await finishMessageChannelTitleDelivery(attempt as never, true)
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     await resetMessageChannelTitleDelivery(attempt as never)
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
 
     expect(state.set).toHaveBeenCalledWith("channel-title:thread:delivered", true)
     expect(state.delete).toHaveBeenCalledWith("channel-title:thread:delivered")
@@ -13497,9 +13084,7 @@ describe("server helpers", () => {
     const context = createAgentInvocationContextStore()
     context.set(messageChannelStateContextKey, { keyPrefix: "chat:mini:discord:", state })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     await expect(claimMessageChannelTitleDelivery(context, { threadId: "discord:123" } as never)).resolves.toEqual({
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       deliver: false,
       error: releaseError,
       reason: "already-delivered",
@@ -13520,11 +13105,9 @@ describe("server helpers", () => {
       .mockRejectedValueOnce(new Error("finish delivery failed"))
       .mockResolvedValue(undefined)
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         capabilities: [title({ execute: ({ text }) => `Title: ${text}` })],
         channels: {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           channel: channelAdapter("http", { adapter: () => createTitleChatAdapter(setThreadTitle) as never }),
         },
         driver: { run: () => "ok" },
@@ -13574,11 +13157,9 @@ describe("server helpers", () => {
       })
     const createHandler = (prefix: string, adapter: ReturnType<typeof createTitleChatAdapter>) =>
       createChannelWebhookRouteHandler(
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         defineAgent({
           capabilities: [title({ execute })],
           channels: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             channel: channelAdapter("http", { adapter: () => adapter as never }),
           },
           driver: { run: () => "ok" },
@@ -13624,11 +13205,9 @@ describe("server helpers", () => {
     const setThreadTitle = vi.fn(async () => undefined)
     const handler = (channel: string) =>
       createChannelWebhookRouteHandler(
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         defineAgent({
           capabilities: [title({ execute: () => `${channel} title` })],
           channels: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             [channel]: channelAdapter("http", { adapter: () => createTitleChatAdapter(setThreadTitle) as never }),
           },
           driver: { run: () => "ok" },
@@ -13660,11 +13239,9 @@ describe("server helpers", () => {
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const setThreadTitle = vi.fn(async () => undefined)
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         capabilities: [title({ channelDelivery: "always", execute: ({ text }) => `Title: ${text}` })],
         channels: {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           channel: channelAdapter("http", { adapter: () => createTitleChatAdapter(setThreadTitle) as never }),
         },
         driver: { run: () => "ok" },
@@ -13707,11 +13284,9 @@ describe("server helpers", () => {
     const setThreadTitle = vi.fn(async () => undefined)
     const adapter = createTitleChatAdapter(setThreadTitle)
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         capabilities: [title({ execute: () => "Best effort title" })],
         channels: {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           channel: channelAdapter("http", { adapter: () => adapter as never }),
         },
         driver: { run: () => "ok" },
@@ -13752,7 +13327,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -13762,7 +13336,6 @@ describe("server helpers", () => {
       ],
       driver: { run: () => ({ text: "ok" }) },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const responsePromise = handler(
@@ -13797,7 +13370,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -13807,7 +13379,6 @@ describe("server helpers", () => {
       ],
       driver: { run: () => ({ text: "ok" }) },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await Promise.race([
@@ -13856,7 +13427,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -13872,7 +13442,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -13948,7 +13517,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -13964,7 +13532,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -14041,7 +13608,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -14057,7 +13623,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const responsePromise = handler(
@@ -14101,7 +13666,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -14121,7 +13685,6 @@ describe("server helpers", () => {
         }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -14164,7 +13727,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           fallbackStreamingPlaceholderText: "Working on it...",
@@ -14181,7 +13743,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const responsePromise = handler(
@@ -14244,7 +13805,6 @@ describe("server helpers", () => {
         defineChatCapability({
           fallbackStreamingPlaceholderText: "Working on it...",
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -14260,7 +13820,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const responsePromise = handler(chatWebhookRequest(21046), "telegram")
@@ -14291,7 +13850,6 @@ describe("server helpers", () => {
     const configuredText = form === "array" ? [text] : form === "resolver" ? () => text : text
     const agent = defineAgent({
       channels: { telegram: testTelegram(telegram, {
-        // SAFETY: The fixture supplies the Chat SDK adapter used by placeholder delivery.
         adapter: () => adapter as never,
         messages: {
           ...(native ? { stream: true } : { delivery: "manual", stream: false }),
@@ -14301,7 +13859,6 @@ describe("server helpers", () => {
       driver: { run: async () => { started.resolve(); await finish.promise; return "Done" } },
       hooks: native ? {} : { "agent:finish": event => event.reply(event.text!) },
     })
-    // SAFETY: This fixture supplies the normalized Agent contract used by the route handler.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const response = handler(chatWebhookRequest(91_400 + Number(native) * 10 + ["text", "array", "resolver"].indexOf(form) * 2 + Number(option === "fallback")), "telegram")
     try {
@@ -14327,7 +13884,6 @@ describe("server helpers", () => {
         defineChatCapability({
           fallbackStreamingPlaceholderText: "Working on it...",
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -14337,7 +13893,6 @@ describe("server helpers", () => {
       ],
       driver: { run: async () => "done" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(21047), "telegram")
@@ -14364,7 +13919,6 @@ describe("server helpers", () => {
           errorFallbackText: null,
           fallbackStreamingPlaceholderText: "Working on it...",
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -14374,7 +13928,6 @@ describe("server helpers", () => {
       ],
       driver: { run: async () => "done" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -14400,7 +13953,6 @@ describe("server helpers", () => {
           errorFallbackText: null,
           fallbackStreamingPlaceholderText: "Working on it...",
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -14410,7 +13962,6 @@ describe("server helpers", () => {
       ],
       driver: { run: async () => "done" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -14452,7 +14003,6 @@ describe("server helpers", () => {
         defineChatCapability({
           fallbackStreamingPlaceholderText: "Working on it...",
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -14462,7 +14012,6 @@ describe("server helpers", () => {
       ],
       driver: { run: async () => "done" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(21048), "telegram", {
@@ -14499,7 +14048,6 @@ describe("server helpers", () => {
         capabilities: [
           defineChatCapability({
             platforms: {
-              // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
               telegram: () => adapter as never,
             },
             fallbackStreamingPlaceholderText: ["Working on it...", "Checking context..."],
@@ -14516,7 +14064,6 @@ describe("server helpers", () => {
           },
         },
       })
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const handler = createChannelWebhookRouteHandler(agent as never)
 
       const responsePromise = handler(
@@ -14564,7 +14111,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -14574,7 +14120,6 @@ describe("server helpers", () => {
       ],
       driver: { run: () => String(getActiveCloudflareEnv()?.OPENAI_API_KEY) },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -14620,7 +14165,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           errorFallbackText: "No pude procesar ese mensaje.",
@@ -14635,7 +14179,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -14708,7 +14251,6 @@ describe("server helpers", () => {
       name: "support",
       ...(scenario === "citation notice" ? { channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: The fixture supplies the Chat SDK adapter used by restart recovery.
           adapter: () => adapter as never,
           messages: {
             errorFallbackText: ({ publicError, defaultText }) => publicError.code === "HOST_RESTARTED"
@@ -14718,7 +14260,6 @@ describe("server helpers", () => {
         }),
       } } : { capabilities: [
         defineChatCapability({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           platforms: { telegram: () => adapter as never },
           webhooks: { telegram: {} },
         }),
@@ -14738,7 +14279,6 @@ describe("server helpers", () => {
     })
     const firstAdapter = createTestChatAdapter({ deferMessageProcessing: true })
     const waitUntilTasks: Promise<unknown>[] = []
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const firstHandler = createChannelWebhookRouteHandler(createAgent(firstAdapter) as never)
     let stop: (() => Promise<void>) | undefined
 
@@ -14810,7 +14350,6 @@ describe("server helpers", () => {
         const stops: (() => Promise<void>)[] = []
         try {
           for (let index = 0; index < (scenario === "concurrent recovery" ? 2 : 1); index++) {
-            // SAFETY: The test Agent supplies the route contract through defineAgent.
             stops.push(createChannelWebhookRouteHandler(createAgent(createTestChatAdapter({ deferMessageProcessing: true })) as never).resume({
               agentIdentity: { name: "support" }, recoverInterruptedBefore: Date.now(), state, webhookState: state,
             }))
@@ -14823,7 +14362,6 @@ describe("server helpers", () => {
             const records = await state.get<Record<string, { runId: string }>>(indexKey)
             for (const record of Object.values(records ?? {})) await state.forceReleaseLock(`${indexKey}:recovery:${record.runId}`)
             // A different startup arrives while the original dispatch is still running.
-            // SAFETY: The test Agent supplies the route contract through defineAgent.
             stops.push(createChannelWebhookRouteHandler(createAgent(createTestChatAdapter({ deferMessageProcessing: true })) as never).resume({
               agentIdentity: { name: "support" }, recoverInterruptedBefore: Date.now() + 1, state, webhookState: state,
             }))
@@ -14867,7 +14405,6 @@ describe("server helpers", () => {
         const failure = new Error("temporary recovery failure")
         const method = scenario === "initialize failure" ? "initialize" : "processMessage"
         const failing = vi.spyOn(Chat.prototype, method).mockRejectedValueOnce(failure)
-        // SAFETY: The test Agent supplies the route contract through defineAgent.
         stop = createChannelWebhookRouteHandler(createAgent(createTestChatAdapter({ deferMessageProcessing: true })) as never).resume({
           agentIdentity: { name: "support" }, recoverInterruptedBefore: Date.now(), state, webhookState: state,
         })
@@ -14877,7 +14414,6 @@ describe("server helpers", () => {
         expect(prompts).toHaveLength(1)
       }
       const secondAdapter = createTestChatAdapter({ deferMessageProcessing: true })
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       stop = createChannelWebhookRouteHandler(createAgent(secondAdapter) as never).resume({
         agentIdentity: { name: "support" },
         recoverInterruptedBefore: Date.now(),
@@ -14897,7 +14433,6 @@ describe("server helpers", () => {
       // A completed retry clears recovery; an interrupted retry only posts the exhausted notice.
       await stop()
       const thirdAdapter = createTestChatAdapter({ deferMessageProcessing: true })
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       stop = createChannelWebhookRouteHandler(createAgent(thirdAdapter) as never).resume({
         agentIdentity: { name: "support" },
         recoverInterruptedBefore: Date.now(),
@@ -14934,7 +14469,6 @@ describe("server helpers", () => {
         const agent = defineAgent({
           capabilities: [
             defineChatCapability({
-              // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
               platforms: { telegram: () => adapter as never },
               webhooks: { telegram: {} },
             }),
@@ -14945,7 +14479,6 @@ describe("server helpers", () => {
             },
           },
         })
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         const handler = createChannelWebhookRouteHandler(agent as never)
 
         const tasks: Promise<unknown>[] = []
@@ -14976,7 +14509,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       capabilities: [
         defineChatCapability({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           platforms: { telegram: () => adapter as never },
           webhooks: { telegram: {} },
         }),
@@ -14990,7 +14522,6 @@ describe("server helpers", () => {
     const tasks: Promise<unknown>[] = []
 
     try {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const response = await createChannelWebhookRouteHandler(agent as never)(chatWebhookRequest(90_003), "telegram", {
         waitUntil: (task) => tasks.push(task),
       })
@@ -15017,7 +14548,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       capabilities: [
         defineChatCapability({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           platforms: { telegram: () => adapter as never },
           webhooks: { telegram: {} },
         }),
@@ -15028,7 +14558,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -15044,7 +14573,6 @@ describe("server helpers", () => {
     }
   })
 
-  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
   it.each([
     ["parallel", "concurrent"],
     ["drop", "drop"],
@@ -15059,21 +14587,18 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency, stream: false },
         }),
       },
       driver: { run: () => "Agent output" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_003), "telegram")
 
     expect(response.status).toBe(200)
     const chatInstanceBoundary: unknown = adapter._chatInstance()
-    // SAFETY: the initialized ChatInstance owns the private concurrency strategy inspected by this regression.
     expect((chatInstanceBoundary as { _concurrencyStrategy: string })._concurrencyStrategy).toBe(expectedConcurrency)
   })
 
@@ -15112,11 +14637,9 @@ describe("server helpers", () => {
       return "ok"
     })
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           telegram: testTelegram(telegram, {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             adapter: () => adapter as never,
             messages: {
               concurrency: "serial",
@@ -15197,11 +14720,9 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({ rawMessageValue: circular })
     const run = vi.fn(() => "ok")
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           telegram: testTelegram(telegram, {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             adapter: () => adapter as never,
             messages: { concurrency: "serial", stream: false },
           }),
@@ -15243,11 +14764,9 @@ describe("server helpers", () => {
       return "ok"
     })
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           telegram: testTelegram(telegram, {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             adapter: () => adapter as never,
             messages: {
               concurrency: "serial",
@@ -15316,7 +14835,6 @@ describe("server helpers", () => {
       releaseFirst = resolve
     })
     const run = vi.fn(async ({ messages }) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const text = messages.at(-1)?.parts.find((part: { type?: string }) => part.type === "text") as { text?: string } | undefined
       order.push(text?.text || "")
       if (text?.text === "A") {
@@ -15326,12 +14844,10 @@ describe("server helpers", () => {
       return "ok"
     })
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         capabilities: [access({ chat: { resolve: ({ input }) => rejection !== "access" || typeof input !== "object" || input === null || !("message" in input) || typeof input.message !== "object" || input.message === null || !("text" in input.message) || input.message.text !== "B" } })],
         channels: {
           telegram: testTelegram(telegram, {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             adapter: () => adapter as never,
             messages: { concurrency: "queue", state, stream: false, triggerHistory: "none", filter },
           }),
@@ -15376,11 +14892,9 @@ describe("server helpers", () => {
       return "ok"
     })
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           telegram: testTelegram(telegram, {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             adapter: () => adapter as never,
             messages: { concurrency: "queue", lockScope: "thread", state, stream: false, triggerHistory: "none" },
           }),
@@ -15427,11 +14941,9 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "ok")
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           telegram: testTelegram(telegram, {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             adapter: () => adapter as never,
             messages: { concurrency: "queue", lockScope: "thread", state, stream: false, triggerHistory: "none", filter: ({ message }) => {
               if (message.parts.some(part => part.type === "text" && part.text === "B")) throw new Error("queue admission failed")
@@ -15496,11 +15008,9 @@ describe("server helpers", () => {
         method: "POST",
       })
     const handler = createChannelWebhookRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({
         channels: {
           telegram: testTelegram(telegram, {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             adapter: () => adapter as never,
             messages: {
               concurrency,
@@ -15572,7 +15082,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "automatic" },
         }),
@@ -15582,7 +15091,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply("Explicit reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_004), "telegram")
@@ -15607,7 +15115,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "automatic", stream: false },
         }),
@@ -15615,7 +15122,6 @@ describe("server helpers", () => {
       driver: { run: () => "Agent output" },
       invocations,
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = () => chatWebhookRequest(91_038)
 
@@ -15653,7 +15159,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "automatic" },
         }),
@@ -15671,7 +15176,6 @@ describe("server helpers", () => {
         "hook:observe": observe,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_034), "telegram")
@@ -15699,7 +15203,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "automatic" },
         }),
@@ -15715,7 +15218,6 @@ describe("server helpers", () => {
         ],
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     await expect(handler(chatWebhookRequest(91_035), "telegram")).rejects.toThrow("stream edit failed")
@@ -15752,7 +15254,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "automatic" },
         }),
@@ -15763,7 +15264,6 @@ describe("server helpers", () => {
         "agent:finish": event => event.reply("Queued reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     await expect(handler(chatWebhookRequest(91_037), "telegram")).rejects.toThrow("primary post failed")
@@ -15806,7 +15306,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "manual" },
         }),
@@ -15825,7 +15324,6 @@ describe("server helpers", () => {
         }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     await expect(handler(chatWebhookRequest(91_036), "telegram")).rejects.toThrow("static post failed")
@@ -15856,7 +15354,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -15870,7 +15367,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => [event.reply("Calories reply"), event.reply("Dashboard reply")],
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_005), "telegram")
@@ -15905,7 +15401,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "manual", stream: false },
         }),
@@ -15915,7 +15410,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply("Explicit reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await Promise.race([
@@ -15949,7 +15443,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "manual", state, timeout: 20 },
         }),
@@ -15965,7 +15458,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply("Durable reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -16024,7 +15516,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           // The durable handoff refreshes typing until this timeout, 28 seconds
           // by default. The test awaits that waitUntil task.
@@ -16036,7 +15527,6 @@ describe("server helpers", () => {
         "agent:finish": event => [event.reply(event.text!), event.reply("Durable follow-up")],
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -16079,7 +15569,6 @@ describe("server helpers", () => {
         get(target, property, receiver) {
           if (property !== "appendToList") return Reflect.get(target, property, receiver)
           return async (...args: Parameters<typeof state.appendToList>) => {
-            // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
             if ((args[1] as { type?: string })?.type === "queued") {
               queuedJournalFailures++
               throw new Error("queued journal unavailable")
@@ -16095,7 +15584,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             concurrency: "steer",
@@ -16107,7 +15595,6 @@ describe("server helpers", () => {
       },
       driver: { run: () => "unused" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
@@ -16172,14 +15659,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: createTestChatAdapter implements the Adapter contract exercised by this fixture.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", errorFallbackText: "Workflow failed.", state },
         }),
       },
       driver: { run: () => "unused" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
@@ -16273,7 +15758,6 @@ describe("server helpers", () => {
       const callNumber = ++workflowStartCalls
       await workflowRejected
       if (callNumber === 1) throw Object.assign(new Error("Workflow unavailable"), { status: 503 })
-      // SAFETY: the test controls the Workflow input and only reads the optional steer claim ID it supplied.
       const delivery = params?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as { steer?: { claimId?: string } } | undefined
       if (delivery?.steer?.claimId) recoveryWorkflowClaimIds.push(delivery.steer.claimId)
       return [{ id, status: async () => ({ status: "queued" }) }]
@@ -16281,14 +15765,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: createTestChatAdapter implements the Adapter contract exercised by this fixture.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", errorFallbackText: "Workflow failed.", state },
         }),
       },
       driver: { run: () => "unused" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
@@ -16348,9 +15830,7 @@ describe("server helpers", () => {
         get(target, property, receiver) {
           if (property !== "appendToList") return Reflect.get(target, property, receiver)
           return async (...args: Parameters<typeof state.appendToList>) => {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             if ((args[1] as { type?: string })?.type === "queued" && ++queuedJournalWrites === 2) {
-              // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
               throw new Error("overlapping queued journal unavailable")
             }
             return await state.appendToList(...args)
@@ -16369,7 +15849,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             concurrency: "steer",
@@ -16381,7 +15860,6 @@ describe("server helpers", () => {
       },
       driver: { run: () => "unused" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
     const cloudflareEnv = {
@@ -16406,7 +15884,6 @@ describe("server helpers", () => {
 
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
           agent as never,
           {
             id: "accepted-before-overlap-journal-failure",
@@ -16422,9 +15899,7 @@ describe("server helpers", () => {
       expect(workflowPayloads[1]?.requestUrl).toBe("https://second.example/_vitehub/agents/support/webhooks/channel?message=91155")
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           agent as never,
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           {
             id: "overlap-after-journal-failure",
             name: "calories",
@@ -16467,14 +15942,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state },
         }),
       },
       driver: { run: () => "unused" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
@@ -16523,14 +15996,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state },
         }),
       },
       driver: {
         run: async ({ input }) => {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           inputs.push(input as never)
           await pending
           return "internal output"
@@ -16538,7 +16009,6 @@ describe("server helpers", () => {
       },
       hooks: { "agent:finish": (event) => event.reply("Durable reply") },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -16620,14 +16090,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", debounceMs: 50, delivery: "manual", state },
         }),
       },
       driver: {
         run: async ({ input }) => {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           inputs.push(input as never)
           await pending
           return "internal output"
@@ -16635,7 +16103,6 @@ describe("server helpers", () => {
       },
       hooks: { "agent:finish": (event) => event.reply("Durable reply") },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -16713,7 +16180,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             concurrency: "steer",
@@ -16739,7 +16205,6 @@ describe("server helpers", () => {
       },
       hooks: { "agent:finish": (event) => event.reply("Durable reply") },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
     const request = (messageId: number, deliveryId: string, text: string) => {
@@ -16799,7 +16264,6 @@ describe("server helpers", () => {
       capabilities: [blob()],
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state },
         }),
@@ -16817,7 +16281,6 @@ describe("server helpers", () => {
       },
       hooks: { "agent:finish": (event) => event.reply("Durable reply") },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setAgentWorkflowCapabilityLoaders({ blob: () => blobPrimitive })
     setWorkflowRuntimeConfig({ driver: "vercel" })
@@ -16871,7 +16334,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state },
         }),
@@ -16881,7 +16343,6 @@ describe("server helpers", () => {
         resolve: ({ request }) => ({ id: request?.headers.get("x-invoker") || "anonymous" }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
     const request = (messageId: number, invoker: string) => {
@@ -16913,16 +16374,12 @@ describe("server helpers", () => {
       await handler(request(91_134, "alpha"), "telegram", runtime)
       expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91130"])
       expect(await state.queueDepth(queue)).toBe(4)
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const first = (await state.dequeue(queue)) as { message?: { input?: AgentRunInput } } | null
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const second = (await state.dequeue(queue)) as { message?: { input?: AgentRunInput } } | null
       expect(first?.message?.input?.messages?.map((message) => message.id)).toEqual(["91131"])
       expect(second?.message?.input?.messages?.at(-1)?.id).toBe("91132")
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const third = (await state.dequeue(queue)) as { message?: { input?: AgentRunInput } } | null
       expect(third?.message?.input?.messages?.map((message) => message.id)).toEqual(["91133"])
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const fourth = (await state.dequeue(queue)) as { message?: { input?: AgentRunInput } } | null
       expect(fourth?.message?.input?.messages?.map((message) => message.id)).toEqual(["91134"])
     } finally {
@@ -16953,7 +16410,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state },
         }),
@@ -16963,7 +16419,6 @@ describe("server helpers", () => {
         resolve: ({ request }) => ({ id: request?.headers.get("x-invoker") || "anonymous" }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
     const request = (messageId: number, invoker: string, origin: string) => {
@@ -16994,16 +16449,13 @@ describe("server helpers", () => {
       expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91135", "91137"])
       expect(workflowPayloads[1]?.requestUrl).toBe("https://recovered.example/api/agent/calories/channels/telegram")
       expect(resolveInputAgentInvoker(workflowPayloads[1]?.input?.context)).toMatchObject({ id: "alpha" })
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const queued = (await state.dequeue(`${ownershipKey}:queue`)) as { message?: { input?: AgentRunInput } } | null
       expect(queued?.message?.input?.messages?.map((message) => message.id)).toEqual(["91136"])
       expect(resolveInputAgentInvoker(queued?.message?.input?.context)).toMatchObject({ id: "beta" })
 
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           agent as never,
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           {
             id: "recovered-alpha",
             name: "calories",
@@ -17054,14 +16506,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: createTestChatAdapter implements the Adapter contract exercised by this fixture.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state },
         }),
       },
       driver: { run: () => "unused" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const env = { [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() } }
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
@@ -17083,7 +16533,6 @@ describe("server helpers", () => {
         provider: "cloudflare" as const,
       }
       const sideEffect = vi.fn(async () => "completed")
-      // SAFETY: The test Agent fixture uses the normalized internal representation expected by the Workflow runner.
       await expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect)).rejects.toThrow("Workflow provider failed during create.")
       expect(sideEffect).not.toHaveBeenCalled()
       expect(await state.queueDepth(`${ownershipKey}:queue`)).toBe(0)
@@ -17092,7 +16541,6 @@ describe("server helpers", () => {
         replaceQueueHead.mock.calls.some(([queue, , replacement]) => queue === `${ownershipKey}:queue:pending` && replacement.length === 1),
       ).toBe(true)
 
-      // SAFETY: The test Agent fixture uses the normalized internal representation expected by the Workflow runner.
       const recoveredAttempt = expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect))
       if (persistentOutage) {
         await recoveredAttempt.rejects.toThrow("Workflow provider failed during create.")
@@ -17109,14 +16557,12 @@ describe("server helpers", () => {
         expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(1)
         // Exhaustion rejects the durable Workflow after preserving the pending
         // claim. This call simulates its provider retry without another webhook.
-        // SAFETY: The test Agent fixture uses the normalized internal representation expected by the Workflow runner.
         await expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect)).resolves.toBeUndefined()
         expect(createBatch).toHaveBeenCalledTimes(6)
       }
 
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: The test Agent fixture uses the normalized internal representation expected by the Workflow runner.
           agent as never,
           { id: "recovered-steer", name: "calories", payload: workflowPayloads.at(-1), provider: "cloudflare" },
           sideEffect,
@@ -17154,14 +16600,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: createTestChatAdapter implements the Adapter contract exercised by this fixture.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state },
         }),
       },
       driver: { run: () => "unused" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const env = { [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() } }
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
@@ -17186,7 +16630,6 @@ describe("server helpers", () => {
 
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: The test Agent fixture uses the normalized internal representation expected by the Workflow runner.
           agent as never,
           { id: "expired-steer-handoff-loss", name: "calories", payload: workflowPayloads[0], provider: "cloudflare" },
           vi.fn(async () => "must not run"),
@@ -17232,7 +16675,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state },
         }),
@@ -17240,7 +16682,6 @@ describe("server helpers", () => {
       driver: { run: () => "unused" },
       invoker: { resolve: () => ({ id: "alpha" }) },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
@@ -17263,7 +16704,6 @@ describe("server helpers", () => {
 
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
           agent as never,
           {
             id: "stale-before-restore",
@@ -17284,7 +16724,6 @@ describe("server helpers", () => {
       const originalAppendToList = state.appendToList.bind(state)
       let rejectPrimaryTerminal = true
       const appendToList = vi.spyOn(state, "appendToList").mockImplementation(async (key, value, options) => {
-        // SAFETY: Delivery journal writes use this event record shape at the State boundary.
         const event = value as { runId?: string; type?: string }
         if (rejectPrimaryTerminal && key.startsWith("deliveries:") && key.endsWith(":events") && event.type === settlementStatus && event.runId === recoveredRunId) {
           rejectPrimaryTerminal = false
@@ -17293,9 +16732,7 @@ describe("server helpers", () => {
         return await originalAppendToList(key, value, options)
       })
       const execution = runAgentWorkflowDefinition(
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         agent as never,
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         {
           id: "restored-primary",
           name: "calories",
@@ -17311,14 +16748,12 @@ describe("server helpers", () => {
       await expect(execution).rejects.toThrow("primary terminal journal unavailable")
       expect(rejectPrimaryTerminal).toBe(false)
       expect(recoveredRunIds).toEqual([recoveredRunId])
-      // SAFETY: The pending queue contains the normalized durable steer entry created by this fixture.
       const pending = (await state.queuePeek(`${ownershipKey}:queue:pending`)) as { message?: { settlementStatus?: string } } | null
       expect(pending?.message?.settlementStatus).toBe(settlementStatus)
       appendToList.mockRestore()
 
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           agent as never,
           {
             id: "restored-primary-retry",
@@ -17348,7 +16783,6 @@ describe("server helpers", () => {
     }
   })
 
-  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
   it.each(["completed", "failed"] as const)("retries %s steer settlement without re-executing the Agent", async (settlementStatus) => {
     const { defineAgent } = await import("../src/index.ts")
     const { agentChannelDeliveryWorkflowContextKey } = await import("../src/internal/channel-delivery.ts")
@@ -17372,14 +16806,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state },
         }),
       },
       driver: { run: () => "unused" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
     const executionError = new Error("Agent execution failed")
@@ -17399,7 +16831,6 @@ describe("server helpers", () => {
       }
       setActiveCloudflareEnv(env)
       await handler(chatWebhookRequest(91_152), "telegram", runtime)
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const binding = workflowPayloads[0]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
         | {
             steer?: { pendingQueue: string; queue: string }
@@ -17420,7 +16851,6 @@ describe("server helpers", () => {
       })
 
       const execution = runAgentWorkflowDefinition(
-        // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
         agent as never,
         {
           id: "completed-before-ack-failure",
@@ -17438,15 +16868,12 @@ describe("server helpers", () => {
       expect(workflowIds[1]).not.toBe(workflowIds[0])
       expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91152"])
 
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const pending = (await state.queuePeek(binding!.steer!.pendingQueue)) as { message?: { settlementStatus?: string } } | null
       expect(pending?.message?.settlementStatus).toBe(settlementStatus)
 
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           agent as never,
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           {
             id: "settlement-only-replay",
             name: "calories",
@@ -17494,14 +16921,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state },
         }),
       },
       driver: { run: () => "unused" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
@@ -17527,7 +16952,6 @@ describe("server helpers", () => {
 
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
           agent as never,
           {
             id: "completed-before-owner-release-failure",
@@ -17541,13 +16965,11 @@ describe("server helpers", () => {
       expect(rejectOwnerRelease).toBe(false)
       expect(workflowPayloads).toHaveLength(2)
       const pendingQueue = `${ownershipKey}:queue:pending`
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const pending = (await state.queuePeek(pendingQueue)) as { message?: { settlementStatus?: string } } | null
       expect(pending?.message?.settlementStatus).toBe("completed")
 
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           agent as never,
           {
             id: "owner-release-settlement-retry",
@@ -17598,14 +17020,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state },
         }),
       },
       driver: { run: () => "unused" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
@@ -17621,7 +17041,6 @@ describe("server helpers", () => {
       await handler(chatWebhookRequest(91_159), "telegram", runtime)
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
           agent as never,
           {
             id: "before-merged-settlement",
@@ -17633,9 +17052,7 @@ describe("server helpers", () => {
         ),
       ).resolves.toBe("completed")
       expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91158", "91159"])
-      // SAFETY: The fixture creates this Workflow payload through the production Channel delivery boundary.
       const binding = workflowPayloads[1]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         | {
             steer?: { deliveryIds?: string[]; pendingQueue: string; queue: string }
           }
@@ -17646,7 +17063,6 @@ describe("server helpers", () => {
       const originalAppendToList = state.appendToList.bind(state)
       let rejectMergedJournal = true
       const appendToList = vi.spyOn(state, "appendToList").mockImplementation(async (key, value, options) => {
-        // SAFETY: Delivery journal writes use this event record shape at the State boundary.
         const event = value as { runId?: string; type?: string }
         if (
           rejectMergedJournal &&
@@ -17663,7 +17079,6 @@ describe("server helpers", () => {
 
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
           agent as never,
           {
             id: "merged-before-journal-failure",
@@ -17676,7 +17091,6 @@ describe("server helpers", () => {
       ).resolves.toBe("completed")
       expect(rejectMergedJournal).toBe(false)
       expect(workflowPayloads[2]?.input?.messages?.map((message) => message.id)).toEqual(["91158", "91159"])
-      // SAFETY: The pending queue contains the normalized durable steer entries created by this fixture.
       const uncheckpointed = (await state.queuePeek(binding!.steer!.pendingQueue)) as { message?: { settledDeliveryIds?: string[] } } | null
       expect(uncheckpointed?.message?.settledDeliveryIds).toBeUndefined()
       appendToList.mockRestore()
@@ -17693,7 +17107,6 @@ describe("server helpers", () => {
 
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
           agent as never,
           {
             id: "merged-before-successor-read-failure",
@@ -17706,13 +17119,11 @@ describe("server helpers", () => {
       ).resolves.toBeUndefined()
       expect(rejectSuccessorRead).toBe(false)
       expect(workflowPayloads[3]?.input?.messages?.map((message) => message.id)).toEqual(["91158", "91159"])
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const pending = (await state.queuePeek(binding!.steer!.pendingQueue)) as { message?: { settledDeliveryIds?: string[] } } | null
       expect(pending?.message?.settledDeliveryIds).toEqual(binding!.steer!.deliveryIds)
 
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           agent as never,
           {
             id: "merged-settlement-only-retry",
@@ -17760,11 +17171,9 @@ describe("server helpers", () => {
       const replaceQueueHead = state.queueReplaceHead.bind(state)
       let remainingFallbackProgressFailures = persistentProgressFailure ? 2 : 1
       const queueReplaceHead = vi.spyOn(state, "queueReplaceHead").mockImplementation(async (...args) => {
-        // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
         const current = args[1] as {
           message?: { errorDeliveries?: Array<{ fallbackStatus?: "delivered" | "reserved" }> }
         } | null
-        // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
         const replacement = args[2] as Array<{
           message?: { errorDeliveries?: Array<{ fallbackStatus?: "delivered" | "reserved" }> }
         }>
@@ -17791,10 +17200,8 @@ describe("server helpers", () => {
       const agent = defineAgent({
         channels: {
           telegram: testTelegram(telegram, {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             adapter: (context) => {
               adapterContexts.push({ capabilities: context.capabilities, runId: context.run?.runId, url: context.request?.url ?? "" })
-              // SAFETY: createTestChatAdapter implements the Adapter contract exercised by this resolver fixture.
               return adapter as never
             },
             messages: { concurrency: "steer", delivery: "manual", errorFallbackText, identity: () => transcriptIdentity, state },
@@ -17805,7 +17212,6 @@ describe("server helpers", () => {
           resolve: ({ request }) => ({ id: request?.headers.get("x-invoker") || "anonymous" }),
         },
       })
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const handler = createChannelWebhookRouteHandler(agent as never)
       setWorkflowRuntimeConfig({ driver: "cloudflare" })
       const request = (messageId: number, invoker: string, origin = "https://reclaimer.example") => {
@@ -17839,12 +17245,10 @@ describe("server helpers", () => {
         if (persistentProgressFailure) {
           expect(await state.queueDepth(queue)).toBe(1)
           expect(await state.queueDepth(`${queue}:pending`)).toBe(1)
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           const recoveryBinding = workflowPayloads[3]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
             | { steer?: { lock: { key: string; token: string; threadId: string }; ttlMs: number } }
             | undefined
           expect(recoveryBinding?.steer).toBeDefined()
-          // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
           const failedPending = (await state.queuePeek(`${queue}:pending`)) as
             | { message?: { settlementError?: string; settlementStatus?: string } }
             | null
@@ -17856,7 +17260,6 @@ describe("server helpers", () => {
           setActiveCloudflareEnv(env)
           await expect(
             runAgentWorkflowDefinition(
-              // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
               agent as never,
               {
                 id: "failed-steer-settlement-recovery",
@@ -17922,11 +17325,9 @@ describe("server helpers", () => {
         )
         expect(
           queueReplaceHead.mock.calls.filter(([, current, replacement]) => {
-            // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
             const currentEntry = current as {
               message?: { errorDeliveries?: Array<{ fallbackStatus?: "delivered" | "reserved" }> }
             } | null
-            // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
             const replacementEntries = replacement as Array<{
               message?: { errorDeliveries?: Array<{ fallbackStatus?: "delivered" | "reserved" }> }
             }>
@@ -17988,14 +17389,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: createTestChatAdapter implements the Adapter contract exercised by this fixture.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", errorFallbackText, state },
         }),
       },
       driver: { run: () => "must not run" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const env = { [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() } }
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
@@ -18006,7 +17405,6 @@ describe("server helpers", () => {
       await expect(handler(chatWebhookRequest(91_164), "telegram", runtime)).resolves.toMatchObject({ status: 200 })
       expect(remainingPendingAcknowledgementFailures).toBe(1)
       expect(createBatch).toHaveBeenCalledTimes(3)
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const binding = workflowPayloads[2]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
         | {
             steer?: {
@@ -18018,7 +17416,6 @@ describe("server helpers", () => {
           }
         | undefined
       expect(binding?.steer).toBeDefined()
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const pending = (await state.queuePeek(binding!.steer!.pendingQueue)) as
         | { message?: { settlementError?: string; settlementStatus?: string } }
         | null
@@ -18026,7 +17423,6 @@ describe("server helpers", () => {
         settlementError: expect.stringContaining("Workflow provider failed during create."),
         settlementStatus: "failed",
       })
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(true)
       expect(adapter.postMessage).not.toHaveBeenCalled()
 
@@ -18040,7 +17436,6 @@ describe("server helpers", () => {
       }
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           agent as never,
           recovery,
           sideEffect,
@@ -18053,14 +17448,12 @@ describe("server helpers", () => {
       expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Could not start the queued delivery.")
       expect(await state.queueDepth(binding!.steer!.queue)).toBe(0)
       expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(1)
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(true)
       expect(remainingPendingAcknowledgementFailures).toBe(0)
       expect(createBatch).toHaveBeenCalledTimes(5)
 
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           agent as never,
           recovery,
           sideEffect,
@@ -18070,7 +17463,6 @@ describe("server helpers", () => {
       expect(errorFallbackText).toHaveBeenCalledOnce()
       expect(adapter.postMessage).toHaveBeenCalledOnce()
       expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(0)
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(false)
       const deliveries = await handler.deliveries(chatWebhookRequest(91_164), "telegram", runtime)
       const delivery = deliveries.find((item) => item.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91164"]')))
@@ -18131,7 +17523,6 @@ describe("server helpers", () => {
     const queue = "durable-steer-fallback-recovery"
     const adapter = createTestChatAdapter()
     const chat = new Chat({
-      // SAFETY: createTestChatAdapter implements the Adapter methods used by the transcript store.
       adapters: { telegram: adapter as unknown as Adapter },
       identity: () => "account:original",
       state,
@@ -18177,9 +17568,7 @@ describe("server helpers", () => {
       })
       const delivered = await postChatErrorFallback(
         new Error("failed"),
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         recordTranscriptsOfThread({ adapter, id: "telegram:456", post } as never, recorder, "account:original"),
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         entry.message.errorDeliveries[0]!.message as never,
         { errorFallbackText: "Fallback" },
         undefined,
@@ -18193,17 +17582,14 @@ describe("server helpers", () => {
 
     try {
       await state.connect()
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       await state.enqueue(queue, entry as never, 1)
       const replaceQueueHead = state.queueReplaceHead.bind(state)
       let interruptReservedWrite = boundary === "reserved"
       let rejectDeliveredWrites = boundary === "delivered" ? 2 : 0
       const queueReplaceHead = vi.spyOn(state, "queueReplaceHead").mockImplementation(async (...args) => {
-        // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
         const current = args[1] as {
           message?: { errorDeliveries?: Array<{ fallbackStatus?: "delivered" | "reserved" }> }
         }
-        // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
         const replacement = args[2] as Array<{
           message?: { errorDeliveries?: Array<{ fallbackStatus?: "delivered" | "reserved" }> }
         }>
@@ -18221,10 +17607,8 @@ describe("server helpers", () => {
         return await replaceQueueHead(...args)
       })
 
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       await deliverDurableSteerErrorFallbacks(state, queue, entry as never, new Error("failed"), deliver as never).catch(() => undefined)
       expect(deliver).toHaveBeenCalledTimes(firstDeliveryCount)
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const reserved = (await state.queuePeek(queue)) as {
         message?: { errorDeliveries?: Array<{ fallbackStatus?: string }> }
       }
@@ -18234,10 +17618,8 @@ describe("server helpers", () => {
         await expect(chat.history.user.list({ threadId: "telegram:456", userKey: "account:original" })).resolves.toEqual([])
       }
 
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       await deliverDurableSteerErrorFallbacks(state, queue, reserved as never, new Error("failed"), deliver as never)
       expect(deliver).toHaveBeenCalledTimes(finalDeliveryCount)
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const delivered = (await state.queuePeek(queue)) as {
         message?: { errorDeliveries?: Array<{ fallbackStatus?: string }> }
       }
@@ -18277,11 +17659,8 @@ describe("server helpers", () => {
           : { errorFallbackText: "Placeholder fallback" }
     const completed = await postChatErrorFallback(
       new Error("failed"),
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       { adapter: {}, post } as never,
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       { id: "fallback-message", text: "Retry me", threadId: "telegram:456" } as never,
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       options as never,
       undefined,
       undefined,
@@ -18315,7 +17694,6 @@ describe("server helpers", () => {
       name: "support",
       capabilities: [
         defineChatCapability({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           platforms: { telegram: () => adapter as never },
           consoleLink,
           errorFallbackText,
@@ -18328,7 +17706,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -18379,7 +17756,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state },
         }),
@@ -18389,7 +17765,6 @@ describe("server helpers", () => {
         resolve: ({ request }) => ({ id: request?.headers.get("x-invoker") || "anonymous" }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
     const request = (messageId: number, invoker: string) => {
@@ -18416,7 +17791,6 @@ describe("server helpers", () => {
       await handler(request(91_140, "beta"), "telegram", runtime)
 
       const binding = workflowPayloads[1]?.input?.context?.[agentChannelDeliveryWorkflowContextKey]
-      // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
       const ownership = await resumeAgentChannelDeliveryWorkflowOwnership(agent, { agentIdentity: { name: "calories" } } as never, binding as never)
       expect(ownership).toBeDefined()
       await state.forceReleaseLock(ownershipKey!)
@@ -18456,14 +17830,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state },
         }),
       },
       driver: { run: () => "unused" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
@@ -18478,7 +17850,6 @@ describe("server helpers", () => {
         },
       }
       await handler(chatWebhookRequest(91_148), "telegram", runtime)
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const binding = workflowPayloads[0]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
         | {
             steer?: {
@@ -18503,9 +17874,7 @@ describe("server helpers", () => {
         return await originalExtendLock(lock, ttlMs)
       })
 
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const ownership = await resumeAgentChannelDeliveryWorkflowOwnership(agent, { agentIdentity: { name: "calories" } } as never, binding as never)
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       expect(ownership).toBeDefined()
       expect(binding!.steer!.lock.expiresAt).toBeGreaterThan(Date.now())
       rejectOwnerHeartbeat = true
@@ -18537,14 +17906,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "manual" },
         }),
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -18576,14 +17943,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "manual", state },
         }),
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -18638,14 +18003,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state, timeout: 20 },
         }),
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
     let replacementHandler: Promise<Response> | undefined
@@ -18692,13 +18055,11 @@ describe("server helpers", () => {
       await withDeadline(replacementStarted.promise, 10_000, "Replacement Agent Workflow did not reach provider startup.")
       expect(createBatch).toHaveBeenCalledTimes(2)
       expect(workflowPayloads[1]?.input?.messages?.map((message) => message.id)).toEqual(["91106", "91107", "91108"])
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const successorDelivery = workflowPayloads[1]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
         | { steer?: { deliveryIds?: string[] } }
         | undefined
       expect([...new Set(successorDelivery?.steer?.deliveryIds)]).toHaveLength(2)
       const staleWorkflow = runAgentWorkflowDefinition(
-        // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
         agent as never,
         {
           id: "late-original",
@@ -18706,9 +18067,7 @@ describe("server helpers", () => {
           payload: workflowPayloads[0],
           provider: "cloudflare",
         },
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         runAgentInline as never,
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       )
       await state.forceReleaseLock(handoffKey!)
       await expect(staleWorkflow).rejects.toThrow("lost ownership before its Agent Workflow started")
@@ -18716,7 +18075,6 @@ describe("server helpers", () => {
       expect(newerInput?.messages?.[0]).toBeDefined()
       await state.enqueue(
         `${ownershipKey}:queue`,
-        // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
         {
           enqueuedAt: Date.now(),
           expiresAt: Number.MAX_SAFE_INTEGER,
@@ -18786,9 +18144,7 @@ describe("server helpers", () => {
     const replaceQueueHead = state.queueReplaceHead.bind(state)
     let remainingFallbackReservationFailures = fallbackReservationFailures
     const queueReplaceHead = vi.spyOn(state, "queueReplaceHead").mockImplementation(async (...args) => {
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const current = args[1] as { message?: { errorDeliveries?: Array<{ fallbackStatus?: string }> } } | null
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const replacement = args[2] as Array<{ message?: { errorDeliveries?: Array<{ fallbackStatus?: string }> } }>
       const currentReservations = current?.message?.errorDeliveries?.filter((item) => item.fallbackStatus === "reserved").length ?? 0
       const replacementReservations = replacement[0]?.message?.errorDeliveries?.filter((item) => item.fallbackStatus === "reserved").length ?? 0
@@ -18817,7 +18173,6 @@ describe("server helpers", () => {
       capabilities: [blob()],
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             concurrency: "steer",
@@ -18835,7 +18190,6 @@ describe("server helpers", () => {
           "~standard": {
             validate: (value) => {
               metadataParses++
-              // SAFETY: this schema fixture returns the record-shaped metadata supplied by the test.
               return { value: value as Record<string, unknown> }
             },
             vendor: "vitehub-test",
@@ -18844,7 +18198,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setAgentWorkflowCapabilityLoaders({ blob: () => blobPrimitive })
     const bindingName = getCloudflareWorkflowBindingName("calories")
@@ -18857,7 +18210,6 @@ describe("server helpers", () => {
       await handler(chatWebhookRequest(91_140), "telegram", runtime)
       await handler(chatWebhookRequest(91_141), "telegram", runtime)
       expect(createBatch).toHaveBeenCalledOnce()
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const binding = workflowPayloads[0]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
         | { steer?: { lock: { threadId: string }; pendingQueue: string; queue: string } }
         | undefined
@@ -18872,7 +18224,6 @@ describe("server helpers", () => {
         provider: "cloudflare" as const,
       }
       const predecessorExecution = runAgentWorkflowDefinition(
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         agent as never,
         predecessorWorkflow,
         predecessorSideEffect,
@@ -18893,7 +18244,6 @@ describe("server helpers", () => {
         const settlementSideEffect = vi.fn(async () => "must not run")
         await expect(
           runAgentWorkflowDefinition(
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             agent as never,
             recoveryStartFailures
               ? predecessorWorkflow
@@ -18912,7 +18262,6 @@ describe("server helpers", () => {
       const deliveries = await handler.deliveries(chatWebhookRequest(91_141), "telegram", {
         agentIdentity: { name: "calories" },
       })
-      // SAFETY: this assertion narrows the matched delivery before its events are inspected below.
       const successor = deliveries.find((delivery) => delivery.events.some((event) => event.runId?.endsWith(',"telegram:456","telegram:91141"]')))
       expect(successor).toMatchObject({ status: "failed" })
       expect(successor?.events).toEqual(
@@ -18988,7 +18337,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state, timeout: 20 },
         }),
@@ -18996,7 +18344,6 @@ describe("server helpers", () => {
       driver: { run: runs },
       hooks: { "agent:finish": (event) => event.reply("stale reply") },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const env = {
       [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() },
@@ -19012,7 +18359,6 @@ describe("server helpers", () => {
       })
 
       expect(response.status).toBe(200)
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const binding = workflowPayloads[0]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
         | {
             steer?: {
@@ -19027,7 +18373,6 @@ describe("server helpers", () => {
       expect(binding?.steer).toBeDefined()
       binding!.steer!.ttlMs = 1_000
       expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(1)
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(true)
 
       setActiveCloudflareEnv(env)
@@ -19035,7 +18380,6 @@ describe("server helpers", () => {
         id: "ambiguous-steer-execution",
         name: "calories",
         payload: workflowPayloads[0],
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         provider: "cloudflare" as const,
       }
       const inline = async (...args: Parameters<typeof runAgentInline>) => {
@@ -19055,7 +18399,6 @@ describe("server helpers", () => {
         }, () => undefined)
         return acquisition
       })
-      // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
       const firstExecution = runAgentWorkflowDefinition(agent as never, workflow, inline as never).then(
         (value) => ({ value }),
         (error) => ({ error }),
@@ -19063,7 +18406,6 @@ describe("server helpers", () => {
       pending.push(firstExecution)
       await driverStarted.promise
       expect(runs).toHaveBeenCalledOnce()
-      // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
       const replay = runAgentWorkflowDefinition(agent as never, workflow, inline as never).then(
         (value) => ({ value }),
         (error) => ({ error }),
@@ -19129,7 +18471,6 @@ describe("server helpers", () => {
       release()
       const firstOutcome = await firstExecution
       expect(firstOutcome).toHaveProperty("error")
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       expect((firstOutcome as { error: Error }).error.message).toContain("lost execution ownership")
       expect(runs).toHaveBeenCalledOnce()
       expect(adapter.postMessage).not.toHaveBeenCalled()
@@ -19197,7 +18538,6 @@ describe("server helpers", () => {
       capabilities: [blob()],
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", state },
         }),
@@ -19205,7 +18545,6 @@ describe("server helpers", () => {
       driver: { run: () => "internal output" },
       hooks: { "agent:finish": (event) => event.reply("Durable reply") },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setAgentWorkflowCapabilityLoaders({ blob: () => blobPrimitive })
     const env = { [getCloudflareWorkflowBindingName("calories")]: { createBatch, get: vi.fn() } }
@@ -19216,7 +18555,6 @@ describe("server helpers", () => {
       const runtime = { agentIdentity: { name: "calories" }, capabilities: { blob: blobPrimitive }, cloudflare: { env } }
       await handler(chatWebhookRequest(91_143), "telegram", runtime)
       await handler(chatWebhookRequest(91_144), "telegram", runtime)
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const binding = workflowPayloads[0]?.input?.context?.[agentChannelDeliveryWorkflowContextKey] as
         | {
             steer?: {
@@ -19232,7 +18570,6 @@ describe("server helpers", () => {
       setActiveCloudflareEnv(env)
       await expect(
         runAgentWorkflowDefinition(
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           agent as never,
           {
             id: "completed-before-terminal-state-failure",
@@ -19249,7 +18586,6 @@ describe("server helpers", () => {
       expect(workflowPayloads[3]?.input?.messages?.map((message) => message.id)).toEqual(["91144"])
       expect(await state.queueDepth(binding!.steer!.pendingQueue)).toBe(1)
       expect(await state.queueDepth(binding!.steer!.queue)).toBe(0)
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(true)
       get.mockRestore()
       const deliveries = await handler.deliveries(chatWebhookRequest(91_144), "telegram", {
@@ -19282,14 +18618,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "manual", durable: true, state },
         }),
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig(false)
 
@@ -19329,14 +18663,12 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "manual", durable: true, state, timeout: 60_000 },
         }),
       },
       driver: { run: () => "internal output" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -19378,7 +18710,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "manual" },
         }),
@@ -19389,7 +18720,6 @@ describe("server helpers", () => {
       },
       runtime: agentWorkflow("calories"),
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_104), "telegram")
@@ -19409,7 +18739,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "manual" },
         }),
@@ -19420,14 +18749,12 @@ describe("server helpers", () => {
       },
       runtime: agentWorkflow("calories"),
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
     try {
       const response = await handler(chatWebhookRequest(91_103), "telegram", {
         agentIdentity: { name: "calories" },
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         capabilities: { email: {} as never },
       })
 
@@ -19455,7 +18782,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "manual", durable: false },
         }),
@@ -19470,7 +18796,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply("Inline reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -19519,7 +18844,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture constructs the Chat adapter contract for the test.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, state, timeout: 60_000 },
         }),
@@ -19532,7 +18856,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture constructs the Agent definition expected by the route.
     const handler = createChannelWebhookRouteHandler(agent as never)
     let pending: Promise<unknown> | undefined
     try {
@@ -19630,7 +18953,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture intentionally constructs the exact asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, lockScope: "agent", state, timeout: cloudflareDeadline ? 30_000 : 500, ...(nonStreaming ? { stream: false } : {}) },
         }),
@@ -19868,7 +19190,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture constructs the Chat adapter contract for the test.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, state },
         }),
@@ -19876,7 +19197,6 @@ describe("server helpers", () => {
       driver: { run },
       hooks: { "agent:finish": event => event.reply("Steered reply") },
     })
-    // SAFETY: This fixture constructs the Agent definition expected by the route.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const pending: Promise<Response>[] = []
     try {
@@ -19928,7 +19248,6 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture constructs the Chat adapter contract for the test.
           adapter: () => createTestChatAdapter() as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, filter: admitted, lockScope: "agent", state },
         }),
@@ -20006,7 +19325,6 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture constructs the Chat adapter contract for the test.
           adapter: () => createTestChatAdapter() as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, state, timeout: 500 },
         }),
@@ -20099,7 +19417,6 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture constructs the Chat adapter contract for the test.
           adapter: () => createTestChatAdapter() as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, state, timeout: 5_000 },
         }),
@@ -20168,7 +19485,6 @@ describe("server helpers", () => {
     const createHandler = (timeout: number) => createChannelWebhookRouteHandler(defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture constructs the Chat adapter contract for the test.
           adapter: () => createTestChatAdapter() as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, filter: admitted, lockScope: "agent", state, timeout, dedupeTtlMs: 1 },
         }),
@@ -20251,7 +19567,6 @@ describe("server helpers", () => {
     const handlers = states.map(state => createChannelWebhookRouteHandler(defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture constructs the Chat adapter contract for the test.
           adapter: () => createTestChatAdapter() as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, lockScope: "agent", state },
         }),
@@ -20313,7 +19628,6 @@ describe("server helpers", () => {
     const handlers = states.map((state, index) => createChannelWebhookRouteHandler(defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture constructs the Chat adapter contract for the test.
           adapter: () => createTestChatAdapter() as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, lockScope: "thread", state },
         }),
@@ -20383,7 +19697,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture constructs the Chat adapter contract for the test.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, lockScope, state },
         }),
@@ -20398,7 +19711,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture constructs the Agent contract for the test.
     const handler = createChannelWebhookRouteHandler(agent as never)
     try {
       await state.connect()
@@ -20436,7 +19748,6 @@ describe("server helpers", () => {
         const agent = defineAgent({
           channels: {
             telegram: testTelegram(telegram, {
-              // SAFETY: This fixture constructs the Chat adapter contract for the test.
               adapter: () => createTestChatAdapter() as never,
               messages: { concurrency: "steer", delivery: "manual", durable: false, state },
             }),
@@ -20452,7 +19763,6 @@ describe("server helpers", () => {
             },
           },
         })
-        // SAFETY: This fixture constructs the Agent contract for the test.
         const handler = createChannelWebhookRouteHandler(agent as never)
         try {
           const response = handler(chatWebhookRequest(91_118, 456, "hello"), "telegram", { agentIdentity: { name: "calories" } })
@@ -20491,7 +19801,6 @@ describe("server helpers", () => {
       } },
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture constructs the Chat adapter contract for the test.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, state },
         }),
@@ -20512,7 +19821,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture constructs the Agent contract for the test.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const pending: Promise<Response>[] = []
     try {
@@ -20555,7 +19863,6 @@ describe("server helpers", () => {
       invoker: { resolve: () => ({ id: "user", meta: metadata[resolutions++]! }) },
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture constructs the Chat adapter contract for the test.
           adapter: () => createTestChatAdapter() as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, state },
         }),
@@ -20578,7 +19885,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture constructs the Agent contract for the test.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const pending: Promise<Response>[] = []
     try {
@@ -20618,7 +19924,6 @@ describe("server helpers", () => {
     const createAgent = (timeout: number) => defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture constructs the Chat adapter contract for the test.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, lockScope: "agent", state, timeout },
         }),
@@ -20639,7 +19944,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture constructs the Agent contract for the test.
     const handler = createChannelWebhookRouteHandler(createAgent(100) as never)
     const ownerHandler = createChannelWebhookRouteHandler(createAgent(60_000) as never)
     const pending: Promise<Response>[] = []
@@ -20689,7 +19993,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture constructs the Chat adapter contract for the test.
           adapter: () => adapter as never,
           messages: {
             concurrency: "steer", delivery: "manual", durable: false, state,
@@ -20704,7 +20007,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture constructs the Agent contract for the test.
     const handler = createChannelWebhookRouteHandler(agent as never)
     try {
       await state.connect()
@@ -20749,7 +20051,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture constructs the Chat adapter contract for the test.
           adapter: () => adapter as never,
           messages: {
             concurrency: "steer", delivery: "manual", durable: false, state,
@@ -20775,7 +20076,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture constructs the Agent contract for the test.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const pending: Promise<Response>[] = []
     try {
@@ -20817,7 +20117,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture constructs the Chat adapter contract for the test.
           adapter: () => adapter as never,
           messages: {
             concurrency: "steer", delivery: "manual", durable: false, state,
@@ -20843,7 +20142,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture constructs the Agent contract for the test.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const pending: Promise<Response>[] = []
     try {
@@ -20896,7 +20194,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture intentionally constructs the exact asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "steer", delivery: "manual", durable: false, state },
         }),
@@ -20970,7 +20267,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "serial", delivery: "manual", state },
         }),
@@ -20985,7 +20281,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply("Inline reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -21017,7 +20312,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { concurrency: "drop", delivery: "manual" },
         }),
@@ -21027,7 +20321,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply("Inline reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -21066,7 +20359,6 @@ describe("server helpers", () => {
         defineChatCapability({
           delivery: "manual",
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -21079,7 +20371,6 @@ describe("server helpers", () => {
       },
       resolve: vi.fn(async () => model),
     }
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_017), "telegram")
@@ -21100,7 +20391,6 @@ describe("server helpers", () => {
         validate: (value: unknown) =>
           typeof value === "object" && value !== null && "title" in value ? { value } : { issues: [{ message: "Expected a title." }] },
         vendor: "vitehub-test",
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         version: 1 as const,
       },
     }
@@ -21135,7 +20425,6 @@ describe("server helpers", () => {
           delivery: "manual",
           fallbackStreamingPlaceholderText: "Analyzing…",
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -21145,7 +20434,6 @@ describe("server helpers", () => {
       ],
       resolve: vi.fn(async () => model),
     }
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_018), "telegram")
@@ -21164,18 +20452,15 @@ describe("server helpers", () => {
       "~standard": {
         validate: (value: unknown) =>
           typeof value === "object" && value !== null && "title" in value && typeof value.title === "string"
-            ? // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
-              { value: value as { title: string } }
+            ? { value: value as { title: string } }
             : { issues: [{ message: "Expected a title." }] },
         vendor: "vitehub-test",
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         version: 1 as const,
       },
     }
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -21198,11 +20483,9 @@ describe("server helpers", () => {
         }),
       },
       hooks: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         "agent:finish": (event) => event.reply((event.result as { title: string }).title),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_016), "telegram")
@@ -21225,7 +20508,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -21260,7 +20542,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply("Final customer reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_013), "telegram")
@@ -21291,7 +20572,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -21318,7 +20598,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply("Final customer reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_113), "telegram")
@@ -21357,7 +20636,6 @@ describe("server helpers", () => {
       name: "support",
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             consoleLink,
@@ -21382,7 +20660,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply("Final customer reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -21424,7 +20701,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -21450,7 +20726,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply("Final customer reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_800), "telegram")
@@ -21474,7 +20749,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "manual", final: { delivery: "new-message" }, loading: { text: "Loading…", updates: "commentary" } },
         }),
@@ -21490,7 +20764,6 @@ describe("server helpers", () => {
       },
       hooks: { "agent:finish": event => event.reply("Final customer reply") },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_801), "telegram")
@@ -21507,7 +20780,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { stream: true },
         }),
@@ -21525,7 +20797,6 @@ describe("server helpers", () => {
         }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_803), "telegram")
@@ -21543,7 +20814,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { delivery: "manual", final: { delivery: "new-message" }, loading: { text: "Thinking…", updates: "commentary" } },
         }),
@@ -21564,7 +20834,6 @@ describe("server helpers", () => {
       },
       hooks: { "agent:finish": event => event.reply(event.text!) },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_802), "telegram")
@@ -21592,7 +20861,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -21615,7 +20883,6 @@ describe("server helpers", () => {
         "agent:finish": event => event.reply("Final reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -21645,7 +20912,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -21681,7 +20947,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply(event.text ?? ""),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(99_917), "telegram")
@@ -21713,7 +20978,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -21737,7 +21001,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply("Final customer reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_014), "telegram", {
@@ -21769,7 +21032,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -21791,7 +21053,6 @@ describe("server helpers", () => {
         }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -21821,7 +21082,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -21845,7 +21105,6 @@ describe("server helpers", () => {
         }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -21888,7 +21147,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -21907,7 +21165,6 @@ describe("server helpers", () => {
           ),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_011), "telegram")
@@ -21927,7 +21184,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             loading: { text: "Loading…" },
@@ -21939,7 +21195,6 @@ describe("server helpers", () => {
         "agent:finish": event => [event.reply(" Final answer\n"), event.reply("Dashboard link")],
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_216), "telegram")
@@ -21961,7 +21216,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             final: { delivery: "placeholder" },
@@ -21971,7 +21225,6 @@ describe("server helpers", () => {
       },
       driver: { run: () => "Final answer" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_990), "telegram")
@@ -21991,7 +21244,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             final: { delivery: "placeholder" },
@@ -22001,7 +21253,6 @@ describe("server helpers", () => {
       },
       driver: { run: () => "Final answer" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_991), "telegram")
@@ -22020,7 +21271,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { loading: { text: "Loading…" } },
         }),
@@ -22032,7 +21282,6 @@ describe("server helpers", () => {
         }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_219), "telegram")
@@ -22056,7 +21305,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { loading: { text: "Loading…" } },
         }),
@@ -22064,7 +21312,6 @@ describe("server helpers", () => {
       driver: { run: () => "Final answer" },
       hooks: { "agent:finish": event => event.reply(event.text!) },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_220), "telegram")
@@ -22084,7 +21331,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             final: { delivery: "new-message" },
@@ -22094,7 +21340,6 @@ describe("server helpers", () => {
       },
       driver: { run: () => "Final answer" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_217), "telegram")
@@ -22113,7 +21358,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: The fixture supplies the Chat SDK adapter used by the webhook handler.
           adapter: () => adapter as never,
           messages: delivery === "loading" ? { loading: { text: "Loading…" } }
             : delivery === "manual" ? { delivery: "manual" }
@@ -22130,7 +21374,6 @@ describe("server helpers", () => {
         "agent:finish": event => event.reply(event.text!),
       },
     })
-    // SAFETY: This fixture supplies the normalized Agent contract used by the route handler.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const response = await handler(chatWebhookRequest(91_300 + ["final", "loading", "manual", "stream"].indexOf(delivery)), "telegram")
     expect(response.status).toBe(200)
@@ -22148,7 +21391,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: { stream: false },
         }),
@@ -22158,7 +21400,6 @@ describe("server helpers", () => {
         "agent:finish": event => [event.reply(event.text!), event.reply("Follow-up")],
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_218), "telegram")
@@ -22184,7 +21425,6 @@ describe("server helpers", () => {
       ],
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages,
         }),
@@ -22193,7 +21433,6 @@ describe("server helpers", () => {
       hooks: { "agent:finish": event => event.reply(event.text!) },
     })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const loading = createChannelWebhookRouteHandler(agent(loadingAdapter, { loading: { text: "Loading…" } }) as never)
     expect((await loading(chatWebhookRequest(91_222), "telegram")).status).toBe(200)
     expect(loadingAdapter.postMessage).toHaveBeenCalledTimes(2)
@@ -22201,7 +21440,6 @@ describe("server helpers", () => {
       markdown: "Final answer\n\nposthog was unavailable.",
     })
 
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const streaming = createChannelWebhookRouteHandler(agent(streamingAdapter, { stream: false }) as never)
     expect((await streaming(chatWebhookRequest(91_221), "telegram")).status).toBe(200)
     expect(streamingAdapter.postMessage).toHaveBeenCalledTimes(2)
@@ -22218,7 +21456,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -22232,7 +21469,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply("Final reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_040), "telegram")
@@ -22256,7 +21492,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -22270,7 +21505,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply("Final reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_114), "telegram")
@@ -22291,7 +21525,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -22305,7 +21538,6 @@ describe("server helpers", () => {
         "agent:finish": event => event.reply("Final reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_215), "telegram", {
@@ -22335,7 +21567,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -22348,7 +21579,6 @@ describe("server helpers", () => {
       hooks: {
         "agent:finish": async (event) => {
           const message = "Final reply"
-          // SAFETY: The Chat extension owns the delivery registrar used by this focused failure fixture.
           const chat = event.extensions.get("chat") as {
             [chatFinishDeliveryRegistrarKey]?: (message: string, callback: () => Promise<void>) => boolean
             sendMessage?: (message: string) => Promise<void>
@@ -22358,7 +21588,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     await expect(handler(chatWebhookRequest(91_116), "telegram")).resolves.toMatchObject({ status: 200 })
@@ -22387,7 +21616,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -22401,7 +21629,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => [event.reply("First reply"), event.reply("Second reply")],
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -22426,7 +21653,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -22458,7 +21684,6 @@ describe("server helpers", () => {
         }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -22478,7 +21703,6 @@ describe("server helpers", () => {
 
   it.each([
     ["streamed text", { stream: true }, 91_133],
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     ["phased replies", { commentary: "hidden" as const, stream: false }, 91_134],
   ])("exposes completed tool results to automatic %s error fallbacks", async (_delivery, messages, messageId) => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
@@ -22490,7 +21714,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             ...messages,
@@ -22515,7 +21738,6 @@ describe("server helpers", () => {
         }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -22539,7 +21761,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: The fixture implements the Chat SDK adapter used by the webhook handler.
           adapter: () => adapter as never,
           messages: {
             stream: false,
@@ -22550,7 +21771,6 @@ describe("server helpers", () => {
       },
       driver: { run: () => { throw new Error("model timeout") } },
     })
-    // SAFETY: This fixture supplies the normalized Agent contract used by the route handler.
     const handler = createChannelWebhookRouteHandler(agent as never)
     try {
       await expect(handler(chatWebhookRequest(manual ? 91_311 : 91_310), "telegram")).rejects.toThrow("model timeout")
@@ -22571,7 +21791,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -22586,7 +21805,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -22619,7 +21837,6 @@ describe("server helpers", () => {
       ],
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -22630,7 +21847,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = new Request("https://example.com/_vitehub/agents/mini/webhooks/telegram", {
       body: JSON.stringify({
@@ -22673,7 +21889,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -22684,7 +21899,6 @@ describe("server helpers", () => {
       },
       driver: { run: () => ({ text: "" }) },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -22710,7 +21924,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -22724,7 +21937,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply("Final reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -22762,7 +21974,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -22777,7 +21988,6 @@ describe("server helpers", () => {
         "agent:finish": (event) => event.reply("Final reply"),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -22820,7 +22030,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -22835,13 +22044,11 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
       const response = await handler(chatWebhookRequest(91_020), "telegram")
       expect(response.status).toBe(503)
-      // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
       const logEntry = consoleError.mock.calls[0]?.[0] as { error?: unknown }
       const serializedLogEntry = JSON.stringify(logEntry)
       expect(serializedLogEntry.length).toBeLessThan(20_000)
@@ -22870,7 +22077,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -22883,7 +22089,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -22922,7 +22127,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery,
@@ -22935,7 +22139,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     try {
       const responseError = handler(chatWebhookRequest(98_040 + (delivery === "manual" ? 0 : 2) + (timeout === undefined ? 0 : 1)), "telegram").catch((error) => error)
@@ -22987,7 +22190,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: telegram({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -23000,7 +22202,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -23042,7 +22243,6 @@ describe("server helpers", () => {
           adapter: async () => {
             adapterStarted = true
             await new Promise((resolve) => setTimeout(resolve, 10_000))
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             return adapter as never
           },
           messages: {
@@ -23067,7 +22267,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -23115,7 +22314,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: telegram({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             errorFallbackText: "Please try again.",
@@ -23126,7 +22324,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -23169,7 +22366,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: telegram({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             errorFallbackText: "Please try again.",
@@ -23182,14 +22378,11 @@ describe("server helpers", () => {
       driver: { run },
       hooks: {
         "agent:finish": async (event) => {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           const chat = event.extensions.get("chat") as { sendMessage?: (message: string) => Promise<void> } | undefined
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           await chat?.sendMessage?.("late finish message")
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -23223,13 +22416,11 @@ describe("server helpers", () => {
     const { telegram } = await import("../src/channels.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const adapter = createTestChatAdapter()
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const iteratorReturn = vi.fn(async () => ({ done: true as const, value: undefined }))
     let first = true
     const iteratorNext = vi.fn(async () => {
       if (first) {
         first = false
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         return { done: false as const, value: "partial" }
       }
       return await new Promise<IteratorResult<string>>(() => undefined)
@@ -23245,7 +22436,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: telegram({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             errorFallbackText: "Please try again.",
@@ -23258,13 +22448,11 @@ describe("server helpers", () => {
       driver: { run: () => ({ text: "" }) },
       hooks: {
         "agent:finish": async (event) => {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           const chat = event.extensions.get("chat") as { sendMessage?: (message: AsyncIterable<string>) => Promise<void> } | undefined
           await chat?.sendMessage?.(reply)
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -23297,7 +22485,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: telegram({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             errorFallbackText: async ({ thread }) => {
@@ -23313,7 +22500,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -23341,7 +22527,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: telegram({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             errorFallbackText: () =>
@@ -23358,7 +22543,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -23400,7 +22584,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: telegram({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             errorFallbackText: async ({ thread }) => {
@@ -23412,7 +22595,6 @@ describe("server helpers", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -23444,7 +22626,6 @@ describe("server helpers", () => {
     const { defineAgent } = await import("../src/index.ts")
     const { discord } = await import("../src/channels.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const adapter = createTestChatAdapter() as ReturnType<typeof createTestChatAdapter> & {
       formatConverter: { renderPostable: (message: unknown) => string }
       name: string
@@ -23467,7 +22648,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         discord: discord({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             errorFallbackText: "Please try again.",
@@ -23478,7 +22658,6 @@ describe("server helpers", () => {
       },
       driver: { run: () => ({ text: `${"word ".repeat(430)}done` }) },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -23511,7 +22690,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -23526,7 +22704,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -23547,7 +22724,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -23557,7 +22733,6 @@ describe("server helpers", () => {
       },
       driver: { run: () => "Private output" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_007), "telegram")
@@ -23584,7 +22759,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -23595,7 +22769,6 @@ describe("server helpers", () => {
       driver: { run: () => "Private output" },
       hooks: {
         async "agent:finish"(event) {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           const chat = event.extensions.get("chat") as { sendMessage?: (message: unknown) => Promise<void> } | undefined
           await chat?.sendMessage?.({
             artifacts: [
@@ -23611,7 +22784,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const responsePromise = handler(chatWebhookRequest(91_008), "telegram")
@@ -23645,7 +22817,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         telegram: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             delivery: "manual",
@@ -23656,7 +22827,6 @@ describe("server helpers", () => {
       driver: { run: () => "Private output" },
       hooks: {
         async "agent:finish"(event) {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           const chat = event.extensions.get("chat") as { sendMessage?: (message: unknown) => Promise<void> } | undefined
           await chat?.sendMessage?.({
             artifacts: [
@@ -23672,7 +22842,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(chatWebhookRequest(91_009), "telegram")
@@ -23707,7 +22876,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           stream: false,
@@ -23718,7 +22886,6 @@ describe("server helpers", () => {
       ],
       resolve: vi.fn(async () => model),
     }
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -23756,7 +22923,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           stream: false,
@@ -23773,7 +22939,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (messageId: number, text: string) =>
       new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
@@ -23850,7 +23015,6 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter({
       historyMessages: [new Message({
         attachments: [{
-          // SAFETY: The fixtures include foreign byte brands and a native-slot Blob with a VM-created prototype; the spoof deliberately lacks Blob slots.
           data: data as never,
           mimeType: "application/octet-stream",
           name: "bytes.bin",
@@ -23868,13 +23032,11 @@ describe("server helpers", () => {
     })
     const agent = defineAgent({
       channels: {
-        // SAFETY: createTestChatAdapter implements the Channel adapter contract.
         telegram: testTelegram(telegram, { adapter: () => adapter as never, webhooks: { secretHeader: "x-test-secret", secret: () => "history-secret" } }),
       },
       driver: { run: () => "saved" },
       messages: { stream: false },
     })
-    // SAFETY: The Agent Definition is valid for the internal webhook route.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const response = await handler(new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
       body: JSON.stringify({ threadId: "telegram:456" }),
@@ -23912,14 +23074,12 @@ describe("server helpers", () => {
       }
     })([bytes], { type: "image/jpeg" })`, { NativeBlob: Blob, bytes: new Uint8Array([1, 2, 3]) })
     const attachmentFetchData = vi.fn<() => Promise<Buffer>>(async () => {
-      // SAFETY: Exercise a foreign Blob returned through the legacy Buffer adapter contract.
       return foreignAttachmentData as Buffer
     })
     const adapter = createTestChatAdapter({ attachmentFetchData, persistThreadHistory: true })
     const agent = defineAgent({
       capabilities: [
         defineChatCapability({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           platforms: { telegram: () => adapter as never },
           stream: false,
           webhooks: { telegram: { secretHeader: "x-test-secret", secret: () => "history-secret" } },
@@ -23927,7 +23087,6 @@ describe("server helpers", () => {
       ],
       driver: { run: () => "saved" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const webhookUrl = "https://example.com/_vitehub/agents/calories/webhooks/telegram"
     await expect(
@@ -24060,7 +23219,6 @@ describe("server helpers", () => {
     expect(abortedMessage.attachments[0]).toMatchObject({ unavailable: true })
     finishLateRead(Buffer.from([1, 2, 3]))
     const malformedAttachmentData: unknown = "data:text/plain,%ZZ"
-    // SAFETY: this regression deliberately injects malformed legacy attachment data.
     attachmentFetchData.mockResolvedValueOnce(malformedAttachmentData as Buffer)
     const malformedResponse = await handler(
       new Request(webhookUrl, {
@@ -24082,12 +23240,10 @@ describe("server helpers", () => {
     if (!isTestRecord(malformedMessage) || !Array.isArray(malformedMessage.attachments)) throw new Error("Expected archived message attachments.")
     expect(malformedMessage.attachments[0]).toMatchObject({ unavailable: true })
     const chatInstanceBoundary: unknown = adapter._chatInstance()
-    // SAFETY: createTestChatAdapter has initialized ChatInstance before this history read.
     const chatInstance = chatInstanceBoundary as {
       thread: (id: string) => { allMessages: AsyncIterable<Message> }
     }
     const chatThread = chatInstance.thread("telegram:456")
-    // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
     const threadPrototype = Object.getPrototypeOf(chatThread) as {
       allMessages: AsyncIterable<Message>
     }
@@ -24123,7 +23279,6 @@ describe("server helpers", () => {
       message: "Channel history archive exceeds the 35 MiB response limit.",
     })
     oversizedHistory.mockRestore()
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const closeFailedHistory = vi.fn(async () => ({ done: true as const, value: undefined }))
     const failedHistory = vi.spyOn(threadPrototype, "allMessages", "get").mockReturnValue({
       [Symbol.asyncIterator]: () => ({
@@ -24187,7 +23342,6 @@ describe("server helpers", () => {
     const runs: string[][] = []
     const agent = defineAgent({
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         telegram: testTelegram(telegram, { adapter: () => adapter as never }),
       },
       driver: {
@@ -24201,7 +23355,6 @@ describe("server helpers", () => {
         triggerHistory: { maxMessages: 10, source: "thread" },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     await expect(
@@ -24253,7 +23406,6 @@ describe("server helpers", () => {
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
       channels: {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         telegram: testTelegram(telegram, { adapter: () => adapter as never }),
       },
       driver: {
@@ -24264,7 +23416,6 @@ describe("server helpers", () => {
         triggerHistory: { maxMessages: 10, source: "thread" },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const request = (updateId: number, text?: string) =>
       new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
@@ -24311,7 +23462,6 @@ describe("server helpers", () => {
     const handler = (adapter: ReturnType<typeof createTestChatAdapter>) => {
       const agent = defineAgent({
         channels: {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           telegram: testTelegram(telegram, { adapter: () => adapter as never }),
         },
         driver: {
@@ -24327,7 +23477,6 @@ describe("server helpers", () => {
           triggerHistory: { maxMessages: 25, source: "thread" },
         },
       })
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       return createChannelWebhookRouteHandler(agent as never)
     }
 
@@ -24387,7 +23536,6 @@ describe("server helpers", () => {
       const adapter = createTestChatAdapter({ persistThreadHistory: true })
       const agent = defineAgent({
         channels: {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           telegram: testTelegram(telegram, { adapter: () => adapter as never }),
         },
         driver: {
@@ -24403,7 +23551,6 @@ describe("server helpers", () => {
           triggerHistory: { maxMessages: 25, source: "thread" },
         },
       })
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const handler = createChannelWebhookRouteHandler(agent as never)
 
       const response = await handler(
@@ -24476,13 +23623,11 @@ describe("server helpers", () => {
       const adapter = createTestChatAdapter({ persistThreadHistory: true })
       const agent = defineAgent({
         channels: {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           telegram: testTelegram(telegram, { adapter: () => adapter as never }),
         },
         driver: {
           run: ({ messages }) => {
             const messagesBoundary: unknown = messages
-            // SAFETY: this test inspects the normalized message parts emitted by the Agent runtime.
             receivedMessages = messagesBoundary as Array<{
               parts: Array<Record<string, unknown>>
             }>
@@ -24497,7 +23642,6 @@ describe("server helpers", () => {
           triggerHistory: { maxMessages: 25, source: "thread" },
         },
       })
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const handler = createChannelWebhookRouteHandler(agent as never)
 
       const response = await handler(
@@ -24554,7 +23698,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           stream: false,
@@ -24566,7 +23709,6 @@ describe("server helpers", () => {
       resolve: vi.fn(async () => model),
       runtime: agentWorkflow("support-agent"),
     }
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
@@ -24604,7 +23746,6 @@ describe("server helpers", () => {
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const adapter = createTestChatAdapter()
     const finish = vi.fn(async (event) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const chat = event.extensions.get("chat") as { provider?: string; sendMessage?: (message: { markdown: string }) => Promise<void> } | undefined
       const usage = event.invocation.usage
       if (chat && usage) {
@@ -24636,7 +23777,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           stream: false,
@@ -24650,7 +23790,6 @@ describe("server helpers", () => {
       },
       resolve: vi.fn(async () => model),
     }
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -24708,7 +23847,6 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
     const finish = vi.fn(async (event) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const chat = event.extensions.get("chat") as { provider?: string; sendMessage?: (message: { markdown: string }) => Promise<void> } | undefined
       await chat?.sendMessage?.({ markdown: `side message via ${chat.provider}` })
     })
@@ -24716,7 +23854,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           stream: false,
@@ -24731,7 +23868,6 @@ describe("server helpers", () => {
       invocations,
       driver: { run: () => ({ text: "agent answer" }) },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -24791,7 +23927,6 @@ describe("server helpers", () => {
     const agent = defineAgent({
       channels: {
         support: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
           messages: {
             stream: false,
@@ -24810,7 +23945,6 @@ describe("server helpers", () => {
         },
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -24846,7 +23980,6 @@ describe("server helpers", () => {
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const adapter = createTestChatAdapter()
     const finish = vi.fn(async (event) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const chat = event.extensions.get("chat") as { sendMessage?: (message: { artifacts: unknown[]; markdown: string }) => Promise<void> } | undefined
       await chat?.sendMessage?.({
         artifacts: [
@@ -24864,7 +23997,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           stream: false,
@@ -24878,7 +24010,6 @@ describe("server helpers", () => {
       },
       driver: { run: () => ({ text: "agent answer" }) },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -24929,13 +24060,11 @@ describe("server helpers", () => {
       ],
       channels: {
         support: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
         }),
       },
       driver: { run: () => "agent answer" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -24996,13 +24125,11 @@ describe("server helpers", () => {
       ],
       channels: {
         support: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
         }),
       },
       driver: { run: () => "agent answer" },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -25066,14 +24193,12 @@ describe("server helpers", () => {
       ],
       channels: {
         support: testTelegram(telegram, {
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           adapter: () => adapter as never,
         }),
       },
       driver: {
         run: async ({ workspace }) => {
           const workspaceBoundary: unknown = workspace
-          // SAFETY: The write-mode Workspace fixture provides the writable filesystem facade exercised by this test.
           const writableWorkspace = workspaceBoundary as {
             fs: {
               writeFile: (path: string, content: Uint8Array, options?: { mediaType?: string }) => Promise<string>
@@ -25085,7 +24210,6 @@ describe("server helpers", () => {
       },
       workspace: { mode: "write", store: { driver: "memory" } },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -25111,7 +24235,6 @@ describe("server helpers", () => {
       markdown: "agent answer",
     })
     expect(adapter.editMessage).not.toHaveBeenCalled()
-    // SAFETY: The test constructs or validates this value with the asserted boundary shape before inspection.
     const deliveryMessage = adapter.postMessage.mock.calls[1]?.[1] as {
       attachments?: Array<{ mimeType?: string; name?: string; type?: string; url?: string }>
       files?: Array<{ data: ArrayBuffer; filename: string; mimeType?: string }>
@@ -25171,7 +24294,6 @@ describe("server helpers", () => {
       return { id: "sent-follow-up", raw: { message }, threadId }
     })
     const finish = vi.fn(async (event) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const chat = event.extensions.get("chat") as { sendMessage?: (message: { markdown: string }) => Promise<void> } | undefined
       await chat?.sendMessage?.({ markdown: "usage ok" })
       order.push("finish:queued")
@@ -25180,7 +24302,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -25193,7 +24314,6 @@ describe("server helpers", () => {
       },
       driver: { run: () => ({ text: "agent answer" }) },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const responsePromise = handler(
@@ -25264,7 +24384,6 @@ describe("server helpers", () => {
       threadId,
     }))
     const finish = vi.fn(async (event) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const chat = event.extensions.get("chat") as { sendMessage?: (message: { markdown: string }) => Promise<void> } | undefined
       await chat?.sendMessage?.({ markdown: "usage ok" })
     })
@@ -25272,7 +24391,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           errorFallbackText: "Sorry, I couldn't process that message.",
@@ -25286,7 +24404,6 @@ describe("server helpers", () => {
       },
       driver: { run: () => ({ text: "agent `answer`" }) },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -25346,7 +24463,6 @@ describe("server helpers", () => {
       }
     })
     const finish = vi.fn(async (event) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const chat = event.extensions.get("chat") as { sendMessage?: (message: { markdown: string }) => Promise<void> } | undefined
       const usage = event.invocation.usage
       if (chat && usage) {
@@ -25357,7 +24473,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           stream: false,
@@ -25374,7 +24489,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const responsePromise = handler(
@@ -25418,7 +24532,6 @@ describe("server helpers", () => {
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const adapter = createTestChatAdapter()
     const finish = vi.fn(async (event) => {
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const chat = event.extensions.get("chat") as { provider?: string; sendMessage?: (message: { markdown: string }) => Promise<void> } | undefined
       const usage = event.invocation.usage
       if (chat && usage) {
@@ -25436,7 +24549,6 @@ describe("server helpers", () => {
         }),
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
           webhooks: {
@@ -25460,7 +24572,6 @@ describe("server helpers", () => {
         }),
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     const response = await handler(
@@ -25537,7 +24648,6 @@ describe("server helpers", () => {
           },
         }),
         defineChatCapability({
-          // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
           platforms: { telegram: () => adapter as never },
           webhooks: {
             telegram: {},
@@ -25548,7 +24658,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
@@ -25594,7 +24703,6 @@ describe("server helpers", () => {
       capabilities: [
         defineChatCapability({
           platforms: {
-            // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
             telegram: () => adapter as never,
           },
         }),
@@ -25603,7 +24711,6 @@ describe("server helpers", () => {
         run,
       },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const body = JSON.stringify({ update_id: 987_654_321 })
     const url = "https://example.com/_vitehub/agents/support/webhooks/telegram"
@@ -25641,7 +24748,6 @@ describe("agent registry helpers", () => {
       tools: {},
       version: "agent-v1",
     }
-    // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
     const definition = { resolve: async () => agent } as never
 
     await expect(
@@ -25656,9 +24762,7 @@ describe("agent registry helpers", () => {
 
     await expect(
       loadAgent("triage", {
-        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
         reviewer: async () => ({}) as never,
-        // SAFETY: This synthetic test input exercises a hook that does not inspect the omitted host-only context.
         triager: async () => ({}) as never,
       }),
     ).rejects.toThrow('Unknown agent: triage. Did you mean "triager"? Discovered agents: reviewer, triager.')

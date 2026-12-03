@@ -368,7 +368,6 @@ describe("Agent Vue clients", () => {
 
     await vi.waitFor(() => expect(chat.status.value).toBe("submitted"))
     id.value = "chat-b"
-    // SAFETY: Each table case provides UIMessage-shaped history; the tuple only widens the role property.
     messages.value = nextMessages as UIMessage[]
     shouldResume.value = resume
     await nextTick()
@@ -651,7 +650,6 @@ describe("Agent Vue clients", () => {
     })
     vi.stubGlobal("fetch", fetch)
     const scope = effectScope()
-    // SAFETY: Both branches construct valid assistant UI message parts for the two initiation paths under test.
     const messages = [{
       id: "assistant-1",
       parts: trigger === "submit-message"

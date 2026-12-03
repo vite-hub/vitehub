@@ -76,7 +76,6 @@ async function setup(options: { objected?: () => boolean, prefixedChannel?: bool
     driver: { run: () => "unexpected Agent run" },
   })
   await state.connect()
-  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const routeOptions = { agentName: "bot", webhookState: state }
   let stop = async () => {}
@@ -112,12 +111,10 @@ async function installGeneratedHost(resume: () => () => Promise<void>) {
   await writeFile(join(root, "server", "agents", "bot.ts"), "export default {}")
   const plugin = hubAgent({ providers: { state: { driver: "libsql", url: "file:state.sqlite" } } })
   if (typeof plugin.configResolved !== "function") throw new TypeError("Expected Agent configResolved hook.")
-  // SAFETY: The config hook reads only command and root from this fixture.
   await plugin.configResolved.call({} as never, { command: "build", root } as never)
   const source = await readFile(join(root, ".vitehub/agent/webhook-queue-plugin.ts"), "utf8")
   const body = source.replace(/^import .*\n/gm, "").replaceAll("import.meta.prerender", "false").replaceAll("import.meta.dev", "false").replace("export default ", "return ")
   const delayedStart = vi.fn()
-  // SAFETY: Evaluate only the plugin generated above, substituting the queue and Nitro host boundaries.
   const install = new Function("resumeWebhookQueues", "warmWebhookRoutes", "onAgentRoutesLoad", "registerChannelTaskQueueStarter", "setTimeout", "onShutdown", "drainInlineChatInvocations", "webhookQueueShutdown", body)(
     resume,
     async () => {},
