@@ -88,7 +88,6 @@ function telegramHarness(messages: MessageOptions = {}, answer?: (prompt: Prompt
   })
   const agent = defineAgent({
     channels: { telegram: channel },
-    // SAFETY: This object implements the AI SDK LanguageModelV3 methods that the Driver calls.
     driver: driver ?? { model: model as never },
     hooks: {
       "agent:finish"(event) {
@@ -297,7 +296,6 @@ describe("chat trigger message context", () => {
   it("resolves current attachments first and drops only a history attachment that cannot be read", async () => {
     const prompts: Prompt[] = []
     const agent = defineAgent({
-      // SAFETY: This object implements the AI SDK LanguageModelV3 methods that the Driver calls.
       driver: { execution: { attachments: { maxBytes: 6 } }, model: promptModel(prompts) as never },
     })
     const failingHistory = vi.fn(async () => {

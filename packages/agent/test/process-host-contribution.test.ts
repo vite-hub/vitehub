@@ -382,7 +382,6 @@ describe("generated process hosts", () => {
     const plugin = hubAgent({ providers: { state: { driver: "libsql", journalMode: "delete", url: "file:state.sqlite" } } })
     if (typeof plugin.config !== "function" || typeof plugin.configResolved !== "function") throw new TypeError("Expected Agent config hooks.")
     const config = { command: "build", mode: "production", root, nitro: {} }
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     await plugin.config.call({} as never, config, { command: "build", mode: "production" })
     expect(config.nitro).toMatchObject({ handlers: expect.arrayContaining([expect.objectContaining({ route: "/_vitehub/host/health" })]) })
     await plugin.configResolved.call({} as never, config as never)
@@ -414,7 +413,6 @@ describe("generated process hosts", () => {
     const authToken = env({ secret: true, source: env.source("TURSO_AUTH_TOKEN") })
     const plugin = hubAgent({ providers: { state: { driver: "libsql", authToken, url: "libsql://state.example.test" } } })
     if (typeof plugin.configResolved !== "function") throw new TypeError("Expected Agent configResolved hook.")
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     await plugin.configResolved.call({} as never, { command: "build", root } as never)
     const route = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
     expect(route).toContain(`(process.env["TURSO_AUTH_TOKEN"]) ? { authToken: process.env["TURSO_AUTH_TOKEN"] } : {}`)
@@ -440,7 +438,6 @@ describe("generated process hosts", () => {
     const config = async (preset?: string) => {
       const plugin = hubAgent({ providers: { state: { driver: "libsql", url: "libsql://state.example.test" } } })
       if (typeof plugin.config !== "function") throw new TypeError("Expected Agent config hook.")
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const options = { root, ...(preset ? { vitehub: { host: preset } } : {}), nitro: {} } as never
       await plugin.config.call({} as never, options, { command: "build", mode: "production" } as never)
       return options as { nitro: { plugins?: string[], handlers?: { route: string }[] } }
