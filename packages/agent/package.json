@@ -308,6 +308,7 @@
     "emulate": "0.14.0",
     "esbuild": "catalog:tooling",
     "evalite": "catalog:ai",
+    "fast-check": "catalog:tooling",
     "miniflare": "4.20260730.0",
     "nitro": "catalog:unjs",
     "postgres": "catalog:database",
