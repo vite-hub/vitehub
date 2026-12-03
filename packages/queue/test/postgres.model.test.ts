@@ -24,16 +24,16 @@ type Command =
   | { kind: "finish", pick: number, result: Result }
   | { kind: "expire", pick: number }
   | { kind: "crash", slot: number }
-  | { kind: "retry", pick: number }
-  | { kind: "retryDead" }
+  | { kind: "retry", lag: boolean, pick: number }
+  | { kind: "retryDead", lag: boolean }
 
 const command: fc.Arbitrary<Command> = fc.oneof(
   { arbitrary: fc.record({ kind: fc.constant("send"), key: fc.constantFrom<Key>(...keys, undefined) }), weight: 3 },
   { arbitrary: fc.record({ kind: fc.constant("finish"), pick: fc.nat({ max: 7 }), result: fc.constantFrom<Result>("ok", "fail", "fail", "fatal") }), weight: 5 },
   { arbitrary: fc.record({ kind: fc.constant("expire"), pick: fc.nat({ max: 7 }) }), weight: 2 },
   { arbitrary: fc.record({ kind: fc.constant("crash"), slot: fc.nat({ max: 1 }) }), weight: 1 },
-  { arbitrary: fc.record({ kind: fc.constant("retry"), pick: fc.nat({ max: 7 }) }), weight: 1 },
-  { arbitrary: fc.record({ kind: fc.constant("retryDead") }), weight: 1 },
+  { arbitrary: fc.record({ kind: fc.constant("retry"), lag: fc.boolean(), pick: fc.nat({ max: 7 }) }), weight: 1 },
+  { arbitrary: fc.record({ kind: fc.constant("retryDead"), lag: fc.boolean() }), weight: 1 },
 )
 
 interface Handler {
@@ -74,6 +74,7 @@ interface World {
 }
 
 const tables: string[] = []
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 function startEngine(world: World, slot: number): PostgresQueueEngine {
   const worker = `w${slot}r${world.restarts}`
@@ -83,8 +84,8 @@ function startEngine(world: World, slot: number): PostgresQueueEngine {
     load: async () => ({
       concurrency: 100,
       handler: (job: QueueJob) => new Promise<void>((resolve, reject) => {
-        const gen = world.gens.get(job.id) ?? 0
-        const run = `${job.id}:${gen}`
+        const generation = gen(world.gens, job.id)
+        const run = `${job.id}:${generation}`
         world.starts.set(run, (world.starts.get(run) ?? 0) + 1)
         world.handlers.push({
           attempts: job.attempts,
@@ -92,7 +93,7 @@ function startEngine(world: World, slot: number): PostgresQueueEngine {
             if (result === "ok") resolve()
             else reject(result === "fatal" ? queueErrorDiagnostics.QUEUE_JOB_DUPLICATE() : new Error("Handler failed"))
           },
-          gen,
+          gen: generation,
           id: job.id,
           worker,
         })
@@ -114,6 +115,7 @@ async function rows(world: World): Promise<Row[]> {
     coalesce(locked_until < now(), false) as expired from ${sql!(world.table)} order by created_at`
 }
 
+const gen = (gens: Map<string, number>, id: string) => gens.get(id) ?? 0
 const workers = (world: World) => world.engines.map(engine => engine.workerId)
 const holds = (world: World, worker: string, id: string) => world.handlers.some(handler => handler.worker === worker && handler.id === id)
   || world.stores.some(store => store.worker === worker && store.id === id)
@@ -127,7 +129,7 @@ function quiet(world: World, stored: Row[]): boolean {
     if (row.status === "pending") return false
     if (row.status === "dead") return true
     if (row.expired) return workers(world).every(worker => holds(world, worker, row.id))
-    return world.handlers.some(handler => current(handler, row) && (world.gens.get(row.id) ?? 0) === handler.gen)
+    return world.handlers.some(handler => current(handler, row) && gen(world.gens, row.id) === handler.gen)
   })
 }
 
@@ -163,16 +165,17 @@ async function apply(world: World, step: Command, before: Row[]): Promise<void> 
     if (!handler) return
     world.handlers = world.handlers.filter(other => other !== handler)
     const row = byId.get(handler.id)
-    const claimed = current(handler, row) && (world.gens.get(handler.id) ?? 0) === handler.gen
+    const claimed = current(handler, row) && gen(world.gens, handler.id) === handler.gen
     handler.finish(step.result)
     if (claimed) {
       if (step.result === "ok") world.succeeded.add(handler.id)
       world.stores.push({ attempts: handler.attempts, id: handler.id, worker: handler.worker })
       return
     }
-    await new Promise(resolve => setTimeout(resolve, 150))
+    await pause(150)
     const after = (await rows(world)).find(other => other.id === handler.id)
-    const reclaimed = row?.status === "running" && row.expired && after?.status === "running" && after.locked_by === handler.worker && after.attempts === row.attempts + 1
+    const reclaimed = row?.status === "running" && row.expired && after?.attempts === row.attempts + 1
+      && (after.status === "running" ? after.locked_by === handler.worker : after.status === "dead" && after.attempts > world.limit + 1)
     if (!reclaimed) expect(after, `${handler.worker} lost the claim of ${handler.id} and cannot ack, retry, or kill it`).toEqual(row && { ...row, expired: after?.expired })
     return
   }
@@ -197,18 +200,20 @@ async function apply(world: World, step: Command, before: Row[]): Promise<void> 
     const id = world.sent[step.pick % Math.max(1, world.sent.length)]
     if (!id) return
     const row = byId.get(id)
+    const revives = row?.status === "dead" && !liveHolder(row.key, id)
+    if (revives) world.gens.set(id, gen(world.gens, id) + 1)
     const result = await world.engines[0]!.retry(id)
+    if (step.lag) await pause(200)
     if (!row) expect(result).toBe("missing")
     else if (row.status !== "dead") expect(typeof result === "string" ? result : result.id).toBe(row.status === "running" && !row.expired ? "running" : id)
-    else if (liveHolder(row.key, id)) expect(result, `retry of dead ${id} while a live job holds key ${row.key}`).toBe("duplicate")
-    else {
-      expect(result).toMatchObject({ attempts: 0, id })
-      world.gens.set(id, (world.gens.get(id) ?? 0) + 1)
-    }
+    else if (revives) expect(result).toMatchObject({ attempts: 0, id })
+    else expect(result, `retry of dead ${id} while a live job holds key ${row.key}`).toBe("duplicate")
     return
   }
   const dead = before.filter(row => row.status === "dead")
+  for (const row of dead) world.gens.set(row.id, gen(world.gens, row.id) + 1)
   const result = await world.engines[0]!.retryDead(queue)
+  if (step.lag) await pause(200)
   expect(result.retried + result.skipped.length).toBe(dead.length)
   const skipped = new Set(result.skipped)
   for (const name of keys) {
@@ -217,12 +222,19 @@ async function apply(world: World, step: Command, before: Row[]): Promise<void> 
   }
   for (const row of dead) {
     if (row.key === null) expect(skipped.has(row.id)).toBe(false)
-    if (!skipped.has(row.id)) world.gens.set(row.id, (world.gens.get(row.id) ?? 0) + 1)
+    if (skipped.has(row.id)) world.gens.set(row.id, gen(world.gens, row.id) - 1)
   }
 }
 
-function check(world: World, stored: Row[]): void {
+function check(world: World, gens: Map<string, number>, before: Row[], stored: Row[]): void {
   const ids = new Set(stored.map(row => row.id))
+  const after = new Map(stored.map(row => [row.id, row]))
+  for (const row of before) {
+    if (gen(gens, row.id) !== gen(world.gens, row.id)) continue
+    const next = after.get(row.id)
+    if (next) expect(next.attempts, `attempts of ${row.id} never decrease without a revive`).toBeGreaterThanOrEqual(row.attempts)
+    if (row.status === "dead") expect(next, `dead ${row.id} stays dead without a revive`).toEqual(row)
+  }
   for (const id of world.sent) expect(ids.has(id) || world.succeeded.has(id), `${id} is gone only after its handler returned`).toBe(true)
   for (const [run, count] of world.starts) expect(count, `${run} runs at most retries.limit + 1 times`).toBeLessThanOrEqual(world.limit + 1)
   for (const name of keys) {
@@ -234,7 +246,7 @@ const retryOfDeadWhileKeyIsHeld: Command[] = [
   { key: "a", kind: "send" },
   { kind: "finish", pick: 0, result: "fatal" },
   { key: "a", kind: "send" },
-  { kind: "retry", pick: 0 },
+  { kind: "retry", lag: false, pick: 0 },
 ]
 
 const pausedHolderLosesItsClaim: Command[] = [
@@ -244,7 +256,24 @@ const pausedHolderLosesItsClaim: Command[] = [
   { kind: "finish", pick: 0, result: "fail" },
 ]
 
+const revivedJobStartsBeforeOrAfterTheReturn: Command[] = [
+  { key: "a", kind: "send" },
+  { kind: "finish", pick: 0, result: "fatal" },
+  { kind: "retry", lag: true, pick: 0 },
+  { kind: "finish", pick: 0, result: "fatal" },
+  { kind: "retryDead", lag: false },
+  { kind: "finish", pick: 0, result: "ok" },
+]
+
+const freedWorkerMarksTheReclaimDead: Command[] = [
+  { key: "a", kind: "send" },
+  { kind: "expire", pick: 0 },
+  { kind: "expire", pick: 0 },
+  { kind: "finish", pick: 0, result: "ok" },
+]
+
 const { numRuns, seed } = propertyRuns()
+const runs = process.env.VITEHUB_PROPERTY_RUNS ? numRuns : 15
 
 afterAll(async () => {
   if (!sql) return
@@ -268,15 +297,17 @@ describe.skipIf(!url)("the postgres Queue provider conforms to QueueJobs.tla wit
         }
         let stored = await settle(world)
         for (const step of commands) {
-          await apply(world, step, stored)
+          const gens = new Map(world.gens)
+          const before = stored
+          await apply(world, step, before)
           stored = await settle(world)
-          check(world, stored)
+          check(world, gens, before, stored)
         }
       }
       finally {
         await Promise.all(world.engines.map(engine => engine.close()))
       }
-    }), { examples: [[0, retryOfDeadWhileKeyIsHeld], [1, pausedHolderLosesItsClaim]], numRuns: process.env.VITEHUB_PROPERTY_RUNS ? numRuns : 15, seed })
+    }), { examples: [[0, retryOfDeadWhileKeyIsHeld], [1, pausedHolderLosesItsClaim], [1, freedWorkerMarksTheReclaimDead], [0, revivedJobStartsBeforeOrAfterTheReturn]], numRuns: runs, seed })
     vi.restoreAllMocks()
-  }, 600_000)
+  }, Math.max(600_000, runs * 5_000))
 })
