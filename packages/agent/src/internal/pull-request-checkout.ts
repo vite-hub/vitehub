@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import type { WorkspaceSession } from "@vite-hub/workspace"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -22,10 +23,6 @@ const gitEnv = {
   GIT_PAGER: "cat",
   GIT_TERMINAL_PROMPT: "0",
   PAGER: "cat",
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function safeRepository(repo: unknown): string | undefined {

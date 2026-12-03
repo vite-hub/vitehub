@@ -2,6 +2,7 @@ import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { parse } from "@babel/parser"
 import { subset } from "semver"
 import { glob } from "tinyglobby"
 import { afterAll, describe, expect, it } from "vitest"
@@ -526,8 +527,131 @@ describe("nuxthub", () => {
         ["server/api/users.get.ts", 2],
         ["server/api/users.get.ts", 4],
       ])
-      expect(messages(result)).toContainEqual(expect.stringContaining("snakeCase.table() from drizzle-orm/sqlite-core"))
-      expect(messages(result).join("\n")).not.toContain("hub.db also set")
+      expect(messages(result).join("\n")).not.toMatch(/hub\.db also set|hub\.db\.casing/)
+    })
+
+    it("moves hub.db.casing to each Postgres table, view, schema, and table creator", async () => {
+      const result = await migrate("casing-postgres", {
+        "nuxt.config.ts": nuxtConfig("{ dialect: 'postgresql', casing: 'snake_case' }"),
+        "server/db/schema.ts": [
+          "import { index, integer, pgMaterializedView, pgSchema, pgTable, pgTableCreator, pgView as view, text } from 'drizzle-orm/pg-core'",
+          "import * as pg from 'drizzle-orm/pg-core'",
+          "",
+          "export const users = pgTable('users', {",
+          "  id: integer().primaryKey(),",
+          "  displayName: text().notNull(),",
+          "  legacyId: text('legacyId'),",
+          "}, table => [index('users_display_name_idx').on(table.displayName)])",
+          "export const secrets = pgTable.withRLS('secrets', { ownerId: integer() })",
+          "export const audit = pgSchema('audit')",
+          "export const names = view('names').as(qb => qb.select({ displayName: users.displayName }).from(users))",
+          "export const counts = pgMaterializedView('counts', { userCount: integer() }).existing()",
+          "export const prefixed = pgTableCreator(name => `app_${name}`)",
+          "export const notes = pg.pgTable('notes', { authorId: integer() })",
+          "export const tables = { pgTable }",
+          "",
+        ].join("\n"),
+      })
+      expect(result.edits.find(edit => edit.path === "server/databases/default/schema.ts")?.after).toBe([
+        "import { index, integer, snakeCase, pgTableCreator, text } from 'drizzle-orm/pg-core'",
+        "import * as pg from 'drizzle-orm/pg-core'",
+        "",
+        "export const users = snakeCase.table('users', {",
+        "  id: integer().primaryKey(),",
+        "  displayName: text().notNull(),",
+        "  legacyId: text('legacyId'),",
+        "}, table => [index('users_display_name_idx').on(table.displayName)])",
+        "export const secrets = snakeCase.table.withRLS('secrets', { ownerId: integer() })",
+        "export const audit = snakeCase.schema('audit')",
+        "export const names = snakeCase.view('names').as(qb => qb.select({ displayName: users.displayName }).from(users))",
+        "export const counts = snakeCase.materializedView('counts', { userCount: integer() }).existing()",
+        "export const prefixed = pgTableCreator(name => `app_${name}`, 'snake_case')",
+        "export const notes = pg.snakeCase.table('notes', { authorId: integer() })",
+        "export const tables = { pgTable: snakeCase.table }",
+        "",
+      ].join("\n"))
+      expect(messages(result).join("\n")).not.toContain("hub.db.casing")
+    })
+
+    it("uses one collision-free helper and only rewrites Drizzle import bindings", async () => {
+      const result = await migrate("casing-bindings", {
+        "nuxt.config.ts": nuxtConfig("{ dialect: 'postgresql', casing: 'snake_case' }"),
+        "server/db/schema.ts": [
+          "import { pgTable, pgTableCreator, text } from 'drizzle-orm/pg-core'",
+          "import { pgView } from 'drizzle-orm/pg-core'",
+          "import * as pg from 'drizzle-orm/pg-core'",
+          "export { pgTable }",
+          "export const snakeCase = 1",
+          "export const notes = pgTable('notes', { titleText: text() })",
+          "export const views = pgView('views')",
+          "export function local(pgTable: () => void, pgTableCreator: (name: string) => void, pg: { pgTable: () => void }) {",
+          "  pgTable(); pgTableCreator('local'); pg.pgTable()",
+          "}",
+          "export function nested(drizzleSnakeCase: () => void) { return pgTable('more', {}) }",
+        ].join("\n"),
+      })
+      const schema = result.edits.find(edit => edit.path === "server/databases/default/schema.ts")?.after ?? ""
+      expect(() => parse(schema, { sourceType: "module", plugins: ["typescript"] })).not.toThrow()
+      expect(schema).toContain("export { pgTable }")
+      expect(schema).toContain("snakeCase as drizzleSnakeCase2")
+      expect(schema).toContain("notes = drizzleSnakeCase2.table('notes'")
+      expect(schema).toContain("views = drizzleSnakeCase2.view('views')")
+      expect(schema).toContain("pgTable(); pgTableCreator('local'); pg.pgTable()")
+      expect(schema).toContain("return drizzleSnakeCase2.table('more', {})")
+    })
+
+    it.each([
+      ["snake_case", "snakeCase", "caf_name"],
+      ["camelCase", "camelCase", "cafName"],
+    ])("rewrites the SQLite view alias with %s and flags unresolved builders and legacy column names", async (casing, helper, column) => {
+      const result = await migrate("casing-manual", {
+        "nuxt.config.ts": nuxtConfig(`{ casing: '${casing}' }`),
+        "server/db/schema.ts": [
+          "import { integer, view } from 'drizzle-orm/sqlite-core'",
+          "import * as sqlite from 'drizzle-orm/sqlite-core'",
+          "export { sqliteTable as table } from 'drizzle-orm/sqlite-core'",
+          "export const counts = view('counts', { caféName: integer() }).existing()",
+          "export const more = sqlite['sqliteTable']('more', {})",
+          "export const { sqliteView } = sqlite",
+        ].join("\n"),
+      })
+      const schema = result.edits.find(edit => edit.path === "server/databases/default/schema.ts")?.after
+      expect(schema).toContain(`${helper}.view('counts', { caféName: integer() })`)
+      expect(result.followUps).toEqual(expect.arrayContaining([3, 5, 6].map(at => expect.objectContaining({
+        file: "server/databases/default/schema.ts",
+        line: at,
+        message: expect.stringContaining("The codemod cannot rewrite this reference."),
+      }))))
+      expect(result.followUps).toContainEqual(expect.objectContaining({
+        file: "server/databases/default/schema.ts",
+        line: 4,
+        message: expect.stringContaining(`set its SQL name to "${column}"`),
+      }))
+    })
+
+    it("moves camelCase to SQLite tables and lists what it cannot rewrite", async () => {
+      const result = await migrate("casing-sqlite", {
+        "nuxt.config.ts": nuxtConfig("{ casing: 'camelCase' }"),
+        "server/db/schema.ts": [
+          "import { camelCase, integer, sqliteTable } from \"drizzle-orm/sqlite-core\"",
+          "import { shared } from \"../utils/shared\"",
+          "",
+          "export const notes = sqliteTable(\"notes\", { author_id: integer() })",
+          "export { sqliteTable, shared }",
+          "",
+        ].join("\n"),
+        "server/utils/shared.ts": "export const shared = 1\n",
+        "layers/base/server/db/schema.ts": "export {}\n",
+      })
+      const schema = result.edits.find(edit => edit.path === "server/databases/default/schema.ts")?.after
+      expect(schema).toContain("import { camelCase, integer, sqliteTable } from \"drizzle-orm/sqlite-core\"")
+      expect(schema).toContain("export const notes = camelCase.table(\"notes\", { author_id: integer() })")
+      expect(result.followUps.filter(followUp => followUp.message.includes("hub.db.casing")).map(({ file, line, message }) => [file, line, message.split(" hub.db.casing")[0]])).toEqual([
+        ["server/databases/default/schema.ts", 2, "The codemod did not move server/utils/shared.ts. If it declares tables,"],
+        ["server/databases/default/schema.ts", 5, "The codemod cannot rewrite this reference."],
+        ["layers/base/server/db/schema.ts", undefined, "The codemod did not move the schema of the layer layers/base."],
+      ])
+      expect(messages(result)).toContainEqual(expect.stringContaining("declare its tables with camelCase.table() from drizzle-orm/sqlite-core"))
     })
   })
 })

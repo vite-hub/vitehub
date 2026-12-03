@@ -1,3 +1,4 @@
+import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { renderMarkdownTemplate } from "@vite-hub/markdown-template"
 import { streamAgentOutputToEvents, toAgentRunResult } from "../agent-output.ts"
 import { capabilityInvocationStartSymbol, defineCapability, eagerFinishExtensionSymbol } from "../capability-runtime.ts"
@@ -98,16 +99,12 @@ const defaultProgressSummaryTemplate = [
 
 const maxProgressSummaryUserTextLength = 2_000
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object"
-}
-
 function eventType(value: unknown): string {
-  return isRecord(value) ? String(value.type || "") : ""
+  return isRuntimeRecord(value) ? String(value.type || "") : ""
 }
 
 function eventToolName(value: unknown): string {
-  if (!isRecord(value)) return ""
+  if (!isRuntimeRecord(value)) return ""
   const name = value.toolName ?? value.name
   return typeof name === "string"
     ? name.replace(/^tool[-_]/, "").replace(/[-_]+/g, " ").trim()
@@ -115,7 +112,7 @@ function eventToolName(value: unknown): string {
 }
 
 function eventToolId(value: unknown): string {
-  if (!isRecord(value)) return ""
+  if (!isRuntimeRecord(value)) return ""
   const id = value.toolCallId ?? value.id
   return typeof id === "string" ? id : ""
 }
@@ -513,13 +510,13 @@ function createProgressSummaryState(
     if (closed) return
     const event = normalizeUiMessageStreamChunk(chunk)
     const type = eventType(event)
-    if (type === "finish" || (type === "error" && (!isRecord(event) || event.recoverable !== true))) {
+    if (type === "finish" || (type === "error" && (!isRuntimeRecord(event) || event.recoverable !== true))) {
       close()
       return
     }
     const startStream = !streamStarted
     streamStarted = true
-    const phasedReasoning = isRecord(event)
+    const phasedReasoning = isRuntimeRecord(event)
       && event.phase === "reasoning"
       && (type === "text-start" || type === "text-delta")
     if (type === "reasoning-delta" || type === "reasoning-summary-text-delta" || phasedReasoning) {
@@ -613,7 +610,7 @@ function isStreamResult(value: unknown): value is {
   toUIMessageStream?: ToUIMessageStream
   toUIMessageStreamResponse?: ToUIMessageStreamResponse
 } {
-  return isRecord(value)
+  return isRuntimeRecord(value)
     && (
       "fullStream" in value
       || "stream" in value
@@ -677,7 +674,7 @@ export function progressSummary<TRuntimeConfig extends AgentRuntimeConfig = Agen
               ? {
                   toUIMessageStreamResponse: {
                     value: (...args: unknown[]) => toAgentUiMessageStreamResponse({
-                      ...(isRecord(args[0]) ? args[0] : {}),
+                      ...(isRuntimeRecord(args[0]) ? args[0] : {}),
                       // SAFETY: wrap always returns the readable async-iterable stream required by the response helper.
                       stream: wrap(toUIMessageStream(...args)) as ReadableStream<never>,
                     }),

@@ -1,3 +1,4 @@
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { defaultAgentDiscordGatewayRoute, defaultAgentInspectionRoute, defaultAgentWebhookRoute } from "./internal/routes.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 
@@ -17,18 +18,14 @@ const stateKeys = {
   sqlite: sqlStateKeys,
 } as const
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
 function stateConfigError(message: string) {
   return agentDiagnostics.AGENT_B0005({ message: `[vitehub] agent.providers.state.${message}` })
 }
 
 /** The env variable names that an `authToken` env() declaration reads, in order. */
 export function agentStateAuthTokenEnvNames(authToken: unknown): string[] {
-  const declaration = isRecord(authToken) && authToken.kind === "env-variable" && authToken.default === undefined ? authToken : undefined
-  const source = declaration && isRecord(declaration.source) && declaration.source.kind === "env" ? declaration.source : undefined
+  const declaration = isRuntimeRecord(authToken) && authToken.kind === "env-variable" && authToken.default === undefined ? authToken : undefined
+  const source = declaration && isRuntimeRecord(declaration.source) && declaration.source.kind === "env" ? declaration.source : undefined
   const names = source ? (Array.isArray(source.names) ? source.names : [source.name]) : []
   const envNames = names.filter((name): name is string => typeof name === "string" && name !== "")
   if (!envNames.length) {

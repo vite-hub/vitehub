@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { attachedWorkspaceOverride, isTrustedSourceFreeInspection, grantWorkspaceAccessScope, markTrustedWorkspaceSourceResolutionDefinition, registerWorkspaceAccessWrapper } from "../access-runtime.ts"
 import { defineCapability } from "../capability-runtime.ts"
 import { agentInvocationSourceContext } from "../invocation-context.ts"
@@ -534,10 +535,6 @@ function overridePrototypeMethods<T extends object>(target: T, overrides: Partia
       return descriptor ? { ...descriptor, configurable: true } : undefined
     },
   })
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function toWorkspaceSelectedScope(scope: ResolvedWorkspaceScope) {
