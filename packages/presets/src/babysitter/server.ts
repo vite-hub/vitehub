@@ -1392,7 +1392,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     await pullRequestInbox.finish(claim, {
       text: inheritedProof
         ? `Merged ${decision.head} directly past ${inheritedProof.evaluation.bypassedRequiredChecks.join(", ")}, which fail the same way on base ${inheritedProof.baseSha}; every other merge rule was satisfied.`
-        : `Merged ${decision.head} directly: required checks passed and review threads were resolved.`,
+        : `Merged ${decision.head} directly: required checks and review gates passed.`,
       terminal: true,
     });
     schedulerEvent("babysitter.owner.merged", { ...owner, head_sha: decision.head, avoided_invocation: true });
