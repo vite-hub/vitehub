@@ -67,7 +67,6 @@ describe("D1 Agent Invocation store", () => {
     await expect(journal.list({ limit: 0 })).rejects.toMatchObject({ code: "AGENT_R0919" })
     await expect(journal.list({ cursor: "01" })).rejects.toMatchObject({ code: "AGENT_R0920" })
     await expect(journal.list({ search: "x".repeat(257) })).rejects.toMatchObject({ code: "AGENT_R0921" })
-    // SAFETY: D1 previously had no diagnostic for a non-string search; use the shared code.
     await expect(journal.list({ search: 1 } as unknown as AgentInvocationListOptions)).rejects.toMatchObject({ code: "AGENT_R0619" })
   })
 

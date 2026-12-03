@@ -408,7 +408,6 @@ describe("usage Capability", () => {
       },
     })
 
-    // SAFETY: This fixture's Driver returns the runAgent object shape inspected below.
     const result = await runAgentWithContext(agent, runtime(), { prompt: "hello" }) as {
       usageRecord?: { cost?: unknown }
     }
@@ -681,7 +680,6 @@ describe("usage Capability", () => {
 
     const stream = await streamAgentInline(agent, runtime(), { prompt: "hello" })
     const events = []
-    // SAFETY: streamAgent returns an async iterable for its default output mode.
     for await (const event of stream as AsyncIterable<unknown>) events.push(event)
 
     expect(events).toEqual([{
@@ -733,7 +731,6 @@ describe("usage Capability", () => {
       },
     })
 
-    // SAFETY: The selected UI message output mode returns a readable stream.
     const stream = await streamAgentInline(agent, {
       ...runtime(),
       traceLog,
@@ -786,7 +783,6 @@ describe("usage Capability", () => {
       },
     })
 
-    // SAFETY: The selected UI message output mode returns a readable stream.
     const stream = await streamAgentInline(agent, {
       ...runtime(),
       traceLog,
@@ -842,7 +838,6 @@ describe("usage Capability", () => {
       },
     })
 
-    // SAFETY: This fixture's Driver exposes the UI message stream method inspected below.
     const result = await runAgentWithContext(agent, {
       ...runtime(),
       traceLog,
@@ -889,11 +884,9 @@ describe("usage Capability", () => {
       },
     })
 
-    // SAFETY: The selected UI message output mode returns a Response.
     const response = await streamAgentInline(agent, runtime(), { prompt: "hello" }, {
       output: "ui-message-stream",
     }) as Response
-    // SAFETY: The synthetic streaming response has a byte body, which the AI SDK reader accepts after conversion.
     for await (const _message of readUIMessageStream({ stream: uiMessageStreamFromResponse(response as Response & { body: ReadableStream<Uint8Array> }) as ReadableStream<never> })) {}
     expect(pricing).toHaveBeenCalledOnce()
   })
@@ -922,7 +915,6 @@ describe("usage Capability", () => {
           id: "iterable-response-renderer",
           output(context) {
             context.output.render((result) => {
-              // SAFETY: The fixture Driver result exposes the UI message stream method rendered here.
               const stream = (result as { toUIMessageStream: () => ReadableStream<unknown> }).toUIMessageStream()
               if (hybrid) {
                 return {
@@ -965,13 +957,11 @@ describe("usage Capability", () => {
       },
     })
 
-    // SAFETY: The selected UI message output mode returns a Response.
     const response = await streamAgentInline(agent, runtime(), { prompt: "hello" }, {
       output: "ui-message-stream",
     }) as Response
 
     const messages = []
-    // SAFETY: The synthetic streaming response has a byte body, which the AI SDK reader accepts after conversion.
     for await (const message of readUIMessageStream({ stream: uiMessageStreamFromResponse(response as Response & { body: ReadableStream<Uint8Array> }) as ReadableStream<never> })) {
       messages.push(message)
     }
@@ -1013,7 +1003,6 @@ describe("usage Capability", () => {
 
     expect(outcome).toBe("returned")
     const stream = await pending
-    // SAFETY: streamAgent returns an async iterable for its default output mode.
     for await (const _chunk of stream as AsyncIterable<unknown>) {}
   })
 
@@ -1045,7 +1034,6 @@ describe("usage Capability", () => {
     resolveUsage({ totalTokens: 1 })
 
     expect(outcome).toBe("returned")
-    // SAFETY: This fixture's pending runAgent value exposes its Driver stream result.
     const result = await pending as { stream: AsyncIterable<unknown> }
     for await (const _chunk of result.stream) {}
   })
@@ -1072,7 +1060,6 @@ describe("usage Capability", () => {
       },
     })
 
-    // SAFETY: This fixture's runAgent result exposes its Driver stream.
     const result = await runAgentWithContext(agent, runtime(), { prompt: "hello" }) as { stream: AsyncIterable<unknown> }
     const consume = (async () => {
       for await (const _chunk of result.stream) break
@@ -1113,7 +1100,6 @@ describe("usage Capability", () => {
       },
     })
 
-    // SAFETY: This fixture's runAgent result exposes its Driver stream and deferred usage record.
     const result = await runAgentWithContext(agent, runtime(), { prompt: "hello" }) as {
       stream: AsyncIterable<unknown>
       usageRecord?: { cost?: { usd: string } }
@@ -1155,7 +1141,6 @@ describe("usage Capability", () => {
       },
     })
 
-    // SAFETY: This fixture's runAgent result exposes its UI stream and deferred usage record.
     const result = await runAgentWithContext(agent, runtime(), { prompt: "hello" }) as {
       toUIMessageStream: () => ReadableStream<unknown>
       usageRecord?: { cost?: { usd: string } }
@@ -1189,7 +1174,6 @@ describe("usage Capability", () => {
       },
     })
 
-    // SAFETY: The selected UI message output mode is consumed through its async iterable interface.
     const stream = await streamAgentInline(agent, runtime(), { prompt: "hello" }, { output: "ui-message-stream" }) as AsyncIterable<unknown>
     const consume = (async () => {
       for await (const _chunk of stream) break
@@ -1224,7 +1208,6 @@ describe("usage Capability", () => {
       },
     })
 
-    // SAFETY: streamAgent returns an async iterable for its default output mode.
     const stream = await streamAgentInline(agent, runtime(), { prompt: "hello" }) as AsyncIterable<unknown>
     const consume = (async () => {
       for await (const _chunk of stream) break
@@ -1268,13 +1251,11 @@ describe("usage Capability", () => {
       },
     })
 
-    // SAFETY: streamAgent returns an async iterable for its default output mode.
     const stream = await streamAgentInline(agent, {
       ...runtime(),
       run: { runId: "run-1" },
     }, { prompt: "hello" }) as AsyncIterable<unknown>
     for await (const chunk of stream) {
-      // SAFETY: streamAgent output events expose an optional string discriminator.
       if ((chunk as { type?: string }).type === "usage") break
     }
 
@@ -1318,7 +1299,6 @@ describe("usage Capability", () => {
     resolveUsage({ totalTokens: 1 })
 
     expect(outcome).toBe("returned")
-    // SAFETY: This fixture's pending runAgent value exposes its UI message stream method.
     const result = await pending as { toUIMessageStream: () => ReadableStream<unknown> }
     for await (const _chunk of result.toUIMessageStream()) {}
   })
@@ -1356,7 +1336,6 @@ describe("usage Capability", () => {
     resolveUsage({ totalTokens: 1 })
 
     expect(outcome).toBe("returned")
-    // SAFETY: This fixture's pending streamAgent value uses the selected readable-stream output mode.
     const stream = await pending as ReadableStream<unknown>
     for await (const _chunk of stream) {}
   })
@@ -1384,7 +1363,6 @@ describe("usage Capability", () => {
     })
 
     const stream = await streamAgentInline(agent, runtime(), { prompt: "hello" })
-    // SAFETY: streamAgent returns an async iterable for its default output mode.
     for await (const _chunk of stream as AsyncIterable<unknown>) {}
 
     expect(finish).toHaveBeenCalledOnce()
@@ -1428,7 +1406,6 @@ describe("usage Capability", () => {
 
     const stream = await runAgentWithContext(agent, runtime(), { prompt: "hello" })
     const events = []
-    // SAFETY: This fixture's runAgent result is the Driver's async iterable stream.
     for await (const event of stream as AsyncIterable<unknown>) events.push(event)
 
     expect(events).toEqual([{
@@ -1484,7 +1461,6 @@ describe("usage Capability", () => {
 
     const stream = await runAgentWithContext(agent, runtime(), { prompt: "hello" })
     const chunks = []
-    // SAFETY: This fixture's runAgent result is the Driver's async iterable stream.
     for await (const chunk of stream as AsyncIterable<unknown>) chunks.push(chunk)
 
     expect(chunks).toEqual([{
@@ -1543,7 +1519,6 @@ describe("usage Capability", () => {
     })
 
     const result = await runAgentWithContext(agent, runtime(), { prompt: "hello" })
-    // SAFETY: This fixture's Driver result retains the usage promise supplied above.
     expect((result as { usage?: unknown }).usage).toBe(usage)
     expect(result).toMatchObject({
       usageRecord: {
@@ -1759,7 +1734,6 @@ describe("usage Capability", () => {
       },
     })
 
-    // SAFETY: This fixture's Driver returns the DriverStreamResult instance created above.
     const enriched = await runAgentWithContext(agent, runtime(), { prompt: "hello" }) as DriverStreamResult
     expect(enriched).toBe(result)
     expect(enriched.value()).toBe("preserved")

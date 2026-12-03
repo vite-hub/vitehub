@@ -102,7 +102,6 @@ async function stateFile() {
 }
 
 function serve(agent: ReturnType<typeof ticketsAgent>["agent"], state: Awaited<ReturnType<typeof stateFile>>) {
-  // SAFETY: The test Agent satisfies the route contract that the generated handler receives.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const options = { agentName: "support", webhookState: state }
   const stop = handler.resume(options)
@@ -328,7 +327,6 @@ describe("Channel trigger tasks", () => {
     await expect(runAgentTrigger(channelAgent({ invoke: () => ({ input: { prompt: "x" }, task: "missing" }) }), runtime, "tickets.opened", {}))
       .rejects.toThrow('Task "missing" is not declared by trigger "tickets.opened".')
     await expect(runAgentTrigger(channelAgent({
-      // SAFETY: The types allow both fields. The test checks the runtime guard.
       tasks: { both: { agent: defineAgent({ name: "other", driver: { run: () => "ok" } }), run: () => undefined } },
       invoke: () => ({ input: { prompt: "x" }, task: "both" }),
     }), runtime, "tickets.opened", {})).rejects.toThrow('Task "both" of trigger "tickets.opened" must declare exactly one of agent or run.')

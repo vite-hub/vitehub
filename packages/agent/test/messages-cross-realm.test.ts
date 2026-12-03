@@ -50,7 +50,6 @@ describe("Agent attachment boundaries", () => {
     }
 
     expect(isAttachmentData(blob)).toBe(false)
-    // SAFETY: Intentionally invalid Blob data probes rejection at the runtime attachment boundary.
     await expect(resolveAttachmentData({ fetchData: () => blob as unknown as Blob, mediaType: "audio/wav", type: "audio" })).resolves.toBeUndefined()
     expect(blob.arrayBuffer).not.toHaveBeenCalled()
   })

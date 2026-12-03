@@ -44,7 +44,6 @@ afterEach(() => {
 })
 
 function context(): AgentCallbackContext {
-  // SAFETY: forge access reads Server Env and the abort signal only.
   return { memo: (_key: string, create: () => unknown) => create(), runtime: "unknown", waitUntil: () => {} } as unknown as AgentCallbackContext
 }
 
