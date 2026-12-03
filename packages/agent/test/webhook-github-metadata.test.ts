@@ -30,7 +30,6 @@ async function setup(online: boolean) {
   const agent = defineAgent({
     channels: {
       github: github({
-        // SAFETY: This fixture supplies the Fetch-compatible mock used for GitHub requests.
         app: { apiBaseUrl: "https://api.github.test", fetch: fetcher as typeof fetch, token: "app-token" },
         pullRequest: { reconcile: true, reply: false },
         webhooks: { secret: false },
@@ -42,7 +41,6 @@ async function setup(online: boolean) {
   const enqueue = vi.spyOn(state, "enqueueWebhookDelivery")
   const retry = vi.spyOn(state, "retryWebhookDelivery")
   const complete = vi.spyOn(state, "completeWebhookDelivery")
-  // SAFETY: The route fixture uses this Agent's declared GitHub webhook.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const routeOptions = { agentName: "metadata", webhookState: state }
   const stop = handler.resume(routeOptions)

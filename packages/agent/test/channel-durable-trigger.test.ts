@@ -44,7 +44,6 @@ function agentWith(
 async function routeFor(agent: ReturnType<typeof agentWith>["agent"]) {
   const stateDir = await mkdtemp(join(tmpdir(), "vitehub-durable-trigger-"))
   const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
-  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const stop = handler.resume({ agentName: "support", webhookState: state })
   cleanups.push(async () => {
@@ -135,7 +134,6 @@ describe("webhooks.stateScope", () => {
   })
 
   it.each(["", " ", "::", 1])("rejects stateScope %j", async (stateScope) => {
-    // SAFETY: The test passes a value that the type rejects, as JavaScript configuration can.
     const { seen, send } = await queuedRoute({ secret: false, stateScope: stateScope as string })
 
     await expect(send()).rejects.toMatchObject({ code: "AGENT_WEBHOOK_STATE_SCOPE_INVALID", message: '[vitehub] Webhook registration "tickets" stateScope must be a non-empty string.' })

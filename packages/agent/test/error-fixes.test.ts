@@ -46,7 +46,6 @@ const supportAgent = `import { defineAgent } from "vite-hub/agent"\nexport defau
 async function build(root: string, options: AgentOptions, vitehub: Record<string, unknown> = {}) {
   const plugin = hubAgent(options)
   if (typeof plugin.config !== "function") throw new TypeError("Expected Agent config hook.")
-  // SAFETY: The config hook reads only these fields of the Vite config in this test.
   return plugin.config.call({} as never, { root, vitehub, nitro: {} } as never, { command: "build", mode: "production" } as never)
 }
 
