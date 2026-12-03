@@ -8,7 +8,7 @@ import { normalizePath } from "./comments.mjs"
 const repoRoot = resolve(import.meta.dirname, "../..")
 const vp = fileURLToPath(new URL("./bin/vp", import.meta.resolve("vite-plus/package.json")))
 
-export function bannedComments(paths) {
+export function lintSpans(paths) {
   const result = spawnSync(process.execPath, [vp, "lint", "--ignore-path", ".gitignore", "-f", "json", ...paths], {
     cwd: repoRoot,
     encoding: "utf8",
@@ -16,15 +16,22 @@ export function bannedComments(paths) {
     maxBuffer: 1024 * 1024 * 1024,
   })
   if (!result.stdout.trim().startsWith("{")) throw new Error(`vp lint failed:\n${result.stderr || result.stdout}`)
-  const byFile = new Map()
+  const byRule = new Map()
   for (const diagnostic of JSON.parse(result.stdout).diagnostics) {
-    if (diagnostic.code !== "vitehub(no-comments)") continue
+    const rule = /^vitehub\((.+)\)$/.exec(diagnostic.code)?.[1]
+    if (!rule) continue
+    const byFile = byRule.get(rule) ?? new Map()
     const file = normalizePath(diagnostic.filename)
     const spans = byFile.get(file) ?? []
     spans.push(diagnostic.labels[0].span)
     byFile.set(file, spans)
+    byRule.set(rule, byFile)
   }
-  return byFile
+  return byRule
+}
+
+export function bannedComments(paths) {
+  return lintSpans(paths).get("no-comments") ?? new Map()
 }
 
 export function fileSpans(text, spans) {
