@@ -15,7 +15,7 @@ async function writeIfChanged(file: string, contents: string): Promise<void> {
 
 interface GeneratedNitroPluginOptions {
   position?: "start" | "end"
-  types?: string
+  types?: (config: UserConfig) => string
   configure?: (nitro: Record<string, unknown>, env: ConfigEnv) => void
   errorHandler?: () => string
   when?: (projectRoot: string) => boolean
@@ -60,7 +60,7 @@ export function generatedNitroPlugin(name: string, file: string, render: () => s
       await writeIfChanged(plugin, render())
       if (options.types) {
         const declaration = resolve(viteHubGeneratedCodeRoot(projectRoot), "nitro", file.replace(/\.mjs$/, "-types.d.ts"))
-        await writeIfChanged(declaration, options.types)
+        await writeIfChanged(declaration, options.types(config))
       }
       const kit = createNitroServerKit(viteConfig.nitro)
       kit.addPlugin(plugin, options.position)
