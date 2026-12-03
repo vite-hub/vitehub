@@ -1,3 +1,5 @@
+import { contentDraftSessionKey, contentPageToolId, viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-shared"
+
 import { consoleImpersonation } from "./access.ts"
 import { consoleRequestError, type ConsoleRequestEvent } from "./request.ts"
 import { loadConsoleRuntime } from "./runtime.ts"
@@ -69,11 +71,15 @@ async function openPreview(match: SiteTokenMatch, headers: Headers): Promise<Res
   const preview: unknown = await documents.runConsoleDocumentAction(() => actions.preview({ collection, id }, { user }))
   const parameter: unknown = Reflect.get(Object(preview), "parameter")
   const token: unknown = Reflect.get(Object(preview), "token")
+  const etag: unknown = Reflect.get(Object(preview), "etag")
+  const singleton = Reflect.get(Object(preview), "singleton") === true
   if (String(parameter) !== parameter || String(token) !== token) throw consoleRequestError(409, "The document editor returned no preview token.")
   const page = new URL(match.destination)
+  page.searchParams.set(viteHubPageToolsQuery, contentPageToolId)
   page.searchParams.set(parameter, "")
-  const script = "document.forms[0].submit()"
-  const body = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Opening the preview</title></head><body><form method="post" action="${html(page.href)}"><input type="hidden" name="${html(parameter)}" value="${html(JSON.stringify({ token }))}"><noscript><button>Open the preview</button></noscript></form><script>${script}</script></body></html>`
+  const draft = String(etag) === etag ? ` data-draft="${html(JSON.stringify({ token, etag, collection, id, ...(singleton ? { singleton } : {}) }))}"` : ""
+  const script = `const form=document.forms[0];try{form.dataset.draft?sessionStorage.setItem(${JSON.stringify(contentDraftSessionKey)},form.dataset.draft):sessionStorage.removeItem(${JSON.stringify(contentDraftSessionKey)})}catch{}form.submit()`
+  const body = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Opening the preview</title></head><body><form method="post" action="${html(page.href)}"${draft}><input type="hidden" name="${html(parameter)}" value="${html(JSON.stringify({ token }))}"><noscript><button>Open the preview</button></noscript></form><script>${script}</script></body></html>`
   const out = new Headers({ ...sitePageHeaders, "content-security-policy": `default-src 'none'; script-src 'sha256-${await sha256Base64(script)}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'` })
   for (const cookie of headers.getSetCookie()) out.append("set-cookie", cookie)
   return new Response(body, { headers: out })
@@ -89,7 +95,8 @@ async function openPreview(match: SiteTokenMatch, headers: Headers): Promise<Res
  *   impersonate. A stop ends only an impersonation that the person of the token started in this browser.
  * - `preview`: the `preview` action of the document editor section runs as the person of the token, which checks that
  *   they may read the document, and a page of the app posts its frame token to the page. The Content preview plugin of
- *   the app renders the draft. Its frame form must come from the same origin, so the form leaves from here.
+ *   the app renders the draft. Its frame form must come from the same origin, so the form leaves from here. The page
+ *   opens with `?vitehub=content`, so the Content tool of the pill shows the Draft and Published views.
  */
 export async function openSiteAction(input: { match: SiteTokenMatch, request: Request, event: ConsoleRequestEvent, app: string, headers: Headers }): Promise<Response> {
   const { match, headers } = input

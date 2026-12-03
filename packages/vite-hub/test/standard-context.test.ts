@@ -1,8 +1,12 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+
 import { H3Event } from "h3"
-import { describe, expect, it } from "vitest"
+import ts from "typescript"
+import { describe, expect, it, onTestFinished } from "vitest"
 
 import { installStandardContext } from "../src/_internal/runtime/internal/h3.ts"
-import { renderStandardContextNitroPlugin } from "../src/standard-context-vite.ts"
+import { renderStandardContextNitroPlugin, renderStandardContextTypes } from "../src/standard-context-vite.ts"
 
 type RequestHook = (event: H3Event) => void
 
@@ -46,4 +50,45 @@ describe("generated Standard Context Nitro plugin", () => {
     generatedPlugin()({ hooks: { _hooks: { request: hooks }, hook: () => undefined } })
     for (const handler of hooks) handler(event)
   })
+})
+
+describe("generated Standard Context declaration", () => {
+  async function nuxtServerHandlerDiagnostics(declaration: string): Promise<string> {
+    const directory = await mkdtemp(join(import.meta.dirname, ".standard-context-types-"))
+    onTestFinished(() => rm(directory, { force: true, recursive: true }))
+    const types = join(directory, "standard-context-types.d.ts")
+    const handler = join(directory, "handler.ts")
+    await Promise.all([
+      writeFile(types, declaration),
+      writeFile(handler, [
+        `import { defineHandler } from "nuxt/server"`,
+        `import type { ViteHubContext } from "@vite-hub/runtime"`,
+        "declare function serverHelper(event: ViteHubContext): string",
+        "export default defineHandler(event => serverHelper(event))",
+        "",
+      ].join("\n")),
+    ])
+    const options: ts.CompilerOptions = {
+      allowImportingTsExtensions: true,
+      module: ts.ModuleKind.Preserve,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      noEmit: true,
+      skipLibCheck: true,
+      strict: true,
+      target: ts.ScriptTarget.ESNext,
+      types: [],
+    }
+    const host = ts.createCompilerHost(options)
+    const program = ts.createProgram([types, handler], options, host)
+    return ts.formatDiagnostics(program.getSemanticDiagnostics(program.getSourceFile(handler)), host)
+  }
+
+  it("lets a nuxt/server handler pass its event to a server helper in a Nuxt app", async () => {
+    expect(await nuxtServerHandlerDiagnostics(renderStandardContextTypes(true))).toBe("")
+  }, 60_000)
+
+  it("leaves the nuxt/server event alone outside Nuxt", async () => {
+    expect(renderStandardContextTypes(false)).not.toContain("nuxt/schema")
+    expect(await nuxtServerHandlerDiagnostics(renderStandardContextTypes(false))).toContain("RequestEvent")
+  }, 60_000)
 })

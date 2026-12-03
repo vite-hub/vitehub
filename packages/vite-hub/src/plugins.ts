@@ -2010,7 +2010,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       runtime: "vite-hub/comments/runtime",
       ...(configuredConsole ? { siteVisitor: generatedModules.consoleSiteVisitor } : {}),
     },
-    ...configuredConsole ? { pillSegments: [{ module: generatedModules.consolePill, export: "installConsolePill", options: { version: readViteHubVersion(), useCurrentGrants: configuredConsole.authorize === undefined } }] } : {},
+    ...configuredConsole ? { pillSegments: [{ module: generatedModules.consolePill, export: "installConsolePill", options: { version: readViteHubVersion(), useCurrentGrants: configuredConsole.authorize === undefined, content: Boolean(ownerModules.contentVite) } }] } : {},
   })
   if (options.realtime) {
     plugins.push(requireOptionalOwner(ownerModules.realtimeVite, "realtime").hubRealtime({

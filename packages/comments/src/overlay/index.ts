@@ -63,8 +63,13 @@ class CommentsOverlay extends HTMLElement {
     this.cleanups.push(() => this.areas.remove())
     this.followTheme()
 
-    const [error, session] = await api.session(normalizeCommentPage(location.pathname))
+    const page = normalizeCommentPage(location.pathname)
+    const threadsRequest = new AbortController()
+    this.cleanups.push(() => threadsRequest.abort())
+    const pageThreads = api.pageThreads(page, threadsRequest.signal)
+    const [error, session] = await api.session(page)
     const allowed = this.active && !error && session.can.read
+    if (!allowed) threadsRequest.abort()
     if (bar) bar.hidden = !allowed
     if (!this.active) return
     this.toolbar.replaceChildren()
@@ -74,6 +79,7 @@ class CommentsOverlay extends HTMLElement {
       ...(bar ? { toolbar: this.toolbar } : {}),
       areas: areaRoot,
       ...(error ? { failure: error } : { session }),
+      ...(allowed && pageThreads ? { pageThreads } : {}),
       onMode: (mode) => {
         this.mode = mode
         this.restoreDocumentState()

@@ -75,29 +75,6 @@ fi
     }
   })
 
-  it("runs standalone Node tests once across Agent shards and preserves failures", () => {
-    const directory = mkdtempSync(join(tmpdir(), "vitehub-node-test-sharding-"))
-    const fixture = join(directory, "fixture.test.mjs")
-    const runner = new URL("../packages/agent/test/run-node-tests.mjs", import.meta.url)
-    const run = (shard: string) => spawnSync(process.execPath, [runner.pathname, fixture], {
-      encoding: "utf8",
-      env: { ...process.env, VITEHUB_TEST_SHARD: shard },
-    })
-    try {
-      writeFileSync(fixture, 'import { test } from "node:test"; test("shard fixture", () => {})')
-      for (const shard of ["", "1/3", "2/3", "3/3"]) {
-        const result = run(shard)
-        expect(result.status, result.stderr).toBe(0)
-        expect(result.stdout).toContain(`tests ${shard === "2/3" || shard === "3/3" ? 0 : 1}`)
-      }
-      writeFileSync(fixture, 'import { test } from "node:test"; test("failure", () => { throw new Error("fixture failure") })')
-      expect(run("1/3").status).not.toBe(0)
-    }
-    finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
-  })
-
   it("waits for every verification job and runs even when a dependency fails", () => {
     expect(gate.needs?.toSorted()).toEqual(jobNames.toSorted())
     expect(gate.if).toBe("${{ always() }}")

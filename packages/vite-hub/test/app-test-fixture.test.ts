@@ -46,6 +46,7 @@ it("runs an app's route test with node --test and leaves the dev server's Workfl
     if (runner !== undefined) {
       const serverAddress = join(root, ".vitehub", "test-server", `${runner}.url`)
       await vi.waitFor(() => expect(existsSync(serverAddress)).toBe(false), { timeout: 10_000 })
+      await vi.waitFor(() => expect(existsSync(`${serverAddress}.lock`)).toBe(false), { timeout: 10_000 })
     }
     await rm(root, { force: true, recursive: true })
   }

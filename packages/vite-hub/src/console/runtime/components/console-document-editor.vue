@@ -2,6 +2,7 @@
 import { consoleTimeOfDay } from "../client/format";
 import { Time, today } from "@internationalized/date";
 import { Button } from "@ui-sdk/vue/button";
+import { contentDraftShareUrl } from "@vite-hub/content/client";
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { AvatarStack, ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel, CopyButton, Status, StatusIndicator, StatusLabel, useCopy } from "@vite-hub/ui";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
@@ -44,7 +45,7 @@ import {
 } from "../client/schema-form";
 import { splitConsoleFrontmatter } from "../client/editor";
 import { useConsoleLiveDocument } from "../client/live";
-import { isRemoteProject } from "../client/project";
+import { isRemoteProject, resolveProjectUrl } from "../client/project";
 import { consoleLiveDefinition, consoleLiveLabel, consoleLiveUnavailable, consoleTabSession, useConsoleDocumentPresence } from "../client/presence";
 import { clearConsoleLocalDraft, consolePreviewUrl, consolePreviewWidth, consolePublishPreviewUrl, readConsoleLocalDraft, writeConsoleLocalDraft } from "../client/preview";
 import { useConsoleToast } from "../client/toast";
@@ -1807,11 +1808,11 @@ const openingPreview = ref(false);
  * A Console on another origin cannot frame the page. It opens the page with its saved draft in a new tab, through the
  * app's `/_vitehub/site` with a `preview` token. Edits that are not saved yet do not show there.
  */
-async function openPreviewTab(): Promise<void> {
+async function openPreviewTab(sameTab = false): Promise<void> {
   if (!props.documentId || openingPreview.value) return;
   openingPreview.value = true;
   try {
-    await props.client.openPreview(props.collection.name, props.documentId!);
+    await props.client.openPreview(props.collection.name, props.documentId!, { sameTab });
   }
   catch (error) {
     toast.error(consoleErrorMessage(error, "The Console could not open the preview."));
@@ -1821,6 +1822,13 @@ async function openPreviewTab(): Promise<void> {
   }
 }
 const previewOpen = computed(() => route.query.preview !== undefined && !creating.value && Boolean(previewUrl.value));
+watch(() => route.query.draft, (draft) => {
+  if (draft === undefined || !props.documentId || props.locale) return;
+  const query = { ...route.query };
+  delete query.draft;
+  if (!remote) query.preview = null;
+  void router.replace({ query }).then(() => { if (remote) void openPreviewTab(true); });
+}, { immediate: true });
 const previewView = ref<ConsolePreviewView>("draft");
 const previewViewport = ref<ConsolePreviewViewport>("desktop");
 const previewReloads = ref(0);
@@ -2045,12 +2053,19 @@ onBeforeUnmount(() => {
   window.removeEventListener("beforeunload", onBeforeUnload);
 });
 
+function copyShareLink(): void {
+  const link = base.value?.url ? contentDraftShareUrl(resolveProjectUrl(base.value.url), remote ? undefined : window.location.origin) : undefined;
+  if (link) void copyMenuValue(link, "Share link");
+  else toast.error("Couldn't build the share link of this page.");
+}
+
 const menuItems = computed(() => [[
   ...(!creating.value ? [{ label: "History", icon: "i-lucide-history", onSelect: openHistory }] : []),
   ...(!creating.value && hasBody.value ? [{ label: mode.value === "rich" ? "View source" : "Edit rich text", icon: "i-lucide-file-code", kbds: ["meta", "/"], onSelect: toggleMode }] : []),
   ...(canPublish.value && schedule.value
     ? [{ label: schedule.value.status === "failed" ? "Dismiss failed schedule" : "Cancel schedule", icon: "i-lucide-calendar-x", onSelect: () => void unscheduleDraft() }]
     : []),
+  ...(base.value?.url && !creating.value && !props.locale ? [{ label: "Copy share link", icon: "i-lucide-link", onSelect: copyShareLink }] : []),
   { label: "Copy id", icon: "i-lucide-copy", onSelect: () => void copyMenuValue(id.value, "Id") },
   ...(base.value ? [{ label: "Copy path", icon: "i-lucide-folder", onSelect: () => void copyMenuValue(base.value!.path, "Path") }] : []),
 ], ...(editable.value && !local.value && base.value && !single.value ? [[{ label: "Delete", icon: "i-lucide-trash-2", color: "error" as const, onSelect: () => (deleteOpen.value = true) }]] : [])]);
@@ -2150,7 +2165,7 @@ const menuItems = computed(() => [[
           data-square
           :disabled="!base.url || openingPreview"
           :aria-busy="openingPreview || undefined"
-          @click="openPreviewTab"
+          @click="openPreviewTab()"
         >
           <Icon v-if="openingPreview" name="i-lucide-loader-circle" data-slot="spinner" />
           <Icon v-else name="i-lucide-external-link" data-slot="leadingIcon" />

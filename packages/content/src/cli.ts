@@ -31,6 +31,7 @@ import type {
   ContentDevRevisionsResult,
   ContentDevSaveResult,
   ContentDevSchedulesResult,
+  ContentDevShareResult,
   ContentDevShowResult,
   ContentDevSitemapResult,
   ContentDevStatusResult,
@@ -56,7 +57,7 @@ type ContentCliOption =
   | "status" | "title-template" | "xml" | "yes"
 
 type ContentCliCommandName =
-  | "collections" | "list" | "get" | "status" | "diff" | "revisions" | "edit" | "delete" | "restore"
+  | "collections" | "list" | "get" | "status" | "diff" | "share" | "revisions" | "edit" | "delete" | "restore"
   | "publish" | "schedule" | "scheduled" | "unschedule" | "sitemap" | "previews" | "head" | "advance" | "pin" | "unpin"
   | "check"
 
@@ -127,6 +128,7 @@ const contentCommands: readonly ContentCliCommand[] = [
   { description: "Print the stored file of one document, frontmatter included, and its field issues. Omit the id for a singleton.", name: "get", options: ["ref"], positionals: ["collection", "id?"] },
   { description: "Show whether each document is draft, published, changed, or deleted, with field issues and schedules.", name: "status", options: [], positionals: ["collection?", "id?"] },
   { description: "Print a unified diff of one document from published to draft, frontmatter included. Omit the id for a singleton.", name: "diff", options: [], positionals: ["collection", "id?"] },
+  { description: "Print a token-free link to the draft of one document. It opens the Content tool on the published page, or opens the Console preview directly for an unpublished or moved page. The person who opens it must have draft read access. Omit the id for a singleton.", name: "share", options: [], positionals: ["collection", "id?"] },
   { description: "List the revisions that saved, removed, restored, or published one document, newest first.", name: "revisions", options: ["ref", "limit", "cursor"], positionals: ["collection", "id?"] },
   { description: "Edit the draft of one document in $EDITOR, or save it from --file. Fails while someone else holds the edit lease, unless --override-lease.", name: "edit", options: ["file", "if-digest", "message", "override-lease"], positionals: ["collection", "id?"] },
   { description: "Delete one document from the draft. The next publish deletes it from the site. Asks for confirmation unless --yes. Fails while someone else holds the edit lease, unless --override-lease.", name: "delete", options: ["message", "override-lease", "yes"], positionals: ["collection", "id?"] },
@@ -757,6 +759,7 @@ interface ContentDevResults {
   save: ContentDevSaveResult
   schedule: ContentSchedule
   schedules: ContentDevSchedulesResult
+  share: ContentDevShareResult
   show: ContentDevShowResult
   sitemap: ContentDevSitemapResult
   status: ContentDevStatusResult
@@ -1112,6 +1115,13 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
       else context.stdout.write(patch)
       return 0
     }
+    case "share": {
+      const { failure, result } = await call("share", requestBody(parsed))
+      if (failure) return writeFailure(parsed, context, failure)
+      if (parsed.json) print(result)
+      else context.stdout.write(`${result.url}\n`)
+      return 0
+    }
     case "get": {
       const { failure, result } = await call("show", requestBody(parsed))
       if (failure) return writeFailure(parsed, context, failure)
@@ -1193,7 +1203,7 @@ export async function runContentCli(args: string[], context: ContentCliContext, 
 export function createContentCliContributor(options: ContentCliOptions = {}): ViteHubCliContributor {
   return {
     namespaces: [{
-      description: "Inspect, edit, delete, restore, publish, and schedule Content documents, check them, show or move the head of github() Sources, and comment preview links on pull requests, in the running dev server or a deployed app.",
+      description: "Inspect, edit, delete, restore, publish, schedule, and share Content documents, check them, show or move the head of github() Sources, and comment preview links on pull requests, in the running dev server or a deployed app.",
       features: contentCommands.map(command => ({
         description: command.description,
         name: command.name,
