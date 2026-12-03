@@ -25,7 +25,6 @@ function run(name: "comment" | "suggest") {
 <template>
   <div
     data-slot="comment-selection-bar"
-    data-motion-appear=""
     :data-side="side"
     role="group"
     aria-label="Selected text"
