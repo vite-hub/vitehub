@@ -63,7 +63,6 @@ it("github() routes the Server Env installation of each repository owner", async
       if (minted) return Response.json({ token: `token-${minted[1]}`, expires_at: new Date(Date.now() + 3_600_000).toISOString() })
       throw new Error(`Unexpected GitHub API call: ${url}`)
     }
-    // SAFETY: the fixture supplies a Fetch-compatible function.
     const channel = github({ app: { apiBaseUrl: "https://api.github.test", appId: "routing-app", privateKey, fetch: fetcher as typeof fetch } })
     const access = readForgeAccess(channel)!
     const token = async (repository: string) => (await access({} as AgentCallbackContext, { repository }))?.token

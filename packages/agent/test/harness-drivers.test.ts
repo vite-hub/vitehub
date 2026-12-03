@@ -17,7 +17,6 @@ const context = { purpose: "inspection" } as never
 const gateway = () => cliproxy({ url: "http://proxy", apiKey: "k" })
 
 function normalized(driver: unknown) {
-  // SAFETY: The fixture passes factory output, which is the driver contract normalization validates.
   return normalizeAgentDriver({ driver } as never)
 }
 

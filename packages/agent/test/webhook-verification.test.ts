@@ -424,7 +424,6 @@ describe("agent webhook verification", () => {
 
   it.each(["soon", "-1s", "300"])("rejects the signature tolerance %j when the Channel is defined and when it verifies", async (tolerance) => {
     const { channelAdapter } = await import("../src/channels.ts")
-    // SAFETY: A tolerance that is not a duration is what this test checks.
     const signature = { type: "stripe", tolerance } as never
     expect(() => channelAdapter("payments", { messages: false, webhooks: { path: "/hooks", secret: "STRIPE_WEBHOOK_SECRET", signature } }))
       .toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
@@ -462,7 +461,6 @@ describe("bearer webhook signature", () => {
   /** A plain string is a secret value here, so it goes in a function: a `secret` string names a server variable. */
   function bearerRegistration(secretToken: unknown, secretHeader?: string) {
     const secret = typeof secretToken === "string" ? () => secretToken : secretToken
-    // SAFETY: Invalid and sealed secret values are part of these tests.
     return [{ channelId: "prefect", id: "prefect", provider: "prefect", signature: "bearer", secret: secret as never, ...(secretHeader ? { secretHeader } : {}) }]
   }
 
@@ -570,13 +568,11 @@ describe("bearer webhook signature", () => {
           prefect: channelAdapter("prefect", {
             messages: false,
             triggers: { webhook: defineChannelTrigger({ invoke: () => ({ input: { prompt: "check" } }) }) },
-            // SAFETY: Missing secret values are part of this test.
             webhooks: { path: "/api/prefect/webhook", secret: (typeof secretToken === "string" ? () => secretToken : secretToken) as never, signature: "bearer" },
           }),
         },
         driver: { run },
       })
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       const handler = createChannelWebhookRouteHandler(agent as never)
       const send = (headers: Record<string, string> = {}) => handler(new Request("https://example.com/api/prefect/webhook", {
         body: "{}",
@@ -628,7 +624,6 @@ describe("bearer webhook signature", () => {
       },
       driver: { run },
     })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     const response = await handler(new Request("https://example.com/api/intake/webhook", {
       body: "{}",
@@ -650,7 +645,6 @@ describe("channelAdapter() webhook registrations without verification", () => {
   async function post(channel: unknown) {
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const agent = defineAgent({ channels: { intake: channel as never }, driver: { run: () => "ok" } })
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     const handler = createChannelWebhookRouteHandler(agent as never)
     return await handler(new Request("https://example.com/_vitehub/channels/intake", {
       body: "{}",
@@ -730,9 +724,7 @@ describe("webhook registration names", () => {
   ])("rejects the old name in %j when the Channel and the trigger are defined", async (registration, message) => {
     const { channelAdapter, defineChannelTrigger } = await import("../src/channels.ts")
     const error = { code: "AGENT_WEBHOOK_OPTION_RENAMED", message: expect.stringContaining(message) }
-    // SAFETY: Old option names are what this test checks.
     expect(() => channelAdapter("portal", { messages: false, webhooks: { path: "/hooks", ...registration } as never })).toThrow(expect.objectContaining(error))
-    // SAFETY: Old option names are what this test checks.
     expect(() => defineChannelTrigger({ webhooks: [{ provider: "portal", ...registration }] as never, invoke: () => new Response(null) })).toThrow(expect.objectContaining(error))
   })
 
