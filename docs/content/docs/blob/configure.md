@@ -263,14 +263,14 @@ A store that the route does not serve keeps files private only when it has its o
 | Driver | Two stores share a location when they have |
 | --- | --- |
 | `fs` | The same `base` after path resolution, so `./files` and `files/` match, or one `base` inside the other. |
-| `cloudflare` | The same `binding`, which is `BLOB` by default, or the same `bucketName` in the same `jurisdiction`. |
-| `s3`, `minio` | The same `bucket` on the same `endpoint`. |
+| `cloudflare` | The same `binding`, which is `BLOB` by default, or the same bucket and jurisdiction. Remote R2 in `vite dev` uses the account instead of the binding. The local fallback folder also counts. |
+| `s3`, `minio` | The same `bucket` on the same endpoint, including an endpoint from `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` when the SDK uses that default. |
 | `gcs` | The same `bucket`. |
-| `azure` | The same `container` in the same account. |
-| `netlify-blobs` | The same `name` on the same site. |
-| `vercel` | The same token, or no `token` on both stores. |
+| `azure` | The same `container` at the same service endpoint. Without an explicit endpoint, the account can come from the Azure environment. |
+| `netlify-blobs` | The same `name` and scope on the same site. The site can come from `NETLIFY_BLOBS_CONTEXT`. |
+| `vercel` | The same store ID, from `BLOB_STORE_ID` or a read-write token. An explicit `token` takes priority over `BLOB_STORE_ID`. |
 
-No driver has a key prefix option, so two stores cannot split one bucket. ViteHub compares the resolved config. It cannot see two R2 bindings that your own Wrangler config points at one bucket, two folders that a symlink joins, or one account that two stores name in different ways, such as `accountName` and a connection string.
+No driver has a key prefix option, so two stores cannot split one bucket. Before you serve files, verify that your deployed stores use separate storage. This check uses the config and environment at config time. It cannot see two R2 bindings that your own Wrangler config points at one bucket, two folders that a symlink joins, or one Azure account that two stores name in different ways, such as `accountName` and a connection string. It cannot verify values supplied only at runtime or by an SDK profile, or which store Vercel uses if OIDC falls back to a read-write token at runtime.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
