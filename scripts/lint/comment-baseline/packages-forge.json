@@ -1,4 +1,5 @@
 {
   "packages/forge/src/gaps/git-credentials.ts": 1,
+  "packages/forge/test/error-fixes-plain.test.ts": 1,
   "packages/forge/test/use-forge.test.ts": 1
 }

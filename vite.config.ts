@@ -13,6 +13,7 @@ export default defineConfig({
   lint: {
     jsPlugins: ["./scripts/lint/comments.mjs", "./scripts/lint/ratchets.mjs"],
     rules: {
+      "vitehub/catch-reason": "error",
       "vitehub/no-comments": "error",
       "vitehub-ratchet/max-file-lines": "error",
       "vitehub-ratchet/no-local-guards": "error",

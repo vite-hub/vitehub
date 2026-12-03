@@ -146,6 +146,8 @@ Familiar interfaces such as filesystems, tools, and shells are useful. Keep thei
 
 Keep changes small. Use existing code or a suitable library before building infrastructure. Prefer inferred types that make invalid states hard to represent. Avoid cast-only wrappers. Write no comments: [AGENTS.md](AGENTS.md#comments) gives the rule. Measure before and after when claiming a performance improvement.
 
+`node scripts/lint/delete-comments.mjs --list <paths>` marks disallowed SAFETY notes that Doctor might use as `[manual review]`. Automatic cleanup skips those notes; rewrite repeated reasons or remove the annotations only after checking that Doctor does not need them.
+
 ViteHub is in active development. Breaking changes and removal of unused compatibility are welcome when they clarify the final contract. Use Better Auth as a composition reference and UnJS for host-independent behavior. Document public behavior in `docs/content/docs/` and the affected package README.
 
 ### Errors
