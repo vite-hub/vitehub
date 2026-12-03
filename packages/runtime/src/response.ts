@@ -108,14 +108,30 @@ function hasWebBody(response: Response): boolean {
   return body === null || body instanceof ReadableStream || Object.prototype.toString.call(body) === "[object ReadableStream]"
 }
 
-function isAsyncIterable(value: unknown): value is AsyncIterable<Uint8Array> {
-  return typeof value === "object" && value !== null && Symbol.asyncIterator in value
+function isAsyncIterable(value: unknown): value is AsyncIterable<Uint8Array | string> {
+  return typeof value === "object" && value !== null && Symbol.asyncIterator in value && typeof value[Symbol.asyncIterator] === "function"
+}
+
+function webBodyFromIterable(body: AsyncIterable<Uint8Array | string>): ReadableStream<Uint8Array> {
+  const iterator = body[Symbol.asyncIterator]()
+  const encoder = new TextEncoder()
+  return new ReadableStream({
+    async pull(controller) {
+      const chunk = await iterator.next()
+      if (chunk.done) controller.close()
+      else controller.enqueue(typeof chunk.value === "string" ? encoder.encode(chunk.value) : chunk.value)
+    },
+    async cancel(reason) {
+      if ("destroy" in body && typeof body.destroy === "function") body.destroy()
+      await iterator.return?.(reason)
+    },
+  }, { highWaterMark: 0 })
 }
 
 function copyResponseWithNodeStreamBody(response: Response): Response {
   const body: unknown = response.body
   const nullBody = response.status === 204 || response.status === 205 || response.status === 304
-  return new Response(!nullBody && isAsyncIterable(body) ? ReadableStream.from(body) : null, {
+  return new Response(!nullBody && isAsyncIterable(body) ? webBodyFromIterable(body) : null, {
     status: response.status,
     statusText: response.statusText,
     headers: response.headers,

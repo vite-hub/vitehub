@@ -231,10 +231,11 @@ describe("durable Response representation", () => {
 
 describe("toResponse with a Response from another Fetch implementation", () => {
   it("copies a node-fetch style Response with a Node stream body into a native Response", async () => {
-    const nodeFetchStandIn = { [Symbol.toStringTag]: "Response", status: 201, statusText: "Created", headers: new Headers({ "x-job": "1" }), body: Readable.from([NodeBuffer.from("do"), NodeBuffer.from("ne")]) }
+    const nodeFetchStandIn = { [Symbol.toStringTag]: "Response", status: 201, statusText: "Created", headers: new Headers({ "x-job": "1" }), body: Readable.from([NodeBuffer.from("do"), "ne"]) }
     const response = toResponse(nodeFetchStandIn)
     expect(response).toBeInstanceOf(Response)
     expect(response.status).toBe(201)
+    expect(response.statusText).toBe("Created")
     expect(response.headers.get("x-job")).toBe("1")
     await expect(response.text()).resolves.toBe("done")
   })

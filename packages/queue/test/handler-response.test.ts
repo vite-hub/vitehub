@@ -27,6 +27,8 @@ it("completes a 200 Response from another Fetch implementation with a Web stream
 })
 
 it("completes a 200 node-fetch style Response with a Node stream body", () => {
-  const nodeFetchStandIn = { [Symbol.toStringTag]: "Response", status: 200, statusText: "OK", headers: new Headers(), body: Readable.from([Buffer.from("done")]) }
+  const body = Readable.from([Buffer.from("done")])
+  const nodeFetchStandIn = { [Symbol.toStringTag]: "Response", status: 200, statusText: "OK", headers: new Headers(), body }
   expect(() => checkQueueHandlerResponse(nodeFetchStandIn)).not.toThrow()
+  expect(body.destroyed).toBe(true)
 })
