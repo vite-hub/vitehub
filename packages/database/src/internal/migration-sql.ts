@@ -562,9 +562,7 @@ function trackNewTables(statement: string, tables: NewTables) {
     if (unqualified(table) && tables.searchPathChanged) return
     if (!tables.fedByTrigger.has(table)) noOlderRows.add(table)
   }
-  // The name is free after a drop or a rename. An unqualified PostgreSQL name can then mean an older table in a later
-  // schema of the search path.
-  const release = (table: string) => {
+  const releaseDroppedOrRenamedName = (table: string) => {
     forgetUnqualifiedAlias(table)
     if (unqualified(table)) noOlderRows.delete(table)
     else add(table)
@@ -608,13 +606,13 @@ function trackNewTables(statement: string, tables: NewTables) {
     forgetUnqualifiedAlias(to)
     if (noOlderRows.has(from)) add(to)
     else forget(to)
-    release(from)
+    releaseDroppedOrRenamedName(from)
     renameReferences(from, to, tables)
     if (tables.deleteOrUpdateTriggers.has(referenceKey(from, tables))) tables.deleteOrUpdateTriggers.add(referenceKey(to, tables))
     return
   }
   if ((match = statement.match(dropTable))) {
-    for (const [name] of match[1]!.matchAll(new RegExp(qualifiedName, "g"))) release(tableKey(name))
+    for (const [name] of match[1]!.matchAll(new RegExp(qualifiedName, "g"))) releaseDroppedOrRenamedName(tableKey(name))
     return
   }
   if ((match = statement.match(writeInto))) {
