@@ -410,6 +410,17 @@ describe("Console MCP client", () => {
 
   describe("with two Console instances on one database", () => {
     type ConsoleMcpModule = typeof import("../src/mcp-client.ts")
+
+    async function signInForRace(scope: ConsoleMcpScope): Promise<string> {
+      const started = valueOf(await call(scope, "mcp-client.connect", { server: `${origin}/mcp` }))
+      grants.set("code-4", "Lucía")
+      const state = new URL(String(started.authorizationUrl)).searchParams.get("state")
+      const finished = valueOf(await call(scope, "mcp-client.complete", { code: "code-4", state }))
+      const id: unknown = Object(finished.connection).id
+      if (typeof id !== "string") throw new Error("The sign-in reply did not include a connection ID.")
+      return id
+    }
+
     interface Race {
       otherRunsWhenFirstInstance: "reads" | "saves"
       accessTokenExpires: "after" | "before"
@@ -441,9 +452,7 @@ describe("Console MCP client", () => {
       requireOAuth = true
       rotateRefreshTokens = true
       const { client, db } = await database()
-      const started = valueOf(await call(scopeOf(db), "mcp-client.connect", { server: `${origin}/mcp` }))
-      grants.set("code-4", "Lucía")
-      const id = String(valueOf(await call(scopeOf(db), "mcp-client.complete", { code: "code-4", state: new URL(String(started.authorizationUrl)).searchParams.get("state") })).id)
+      const id = await signInForRace(scopeOf(db))
       vi.resetModules()
       const other: ConsoleMcpModule = await import("../src/mcp-client.ts")
       const expire = () => grants.delete("token-Lucía-1")
@@ -485,9 +494,7 @@ describe("Console MCP client", () => {
       requireOAuth = true
       rotateRefreshTokens = true
       const { db } = await database()
-      const started = valueOf(await call(scopeOf(db), "mcp-client.connect", { server: `${origin}/mcp` }))
-      grants.set("code-4", "Lucía")
-      const id = String(valueOf(await call(scopeOf(db), "mcp-client.complete", { code: "code-4", state: new URL(String(started.authorizationUrl)).searchParams.get("state") })).id)
+      const id = await signInForRace(scopeOf(db))
       grants.delete("token-Lucía-1")
       const records = databaseConsoleMcpRecords(db, secret)
       const other = databaseConsoleMcpRecords(db, secret)
@@ -509,9 +516,7 @@ describe("Console MCP client", () => {
     })
 
     async function signedInRace(db: Awaited<ReturnType<typeof database>>["db"]) {
-      const started = valueOf(await call(scopeOf(db), "mcp-client.connect", { server: `${origin}/mcp` }))
-      grants.set("code-4", "Lucía")
-      const id = String(valueOf(await call(scopeOf(db), "mcp-client.complete", { code: "code-4", state: new URL(String(started.authorizationUrl)).searchParams.get("state") })).id)
+      const id = await signInForRace(scopeOf(db))
       grants.delete("token-Lucía-1")
       vi.resetModules()
       const other: ConsoleMcpModule = await import("../src/mcp-client.ts")
