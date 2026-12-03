@@ -4387,6 +4387,8 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     )
   })
 
+  const serverImportTypes = { path: expect.stringMatching(/\.nuxt\/types\/server-imports\.d\.ts$/) }
+
   it("adds scoped Workers types to the app and full Workers types to Nitro", async () => {
     const { nuxt, runPrepareTypesHook } = createNuxt()
 
@@ -4398,7 +4400,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const appConfig = { compilerOptions: { paths: { "cloudflare:workers": [appTypes] } } }
     expect(runPrepareTypesHook()).toEqual({
       references: [{ path: appTypes }],
-      sharedReferences: [{ path: appTypes }],
+      sharedReferences: [serverImportTypes, { path: appTypes }],
       serverReferences: [{ path: expect.stringMatching(/cloudflare-types\.d\.ts$/) }],
       tsConfig: appConfig,
       sharedTsConfig: appConfig,
@@ -4417,19 +4419,19 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       await viteHubNuxtModule({ host: "cloudflare" }, nuxt)
 
       const workers = { path: expect.stringMatching(/cloudflare-workers\.d\.ts$/) }
-      expect(runPrepareTypesHook()).toEqual({ references: [workers], sharedReferences: [workers], serverReferences: [workers], tsConfig: {}, sharedTsConfig: {} })
+      expect(runPrepareTypesHook()).toEqual({ references: [workers], sharedReferences: [serverImportTypes, workers], serverReferences: [workers], tsConfig: {}, sharedTsConfig: {} })
     }
     finally {
       vi.mocked(isPackageInstalled).mockImplementation(installed)
     }
   })
 
-  it("adds no Workers types on another host", async () => {
+  it("adds no Workers types on another host, and gives the shared project the Nitro auto-import declarations", async () => {
     const { nuxt, runPrepareTypesHook } = createNuxt()
 
     await viteHubNuxtModule({ host: "node" }, nuxt)
 
-    expect(runPrepareTypesHook()).toEqual({ references: [], sharedReferences: [], serverReferences: [], tsConfig: {}, sharedTsConfig: {} })
+    expect(runPrepareTypesHook()).toEqual({ references: [], sharedReferences: [serverImportTypes], serverReferences: [], tsConfig: {}, sharedTsConfig: {} })
   })
 
   it.each([

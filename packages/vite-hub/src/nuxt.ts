@@ -1210,8 +1210,12 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const generatedData = secondaryProjectRoots
     .map(root => relative(nuxt.options.buildDir, join(root, ".vitehub/data/**/*.d.ts")))
   addTypeScriptDefaults(nuxt.options, generatedTypes, generatedData)
-  // Code under shared/ can type-import server files, such as server/auth.ts, which use the generated declarations.
+  // The generated declarations load server files, such as server/auth.ts, into the shared project, which Nuxt gives no Nitro auto-imports.
   addTypeScriptDefaults(nuxt.options, generatedTypes, generatedData, "sharedTsConfig")
+  const serverImportTypes = { path: join(nuxt.options.buildDir, "types/server-imports.d.ts") }
+  nuxt.hook?.("prepare:types", ({ sharedReferences }) => {
+    sharedReferences?.push(serverImportTypes)
+  })
   addTypeScriptDefaults((nuxt.options.nitro ??= {}), generatedTypes, generatedData)
   // Nuxt excludes `node_modules`, so it drops these declarations from `include` in an installed app.
   // A `/// <reference>` in the declaration files that Nuxt writes loads them anyway.
