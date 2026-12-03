@@ -110,6 +110,21 @@ function storedOff(key: string): boolean {
   catch { return false }
 }
 
+function startedScripts(key: string): string[] {
+  try {
+    const scripts: unknown = JSON.parse(localStorage.getItem(key) ?? "[]")
+    return Array.isArray(scripts) ? scripts.filter(script => typeof script === "string") : []
+  }
+  catch {
+    return []
+  }
+}
+
+function rememberStartedScripts(key: string, tools: readonly ViteHubPageToolInfo[]): void {
+  try { localStorage.setItem(key, JSON.stringify(tools.filter(tool => !tool.lazy).map(tool => tool.script))) }
+  catch {}
+}
+
 function rememberOff(key: string, off: boolean): void {
   try {
     if (off) localStorage.setItem(key, "1")
@@ -384,15 +399,18 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
     crowded = pageControlAtPillPlace()
   }
   const load = options.load ?? ((script: string) => import(/* @vite-ignore */ script))
+  const scriptsKey = `vitehub-tools-scripts:${sessionRoute}`
   let session: ViteHubPageSession
   try {
     if (given) session = await given()
     else {
+      if (!storedOff(controls.off)) for (const script of startedScripts(scriptsKey)) load(script).catch(() => undefined)
       const sessionUrl = new URL(sessionRoute, location.href)
       sessionUrl.searchParams.set("page", location.pathname)
       const response = await fetch(sessionUrl.origin === location.origin ? `${sessionUrl.pathname}${sessionUrl.search}` : sessionUrl.href, { credentials: "same-origin", headers: { accept: "application/json" } })
       if (!response.ok) return []
       session = readViteHubPageSession(await response.json())
+      rememberStartedScripts(scriptsKey, session.tools)
     }
   }
   catch {

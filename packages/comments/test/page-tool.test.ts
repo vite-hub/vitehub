@@ -91,7 +91,8 @@ describe("the Comments page tool", () => {
     expect(document.querySelector("vitehub-comments")).toBeNull()
     if (stage === "session") {
       expect(bar.hidden).toBe(true)
-      expect(request.mock.calls.some(([path]) => path.startsWith("/_vitehub/comments/threads"))).toBe(false)
+      const threads = request.mock.calls.filter(([path]) => path.startsWith("/_vitehub/comments/threads")) as unknown as [string, RequestInit | undefined][]
+      expect(threads.every(([, init]) => init?.signal?.aborted)).toBe(true)
     }
   })
 

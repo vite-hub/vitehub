@@ -129,6 +129,24 @@ describe("loadViteHubPageTools", () => {
     expect(started.map(context => [context.tool.id, context.open, context.signal.aborted])).toEqual([["comments", false, false]])
   })
 
+  it("imports the tools that started on the last load while it asks the session route", async () => {
+    page("/pricing")
+    session({ tools: [comments, { ...consoleTool, lazy: true }] })
+    await loadViteHubPageTools({ load: modules().load })
+    stopViteHubPageTools()
+    for (const element of document.querySelectorAll("vitehub-pill, vitehub-window")) element.remove()
+
+    const answer = Promise.withResolvers<Response>()
+    vi.stubGlobal("fetch", vi.fn(() => answer.promise))
+    const { load, started } = modules()
+    const loading = loadViteHubPageTools({ load })
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    expect(load.mock.calls).toEqual([["/comments.js"]])
+    answer.resolve(Response.json({ tools: [comments] }))
+    await expect(loading).resolves.toEqual([comments])
+    expect(started.map(context => context.tool.id)).toEqual(["comments"])
+  })
+
   it("asks the session route below the app base of the loader", async () => {
     expect(viteHubPageSessionUrl("http://site.test/portal/_vitehub/page/assets/loader.js?v=9")).toBe("/portal/_vitehub/page/tools")
     expect(viteHubPageSessionUrl("http://site.test/_vitehub/page/assets/loader.js?v=9")).toBe("/_vitehub/page/tools")

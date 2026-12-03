@@ -6,8 +6,8 @@ import { createCommentsRestRequest, createRestTransport } from "../rest-transpor
 
 import type { CommentsAgentAccess } from "../agent-prompt.ts"
 
-import type { CommentsRestAnswer, RestTransport } from "../rest-transport.ts"
-import type { CommentsGitHubAccess, CommentSubject, CommentUser } from "../types.ts"
+import type { CommentsRestAnswer, RestCommentThread, RestTransport } from "../rest-transport.ts"
+import type { CommentListQuery, CommentsGitHubAccess, CommentSubject, CommentUser } from "../types.ts"
 
 export interface CommentsSession {
   user: CommentUser | null
@@ -117,9 +117,22 @@ export function onOverlayBackendChange(listener: () => void): () => void {
 
 const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) })
 
+const firstListPageSize = 200
+
+/** The first page of a page's threads, which the overlay asks for next to `/session`. */
+export type PageThreads = Promise<CommentsRestAnswer<RestCommentThread[]>>
+
+function pageThreads(page: string, signal: AbortSignal): PageThreads | undefined {
+  if (backend) return undefined
+  const answer = send<RestCommentThread[]>(`/threads?page=${encodeURIComponent(page)}&limit=${firstListPageSize}`, { signal })
+  answer.catch(() => undefined)
+  return answer
+}
+
 /** The routes that are not comment threads: who the person is on a page, and the Content fields of inline edits. */
 export const api = {
   session: (page: string) => backend ? backend.session(page) : call<CommentsSession>(`/session?page=${encodeURIComponent(page)}`),
+  pageThreads,
   field: (field: string, page: string) => call<CommentsField>(`/fields?page=${encodeURIComponent(page)}&field=${encodeURIComponent(field)}`),
   saveField: (input: { field: string, value: string, ifDigest: string }, page: string) => call<{ field: string, value: string, digest: string }>(`/fields?page=${encodeURIComponent(page)}`, post(input)),
 }
@@ -129,6 +142,13 @@ export interface OverlayTransportOptions {
   onPeople: (people: readonly CommentUser[]) => void
   /** After each change, so the other people on the page read the threads again. */
   onChange: () => void
+  /** The threads of `subject` that the overlay asked for next to `/session`. They answer the first list of that subject. */
+  pageThreads?: { subject: CommentSubject, answer: PageThreads }
+}
+
+function isFirstList(query: CommentListQuery, subject: CommentSubject): boolean {
+  const { subject: listed, limit, ...rest } = query
+  return Object.keys(rest).length === 0 && limit === firstListPageSize && listed?.kind === subject.kind && listed.id === subject.id
 }
 
 /**
@@ -139,6 +159,15 @@ export interface OverlayTransportOptions {
 export function createOverlayTransport(options: OverlayTransportOptions): RestTransport {
   const onAnswer = (answer: CommentsRestAnswer<unknown>) => answer.people.length && options.onPeople(answer.people)
   const rest = backend ? backend.transport(onAnswer) : createRestTransport({ base: route.slice(0, -commentsRoute.length), guest: readCommentsGuest, onAnswer })
+  let pageThreads = options.pageThreads
+  const list: RestTransport["list"] = async (query) => {
+    const asked = pageThreads
+    pageThreads = undefined
+    const answer = asked && isFirstList(query, asked.subject) ? await asked.answer.catch(() => undefined) : undefined
+    if (!answer) return await rest.list(query)
+    onAnswer(answer)
+    return answer.data
+  }
   const changed = <A extends unknown[], T>(run: (...input: A) => Promise<T>) => async (...input: A): Promise<T> => {
     const value = await run(...input)
     options.onChange()
@@ -146,6 +175,7 @@ export function createOverlayTransport(options: OverlayTransportOptions): RestTr
   }
   return {
     ...rest,
+    list,
     create: changed(rest.create),
     reply: changed(rest.reply),
     edit: changed(rest.edit),
