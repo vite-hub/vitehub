@@ -43,6 +43,53 @@ describe("Schedule occurrence claims", () => {
     expect((await leases.get("vitehub:schedule/schedule/occurrence"))[1]).toBeNull()
   })
 
+  it("renews the claim while it reads the done marker", async () => {
+    vi.useFakeTimers()
+    const leases = createMemoryLeaseStore()
+    const get = leases.get.bind(leases)
+    vi.spyOn(leases, "get").mockImplementationOnce(async (key) => {
+      await new Promise(resolve => setTimeout(resolve, 250))
+      return get(key)
+    })
+    let finish!: () => void
+    const first = claims(leases).run("occurrence", async (markFinal) => {
+      markFinal()
+      await new Promise<void>(resolve => { finish = resolve })
+    })
+    await vi.advanceTimersByTimeAsync(320)
+    const second = vi.fn()
+    expect(await claims(leases).run("occurrence", second)).toBe("held")
+    expect(second).not.toHaveBeenCalled()
+    finish()
+    expect(await first).toBe("ran")
+  })
+
+  it("does not run an occurrence after the window of its done marker", async () => {
+    vi.useFakeTimers({ now: 10_000 })
+    const run = vi.fn()
+    expect(await claims(createMemoryLeaseStore()).run("occurrence", run, { scheduledAt: new Date(8000) })).toBe("late")
+    expect(await claims(createMemoryLeaseStore()).run("occurrence", run, { scheduledAt: new Date(8001) })).toBe("ran")
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it("renews the claim until the done marker is saved", async () => {
+    vi.useFakeTimers()
+    const leases = createMemoryLeaseStore()
+    const acquire = leases.acquire.bind(leases)
+    vi.spyOn(leases, "acquire").mockImplementation(async (key, options) => {
+      if (key.endsWith("/done")) await new Promise(resolve => setTimeout(resolve, 350))
+      return acquire(key, options)
+    })
+    const first = claims(leases).run("occurrence", async (markFinal) => { markFinal() })
+    await vi.advanceTimersByTimeAsync(320)
+    const second = vi.fn()
+    expect(await claims(leases).run("occurrence", second)).toBe("held")
+    expect(second).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(30)
+    expect(await first).toBe("ran")
+    expect(await claims(leases).run("occurrence", second)).toBe("done")
+  })
+
   it("ignores a renewal result after the run has ended", async () => {
     vi.useFakeTimers()
     const leases = createMemoryLeaseStore()
