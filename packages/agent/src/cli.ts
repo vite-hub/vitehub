@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
@@ -172,10 +173,6 @@ function writeDevUsage(context: AgentCliContext): void {
     "  -h, --help        Show this help.",
     "",
   ].join("\n"))
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value)
 }
 
 function formatDevPayload(value: unknown): string | undefined {
