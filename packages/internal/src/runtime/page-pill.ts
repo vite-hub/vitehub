@@ -61,9 +61,6 @@ function between(from: ClipPoints, to: ClipPoints, amount: number): string {
 }
 /** The ViteHub mark, a hexagon with soft corners, in a 20 by 18 box. */
 export const viteHubPageMarkPath = "M19.734 8.156 15.576.844A1.66 1.66 0 0 0 14.135 0H5.819C5.226 0 4.677.32 4.38.844L.222 8.156a1.71 1.71 0 0 0 0 1.688l4.158 7.312c.297.523.846.844 1.439.844h8.316c.593 0 1.142-.32 1.438-.844l4.158-7.312c.3-.523.3-1.165.003-1.688Z"
-const markImage = (paint: string) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 18"><path d="${viteHubPageMarkPath}" ${paint}/></svg>`)}") center/var(--vitehub-hex-w) var(--vitehub-hex-h) no-repeat`
-const hexagonRing = markImage(`fill="none" stroke="#9e9e9e" stroke-width="2" vector-effect="non-scaling-stroke"`)
-const hexagonMask = markImage("")
 const pillBar = polygon(barPoints)
 const pillHexagon = polygon(hexagonPoints)
 const pillMarkBox = polygon(markBoxPoints)
@@ -88,8 +85,12 @@ export const viteHubPagePillStyles: string = `:host{all:initial;position:fixed;z
 div{position:relative;box-sizing:border-box;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);overflow:auto;scrollbar-width:none;display:flex;flex-direction:var(--vitehub-pill-flow);align-items:center;gap:8px;padding:4px;border:1px solid var(--vitehub-pill-line);border-radius:12px;background:rgb(17 17 17/92%);pointer-events:auto;clip-path:${pillBar};transition:background-color 150ms ease-out}
 :host(:is([edge=left],[edge=right])) div{display:grid;grid-template-columns:auto 1fr;align-items:stretch;gap:8px 2px}
 :host([collapsed]) div{clip-path:${pillHexagon};background-color:rgb(32 32 32/94%)}
-:host([collapsed]:not([folding],[fold=mark])) div{clip-path:${pillMarkBox};mask:${hexagonMask};background:${hexagonRing},rgb(32 32 32/94%)}
 @media(hover:hover){:host([collapsed]) div:hover{background-color:rgb(52 52 52/94%)}}
+:host([collapsed]:not([folding],[fold=mark])) div{clip-path:${pillMarkBox};background-color:transparent;border-color:transparent}
+.pill-hexagon{display:none;position:absolute;left:50%;top:50%;translate:-50% -50%;width:var(--vitehub-hex-w);height:var(--vitehub-hex-h);pointer-events:none;fill:rgb(32 32 32/94%)}
+.pill-hexagon path{clip-path:path("${viteHubPageMarkPath}");stroke:#9e9e9e}
+:host([collapsed]:not([folding],[fold=mark])) .pill-hexagon{display:block}
+@media(hover:hover){div:hover>.pill-hexagon{fill:rgb(52 52 52/94%)}}
 :host([dragging]) div{transition:none}
 ::slotted(*){flex-shrink:0;display:flex;flex-direction:var(--vitehub-pill-flow);align-items:center;gap:2px;transition:var(--vitehub-pill-fade)}
 :host(:is([edge=left],[edge=right])) ::slotted(*){grid-column:1/-1;align-items:stretch}
@@ -140,6 +141,14 @@ export function viteHubPageSvgIcon(viewBox: string, path: string, attributes: Re
   const shape = document.createElementNS("http://www.w3.org/2000/svg", "path")
   shape.setAttribute("d", path)
   svg.append(shape)
+  return svg
+}
+
+function createPillHexagon(): SVGSVGElement {
+  const svg = viteHubPageSvgIcon("0 0 20 18", viteHubPageMarkPath, { class: "pill-hexagon" })
+  const path = svg.querySelector("path")!
+  path.setAttribute("stroke-width", "2")
+  path.setAttribute("vector-effect", "non-scaling-stroke")
   return svg
 }
 
@@ -405,6 +414,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   const toolbar = document.createElement("div")
   toolbar.setAttribute("role", "toolbar")
   toolbar.setAttribute("aria-label", options.label)
+  if (options.fold !== "mark") toolbar.append(createPillHexagon())
   // The mark collapses the pill to itself. The tools keep running: their windows, pins, and modes stay.
   const mark = document.createElement("button")
   mark.className = "mark"
