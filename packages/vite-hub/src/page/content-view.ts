@@ -1,9 +1,8 @@
 import { contentPreviewFrameParameter, contentPreviewPublishedParameter } from "@vite-hub/content/client"
-import { viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-shared"
+import { contentPageToolId, viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-shared"
 import { hostedConsoleUrl } from "@vite-hub/runtime"
 
 import { consoleDocumentPath } from "./console-link.ts"
-import { contentPageToolId } from "./content-tool-id.ts"
 
 /** What a page shows: the stored draft of its document, or the published version that guests see. */
 export type ContentPageView = "draft" | "published"

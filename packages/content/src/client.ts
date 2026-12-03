@@ -18,3 +18,4 @@ export type {
 export { contentField, contentFieldAttribute, formatContentField, parseContentField } from "./field.ts"
 export type { ContentFieldAddress } from "./field.ts"
 export { contentPreviewErrorName, contentPreviewFrameParameter, contentPreviewPublishedParameter } from "./preview-parameters.ts"
+export { contentDraftShareUrl } from "./share-link.ts"
