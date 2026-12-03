@@ -303,11 +303,23 @@ interface PendingHandoff {
   current?: ViteHubPageSessionHandoff
 }
 
-const sharedCacheHeaders = ["cdn-cache-control", "cloudflare-cdn-cache-control", "surrogate-control"]
+const sharedCacheHeader = /^(?:(?:[a-z0-9-]+-)?cdn-cache-control|surrogate-control)$/
 
-function sharedCacheMayStore(response: Response): boolean {
+const sharedCacheRules = ["isr", "swr", "cache", "prerender"]
+
+function sharedCacheMayStore(request: Request, response: Response): boolean {
   const control = response.headers.get("cache-control")?.toLowerCase() ?? ""
-  return /(?:^|[\s,])(?:public|s-maxage)(?:[\s,=]|$)/.test(control) || sharedCacheHeaders.some(name => response.headers.has(name))
+  if (/(?:^|[\s,])(?:public|s-maxage)(?:[\s,=]|$)/.test(control)) return true
+  for (const [name] of response.headers) if (sharedCacheHeader.test(name)) return true
+  const context: unknown = Reflect.get(request, "context")
+  if (context === null || typeof context !== "object" || !Reflect.get(context, "nitro")) return true
+  const rules: unknown = Reflect.get(context, "routeRules")
+  if (rules === undefined) return false
+  if (rules === null || typeof rules !== "object") return true
+  return sharedCacheRules.some((name) => {
+    const rule: unknown = Reflect.get(rules, name)
+    return rule !== undefined && rule !== null && rule !== false
+  })
 }
 
 function acceptsHtml(request: Request): boolean {
@@ -324,8 +336,10 @@ function mayHandOffSession(request: Request): boolean {
     && (request.headers.has("cookie") || request.headers.has("authorization"))
 }
 
-function sessionRequestFor(request: Request, base: string): Request {
+function sessionRequestFor(request: Request, base: string): Request | undefined {
   const url = new URL(request.url)
+  const forwarded = request.headers.get("x-forwarded-proto")?.split(",", 1)[0]?.trim().toLowerCase()
+  if (forwarded && `${forwarded}:` !== url.protocol) return undefined
   const target = new URL(`${base}${viteHubPageSessionPath}`, url)
   target.searchParams.set("page", url.pathname)
   const headers = new Headers(request.headers)
@@ -339,23 +353,34 @@ function sessionRequestFor(request: Request, base: string): Request {
   if (runtime !== null && typeof runtime === "object") {
     Reflect.set(inner, "runtime", Object.fromEntries(Object.entries(runtime).filter(([key]) => key !== "node")))
   }
-  for (const field of ["ip", "waitUntil"]) {
+  for (const field of ["ip", "waitUntil", "cf"]) {
     const value: unknown = Reflect.get(request, field)
-    if (value !== undefined) Reflect.set(inner, field, value)
+    if (value === undefined) continue
+    try { Object.defineProperty(inner, field, { configurable: true, enumerable: true, value }) }
+    catch {}
+    if (Reflect.get(inner, field) !== value) return undefined
   }
   setApplicationRequestOrigin(inner, applicationRequestOrigin(request))
   return inner
 }
 
-function startHandoff(send: (request: Request) => Promise<unknown>, request: Request, base: string): PendingHandoff {
+function wholeSession(nitroApp: object, session: ViteHubPageSession): boolean {
+  const registered = state().tools.get(nitroApp)?.size ?? 0
+  return registered > 0 && session.tools.length === registered && (!state().accounts?.get(nitroApp) || session.account !== undefined)
+}
+
+function startHandoff(nitroApp: object, send: (request: Request) => Promise<unknown>, request: Request, base: string): PendingHandoff | undefined {
+  const inner = sessionRequestFor(request, base)
+  if (!inner) return undefined
   const pending: PendingHandoff = {}
   const route = `${base}${viteHubPageSessionPath}`
+  const page = new URL(request.url).pathname
   void (async () => {
     try {
-      const response = await send(sessionRequestFor(request, base))
+      const response = await send(inner)
       if (!(response instanceof Response) || !response.ok) return
       const session = readViteHubPageSession(await response.json())
-      if (session.tools.length > 0) pending.current = { route, page: new URL(request.url).pathname, session }
+      if (wholeSession(nitroApp, session)) pending.current = { route, page, session }
     }
     catch {}
   })()
@@ -476,6 +501,16 @@ export interface ViteHubPageToolsInstallOptions {
  * It wraps `nitroApp.fetch`, the Web entry that every preset and the prerenderer call. The tag uses `options.base`.
  * It binds each request to the app in Nitro's `request` hook too, since another wrapper of `fetch` may pass a copy of
  * the request inward, such as the `security` policy of `vite-hub` on Node.js.
+ *
+ * For a navigation with credentials, it asks the session route itself, from the navigation as it came in, and puts a
+ * whole answer (every tool allowed, the account when the app reads one) in the page. A page that a shared cache may
+ * store gets none: its headers say so (`public`, `s-maxage`, `Surrogate-Control`, any `*CDN-Cache-Control`), or the
+ * route rules that Nitro set on `request.context` have `isr`, `swr`, `cache` or `prerender`, which some presets turn
+ * into CDN headers after this point. A request without Nitro's `context.nitro`, such as a copy that another wrapper
+ * passed inward, has unknown rules and gets none. The server's request keeps the credentials and the host's request
+ * context (`runtime` without the Node.js request, `ip`, `waitUntil`, Cloudflare's `cf`). Any other input can only deny a
+ * tool or hide the account, and a proxy scheme that differs from the URL is left to the loader, since a `trustProxy`
+ * hook changes the URL of a real Node.js request and not of a copy.
  */
 export function installViteHubPageTools(nitroApp: unknown, options: ViteHubPageToolsInstallOptions = {}): void {
   if (nitroApp === null || typeof nitroApp !== "object") return
@@ -504,18 +539,18 @@ export function installViteHubPageTools(nitroApp: unknown, options: ViteHubPageT
       const conditional = request instanceof Request && hasPageConditions(request)
       const handing = request instanceof Request && mayHandOffSession(request)
       const early = conditional || handing ? pageAddition(nitroApp, request, base) : undefined
-      if (early && revalidatesPage(request)) request = withoutPageConditions(request)
-      const pending = handing && early === "loader" ? startHandoff(async (inner: Request): Promise<unknown> => {
+      const pending = handing && early === "loader" ? startHandoff(nitroApp, async (inner: Request): Promise<unknown> => {
         state().apps.set(inner, nitroApp)
         return await Reflect.apply(fetch, nitroApp, [inner])
       }, request, base) : undefined
+      if (early && revalidatesPage(request)) request = withoutPageConditions(request)
       // Nitro 3 preserves the Web request as event.req. Each request carries its own app binding.
       if (request instanceof Request) state().apps.set(request, nitroApp)
       const response: unknown = await Reflect.apply(fetch, nitroApp, [request, ...rest])
       if (!(response instanceof Response) || !(request instanceof Request) || !isHtmlPage(response)) return response
       const addition = conditional || handing ? early : pageAddition(nitroApp, request, base)
       if (addition === "loader") {
-        const handoff = pending && !sharedCacheMayStore(response) ? pending : undefined
+        const handoff = pending && !sharedCacheMayStore(request, response) ? pending : undefined
         const late = handoff && ((nonce: string | undefined) => handoff.current ? handoffMarkup(handoff.current, nonce) : "")
         return transformPage(response, () => loaderTag(base, scriptNonce(response.headers)), true, late)
       }
