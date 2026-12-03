@@ -468,7 +468,7 @@ describe("the session in the page", () => {
   const lazyConsole: ViteHubPageTool = { ...pill, allowed: async ({ request }) => request.headers.get("cookie")?.includes("person=ada") ? "lazy" : false }
   const policy = "script-src 'strict-dynamic' 'nonce-n1'"
 
-  function sessionApp(options: { render?: number, headers?: Record<string, string>, rules?: Record<string, unknown>, tools?: ViteHubPageTool[], copy?: boolean, answer?: (request: Request) => Promise<Response> } = {}) {
+  function sessionApp(options: { render?: number, headers?: Record<string, string>, rules?: Record<string, unknown>, tools?: ViteHubPageTool[], copy?: boolean, handoff?: boolean, answer?: (request: Request) => Promise<Response> } = {}) {
     const app = {
       asked: [] as Request[],
       async fetch(request: Request): Promise<Response> {
@@ -484,6 +484,7 @@ describe("the session in the page", () => {
     }
     for (const tool of options.tools ?? [comments, lazyConsole]) registerViteHubPageTool(app, tool)
     installViteHubPageTools(app)
+    if (options.handoff !== false) installViteHubPageTools(app, { sessionHandoff: true })
     return app
   }
 
@@ -492,6 +493,19 @@ describe("the session in the page", () => {
   }
 
   const loader = loaderTag.replace(" data-vitehub", ' nonce="n1" data-vitehub')
+
+  it("keeps the browser request by default even if every tool would allow the navigation credentials", async () => {
+    const app = sessionApp({ handoff: false })
+    expect(await (await app.fetch(navigation("person=ada; vitehub-tools=1"))).text()).toBe(`<html><body>Page${loader}</body></html>`)
+    expect(app.asked).toHaveLength(0)
+  })
+
+  it("asks for the same explicit tool as the loader", async () => {
+    const app = sessionApp()
+    const html = await (await app.fetch(navigation("person=ada", "/pricing?vitehub=comments"))).text()
+    expect(app.asked[0]?.url).toBe("http://site.test/_vitehub/page/tools?page=%2Fpricing&open=comments")
+    expect(html).toContain('"open":"comments"')
+  })
 
   it("hands the allowed tools to the loader in an inline script with the page's nonce, and preloads only the eager ones", async () => {
     const app = sessionApp()
@@ -604,6 +618,7 @@ describe("the session in the page", () => {
     ["never answers", () => new Promise<Response>(() => {})],
     ["throws", async () => { throw new Error("down") }],
     ["answers 500", async () => Response.json({}, { status: 500 })],
+    ["answers 202", async () => Response.json({ tools: [comments, pill] }, { status: 202 })],
     ["answers no JSON", async () => new Response("<html>", { headers: { "content-type": "text/html" } })],
   ])("sends the whole page without the session when the session route %s", async (_case, answer) => {
     const app = sessionApp({ answer })

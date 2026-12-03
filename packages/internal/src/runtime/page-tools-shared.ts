@@ -75,7 +75,7 @@ export const viteHubPageSessionPath = "/_vitehub/page/tools"
  * The URL of the loader script, below the app base. Its version query changes when the loader changes, so caches keep
  * it 5 minutes.
  */
-export const viteHubPageToolsLoader = "/_vitehub/page/assets/loader.js?v=26"
+export const viteHubPageToolsLoader = "/_vitehub/page/assets/loader.js?v=28"
 
 /**
  * The buttons of the pill and of each tool's segment. The pill is always the dark review toolbar of Drop, so it reads
@@ -273,6 +273,7 @@ export interface ViteHubPageSessionHandoff {
   route: string
   /** The `?page=` of the answer: the path of the page. */
   page: string
+  open?: string
   session: ViteHubPageSession
 }
 

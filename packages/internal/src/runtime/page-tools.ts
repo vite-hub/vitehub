@@ -53,6 +53,7 @@ interface PageToolsState {
   siteVisitor?: ViteHubSiteVisitorReader
   // Optional: a copy of this module from an older release may have made the slot without it.
   accounts?: WeakMap<object, ViteHubPageAccountReader>
+  sessionHandoffs?: WeakSet<object>
 }
 
 /**
@@ -342,6 +343,8 @@ function sessionRequestFor(request: Request, base: string): Request | undefined 
   if (forwarded && `${forwarded}:` !== url.protocol) return undefined
   const target = new URL(`${base}${viteHubPageSessionPath}`, url)
   target.searchParams.set("page", url.pathname)
+  const activation = url.searchParams.get(viteHubPageToolsQuery)
+  if (activation) target.searchParams.set("open", activation)
   const headers = new Headers(request.headers)
   for (const name of [...pageConditions, "origin", "content-length", "content-type", "upgrade-insecure-requests", "sec-fetch-user"]) headers.delete(name)
   headers.set("accept", "application/json")
@@ -378,9 +381,10 @@ function startHandoff(nitroApp: object, send: (request: Request) => Promise<unkn
   void (async () => {
     try {
       const response = await send(inner)
-      if (!(response instanceof Response) || !response.ok) return
+      if (!(response instanceof Response) || response.status !== 200) return
       const session = readViteHubPageSession(await response.json())
-      if (wholeSession(nitroApp, session)) pending.current = { route, page, session }
+      const open = new URL(inner.url).searchParams.get("open")
+      if (wholeSession(nitroApp, session)) pending.current = { route, page, ...(open ? { open } : {}), session }
     }
     catch {}
   })()
@@ -489,6 +493,8 @@ export interface ViteHubPageToolsInstallOptions {
    * called for each request, so it can read the bindings of a Cloudflare Worker. Default: every origin.
    */
   origins?: readonly string[] | (() => readonly string[])
+  /** Opt in only when all page tools and the account reader see equivalent inputs on both requests and HTML stays private. */
+  sessionHandoff?: boolean
 }
 
 /**
@@ -502,14 +508,15 @@ export interface ViteHubPageToolsInstallOptions {
  * It binds each request to the app in Nitro's `request` hook too, since another wrapper of `fetch` may pass a copy of
  * the request inward, such as the `security` policy of `vite-hub` on Node.js.
  *
- * For a navigation with credentials, it asks the session route itself, from the navigation as it came in, and puts a
+ * With `sessionHandoff` enabled, it asks the session route beside the render for a navigation with credentials and puts a
  * whole answer (every tool allowed, the account when the app reads one) in the page. A page that a shared cache may
  * store gets none: its headers say so (`public`, `s-maxage`, `Surrogate-Control`, any `*CDN-Cache-Control`), or the
  * route rules that Nitro set on `request.context` have `isr`, `swr`, `cache` or `prerender`, which some presets turn
  * into CDN headers after this point. A request without Nitro's `context.nitro`, such as a copy that another wrapper
  * passed inward, has unknown rules and gets none. The server's request keeps the credentials and the host's request
- * context (`runtime` without the Node.js request, `ip`, `waitUntil`, Cloudflare's `cf`). Any other input can only deny a
- * tool or hide the account, and a proxy scheme that differs from the URL is left to the loader, since a `trustProxy`
+ * context (`runtime` without the Node.js request, `ip`, `waitUntil`, Cloudflare's `cf`). An app must not opt in if a
+ * browser-only input can change the session, or if a CDN can override the private cache policy. A proxy scheme that
+ * differs from the URL is left to the loader, since a `trustProxy`
  * hook changes the URL of a real Node.js request and not of a copy.
  */
 export function installViteHubPageTools(nitroApp: unknown, options: ViteHubPageToolsInstallOptions = {}): void {
@@ -517,6 +524,7 @@ export function installViteHubPageTools(nitroApp: unknown, options: ViteHubPageT
   const { installed, bases } = state()
   if (options.base !== undefined) bases.set(nitroApp, viteHubBasePath(options.base))
   if (options.origins !== undefined) (state().origins ??= new WeakMap()).set(nitroApp, options.origins)
+  if (options.sessionHandoff === true) (state().sessionHandoffs ??= new WeakSet()).add(nitroApp)
   if (installed.has(nitroApp)) return
   installed.add(nitroApp)
 
@@ -537,7 +545,7 @@ export function installViteHubPageTools(nitroApp: unknown, options: ViteHubPageT
       // request with validators is checked before the app answers. Any other request is checked only when the app
       // answers with an HTML page, so JSON and other responses skip parsing the request URL.
       const conditional = request instanceof Request && hasPageConditions(request)
-      const handing = request instanceof Request && mayHandOffSession(request)
+      const handing = state().sessionHandoffs?.has(nitroApp) === true && request instanceof Request && mayHandOffSession(request)
       const early = conditional || handing ? pageAddition(nitroApp, request, base) : undefined
       const pending = handing && early === "loader" ? startHandoff(nitroApp, async (inner: Request): Promise<unknown> => {
         state().apps.set(inner, nitroApp)
