@@ -60,7 +60,6 @@ it("delivers a Telegram update to the Agent and waits for its reply", async () =
         webhookSecret: "test-secret",
       }),
     },
-    // SAFETY: This object implements the AI SDK LanguageModelV3 methods that the Driver calls.
     driver: { model: replyModel(prompts) as never },
     hooks: {
       "agent:finish"(event) {
@@ -84,7 +83,6 @@ it("delivers a Telegram update to the Agent and waits for its reply", async () =
 it("returns the Channel's answer to a delivery that fails its check", async () => {
   const agent = defineAgent({
     channels: { telegram: telegram({ botToken: "test-token", mode: "webhook", webhookSecret: "test-secret" }) },
-    // SAFETY: The model is never called, because the Channel refuses the delivery first.
     driver: { model: replyModel([]) as never },
     runtime: false,
   })
