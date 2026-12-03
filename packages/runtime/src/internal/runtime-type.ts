@@ -48,9 +48,10 @@ export function isNativeError(value: unknown): value is Error {
   if (!isRuntimeObject(value)) return false
   try {
     const nativeIsError: unknown = Reflect.get(Error, "isError")
-    return typeof nativeIsError === "function"
-      ? nativeIsError(value) === true
-      : value instanceof Error || (!(Symbol.toStringTag in value) && Object.prototype.toString.call(value) === "[object Error]")
+    if (typeof nativeIsError === "function") return nativeIsError(value) === true
+    const nodeIsNativeError = globalThis.process?.getBuiltinModule?.("node:util")?.types?.isNativeError
+    if (nodeIsNativeError) return nodeIsNativeError(value)
+    return value instanceof Error || (!(Symbol.toStringTag in value) && Object.prototype.toString.call(value) === "[object Error]")
   }
   catch {
     return false

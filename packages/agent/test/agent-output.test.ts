@@ -613,12 +613,19 @@ describe("agent output helpers", () => {
     })
   })
 
+  it.each([[429, "429"], [0, "0"], [null, "null"], [undefined, ""], ["", ""]])("normalizes a native Error with message %s to %s", (message, text) => {
+    const error = Object.assign(new Error(), { message })
+    const event = toAgentStreamEvent({ error, type: "error" })
+    expect(event).toEqual({ error: text, type: "error" })
+    expect(Reflect.get(event!, agentStreamErrorSymbol)).toBe(error)
+  })
+
   it.each([undefined, null])("preserves genuine errors when Error.isError is %s", (isError) => {
     const errorConstructor = Error as ErrorConstructor & { isError?: unknown }
     const nativeIsError = errorConstructor.isError
     try {
       errorConstructor.isError = isError
-      for (const error of [new Error("boom"), Object.assign(new Error("tagged"), { [Symbol.toStringTag]: "ProviderError" }), new Error(), runInNewContext("new Error('boom')")]) {
+      for (const error of [new Error("boom"), Object.assign(new Error("tagged"), { [Symbol.toStringTag]: "ProviderError" }), new Error(), runInNewContext("new Error('boom')"), runInNewContext("Object.assign(new Error('tagged'), { [Symbol.toStringTag]: 'ProviderError' })")]) {
         const event = toAgentStreamEvent({ error, type: "error" })
         expect(event).toMatchObject({ error: error.message, type: "error" })
         expect(Reflect.get(event!, agentStreamErrorSymbol)).toBe(error)

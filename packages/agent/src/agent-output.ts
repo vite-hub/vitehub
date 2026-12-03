@@ -820,7 +820,7 @@ export function toAgentStreamEvent(
       ...(diagnostic ? { code: diagnostic.code } : {}),
       error: diagnostic
         ? `${diagnostic.why} ${diagnostic.fix}`
-        : nativeError?.message ?? safeStreamErrorString(error),
+        : safeStreamErrorString(error, nativeError),
       ...(typeof value.id === "string" ? { id: value.id } : {}),
       ...optionalMessageId(messageId),
       ...(value.recoverable === true ? { recoverable: true } : {}),
@@ -839,8 +839,12 @@ export function toAgentStreamEvent(
   return undefined
 }
 
-function safeStreamErrorString(error: unknown): string {
+function safeStreamErrorString(error: unknown, nativeError: Error | undefined): string {
   try {
+    if (nativeError) {
+      const message: unknown = nativeError.message
+      return message === undefined ? "" : String(message)
+    }
     const value = error || "Unknown error"
     return String(value)
   }
