@@ -144,6 +144,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   i18n: { ignoreDependencies: ["@diglot/cli"] },
   internal: {
     ignoreDependencies: [
+      "jiti",
       "rolldown",
       "sharp",
     ],
