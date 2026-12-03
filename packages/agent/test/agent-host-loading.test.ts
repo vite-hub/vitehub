@@ -28,7 +28,6 @@ it.each(["runAgentWithContext", "startAgentInvocation"] as const)("loads the col
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        // SAFETY: The fixture only uses the provider's Workflow run operation.
         createWorkflow: () => ({ start: providerRun }),
       }) as never,
     })

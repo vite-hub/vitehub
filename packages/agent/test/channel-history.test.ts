@@ -47,7 +47,6 @@ describe("Collection history Invocation joins", () => {
       method: "POST", body: JSON.stringify({ invocations: true }), headers: { "x-test-secret": "secret", "x-vitehub-channel-history": "1" },
     }), "productlane", { agentIdentity: { name: "discovered-file" } })
     expect(response.status).toBe(200)
-    // SAFETY: The response is produced by the real history handler under test.
     const body = await response.json() as { items: Array<{ invocations: Array<{ id: string }> }> }
     expect(body.items[0].invocations).toEqual([{ id: "m1", status: "completed", createdAt: timestamp, updatedAt: timestamp, dryRun: true, label: null,
       deliveries: [{ channel: expectedChannel, text: "Synthetic unformatted draft" }], text: "Synthetic final text" }])

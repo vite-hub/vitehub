@@ -12,7 +12,6 @@ describe("built-in Agent Driver selection", () => {
     expect(normalizeAgentDriver({ driver: codexDriver({ launch: { command: "codex", onExit } }) })).toMatchObject({
       launch: { command: "codex", onExit },
     });
-    // SAFETY: This fixture supplies an invalid callback to test runtime validation.
     expect(() => defineAgent({ driver: codexDriver({ launch: { command: "codex", onExit: "invalid" } } as never) })).toThrow("driver.launch.onExit");
   });
 
@@ -20,7 +19,6 @@ describe("built-in Agent Driver selection", () => {
     expect(normalizeAgentDriver({ driver: codexDriver({ requirements: ["git", "gh", "apply_patch"] }) })).toMatchObject({
       requirements: ["git", "gh", "apply_patch"],
     });
-    // SAFETY: This fixture supplies a shell expression to test runtime validation.
     expect(() => defineAgent({ driver: codexDriver({ requirements: ["git; rm -rf /"] }) } as never)).toThrow("driver.requirements");
     expect(normalizeAgentDriver({ driver: codexDriver({ launch: { command: "ssh", args: ["host", "codex"] }, requirements: [] }) })).toMatchObject({
       launch: { command: "ssh", args: ["host", "codex"] },
@@ -49,7 +47,6 @@ describe("built-in Agent Driver selection", () => {
   });
 
   it("normalizes the common retry setting into AI SDK call settings", () => {
-    // SAFETY: This test needs only the resolver's presence; provider execution is not invoked.
     expect(normalizeAgentDriver({
       driver: { maxRetries: 0, model: {} },
     } as never)).toMatchObject({
@@ -57,12 +54,10 @@ describe("built-in Agent Driver selection", () => {
       kind: "model",
     });
 
-    // SAFETY: This fixture deliberately violates the non-negative retry contract to verify runtime rejection.
     expect(() => normalizeAgentDriver({
       driver: { maxRetries: -1, model: {} },
     } as never)).toThrow("non-negative integer");
 
-    // SAFETY: This fixture deliberately supplies conflicting retry locations to verify runtime rejection.
     expect(() => normalizeAgentDriver({
       driver: {
         execution: { callSettings: { maxRetries: 1 } },
@@ -85,9 +80,7 @@ describe("built-in Agent Driver selection", () => {
     ["codex", "codexDriver"],
     ["claude-code", "claudeCodeDriver"],
   ])("rejects %s provider Drivers that do not come from the factory", (provider, factory) => {
-    // SAFETY: These fixtures deliberately supply the removed name and tagged object forms.
     expect(() => normalizeAgentDriver({ driver: provider } as never)).toThrow(`Use driver: ${factory}() from vite-hub/agent.`);
-    // SAFETY: See above.
     expect(() => normalizeAgentDriver({ driver: { kind: provider } } as never)).toThrow(`must come from ${factory}()`);
   });
 
@@ -154,14 +147,12 @@ describe("built-in Agent Driver selection", () => {
 
   it("rejects Codex-only options on Claude Code and conflicting Codex Home inputs", () => {
     expect(() => defineAgent({
-      // SAFETY: This fixture deliberately supplies a Codex-only option to Claude Code.
       driver: claudeCodeDriver({ credentials: () => "{}" } as never),
     })).toThrow("does not support Codex option: credentials")
     expect(() => defineAgent({
       driver: codexDriver({ credentials: () => "{}", env: { CODEX_HOME: "/tmp/codex" } }),
     })).toThrow("owns CODEX_HOME")
     expect(() => defineAgent({
-      // SAFETY: This fixture deliberately omits the credential source required by a profile.
       driver: codexDriver({ credentialProfile: "support" } as never),
     })).toThrow("requires driver.credentials")
     expect(() => defineAgent({
@@ -176,7 +167,6 @@ describe("built-in Agent Driver selection", () => {
       })).toThrow("must not use a Windows-equivalent path name")
     }
     expect(() => defineAgent({
-      // SAFETY: This fixture deliberately supplies a string-coercible object.
       driver: codexDriver({ reasoningEffort: { toString: () => "high" } } as never),
     })).toThrow("must be a non-empty model-advertised value")
     expect(normalizeAgentDriver({ driver: codexDriver({ model: "gpt-5.6-sol", reasoningEffort: "ultra" }) })).toMatchObject({ reasoningEffort: "ultra" })
@@ -228,7 +218,6 @@ describe("built-in Agent Driver selection", () => {
     expect(() => normalizeAgentDriver({ driver: codexDriver({ launch: { command: "" } }) }))
       .toThrow("driver.launch }) must be a command object or resolver")
     expect(() => normalizeAgentDriver({
-      // SAFETY: This invalid fixture exercises provider launch normalization.
       driver: codexDriver({ launch: { args: [1], command: "wrapper" } } as never),
     })).toThrow("driver.launch.args }) must contain only strings")
 
@@ -247,7 +236,6 @@ describe("built-in Agent Driver selection", () => {
     ["execution.attachments.maxBytes", { attachments: { maxBytes: Number.NaN } }, "driver.execution.attachments.maxBytes }) must be a positive finite number"],
   ])("rejects invalid provider %s", (_label, execution, message) => {
     expect(() => defineAgent({
-      // SAFETY: This table deliberately supplies malformed provider execution shapes to verify runtime rejection.
       driver: codexDriver({ execution } as never),
       runtime: false,
     })).toThrow(message);
@@ -256,7 +244,6 @@ describe("built-in Agent Driver selection", () => {
   it("accepts provider execution settings from another realm", () => {
     const execution = runInNewContext("({ attachments: { maxBytes: 1024 } })");
 
-    // SAFETY: The cross-realm fixture has the provider execution shape exercised by this test.
     expect(normalizeAgentDriver({
       driver: codexDriver({ execution }),
     } as never)).toMatchObject({ execution: { attachments: { maxBytes: 1024 } } });
@@ -319,7 +306,6 @@ describe("built-in Agent Driver selection", () => {
     const cwd = () => "/srv/checkout";
     expect(normalizeAgentDriver({ driver: codexDriver({ cwd: "/srv/checkout" }) })).toMatchObject({ cwd: "/srv/checkout", kind: "provider" });
     expect(normalizeAgentDriver({ driver: claudeCodeDriver({ cwd }) })).toMatchObject({ cwd, kind: "provider" });
-    // SAFETY: This fixture deliberately gives a model Driver a provider-only option.
     expect(() => normalizeAgentDriver({ driver: { cwd: "/srv/checkout", model: {} } } as never)).toThrow("does not support option: cwd");
     expect(createAgentInspectionMetadata(defineAgent({ driver: codexDriver({ cwd }) })).config?.driver.provider).toMatchObject({ cwd: "dynamic" });
     expect(createAgentInspectionMetadata(defineAgent({ driver: codexDriver({ cwd: "/srv/checkout" }) })).config?.driver.provider).toMatchObject({ cwd: "static" });
@@ -361,7 +347,6 @@ describe("built-in Agent Driver selection", () => {
     [codexDriver({ workspaceWrite: { network: "yes" } } as never), "driver.workspaceWrite }) must be an object with boolean network or packageCaches"],
     [codexDriver({ workspaceWrite: { writableRoots: ["/tmp"] } } as never), "driver.workspaceWrite }) must be an object with boolean network or packageCaches"],
   ])("rejects invalid provider options %#", (driver, message) => {
-    // SAFETY: These deliberately invalid fixtures exercise the runtime normalization boundary.
     expect(() => normalizeAgentDriver({ driver } as never)).toThrow(message);
   });
 
@@ -417,21 +402,17 @@ describe("built-in Agent Driver selection", () => {
     [{ concurrency: 1, queue: { maxPending: 1, timeout: 2_147_483_648 } }, "driver.capacity.queue.timeout }) must be a positive finite number no greater than 2147483647"],
   ])("rejects invalid driver capacity %#", (capacity, message) => {
     expect(() => defineAgent({
-      // SAFETY: This table deliberately supplies malformed capacity shapes to verify runtime rejection.
       driver: { capacity, run: () => "ok" } as never,
       runtime: false,
     })).toThrow(message);
   });
 
   it("rejects unknown names, tags, and reserved custom shapes", () => {
-    // SAFETY: This fixture deliberately supplies an unknown built-in name to verify runtime rejection.
     expect(() => defineAgent({ driver: "custom" as never, runtime: false }))
       .toThrow('defineAgent({ driver: "custom" }) is not an Agent Driver');
-    // SAFETY: This fixture deliberately supplies an unknown built-in tag to verify runtime rejection.
     expect(() => defineAgent({ driver: { kind: "custom" } as never, runtime: false }))
       .toThrow('Unknown Agent Driver kind "custom"');
     expect(() => defineAgent({
-      // SAFETY: This fixture deliberately combines incompatible driver fields to verify runtime rejection.
       driver: codexDriver({ run: () => "ok" } as never),
       runtime: false,
     })).toThrow("does not support option: run");
