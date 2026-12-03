@@ -1,3 +1,7 @@
+/*
+ * Owns the Agent HTTP routes and coordinates runtime, state, and delivery.
+ * Chat message conversion and channel history assembly live in separate modules.
+ */
 import { releaseReconcileRun } from "../internal/github-reconcile-branch.ts"
 import { formatChannelCitationMessage, formatChannelCitationStream, formatChannelCitationText, transformChannelTextStream } from "../internal/channel-citations.ts"
 import { isChannelSimulated, isSimulatedChatAdapter, simulatedChatUserId } from "../internal/channel-simulation.ts"
