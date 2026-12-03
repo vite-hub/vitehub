@@ -2381,20 +2381,22 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
          * Parks the claim before its first model dispatch when `dailyPassBudget` passes started in the
          * last 24 hours, until the oldest leaves the window. Exempt work still gets a pass.
          */
-        const parkSpentDailyPassBudget = async () => {
+        const parkSpentDailyPassBudget = async (observed?: Snapshot) => {
           if (modelDispatched || pushedHead || dailyPassBudget === false) return false;
+          dailyPassExemptionUsed = undefined;
+          const snapshot = observed ?? inboxClaim.snapshot;
           const now = Date.now();
-          const budget = (await pullRequestInbox.get(repository, number))?.dailyPassBudget;
+          const budget = observed ? observed.dailyPassBudget : (await pullRequestInbox.get(repository, number))?.dailyPassBudget;
           const resumeAt = dailyPassResumeAt(budget, dailyPassBudget, now);
           if (resumeAt === undefined) return false;
-          if (pullRequestInbox.isPriority(inboxClaim.snapshot.pr)) {
+          if (pullRequestInbox.isPriority(snapshot.pr)) {
             schedulerEvent("babysitter.daily_pass_budget.exempt", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, exemption: "priority-label" });
             return false;
           }
-          const requiredChecks = await requiredCheckState(inboxClaim.snapshot);
-          const window = requiredChecks === "failed" ? await repairPushWindow(inboxClaim.snapshot, requiredChecks, false) : undefined;
-          const openPushWindow = window?.allowed ? Math.max(0, ...await repairPushTimes(inboxClaim.snapshot)) : undefined;
-          const exemption = dailyPassExemption(inboxClaim.snapshot, requiredChecks, budget, openPushWindow);
+          const requiredChecks = await requiredCheckState(snapshot);
+          const window = requiredChecks === "failed" ? await repairPushWindow(snapshot, requiredChecks, false) : undefined;
+          const openPushWindow = window?.allowed ? Math.max(0, ...await repairPushTimes(snapshot)) : undefined;
+          const exemption = dailyPassExemption(snapshot, requiredChecks, budget, openPushWindow);
           if (exemption) {
             dailyPassExemptionUsed = exemption;
             schedulerEvent("babysitter.daily_pass_budget.exempt", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, exemption });
@@ -2403,9 +2405,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           modelWorkParked = true;
           outcome = "waiting";
           const passes = budget?.passes.filter(at => at > now - 24 * 60 * 60_000).length ?? 0;
-          await pullRequestInbox.finish(inboxClaim, {
+          await pullRequestInbox.finish({ ...inboxClaim, snapshot, generation: snapshot.generation }, {
             text: `Daily pass budget spent: ${passes} model pass${passes === 1 ? "" : "es"} in the last 24 hours (dailyPassBudget ${dailyPassBudget}). The next pass can start at ${new Date(resumeAt).toISOString()}. A person's comment or review, the first failing required check on a head, a head whose required checks pass, or a merge conflict still starts a pass.`,
-            wait: { ...createCheckWait(inboxClaim.snapshot, waitPolicy), reason: "daily-pass-budget", retryAt: resumeAt },
+            wait: { ...createCheckWait(snapshot, waitPolicy), reason: "daily-pass-budget", retryAt: resumeAt },
           });
           schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, avoided_invocation: true, reason: "daily-pass-budget", resume_at: new Date(resumeAt).toISOString() });
           return true;
@@ -2743,7 +2745,14 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               // The cancellation watcher alone leaves a window for a reclaimed worker.
               const repairOperation = new AsyncLocalStorage<boolean>();
               const ownedResolutions = new Map<string, number>();
-              const ownedMetadata = { titles: new Set<string>(), bodies: new Set<string>() };
+              const metadataFields = ["title", "body"] as const;
+              const metadataWrites = new Map<(typeof metadataFields)[number], { value: string; after: number }>();
+              const ownsMetadata = (snapshot: Snapshot, field: (typeof metadataFields)[number]) => {
+                const write = metadataWrites.get(field);
+                const edit = snapshot.metadataEdits?.[field];
+                return write && edit && edit.generation > write.after && edit.generation !== edit.externalGeneration
+                  && snapshot.pr?.[field] === write.value;
+              };
               const repairEvidenceKey = (snapshot: Snapshot, current = snapshot) => {
                 const published = !!pushedHead && verifiedPushHeads.has(pushedHead);
                 const original = published && snapshot === inboxClaim.snapshot;
@@ -2763,8 +2772,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   threads: snapshot.threads.map(thread => ownedResolutions.has(String(thread.node_id ?? thread.id))
                     ? { ...thread, isResolved: true } : thread),
                   pr: snapshot.pr && { ...snapshot.pr,
-                    title: ownedMetadata.titles.has(snapshot.pr.title ?? "") ? inboxClaim.snapshot.pr?.title : snapshot.pr.title,
-                    body: ownedMetadata.bodies.has(snapshot.pr.body ?? "") ? inboxClaim.snapshot.pr?.body : snapshot.pr.body,
+                    title: ownsMetadata(snapshot, "title") ? inboxClaim.snapshot.pr?.title : snapshot.pr.title,
+                    body: ownsMetadata(snapshot, "body") ? inboxClaim.snapshot.pr?.body : snapshot.pr.body,
                     head: snapshot.pr.head && { ...snapshot.pr.head, sha: published ? pullRequest.headRefOid : snapshot.pr.head.sha },
                     base: snapshot.pr.base && { ...snapshot.pr.base, sha: undefined } },
                 }, waitPolicy);
@@ -2801,8 +2810,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 // them; ending the pass for those discarded 95 of 117 passes on 2026-12-03.
                 const selfHead = observedHead !== pullRequest.headRefOid && verifiedPushHeads.has(observedHead ?? "");
                 const sameHead = observedHead === pullRequest.headRefOid;
+                const externalMetadata = metadataFields.some(field => (current.metadataEdits?.[field]?.externalGeneration ?? 0) > inboxClaim.generation);
                 if (current.generation !== inboxClaim.generation
-                  && !((selfHead || sameHead || repairOperation.getStore()) && repairEvidenceKey(current) === repairEvidenceKey(inboxClaim.snapshot, current))) {
+                  && (externalMetadata || !((selfHead || sameHead || repairOperation.getStore()) && repairEvidenceKey(current) === repairEvidenceKey(inboxClaim.snapshot, current)))) {
                   // Every later write would be refused too, so end the pass and let the claim requeue.
                   const changed = evidenceChanged ??= new DOMException("Pull request evidence changed.", "AbortError");
                   evidenceChanges ??= changedEvidence(inboxClaim.snapshot, current);
@@ -2923,6 +2933,28 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 restrictCommentMentions: true,
                 // Mark every repair comment, including mentions, so its webhook cannot revoke this pass.
                 commentPrefix: "<!-- vitehub-babysitter-repair:repair -->\n",
+                sendMetadata: async (update, send) => {
+                  const current = await assertLease();
+                  const previous = new Map(metadataWrites);
+                  const writes = metadataFields.flatMap(field => {
+                    const value = update[field];
+                    if (value === undefined || value === current.pr?.[field]) return [];
+                    const write = { value, after: current.generation };
+                    metadataWrites.set(field, write);
+                    return [{ field, write }];
+                  });
+                  try {
+                    await send();
+                  } catch (error) {
+                    for (const { field, write } of writes) {
+                      if (metadataWrites.get(field) !== write) continue;
+                      const prior = previous.get(field);
+                      if (prior) metadataWrites.set(field, prior);
+                      else metadataWrites.delete(field);
+                    }
+                    throw error;
+                  }
+                },
                 signal: abortSignal,
                 autoMerge: merge.mode === "auto" && stackParent === undefined,
                 eligible: async (current) =>
@@ -3034,12 +3066,6 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               operations.readCheckLogs = runId => readOperation.run(true, () => readCheckLogs(runId));
               operations.readBaseCheckEvidence = () => readOperation.run(true, () => readBaseCheckEvidence());
               operations.readBaseCheckLogs = runId => readOperation.run(true, () => readBaseCheckLogs(runId));
-              const updateMetadata = operations.updateMetadata;
-              operations.updateMetadata = async input => {
-                if (input.title !== undefined) ownedMetadata.titles.add(input.title);
-                if (input.body !== undefined) ownedMetadata.bodies.add(input.body);
-                await updateMetadata(input);
-              };
               const resolveThread = operations.resolveThread;
               operations.resolveThread = (id, answer) => repairOperation.run(true, async () => {
                 const current = await assertLease();
@@ -3357,11 +3383,15 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 await acquireModelSlot(abortSignal, `${repository}#${number}`);
                 try {
                   // Each pass that starts the model counts once against the daily pass budget.
-                  if (!modelDispatched && dailyPassBudget !== false) {
+                  while (!modelDispatched && dailyPassBudget !== false) {
+                    const observed = await assertLease();
+                    if (await parkSpentDailyPassBudget(observed)) throw new DOMException("Provider dispatch is waiting for its daily pass budget.", "AbortError");
                     const exemption = dailyPassExemptionUsed === humanFeedbackExemption ? undefined : dailyPassExemptionUsed;
-                    const recorded = await pullRequestInbox.recordModelPass(inboxClaim, exemption);
+                    const recorded = await pullRequestInbox.recordModelPass(inboxClaim, exemption, observed);
+                    if (recorded === "changed") continue;
                     if (!recorded) throw new DOMException("Provider dispatch lost its inbox lease.", "AbortError");
                     recordedPass = { at: recorded, exemption };
+                    break;
                   }
                   // Keep the ownership fence immediately before entering the
                   // provider runtime; setup and admission may have taken time.
