@@ -100,9 +100,12 @@ Replace `vite-hub` with a manifest package name, such as `@vite-hub/agent`, and 
 | Console styles that must not move pixels | `node packages/vite-hub/test/console-pixels.browser.mjs capture <dir>` on the base and on the branch, then `compare <base> <head>` (see the [Console playground](playground/console/README.md)). CI runs it on a pull request that changes the Console, its playground, the kit styles, or `packages/ui/theme.css`. Add the `console-pixels:expected` label when pixels change on purpose |
 | Headless UI parts, such as Tabs, Collapsible, Toast, or Dialog | `corepack pnpm --filter @vite-hub/ui test:parity` (needs Chromium as above, not in CI) |
 | What the Console adds to an app | `corepack pnpm exec vp run console:weight` after `vp run build` (not in CI, see below) |
+| Test time or speed of a command | `corepack pnpm exec vp run bench test-time --packages <name> --runs 2` or `vp run bench --runs 10 -- <command>` (not in CI, see below) |
 | Repository-wide impact | `corepack pnpm exec vp run verify` |
 
 `console:weight` builds a small app with the Console off and on, on Cloudflare and Node, and prints what the Console adds: startup code, page HTML, public files, server size, tables, Auth schema, env and memory. It fails while any row misses its target, so it is not a CI job; add `--json <file>` for machine output.
+
+`vp run bench` runs a command in N fresh processes and prints JSON with the median, min, p95, spread, and the machine: CPU model, cores, Node version, and load average at start. Run it through `heavy` and report the median and min. `vp run bench <script>` runs `scripts/bench/<script>.mjs`, and new benches import `scripts/bench/lib.mjs`. `test-time` runs the test script of each package with the Vitest JSON reporter and records wall time and the time of each test file in `test-results/test-time.json` (`--out <file>`). The per-file time comes from the JSON reporter and does not include import and setup. `--report <file>` prints the package wall times and the slowest test files as Markdown tables.
 
 A package test that needs a real Postgres or Redis reads `VITEHUB_TEST_POSTGRES_URL` or `VITEHUB_TEST_REDIS_URL` and skips when the variable is not set. The `postgres and redis tests` CI job finds these files by the variable they read and runs them against `postgres:17` and `redis:8` service containers, so a new file needs no CI change.
 
