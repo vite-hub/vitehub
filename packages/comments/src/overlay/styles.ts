@@ -170,20 +170,13 @@ export const pillBarStyles = `
 .toolbar { display: flex; flex-direction: var(--vitehub-pill-flow, row); align-items: inherit; gap: 2px; font-variant-numeric: tabular-nums; }
 .toolbar svg { flex: none; }
 .sep { width: 4px; height: 4px; flex: none; }
-/* Comments and its eye stay one row, also when the pill docks to a side and stacks the other controls. */
-.lead { display: flex; align-items: center; align-self: stretch; gap: 2px; }
-.lead > :first-child { flex: 1 1 auto; }
-.more { display: flex; flex-direction: inherit; align-items: inherit; gap: 2px; }
-.more[hidden] { display: none; }
 .count { min-width: 16px; padding: 0 4px; border-radius: 4px; background: var(--vitehub-pill-hover); font-size: 10px; line-height: 17px; text-align: center; }
 button[aria-pressed="true"] .count, button[aria-expanded="true"] .count { display: none; }
 /* The tips and the colors stay rows of square buttons, also when the pill docks to a side and stacks the other controls. */
 .swatches { display: flex; gap: 2px; }
-.swatch, .icon, .eye, .toggle { width: 28px; padding: 0; justify-content: center; }
-.eye[data-comments-hidden="true"] { background: var(--vitehub-pill-on); color: var(--vitehub-pill-on-text); }
-.toggle[aria-expanded="true"] .plus { rotate: 45deg; }
-/* Open, the toggle keeps a plain fill, so its × does not look like a second pill close button. */
-.toggle[aria-expanded="true"]:not(:hover) { background: none; color: inherit; }
+.swatch, .icon, .eye { width: 28px; padding: 0; justify-content: center; }
+/* The eye shows only while comments are hidden, so it has the pressed look. */
+.eye { background: var(--vitehub-pill-on); color: var(--vitehub-pill-on-text); }
 /* Both labels share one cell, so the button and the pill keep their width when Copy prompt turns to Copied. */
 .swap { display: inline-grid; justify-items: start; }
 .swap > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 4px; }
@@ -197,7 +190,6 @@ button:disabled { opacity: .45; cursor: default; }
 .avatar { width: 20px; height: 20px; flex: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 9px; font-weight: 600; color: #18181b; overflow: hidden; }
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
 .avatar + .avatar { margin-left: -6px; box-shadow: 0 0 0 2px var(--vitehub-pill-surface); }
-img.me { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; }
 `
 
 /**

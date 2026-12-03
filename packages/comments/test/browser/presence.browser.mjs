@@ -61,7 +61,7 @@ test("each person shows once in the pill", { timeout: 120_000 }, async (t) => {
         return {
           presence: [...bar.querySelectorAll(".people .avatar")].map(avatar => avatar.title),
           label: bar.querySelector(".people")?.getAttribute("aria-label") ?? null,
-          account: bar.querySelectorAll("button[aria-label^='Sign out'] img.me").length,
+          bar: bar.querySelectorAll(".toolbar > img, .toolbar > button img").length,
         }
       })
     }
@@ -70,15 +70,15 @@ test("each person shows once in the pill", { timeout: 120_000 }, async (t) => {
     }
   }
 
-  await t.test("signed in with GitHub and alone, in two tabs: one face, on the sign-out button", async () => {
-    assert.deepEqual(await faces({ github: true, room: maxiTabs }), { presence: [], label: null, account: 1 })
+  await t.test("signed in with GitHub and alone, in two tabs: no face on the bar", async () => {
+    assert.deepEqual(await faces({ github: true, room: maxiTabs }), { presence: [], label: null, bar: 0 })
   })
 
-  await t.test("signed in with GitHub, with Ada on the page: Ada once, and Maxi once on the sign-out button", async () => {
-    assert.deepEqual(await faces({ github: true, room: [...maxiTabs, { ...ada, clientId: 3 }] }), { presence: ["Ada"], label: "1 other person on this page", account: 1 })
+  await t.test("signed in with GitHub, with Ada on the page: Ada once, and Maxi not at all", async () => {
+    assert.deepEqual(await faces({ github: true, room: [...maxiTabs, { ...ada, clientId: 3 }] }), { presence: ["Ada"], label: "1 other person on this page", bar: 0 })
   })
 
-  await t.test("signed in with the site's account, there is no sign-out button, so presence shows Maxi once", async () => {
-    assert.deepEqual(await faces({ github: false, room: [...maxiTabs, { ...ada, clientId: 3 }] }), { presence: ["Maxi", "Ada"], label: "2 people on this page", account: 0 })
+  await t.test("signed in with the site's account, presence shows Maxi once", async () => {
+    assert.deepEqual(await faces({ github: false, room: [...maxiTabs, { ...ada, clientId: 3 }] }), { presence: ["Maxi", "Ada"], label: "2 people on this page", bar: 0 })
   })
 })

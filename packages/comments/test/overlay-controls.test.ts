@@ -18,8 +18,10 @@ afterEach(() => {
 })
 
 it.each(["current", "cached"])("hides All comments to compose a page comment with the %s loader", async (loader) => {
-  await serveComments({ identify: () => author })
+  const { comments } = await serveComments({ identify: () => author })
+  await comments.create({ page: location.pathname, anchor: { kind: "page" }, body: "Open one", author })
   const tools = pageTools()
+  if (loader === "cached") Reflect.deleteProperty(tools.context, "menu")
   const createWindow = tools.context.createWindow.getMockImplementation()!
   tools.context.createWindow.mockImplementationOnce(() => {
     const window = createWindow()
@@ -29,7 +31,13 @@ it.each(["current", "cached"])("hides All comments to compose a page comment wit
   const { shadow, cleanup } = await startOverlay(tools)
   try {
     await vi.waitFor(() => expect(commentsButton(tools.bar)).not.toBeNull())
-    await openList(tools.bar)
+    if (loader === "cached") {
+      const item = () => tools.bar.shadowRoot?.querySelector('[data-slot="legacy-comments-menu"]')
+        ?.shadowRoot?.querySelector<HTMLButtonElement>("[data-item=all-comments]")
+      await vi.waitFor(() => expect(item()).toBeTruthy())
+      item()!.click()
+    }
+    else await openList(tools.bar)
     await vi.waitFor(() => expect(tools.panel()?.querySelector('[data-slot="comment-panel"]')).toBeTruthy())
     const window = tools.context.createWindow.mock.results[0]?.value
     await wholePage(tools.bar)
@@ -47,7 +55,8 @@ it("toggles pin visibility only once while Shift+C is held", async () => {
   const { bar } = tools
   const { cleanup } = await startOverlay(tools)
   try {
-    await vi.waitFor(() => expect(tool(bar, "Hide comments")).not.toBeNull())
+    await vi.waitFor(() => expect(commentsButton(bar)).not.toBeNull())
+    expect(tool(bar, "Show comments")).toBeNull()
     press(document.body, "C", { shiftKey: true })
     await vi.waitFor(() => expect(tool(bar, "Show comments")).not.toBeNull())
     press(document.body, "C", { shiftKey: true, repeat: true })
@@ -109,7 +118,7 @@ it("leaves the letter keys to the page while the pill is folded, in any mode, an
 
     pill.removeAttribute("collapsed")
     press(document.body, "C", { shiftKey: true })
-    await vi.waitFor(() => expect(tool(bar, "Hide comments")).not.toBeNull())
+    await vi.waitFor(() => expect(tool(bar, "Show comments")).toBeNull())
     press(document.body, "c")
     await vi.waitFor(() => expect(commentMode()).toBe(true))
     expect(tool(bar, "Stop commenting (C)")).not.toBeNull()

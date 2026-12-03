@@ -64,7 +64,6 @@ function sqliteBackend(): Backend {
         raw: async () => sqlite.prepare(query).all(...params as never[]).map(row => Object.values(row)),
         run: async () => ({ results: [], success: true, meta: sqlite.prepare(query).run(...params as never[]) }),
       })
-      // SAFETY: the stand-in has the D1 methods that Drizzle calls.
       return createDatabaseLeaseStore(drizzleD1({ prepare: (query: string) => statement(query), batch: async () => [] } as never))
     },
   }

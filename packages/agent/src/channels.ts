@@ -26,7 +26,7 @@ import { mergeConflictSkillContent, mergeConflictSkillName, mergeConflictSkillPa
 import { agentChannelDeliveryTracker } from "./internal/channel-delivery.ts"
 import { agentChannelOptions } from "./internal/agent-definition-options.ts"
 import { isResponse } from "./internal/response.ts"
-import { asUnknownBoundary } from "./internal/runtime-type.ts"
+import { asUnknownBoundary, isRuntimeRecord } from "./internal/runtime-type.ts"
 import { isAsyncIterable } from "./internal/stream-result.ts"
 import {
   deliveryArtifactAttachments,
@@ -529,9 +529,9 @@ declare global {
 }
 
 function githubPullRequestRunContextFromUnknown(input: unknown): GitHubPullRequestRunContext | undefined {
-  if (!isRecord(input)) return
-  const value = isRecord(input.pullRequest) && isRecord(input.pullRequest.pullRequest) ? input.pullRequest : input
-  if (!isRecord(value.pullRequest) || !isRecord(value.repository) || !isRecord(value.run) || !isRecord(value.trigger)) return
+  if (!isRuntimeRecord(input)) return
+  const value = isRuntimeRecord(input.pullRequest) && isRuntimeRecord(input.pullRequest.pullRequest) ? input.pullRequest : input
+  if (!isRuntimeRecord(value.pullRequest) || !isRuntimeRecord(value.repository) || !isRuntimeRecord(value.run) || !isRuntimeRecord(value.trigger)) return
   // SAFETY: Required records are structurally validated above; optional fields are normalized before use.
   return value as unknown as GitHubPullRequestRunContext
 }
@@ -563,8 +563,8 @@ export const pullRequest = {
       ...(value.base?.ref ? { baseRef: value.base.ref } : {}),
       ...(context.trigger.deliveryId ? { deliveryId: context.trigger.deliveryId } : {}),
       ...(value.source.ref || value.head?.ref ? { headRef: value.source.ref || value.head?.ref } : {}),
-      provider: context.forge?.kind || (isRecord(legacyHost) ? legacyHost.kind as "gitlab" | "forgejo" | undefined : undefined) || "github",
-      instance: context.forge?.instance || (isRecord(legacyHost) && typeof legacyHost.instance === "string" ? legacyHost.instance : undefined) || githubInstance(value.htmlUrl),
+      provider: context.forge?.kind || (isRuntimeRecord(legacyHost) ? legacyHost.kind as "gitlab" | "forgejo" | undefined : undefined) || "github",
+      instance: context.forge?.instance || (isRuntimeRecord(legacyHost) && typeof legacyHost.instance === "string" ? legacyHost.instance : undefined) || githubInstance(value.htmlUrl),
       repository: context.repository.fullName,
       run: context.run,
       trigger: context.trigger,
@@ -993,10 +993,6 @@ interface GitHubPullRequestEffectsOptions<TRuntimeConfig extends AgentRuntimeCon
   userAgent?: string
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
 function maybeString(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined
 }
@@ -1046,7 +1042,7 @@ function maybeStrings(value: unknown): string[] | undefined {
 }
 
 function githubUserMetadata(value: unknown): GitHubPullRequestCommentMetadata["user"] | undefined {
-  if (!isRecord(value)) return
+  if (!isRuntimeRecord(value)) return
   const login = maybeString(value.login) || maybeString(value.username)
   const id = maybeNumber(value.id)
   const type = maybeString(value.type)
@@ -1059,7 +1055,7 @@ function githubUserMetadata(value: unknown): GitHubPullRequestCommentMetadata["u
 }
 
 function githubCommentMetadata(value: unknown): GitHubPullRequestCommentMetadata | undefined {
-  if (!isRecord(value)) return
+  if (!isRuntimeRecord(value)) return
   const id = maybeNumber(value.id)
   if (id === undefined) return
   const user = githubUserMetadata(value.user || value.author)
@@ -1076,7 +1072,7 @@ function githubCommentMetadata(value: unknown): GitHubPullRequestCommentMetadata
 }
 
 function githubFileMetadata(value: unknown): GitHubPullRequestFileMetadata | undefined {
-  if (!isRecord(value)) return
+  if (!isRuntimeRecord(value)) return
   const filename = maybeString(value.filename)
   if (!filename) return
   const additions = maybeNumber(value.additions)
@@ -1096,9 +1092,9 @@ function githubFileMetadata(value: unknown): GitHubPullRequestFileMetadata | und
 }
 
 function githubRefMetadata(value: unknown): GitHubPullRequestRefMetadata | undefined {
-  if (!isRecord(value)) return
+  if (!isRuntimeRecord(value)) return
   const ref = maybeString(value.ref)
-  const repo = isRecord(value.repo) ? maybeString(value.repo.full_name) : undefined
+  const repo = isRuntimeRecord(value.repo) ? maybeString(value.repo.full_name) : undefined
   const sha = maybeString(value.sha)
   if (!ref && !repo && !sha) return
   return {
@@ -1127,35 +1123,35 @@ function truncateGitHubPullRequestText(value: string | undefined, maxLength: num
 type GitHubPullRequestMetadataFields = Pick<GitHubPullRequestRunContext["pullRequest"], "base" | "body" | "comments" | "files" | "head" | "metadata">
 
 function chatFinishExtension(input: AgentRunInput): AgentChatFinishExtension | undefined {
-  const value = isRecord(input.context) ? input.context[CHAT_FINISH_EXTENSION_CONTEXT_KEY] : undefined
+  const value = isRuntimeRecord(input.context) ? input.context[CHAT_FINISH_EXTENSION_CONTEXT_KEY] : undefined
   return chatFinishExtensionFromUnknown(value)
 }
 
 function chatFinishExtensionFromUnknown(value: unknown): AgentChatFinishExtension | undefined {
   // SAFETY: The guarded sendMessage member establishes the extension contract used here.
-  return isRecord(value) && typeof value.sendMessage === "function"
+  return isRuntimeRecord(value) && typeof value.sendMessage === "function"
     // SAFETY: The guarded sendMessage member establishes the extension contract used here.
     ? asUnknownBoundary(value) as AgentChatFinishExtension
     : undefined
 }
 
 function inputPayload(input: unknown): GitHubIssueCommentPayload | undefined {
-  if (!isRecord(input)) return
+  if (!isRuntimeRecord(input)) return
   // SAFETY: The GitHub webhook boundary supplies the payload object consumed by this parser.
-  return isRecord(input.payload) ? input.payload as GitHubIssueCommentPayload : undefined
+  return isRuntimeRecord(input.payload) ? input.payload as GitHubIssueCommentPayload : undefined
 }
 
 function inputPayloadOrBody(input: unknown): GitHubIssueCommentPayload | undefined {
   const payload = inputPayload(input)
   if (payload) return payload
-  if (!isRecord(input) || typeof input.body !== "string") return
+  if (!isRuntimeRecord(input) || typeof input.body !== "string") return
   const parsed: unknown = JSON.parse(input.body || "{}")
   return inputPayload({ payload: parsed })
 }
 
 function inputGithubFacts(input: unknown): Record<string, unknown> | undefined {
-  if (!isRecord(input)) return
-  return isRecord(input.github) ? input.github : undefined
+  if (!isRuntimeRecord(input)) return
+  return isRuntimeRecord(input.github) ? input.github : undefined
 }
 
 function parseSlashCommand(body: string): { args: string, command: `/${string}` | (string & {}) } | undefined {
@@ -1176,7 +1172,7 @@ type InputCommandsMetadata = {
 }
 
 function inputCommandsMetadata(value: unknown): InputCommandsMetadata | undefined {
-  if (!isRecord(value) || Array.isArray(value.commands) || !isRecord(value.commands) || typeof value.trigger !== "string") return
+  if (!isRuntimeRecord(value) || Array.isArray(value.commands) || !isRuntimeRecord(value.commands) || typeof value.trigger !== "string") return
   return { commands: value.commands, trigger: value.trigger }
 }
 
@@ -1194,7 +1190,7 @@ function declaredInputCommand<TRuntimeConfig extends AgentRuntimeConfig>(
     sawMatchingTrigger = true
     const configured = metadata.commands[name]
     if (!configured) continue
-    const channels = isRecord(configured) && Array.isArray(configured.channels) ? configured.channels : undefined
+    const channels = isRuntimeRecord(configured) && Array.isArray(configured.channels) ? configured.channels : undefined
     if (!channels?.length || channels.includes(channelId || "")) return true
   }
   return sawMatchingTrigger ? false : undefined
@@ -1357,7 +1353,7 @@ async function githubPullRequestReconcileFromInput<TRuntimeConfig extends AgentR
   let payload = inputPayload(input)
   const facts = inputGithubFacts(input)
   if (!payload) return
-  const event = maybeString(facts?.event) || (isRecord(payload.pull_request) ? "pull_request" : undefined)
+  const event = maybeString(facts?.event) || (isRuntimeRecord(payload.pull_request) ? "pull_request" : undefined)
   const repository = maybeString(payload.repository?.full_name)
   const [owner, repo] = services ? [repository?.split("/").slice(0, -1).join("/"), repository?.split("/").at(-1)] : repository?.split("/") || []
   const installationId = maybeNumber(facts?.installationId) ?? maybeNumber(payload.installation?.id)
@@ -1455,7 +1451,7 @@ async function githubPullRequestReconcileFromInput<TRuntimeConfig extends AgentR
     }
   }
 
-  if (!reconcile || event !== "pull_request" || !isRecord(payload.pull_request)) return
+  if (!reconcile || event !== "pull_request" || !isRuntimeRecord(payload.pull_request)) return
   const action = maybeString(payload.action)
   const events = Array.isArray(options.events)
     ? options.events.filter(event => typeof event === "string")
@@ -1550,12 +1546,12 @@ async function githubPullRequestMetadata<TRuntimeConfig extends AgentRuntimeConf
       ...(commentMetadata.length > maxComments ? { omittedComments: commentMetadata.length - maxComments } : {}),
       ...(fileMetadata.length > maxFiles ? { omittedFiles: fileMetadata.length - maxFiles } : {}),
     }
-    const body = isRecord(pullRequest) ? truncateGitHubPullRequestText(maybeString(pullRequest.body), maxBodyLength) : undefined
+    const body = isRuntimeRecord(pullRequest) ? truncateGitHubPullRequestText(maybeString(pullRequest.body), maxBodyLength) : undefined
     return {
       ...fallback,
       ...(body ? { body } : {}),
-      ...(isRecord(pullRequest) && githubRefMetadata(pullRequest.base) ? { base: githubRefMetadata(pullRequest.base) } : {}),
-      ...(isRecord(pullRequest) && githubRefMetadata(pullRequest.head) ? { head: githubRefMetadata(pullRequest.head) } : {}),
+      ...(isRuntimeRecord(pullRequest) && githubRefMetadata(pullRequest.base) ? { base: githubRefMetadata(pullRequest.base) } : {}),
+      ...(isRuntimeRecord(pullRequest) && githubRefMetadata(pullRequest.head) ? { head: githubRefMetadata(pullRequest.head) } : {}),
       ...(commentMetadata.length ? { comments: commentMetadata.slice(0, maxComments).map(comment => ({
         ...comment,
         ...(comment.body ? { body: truncateGitHubPullRequestText(comment.body, maxCommentBodyLength)! } : {}),
@@ -1593,7 +1589,7 @@ function githubPullRequestRunContext(
   const runId = command.deliveryId || `github:${command.repository}#${command.issueNumber}:comment:${command.commentId}`
   const workspace = githubPullRequestWorkspacePolicy(options)
   const labels = maybeStrings(Array.isArray(payload?.issue?.labels)
-    ? payload.issue.labels.map(label => isRecord(label) ? maybeString(label.name) : undefined)
+    ? payload.issue.labels.map(label => isRuntimeRecord(label) ? maybeString(label.name) : undefined)
     : undefined)
   return {
     pullRequest: {
@@ -1731,7 +1727,7 @@ function githubPullRequestRunMetadata(
 }
 
 function githubCommandFromUnknown(value: unknown): GitHubPullRequestCommand | undefined {
-  if (!isRecord(value)) return
+  if (!isRuntimeRecord(value)) return
   const action = maybeString(value.action)
   const owner = maybeString(value.owner)
   const repo = maybeString(value.repo)
@@ -1742,7 +1738,7 @@ function githubCommandFromUnknown(value: unknown): GitHubPullRequestCommand | un
   if (!owner || !repo || !repository || !issueNumber || !commentId || !pullRequestUrl) return
   return {
     action: action || "created",
-    actor: isRecord(value.actor) && maybeString(value.actor.login)
+    actor: isRuntimeRecord(value.actor) && maybeString(value.actor.login)
       ? {
           ...(maybeString(value.actor.association) ? { association: maybeString(value.actor.association) } : {}),
           ...(maybeNumber(value.actor.id) ? { id: maybeNumber(value.actor.id) } : {}),
@@ -1772,11 +1768,11 @@ function githubCommandFromUnknown(value: unknown): GitHubPullRequestCommand | un
 function githubCommandFromEffect<TRuntimeConfig extends AgentRuntimeConfig>(
   context: AgentChannelDeliveryEffectContext<TRuntimeConfig>,
 ): GitHubPullRequestCommand | undefined {
-  const effectPayload = isRecord(context.effect.payload) ? context.effect.payload : undefined
+  const effectPayload = isRuntimeRecord(context.effect.payload) ? context.effect.payload : undefined
   const effectMetadata = context.effect.metadata
   return githubCommandFromUnknown(effectPayload?.github)
     || githubCommandFromUnknown(effectMetadata?.github)
-    || githubCommandFromUnknown(isRecord(context.input.context) ? context.input.context.github : undefined)
+    || githubCommandFromUnknown(isRuntimeRecord(context.input.context) ? context.input.context.github : undefined)
 }
 
 async function resolveEffectOption<T, TRuntimeConfig extends AgentRuntimeConfig>(
@@ -1786,7 +1782,7 @@ async function resolveEffectOption<T, TRuntimeConfig extends AgentRuntimeConfig>
   // SAFETY: This option boundary accepts only resolvers with the declared delivery context signature.
   if (typeof value === "function") return await (value as (context: AgentChannelDeliveryEffectContext<TRuntimeConfig>) => T | Promise<T>)(context)
   // SAFETY: A resolver record is invoked with the delivery context promised by the option contract.
-  if (isRecord(value) && typeof value.resolve === "function") return await (value.resolve as (context: AgentChannelDeliveryEffectContext<TRuntimeConfig>) => T | Promise<T>)(context)
+  if (isRuntimeRecord(value) && typeof value.resolve === "function") return await (value.resolve as (context: AgentChannelDeliveryEffectContext<TRuntimeConfig>) => T | Promise<T>)(context)
   // SAFETY: Non-resolver option values already carry the generic option contract.
   return value as T
 }
@@ -1799,13 +1795,13 @@ async function resolveGithubAppOption<T, TRuntimeConfig extends AgentRuntimeConf
   // SAFETY: This option boundary accepts only resolvers with the declared GitHub App context signature.
   if (typeof value === "function") return await (value as (context: GitHubAppContext<TRuntimeConfig>) => T | Promise<T>)(context)
   // SAFETY: A resolver record is invoked with the GitHub App context promised by the option contract.
-  if (isRecord(value) && typeof value.resolve === "function") return await (value.resolve as (context: GitHubAppContext<TRuntimeConfig>) => T | Promise<T>)(context)
+  if (isRuntimeRecord(value) && typeof value.resolve === "function") return await (value.resolve as (context: GitHubAppContext<TRuntimeConfig>) => T | Promise<T>)(context)
   // SAFETY: Non-resolver option values already carry the generic option contract.
   return value as T
 }
 
 function unseal(value: unknown): unknown {
-  return isRecord(value) && typeof value.unseal === "function" ? value.unseal() : value
+  return isRuntimeRecord(value) && typeof value.unseal === "function" ? value.unseal() : value
 }
 
 function cleanSecret(value: unknown): string | undefined {
@@ -1832,8 +1828,8 @@ async function serverEnvNamespace(name: string, cloudflareEnv?: Record<string, u
     const useServerEnv = module.useServerEnv
     // Server Env reads the active Cloudflare bindings when it gets no request event.
     const env = useServerEnv && (cloudflareEnv ? runWithActiveCloudflareEnv(cloudflareEnv, () => useServerEnv()) : useServerEnv())
-    const namespace = isRecord(env) ? env[name] : undefined
-    return isRecord(namespace)
+    const namespace = isRuntimeRecord(env) ? env[name] : undefined
+    return isRuntimeRecord(namespace)
       ? Object.fromEntries(Object.entries(namespace).filter(([, value]) => value !== undefined))
       : {}
   }
@@ -2139,9 +2135,9 @@ function githubActivityLinksState(links: readonly { label: string, url: string }
 }
 
 function isOwnedGithubActivityComment(comment: unknown, identity: GitHubActivityIdentity): boolean {
-  if (!isRecord(comment) || typeof comment.body !== "string" || !comment.body.startsWith(githubActivityMarker)) return false
-  const user = isRecord(comment.user) ? maybeString(comment.user.login) : undefined
-  const appId = isRecord(comment.performed_via_github_app) ? maybeNumber(comment.performed_via_github_app.id) : undefined
+  if (!isRuntimeRecord(comment) || typeof comment.body !== "string" || !comment.body.startsWith(githubActivityMarker)) return false
+  const user = isRuntimeRecord(comment.user) ? maybeString(comment.user.login) : undefined
+  const appId = isRuntimeRecord(comment.performed_via_github_app) ? maybeNumber(comment.performed_via_github_app.id) : undefined
   return Boolean(identity.appId ? appId === identity.appId : identity.login && user === identity.login)
 }
 
@@ -2154,7 +2150,7 @@ function githubActivityRunId(agentName: string, runId: string): string {
 }
 
 function githubActivityTarget(value: unknown): GitHubActivityTarget {
-  if (!isRecord(value)) throw agentDiagnostics.AGENT_R0357({ message: "[vitehub] GitHub Agent activity requires a target with repository and issue." })
+  if (!isRuntimeRecord(value)) throw agentDiagnostics.AGENT_R0357({ message: "[vitehub] GitHub Agent activity requires a target with repository and issue." })
   const repository = maybeString(value.repository)
   const issue = maybeNumber(value.issue)
   const installationId = maybeNumber(value.installationId)
@@ -2170,11 +2166,11 @@ function decodeGithubActivityState(body: unknown): GitHubActivityCommentState {
   if (!encoded) return { history: [], previousRunIds: [] }
   try {
     const value = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"))
-    if (!isRecord(value)) return { history: [], previousRunIds: [] }
+    if (!isRuntimeRecord(value)) return { history: [], previousRunIds: [] }
     const entries = (items: unknown): GitHubActivityHistoryEntry[] => Array.isArray(items)
       ? items.flatMap((item) => {
-          if (!isRecord(item) || !maybeString(item.runId) || !Array.isArray(item.links)) return []
-          const links = githubActivityLinksState(item.links.flatMap(link => isRecord(link) && maybeString(link.label) && maybeString(link.url)
+          if (!isRuntimeRecord(item) || !maybeString(item.runId) || !Array.isArray(item.links)) return []
+          const links = githubActivityLinksState(item.links.flatMap(link => isRuntimeRecord(link) && maybeString(link.label) && maybeString(link.url)
             ? [{ label: maybeString(link.label)!, url: maybeString(link.url)! }]
             : []))
           const status = maybeString(item.status)
@@ -2196,8 +2192,8 @@ function decodeGithubActivityState(body: unknown): GitHubActivityCommentState {
 
 function latestGithubActivityState(comments: readonly unknown[]): GitHubActivityCommentState {
   const states = comments.map(comment => ({
-    state: decodeGithubActivityState(isRecord(comment) ? comment.body : undefined),
-    updatedAt: githubActivityDate(isRecord(comment) ? comment.updated_at : undefined) ?? "",
+    state: decodeGithubActivityState(isRuntimeRecord(comment) ? comment.body : undefined),
+    updatedAt: githubActivityDate(isRuntimeRecord(comment) ? comment.updated_at : undefined) ?? "",
   }))
   // Run history establishes causality even when an expired writer settles late
   // or GitHub gives two writes the same timestamp.
@@ -2432,9 +2428,9 @@ function githubAgentActivity<TRuntimeConfig extends AgentRuntimeConfig>(
           const activityComments = forgeActivityComments(provider, { forge: services?.kind || "github", instance: provider.instance, repository: target.repository, number: target.issue },
             knownCommentId ? githubActivityCommentLookupLimit : githubActivityRestartLookupLimit)
           const comments = (await activityComments.list()).map(comment => services ? forgeActivityComment(comment) : comment.raw)
-          const owned = comments.filter(comment => maybeNumber(isRecord(comment) ? comment.id : undefined)
+          const owned = comments.filter(comment => maybeNumber(isRuntimeRecord(comment) ? comment.id : undefined)
             && isOwnedGithubActivityComment(comment, identity))
-          let existing = owned.find(comment => maybeNumber(isRecord(comment) ? comment.id : undefined) === knownCommentId)
+          let existing = owned.find(comment => maybeNumber(isRuntimeRecord(comment) ? comment.id : undefined) === knownCommentId)
           if (knownCommentId && !existing) {
             const known = await activityComments.get(knownCommentId)
             const raw = known && (services ? forgeActivityComment(known) : known.raw)
@@ -2459,7 +2455,7 @@ function githubAgentActivity<TRuntimeConfig extends AgentRuntimeConfig>(
             && (knownActiveRun
               || previous.previousRunIds.includes(current.runId)
               || owned.filter(comment => comment !== existing).some(comment => {
-                const state = decodeGithubActivityState(isRecord(comment) ? comment.body : undefined)
+                const state = decodeGithubActivityState(isRuntimeRecord(comment) ? comment.body : undefined)
                 return state.current?.runId === current.runId || state.previousRunIds.includes(current.runId)
               }))
           if (staleRun) {
@@ -2486,9 +2482,9 @@ function githubAgentActivity<TRuntimeConfig extends AgentRuntimeConfig>(
                   .slice(0, githubActivityPreviousRunLimit),
               }
           const body = renderGithubActivity(context.activity, state)
-          const commentId = isRecord(existing) ? maybeNumber(existing.id) : undefined
+          const commentId = isRuntimeRecord(existing) ? maybeNumber(existing.id) : undefined
           const written = (commentId ? await activityComments.edit(commentId, body) : await activityComments.create(body)).raw
-          const writtenCommentId = commentId || maybeNumber(isRecord(written) ? written.id : undefined)
+          const writtenCommentId = commentId || maybeNumber(isRuntimeRecord(written) ? written.id : undefined)
           if (writtenCommentId) commentIds.set(activityKey, writtenCommentId)
           if (!terminal && trackActiveRuns && (current.links.length > 0 || current.status !== "queued")) {
             activeRuns.add(runId)
@@ -2543,7 +2539,7 @@ function deliveryArtifacts<TRuntimeConfig extends AgentRuntimeConfig>(
 ): PublishedAgentDeliveryArtifact[] {
   const artifacts = [
     ...(Array.isArray(context.effect.artifacts) ? context.effect.artifacts : []),
-    ...(isRecord(context.effect.payload) && Array.isArray(context.effect.payload.artifacts) ? context.effect.payload.artifacts : []),
+    ...(isRuntimeRecord(context.effect.payload) && Array.isArray(context.effect.payload.artifacts) ? context.effect.payload.artifacts : []),
   ]
   return publishedDeliveryArtifactsFromUnknown(artifacts)
 }
@@ -2586,7 +2582,7 @@ async function deliveryArtifactFiles<TRuntimeConfig extends AgentRuntimeConfig>(
 
 /** A Chat SDK card is a plain object with `type: "card"`. The adapter draws or rejects its children. */
 function isCardElement(value: unknown): value is CardElement {
-  return isRecord(value) && value.type === "card" && Array.isArray(value.children)
+  return isRuntimeRecord(value) && value.type === "card" && Array.isArray(value.children)
 }
 
 async function messageChannelReplyEffect<TRuntimeConfig extends AgentRuntimeConfig>(
@@ -2633,8 +2629,8 @@ async function messageChannelReplyEffect<TRuntimeConfig extends AgentRuntimeConf
   const originalFinalText = context.effect.intent === chatFinalReplyIntent ? undefined : chatFinalReplyText(context.context)
   const finalText = originalFinalText === undefined ? undefined : formatChannelCitationText(originalFinalText)
   const payload = context.effect.payload
-  const card = isRecord(payload) && isCardElement(payload.card) ? payload.card : undefined
-  const textOnly = !artifacts.length && !card && (!isRecord(payload) || (payload.attachments === undefined && payload.files === undefined))
+  const card = isRuntimeRecord(payload) && isCardElement(payload.card) ? payload.card : undefined
+  const textOnly = !artifacts.length && !card && (!isRuntimeRecord(payload) || (payload.attachments === undefined && payload.files === undefined))
   if (!stream && textOnly && finalText !== undefined && body?.trim() === finalText) {
     setMessageChannelDeliveredReplyBody(context, body)
     setMessageChannelDeferredReplyTrace(context, (callback) => {
@@ -2694,7 +2690,7 @@ async function messageChannelReplyEffect<TRuntimeConfig extends AgentRuntimeConf
 }
 
 function titleEffectPayloadTitle(value: unknown): string | undefined {
-  const title = typeof value === "string" ? value : isRecord(value) ? value.title : undefined
+  const title = typeof value === "string" ? value : isRuntimeRecord(value) ? value.title : undefined
   return typeof title === "string" ? maybeString(title.trim()) : undefined
 }
 
@@ -3086,7 +3082,7 @@ async function createDiscordAdapterFromEnv(options: DiscordAdapterOptions, conte
 }
 
 function isTeamsAdapterOptions(input: unknown): input is TeamsAdapterOptions {
-  return isRecord(input) && !isAdapter(input) && !isResolver(input)
+  return isRuntimeRecord(input) && !isAdapter(input) && !isResolver(input)
 }
 
 async function createTeamsAdapterFromEnv(options: TeamsAdapterOptions, context: BuiltInEnvContext): Promise<Adapter> {
@@ -3155,7 +3151,7 @@ function connectorKV(name: string): Promise<ConnectorKV> {
 async function connectorKVGet(kv: ConnectorKV, key: string): Promise<Record<string, unknown> | undefined> {
   const [error, value] = await kv.get(key)
   if (error) throw error
-  return isRecord(value) ? value : undefined
+  return isRuntimeRecord(value) ? value : undefined
 }
 
 async function connectorKVSet(kv: ConnectorKV, key: string, value: ConnectorReceipt | { threadId: string }): Promise<void> {
@@ -3217,7 +3213,7 @@ async function deleteConnectorReceipt(platform: ChatConnectorPlatform, adapter: 
   }
   catch (error) {
     // The Chat SDK reports a missing resource as a ResourceNotFoundError with code NOT_FOUND.
-    if (!(isRecord(error) && error.code === "NOT_FOUND") && !platform.isNotFound(error)) throw error
+    if (!(isRuntimeRecord(error) && error.code === "NOT_FOUND") && !platform.isNotFound(error)) throw error
   }
   const [error] = await kv.delete(receiptKey)
   if (error) throw error
@@ -3250,9 +3246,9 @@ function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => May
   }
   return {
     async send(message, { recipient: to, thread, idempotencyKey, update, replace }) {
-      const recipient = isRecord(to) && typeof to.user === "string" && to.user ? `user:${to.user}` : to
+      const recipient = isRuntimeRecord(to) && typeof to.user === "string" && to.user ? `user:${to.user}` : to
       if (typeof recipient !== "string" || !recipient) throw agentDiagnostics.AGENT_CONNECTOR_RECIPIENT_MISSING({ label })
-      if (thread !== undefined && (!isRecord(thread) || typeof thread.key !== "string" || !thread.key)) throw agentDiagnostics.AGENT_CONNECTOR_THREAD_KEY_MISSING({ label })
+      if (thread !== undefined && (!isRuntimeRecord(thread) || typeof thread.key !== "string" || !thread.key)) throw agentDiagnostics.AGENT_CONNECTOR_THREAD_KEY_MISSING({ label })
       if (replace !== undefined && (typeof replace !== "string" || !replace || !idempotencyKey || replace === idempotencyKey)) {
         throw agentDiagnostics.AGENT_CONNECTOR_REPLACE_INVALID({ label })
       }
@@ -3359,7 +3355,7 @@ function chatSendAdapterInput<TInput>(adapter: unknown): TInput | undefined {
 }
 
 function connectorAdapter<TOptions>(input: TOptions | ChatConnectorAdapter | undefined, fromOptions: (options: TOptions | undefined) => Promise<Adapter>): () => MaybePromise<Adapter> {
-  return () => input === undefined || (isRecord(input) && !isAdapter(input)) ? fromOptions(input as TOptions | undefined)
+  return () => input === undefined || (isRuntimeRecord(input) && !isAdapter(input)) ? fromOptions(input as TOptions | undefined)
     // SAFETY: A function input is the `() => MaybePromise<Adapter>` member of ChatConnectorAdapter.
     : typeof input === "function" ? (input as () => MaybePromise<Adapter>)()
       // SAFETY: The checks above leave only an adapter.
@@ -3368,7 +3364,7 @@ function connectorAdapter<TOptions>(input: TOptions | ChatConnectorAdapter | und
 
 function decodeTeamsThread(adapter: Adapter, threadId: string): Record<string, unknown> & { conversationId: string } {
   const data = adapter.decodeThreadId(threadId)
-  if (!isRecord(data) || typeof data.conversationId !== "string") throw agentDiagnostics.AGENT_CONNECTOR_RECIPIENT_INVALID({ label: "Teams" })
+  if (!isRuntimeRecord(data) || typeof data.conversationId !== "string") throw agentDiagnostics.AGENT_CONNECTOR_RECIPIENT_INVALID({ label: "Teams" })
   return { ...data, conversationId: data.conversationId }
 }
 
@@ -3381,9 +3377,9 @@ function teamsRootThreadId(adapter: Adapter, recipient: string, root: { id: stri
 
 /** The Teams 404 is a NetworkError that keeps the Teams API error as `originalError`. */
 function isTeamsNotFound(error: unknown): boolean {
-  const cause = isRecord(error) ? error.originalError : undefined
-  if (!isRecord(cause)) return false
-  const status = isRecord(cause.innerHttpError) ? cause.innerHttpError.statusCode : cause.statusCode ?? cause.status
+  const cause = isRuntimeRecord(error) ? error.originalError : undefined
+  if (!isRuntimeRecord(cause)) return false
+  const status = isRuntimeRecord(cause.innerHttpError) ? cause.innerHttpError.statusCode : cause.statusCode ?? cause.status
   return status === 404
 }
 
@@ -3405,7 +3401,7 @@ function teamsConnector(options: TeamsConnectorOptions = {}): ChatConnector<Team
 
 function decodeSlackThread(adapter: Adapter, threadId: string): { channel: string, threadTs: string } {
   const data = adapter.decodeThreadId(threadId)
-  if (!isRecord(data) || typeof data.channel !== "string" || typeof data.threadTs !== "string") throw agentDiagnostics.AGENT_CONNECTOR_RECIPIENT_INVALID({ label: "Slack" })
+  if (!isRuntimeRecord(data) || typeof data.channel !== "string" || typeof data.threadTs !== "string") throw agentDiagnostics.AGENT_CONNECTOR_RECIPIENT_INVALID({ label: "Slack" })
   return { channel: data.channel, threadTs: data.threadTs }
 }
 
@@ -3418,12 +3414,12 @@ const slackConnectorPlatform: ChatConnectorPlatform = {
     rootThreadId: (adapter, recipient, root) => adapter.encodeThreadId({ channel: decodeSlackThread(adapter, recipient).channel, threadTs: root.id }),
     rootMessageId: (adapter, threadId) => decodeSlackThread(adapter, threadId).threadTs || undefined,
   },
-  isNotFound: error => isRecord(error) && isRecord(error.data) && error.data.error === "message_not_found",
+  isNotFound: error => isRuntimeRecord(error) && isRuntimeRecord(error.data) && error.data.error === "message_not_found",
 }
 
 /** Sends Markdown to Slack through your Slack adapter. Roots and receipts live in KV under `slack:`. */
 function slackConnector(options: SlackConnectorOptions): ChatConnector {
-  const input = isRecord(options) ? options.adapter : undefined
+  const input = isRuntimeRecord(options) ? options.adapter : undefined
   if (!isAdapter(input) && typeof input !== "function") throw agentDiagnostics.AGENT_SLACK_CONNECTOR_ADAPTER_MISSING()
   return chatConnector(slackConnectorPlatform, typeof input === "function" ? input : () => input)
 }
@@ -3432,7 +3428,7 @@ const discordConnectorPlatform: ChatConnectorPlatform = {
   name: "discord",
   label: "Discord",
   // The Discord adapter keeps the HTTP status of a failed request on `originalError`.
-  isNotFound: error => isRecord(error) && isRecord(error.originalError) && error.originalError.status === 404,
+  isNotFound: error => isRuntimeRecord(error) && isRuntimeRecord(error.originalError) && error.originalError.status === 404,
 }
 
 /** Sends Markdown to Discord. It builds one adapter like `discord({ adapter: true })`. Receipts live in KV under `discord:`. */
@@ -3497,11 +3493,11 @@ function addDiscordThreadTitleSupport(adapter: Adapter, options: DiscordAdapterO
 }
 
 function isAdapter(value: unknown): value is AgentChatPlatformAdapter {
-  return isRecord(value) && typeof value.postMessage === "function"
+  return isRuntimeRecord(value) && typeof value.postMessage === "function"
 }
 
 function isResolver(value: unknown): value is { resolve: (context: AgentCallbackContext) => MaybePromise<AgentChatPlatformAdapter> } {
-  return isRecord(value) && typeof value.resolve === "function"
+  return isRuntimeRecord(value) && typeof value.resolve === "function"
 }
 
 function githubPullRequestRunContextFromInput(input: unknown): GitHubPullRequestRunContext | undefined {
@@ -3558,38 +3554,38 @@ function githubPullRequestDevTaskPrompt(
 function githubDevPayload(input: unknown): GitHubIssueCommentPayload | undefined {
   const payload = inputPayloadOrBody(input)
   if (payload) return payload
-  if (!isRecord(input)
-    || (!isRecord(input.pull_request) && (!isRecord(input.issue) || !isRecord(input.comment)))) return
+  if (!isRuntimeRecord(input)
+    || (!isRuntimeRecord(input.pull_request) && (!isRuntimeRecord(input.issue) || !isRuntimeRecord(input.comment)))) return
   // SAFETY: The pull request or issue-comment record guards establish the webhook payload shape used downstream.
   return input as GitHubIssueCommentPayload
 }
 
 function githubOpenedPullRequestActivityTarget(input: unknown, payload: unknown): GitHubActivityTarget | undefined {
-  if (!isRecord(payload) || payload.action !== "opened" || !isRecord(payload.pull_request)) return
+  if (!isRuntimeRecord(payload) || payload.action !== "opened" || !isRuntimeRecord(payload.pull_request)) return
   const facts = inputGithubFacts(input)
   const event = maybeString(facts?.event)
   if (event && event !== "pull_request") return
-  const repository = isRecord(payload.repository) ? maybeString(payload.repository.full_name) : undefined
+  const repository = isRuntimeRecord(payload.repository) ? maybeString(payload.repository.full_name) : undefined
   const issue = maybeNumber(payload.number) ?? maybeNumber(payload.pull_request.number)
   const deliveryId = maybeString(facts?.deliveryId)
   const installationId = maybeNumber(facts?.installationId)
-    ?? (isRecord(payload.installation) ? maybeNumber(payload.installation.id) : undefined)
+    ?? (isRuntimeRecord(payload.installation) ? maybeNumber(payload.installation.id) : undefined)
   if (!repository || !issue) return
   return { repository, issue, ...(deliveryId ? { deliveryId } : {}), ...(installationId ? { installationId } : {}) }
 }
 
 function githubPullRequestFilterContext(payload: GitHubIssueCommentPayload): GitHubPullRequestFilterContext {
-  const pr = isRecord(payload.pull_request) ? payload.pull_request : undefined
-  const issue = isRecord(payload.issue) ? payload.issue : undefined
-  const repository = isRecord(payload.repository) ? maybeString(payload.repository.full_name) : undefined
+  const pr = isRuntimeRecord(payload.pull_request) ? payload.pull_request : undefined
+  const issue = isRuntimeRecord(payload.issue) ? payload.issue : undefined
+  const repository = isRuntimeRecord(payload.repository) ? maybeString(payload.repository.full_name) : undefined
   const actor = maybeString(payload.sender?.login) ?? maybeString(payload.comment?.user?.login)
-  const user = pr && isRecord(pr.user) ? pr.user : issue && isRecord(issue.user) ? issue.user : undefined
+  const user = pr && isRuntimeRecord(pr.user) ? pr.user : issue && isRuntimeRecord(issue.user) ? issue.user : undefined
   const rawLabels = pr?.labels ?? issue?.labels
-  const labels = Array.isArray(rawLabels) ? rawLabels.flatMap(label => isRecord(label) ? [maybeString(label.name)].filter((v): v is string => Boolean(v)) : []) : undefined
-  const base = pr && isRecord(pr.base) ? maybeString(pr.base.ref) : undefined
-  const head = pr && isRecord(pr.head) ? maybeString(pr.head.ref) : undefined
-  const draft = pr && isRecord(pr) ? pr.draft : undefined
-  const headRepo = pr && isRecord(pr.head) && isRecord(pr.head.repo) ? maybeString(pr.head.repo.full_name) : undefined
+  const labels = Array.isArray(rawLabels) ? rawLabels.flatMap(label => isRuntimeRecord(label) ? [maybeString(label.name)].filter((v): v is string => Boolean(v)) : []) : undefined
+  const base = pr && isRuntimeRecord(pr.base) ? maybeString(pr.base.ref) : undefined
+  const head = pr && isRuntimeRecord(pr.head) ? maybeString(pr.head.ref) : undefined
+  const draft = pr && isRuntimeRecord(pr) ? pr.draft : undefined
+  const headRepo = pr && isRuntimeRecord(pr.head) && isRuntimeRecord(pr.head.repo) ? maybeString(pr.head.repo.full_name) : undefined
   const fork = headRepo && repository ? headRepo !== repository : undefined
   return { repository, actor, author: user && maybeString(user.login), authorAssociation: pr ? maybeString(pr.author_association) : issue && maybeString(issue.author_association), labels, draft: draft === true || draft === false ? draft : undefined, fork, base, head, title: pr ? maybeString(pr.title) : issue && maybeString(issue.title), action: maybeString(payload.action) }
 }
@@ -3607,7 +3603,7 @@ async function githubPullRequestMatchesFilter<TRuntimeConfig extends AgentRuntim
   const needsAuthor = services?.kind === "gitlab" && Boolean(filter?.author || options.when) && !value.author
   if (!matchesGitHubPullRequestFilter(value, { ...filter, ...(needsAuthor ? { author: undefined } : {}), base: undefined, head: undefined, draft: undefined, fork: undefined })) return false
   // Comment webhooks only include a PR link. Fetch PR-only fields when needed.
-  if ((services || !isRecord(payload.pull_request)) && payload.issue?.pull_request
+  if ((services || !isRuntimeRecord(payload.pull_request)) && payload.issue?.pull_request
     && (filter?.base || filter?.head || filter?.draft || filter?.fork || options.when || needsAuthor)) {
     const repository = value.repository
     const number = maybeNumber(payload.issue.number)
@@ -3617,7 +3613,7 @@ async function githubPullRequestMatchesFilter<TRuntimeConfig extends AgentRuntim
         const token = services ? undefined : await githubPullRequestMetadataToken(app, context, maybeNumber(payload.installation?.id), repository)
         const provider = services ? await services.provider(context) : await (await loadForge()).forgeProvider({ forge: "github", baseUrl: appOptions.apiBaseUrl, token, fetch: forgeChannelFetch(appOptions.fetch || fetch), userAgent: appOptions.userAgent })
         const pullRequest = services ? await forgeChannelPullRequest(provider, { forge: services.kind, instance: provider.instance, repository, number }) : (await forgeChannelRead(provider, "AGENT_R0351", async () => await forgePullRequest(provider, { forge: "github", instance: provider.instance, repository, number }))).raw
-        if (isRecord(pullRequest)) {
+        if (isRuntimeRecord(pullRequest)) {
           const hydrated = githubPullRequestFilterContext({ ...payload, pull_request: pullRequest })
           if (services?.kind === "gitlab" && !value.author) value.author = hydrated.author
           value.base = hydrated.base
@@ -3664,7 +3660,7 @@ async function githubPullRequestTriggerEvent<TRuntimeConfig extends AgentRuntime
   const event = command.event
   invariant(event !== "pull_request", "Pull request triggers match only comment and review deliveries.")
   const payload = inputPayloadOrBody(input) ?? {}
-  const pullRequest = isRecord(payload.pull_request) ? payload.pull_request : undefined
+  const pullRequest = isRuntimeRecord(payload.pull_request) ? payload.pull_request : undefined
   const review = payload.review
   const reviewState = githubPullRequestReviewState(payload)
   let head = pullRequest?.head
@@ -3672,7 +3668,7 @@ async function githubPullRequestTriggerEvent<TRuntimeConfig extends AgentRuntime
     // Comment deliveries do not include the head commit.
     try {
       const { pullRequest: read } = await readGitHubPullRequest(app, context, command.repository, command.issueNumber, command.installationId)
-      if (isRecord(read.head)) head = read.head
+      if (isRuntimeRecord(read.head)) head = read.head
     }
     catch (error) {
       console.error(`[vitehub] Could not read the head commit of ${command.repository}#${command.issueNumber}.`, error)
@@ -3732,7 +3728,7 @@ async function runGitHubPullRequestTrigger<TRuntimeConfig extends AgentRuntimeCo
       return result.input
     }
     const body: unknown = result.headers.get("content-type")?.includes("json") ? await result.clone().json().catch(() => undefined) : undefined
-    const reason = isRecord(body) && typeof body.reason === "string" ? body.reason : undefined
+    const reason = isRuntimeRecord(body) && typeof body.reason === "string" ? body.reason : undefined
     await record({ outcome: "response", ...(reason ? { reason } : {}), status: result.status, type: "trigger.completed" })
     return result
   }
@@ -3754,11 +3750,11 @@ interface GitHubPullRequestTriggerSend {
 }
 
 function githubPullRequestTriggerSend(trigger: string, value: unknown): GitHubPullRequestTriggerSend {
-  const pullRequest = isRecord(value) && isRecord(value.pullRequest) ? value.pullRequest : undefined
+  const pullRequest = isRuntimeRecord(value) && isRuntimeRecord(value.pullRequest) ? value.pullRequest : undefined
   const repository = maybeString(pullRequest?.repository)
   const number = pullRequest?.number
-  const id = isRecord(value) ? value.id : undefined
-  const body = isRecord(value) ? value.body : undefined
+  const id = isRuntimeRecord(value) ? value.id : undefined
+  const body = isRuntimeRecord(value) ? value.body : undefined
   if (
     !repository || !/^[^/\s]+\/[^/\s]+$/.test(repository)
     || typeof number !== "number" || !Number.isSafeInteger(number) || number < 1
@@ -3786,7 +3782,7 @@ async function readGitHubPullRequest<TRuntimeConfig extends AgentRuntimeConfig>(
   const { forgeProvider } = await loadForge()
   const provider = await forgeProvider({ forge: "github", baseUrl: appOptions.apiBaseUrl, token: access?.token, fetch: forgeChannelFetch(appOptions.fetch || fetch), userAgent: appOptions.userAgent })
   const read = await forgePullRequest(provider, { forge: "github", instance: provider.instance, repository, number })
-  return { pullRequest: isRecord(read.raw) ? read.raw : {}, access }
+  return { pullRequest: isRuntimeRecord(read.raw) ? read.raw : {}, access }
 }
 
 function githubPullRequestServerPayload(command: GitHubPullRequestCommand, pullRequest: Record<string, unknown>): GitHubIssueCommentPayload {
@@ -3806,13 +3802,13 @@ function githubPullRequestServerPayload(command: GitHubPullRequestCommand, pullR
 }
 
 function githubPullRequestServerEvent(command: GitHubPullRequestCommand, pullRequest: Record<string, unknown>): GitHubPullRequestTriggerEvent {
-  const head = isRecord(pullRequest.head) ? pullRequest.head : undefined
+  const head = isRuntimeRecord(pullRequest.head) ? pullRequest.head : undefined
   const url = maybeString(pullRequest.html_url)
   const title = maybeString(pullRequest.title)
-  const author = isRecord(pullRequest.user) ? maybeString(pullRequest.user.login) : undefined
+  const author = isRuntimeRecord(pullRequest.user) ? maybeString(pullRequest.user.login) : undefined
   const headSha = maybeString(head?.sha)
   const headRef = maybeString(head?.ref)
-  const baseRef = isRecord(pullRequest.base) ? maybeString(pullRequest.base.ref) : undefined
+  const baseRef = isRuntimeRecord(pullRequest.base) ? maybeString(pullRequest.base.ref) : undefined
   return {
     event: "server",
     ...(command.deliveryId ? { deliveryId: command.deliveryId } : {}),
@@ -3851,7 +3847,7 @@ function githubPullRequestServerTrigger<TRuntimeConfig extends AgentRuntimeConfi
       const { number } = send.pullRequest
       const { pullRequest, access } = await readGitHubPullRequest(app, context, send.pullRequest.repository, number)
       if (pullRequest.state === "closed") return closed()
-      const base = isRecord(pullRequest.base) && isRecord(pullRequest.base.repo) ? pullRequest.base.repo : undefined
+      const base = isRuntimeRecord(pullRequest.base) && isRuntimeRecord(pullRequest.base.repo) ? pullRequest.base.repo : undefined
       const repository = maybeString(base?.full_name) ?? send.pullRequest.repository
       const appOptions = app ? githubAppOptions(app) : undefined
       const identity = access && "identity" in access ? access.identity : await resolveGithubAppOption(appOptions?.identity, context)
@@ -4047,7 +4043,7 @@ function githubEventTriggers<TRuntimeConfig extends AgentRuntimeConfig>(
         let payload = inputPayloadOrBody(input)
         // GitHub only: Forge payloads do not mark the Agent's own pushes as bot pushes.
         const branchEvent = options.reconcile && !services
-          ? pullRequestBranchEvent(maybeString(inputGithubFacts(input)?.event) || (isRecord(payload?.pull_request) ? "pull_request" : undefined), payload)
+          ? pullRequestBranchEvent(maybeString(inputGithubFacts(input)?.event) || (isRuntimeRecord(payload?.pull_request) ? "pull_request" : undefined), payload)
           : undefined
         const branchRepository = maybeString(payload?.repository?.full_name)
         const branchNumber = maybeNumber(payload?.number) ?? maybeNumber(payload?.pull_request?.number)
@@ -4089,7 +4085,7 @@ function githubEventTriggers<TRuntimeConfig extends AgentRuntimeConfig>(
           if (!options.reconcile) return ignored("activity_queued")
         }
         if (!pullRequest) return ignored(payload ? "not_command" : "missing_payload")
-        const pullRequestInput = isRecord(input) ? { ...input, payload } : { payload }
+        const pullRequestInput = isRuntimeRecord(input) ? { ...input, payload } : { payload }
         const reconciled = await githubPullRequestReconcileFromInput(pullRequestInput, options.reconcile, app, context, services, pullRequestTriggers)
         const command = reconciled?.command || githubPullRequestCommandFromInput(pullRequestInput)
         if (reconciled) payload = reconciled.payload
@@ -4150,7 +4146,7 @@ function githubEventTriggers<TRuntimeConfig extends AgentRuntimeConfig>(
     dev: {
       webhooks: [],
       async invoke(context, input): Promise<AgentTriggerInvokeResult> {
-        const inputRecord = isRecord(input) ? input : {}
+        const inputRecord = isRuntimeRecord(input) ? input : {}
         const finishEffects = githubPullRequestCommentFinishEffects(options)
         const existingPullRequest = githubPullRequestRunContextFromInput(input)
         // SAFETY: The dev invocation contract supplies AbortSignal when this control is present.
@@ -4182,7 +4178,7 @@ function githubEventTriggers<TRuntimeConfig extends AgentRuntimeConfig>(
         }
 
         let payload = githubDevPayload(input)
-        const pullRequestInput = isRecord(input) ? { ...input, payload } : { payload }
+        const pullRequestInput = isRuntimeRecord(input) ? { ...input, payload } : { payload }
         const reconciled = await githubPullRequestReconcileFromInput(pullRequestInput, options.reconcile, app, context, services, pullRequestTriggers)
         const command = reconciled?.command || githubPullRequestCommandFromInput(pullRequestInput)
         if (reconciled) payload = reconciled.payload
@@ -4297,11 +4293,11 @@ const reservedChannelMessageMethodNames = new Set(["channel", "data", "kind"])
 
 function validateChannelMessageDefinition(kind: string, message: unknown): void {
   if (message === undefined) return
-  if (!isRecord(message)) {
+  if (!isRuntimeRecord(message)) {
     throw agentDiagnostics.AGENT_CHANNEL_MESSAGE_INVALID({ kind, option: "message" })
   }
   if (message.methods === undefined) return
-  if (!isRecord(message.methods)) {
+  if (!isRuntimeRecord(message.methods)) {
     throw agentDiagnostics.AGENT_CHANNEL_MESSAGE_INVALID({ kind, option: "message: { methods }" })
   }
   for (const [name, method] of Object.entries(message.methods)) {
@@ -4309,7 +4305,7 @@ function validateChannelMessageDefinition(kind: string, message: unknown): void 
       throw agentDiagnostics.AGENT_R0929({ message: `[vitehub] Channel "${kind}" message method "${name}" uses a reserved name. Reserved names: channel, data, kind.` })
     }
     if (typeof method === "function") continue
-    if (isRecord(method) && method.read === true && typeof method.handler === "function") continue
+    if (isRuntimeRecord(method) && method.read === true && typeof method.handler === "function") continue
     throw agentDiagnostics.AGENT_CHANNEL_MESSAGE_METHOD_INVALID({ kind, name })
   }
 }
@@ -4317,15 +4313,15 @@ function validateChannelMessageDefinition(kind: string, message: unknown): void 
 function validateChannelHistoryDefinition(kind: string, history: unknown, triggers: unknown): void {
   if (history === undefined) return
   const invalid = (detail: string) => agentDiagnostics.AGENT_CHANNEL_HISTORY_INVALID({ kind, detail })
-  if (!isRecord(history)) throw invalid("expects an object.")
+  if (!isRuntimeRecord(history)) throw invalid("expects an object.")
   const collection = history.collection
-  if (!isRecord(collection) || typeof collection.page !== "function" || typeof collection.parseQuery !== "function") {
+  if (!isRuntimeRecord(collection) || typeof collection.page !== "function" || typeof collection.parseQuery !== "function") {
     throw invalid("requires a Collection from defineCollection().")
   }
   if (typeof history.key !== "function") throw invalid("requires key(item).")
   if (history.thread !== undefined && typeof history.thread !== "function") throw invalid("thread(item) must be a function when provided.")
   if (history.invocationItem !== undefined && typeof history.invocationItem !== "function") throw invalid("invocationItem(invocation) must be a function when provided.")
-  const names = isRecord(triggers) ? Object.keys(triggers) : []
+  const names = isRuntimeRecord(triggers) ? Object.keys(triggers) : []
   if (history.trigger === undefined) {
     if (names.length !== 1) throw invalid(`requires trigger when the Channel has ${names.length} triggers.`)
     return
@@ -4439,17 +4435,17 @@ const renamedWebhookSignatures: Record<string, string> = { "github-sha256": "`si
  * defined, with the new name in the error, and a `secret` string must be a server variable name.
  */
 function assertWebhookRegistrationNames(owner: string, webhooks: unknown): void {
-  if (!isRecord(webhooks) && !Array.isArray(webhooks)) return
+  if (!isRuntimeRecord(webhooks) && !Array.isArray(webhooks)) return
   for (const registration of Array.isArray(webhooks) ? webhooks : [webhooks]) {
-    if (!isRecord(registration)) continue
+    if (!isRuntimeRecord(registration)) continue
     const id = typeof registration.id === "string" && registration.id ? registration.id : owner
     const renamed = (from: string, to: string) => agentDiagnostics.AGENT_WEBHOOK_OPTION_RENAMED({ registration: id, from, to })
     if (Object.hasOwn(registration, "secretToken")) throw renamed("`secretToken`", "`secret`, the name of the server variable that holds the secret or a function that returns it")
     const signature = registration.signature
     if (typeof signature === "string" && Object.hasOwn(renamedWebhookSignatures, signature)) throw renamed(`\`signature: "${signature}"\``, renamedWebhookSignatures[signature]!)
-    if (isRecord(signature) && Object.hasOwn(signature, "preset")) throw renamed("`signature: { preset }`", "`signature: { type }`")
-    if (isRecord(signature) && Object.hasOwn(signature, "toleranceSeconds")) throw renamed("`toleranceSeconds`", "`tolerance`, a duration such as `\"5m\"`")
-    if (isRecord(signature) && signature.type === "stripe" && signature.tolerance !== undefined) parseDuration(signature.tolerance as Duration, "signature.tolerance")
+    if (isRuntimeRecord(signature) && Object.hasOwn(signature, "preset")) throw renamed("`signature: { preset }`", "`signature: { type }`")
+    if (isRuntimeRecord(signature) && Object.hasOwn(signature, "toleranceSeconds")) throw renamed("`toleranceSeconds`", "`tolerance`, a duration such as `\"5m\"`")
+    if (isRuntimeRecord(signature) && signature.type === "stripe" && signature.tolerance !== undefined) parseDuration(signature.tolerance as Duration, "signature.tolerance")
     // Do not print the string: it can be a secret value from before `secret` named a variable.
     if (typeof registration.secret === "string" && !webhookSecretVariableName.test(registration.secret)) {
       throw agentDiagnostics.AGENT_WEBHOOK_SECRET_NAME_INVALID({ registration: id })
@@ -4473,7 +4469,7 @@ export function defineChannelTrigger<
   CALL_OPTIONS = unknown,
 >(definition: AgentTriggerDefinition<TRuntimeConfig, WorkspaceName, TInput, CALL_OPTIONS, AgentChannelTriggerContext<TRuntimeConfig>> & { durableState?: false }): typeof definition
 export function defineChannelTrigger<TDefinition>(definition: TDefinition): TDefinition {
-  if (isRecord(definition)) assertWebhookRegistrationNames("trigger", definition.webhooks)
+  if (isRuntimeRecord(definition)) assertWebhookRegistrationNames("trigger", definition.webhooks)
   return definition
 }
 
@@ -4481,12 +4477,12 @@ const channelDefinitionBrand = Symbol.for("vitehub.channel.definition")
 const handlerTriggerName = channelHandlerTriggerName
 
 function isChannelDefinitionValue(value: unknown): value is ChannelDefinition {
-  return isRecord(value) && (value as Record<PropertyKey, unknown>)[channelDefinitionBrand] === true
+  return isRuntimeRecord(value) && (value as Record<PropertyKey, unknown>)[channelDefinitionBrand] === true
 }
 
 /** An adapter from `webhook()` or `stripe()`. */
 function isWebhookAdapter(adapter: ChannelAdapter<never, never>): adapter is WebhookChannelAdapter {
-  return isRecord((adapter as { webhook?: unknown }).webhook)
+  return isRuntimeRecord((adapter as { webhook?: unknown }).webhook)
 }
 
 /** A built-in adapter such as `slack()`, which is already an Agent Channel. */
@@ -4497,7 +4493,7 @@ function isAgentChannelAdapter(adapter: ChannelAdapter<never, never>): adapter i
 /** The header that each signature reads when `header` is unset. */
 function defaultSignatureHeader(signature: WebhookChannelAdapter["webhook"]["signature"]): string | undefined {
   if (signature === "github") return "x-hub-signature-256"
-  if (signature === "stripe" || (isRecord(signature) && "type" in signature && signature.type === "stripe")) return "stripe-signature"
+  if (signature === "stripe" || (isRuntimeRecord(signature) && "type" in signature && signature.type === "stripe")) return "stripe-signature"
   return undefined
 }
 
@@ -4556,7 +4552,7 @@ function channelHandlerTrigger<TRuntimeConfig extends AgentRuntimeConfig>(
     tasks,
     async invoke(context, value) {
       // SAFETY: The webhook route passes the trigger input that createAgentWebhookTriggerInput() builds.
-      const input = (isRecord(value) ? value : {}) as ChannelWebhookTriggerInput
+      const input = (isRuntimeRecord(value) ? value : {}) as ChannelWebhookTriggerInput
       const request = { headers: input.request?.headers ?? {}, method: input.request?.method ?? "POST", url: input.request?.url ?? "" }
       const name = input.event ?? webhook.event?.(input.payload, request) ?? "webhook"
       if (!Object.hasOwn(handlers, name)) return ignored(`no target for event "${name}"`)
@@ -4713,7 +4709,7 @@ export function github<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeC
 }
 
 function forgeActivityTarget(value: unknown): GitHubActivityTarget {
-  if (!isRecord(value) || typeof value.repository !== "string" || !/^[^\s/]+(?:\/[^\s/]+)+$/.test(value.repository)
+  if (!isRuntimeRecord(value) || typeof value.repository !== "string" || !/^[^\s/]+(?:\/[^\s/]+)+$/.test(value.repository)
     || typeof value.issue !== "number" || !Number.isSafeInteger(value.issue) || value.issue < 1) {
     throw agentDiagnostics.AGENT_FORGE_ACTIVITY_TARGET_INVALID()
   }
@@ -4771,9 +4767,9 @@ function forgeChannel<TRuntimeConfig extends AgentRuntimeConfig, TData, TMethods
       ...trigger,
       async invoke(context, input) {
         const provider = await services.provider(context)
-        const raw = isRecord(input) ? input : {}
-        const request = isRecord(raw.request) ? raw.request : {}
-        const headers = isRecord(request.headers) ? Object.fromEntries(Object.entries(request.headers).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {}
+        const raw = isRuntimeRecord(input) ? input : {}
+        const request = isRuntimeRecord(raw.request) ? raw.request : {}
+        const headers = isRuntimeRecord(request.headers) ? Object.fromEntries(Object.entries(request.headers).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {}
         const normalized = name === "webhook" && !context.queuedInvocation
           ? await forgeWebhookInput(provider, { headers, body: maybeString(raw.body) || JSON.stringify(raw.payload), secret: await secret(context) }) : input
         const result = await trigger.invoke(context, normalized)
@@ -4868,7 +4864,7 @@ function forgeWebhookRegistrations<TRuntimeConfig extends AgentRuntimeConfig>(
 }
 
 function forgeCommandForTrigger(value: unknown): unknown {
-  if (!isRecord(value)) return value
+  if (!isRuntimeRecord(value)) return value
   return { ...value, event: value.event === "comment" ? "issue_comment" : value.event === "review" ? "pull_request_review" : value.event === "review_comment" ? "pull_request_review_comment" : value.event }
 }
 
@@ -4982,7 +4978,7 @@ function gmailOptionLabels<TRuntimeConfig extends AgentRuntimeConfig>(options: G
   const labels: Record<string, GmailLabelSettings> = Object.create(null)
   for (const [name, label] of Object.entries(options.labels || {})) {
     if (!name.trim()) throw invalid("labels must have non-empty names.")
-    if (!isRecord(label)) throw invalid(`label "${name}" must be an object.`)
+    if (!isRuntimeRecord(label)) throw invalid(`label "${name}" must be an object.`)
     const normalized = normalizeGmailLabelSettings(name, label)
     if (typeof normalized === "string") throw invalid(normalized)
     labels[name] = normalized

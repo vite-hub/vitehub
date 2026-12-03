@@ -1,5 +1,4 @@
 {
   "packages/choices/src/choices.ts": 1,
-  "packages/choices/src/testing.ts": 2,
-  "packages/choices/test/choices.test.ts": 5
+  "packages/choices/test/choices.test.ts": 6
 }

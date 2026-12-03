@@ -692,13 +692,18 @@ The cookie is only a hint. Every API request checks access again.
 
 The Comments toolbar is one segment of the ViteHub tools pill at the bottom of the page. The pill's **×** button, **Turn off ViteHub tools**, turns all page tools off: it sets `vitehub-tools=0` and removes the query and the pill.
 
-**Comments** shows the number of open threads. For people who may comment, it turns comment mode on and then says **Click anywhere**. A second click turns comment mode off. The eye beside it hides or shows the pins, as <kbd>Shift</kbd> <kbd>C</kbd> does. For people who may only read, **Comments** opens the list.
+**Comments** shows the number of open threads. For people who may comment, it turns comment mode on, and the button stays pressed while the mode is on. The cursor shows that a click starts a thread. A second click turns comment mode off. For people who may only read, **Comments** opens the list.
 
-Outside comment mode, the segment shows **Comments**, the eye, **Copy prompt**, and **+**. In comment mode, it shows **Click anywhere**, the eye, **All comments**, **Copy prompt**, and **+**. **All comments** opens the list of the page's threads. **Copy prompt** shows only when the page has open threads.
+The segment shows **Comments** and **Copy prompt**. **Copy prompt** shows only when the page has open threads. The other tools are in the menu of the pill, the **More** button with three dots at the end of the bar:
 
-**+** holds **Highlight**, which draws on the page, and **Edit**, which changes text when the app has Content. **+** shows these tools and turns into **×**, which hides them again. When only one of them is available, the segment shows it in place of **+**. **Edit** opens these tools by itself, so you can see that it is on.
+- **Highlight** draws on the page.
+- **Edit text** changes text when the app has Content. While it is on, the bar shows **Editing text**, and a click on that turns it off.
+- **Hide comments** hides the pins, as <kbd>Shift</kbd> <kbd>C</kbd> does. While they are hidden, the bar shows an eye with a line through it, and a click on the eye shows them again.
+- **All comments** opens the list of the page's threads.
 
-Comments on the page itself live in the island at the top center of the screen, not in the pill. It shows how many whole-page threads are open. In comment mode it also says **Comment on the whole page**, and a click opens a box for one. When the pill sits at the top edge, the island moves under it. The eye hides the island with the pins.
+**Hide comments** and **All comments** show only when the page has a comment. The same menu shows who is signed in, and it has **Open in the Console** and the sign-out.
+
+Comments on the page itself live in the island at the top center of the screen, not in the pill. It shows how many whole-page threads are open. In comment mode it also says **Comment on the whole page**, and a click opens a box for one. When the pill sits at the top edge, the island moves under it. **Hide comments** hides the island with the pins.
 
 With [presence](/docs/comments/hosts#in-a-vitehub-app), the segment also shows the faces of the other people on the page. Each person shows once. When a person has the page open in several tabs, their face says so, such as "Grace Hopper · 2 tabs". You never see your own face. When your app shows its own list of people, turn the faces and cursors off. Threads still update live:
 
@@ -747,7 +752,7 @@ export default defineConfig({
 | Key | Action |
 | --- | --- |
 | <kbd>C</kbd> | Turn comment mode on or off, as **Comments** does. While it is on, a click anywhere starts a thread, the island at the top offers a comment on the whole page, and the segment shows **All comments**. |
-| <kbd>Shift</kbd> <kbd>C</kbd> | Hide or show the pins and the island, as the eye does. When the key hides them, a note says **Comments hidden. Press Shift+C to show them.** |
+| <kbd>Shift</kbd> <kbd>C</kbd> | Hide or show the pins and the island, as **Hide comments** in the menu does. When the key hides them, a note says **Comments hidden. Press Shift+C to show them.** |
 | <kbd>B</kbd> | Turn **Highlight** on or off. While it is on, a drag draws with the marker. With another tip in hand, <kbd>B</kbd> takes the marker. |
 | <kbd>P</kbd>, <kbd>A</kbd>, <kbd>T</kbd> | With **Highlight** on, take the pen, the arrow, or the text tip. |
 | <kbd>E</kbd> | Turn **Edit** on or off, when the app has Content. |
@@ -765,7 +770,9 @@ With the pill open, letter shortcuts that Comments handles do not reach the page
 | Arrow | An arrow from where the drag starts to where it ends. Its shaft bows a little, and <kbd>Shift</kbd> draws it straight. |
 | Text | A click types a label there. A click on a label edits it, a drag moves it, and a label with no words goes. <kbd>Cmd</kbd> <kbd>Enter</kbd> or <kbd>Ctrl</kbd> <kbd>Enter</kbd> puts the label down and comments on the ink. |
 
-When Comments is on, every HTML page gets the page tools bootstrap, a short inline script before `</body>`. It is the same for every visitor, so the page keeps its cache headers. It loads the loader only with a hint: the `?vitehub` query, `vitehub-tools=1`, or the [Auth session marker](/docs/auth/configure#session-marker-cookie) of someone who just signed in. Without a hint, the page makes no request. With the hint, the server instead adds `<script type="module" src="/_vitehub/page/assets/loader.js?v=26">` and sends `cache-control: private, no-store`. The loader imports the overlay only for people the session route allows. With an application base such as `/portal/`, the loader and session URLs start with `/portal/_vitehub/page/`. Paths under `/_vitehub` and `/api` never get the page tools.
+When Comments is on, every HTML page gets the page tools bootstrap, a short inline script before `</body>`. It is the same for every visitor, so the page keeps its cache headers. It loads the loader only with a hint: the `?vitehub` query, `vitehub-tools=1`, or the [Auth session marker](/docs/auth/configure#session-marker-cookie) of someone who just signed in. Without a hint, the page makes no request. With the hint, the server instead adds `<script type="module" src="/_vitehub/page/assets/loader.js?v=28">` and sends `cache-control: private, no-store`. The loader imports the overlay only for people the session route allows. With an application base such as `/portal/`, the loader and session URLs start with `/portal/_vitehub/page/`. Paths under `/_vitehub` and `/api` never get the page tools.
+
+On Nitro, `defineComments({ pageToolsSessionHandoff: true })` lets the server ask the session route while it renders the page. If a complete answer is ready in time, the page passes it to the loader with its CSP nonce and the loader skips the request. Enable this only if every installed page tool and the account reader make the same decision from either request, and the host and CDN respect the page's private cache policy. Leave it off if, for example, a session cookie is scoped to the tools route, or an identity callback relies on credentials sent only by the browser's session request. The option defaults to `false`.
 
 - Nitro 3 apps, including Nuxt 5, get the script from the server response.
 - A single-page app whose `index.html` Vite serves or builds gets the bootstrap in `index.html`.

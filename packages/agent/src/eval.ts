@@ -1,3 +1,4 @@
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { statSync } from "node:fs"
 import { basename, dirname, extname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -153,10 +154,6 @@ function isVariantOverride(variant: AgentEvalVariant): boolean {
   return variant.instructions !== undefined || variant.model !== undefined
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
-}
-
 function providerVariantModel(model: AgentModelInput): string {
   if (typeof model !== "string" || !model.trim()) {
     throw agentDiagnostics.AGENT_R0402({ message: "[vitehub] Provider Agent Evaluation model variants require a string model id; gateway descriptors and LanguageModel instances are only supported by model-backed Drivers." })
@@ -168,7 +165,7 @@ function applyVariantToExplicitDriver(
   driver: unknown,
   variant: AgentEvalVariant,
 ): Record<string, unknown> {
-  if (!isRecord(driver)) {
+  if (!isRuntimeRecord(driver)) {
     throw agentDiagnostics.AGENT_R0403({ message: "[vitehub] Agent Evaluation variants with model or instructions require a model-backed Agent Driver." })
   }
   if ("model" in driver || isProviderHarness(driver.kind)) {
