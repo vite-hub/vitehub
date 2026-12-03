@@ -108,7 +108,6 @@ function stateAdapter(): StateAdapter {
       return true
     },
   }
-  // SAFETY: This in-memory test adapter implements the State methods exercised by the delivery journal fixtures.
   return adapter as StateAdapter
 }
 
@@ -131,7 +130,6 @@ describe("Agent Channel delivery journal", () => {
     })
 
     try {
-      // SAFETY: This fixture exercises only Workflow context normalization and does not read the Agent definition.
       await expect(runAgentWorkflowDefinition({} as never, {
         id: "workflow-normalized-capabilities",
         name: "support",
@@ -216,7 +214,6 @@ describe("Agent Channel delivery journal", () => {
     setAgentChannelDeliveryWorkflowStateResolver(() => ({ state: () => state }))
 
     try {
-      // SAFETY: This fixture supplies the runtime fields read by the Workflow delivery resolver.
       const resumed = await resumeWorkflowAgentChannelDelivery({}, {
         request: new Request("https://example.com"),
         runtime: "unknown",
@@ -823,7 +820,6 @@ describe("Agent Channel delivery ownership verifier", () => {
   it("ignores a verifier installed under a global symbol", () => {
     const runtime = { [Symbol.for("vitehub.agent.channel-delivery-ownership-verifier")]: vi.fn() }
 
-    // SAFETY: This fixture forges only the verifier property of a runtime context.
     expect(agentChannelDeliveryOwnershipVerifier(runtime as never)).toBeUndefined()
   })
 

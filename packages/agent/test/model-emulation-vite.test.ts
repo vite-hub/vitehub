@@ -50,7 +50,6 @@ type MiniflareRunnerClass = new (options: { name: string, data: { entry: string 
 /** Runs a Worker in Miniflare with the inline Wrangler config, as Nitro's miniflare dev runner does, and returns its env values. */
 async function workerEnv(root: string, wrangler: Wrangler, wranglerEnv?: string): Promise<Record<string, unknown>> {
   const nitroRequire = createRequire(createRequire(import.meta.url).resolve("nitro/package.json"))
-  // SAFETY: env-runner is a dependency of Nitro, not of this package, so its types are not in scope here.
   const { MiniflareEnvRunner } = await import(pathToFileURL(nitroRequire.resolve("env-runner/runners/miniflare")).href) as { MiniflareEnvRunner: MiniflareRunnerClass }
   const entry = join(root, "worker.mjs")
   await writeFile(entry, "export default { fetch: (request, env) => Response.json({ VITEHUB_MODELS: env.VITEHUB_MODELS, VITEHUB_EMULATE_URL: env.VITEHUB_EMULATE_URL, VITEHUB_DEV_MODEL_FALLBACK_URL: env.VITEHUB_DEV_MODEL_FALLBACK_URL, TOP: env.TOP, LOCAL: env.LOCAL }) }\n")
@@ -231,7 +230,6 @@ it.each([
 }, 60_000)
 
 it.each(["serve", "build"] as const)("does not start or validate the emulator when only a %s config resolves", async (command) => {
-  // SAFETY: The rule is invalid on purpose, so a start or a validation would throw.
   const plugin = hubAgent({ models: { emulate: { rules: [{ id: "broken" }] } as unknown as AgentModelsEmulateSeed } })
   await resolveConfig(inline(await app(), plugin), command)
   expect(process.env.VITEHUB_MODELS).toBeUndefined()
@@ -241,7 +239,6 @@ it.each(["serve", "build"] as const)("does not start or validate the emulator wh
 it("does not start the emulator for an environment that a CLI creates from a discovery config", async () => {
   // `vitehub env inspect` creates an SSR environment from a discovery config to load modules.
   const config = await resolveConfig({ ...inline(await app(), hubAgent({ models: { emulate: hello } })), vitehubCliDiscovery: true } as InlineConfig, "serve")
-  // SAFETY: Vite's WebSocket type has a private brand. As in the Env CLI, a headless hot channel stands in for it.
   const ws = { ...createServerHotChannel(), clients: new Set() } as unknown as WebSocketServer
   const environment = await config.environments.ssr!.dev.createEnvironment("ssr", config, { ws })
   await environment.init()
@@ -336,7 +333,6 @@ it("names the missing optional packages", async () => {
 }, 30_000)
 
 it("names a rule that the emulator rejects and leaves nothing running", async () => {
-  // SAFETY: The rule is invalid on purpose; the emulator validates the seed at startup.
   await expect(devServer({ rules: [{ id: "broken" }] } as unknown as AgentModelsEmulateSeed)).rejects.toMatchObject({ code: "AGENT_EMULATOR_RULES_INVALID" })
   expect(process.env.VITEHUB_MODELS).toBeUndefined()
   // The failed server holds no share, so a valid app starts on its own.

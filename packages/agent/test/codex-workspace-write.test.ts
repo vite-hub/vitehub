@@ -13,7 +13,6 @@ describe("codexWorkspaceWritePolicy", () => {
   it("reads package caches inside the Sandbox instead of the host", async () => {
     const home = await mkdtemp(join(tmpdir(), "vitehub-sandbox-caches-"))
     const store = join(home, "pnpm-store")
-    // SAFETY: The policy only calls exec on the Sandbox session.
     const sandbox = {
       exec: async (command: string, args: string[]) => {
         const result = await exec(command, args, { env: { PATH: process.env.PATH, HOME: home, npm_config_store_dir: store } })

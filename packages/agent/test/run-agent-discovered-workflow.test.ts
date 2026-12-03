@@ -30,7 +30,6 @@ function discoveredWorkflowHost(onStart?: (payload: AgentWorkflowInvocationPaylo
     }),
     workflow: async () => ({
       ...await import("@vite-hub/workflow"),
-      // SAFETY: This fixture supplies the Workflow dispatch boundary under test.
       createWorkflow: ((name: string, handler?: unknown) => ({
         name,
         start: async (payload: AgentWorkflowInvocationPayload) => {
