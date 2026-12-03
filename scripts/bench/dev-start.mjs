@@ -14,7 +14,7 @@ Rate Limits, and Workspaces. For each run it starts the Vite dev server in a fre
   listen     ms from process start until the server listens
   response   ms from process start until the first response of /api/bench-health
   manifest   ms from changing the ID of one Rate Limit until .vitehub/rate-limit/manifest.json names it
-  rediscover ms from that change until every hot update hook of the dev server settles
+  rediscover ms from that change until its hot update hooks finish in all Vite environments
   *Cpu       CPU ms of the dev server process for listen, response, and rediscover
 and counts the Definition files that the process read and parsed in each phase.`
 
@@ -172,34 +172,30 @@ async function waitFor(check, timeoutMs, label) {
   throw new Error(`Timed out after ${timeoutMs} ms waiting for ${label}`)
 }
 
-function watchHotUpdates(server) {
-  const pending = []
-  let resolveFirst
-  const first = new Promise((resolvePromise) => {
-    resolveFirst = resolvePromise
-  })
-  for (const plugin of server.config.plugins) {
-    for (const hook of ["handleHotUpdate", "hotUpdate"]) {
-      const original = plugin[hook]
-      if (!original) continue
-      const handler = typeof original === "function" ? original : original.handler
-      const wrapped = function (...args) {
-        const result = Promise.resolve(handler.apply(this, args))
-        pending.push(result)
-        resolveFirst()
-        return result
-      }
-      plugin[hook] = typeof original === "function" ? wrapped : { ...original, handler: wrapped }
-    }
+/** @template T @param {string} route @param {() => T} sample */
+export function measureRouteUpdate(route, sample) {
+  const { promise, resolve } = Promise.withResolvers()
+  let armed = false
+  /** @type {import('vite').Plugin} */
+  const plugin = {
+    name: "bench:measure-route-update",
+    enforce: "post",
+    hotUpdate: {
+      order: "post",
+      handler({ file, server, type }) {
+        if (!armed || type !== "update" || file !== route || this.environment !== Object.values(server.environments).at(-1)) return
+        armed = false
+        resolve(sample())
+      },
+    },
   }
-  return first.then(async () => {
-    let settledCount = 0
-    while (settledCount < pending.length) {
-      settledCount = pending.length
-      await Promise.allSettled(pending)
-      await new Promise(resolvePromise => setTimeout(resolvePromise, 0))
-    }
-  })
+  return {
+    plugin,
+    arm() {
+      armed = true
+      return promise
+    },
+  }
 }
 
 function cpuMs() {
@@ -211,8 +207,10 @@ async function child(appRoot) {
   const counts = counter(appRoot)
   process.chdir(appRoot)
   const viteEntry = createRequire(join(appRoot, "package.json")).resolve("vite")
-  const { createServer } = await import(viteEntry)
-  const server = await createServer({ configFile: join(appRoot, "vite.config.ts"), logLevel: "silent", root: appRoot, server: { host: "127.0.0.1", port: 0, strictPort: false } })
+  const { createServer, normalizePath } = await import(viteEntry)
+  const routePath = join(appRoot, touchedRoute)
+  const measurement = measureRouteUpdate(normalizePath(routePath), () => ({ time: performance.now(), cpu: cpuMs(), counts: counts.snapshot() }))
+  const server = await createServer({ configFile: join(appRoot, "vite.config.ts"), logLevel: "silent", plugins: [measurement.plugin], root: appRoot, server: { host: "127.0.0.1", port: 0, strictPort: false } })
   await server.listen()
   const listenMs = performance.now()
   const listenCpuMs = cpuMs()
@@ -228,21 +226,20 @@ async function child(appRoot) {
   const responseCpuMs = cpuMs()
   const response = counts.snapshot()
   await new Promise(resolvePromise => setTimeout(resolvePromise, 500))
-  const settled = watchHotUpdates(server)
   const manifestPath = join(appRoot, manifestFile)
-  const routePath = join(appRoot, touchedRoute)
   const route = readFileSync(routePath, "utf8")
   if (!route.includes(`"limit-0"`)) throw new Error(`${touchedRoute} does not declare limit-0`)
   counts.reset()
+  const settled = measurement.arm()
   const touchedCpuMs = cpuMs()
   const touched = performance.now()
   writeFileSync(routePath, route.replace(`"limit-0"`, `"${touchedId}"`))
   await waitFor(() => existsSync(manifestPath) && readFileSync(manifestPath, "utf8").includes(touchedId), 120_000, `${touchedId} in ${manifestFile}`)
   const manifestMs = performance.now() - touched
-  await settled
-  const rediscoverMs = performance.now() - touched
-  const rediscoverCpuMs = cpuMs() - touchedCpuMs
-  const rediscover = counts.snapshot()
+  const sample = await settled
+  const rediscoverMs = sample.time - touched
+  const rediscoverCpuMs = sample.cpu - touchedCpuMs
+  const rediscover = sample.counts
   writeFileSync(routePath, route)
   await server.close()
   process.send({ counts: { rediscover, response, startup }, listenCpuMs, listenMs, manifestMs, rediscoverCpuMs, rediscoverMs, responseCpuMs, responseMs }, () => process.exit(0))

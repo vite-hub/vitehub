@@ -90,16 +90,16 @@ function readDirEntries(root: string): Dirent[] {
   }
 }
 
-function walkTree(root: string, directories: Map<string, string>, files: SourceFileEntry[]): boolean {
+function walkTree(root: string, directories: Map<string, string>, files: SourceFileEntry[], nested = false): boolean {
   const before = statOrMissing(root)
-  const entries = readDirEntries(root)
   let trusted = before !== undefined && isSettled(before)
   if (before) directories.set(root, signature(before))
-  for (const entry of entries) {
+  if (nested && existsSync(resolve(root, ".git"))) return trusted
+  for (const entry of readDirEntries(root)) {
     const path = resolve(root, entry.name)
     if (entry.isDirectory() && !entry.isSymbolicLink()) {
-      if (entry.name.startsWith(".") || ignoredDirs.has(entry.name) || existsSync(resolve(path, ".git"))) continue
-      if (!walkTree(path, directories, files)) trusted = false
+      if (entry.name.startsWith(".") || ignoredDirs.has(entry.name)) continue
+      if (!walkTree(path, directories, files, true)) trusted = false
       continue
     }
     if (entry.isFile()) files.push({ hidden: entry.name.startsWith("."), name: entry.name, path })

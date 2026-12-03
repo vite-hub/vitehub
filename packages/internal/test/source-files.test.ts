@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { exportNames, scanModuleText } from "../src/build/scan-module.ts"
 import { deriveFromSource, listSourceTreeFiles, readSourceText } from "../src/source-files.ts"
@@ -10,6 +10,7 @@ import { deriveFromSource, listSourceTreeFiles, readSourceText } from "../src/so
 const dirs: string[] = []
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   await Promise.all(dirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
@@ -42,6 +43,19 @@ describe("source files", () => {
 
     expect(listSourceTreeFiles(root, isTs)).toEqual([join(root, "keep.ts")])
     expect(listSourceTreeFiles(root, isTs, { includeHidden: true })).toEqual([join(root, ".hidden.ts"), join(root, "keep.ts")])
+  })
+
+  it("walks a cached nested repository after its Git marker is removed", async () => {
+    const root = await createTempDir()
+    const marker = join(root, "vendor/.git")
+    const file = join(root, "vendor/a.ts")
+    await mkdir(marker, { recursive: true })
+    await writeFile(file, "")
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10_000)
+
+    expect(listSourceTreeFiles(root, isTs)).toEqual([])
+    await rm(marker, { recursive: true })
+    expect(listSourceTreeFiles(root, isTs)).toEqual([file])
   })
 
   it("reads the new text after a file changes", async () => {
