@@ -2873,6 +2873,45 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  describe("a failure on the Babysitter's own repair push", () => {
+    const testedBase = "d".repeat(40);
+    const ownRepairFixture = async (runs: Parameters<typeof headCheckRuns>[1], baseAhead = 1) => {
+      const f = await fixture(false, false, { merge: "direct", options: { ciRecovery: false } });
+      headCheckRuns(f, runs, {
+        "repos/acme/app/actions/runs/7": { id: 7, event: "pull_request", head_sha: "a".repeat(40), created_at: new Date().toISOString(), pull_requests: [{ number: 12, base: { ref: "main", sha: testedBase } }] },
+        [`repos/acme/app/compare/${testedBase}...main`]: { ahead_by: baseAhead, behind_by: 0 },
+      });
+      await f.runtime.inbox.seed("acme/app", f.pr());
+      const [claim] = await f.runtime.inbox.claim(1);
+      await f.runtime.inbox.registerProspectivePush(claim!, f.pr().head.sha, { parent: "e".repeat(40), hostOnly: true });
+      await f.runtime.inbox.release(claim!);
+      return f;
+    };
+    const updates = (f: Awaited<ReturnType<typeof fixture>>) => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
+
+    it("repairs it at once instead of a retest on the newer base", async () => {
+      const f = await ownRepairFixture([{ id: 1, name: "test", status: "completed", conclusion: "failure" }]);
+      try {
+        await f.reconcile();
+        expect(updates(f)).toHaveLength(0);
+        expect(f.events).not.toHaveBeenCalledWith("babysitter.branch.retest", expect.anything());
+        expect(f.passes).toHaveLength(1);
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("repairs it without waiting for the head's queued checks", async () => {
+      const f = await ownRepairFixture([
+        { id: 1, name: "test", status: "completed", conclusion: "failure" },
+        { id: 2, name: "package tests", status: "queued" },
+      ], 0);
+      try {
+        await f.reconcile();
+        expect(f.events).not.toHaveBeenCalledWith("babysitter.wait.kept", expect.objectContaining({ reason: "deferred:running checks" }));
+        expect(f.passes).toHaveLength(1);
+      } finally { await f.runtime.inbox.close(); }
+    });
+  });
+
   describe("merge.foldStacks", () => {
     const parent = { number: 7, state: "open", head: { ref: "feat/parent", sha: "d".repeat(40), repo: { full_name: "acme/app", owner: { login: "acme" } } }, base: { ref: "main" } };
     /** A stack child of open PR #7, whose live record the fixture serves. */

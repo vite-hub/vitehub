@@ -1591,6 +1591,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     return latestCheckSignals(snapshot).some(check => failedRequired.has(String(check.name)) && check.conclusion === "cancelled");
   }
 
+  async function ownRepairFailed(snapshot: Snapshot, signal: AbortSignal) {
+    if (!snapshot.hostHeads?.some(entry => entry.repair && entry.head === snapshot.pr?.head?.sha)) return false;
+    return !!(await requiredCheckEvaluation(snapshot, signal))?.checks.some(check => check.state === "failed");
+  }
+
   async function hasRepairableActionsFailure(snapshot: Snapshot, signal: AbortSignal) {
     if (!failedOwnActions(snapshot, waitPolicy.pendingReviewChecks).length || await requiredCheckState(snapshot, signal) !== "failed") return false;
     return !unrelatedFailureWait(await failureCauses(snapshot, signal), snapshot.pr?.base?.ref ?? "the base");
@@ -2581,7 +2586,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               return;
             }
           }
-          if (merge.mode === "direct" && await retestOnCurrentBase(inboxClaim.snapshot, owner, passSignal)) {
+          const repairOwnPush = await ownRepairFailed(inboxClaim.snapshot, passSignal);
+          if (merge.mode === "direct" && !repairOwnPush && await retestOnCurrentBase(inboxClaim.snapshot, owner, passSignal)) {
             outcome = "waiting";
             await pullRequestInbox.finish(inboxClaim, {
               text: inboxClaim.snapshot.lastResult || `Updated the branch with ${inboxClaim.snapshot.pr?.base?.ref} to retest its failed checks on the current base.`,
@@ -2600,7 +2606,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, avoided_invocation: true, reason: "cancelled-check-retest" });
             return;
           }
-          const deferral = await pendingGateDeferral(inboxClaim.snapshot);
+          const deferral = repairOwnPush ? undefined : await pendingGateDeferral(inboxClaim.snapshot);
           if (deferral) {
             // Running gates finish soon. One later pass then handles their results and the feedback together.
             await pullRequestInbox.finish(inboxClaim, {
