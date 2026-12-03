@@ -950,7 +950,7 @@ describe("vitehub database migrate", () => {
     ])
   }, 120_000)
 
-  it("refuses conflicting generated PGlite migrations before writing a database", async () => {
+  it("refuses conflicting generated Postgres migrations before writing a database, on PGlite and on a server", async () => {
     const project = await createProject()
     Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
     const kit = join(dirname(createRequire(import.meta.url).resolve("drizzle-kit")), "bin.js")
@@ -980,6 +980,12 @@ describe("vitehub database migrate", () => {
     for (const args of [["--allow-data-loss"], ["--dry-run"], []]) {
       await expect(project.run("migrate", args, {})).resolves.toMatchObject({ exitCode: 1, stderr: expect.stringContaining("drizzle-kit check failed") })
       expect(existsSync(join(project.rootDir, ".vitehub/data/database/pglite"))).toBe(false)
+    }
+
+    const unreachableServer = "postgres://postgres:test@127.0.0.1:1/postgres"
+    Object.assign(project.database, { connection: { url: unreachableServer } })
+    for (const args of [["--allow-data-loss"], ["--dry-run"], []]) {
+      await expect(project.run("migrate", args, {})).resolves.toMatchObject({ exitCode: 1, stderr: expect.stringContaining("drizzle-kit check failed") })
     }
   }, 120_000)
 

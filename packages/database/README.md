@@ -321,7 +321,7 @@ Outside a Cloudflare request, when `connection.url` is not set or its environmen
 
 Without a Hyperdrive binding, a URL, and PG* variables, `vite dev`, `nuxt dev`, app tests, and `vitehub database migrate` run a Postgres Database on [PGlite](https://pglite.dev), a Postgres in the Node process. Install `@electric-sql/pglite` in the app; ViteHub loads it only then. The data is in `.vitehub/data/database/pglite`, or `.vitehub/data/database/<name>.pglite` for a Named Database, and app tests get an in-memory PGlite with the migrations. PGlite opens its folder in one process, so stop the dev server before `vitehub database migrate`. `driver: "pglite"` uses PGlite there even with a URL, and a production build with it fails with `DATABASE_PGLITE_IN_BUILD`. Production output never includes PGlite.
 
-`vitehub database migrate` uses the Database Definition for PGlite and rejects `--config`. To use a separate Drizzle Kit config, run `drizzle-kit migrate --config <file>` directly. ViteHub checks branched PGlite snapshots with `drizzle-kit check` before running any migrations. A linear snapshot chain or SQL-only migrations do not need Drizzle Kit.
+`vitehub database migrate` uses the Database Definition for PGlite and rejects `--config`. To use a separate Drizzle Kit config, run `drizzle-kit migrate --config <file>` directly. For every Postgres Database, on a server or on PGlite, ViteHub checks branched snapshots with `drizzle-kit check` before running any migrations. A linear snapshot chain or SQL-only migrations do not need Drizzle Kit.
 
 ## Request stats
 

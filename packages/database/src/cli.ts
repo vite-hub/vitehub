@@ -650,15 +650,14 @@ async function runDrizzleKit(
 
   if (feature === "migrate") {
     const env = context.env ?? process.env
-    const pgliteDatabases = runs.flatMap(({ database }) =>
-      database?.dialect === "postgresql" && runsOnPglite(database.driver, resolveConfigValue(database.connection?.url, env), env) ? [database] : [],
-    )
-    if (pgliteDatabases.length && args.some(arg => arg === "--config" || arg.startsWith("--config="))) {
+    const postgresDatabases = runs.flatMap(({ database }) => database?.dialect === "postgresql" ? [database] : [])
+    const hasPglite = postgresDatabases.some(database => runsOnPglite(database.driver, resolveConfigValue(database.connection?.url, env), env))
+    if (hasPglite && args.some(arg => arg === "--config" || arg.startsWith("--config="))) {
       context.stderr.write("[vitehub] `vitehub database migrate` does not support --config for PGlite. Set the migration options in the Database Definition, or run `drizzle-kit migrate --config <file>` directly.\n")
       return 1
     }
-    for (const database of pgliteDatabases) {
-      if (!await checkPgliteMigrationHistory(database, projectRoot, context)) return 1
+    for (const database of postgresDatabases) {
+      if (!await checkPostgresMigrationHistory(database, projectRoot, context)) return 1
     }
     for (const run of runs) {
       if (!run.database || run.database.dialect !== "sqlite" || run.database.cloudflare?.http) continue
@@ -1107,7 +1106,7 @@ async function hasLinearSnapshotHistory(dir: string): Promise<boolean> {
   return true
 }
 
-async function checkPgliteMigrationHistory(database: ResolvedDrizzleDatabaseConfig, projectRoot: string, context: ViteHubCliContext): Promise<boolean> {
+async function checkPostgresMigrationHistory(database: ResolvedDrizzleDatabaseConfig, projectRoot: string, context: ViteHubCliContext): Promise<boolean> {
   function fail(problem: string) {
     context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem }))}\n`)
     return false
