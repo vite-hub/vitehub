@@ -6,11 +6,12 @@ import { pathToFileURL } from "node:url"
 import { createCliDiscoveryNitroCloser, rethrowCliViteImportError, viteCliProjectConfig } from "@vite-hub/internal/cli"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 
+import type { NuxtServerDirOptions } from "@vite-hub/internal/build/vite"
 import type { ConfigEnv, InlineConfig, ResolvedConfig } from "vite"
 
 const configExtensions = ["js", "mjs", "cjs", "ts", "mts", "cts"]
 
-function hasConfig(rootDir: string, name: string): boolean {
+export function hasConfig(rootDir: string, name: string): boolean {
   return configExtensions.some(extension => existsSync(join(rootDir, `${name}.config.${extension}`)))
 }
 
@@ -35,7 +36,9 @@ type LoadNuxt = (options: {
   }
 }>
 
-type LoadNuxtConfig = (options: Omit<Parameters<LoadNuxt>[0], "ready">) => Promise<Awaited<ReturnType<LoadNuxt>>["options"]>
+type LoadNuxtConfig = (
+  options: Pick<Parameters<LoadNuxt>[0], "cwd" | "dotenv" | "envName"> & Partial<Pick<Parameters<LoadNuxt>[0], "dev" | "overrides">>,
+) => Promise<Awaited<ReturnType<LoadNuxt>>["options"] & NuxtServerDirOptions>
 
 type NuxtKit = {
   loadNuxt: LoadNuxt
@@ -43,10 +46,14 @@ type NuxtKit = {
   writeTypes: (nuxt: Awaited<ReturnType<LoadNuxt>>) => Promise<void>
 }
 
-async function resolveNuxtKit(rootDir: string): Promise<NuxtKit> {
+export function resolveNuxtKitUrl(rootDir: string): string {
   const require = createRequire(join(rootDir, "package.json"))
+  return pathToFileURL(require.resolve("nuxt/kit")).href
+}
+
+export async function resolveNuxtKit(rootDir: string): Promise<NuxtKit> {
   // SAFETY: nuxt/kit owns these public config loaders and require.resolve selects that installed module.
-  return await import(pathToFileURL(require.resolve("nuxt/kit")).href) as NuxtKit
+  return await import(resolveNuxtKitUrl(rootDir)) as NuxtKit
 }
 
 async function defaultResolveViteConfig(
