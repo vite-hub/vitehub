@@ -315,6 +315,18 @@ describe("pill folds", () => {
     expect(mount({ fold: "mark" }).element.getAttribute("fold")).toBe("mark")
   })
 
+  it("marks the pill as folding until the shape rests, so the hexagon's ring shows only on the closed shape", async () => {
+    const { element } = mount()
+    const toolbar = element.shadowRoot!.querySelector("div")!
+    vi.spyOn(toolbar, "offsetWidth", "get").mockReturnValue(300)
+    vi.spyOn(toolbar, "offsetHeight", "get").mockReturnValue(40)
+    const closing = closeViteHubPagePill(element)
+    expect(element.hasAttribute("folding")).toBe(true)
+    await closing
+    expect(element.hasAttribute("collapsed")).toBe(true)
+    expect(element.hasAttribute("folding")).toBe(false)
+  })
+
   it("closes into its collapsed shape without keeping that as the browser's choice", async () => {
     const { element, mark } = mount()
     await closeViteHubPagePill(element)

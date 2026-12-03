@@ -59,12 +59,15 @@ function between(from: ClipPoints, to: ClipPoints, amount: number): string {
   const b = amount.toFixed(4)
   return polygon(from.map(([x, y], index) => [`calc(${x} * ${a} + ${to[index]![0]} * ${b})`, `calc(${y} * ${a} + ${to[index]![1]} * ${b})`]))
 }
+/** The ViteHub mark, a hexagon with soft corners, in a 20 by 18 box. */
+export const viteHubPageMarkPath = "M19.734 8.156 15.576.844A1.66 1.66 0 0 0 14.135 0H5.819C5.226 0 4.677.32 4.38.844L.222 8.156a1.71 1.71 0 0 0 0 1.688l4.158 7.312c.297.523.846.844 1.439.844h8.316c.593 0 1.142-.32 1.438-.844l4.158-7.312c.3-.523.3-1.165.003-1.688Z"
+const hexagonRing = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 18"><path d="${viteHubPageMarkPath}" fill="none" stroke="#9e9e9e" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`)}")`
 const pillBar = polygon(barPoints)
 const pillHexagon = polygon(hexagonPoints)
 const pillMarkBox = polygon(markBoxPoints)
 const along = (size: string) => `calc(var(--start) + ${size} / 2 + (100% - var(--start) - var(--end) - ${size}) * var(--at) / 100)`
 /** The pill's styles. A pill of its own, such as the small mark that stays when the tools are off, can reuse them. */
-export const viteHubPagePillStyles: string = `:host{all:initial;position:fixed;z-index:2147483001;pointer-events:none;filter:drop-shadow(0 8px 24px rgb(0 0 0/25%));color-scheme:dark;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;color:#d4d4d4;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;--vitehub-pill-text:#d4d4d4;--vitehub-pill-strong:#fafafa;--vitehub-pill-muted:#a3a3a3;--vitehub-pill-hover:rgb(255 255 255/8%);--vitehub-pill-on:#fafafa;--vitehub-pill-on-text:#0a0a0a;--vitehub-pill-line:rgb(255 255 255/12%);--vitehub-pill-surface:#111;--vitehub-pill-rim:oklch(0.7 0 0);--vitehub-pill-flow:row;--vitehub-hex-h:24px;--vitehub-hex-w:calc(var(--vitehub-hex-h) * 10 / 9);--vitehub-pill-fade:opacity 160ms ease-out 80ms,visibility 0s;--vitehub-pill-fade-end:opacity 160ms ease-out 120ms,visibility 0s;--at:50;--margin:16px;--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px)}
+export const viteHubPagePillStyles: string = `:host{all:initial;position:fixed;z-index:2147483001;pointer-events:none;filter:drop-shadow(0 8px 24px rgb(0 0 0/25%));color-scheme:dark;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;color:#d4d4d4;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;--vitehub-pill-text:#d4d4d4;--vitehub-pill-strong:#fafafa;--vitehub-pill-muted:#a3a3a3;--vitehub-pill-hover:rgb(255 255 255/8%);--vitehub-pill-on:#fafafa;--vitehub-pill-on-text:#0a0a0a;--vitehub-pill-line:rgb(255 255 255/12%);--vitehub-pill-surface:#111;--vitehub-pill-flow:row;--vitehub-hex-h:24px;--vitehub-hex-w:calc(var(--vitehub-hex-h) * 10 / 9);--vitehub-pill-fade:opacity 160ms ease-out 80ms,visibility 0s;--vitehub-pill-fade-end:opacity 160ms ease-out 120ms,visibility 0s;--at:50;--margin:16px;--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px)}
 :host([collapsed]){--margin:2px;--vitehub-pill-fade:opacity 80ms ease-out,visibility 0s 80ms;--vitehub-pill-fade-end:opacity 40ms ease-out,visibility 0s 40ms}
 :host(:is([edge=top],[edge=bottom])){left:${along("0px")};width:max-content;--start:max(var(--margin),var(--safe-left));--end:max(var(--margin),var(--safe-right));--x:calc(var(--at) * -1%)}
 :host(:is([edge=left],[edge=right])){top:${along("0px")};--start:max(var(--margin),var(--safe-top));--end:max(var(--margin),var(--safe-bottom));--y:calc(var(--at) * -1%);--vitehub-pill-flow:column;--vitehub-pill-justify:flex-start}
@@ -82,9 +85,9 @@ export const viteHubPagePillStyles: string = `:host{all:initial;position:fixed;z
 :host([dragging]){transition:none;cursor:grabbing;user-select:none;-webkit-user-select:none}
 div{position:relative;box-sizing:border-box;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);overflow:auto;scrollbar-width:none;display:flex;flex-direction:var(--vitehub-pill-flow);align-items:center;gap:8px;padding:4px;border:1px solid var(--vitehub-pill-line);border-radius:12px;background:rgb(17 17 17/92%);pointer-events:auto;clip-path:${pillBar};transition:background-color 150ms ease-out}
 :host(:is([edge=left],[edge=right])) div{display:grid;grid-template-columns:auto 1fr;align-items:stretch;gap:8px 2px}
-:host([collapsed]){filter:drop-shadow(1px 0 0 var(--vitehub-pill-rim)) drop-shadow(-1px 0 0 var(--vitehub-pill-rim)) drop-shadow(0 1px 0 var(--vitehub-pill-rim)) drop-shadow(0 -1px 0 var(--vitehub-pill-rim)) drop-shadow(0 8px 24px rgb(0 0 0/25%))}
-:host([collapsed]) div{clip-path:${pillHexagon};background:rgb(32 32 32/94%)}
-@media(hover:hover){:host([collapsed]) div:hover{background:rgb(52 52 52/94%)}}
+:host([collapsed]) div{clip-path:${pillHexagon};background-color:rgb(32 32 32/94%)}
+:host([collapsed]:not([folding],[fold=mark])) div{background:${hexagonRing} center/var(--vitehub-hex-w) var(--vitehub-hex-h) no-repeat,rgb(32 32 32/94%)}
+@media(hover:hover){:host([collapsed]) div:hover{background-color:rgb(52 52 52/94%)}}
 :host([dragging]) div{transition:none}
 ::slotted(*){flex-shrink:0;display:flex;flex-direction:var(--vitehub-pill-flow);align-items:center;gap:2px;transition:var(--vitehub-pill-fade)}
 :host(:is([edge=left],[edge=right])) ::slotted(*){grid-column:1/-1;align-items:stretch}
@@ -312,6 +315,7 @@ function createPillFold(pill: HTMLElement, toolbar: HTMLElement, mark: HTMLEleme
   let waiting: ReturnType<typeof setTimeout> | undefined
   let resting: Array<() => void> = []
   const draw = () => {
+    pill.toggleAttribute("folding", holding || folded.active)
     if (!holding && !folded.active && !x.active && !y.active) {
       writeMotionStyle(toolbar, { "clip-path": null })
       writeMotionStyle(pill, { translate: null })
