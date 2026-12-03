@@ -1332,7 +1332,10 @@ jobs:
         run: |
           if [ "$FULL_SUITE" = "true" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
-          elif [ -z "$(node scripts/formal/tlc.mjs --list --since "$BASE_REF")" ]; then
+            exit 0
+          fi
+          specs=$(node scripts/formal/tlc.mjs --list --since "$BASE_REF")
+          if [ -z "$specs" ]; then
             echo "This change does not touch a TLA+ spec, the sources it models, the runner, or CI."
             echo "run=false" >> "$GITHUB_OUTPUT"
           else

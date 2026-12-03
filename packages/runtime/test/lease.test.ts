@@ -175,6 +175,38 @@ describe.each(targets)("$name lease store", (target) => {
 })
 
 describe.skipIf(!postgresUrl)("Postgres lease lock waits", () => {
+  it("does not renew a lease that expires while waiting for an unchanged row", async () => {
+    const options = { max: 1, onnotice: () => {} }
+    const sql = postgres(postgresUrl!, options)
+    const blocker = postgres(postgresUrl!, options)
+    cleanups.push(() => sql.end(), () => blocker.end())
+    await sql.unsafe(`drop table if exists ${leaseTable}`)
+    const store = createSqlLeaseStore({ dialect: "postgresql", query: async (text, params) => await sql.unsafe(text, params) })
+    const [connection] = await sql.unsafe("select pg_backend_pid() as pid")
+    const original = ok(await store.acquire("blocked-job", { ttl: 5 }))!
+    const expiresAt = original.expiresAt.getTime()
+    await blocker.unsafe("begin")
+    let pending: ReturnType<typeof original.renew> | undefined
+    try {
+      await blocker.unsafe(`select "key" from ${leaseTable} where "key" = 'blocked-job' for update`)
+      pending = original.renew({ ttl: 60 })
+      await expect.poll(async () => {
+        const [row] = await blocker.unsafe("select cardinality(pg_blocking_pids($1)) > 0 as blocked", [connection!.pid])
+        return row!.blocked
+      }).toBe(true)
+      await blocker.unsafe("select pg_sleep_until(to_timestamp(cast($1 as double precision) / 1000))", [expiresAt])
+      await blocker.unsafe("commit")
+
+      expect(ok(await pending)).toBe(false)
+      const [row] = await sql.unsafe(`select expires_at from ${leaseTable} where "key" = 'blocked-job'`)
+      expect(Number(row!.expires_at)).toBe(expiresAt)
+    }
+    finally {
+      await blocker.unsafe("rollback")
+      await pending
+    }
+  }, 15_000)
+
   it.each(["acquire", "renew"] as const)("starts the %s TTL after obtaining the row lock", async (operation) => {
     const options = { max: 1, onnotice: () => {} }
     const sql = postgres(postgresUrl!, options)
