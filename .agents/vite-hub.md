@@ -8,7 +8,7 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 
 **A `vite-hub/<feature>` import names the package to install.** `optionalOwnerImportsPlugin` matches the facade subpaths of `ownerFacadeFeatures` and fails with the `pnpm add` command (`src/internal/owner-modules.ts:228`, `:243`, #3273). When you add a facade subpath, add its feature to that table in the same change, or the app gets a bare resolve error (`test/owner-modules.test.ts:84`).
 
-**Server files turn features on, and the build checks only enabled features.** `server/comments.ts`, `server/forms/`, `server/sync/`, `server/webhooks/`, and `server/content.ts` turn their feature on (`src/internal/owner-modules.ts:158`, `:162`). `comments: false` next to `server/comments.ts` fails the build (`src/plugins.ts:2146`, `test/storage-defaults.test.ts:425`).
+**Server files turn features on, and the build checks only enabled features.** `server/comments.ts`, `server/forms/`, `server/sync/`, `server/webhooks/`, and `server/content.ts` turn their feature on (`src/internal/owner-modules.ts:158`, `:162`). `comments: false` next to `server/comments.ts` fails the build (`src/plugins.ts:2147`, `test/storage-defaults.test.ts:425`).
 
 **Package checks run once per process and reset at each start.** `vitehub()` and the Nuxt module call `startPackageChecks()` (`src/index.ts:58`, `src/nuxt.ts:1748`), which clears the cache of the last start (`src/internal/optional-owners.ts:152-153`). Without the reset, a restart keeps reporting a package that the app installed since. Without the cache, each failed lookup walks every `node_modules` folder (#4045, `test/optional-owners.test.ts:337`, `:384`).
 
@@ -18,7 +18,7 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 
 **`trustProxy` reads only the last `X-Forwarded-For` value, and only on the Node host.** The proxy appends that value. Earlier values come from the client (`src/_internal/runtime/request-policy.ts:50`, `src/request-policy-vite.ts:53`, #4690, `test/request-policy.test.ts:38`). Auth and the rate limiter read the address that this policy sets.
 
-**Nitro's config plugins run after ViteHub's**, whether `nitro()` comes before or after `vitehub()`. Nitro reads `config.nitro` one time, so ViteHub's Console routes and Workflow bindings are lost when Nitro reads first. Keep `nitroOrderPlugins()` last (`src/plugins.ts:2190`, `src/nitro-order.ts:13`, #3519, `test/nitro-order.test.ts:9`, `test/plugin-order-build.test.ts:54`).
+**Nitro's config plugins run after ViteHub's**, whether `nitro()` comes before or after `vitehub()`. Nitro reads `config.nitro` one time, so ViteHub's Console routes and Workflow bindings are lost when Nitro reads first. Keep `nitroOrderPlugins()` last (`src/plugins.ts:2191`, `src/nitro-order.ts:13`, #3519, `test/nitro-order.test.ts:9`, `test/plugin-order-build.test.ts:54`).
 
 **The Nuxt module replays only the plugins of the current command.** It skips a plugin whose string `apply` is another command, and passes `vitehubCliDiscovery` to the replayed config (`src/nuxt.ts:773`, `:787`). A replayed serve-only Console plugin wrote a second Workflow registry preamble (#3231, `test/nuxt-agent.test.ts:172`). Without the flag, a `vitehub` command rewrote the Nitro plugins of the running dev server (#3641, `test/nuxt.test.ts:2085`).
 
@@ -26,21 +26,21 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 
 **Cloudflare development runs on Nitro's Node runner.** Nuxt sets `devServer.runner` to `node-worker` unless the app sets it (`src/nuxt.ts:1088`). The `cloudflare:workers` shims apply only when the runner is not `miniflare` (`src/cloudflare-node-dev.ts:28`). On workerd the shims for bindings never run (#3170, #5023, `test/nuxt.test.ts:3813`).
 
-**A Cloudflare build has a fixed compatibility date.** The default is `defaultCloudflareCompatibilityDate` (`packages/internal/src/build/cloudflare.ts:12`), not the build day (`src/plugins.ts:955`). `NITRO_COMPATIBILITY_DATE` and an app date win, and `applyCloudflareNodeCompatOptOut` keeps an app's `no_nodejs_compat` (`src/plugins.ts:960`, #5030, `test/cloudflare-compatibility-date.test.ts:36`).
+**A Cloudflare build has a fixed compatibility date.** The default is `defaultCloudflareCompatibilityDate` (`packages/internal/src/build/cloudflare.ts:12`), not the build day (`src/plugins.ts:956`). `NITRO_COMPATIBILITY_DATE` and an app date win, and `applyCloudflareNodeCompatOptOut` keeps an app's `no_nodejs_compat` (`src/plugins.ts:961`, #5030, `test/cloudflare-compatibility-date.test.ts:36`).
 
-**A Cloudflare deploy uses the generated Wrangler config.** The deploy command passes `--config <output>/server/wrangler.json` (`src/plugins.ts:1004`, #3204), and `collapseWranglerConfigFile` keeps one entry per binding after Nitro merges the project config (`src/plugins.ts:1033`, #3175).
+**A Cloudflare deploy uses the generated Wrangler config.** The deploy command passes `--config <output>/server/wrangler.json` (`src/plugins.ts:1005`, #3204), and `collapseWranglerConfigFile` keeps one entry per binding after Nitro merges the project config (`src/plugins.ts:1034`, #3175).
 
-**One host decision for the whole build.** `resolveBuildHost` reads `VITEHUB_HOST`, then the `host` option, then the detected provider, then `node` (`packages/internal/src/deployment.ts:226`). In Nuxt, a missing `host` comes from `nitro.preset` (`src/nuxt.ts:1776`, #4672). A provider variable that names another host fails a production build (`src/plugins.ts:1334`, `test/vite.test.ts:1611`), and so does a Nuxt preset that disagrees (`test/nuxt.test.ts:602`, #5631).
+**One host decision for the whole build.** `resolveBuildHost` reads `VITEHUB_HOST`, then the `host` option, then the detected provider, then `node` (`packages/internal/src/deployment.ts:226`). In Nuxt, a missing `host` comes from `nitro.preset` (`src/nuxt.ts:1776`, #4672). A provider variable that names another host fails a production build (`src/plugins.ts:1335`, `test/vite.test.ts:1613`), and so does a Nuxt preset that disagrees (`test/nuxt.test.ts:602`, #5631).
 
 **`vitehub()` is the only Database owner.** A `hubDatabase()` plugin next to it fails with `VITE_HUB_DATABASE_PLUGIN_CONFLICT` (`src/internal/cms-preset-features.ts:257`, `:269`, #5851, `test/database-disabled.test.ts:159`). Pass the options as `vitehub({ database })`.
 
-**Generated code imports ViteHub by path or by a `vite-hub/*` subpath.** Under strict pnpm, the app does not list `@vite-hub/*`, so a bare import in a generated file does not resolve (`src/plugins.ts:2157`, #4887, `../../test/generated-imports.test.ts:38`). Import H3 values from `nitro/h3`, not from `h3`, because an `h3` value import turns on the Nitro v2 compatibility layer of Nuxt 5 (`src/cache.ts:2`, #4449, `../../test/nitro-h3-imports.test.ts:25`).
+**Generated code imports ViteHub by path or by a `vite-hub/*` subpath.** Under strict pnpm, the app does not list `@vite-hub/*`, so a bare import in a generated file does not resolve (`src/plugins.ts:2158`, #4887, `../../test/generated-imports.test.ts:38`). Import H3 values from `nitro/h3`, not from `h3`, because an `h3` value import turns on the Nitro v2 compatibility layer of Nuxt 5 (`src/cache.ts:2`, #4449, `../../test/nitro-h3-imports.test.ts:25`).
 
 ## Easy to break
 
 - **The dev watcher.** ViteHub writes into `.vitehub/` while the dev server runs, so `generatedFilesWatchPlugin` ignores `.vitehub/**` (`src/plugins.ts:308-310`, #5059, `test/generated-files-watch.test.ts:12`).
 - **`nitro/kv` in `vite-hub/cache`.** Load it lazily (`src/cache.ts:216`). A static import pulls in `unstorage`, which only apps with a KV store install.
-- **The Forge check.** It runs only when server code selects `github()`, not for a shared runtime import (`src/plugins.ts:1753`, #5028, `test/forge-build-check.test.ts:70`).
+- **The Forge check.** It runs only when server code selects `github()`, not for a shared runtime import (`src/plugins.ts:1754`, #5028, `test/forge-build-check.test.ts:70`).
 - **Workers types in Nuxt.** Nuxt excludes `node_modules` in each tsconfig, so the module adds the types as `prepare:types` references, not as `include` entries (`src/nuxt.ts:1222`, #5090, `test/nuxt.test.ts:4390`).
 - **`/_vitehub` on other hostnames.** A build serves the page tools and `/_vitehub` only on `publicUrl` origins and loopback (`src/console/runtime/server/site-entry.ts:149`, #5160, `test/console-site.test.ts:407`).
 
