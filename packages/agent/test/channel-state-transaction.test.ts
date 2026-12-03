@@ -176,7 +176,6 @@ async function setup(options: { failed?: (event: AgentTriggerFailedEvent) => voi
 }
 
 async function json(response: Response): Promise<Record<string, unknown>> {
-  // SAFETY: Every route answer in these tests is a JSON object.
   return await response.json() as Record<string, unknown>
 }
 
@@ -230,7 +229,6 @@ describe("channelState.transaction()", () => {
   it("rolls back the staged write when the queue admission fails in the same SQLite transaction", async () => {
     const { channelKey, open, queuedIds } = await setup()
     const { post, state } = open()
-    // SAFETY: The test replaces the private queue insert to fail inside the commit transaction.
     const insert = vi.spyOn(state as never as { insertWebhookDelivery: () => Promise<boolean> }, "insertWebhookDelivery")
       .mockRejectedValueOnce(new Error("simulated crash during admission"))
 

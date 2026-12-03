@@ -113,7 +113,6 @@ it("reports createLibsqlAgentState() without url or client with a code and a fix
 })
 
 it("reports createSqliteAgentState() without a driver with a code and a fix", () => {
-  // SAFETY: The test passes an invalid value to check the runtime error.
   expect(() => createSqliteAgentState({} as never)).toThrow(expect.objectContaining({
     code: "AGENT_R0850",
     fix: expect.stringContaining("driver"),
@@ -121,7 +120,6 @@ it("reports createSqliteAgentState() without a driver with a code and a fix", ()
 })
 
 it("reports createCloudflareAgentState() without its Durable Object binding with a code and a fix", () => {
-  // SAFETY: The test passes an invalid value to check the runtime error.
   expect(() => createCloudflareAgentState({} as never)).toThrow(expect.objectContaining({
     code: "AGENT_R0847",
     fix: expect.stringContaining("CHAT_STATE"),

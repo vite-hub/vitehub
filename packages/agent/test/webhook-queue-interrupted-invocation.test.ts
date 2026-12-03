@@ -49,7 +49,6 @@ async function setup(failAfterAbort = false) {
     state,
     /** Starts the queue like a new server process, including its interrupted Invocation recovery. */
     start(webhookState: QueueState = state) {
-      // SAFETY: The test Agent supplies the route contract through defineAgent.
       const stop = createChannelWebhookRouteHandler(agent as never).resume({
         agentName: "review",
         recoverInterruptedBefore: Date.now(),
