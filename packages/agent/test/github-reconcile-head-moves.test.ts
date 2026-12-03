@@ -59,7 +59,6 @@ async function setup(headMoves?: "notify" | "cancel", events: readonly string[] 
   const agent = defineAgent({
     channels: {
       github: github({
-        // SAFETY: This fixture supplies the Fetch-compatible mock used for GitHub requests.
         app: { apiBaseUrl: "https://api.github.test", fetch: fetcher as typeof fetch, token: "app-token" },
         pullRequest: {
           reconcile: {
@@ -78,7 +77,6 @@ async function setup(headMoves?: "notify" | "cancel", events: readonly string[] 
     driver: { run },
   })
   const complete = vi.spyOn(state, "completeWebhookDelivery")
-  // SAFETY: The route fixture uses this Agent's declared GitHub webhook.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const routeOptions = { agentName: config.name ?? "reviewer", webhookState: state }
   const stop = handler.resume(routeOptions)

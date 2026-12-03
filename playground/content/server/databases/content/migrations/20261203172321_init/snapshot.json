@@ -1,10 +1,10 @@
 {
-  "dialect": "sqlite",
-  "id": "d0efc4a7-f5d5-4e14-bda8-df311dca5739",
-  "prevIds": [
-    "023b200a-452e-44d5-9244-e2e8da8ec430"
-  ],
   "version": "7",
+  "dialect": "sqlite",
+  "id": "caf24114-e88d-485a-a677-90135e61b85a",
+  "prevIds": [
+    "00000000-0000-0000-0000-000000000000"
+  ],
   "ddl": [
     {
       "name": "account",
@@ -15,7 +15,15 @@
       "entityType": "tables"
     },
     {
+      "name": "invitation",
+      "entityType": "tables"
+    },
+    {
       "name": "jwks",
+      "entityType": "tables"
+    },
+    {
+      "name": "member",
       "entityType": "tables"
     },
     {
@@ -47,6 +55,18 @@
       "entityType": "tables"
     },
     {
+      "name": "organization",
+      "entityType": "tables"
+    },
+    {
+      "name": "passkey",
+      "entityType": "tables"
+    },
+    {
+      "name": "rate_limit",
+      "entityType": "tables"
+    },
+    {
       "name": "session",
       "entityType": "tables"
     },
@@ -59,11 +79,11 @@
       "entityType": "tables"
     },
     {
-      "name": "vitehub_comment_forge",
+      "name": "vitehub_comment_counters",
       "entityType": "tables"
     },
     {
-      "name": "vitehub_comment_threads",
+      "name": "vitehub_comment_forge",
       "entityType": "tables"
     },
     {
@@ -71,7 +91,7 @@
       "entityType": "tables"
     },
     {
-      "name": "vitehub_comment_counters",
+      "name": "vitehub_comment_threads",
       "entityType": "tables"
     },
     {
@@ -345,6 +365,86 @@
       "entityType": "columns"
     },
     {
+      "table": "invitation",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "invitation",
+      "name": "organization_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "invitation",
+      "name": "email",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "invitation",
+      "name": "role",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "invitation",
+      "name": "status",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "'pending'",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "invitation",
+      "name": "expires_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "invitation",
+      "name": "created_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "(cast(unixepoch('subsecond') * 1000 as integer))",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "invitation",
+      "name": "inviter_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "jwks",
       "name": "id",
       "type": "text",
@@ -409,6 +509,56 @@
       "name": "crv",
       "type": "text",
       "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "member",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "member",
+      "name": "organization_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "member",
+      "name": "user_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "member",
+      "name": "role",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "'member'",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "member",
+      "name": "created_at",
+      "type": "integer",
+      "notNull": true,
       "autoincrement": false,
       "default": null,
       "generated": null,
@@ -1415,6 +1565,216 @@
       "entityType": "columns"
     },
     {
+      "table": "organization",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "organization",
+      "name": "name",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "organization",
+      "name": "slug",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "organization",
+      "name": "logo",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "organization",
+      "name": "created_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "organization",
+      "name": "metadata",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "passkey",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "passkey",
+      "name": "name",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "passkey",
+      "name": "public_key",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "passkey",
+      "name": "user_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "passkey",
+      "name": "credential_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "passkey",
+      "name": "counter",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "passkey",
+      "name": "device_type",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "passkey",
+      "name": "backed_up",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "passkey",
+      "name": "transports",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "passkey",
+      "name": "created_at",
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "passkey",
+      "name": "aaguid",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "rate_limit",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "rate_limit",
+      "name": "key",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "rate_limit",
+      "name": "count",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "rate_limit",
+      "name": "last_request",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "(cast(unixepoch('subsecond') * 1000 as integer))",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "session",
       "name": "id",
       "type": "text",
@@ -1489,6 +1849,16 @@
       "name": "user_id",
       "type": "text",
       "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "session",
+      "name": "active_organization_id",
+      "type": "text",
+      "notNull": false,
       "autoincrement": false,
       "default": null,
       "generated": null,
@@ -1675,6 +2045,26 @@
       "entityType": "columns"
     },
     {
+      "table": "vitehub_comment_counters",
+      "name": "scope",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_comment_counters",
+      "name": "next",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
       "table": "vitehub_comment_forge",
       "name": "id",
       "type": "text",
@@ -1789,6 +2179,116 @@
       "name": "updated_at",
       "type": "integer",
       "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_comment_messages",
+      "name": "id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_comment_messages",
+      "name": "thread_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_comment_messages",
+      "name": "body",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_comment_messages",
+      "name": "author_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_comment_messages",
+      "name": "author_name",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_comment_messages",
+      "name": "author_image",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_comment_messages",
+      "name": "actor",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_comment_messages",
+      "name": "mentions",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_comment_messages",
+      "name": "attachments",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_comment_messages",
+      "name": "created_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_comment_messages",
+      "name": "edited_at",
+      "type": "integer",
+      "notNull": false,
       "autoincrement": false,
       "default": null,
       "generated": null,
@@ -1956,6 +2456,16 @@
     },
     {
       "table": "vitehub_comment_threads",
+      "name": "request_id",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "vitehub_comment_threads",
       "name": "created_at",
       "type": "integer",
       "notNull": true,
@@ -1967,136 +2477,6 @@
     {
       "table": "vitehub_comment_threads",
       "name": "updated_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "vitehub_comment_messages",
-      "name": "id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "vitehub_comment_messages",
-      "name": "thread_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "vitehub_comment_messages",
-      "name": "body",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "vitehub_comment_messages",
-      "name": "author_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "vitehub_comment_messages",
-      "name": "author_name",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "vitehub_comment_messages",
-      "name": "author_image",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "vitehub_comment_messages",
-      "name": "actor",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "vitehub_comment_messages",
-      "name": "mentions",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "vitehub_comment_messages",
-      "name": "attachments",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "vitehub_comment_messages",
-      "name": "created_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "vitehub_comment_messages",
-      "name": "edited_at",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "vitehub_comment_counters",
-      "name": "scope",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "vitehub_comment_counters",
-      "name": "next",
       "type": "integer",
       "notNull": true,
       "autoincrement": false,
@@ -2377,15 +2757,57 @@
       "entityType": "indexes"
     },
     {
-      "table": "oauth_access_token",
-      "name": "oauth_access_token_token_unique",
+      "table": "invitation",
+      "name": "invitation_organizationId_idx",
       "columns": [
         {
-          "value": "token",
+          "value": "organization_id",
           "isExpression": false
         }
       ],
-      "isUnique": true,
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "invitation",
+      "name": "invitation_email_idx",
+      "columns": [
+        {
+          "value": "email",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "member",
+      "name": "member_organizationId_idx",
+      "columns": [
+        {
+          "value": "organization_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "member",
+      "name": "member_userId_idx",
+      "columns": [
+        {
+          "value": "user_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
       "where": null,
       "origin": "manual",
       "entityType": "indexes"
@@ -2456,20 +2878,6 @@
         }
       ],
       "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "oauth_client",
-      "name": "oauth_client_client_id_unique",
-      "columns": [
-        {
-          "value": "client_id",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
       "where": null,
       "origin": "manual",
       "entityType": "indexes"
@@ -2564,20 +2972,6 @@
     },
     {
       "table": "oauth_refresh_token",
-      "name": "oauth_refresh_token_token_unique",
-      "columns": [
-        {
-          "value": "token",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "oauth_refresh_token",
       "name": "oauthRefreshToken_clientId_idx",
       "columns": [
         {
@@ -2633,11 +3027,11 @@
       "entityType": "indexes"
     },
     {
-      "table": "oauth_resource",
-      "name": "oauth_resource_identifier_unique",
+      "table": "organization",
+      "name": "organization_slug_uidx",
       "columns": [
         {
-          "value": "identifier",
+          "value": "slug",
           "isExpression": false
         }
       ],
@@ -2647,15 +3041,29 @@
       "entityType": "indexes"
     },
     {
-      "table": "session",
-      "name": "session_token_unique",
+      "table": "passkey",
+      "name": "passkey_userId_idx",
       "columns": [
         {
-          "value": "token",
+          "value": "user_id",
           "isExpression": false
         }
       ],
-      "isUnique": true,
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "passkey",
+      "name": "passkey_credentialID_idx",
+      "columns": [
+        {
+          "value": "credential_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
       "where": null,
       "origin": "manual",
       "entityType": "indexes"
@@ -2670,20 +3078,6 @@
         }
       ],
       "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "user",
-      "name": "user_email_unique",
-      "columns": [
-        {
-          "value": "email",
-          "isExpression": false
-        }
-      ],
-      "isUnique": true,
       "where": null,
       "origin": "manual",
       "entityType": "indexes"
@@ -2735,6 +3129,24 @@
       "entityType": "indexes"
     },
     {
+      "table": "vitehub_comment_messages",
+      "name": "vitehub_comment_messages_thread",
+      "columns": [
+        {
+          "value": "thread_id",
+          "isExpression": false
+        },
+        {
+          "value": "created_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
       "table": "vitehub_comment_threads",
       "name": "vitehub_comment_threads_scope_n",
       "columns": [
@@ -2744,6 +3156,24 @@
         },
         {
           "value": "n",
+          "isExpression": false
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "vitehub_comment_threads",
+      "name": "vitehub_comment_threads_scope_request",
+      "columns": [
+        {
+          "value": "scope",
+          "isExpression": false
+        },
+        {
+          "value": "request_id",
           "isExpression": false
         }
       ],
@@ -2789,24 +3219,6 @@
       "entityType": "indexes"
     },
     {
-      "table": "vitehub_comment_messages",
-      "name": "vitehub_comment_messages_thread",
-      "columns": [
-        {
-          "value": "thread_id",
-          "isExpression": false
-        },
-        {
-          "value": "created_at",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
       "table": "workspace_history_revisions",
       "name": "workspace_history_timeline",
       "columns": [
@@ -2834,7 +3246,67 @@
     },
     {
       "table": "account",
-      "name": "account_user_id_user_id_fk",
+      "name": "fk_account_user_id_user_id_fk",
+      "columns": [
+        "user_id"
+      ],
+      "tableTo": "user",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "invitation",
+      "name": "fk_invitation_organization_id_organization_id_fk",
+      "columns": [
+        "organization_id"
+      ],
+      "tableTo": "organization",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "invitation",
+      "name": "fk_invitation_inviter_id_user_id_fk",
+      "columns": [
+        "inviter_id"
+      ],
+      "tableTo": "user",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "member",
+      "name": "fk_member_organization_id_organization_id_fk",
+      "columns": [
+        "organization_id"
+      ],
+      "tableTo": "organization",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "member",
+      "name": "fk_member_user_id_user_id_fk",
       "columns": [
         "user_id"
       ],
@@ -2849,7 +3321,7 @@
     },
     {
       "table": "oauth_access_token",
-      "name": "oauth_access_token_client_id_oauth_client_client_id_fk",
+      "name": "fk_oauth_access_token_client_id_oauth_client_client_id_fk",
       "columns": [
         "client_id"
       ],
@@ -2864,7 +3336,7 @@
     },
     {
       "table": "oauth_access_token",
-      "name": "oauth_access_token_session_id_session_id_fk",
+      "name": "fk_oauth_access_token_session_id_session_id_fk",
       "columns": [
         "session_id"
       ],
@@ -2879,7 +3351,7 @@
     },
     {
       "table": "oauth_access_token",
-      "name": "oauth_access_token_user_id_user_id_fk",
+      "name": "fk_oauth_access_token_user_id_user_id_fk",
       "columns": [
         "user_id"
       ],
@@ -2894,7 +3366,7 @@
     },
     {
       "table": "oauth_access_token",
-      "name": "oauth_access_token_refresh_id_oauth_refresh_token_id_fk",
+      "name": "fk_oauth_access_token_refresh_id_oauth_refresh_token_id_fk",
       "columns": [
         "refresh_id"
       ],
@@ -2909,7 +3381,7 @@
     },
     {
       "table": "oauth_client",
-      "name": "oauth_client_user_id_user_id_fk",
+      "name": "fk_oauth_client_user_id_user_id_fk",
       "columns": [
         "user_id"
       ],
@@ -2924,7 +3396,7 @@
     },
     {
       "table": "oauth_client_resource",
-      "name": "oauth_client_resource_client_id_oauth_client_client_id_fk",
+      "name": "fk_oauth_client_resource_client_id_oauth_client_client_id_fk",
       "columns": [
         "client_id"
       ],
@@ -2939,7 +3411,7 @@
     },
     {
       "table": "oauth_client_resource",
-      "name": "oauth_client_resource_resource_id_oauth_resource_identifier_fk",
+      "name": "fk_oauth_client_resource_resource_id_oauth_resource_identifier_fk",
       "columns": [
         "resource_id"
       ],
@@ -2954,7 +3426,7 @@
     },
     {
       "table": "oauth_consent",
-      "name": "oauth_consent_client_id_oauth_client_client_id_fk",
+      "name": "fk_oauth_consent_client_id_oauth_client_client_id_fk",
       "columns": [
         "client_id"
       ],
@@ -2969,7 +3441,7 @@
     },
     {
       "table": "oauth_consent",
-      "name": "oauth_consent_user_id_user_id_fk",
+      "name": "fk_oauth_consent_user_id_user_id_fk",
       "columns": [
         "user_id"
       ],
@@ -2984,7 +3456,7 @@
     },
     {
       "table": "oauth_refresh_token",
-      "name": "oauth_refresh_token_client_id_oauth_client_client_id_fk",
+      "name": "fk_oauth_refresh_token_client_id_oauth_client_client_id_fk",
       "columns": [
         "client_id"
       ],
@@ -2999,7 +3471,7 @@
     },
     {
       "table": "oauth_refresh_token",
-      "name": "oauth_refresh_token_session_id_session_id_fk",
+      "name": "fk_oauth_refresh_token_session_id_session_id_fk",
       "columns": [
         "session_id"
       ],
@@ -3014,7 +3486,22 @@
     },
     {
       "table": "oauth_refresh_token",
-      "name": "oauth_refresh_token_user_id_user_id_fk",
+      "name": "fk_oauth_refresh_token_user_id_user_id_fk",
+      "columns": [
+        "user_id"
+      ],
+      "tableTo": "user",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "passkey",
+      "name": "fk_passkey_user_id_user_id_fk",
       "columns": [
         "user_id"
       ],
@@ -3029,7 +3516,7 @@
     },
     {
       "table": "session",
-      "name": "session_user_id_user_id_fk",
+      "name": "fk_session_user_id_user_id_fk",
       "columns": [
         "user_id"
       ],
@@ -3043,17 +3530,8 @@
       "entityType": "fks"
     },
     {
-      "table": "account",
-      "name": "account_pk",
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
       "table": "vitehub_content_sessions",
-      "name": "vitehub_content_sessions_workspace_collection_document_session_pk",
+      "name": "vitehub_content_sessions_pk",
       "columns": [
         "workspace",
         "collection",
@@ -3064,8 +3542,75 @@
       "entityType": "pks"
     },
     {
+      "table": "workspace_history_metadata",
+      "name": "workspace_history_metadata_pk",
+      "columns": [
+        "workspace",
+        "key"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "workspace_history_objects",
+      "name": "workspace_history_objects_pk",
+      "columns": [
+        "workspace",
+        "digest"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "workspace_history_refs",
+      "name": "workspace_history_refs_pk",
+      "columns": [
+        "workspace",
+        "ref"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "workspace_history_revisions",
+      "name": "workspace_history_revisions_pk",
+      "columns": [
+        "workspace",
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "account",
+      "name": "account_pk",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "invitation",
+      "name": "invitation_pk",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
       "table": "jwks",
       "name": "jwks_pk",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "member",
+      "name": "member_pk",
       "columns": [
         "id"
       ],
@@ -3136,6 +3681,33 @@
       "entityType": "pks"
     },
     {
+      "table": "organization",
+      "name": "organization_pk",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "passkey",
+      "name": "passkey_pk",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "rate_limit",
+      "name": "rate_limit_pk",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
       "table": "session",
       "name": "session_pk",
       "columns": [
@@ -3163,17 +3735,17 @@
       "entityType": "pks"
     },
     {
-      "table": "vitehub_comment_forge",
-      "name": "vitehub_comment_forge_pk",
+      "table": "vitehub_comment_counters",
+      "name": "vitehub_comment_counters_pk",
       "columns": [
-        "id"
+        "scope"
       ],
       "nameExplicit": false,
       "entityType": "pks"
     },
     {
-      "table": "vitehub_comment_threads",
-      "name": "vitehub_comment_threads_pk",
+      "table": "vitehub_comment_forge",
+      "name": "vitehub_comment_forge_pk",
       "columns": [
         "id"
       ],
@@ -3190,49 +3762,9 @@
       "entityType": "pks"
     },
     {
-      "table": "vitehub_comment_counters",
-      "name": "vitehub_comment_counters_pk",
+      "table": "vitehub_comment_threads",
+      "name": "vitehub_comment_threads_pk",
       "columns": [
-        "scope"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "workspace_history_metadata",
-      "name": "workspace_history_metadata_workspace_key_pk",
-      "columns": [
-        "workspace",
-        "key"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "workspace_history_objects",
-      "name": "workspace_history_objects_workspace_digest_pk",
-      "columns": [
-        "workspace",
-        "digest"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "workspace_history_refs",
-      "name": "workspace_history_refs_workspace_ref_pk",
-      "columns": [
-        "workspace",
-        "ref"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "workspace_history_revisions",
-      "name": "workspace_history_revisions_workspace_id_pk",
-      "columns": [
-        "workspace",
         "id"
       ],
       "nameExplicit": false,
@@ -3246,6 +3778,69 @@
       ],
       "nameExplicit": false,
       "entityType": "pks"
+    },
+    {
+      "table": "oauth_access_token",
+      "name": "oauth_access_token_token_unique",
+      "columns": [
+        "token"
+      ],
+      "nameExplicit": false,
+      "entityType": "uniques"
+    },
+    {
+      "table": "oauth_client",
+      "name": "oauth_client_client_id_unique",
+      "columns": [
+        "client_id"
+      ],
+      "nameExplicit": false,
+      "entityType": "uniques"
+    },
+    {
+      "table": "oauth_refresh_token",
+      "name": "oauth_refresh_token_token_unique",
+      "columns": [
+        "token"
+      ],
+      "nameExplicit": false,
+      "entityType": "uniques"
+    },
+    {
+      "table": "oauth_resource",
+      "name": "oauth_resource_identifier_unique",
+      "columns": [
+        "identifier"
+      ],
+      "nameExplicit": false,
+      "entityType": "uniques"
+    },
+    {
+      "table": "rate_limit",
+      "name": "rate_limit_key_unique",
+      "columns": [
+        "key"
+      ],
+      "nameExplicit": false,
+      "entityType": "uniques"
+    },
+    {
+      "table": "session",
+      "name": "session_token_unique",
+      "columns": [
+        "token"
+      ],
+      "nameExplicit": false,
+      "entityType": "uniques"
+    },
+    {
+      "table": "user",
+      "name": "user_email_unique",
+      "columns": [
+        "email"
+      ],
+      "nameExplicit": false,
+      "entityType": "uniques"
     }
   ],
   "renames": []

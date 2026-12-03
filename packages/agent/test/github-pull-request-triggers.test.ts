@@ -52,7 +52,6 @@ function reviewerAgent(invoke: Invoke, options: { app?: Pick<GitHubAppOptions, "
   const agent = defineAgent({
     channels: {
       github: github({
-        // SAFETY: This fixture supplies the Fetch-compatible mock used for GitHub requests.
         app: { apiBaseUrl: "https://api.github.test", fetch: fetcher as typeof fetch, token: "app-token", ...options.app },
         pullRequest: { reconcile: { events: [] }, reply: false, workspace: false },
         triggers: {
@@ -73,7 +72,6 @@ function reviewerAgent(invoke: Invoke, options: { app?: Pick<GitHubAppOptions, "
 }
 
 function serve(agent: unknown, state: Awaited<ReturnType<typeof stateFile>>) {
-  // SAFETY: The route fixture uses this Agent's declared GitHub webhook.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const routeOptions = { agentName: "reviewer", webhookState: state }
   const stop = handler.resume(routeOptions)
@@ -345,7 +343,6 @@ describe("GitHub pull request triggers", { timeout: 30_000 }, () => {
       channels: {
         github: github({
           activity: true,
-          // SAFETY: This fixture supplies the Fetch-compatible mock used for GitHub requests.
           app: { apiBaseUrl: "https://api.github.test", fetch: (async () => Response.json([])) as typeof fetch, identity: { login: "quiver-bot[bot]" }, token: "app-token" },
           pullRequest: {
             workspace: { mount: "portal" },

@@ -49,7 +49,6 @@ it("gives each code that replaces an Agent error class a fix and its own docs pa
       ? agentDiagnostics.AGENT_CHANNELS_FORBIDDEN({ problem: "conversations" })
       : code === "AGENT_CHANNELS_NOT_FOUND"
         ? agentDiagnostics.AGENT_CHANNELS_NOT_FOUND({ agent: "a", problem: "agent" })
-        // SAFETY: the other codes read compatible fields from this shared object.
         : (agentDiagnostics[code] as (input: typeof params) => Error & { fix?: string, docs?: string })(params)
     expect(error.message, code).toMatch(/\S/)
     expect(error.fix, code).toMatch(/\S/)

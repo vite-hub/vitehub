@@ -46,13 +46,11 @@ function context(primitive: unknown) {
 
 async function tools(capability: AgentCapabilityDefinition, primitive: unknown, abortSignal?: AbortSignal): Promise<Record<string, AgentToolDefinition>> {
   if (typeof capability.tools !== "function") throw new Error("gmail capability must expose a tool resolver")
-  // SAFETY: The Gmail tools read only the fields that the fake context sets.
   return await capability.tools({ ...context(primitive), abortSignal } as never) as Record<string, AgentToolDefinition>
 }
 
 async function run(tool: AgentToolDefinition | undefined, input: unknown): Promise<unknown> {
   if (!tool?.execute) throw new Error("expected an executable tool")
-  // SAFETY: The Gmail tools do not read the execution options.
   return await tool.execute(input as never, {} as never)
 }
 

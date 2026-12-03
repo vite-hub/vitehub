@@ -97,7 +97,6 @@ function slackFixture(options: { adapterName?: string, allowAnswer?: (text: stri
   const results: unknown[] = []
   const agent = defineAgent({
     capabilities: [forms({ expense })],
-    // SAFETY: The Slack adapter implements the Chat SDK Adapter that the Channel calls.
     channels: { slack: slack({ adapter: adapter as unknown as Adapter, messages: {
       dedupeTtlMs: 25,
       filter: ({ message }) => options.allowAnswer?.(message.parts.map(part => part.type === "text" ? part.text : "").join("")) ?? true,
@@ -118,7 +117,6 @@ function slackFixture(options: { adapterName?: string, allowAnswer?: (text: stri
     name: "support",
     runtime: false,
   })
-  // SAFETY: The test agent has the shape that the route handler reads.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const pending: Promise<unknown>[] = []
   const send = (request: Request) => handler(request, "slack", { agentIdentity: { name: "support" }, waitUntil: task => { pending.push(task) } })
@@ -253,7 +251,6 @@ describe("forms()", () => {
     ["a name that is not a tool name", { "my expense": expense }],
     ["an empty title", { expense: { form: expense, title: " " } }],
   ])("throws AGENT_FORMS_INVALID for %s", (_label, input) => {
-    // SAFETY: Each case passes a value that the types refuse, as JavaScript callers can.
     expect(() => forms(input as never)).toThrow(expect.objectContaining({ code: "AGENT_FORMS_INVALID" }))
   })
 })
