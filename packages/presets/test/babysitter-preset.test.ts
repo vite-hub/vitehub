@@ -2343,6 +2343,49 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  it.each([
+    ["the pass's own edit", "vite-hub[bot]", "Own body", false],
+    ["another person's edit", "developer", "Maintainer body", true],
+  ] as const)("ends the pass after a description edit only when it is not %s", async (_name, login, edited, ends) => {
+    const f = await fixture(false, false, { merge: false, operationCount: 2, operationInputs: [{ body: "Own body" }, { title: "Fix value now" }],
+      ...ends ? { expectedOperationErrorAt: 1 } : {} });
+    f.choose("updatePullRequest");
+    const command = f.command.getMockImplementation()!;
+    f.command.mockImplementation(async (args, request) => {
+      const result = await command(args, request);
+      if (args.includes("PATCH") && args.includes("body=Own body")) {
+        await f.runtime.inbox.ingest(`edited-${login}`, "pull_request", { repository: { full_name: "acme/app" }, action: "edited",
+          sender: { login, type: login.endsWith("[bot]") ? "Bot" : "User" }, pull_request: { ...f.pr(), body: edited } });
+      }
+      return result;
+    });
+    try {
+      await f.reconcile();
+      if (ends) {
+        expect(JSON.stringify(f.operationResults[1])).toContain("evidence changed");
+        expect(f.events).toHaveBeenCalledWith("babysitter.pass.evidence_changed", expect.objectContaining({ changes: ["pr.body"] }));
+      } else {
+        expect(f.events).not.toHaveBeenCalledWith("babysitter.pass.evidence_changed", expect.anything());
+        expect(f.command.mock.calls.some(([args]) => args.includes("PATCH") && args.includes("title=Fix value now"))).toBe(true);
+      }
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("starts the model when the generation moves before dispatch but the evidence does not", async () => {
+    const f = await fixture(false, false, { merge: false });
+    const recordModelPass = f.runtime.inbox.recordModelPass.bind(f.runtime.inbox);
+    const record = vi.spyOn(f.runtime.inbox, "recordModelPass").mockImplementation(async (claim, exemption) => {
+      await f.runtime.inbox.ingest("base-push", "push", { repository: { full_name: "acme/app" }, ref: "refs/heads/main", after: "c".repeat(40) });
+      return await recordModelPass(claim, exemption);
+    });
+    try {
+      await f.reconcile();
+      expect(record).toHaveBeenCalledOnce();
+      expect(f.passes).toHaveLength(1);
+      expect(f.events).not.toHaveBeenCalledWith("babysitter.owner.cancelled", expect.anything());
+    } finally { record.mockRestore(); await f.runtime.inbox.close(); }
+  });
+
   it("gives back the worker slot before the install when the PR changed while the pass waited for it", async () => {
     let workerOpen = false;
     const sample = vi.fn(() => ({ concurrency: workerOpen ? 1 : 0 }));

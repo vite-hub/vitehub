@@ -2743,6 +2743,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               // The cancellation watcher alone leaves a window for a reclaimed worker.
               const repairOperation = new AsyncLocalStorage<boolean>();
               const ownedResolutions = new Map<string, number>();
+              const ownedMetadata = { titles: new Set<string>(), bodies: new Set<string>() };
               const repairEvidenceKey = (snapshot: Snapshot, current = snapshot) => {
                 const published = !!pushedHead && verifiedPushHeads.has(pushedHead);
                 const original = published && snapshot === inboxClaim.snapshot;
@@ -2762,6 +2763,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   threads: snapshot.threads.map(thread => ownedResolutions.has(String(thread.node_id ?? thread.id))
                     ? { ...thread, isResolved: true } : thread),
                   pr: snapshot.pr && { ...snapshot.pr,
+                    title: ownedMetadata.titles.has(snapshot.pr.title ?? "") ? inboxClaim.snapshot.pr?.title : snapshot.pr.title,
+                    body: ownedMetadata.bodies.has(snapshot.pr.body ?? "") ? inboxClaim.snapshot.pr?.body : snapshot.pr.body,
                     head: snapshot.pr.head && { ...snapshot.pr.head, sha: published ? pullRequest.headRefOid : snapshot.pr.head.sha },
                     base: snapshot.pr.base && { ...snapshot.pr.base, sha: undefined } },
                 }, waitPolicy);
@@ -3031,6 +3034,12 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               operations.readCheckLogs = runId => readOperation.run(true, () => readCheckLogs(runId));
               operations.readBaseCheckEvidence = () => readOperation.run(true, () => readBaseCheckEvidence());
               operations.readBaseCheckLogs = runId => readOperation.run(true, () => readBaseCheckLogs(runId));
+              const updateMetadata = operations.updateMetadata;
+              operations.updateMetadata = async input => {
+                if (input.title !== undefined) ownedMetadata.titles.add(input.title);
+                if (input.body !== undefined) ownedMetadata.bodies.add(input.body);
+                await updateMetadata(input);
+              };
               const resolveThread = operations.resolveThread;
               operations.resolveThread = (id, answer) => repairOperation.run(true, async () => {
                 const current = await assertLease();
@@ -3351,7 +3360,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   if (!modelDispatched && dailyPassBudget !== false) {
                     const exemption = dailyPassExemptionUsed === humanFeedbackExemption ? undefined : dailyPassExemptionUsed;
                     const recorded = await pullRequestInbox.recordModelPass(inboxClaim, exemption);
-                    if (!recorded || !await pullRequestInbox.isClaimCurrent(inboxClaim)) throw new DOMException("Provider dispatch lost its inbox lease.", "AbortError");
+                    if (!recorded) throw new DOMException("Provider dispatch lost its inbox lease.", "AbortError");
                     recordedPass = { at: recorded, exemption };
                   }
                   // Keep the ownership fence immediately before entering the
