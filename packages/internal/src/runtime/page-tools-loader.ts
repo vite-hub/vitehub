@@ -16,7 +16,7 @@ export { viteHubPageToolsEdgeAt } from "./page-pill.ts"
  * This file runs only in the browser. The package's Node program does not include it, because the DOM types conflict
  * with the Node stream types: `tsconfig.browser.json` checks it.
  */
-import { readViteHubPageSession, viteHubPageSessionUrl, viteHubPageToolsMarker, viteHubPageToolsQuery, viteHubPageToolsWanted, viteHubPillAttribute, viteHubPillButtonStyles } from "./page-tools-shared.ts"
+import { readViteHubPageSession, viteHubPageSessionHandoffKey, viteHubPageSessionUrl, viteHubPageToolsHintCookie, viteHubPageToolsMarker, viteHubPageToolsQuery, viteHubPageToolsWanted, viteHubPillAttribute, viteHubPillButtonStyles } from "./page-tools-shared.ts"
 
 import type { ViteHubPageSession, ViteHubPageToolInfo } from "./page-tools-shared.ts"
 
@@ -131,6 +131,16 @@ function preloadScript(script: string): void {
   const nonce = document.querySelector<HTMLScriptElement>(`script[${viteHubPageToolsMarker}]`)?.nonce
   if (nonce) link.nonce = nonce
   document.head.append(link)
+}
+
+function takeHandedSession(route: string): ViteHubPageSession | undefined {
+  const key = Symbol.for(viteHubPageSessionHandoffKey)
+  const handoff: unknown = Reflect.get(globalThis, key)
+  Reflect.deleteProperty(globalThis, key)
+  if (handoff === null || typeof handoff !== "object") return undefined
+  if (Reflect.get(handoff, "route") !== new URL(route, location.href).pathname || Reflect.get(handoff, "page") !== location.pathname) return undefined
+  const session = readViteHubPageSession(Reflect.get(handoff, "session"))
+  return session.tools.length > 0 ? session : undefined
 }
 
 function rememberStartedScripts(key: string, tools: readonly ViteHubPageToolInfo[]): void {
@@ -415,7 +425,13 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
   const scriptsKey = `vitehub-tools-scripts:${sessionRoute}`
   let session: ViteHubPageSession
   try {
+    const handed = given ? undefined : takeHandedSession(sessionRoute)
     if (given) session = await given()
+    else if (handed) {
+      session = handed
+      document.cookie = viteHubPageToolsHintCookie(true)
+      rememberStartedScripts(scriptsKey, session.tools)
+    }
     else {
       if (!storedOff(controls.off)) for (const script of startedScripts(scriptsKey)) preloadScript(script)
       const sessionUrl = new URL(sessionRoute, location.href)
