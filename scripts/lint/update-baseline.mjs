@@ -1,9 +1,8 @@
-import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { normalizePath, readBaseline, repoRoot, writeBaseline } from "./comments.mjs"
+import { normalizePath, readBaseline, writeBaseline } from "./comments.mjs"
 import { lintDiagnostics } from "./delete-comments.mjs"
-import { lineCeiling, lineCount, ratchetBaselineDir, ratchetRules } from "./ratchets.mjs"
+import { fileLineCount, lineCeiling, ratchetBaselineDir, ratchetRules } from "./ratchets.mjs"
 
 const allowRaise = process.argv.includes("--allow-raise")
 
@@ -13,7 +12,7 @@ for (const diagnostic of lintDiagnostics(["packages"], { VITEHUB_RATCHET_BASELIN
   if (!rule) continue
   const file = normalizePath(diagnostic.filename)
   counts[rule][file] = rule === "max-file-lines"
-    ? lineCeiling(lineCount(readFileSync(join(repoRoot, file), "utf8")))
+    ? lineCeiling(fileLineCount(file))
     : (counts[rule][file] ?? 0) + 1
 }
 

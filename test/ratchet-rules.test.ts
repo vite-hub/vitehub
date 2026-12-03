@@ -1,7 +1,10 @@
+import { execFile } from "node:child_process"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 
 import { RuleTester } from "vite-plus/lint/plugins-dev"
-import { describe, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { readBaseline } from "../scripts/lint/comments.mjs"
 import plugin, { ratchetBaselineDir } from "../scripts/lint/ratchets.mjs"
@@ -40,6 +43,32 @@ new RuleTester().run("vitehub-ratchet/max-file-lines", plugin.rules["max-file-li
   ],
 })
 
+it("checks the full Vue component, including lines outside its script", async () => {
+  const dir = mkdtempSync(join(repoRoot, "packages/kv/src/ratchet-test-"))
+  try {
+    const vp = fileURLToPath(new URL("./bin/vp", import.meta.resolve("vite-plus/package.json")))
+    const atLimit = join(dir, "at-limit.vue")
+    const overLimit = join(dir, "over-limit.vue")
+    const component = (rows: number) => `<script setup>\nconst title = "Ratchet"\n</script>\n<template>\n<h1>{{ title }}</h1>\n${"<div />\n".repeat(rows)}</template>\n`
+    writeFileSync(atLimit, component(994))
+    writeFileSync(overLimit, component(995))
+
+    const output = await new Promise<string>((resolve, reject) => {
+      execFile(process.execPath, [vp, "check", "--no-fmt", atLimit, overLimit], { cwd: repoRoot }, (error, stdout, stderr) => {
+        if (error?.code === 1) resolve(stdout + stderr)
+        else reject(error ?? new Error(`Expected vp check to fail:\n${stdout}${stderr}`))
+      })
+    })
+    expect(output).toContain("vitehub-ratchet(max-file-lines)")
+    expect(output).toContain("This file has 1001 lines, and the limit is 1000.")
+    expect(output).toContain("over-limit.vue")
+    expect(output).not.toContain("at-limit.vue")
+  }
+  finally {
+    rmSync(dir, { recursive: true })
+  }
+}, 15_000)
+
 new RuleTester().run("vitehub-ratchet/no-local-guards", plugin.rules["no-local-guards"], {
   valid: [
     { filename: source, code: "import { isRecord } from \"@vite-hub/internal/object\"\nexport const ok = isRecord({})" },
@@ -62,6 +91,8 @@ new RuleTester().run("vitehub-ratchet/no-realm-probes", plugin.rules["no-realm-p
   valid: [
     { filename: source, code: "class Tag { get [Symbol.toStringTag]() { return \"Tag\" } }" },
     { filename: source, code: "const tagged = { [Symbol.toStringTag]: \"Tag\" }" },
+    { filename: source, code: "const tagged = { [Symbol[\"toStringTag\"]]: \"Tag\" }" },
+    { filename: source, code: "const text = Object.prototype.toString[method](value)" },
     { filename: source, code: "const text = String(value)\nconst own = Object.prototype.hasOwnProperty.call(value, \"a\")" },
     { filename: resolve(repoRoot, "packages/runtime/src/response.ts"), code: "Object.prototype.toString.call(value)\nvalue[Symbol.toStringTag]" },
     { filename: tests, code: "Object.prototype.toString.call(value)" },
@@ -69,7 +100,11 @@ new RuleTester().run("vitehub-ratchet/no-realm-probes", plugin.rules["no-realm-p
   invalid: [
     { filename: source, code: "const tag = Object.prototype.toString.call(value)", errors: [{ messageId: "probe" }] },
     { filename: source, code: "const tag = Object.prototype.toString.apply(value)", errors: [{ messageId: "probe" }] },
+    { filename: source, code: "const tag = Object.prototype.toString[\"call\"](value)", errors: [{ messageId: "probe" }] },
+    { filename: source, code: "const tag = Object[\"prototype\"][\"toString\"].apply(value)", errors: [{ messageId: "probe" }] },
     { filename: source, code: "const tag = value[Symbol.toStringTag]", errors: [{ messageId: "probe" }] },
+    { filename: source, code: "const tag = value[Symbol[\"toStringTag\"]]", errors: [{ messageId: "probe" }] },
+    { filename: source, code: "const { [Symbol.toStringTag]: tag } = value", errors: [{ messageId: "probe" }] },
     { filename: source, code: "const tag = Reflect.get(value, Symbol.toStringTag)", errors: [{ messageId: "probe" }] },
     { filename: windowsSource, code: "const tagged = Symbol.toStringTag in value", errors: [{ messageId: "probe" }] },
   ],

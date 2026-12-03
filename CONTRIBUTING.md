@@ -88,7 +88,7 @@ Replace `vite-hub` with a manifest package name, such as `@vite-hub/agent`, and 
 | Change | Check from the repository root |
 | --- | --- |
 | Source code | `corepack pnpm exec vp run lint` and the owner package's typecheck |
-| File size, local record guards, or realm probes in `packages/*/src` | `corepack pnpm exec vp check --no-fmt <files>` runs the `vitehub-ratchet` rules, then `node scripts/lint/update-baseline.mjs` when a count went down |
+| File size, local record guards, or realm probes in `packages/*/src` | `corepack pnpm exec vp check --no-fmt <files>` runs the `vitehub-ratchet` rules, then `node scripts/lint/update-baseline.mjs` when a count went down. For Vue components with a lintable script, the size limit counts the whole file. |
 | Root contracts or development tooling | `corepack pnpm exec vp test --config vitest.config.ts test/<file>.test.ts` after required builds |
 | Published imports or consumer integration | `corepack pnpm exec vp run test:consumer` |
 | Generated Cloudflare or Vercel output | `corepack pnpm exec vp run test:output:cloudflare` or `test:output:vercel` |
