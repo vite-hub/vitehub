@@ -40,7 +40,6 @@ function untilAborted(signal: AbortSignal | undefined): Promise<never> {
 }
 
 const runtime = (runId: string) => ({ memo: vi.fn(), run: { runId }, runtime: "unknown" as const, waitUntil: vi.fn() })
-// SAFETY: The mocked AI SDK never reads the model; the hoisted generate mock handles execution.
 const modelDriver = { execution: { workspaceFallback: false }, model: {} as never }
 
 async function recordWithStatus(invocations: AgentInvocations, runId: string, status: AgentInvocationRecordStatus, agentName?: string) {

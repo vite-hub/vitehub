@@ -34,7 +34,6 @@ function mockTelegramApi() {
     if (url.includes("/getBusinessConnection")) return Response.json({ ok: true, result: { id: "connection", is_enabled: true, rights: { can_reply: true }, user: bot } })
     if (url.includes("/sendChatAction")) return Response.json({ ok: true, result: true })
     if (url.includes("/sendMessage") || url.includes("/sendRichMessage")) {
-      // SAFETY: The Telegram adapter sends a JSON object body to sendMessage.
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
       sent.push(body)
       return Response.json({ ok: true, result: { chat, date: telegramDate, from: bot, message_id: nextMessageId++, text: body.text } })

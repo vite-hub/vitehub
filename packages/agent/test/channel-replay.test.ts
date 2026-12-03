@@ -517,7 +517,6 @@ describe("channelAdapter({ history })", () => {
       a: { invoke: () => ({ input: {} }) },
       b: { invoke: () => ({ input: {} }) },
     }
-    // SAFETY: These runtime checks cover JavaScript callers that bypass the typed options.
     expect(() => channelAdapter("x", { history: { key: () => "" } as never, triggers })).toThrow(/requires a Collection/)
     expect(() => channelAdapter("x", { history: { collection } as never, triggers })).toThrow(/requires key/)
     expect(() => channelAdapter("x", { history: { collection, key: () => "" }, triggers })).toThrow(/requires trigger when the Channel has 2 triggers/)

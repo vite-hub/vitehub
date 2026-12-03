@@ -97,7 +97,6 @@ describe("Agent Invocation Stream", () => {
     let signal: AbortSignal | undefined
     const response = createAgentInvocationStreamResponse(async (emit, runSignal) => {
       signal = runSignal
-      // SAFETY: The invalid payload deliberately exercises the reader's runtime validation boundary.
       emit({} as never)
       await new Promise<void>(resolve => runSignal.addEventListener("abort", () => resolve(), { once: true }))
     })
@@ -291,7 +290,6 @@ describe("Agent Invocation Stream", () => {
 
   it("closes with an error when event serialization fails", async () => {
     const response = createAgentInvocationStreamResponse(async (emit) => {
-      // SAFETY: This intentionally violates the serializable data contract to exercise response error handling.
       emit({ data: 1n, type: "data" } as never)
     })
 

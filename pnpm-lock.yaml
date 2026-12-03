@@ -2340,6 +2340,9 @@ importers:
       esbuild:
         specifier: catalog:tooling
         version: 0.28.2
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       pg:
         specifier: catalog:database
         version: 8.23.1

@@ -43,7 +43,6 @@ describe("Agent Invocation list normalization", () => {
   it("keeps limit and search validation independent of the selected store", () => {
     expect(() => normalizeAgentInvocationListOptions({ limit: 0 })).toThrow("positive integer")
     expect(() => normalizeAgentInvocationListOptions({ search: "x".repeat(257) })).toThrow("at most 256")
-    // SAFETY: Deliberately violates the typed input to check provider-facing runtime validation.
     expect(() => normalizeAgentInvocationListOptions({ search: 1 } as unknown as AgentInvocationListOptions))
       .toThrow("search must be a string")
   })

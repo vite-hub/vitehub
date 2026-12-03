@@ -43,7 +43,7 @@ export type { AgentWorkflowCapabilityLoaders, AgentWorkflowRuntimeLoaders } from
 
 export { installChannelsConsoleHost } from "../channels-console-host.ts"
 export { channelConversationArchive } from "../internal/channel-conversation.ts"
-export type { AgentChannelConversation, AgentChannelInfo, AgentChannelRetention } from "./routes.ts"
+export type { AgentChannelConversation, AgentChannelInfo, AgentChannelRetention } from "./channel-history.ts"
 
 export type {
   AgentChannelChatRouteAdmissionContext,
