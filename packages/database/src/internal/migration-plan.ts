@@ -9,7 +9,7 @@ import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { drizzlePostgresPoolOptions } from "../runtime/drizzle-postgres-options.ts"
 import { localPgliteDir, resolveLocalSqlitePath } from "../runtime/local-path.ts"
 import { findMisplacedMigrations, findPostgresLedger, groupPostgresTargets, migratePostgres, misplacedLedgerError, reconcilePostgresHistory, toDrizzlePostgresMigrationClient, toPgliteMigrationClient, toPostgresMigrationClient } from "../runtime/migrate-on-start.ts"
-import { runsOnPglite } from "../runtime/postgres-env.ts"
+import { readPostgresEnvKey, runsOnPglite } from "../runtime/postgres-env.ts"
 import { invariantError } from "@vite-hub/internal/invariant"
 
 import { applyD1Migrations, createD1Query, listD1Migrations, readD1Ledger } from "./d1-migrations.ts"
@@ -101,10 +101,17 @@ function resolveTarget(database: ResolvedDrizzleDatabaseConfig, { env, projectRo
   return { kind: "local", path: resolve(projectRoot, resolveLocalSqlitePath(url)) }
 }
 
-function resolvePostgresTarget(database: ResolvedDrizzleDatabaseConfig, { env, projectRoot }: MigrationPlanOptions): Extract<MigrationTarget, { kind: "postgres" | "pglite" }> {
+/**
+ * Resolves where the CLI reaches a Postgres Database: the PGlite folder, `connection.url`, or the PG* variables. Throws
+ * `DATABASE_MISSING_CONNECTION` when the Definition sets a server `driver` and has none of them.
+ */
+export function resolvePostgresTarget(database: ResolvedDrizzleDatabaseConfig, { env, projectRoot }: Pick<MigrationPlanOptions, "env" | "projectRoot">): Extract<MigrationTarget, { kind: "postgres" | "pglite" }> {
   if (database.dialect !== "postgresql") throw invariantError("Expected a Postgres database for migration.")
   const url = resolveConfigValue(database.connection?.url, env)?.trim() || undefined
   if (runsOnPglite(database.driver, url, env)) return { kind: "pglite", path: resolve(projectRoot, localPgliteDir(database.name)) }
+  if (!url && !readPostgresEnvKey(env)) {
+    throw databaseErrorDiagnostics.DATABASE_MISSING_CONNECTION({ database: database.name, needs: `\`connection.url\` or PG* environment variables such as \`PGHOST\`, because \`driver: "${database.driver}"\` turns the PGlite fallback off` })
+  }
   return { kind: "postgres", url }
 }
 
@@ -277,6 +284,7 @@ export type MigrationPlanResult = Result<MigrationPlan, MigrationPlanErrorCode>
 
 function migrationCheckError(database: ResolvedDrizzleDatabaseConfig, error: unknown): MigrationPlanResult {
   if (databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED.is(error)
+    || databaseErrorDiagnostics.DATABASE_MISSING_CONNECTION.is(error)
     || databaseErrorDiagnostics.DATABASE_MIGRATION_LEDGER_MISPLACED.is(error)
     || databaseErrorDiagnostics.DATABASE_MIGRATION_SCHEMA_CONFLICT.is(error)
     || databaseErrorDiagnostics.DATABASE_MIGRATION_SCHEMA_DENIED.is(error)

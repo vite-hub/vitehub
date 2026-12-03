@@ -305,6 +305,16 @@ describe("a Postgres Database without a server in development", () => {
     }))
     expect(existsSync(join(root, "pglite"))).toBe(false)
   })
+
+  it.each(["drizzle-postgres", "node-postgres"] as const)("has no PGlite fallback with `driver: \"%s\"`, and the first query names the missing connection", async (driver) => {
+    const root = await mkdtemp(join(import.meta.dirname, ".pglite-"))
+    roots.push(root)
+    const options = { dataDir: join(root, "pglite"), migrationsDir: join(root, "migrations") }
+    const db = createDevPostgresDatabase({ dialect: "postgresql", driver, name: "default", relations: defineRelations({ notes }), schema: { notes } }, { binding: "HYPERDRIVE" }, options)
+
+    expect(() => db.select().from(notes)).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_CONNECTION" }))
+    expect(existsSync(join(root, "pglite"))).toBe(false)
+  })
 })
 
 describe("migrations on start on PGlite", () => {
