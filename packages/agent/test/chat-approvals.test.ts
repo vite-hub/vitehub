@@ -45,7 +45,6 @@ function approvalState(options: ApprovalStateOptions = {}) {
     releaseLock,
     set,
   }
-  // SAFETY: This focused adapter supplies every State method used by Chat approval custody.
   return { releaseLock, set, state: adapter as StateAdapter, values }
 }
 
@@ -289,7 +288,6 @@ describe("Agent Chat approval custody", () => {
     const malformedOwner = custody(malformedFixture.state)
     await issueApproval(malformedOwner, "approval-2")
     const malformed = approvalResponse("approval-2")
-    // SAFETY: approvalResponse always creates this approval part for the mutation fixture.
     delete (malformed[0]!.parts![0] as { approval: { approved?: unknown } }).approval.approved
     await expect(malformedOwner.authorize(malformed)).rejects.toMatchObject({
       message: 'Agent chat approval "approval-2" requires an approved decision.',

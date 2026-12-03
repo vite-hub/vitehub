@@ -22,7 +22,6 @@ describe("inputCommands", () => {
       trigger: "/",
     })
     expect(() => inputCommands({ debug: false })).toThrow("inputCommands({ commands }) requires a command map")
-    // SAFETY: The test sends an invalid value through the public runtime boundary.
     expect(() => inputCommands({ debug: "yes" as never })).toThrow(expect.objectContaining({ code: "AGENT_R1034" }))
   })
 
@@ -710,7 +709,6 @@ describe("inputCommands", () => {
         commands: {
           debug: {
             async call({ context }) {
-              // SAFETY: This test registers diagnostics in the runtime Capability map below.
               expect((context as typeof context & { diagnostics: typeof diagnosticsRuntime }).diagnostics).toBe(diagnosticsRuntime)
               expect(context.invocation.id).toBe(await agentInvocationId(runId, "support"))
               return context.reply("https://chat.example/_vitehub/invocations/previous")

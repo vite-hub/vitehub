@@ -36,7 +36,6 @@ describeAgentStateBehavior({
     const sql = async (statement: string, args: unknown[] = []) => {
       const client = createClient({ url })
       try {
-        // SAFETY: The suite passes only SQL scalars as arguments.
         return (await client.execute({ args: args as never, sql: statement })).rows
       }
       finally {
@@ -333,7 +332,6 @@ describe("SQLite Agent State Provider", () => {
         busyRetry = false
         throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" })
       }
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       return await executor.execute({ args: (args || []) as never, sql: statement })
     })
     const contended = createSqliteAgentState({
@@ -444,7 +442,6 @@ describe("SQLite Agent State Provider", () => {
 
   it("requires custom libSQL clients to support transactions", async () => {
     const state = createLibsqlAgentState({
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       client: {
         async execute() {
           return { rows: [] }

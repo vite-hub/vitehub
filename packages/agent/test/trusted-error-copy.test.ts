@@ -19,7 +19,6 @@ beforeAll(async () => {
   const source = ["../src/http-error.ts", "../src/internal/invocation-cancellation.ts"]
     .map(path => `export * from ${JSON.stringify(fileURLToPath(new URL(path, import.meta.url)))}`)
     .join(";\n")
-  // SAFETY: The fixture re-exports exactly these two modules from a separate bundle.
   copy = await loadBundledCopy(new URL("../", import.meta.url), source) as AgentErrorCopy
 })
 
@@ -43,7 +42,6 @@ it("preserves explicit public HTTP errors across bundles and redacts lookalikes"
 })
 
 it("shares cancellation reasons and owner-observed failures across bundles", () => {
-  // SAFETY: This registry only uses the store as an identity key; no store operation runs in this test.
   const owner = {} as AgentInvocationStore
   const controller = new AbortController()
   const unregister = registerAgentInvocationCancellation(owner, "invocation", { ownerId: "owner", abort: reason => controller.abort(reason) })
