@@ -1,0 +1,5 @@
+{
+  "packages/browser/test/error-fixes.test.ts": 1,
+  "packages/browser/test/runtime-error-fixes.test.ts": 1,
+  "packages/browser/test/vite.test.ts": 3
+}
