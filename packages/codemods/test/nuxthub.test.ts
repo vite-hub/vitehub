@@ -167,6 +167,24 @@ describe("nuxthub", () => {
     expect(files.sort()).toEqual(["server/databases/default/index.ts", "server/databases/default/schema.ts"])
   })
 
+  it("leaves no kv.keys() call after the migration", async () => {
+    const directory = join(scratch, "keys")
+    await rm(directory, { recursive: true, force: true })
+    await cp(join(fixtures, "nuxthub-atinotes/input"), directory, { recursive: true })
+    const migration = await runMigration({ cwd: directory })
+    expect(migration.steps.map(step => [step.codemod.name, step.error])).toEqual([["nuxthub", undefined], ["kv-list-prefix", undefined]])
+    expect(await readFile(join(directory, "server/api/pages.ts"), "utf8")).toBe([
+      "import { kv } from 'vite-hub/kv'",
+      "",
+      "export default eventHandler(async () => {",
+      "  const [error, { keys: result } = { keys: [] }] = await kv.list()",
+      "  if (error) throw error",
+      "  return result",
+      "})",
+      "",
+    ].join("\n"))
+  })
+
   it.each(["server/databases/default.ts", "server/databases/default/index.ts"])("preserves an existing default Database at %s", async (definition) => {
     const directory = await app(`existing-${definition.endsWith("index.ts") ? "folder" : "file"}`, {
       "nuxt.config.ts": "export default defineNuxtConfig({ modules: ['@nuxthub/core'], hub: { db: 'sqlite' } })\n",
@@ -242,7 +260,11 @@ describe("nuxthub", () => {
         ],
         [
           11,
-          "ViteHub KV has no keys method. Use store",
+          "ViteHub KV has no keys method. The kv-li",
+        ],
+        [
+          11,
+          "store.keys() is used inside an expressio",
         ],
         [
           12,
