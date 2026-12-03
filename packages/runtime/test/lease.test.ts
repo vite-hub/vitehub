@@ -114,15 +114,27 @@ describe.each(targets)("$name lease store", (target) => {
     expect(ok(await store.get("job"))).toMatchObject({ id: next.id, owner: "new" })
   })
 
+  it("does not renew an expired lease that no other caller took", async () => {
+    const store = await target.store()
+    const old = ok(await store.acquire("job", { ttl: 0.2, owner: "old" }))!
+    const first = old.expiresAt
+    await sleep(400)
+
+    expect(ok(await store.get("job"))).toBeNull()
+    expect(ok(await old.renew({ ttl: 30 }))).toBe(false)
+    expect(old.expiresAt).toBe(first)
+    expect(ok(await store.get("job"))).toBeNull()
+    expect(ok(await store.acquire("job", { ttl: 30, owner: "new" }))).toMatchObject({ owner: "new" })
+  })
+
   it("keeps a renewed lease past its first TTL", async () => {
     const store = await target.store()
-    const lease = ok(await store.acquire("leader", { ttl: 0.4 }))!
+    const lease = ok(await store.acquire("leader", { ttl: 2 }))!
     const first = lease.expiresAt.getTime()
 
-    await sleep(200)
     expect(ok(await lease.renew({ ttl: 30 }))).toBe(true)
     expect(lease.expiresAt.getTime()).toBeGreaterThan(first)
-    await sleep(400)
+    await sleep(Math.max(0, first - Date.now()) + 200)
     expect(ok(await store.acquire("leader", { ttl: 30 }))).toBeNull()
     expect(ok(await store.get("leader"))?.id).toBe(lease.id)
   })

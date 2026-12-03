@@ -208,12 +208,13 @@ const config: KnipConfiguration = {
       .map(match => `import ${JSON.stringify(match[1])};`).join("\n"),
   },
   ignoreUnresolved: [/^#vitehub\//, /^#docs\//, "#app", "#console-assets", "#console-outbound-fetch", "#console-page"],
-  ignoreBinaries: ["crabbox"],
+  ignoreBinaries: ["crabbox", "java"],
   workspaces: {
     ".": {
       entry: [
         "scripts/*.mjs",
         "scripts/bench-vercel-runtime-packages/*.mjs",
+        "scripts/formal/*.mjs",
         "scripts/lint/delete-comments.mjs",
         "scripts/lint/update-comment-baseline.mjs",
         ".github/scripts/claim-npm-packages.mjs",
