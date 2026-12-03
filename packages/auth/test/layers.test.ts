@@ -119,7 +119,7 @@ describe("Auth Definitions of Nuxt layers", () => {
     write("layers/accounts/backend/server/auth.ts", definition(["  plugins: [admin()],"], ["import { admin } from './plugins'"]))
     write("server/auth.ts", definition(["  plugins: [admin()],"], ["import { admin } from '#layers/identity/backend/server/plugins'"]))
 
-    expect(resolveAuthViteConfig(undefined, rootDir, discovery)?.tables?.schema?.plugins).toEqual(["admin"])
+    expect(resolveAuthViteConfig(undefined, rootDir, discovery)?.tables).toMatchObject({ schema: { plugins: ["admin"] } })
   })
 
   it("does not validate a custom plugin factory that the Definition does not register", () => {
@@ -147,7 +147,7 @@ describe("Auth Definitions of Nuxt layers", () => {
     }))
 
     write("server/auth.ts", definition(["  plugins,", "  user: { additionalFields: { customerId: { type: 'string' } } },"], bindings))
-    expect(resolveAuthViteConfig(undefined, rootDir)?.tables?.schema?.additionalFields?.user).toHaveProperty("customerId")
+    expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toHaveProperty("schema.additionalFields.user.customerId")
   })
 
   it("does not turn unresolved spreads or computed keys into empty field names", () => {
