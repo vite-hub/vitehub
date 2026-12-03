@@ -192,6 +192,7 @@ catalogs:
     "@types/node": ^24.19.2
     "@types/picomatch": ^4.0.3
     esbuild: ^0.28.2
+    fast-check: ^4.11.0
     knip: 6.48.0
     local-pkg: ^2.0.0
     oxlint: ^1.94.0
