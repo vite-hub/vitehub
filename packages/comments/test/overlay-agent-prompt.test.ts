@@ -7,7 +7,7 @@ import { installViteHubSiteVisitor } from "@vite-hub/internal/runtime/page-tools
 import { commentsAgentPrompt, commentsPagePrompt, commentsT3CodeLink, t3CodeLinkLimit } from "../src/agent-prompt.ts"
 import { defineCommentSubject } from "../src/operations-core/define.ts"
 import { commentsOperations } from "../src/operations-core/operations.ts"
-import { commentsButton, openList, pageTools, serveComments, startOverlay, tool } from "./overlay-harness.ts"
+import { commentsButton, openList, pageTools, serveComments, startOverlay } from "./overlay-harness.ts"
 
 import type { ViteHubSiteVisitor } from "@vite-hub/internal/runtime/page-tools"
 import type { CommentsAgentPromptInput } from "../src/agent-prompt.ts"
@@ -151,7 +151,7 @@ describe("Copy prompt in the panel header", () => {
   })
 
   it("is not there while the page has no open threads", async () => {
-    const tools = await site(member, 0)
+    const tools = await site(member, 0, { resolvedThreads: 1 })
     await openList(tools.bar)
     await vi.waitFor(() => expect(tools.panel()?.querySelector('[data-slot="comment-panel-empty"]')).toBeTruthy())
     expect(tools.panel()!.querySelector('[data-action="copy-page-prompt"]')).toBeNull()
@@ -165,7 +165,6 @@ describe("Copy prompt in the panel header", () => {
     await vi.waitFor(() => expect(actions()?.querySelector('[data-action="copy-page-prompt"]')).toBeTruthy())
     expect(actions()?.querySelector('[data-action="open-in-t3-code"]')).toBeTruthy()
     const pillPrompt = () => tools.bar.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="copy-page-prompt"]')
-    await vi.waitFor(() => expect(tool(tools.bar, "Stop commenting (C)")).not.toBeNull())
     await vi.waitFor(() => expect(pillPrompt()).not.toBeNull())
     const previous = pillPrompt()!
     const fetchComments = tools.server.fetch.getMockImplementation()!

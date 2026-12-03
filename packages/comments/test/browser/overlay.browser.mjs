@@ -58,9 +58,10 @@ async function sentPicture(api, body) {
 
 const highlights = page => page.evaluate(() => Object.fromEntries([...CSS.highlights].map(([name, highlight]) => [name, highlight.size])))
 
-async function moreTools(page) {
-  const toggle = page.locator("vitehub-tool [data-action='more-tools']")
-  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click()
+async function menuItem(page, name) {
+  const more = page.locator("vitehub-account button.who")
+  if (await more.getAttribute("aria-expanded") !== "true") await more.click()
+  return page.locator("vitehub-account").getByRole("menuitem", { name })
 }
 
 async function drag(page, from, to) {
@@ -189,8 +190,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     await page.mouse.click(900, 650)
     await page.keyboard.press("Escape")
     if (!await page.evaluate(() => document.documentElement.classList.contains("vitehub-comment-mode"))) await page.keyboard.press("c")
-    await moreTools(page)
-    await page.locator("vitehub-tool").getByRole("button", { name: "All comments" }).waitFor({ timeout: 5000 })
+    await page.locator("vitehub-tool").getByRole("button", { name: "Comments: click anywhere on the page" }).waitFor({ timeout: 5000 })
     try {
       const centers = await page.evaluate(() => [...document.querySelector("vitehub-tool").shadowRoot.querySelectorAll(".toolbar button, .toolbar .people")]
         .map(item => { const box = item.getBoundingClientRect(); return [item.className || item.textContent, box.top + box.height / 2] }))
@@ -762,10 +762,10 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     assert.ok(all >= 3, `${all} pins before the eye`)
     if (evidence) await page.screenshot({ path: `${evidence}/hidden-0-all.png` })
     const eye = page.locator("vitehub-tool button.eye")
-    assert.equal(await eye.getAttribute("aria-label"), "Hide comments")
-    await eye.click()
+    assert.equal(await eye.count(), 0)
+    await (await menuItem(page, "Hide comments")).click()
     assert.equal(await eye.getAttribute("aria-label"), "Show comments")
-    assert.equal(await eye.getAttribute("title"), "Show comments (Shift+C)")
+    assert.equal(await eye.getAttribute("title"), "Comments are hidden. Show comments (Shift+C)")
     await page.waitForFunction(() => document.querySelectorAll("vitehub-comments").length && !document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-layer-item']"), undefined, { timeout: 5000 })
     assert.equal(await areas(), 0)
     assert.equal((await highlights(page))["vh-comment"] ?? 0, 0)

@@ -272,8 +272,8 @@ test("hosted Comments sign in through a new tab and comment through the Console 
     const viewport = page.viewportSize()
     await page.setViewportSize({ width: 375, height: 720 })
     try {
-      await page.getByTitle("Comment on the page (C)").click()
-      await page.getByTitle("All comments on this page").click()
+      await page.locator("vitehub-account button.who").click()
+      await page.locator("vitehub-account").getByRole("menuitem", { name: "All comments" }).click()
       const panel = page.locator('[data-slot="comment-panel"]')
       const open = panel.getByRole("link", { name: "Open in T3 Code" })
       await open.waitFor()
@@ -454,15 +454,18 @@ test("the Hosted Comments pill of a ViteHub app finds its project from the Conso
   await page.getByTitle("Comment on the page (C)").waitFor({ timeout: 20_000 })
 
   await page.goto(`${siteOrigin}/linked/other`)
-  const consoleLink = page.getByRole("link", { name: "Console", exact: true })
-  await consoleLink.click({ timeout: 20_000 })
-  assert.equal(new URL(page.url()).searchParams.get("app"), "p-5")
-  assert.equal(new URL(page.url()).searchParams.get("project"), `${siteOrigin}/linked`)
+  const openInTheConsole = async () => {
+    await page.locator("vitehub-account button.who").click({ timeout: 20_000 })
+    const [opened] = await Promise.all([context.waitForEvent("page"), page.locator("vitehub-account").getByRole("menuitem", { name: "Open in the Console" }).click()])
+    await opened.waitForURL(/\/open/)
+    const { searchParams } = new URL(opened.url())
+    await opened.close()
+    return [searchParams.get("app"), searchParams.get("project")]
+  }
+  assert.deepEqual(await openInTheConsole(), ["p-5", `${siteOrigin}/linked`])
 
   await page.goto(`${siteOrigin}/stale/?vitehub`)
-  await consoleLink.click({ timeout: 20_000 })
-  assert.equal(new URL(page.url()).searchParams.get("app"), null)
-  assert.equal(new URL(page.url()).searchParams.get("project"), `${siteOrigin}/stale`)
+  assert.deepEqual(await openInTheConsole(), [null, `${siteOrigin}/stale`])
   assert.deepEqual(errors, [])
 })
 
