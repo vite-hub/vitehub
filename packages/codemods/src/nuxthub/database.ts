@@ -7,6 +7,7 @@ import MagicString from "magic-string"
 import { glob } from "tinyglobby"
 
 import { moduleSource } from "../shared/module-source.ts"
+import { isHubCasing, rewriteTableCasing } from "./casing.ts"
 import { literalValue, unwrapExpression } from "../shared/nuxt-config.ts"
 
 import type { File } from "@babel/types"
@@ -105,6 +106,7 @@ export async function moveSchema(cwd: string, dialect: Dialect, options: HubData
   const result: SchemaMove = { moved: new Map(), edits: [], followUps: [] }
   const skipped = () => {
     const value = (item: StaticValue) => item.kind === "env" ? `process.env[${JSON.stringify(item.name)}]` : JSON.stringify(item.value)
+    if (options.casing) result.followUps.push(casingFollowUp(options.casing, dialect, definitionFile, "No Definition was generated."))
     if (options.hyperdriveId) result.followUps.push({ file: definitionFile, message: `No Definition was generated. Move hub.db.connection.hyperdriveId to cloudflare.hyperdriveId: ${value(options.hyperdriveId)} in your Database Definition. Keep cloudflare.binding: "POSTGRES" or rename the Hyperdrive binding to HYPERDRIVE.` })
     if (options.d1Http) result.followUps.push({ file: definitionFile, message: `No Definition was generated. Move hub.db.driver: "d1-http" to cloudflare: { http: true, databaseId: ${options.d1Http.databaseId ? value(options.d1Http.databaseId) : "process.env.CLOUDFLARE_D1_DATABASE_ID"} } in your Database Definition. Rename NUXT_HUB_CLOUDFLARE_ACCOUNT_ID to CLOUDFLARE_ACCOUNT_ID, NUXT_HUB_CLOUDFLARE_API_TOKEN to CLOUDFLARE_API_TOKEN, and NUXT_HUB_CLOUDFLARE_DATABASE_ID to CLOUDFLARE_D1_DATABASE_ID if using the implicit ID.` })
     return result
@@ -134,6 +136,8 @@ export async function moveSchema(cwd: string, dialect: Dialect, options: HubData
   const oldFiles = new Set(schema.files)
   const allFiles = new Set(await glob(["**/*.{ts,mts,js,mjs}"], { cwd, ignore: ["**/node_modules/**", "**/.nuxt/**", "**/.output/**"] }))
   let style: CodeStyle = { quote: "\"", semicolons: false, indent: "  " }
+  const casing = isHubCasing(options.casing) ? options.casing : undefined
+  if (options.casing && !casing) result.followUps.push(casingFollowUp(options.casing, dialect, definitionFile, "The codemod cannot rewrite this casing."))
   for (const [index, file] of schema.files.entries()) {
     const target = targets[index]!
     const code = await readFile(join(cwd, file), "utf8")
@@ -153,14 +157,27 @@ export async function moveSchema(cwd: string, dialect: Dialect, options: HubData
           continue
         }
         if (oldFiles.has(resolved)) continue
+        if (casing) result.followUps.push(casingFollowUp(casing, dialect, target, `The codemod did not move ${resolved}. If it declares tables,`, source.line))
         const extension = scriptExtension.exec(source.value)?.[0] ?? ""
         const module = extension ? resolved : resolved.replace(scriptExtension, "").replace(/\/index$/, "")
         const moved = relativeSpecifier(target, module)
         if (moved !== source.value) output.overwrite(source.from, source.to, moved)
       }
+      if (casing) {
+        const { unhandled, columns } = rewriteTableCasing(code, program, output, casing, style)
+        for (const at of unhandled) {
+          result.followUps.push(casingFollowUp(casing, dialect, target, "The codemod cannot rewrite this reference.", at))
+        }
+        for (const [at, names] of columns) {
+          for (const [key, legacy] of names) {
+            result.followUps.push({ file: target, line: at, message: `Drizzle 1.0 changes how hub.db.casing handles the key ${JSON.stringify(key)}. If this is an implicitly named column, set its SQL name to ${JSON.stringify(legacy)} to keep the existing name.` })
+          }
+        }
+      }
     }
     catch {
       result.followUps.push({ file: target, message: `The codemod could not parse this schema file, so it did not check its relative imports after the move from ${file}.` })
+      if (options.casing) result.followUps.push(casingFollowUp(options.casing, dialect, target, "The codemod could not parse this schema file."))
     }
     result.edits.push({ path: file, before: code, after: null }, { path: target, before: undefined, after: output.toString() })
     result.moved.set(target, file)
@@ -242,7 +259,7 @@ async function localLayers(cwd: string, config: NuxtConfigFile): Promise<string[
  * NuxtHub merged `server/db/schema*` of every layer into one Database. The codemod moves only the app schema, so it lists
  * the schema files of each local layer. Layers from npm keep their NuxtHub schema until they move to ViteHub.
  */
-export async function findLayerSchemas(cwd: string, config: NuxtConfigFile, dialect: Dialect): Promise<FollowUp[]> {
+export async function findLayerSchemas(cwd: string, config: NuxtConfigFile, dialect: Dialect, casing?: string): Promise<FollowUp[]> {
   const followUps: FollowUp[] = []
   for (const layer of await localLayers(cwd, config)) {
     const { single, folder } = await findSchemaFiles(join(cwd, layer), dialect)
@@ -252,13 +269,16 @@ export async function findLayerSchemas(cwd: string, config: NuxtConfigFile, dial
       file: files[0]!,
       message: `NuxtHub merged the schema of the layer ${layer} into the app Database: ${files.join(", ")}. ViteHub does not read server/db/ in a layer. Export these tables from ${layer}/server/databases/default.ts with defineDatabase({ schema }), and ViteHub merges them into the app Database. See https://vitehub.dev/docs/database/layers-and-packages#tables-from-nuxt-layers.`,
     })
+    if (casing) followUps.push(casingFollowUp(casing, dialect, files[0]!, `The codemod did not move the schema of the layer ${layer}.`))
   }
   return followUps
 }
 
-/** Drizzle 1.0 has no casing for a database, so NuxtHub's `hub.db.casing` moves to each table. */
-export function casingFollowUp(options: HubDatabaseOptions, dialect: Dialect): FollowUp[] {
-  if (!options.casing) return []
-  const helper = options.casing === "camelCase" ? "camelCase" : "snakeCase"
-  return [{ file: definitionFile, message: `hub.db.casing was "${options.casing}". Drizzle 1.0 has no casing for a database, so declare each table with ${helper}.table() from drizzle-orm/${dialect === "postgresql" ? "pg-core" : "sqlite-core"}. Without it, the column names change. See https://vitehub.dev/docs/database/configure#name-columns-in-snake_case.` }]
+function casingFollowUp(casing: string, dialect: Dialect, file: string, reason: string, at?: number): FollowUp {
+  const helper = casing === "camelCase" ? "camelCase" : "snakeCase"
+  return {
+    file,
+    ...(at === undefined ? {} : { line: at }),
+    message: `${reason} hub.db.casing was "${casing}", and Drizzle 1.0 sets casing per table, so declare its tables with ${helper}.table() from drizzle-orm/${dialect === "postgresql" ? "pg-core" : "sqlite-core"}. Without it, the column names change. See https://vitehub.dev/docs/database/configure#name-columns-in-snake_case.`,
+  }
 }

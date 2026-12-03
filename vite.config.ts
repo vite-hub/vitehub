@@ -13,6 +13,7 @@ export default defineConfig({
   lint: {
     jsPlugins: ["./scripts/lint/comments.mjs"],
     rules: {
+      "vitehub/catch-reason": "error",
       "vitehub/no-comments": "error",
     },
   },

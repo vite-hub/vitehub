@@ -240,6 +240,85 @@ describe("vitehub database up", () => {
     expect(converted.stdout).toContain("[vitehub] Database \"default\": the snapshots record 1 unique index of `.unique()` columns as UNIQUE constraints")
   }, 120_000)
 
+  it.each(["sqlite", "postgresql"] as const)("keeps the %s columns of a NuxtHub app with hub.db.casing, once the codemod moves the casing to each table", async (dialect) => {
+    const project = await createProject()
+    if (dialect === "postgresql") {
+      Object.assign(project.database, { connection: undefined, dialect })
+      await writeFile(join(project.rootDir, "drizzle.config.ts"), "export default { dialect: 'postgresql', out: './migrations', schema: './schema.ts' }\n")
+    }
+    const migrationsDir = project.database.migrationsDir
+    await cp(join(import.meta.dirname, dialect === "sqlite" ? "fixtures/drizzle-kit-0x-casing" : "fixtures/drizzle-kit-0x-casing-postgres"), migrationsDir, { recursive: true })
+    const laterSql = 'ALTER TABLE "users" ADD CONSTRAINT "users_displayName_unique" UNIQUE("display_name");\n'
+    if (dialect === "postgresql") {
+      const metadata = join(migrationsDir, "meta")
+      const initial = JSON.parse(await readFile(join(metadata, "0000_snapshot.json"), "utf8")) as {
+        id: string
+        tables: Record<"public.users", { uniqueConstraints: Record<string, { name: string, nullsNotDistinct: boolean, columns: string[] }> }>
+      }
+      const later = { ...initial, id: "f616332b-272c-4501-9710-d607469ee93b", prevId: initial.id }
+      later.tables["public.users"].uniqueConstraints.users_displayName_unique = {
+        name: "users_displayName_unique",
+        nullsNotDistinct: false,
+        columns: ["display_name"],
+      }
+      await writeFile(join(metadata, "0001_snapshot.json"), JSON.stringify(later))
+      const journalPath = join(metadata, "_journal.json")
+      const journal = JSON.parse(await readFile(journalPath, "utf8")) as { entries: [{ idx: number, version: string, when: number, tag: string, breakpoints: boolean }] }
+      journal.entries.push({ ...journal.entries[0], idx: 1, when: journal.entries[0].when + 1_000, tag: "0001_add_unique" })
+      await writeFile(journalPath, JSON.stringify(journal))
+      await writeFile(join(migrationsDir, "0001_add_unique.sql"), laterSql)
+    }
+    await writeFile(join(project.rootDir, "schema.ts"), [
+      `import { index, integer, snakeCase, text } from 'drizzle-orm/${dialect === "sqlite" ? "sqlite" : "pg"}-core'`,
+      `export const users = snakeCase.table('users', { id: integer().primaryKey(), displayName: text().notNull()${dialect === "postgresql" ? ".unique()" : ""}, emailAddress: text().notNull().unique(), legacyId: text('legacyId') })`,
+      "export const posts = snakeCase.table('posts', { id: integer().primaryKey(), authorId: integer().notNull().references(() => users.id), postTitle: text() }, table => [index('posts_author_idx').on(table.authorId)])",
+      "",
+    ].join("\n"))
+
+    await expect(project.run("up")).resolves.toMatchObject({ exitCode: 0, stderr: "" })
+    const tags = await migrationTags(migrationsDir)
+    if (dialect === "postgresql") {
+      expect(tags).toHaveLength(2)
+      await expect(readFile(join(migrationsDir, tags[1]!, "migration.sql"), "utf8")).resolves.toBe(laterSql)
+      const later = JSON.parse(await readFile(join(migrationsDir, tags[1]!, "snapshot.json"), "utf8")) as unknown
+      expect(later).toMatchObject({ deltas: expect.arrayContaining([expect.objectContaining({ row: expect.objectContaining({ name: "users_displayName_unique", nameExplicit: false }) })]) })
+    }
+    const generated = await project.run("generate")
+    expect(generated.exitCode, `${generated.stdout}\n${generated.stderr}`).toBe(0)
+    await expect(migrationTags(migrationsDir)).resolves.toEqual(tags)
+  }, 120_000)
+
+  it.each([
+    ["the key", "emailAddress: text().notNull().unique()"],
+    ["a pinned name", "emailAddress: text().notNull().unique('users_emailAddress_unique')"],
+  ])("repairs Postgres folders that drizzle-kit up converted with cased unique names, for a schema with %s", async (_, emailAddress) => {
+    const project = await createProject()
+    Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
+    await writeFile(join(project.rootDir, "drizzle.config.ts"), "export default { dialect: 'postgresql', out: './migrations', schema: './schema.ts' }\n")
+    const migrationsDir = project.database.migrationsDir
+    await cp(join(import.meta.dirname, "fixtures/drizzle-kit-0x-casing-postgres"), migrationsDir, { recursive: true })
+    await writeFile(join(project.rootDir, "schema.ts"), [
+      "import { index, integer, snakeCase, text } from 'drizzle-orm/pg-core'",
+      `export const users = snakeCase.table('users', { id: integer().primaryKey(), displayName: text().notNull(), ${emailAddress}, legacyId: text('legacyId') })`,
+      "export const posts = snakeCase.table('posts', { id: integer().primaryKey(), authorId: integer().notNull().references(() => users.id), postTitle: text() }, table => [index('posts_author_idx').on(table.authorId)])",
+      "",
+    ].join("\n"))
+    const kit = join(dirname(createRequire(import.meta.url).resolve("drizzle-kit")), "bin.js")
+    await expect(realSpawn(process.execPath, [kit, "up", "--dialect", "postgresql", "--out", migrationsDir], { cwd: project.rootDir })).resolves.toEqual({ exitCode: 0 })
+    await expect(project.run("up")).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("already uses the layout of Drizzle Kit 1.0") })
+    const tags = await migrationTags(migrationsDir)
+
+    const generated = await project.run("generate")
+    expect(generated.exitCode, `${generated.stdout}\n${generated.stderr}`).toBe(0)
+    await expect(migrationTags(migrationsDir)).resolves.toEqual(tags)
+    expect(generated.stdout).toContain("[vitehub] Database \"default\": the snapshots mark 1 unique constraint name of Drizzle Kit 0.x as generated, so `generate` does not rename it: users_emailAddress_unique.")
+
+    const again = await project.run("generate")
+    expect(again).toMatchObject({ exitCode: 0 })
+    expect(again.stdout).not.toContain("unique constraint name")
+    await expect(migrationTags(migrationsDir)).resolves.toEqual(tags)
+  }, 120_000)
+
   it("repairs folders that drizzle-kit up converted before ViteHub recorded the constraints, so generate keeps the tables", async () => {
     const project = await createProject()
     const migrationsDir = project.database.migrationsDir
