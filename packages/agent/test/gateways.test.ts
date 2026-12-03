@@ -40,7 +40,6 @@ describe("gateway presets", () => {
     expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" } })).toThrow("needs apiKey or apiKeyEnv")
     expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" }, apiKey: "k", headers: { "bad header": "v" } })).toThrow("not a valid HTTP header name")
     expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" }, apiKey: "k", headers: { Authorization: "v" } })).toThrow("sets the API key with apiKey")
-    // SAFETY: This fixture supplies an unknown option to test runtime validation.
     expect(() => defineAiGateway({ name: "x", baseURL: { codex: "https://proxy" }, apiKey: "k", url: "https://proxy" } as never)).toThrow("does not support: url")
   })
 })
@@ -314,7 +313,6 @@ describe("driver.gateway", () => {
   })
 
   it("is not accepted by model drivers", () => {
-    // SAFETY: This fixture sets a provider-only option on a model Driver to test runtime validation.
     expect(() => defineAgent({ driver: { model: "openai/gpt-5", gateway: vercel() } } as never)).toThrow()
   })
 })

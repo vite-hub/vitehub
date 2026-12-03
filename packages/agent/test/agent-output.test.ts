@@ -213,7 +213,6 @@ describe("agent output helpers", () => {
     const canonicalCost = {
       display: "$0.02",
       estimated: false,
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       source: "custom" as const,
       usd: "0.02",
     }
