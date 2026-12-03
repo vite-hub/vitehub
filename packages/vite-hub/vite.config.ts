@@ -281,6 +281,10 @@ export default defineConfig({
           to: "dist/console/runtime/components",
         },
         {
+          from: "src/console/runtime/components/console-team-create.vue",
+          to: "dist/console/runtime/components",
+        },
+        {
           from: "src/console/runtime/components/console-account-setup.vue",
           to: "dist/console/runtime/components",
         },
@@ -318,6 +322,10 @@ export default defineConfig({
         },
         {
           from: "src/console/runtime/components/console-account-snippet.vue",
+          to: "dist/console/runtime/components",
+        },
+        {
+          from: "src/console/runtime/components/console-account-t3-code.vue",
           to: "dist/console/runtime/components",
         },
         {
@@ -502,6 +510,7 @@ export default defineConfig({
         { from: "src/console/runtime/components/console-auth-event-setup.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-auth-user-events.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-state.vue", to: "dist/console/runtime/components" },
+        { from: "src/console/runtime/components/console-action-button.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-code-text.vue", to: "dist/console/runtime/components" },
         ...["console-mcp-client.vue", "console-mcp-callback.vue", "console-mcp-connect.vue", "console-mcp-connection.vue", "console-mcp-content.vue", "console-mcp-items.vue"].map(file => ({ from: `src/console/runtime/components/${file}`, to: "dist/console/runtime/components" })),
         { from: "src/console/runtime/components/console-skills.vue", to: "dist/console/runtime/components" },

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Component } from "vue";
+import { Button } from "@ui-sdk/vue/button";
 import { computed, defineAsyncComponent, inject, nextTick, onMounted, onScopeDispose, reactive, ref, shallowReactive, watch, watchEffect } from "vue";
 
 import type { ConsoleAccountAppStatus, ConsoleAccountCheck, ConsoleAccountProject } from "../client/account";
@@ -14,7 +15,6 @@ import { closeConsoleSidebarDrawer, consoleSidebarDrawer } from "../client/sideb
 import { useStoredData } from "@vite-hub/device/vue";
 import { consoleAppCheckKey } from "../client/stored";
 import ConsoleAccountHome from "./console-account-home.vue";
-import ConsoleAccountLink from "./console-account-link.vue";
 import ConsoleAccountMenu from "./console-account-menu.vue";
 import ConsoleAppLogo from "./console-app-logo.vue";
 import ConsoleAccountSetup from "./console-account-setup.vue";
@@ -112,10 +112,12 @@ function follow(event: MouseEvent, action: () => void): boolean {
   return true;
 }
 
-
 watch(() => [page.value, title.value], () => {
   if (consoleSidebarDrawer.value) closeConsoleSidebarDrawer();
-  void nextTick(() => document.getElementById("vitehub-account-title")?.focus());
+  void nextTick(() => {
+    if (document.activeElement?.matches("input, textarea, select")) return;
+    document.getElementById("vitehub-account-title")?.focus();
+  });
 });
 
 watchEffect(() => {
@@ -176,9 +178,9 @@ async function retry(): Promise<void> {
 <template>
   <UDashboardGroup class="vitehub-console vitehub-account-shell" unit="rem" storage="local" storage-key="vitehub-console-account">
     <a href="#vitehub-account-main" class="vitehub-console__skip-link">Skip to content</a>
-    <ConsoleSidebar :home-href="pagePath('home')" home-label="ViteHub, all apps" :team="team?.name" :search="false" @home="follow($event, () => showConsoleAccountPage('home'))">
-      <template v-if="page === 'app' && projects.current.value" #app>
-        <ConsoleProjectSwitcher :app="app" />
+    <ConsoleSidebar :home-href="pagePath('home')" home-label="ViteHub, all apps" :search="false" @home="follow($event, () => showConsoleAccountPage('home'))">
+      <template #app>
+        <ConsoleProjectSwitcher :app="page === 'app' && projects.current.value ? app : undefined" />
       </template>
 
       <ConsoleSidebarItem
@@ -269,9 +271,9 @@ async function retry(): Promise<void> {
               <ConsoleDocsButton :href="gate.problem.docs" />
             </ConsoleCopyPrompt>
             <div class="flex flex-wrap gap-2">
-              <UButton :color="problemPrompt ? 'neutral' : 'primary'" :variant="problemPrompt ? 'outline' : 'solid'" icon="i-lucide-refresh-cw" label="Try again" :loading="busy" @click="retry" />
+              <Button :data-variant="problemPrompt ? 'outline' : 'solid'" :data-color="problemPrompt ? 'neutral' : 'primary'" data-size="sm" :disabled="busy" :aria-busy="busy || undefined" @click="retry"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /><span data-slot="label">Try again</span></Button>
               <ConsoleDocsButton v-if="!problemPrompt" :href="gate.problem.docs" variant="ghost" size="md" />
-              <UButton v-if="manage && projects.current.value?.id" color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${appName(projects.current.value)}`" @click="unlinking = true" />
+              <Button v-if="manage && projects.current.value?.id" data-variant="ghost" data-size="sm" @click="unlinking = true"><Icon name="i-lucide-unlink" data-slot="leadingIcon" /><span data-slot="label">{{ `Unlink ${appName(projects.current.value)}` }}</span></Button>
             </div>
             <ConsoleAccountUnlink v-if="manage && projects.current.value?.id" v-model:open="unlinking" :project-id="projects.current.value.id" :name="appName(projects.current.value)" />
           </div>
@@ -279,7 +281,6 @@ async function retry(): Promise<void> {
       </template>
     </UDashboardPanel>
 
-    <ConsoleAccountLink v-if="!(page === 'app' && projects.current.value)" v-model:open="projects.linkOpen.value" />
     <ConsoleToaster />
   </UDashboardGroup>
 </template>

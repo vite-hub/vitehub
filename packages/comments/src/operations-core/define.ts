@@ -84,9 +84,19 @@ export interface CommentsPeople {
    * People whose name contains `query`, with the fields that `canMention` reads. Comments returns only their `id`,
    * `name`, and `image`.
    */
-  search: (query: string, limit: number) => Promise<CommentUser[]> | CommentUser[]
+  search: (query: string, limit: number, context: CommentsPeopleSearchContext) => Promise<CommentUser[]> | CommentUser[]
   /** The people with these ids, including fields that `authorize` reads. An id that is not a person is left out. */
   byIds: (ids: readonly string[]) => Promise<CommentUser[]> | CommentUser[]
+}
+
+/** Where the person who types `@` writes, so `people.search` can look first among the people of that thread or subject. */
+export interface CommentsPeopleSearchContext {
+  /** The person who writes the message. */
+  user: CommentsUser | null
+  /** The thread of the message. Not set for a new thread. */
+  thread?: CommentThread
+  /** The subject of the thread, or of the new thread. */
+  subject?: CommentSubject
 }
 
 export interface CommentsCanMentionContext {

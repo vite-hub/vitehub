@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { NodeViewContent, NodeViewWrapper, nodeViewProps } from "@tiptap/vue-3";
+import { Button } from "@ui-sdk/vue/button";
 import { computed } from "vue";
 import { consoleComponentProp, consoleComponentWithProp } from "../client/editor";
 import { useConsoleMediaPicker } from "../client/media";
@@ -78,13 +79,16 @@ function update(name: string, type: string, raw: unknown): void {
             <USwitch v-if="entry.type === 'boolean'" :model-value="entry.value === true" @update:model-value="update(entry.name, entry.type, $event)" />
             <span v-else-if="entry.type === 'image' || entry.type === 'file'" class="flex gap-1">
               <UInput class="min-w-0 flex-1" :model-value="String(entry.value ?? '')" @update:model-value="update(entry.name, entry.type, $event)" />
-              <UButton
+              <Button
                 v-if="picker"
-                variant="ghost"
-                :icon="entry.type === 'image' ? 'i-lucide-image-plus' : 'i-lucide-paperclip'"
                 :aria-label="entry.type === 'image' ? `Choose an image for ${entry.name}` : `Choose a file for ${entry.name}`"
+                data-variant="ghost"
+                data-size="sm"
+                data-square
                 @click="choose(entry.name, entry.type, entry.store)"
-              />
+              >
+                <Icon :name="entry.type === 'image' ? 'i-lucide-image-plus' : 'i-lucide-paperclip'" data-slot="leadingIcon" />
+              </Button>
             </span>
             <UInput
               v-else
@@ -103,15 +107,15 @@ function update(name: string, type: string, raw: unknown): void {
       <Icon name="i-lucide-component" class="size-3.5 shrink-0" aria-hidden="true" />
       <span class="font-mono text-highlighted">::{{ definition.name }}</span>
       <UPopover v-if="entries.length" :content="{ align: 'start' }">
-        <UButton
-          variant="ghost"
-          size="xs"
+        <Button
           class="min-w-0 font-mono"
-          :disabled="!editable"
           :aria-label="`Edit ${definition.label} props`"
+          data-variant="ghost"
+          data-size="xs"
+          :disabled="!editable"
         >
           <span v-for="entry in entries" :key="entry.name" class="truncate">{{ entry.name }}=<span class="text-highlighted">{{ display(entry.value) }}</span></span>
-        </UButton>
+        </Button>
         <template #content>
           <div class="grid w-64 gap-3 p-3">
             <p class="text-xs font-medium text-highlighted">{{ definition.label }}</p>
@@ -120,13 +124,16 @@ function update(name: string, type: string, raw: unknown): void {
               <USwitch v-if="entry.type === 'boolean'" :model-value="entry.value === true" @update:model-value="update(entry.name, entry.type, $event)" />
               <span v-else-if="entry.type === 'image' || entry.type === 'file'" class="flex gap-1">
                 <UInput class="min-w-0 flex-1" :model-value="String(entry.value ?? '')" @update:model-value="update(entry.name, entry.type, $event)" />
-                <UButton
+                <Button
                   v-if="picker"
-                  variant="ghost"
-                  :icon="entry.type === 'image' ? 'i-lucide-image-plus' : 'i-lucide-paperclip'"
                   :aria-label="entry.type === 'image' ? `Choose an image for ${entry.name}` : `Choose a file for ${entry.name}`"
+                  data-variant="ghost"
+                  data-size="sm"
+                  data-square
                   @click="choose(entry.name, entry.type, entry.store)"
-                />
+                >
+                  <Icon :name="entry.type === 'image' ? 'i-lucide-image-plus' : 'i-lucide-paperclip'" data-slot="leadingIcon" />
+                </Button>
               </span>
               <UInput
                 v-else

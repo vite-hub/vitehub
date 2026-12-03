@@ -31,6 +31,7 @@ import { codexLaunchArgs } from "../src/internal/codex-launch-args.ts";
 import type { AgentProviderEnvironmentResolver } from "../src/types.ts";
 import { isAgentTypeDiagnostic } from "../src/agent-diagnostics.ts";
 import { title } from "../src/capabilities.ts";
+import { telegram } from "../src/channels.ts";
 import { claudeCodeDriver, codexDriver, createMessage, defineAgent } from "../src/index.ts";
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 
@@ -102,6 +103,34 @@ describe("title provider inheritance", () => {
     expect(mocks.adapters).toHaveLength(1);
     if (resolver) expect(resolveModel).toHaveBeenCalled();
   });
+
+  it.each([false, true])("uses the Agent model for a provider Channel title (explicit override: %s)", async (override) => {
+    const model = {
+      specificationVersion: "v3" as const,
+      provider: "test",
+      modelId: "agent-model",
+      supportedUrls: {},
+      doGenerate: vi.fn(),
+      doStream: vi.fn(),
+    }
+    const finish = vi.fn()
+    const agent = defineAgent({
+      capabilities: [title(override ? { model: { ...model, modelId: "explicit-title-model" } } : {})],
+      channels: { support: telegram({ driver: codexDriver() }) },
+      driver: { model: () => model },
+      hooks: { "agent:finish": finish },
+    })
+
+    await runAgentWithContext(agent, {
+      memo: vi.fn(), run: { channelId: "support", origin: "support", runId: "support-run" }, runtime: "unknown", waitUntil: vi.fn(),
+    }, { messages: [createMessage({ role: "user", text: "Explain model routing" })] })
+
+    expect(mocks.adapters).toHaveLength(1)
+    expect(mocks.generateText).toHaveBeenCalledWith(expect.objectContaining({
+      model: expect.objectContaining({ modelId: override ? "explicit-title-model" : "agent-model" }),
+    }))
+    expect(finish.mock.calls[0]![0].extensions.get("title")).toEqual({ title: "Requested model title" })
+  })
 
   it.each([undefined, "claude-title"])("rejects reasoning overrides for inherited Claude with model %s", async (model) => {
     const agent = defineAgent({

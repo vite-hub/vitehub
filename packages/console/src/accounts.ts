@@ -1,3 +1,5 @@
+import { hasAuthMembers } from "@vite-hub/auth/server"
+import { APIError } from "better-auth"
 import { and, asc, eq, ne, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
@@ -106,18 +108,28 @@ export async function sessionTeam(userId: string, context: GenericEndpointContex
   return team.id
 }
 
+function passkeySignUpClosed(): APIError {
+  return new APIError("FORBIDDEN", {
+    code: "AUTH_NOT_MEMBER",
+    message: "This Console accepts new accounts only through GitHub. Sign in with GitHub, then add a passkey in Account settings.",
+  })
+}
+
 /**
  * Passkey sign-up: the first passkey makes the account. `resolveUser` gives the browser a provisional id and the name
  * that the person typed. After the browser proves the new passkey, `afterVerification` creates the user, and the
- * passkey and the session belong to it.
+ * passkey and the session belong to it. With `VITEHUB_MEMBERS` set, both steps refuse a new account. A signed-in person
+ * still adds passkeys, because Better Auth then uses the session and calls neither step for a new user.
  */
 export const passkeySignUp = {
   requireSession: false,
-  resolveUser({ context }: { context?: string | null }) {
+  resolveUser({ ctx, context }: { ctx: GenericEndpointContext, context?: string | null }) {
+    if (hasAuthMembers(ctx.context)) throw passkeySignUpClosed()
     return { id: crypto.randomUUID(), name: accountName(context) }
   },
-  async afterVerification({ ctx, user }: { ctx: GenericEndpointContext, user: { id: string, name: string } }) {
+  async afterVerification({ ctx, user }: { ctx: Pick<GenericEndpointContext, "context">, user: { id: string, name: string } }) {
     if (await ctx.context.internalAdapter.findUserById(user.id)) return {}
+    if (hasAuthMembers(ctx.context)) throw passkeySignUpClosed()
     const created = await ctx.context.internalAdapter.createUser({ email: `${user.id}@${passkeyEmailDomain}`, emailVerified: false, name: user.name }, { method: "passkey" })
     return { userId: created.id }
   },

@@ -185,6 +185,9 @@ export interface AgentCapabilityInvocationOptions<
   context?: AgentInvocationContextStore
   driverKind?: AgentDriverKind
   driver?: unknown
+  /** The Driver of the Agent Definition when a Channel Driver runs the Invocation. */
+  definitionDriver?: unknown
+  definitionModel?: AgentModelResolver<TRuntimeConfig, Name>
   deferPreparation?: boolean
   invocationKind?: "run" | "stream"
   invoker?: AgentInvoker
@@ -1663,6 +1666,7 @@ export async function resolveAgentCapabilities<
         capabilityContext = {
           ...metadataContext,
           ...(invocationOptions.driver ? { agentDriver: invocationOptions.driver } : {}),
+          ...(invocationOptions.definitionDriver ? { definitionDriver: invocationOptions.definitionDriver } : {}),
           capability,
           mode: capability.mode,
           input,
@@ -1688,7 +1692,9 @@ export async function resolveAgentCapabilities<
           },
           model: {
             async resolve(model, options) {
-              const resolver = model ?? invocationOptions.model
+              const resolver = model ?? (options?.source === "definition" && invocationOptions.definitionDriver
+                ? invocationOptions.definitionModel
+                : invocationOptions.model)
               if (resolver === undefined) {
                 throw agentDiagnostics.AGENT_R0336({ message: `[vitehub] ${capability.id}() requires a model option or an agent model.` })
               }

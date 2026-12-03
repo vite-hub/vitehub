@@ -164,6 +164,8 @@ const [error, answer] = await requestRealtimeRoom("tabs", tabId, { want: "title"
 
 `notifyRealtimeRoom(definition, room, body)` sends `body` to every browser in a room of a presence Definition and does not wait for an answer. Browsers read it with `room.onNotice()`. Use it when the server changes data that open pages show. It needs no `requests: true`, reaches the other instances through Redis or Postgres, and never throws.
 
+For `scope: "user"`, pass `{ user: "user-id" }` or `{ user: ["first-id", "second-id"] }` to send only to those user rooms. The list uses one call to the Durable Object on Cloudflare. A list does not send to a shared room.
+
 ## Deployment and security boundaries
 
 - The Vue adapter connects to the generated same-origin `/_vitehub/realtime/**` WebSocket route. The Vite integration registers that route and discovers `server/realtime` definitions. In a component it prepares the editor extensions during setup and connects when the component mounts, so the server render and the first browser render both have `status` `disconnected`.

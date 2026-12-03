@@ -4,7 +4,7 @@ import { renderToString } from "vue/server-renderer"
 
 import { consoleProject, isRemoteProject, setConsoleProject } from "../src/console/runtime/client/project.ts"
 import { consoleAuthorAvatarUrl, consoleProjectBuildOf, consoleProjectProblem, probeConsoleProject } from "../src/console/runtime/client/project-link.ts"
-import { consoleProjectHost, consoleProjectsStorageKey, createConsoleProjectStore, memoryProjectStorage, normalizeProjectUrl } from "../src/console/runtime/client/projects.ts"
+import { consoleProjectHost, consoleProjectsStorageKey, createConsoleProjectStore, memoryProjectStorage, normalizeProjectUrl, orderSwitcherProjects } from "../src/console/runtime/client/projects.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { operationRpcFetch, operationRpcRequest } from "../../internal/test-utils/operation-rpc.ts"
 
@@ -67,6 +67,22 @@ describe("project URLs", () => {
 
   it("shows the host and mount", () => {
     expect(consoleProjectHost({ url: "https://app.example.com/portal" })).toBe("app.example.com/portal")
+  })
+})
+
+describe("app switcher order", () => {
+  const apps = ["Strata", "loadsheet.dev", "Brief", "Wiki", "Bot", "Sorted", "Agent", "Docs"].map((name, index) => ({ id: `p-${index}`, name }))
+
+  it("puts the starred apps first, then the others, each by name", () => {
+    const { favorites, others } = orderSwitcherProjects(apps, ["p-3", "gone", "p-0"], app => app.name)
+    expect(favorites.map(app => app.name)).toEqual(["Strata", "Wiki"])
+    expect(others.map(app => app.name)).toEqual(["Agent", "Bot", "Brief", "Docs", "loadsheet.dev", "Sorted"])
+  })
+
+  it("lists every app by name when none is starred", () => {
+    const { favorites, others } = orderSwitcherProjects(apps.slice(0, 3), [], app => app.name)
+    expect(favorites).toEqual([])
+    expect(others.map(app => app.name)).toEqual(["Brief", "loadsheet.dev", "Strata"])
   })
 })
 
@@ -285,6 +301,34 @@ describe("account Console", () => {
     state.account.value = { user: { id: "u", name: "Ada", email: "ada@example.com" }, hasEmail: true, teams: [{ id: "t", name: "Personal", slug: "personal-u" }], teamId: "t", roles: ["owner"], projects: [project] }
     return { module, state }
   }
+
+  it("leaves the Env values page of the team when switching to an app", async () => {
+    const { module, state } = await account(async () => Response.json(projectGet))
+    state.gate.value = { kind: "home", page: "env-values" }
+    module.switchConsoleProject(linked.id)
+    expect(state.navigate).toHaveBeenCalledWith(`/?app=${linked.id}`)
+  })
+
+  it("carries the Invite action through app navigation and consumes it on Members", async () => {
+    const { module, state } = await account(async () => Response.json(projectGet))
+    vi.stubGlobal("fetch", withAccount(() => state.account.value, async () => Response.json(projectGet)))
+    state.gate.value = { kind: "ready" }
+    module.showConsoleAccountPage("team", "invite")
+    expect(state.navigate).toHaveBeenCalledWith("/team?invite=1")
+    expect(module.consoleInviteRequested.value).toBe(false)
+
+    const boot = { home: "/", navigate: vi.fn(), pageOrigin: "https://console.example.com", pathname: "/team", showPath: vi.fn() }
+    expect(await module.startConsoleAccount({ ...boot, search: "?invite=1" })).toBe("/team")
+    expect(module.useConsoleProjects().gate.value).toEqual({ kind: "home", page: "team" })
+    expect(module.consoleInviteRequested.value).toBe(true)
+
+    await module.startConsoleAccount(boot)
+    expect(module.consoleInviteRequested.value).toBe(false)
+    module.showConsoleAccountPage("team", "invite")
+    expect(module.consoleInviteRequested.value).toBe(true)
+    module.showConsoleAccountPage("team")
+    expect(module.consoleInviteRequested.value).toBe(false)
+  })
 
   it("opens the page of a hostedConsoleUrl() link in the app of the team with that URL", async () => {
     const { consoleOpenLink } = await import("../src/console/runtime/client/project-session.ts")
@@ -600,6 +644,18 @@ describe("account Console", () => {
     })
   })
 
+  it("keeps the starred apps of each team in this browser", async () => {
+    const stored = new Map<string, string>([["vitehub-console:favorite-projects:other", "not json"]])
+    vi.stubGlobal("localStorage", { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) })
+    const module = await import("../src/console/runtime/client/project-session.ts")
+    expect(module.toggleFavoriteAccountProject("t", "p-1")).toEqual(["p-1"])
+    expect(module.toggleFavoriteAccountProject("t", "p-2")).toEqual(["p-1", "p-2"])
+    expect(module.toggleFavoriteAccountProject("t", "p-1")).toEqual(["p-2"])
+    expect(module.favoriteAccountProjects("t")).toEqual(["p-2"])
+    expect(module.favoriteAccountProjects("other")).toEqual([])
+    expect(module.favoriteAccountProjects(undefined)).toEqual([])
+  })
+
   it("sends the project's calls to the Console server, with the page cookies and no token", async () => {
     const fetch = vi.fn(json(200, { ok: true, value: { protocol: 1, name: "Docs", operations: [], sections: [] } }))
     const { module, state } = await account(fetch)
@@ -807,6 +863,69 @@ describe("account Console", () => {
     expect(state.gate.value).toMatchObject(status === 200 ? { kind: "ready" } : {
       kind: "setup", project: linked, problem: { kind: "signed", code: "CONSOLE_KEY_UNKNOWN" },
     })
+  })
+})
+
+describe("MCP sign-in callback of an account Console", () => {
+  const appA = { id: "p-a", url: "https://a.example.com", publicKey: "a".repeat(43), keyVariable: "VITEHUB_CONSOLE_KEY_CONSOLE_PA" }
+  const appB = { id: "p-b", url: "https://b.example.com", publicKey: "b".repeat(43), keyVariable: "VITEHUB_CONSOLE_KEY_CONSOLE_PB" }
+  const search = `?code=abc&state=p-a.random&iss=${encodeURIComponent("https://auth.example.com")}`
+  const connected = { ok: true, value: { connection: { id: "mcp_1", auth: "oauth", status: "connected" }, teamId: "t-a" } }
+
+  afterEach(() => {
+    vi.doUnmock("../src/console/runtime/client/account.ts")
+  })
+
+  async function boot(team: { teamId: string, projects: unknown[] }, answer: unknown, query = search) {
+    const session = { user: { id: "u", name: "Ada", email: "ada@example.com" }, hasEmail: true, teams: [{ id: "t-a", name: "A", slug: "a" }, { id: "t-b", name: "B", slug: "b" }], roles: ["owner"], ...team }
+    const calls: Array<{ input: unknown, operation: string, url: string }> = []
+    vi.stubGlobal("fetch", operationRpcFetch(async (url: string, init: RequestInit) => {
+      if (url === "/api/account") return Response.json(session)
+      calls.push({ url, ...operationRpcRequest(init.body) })
+      return Response.json(answer)
+    }))
+    const switchConsoleTeam = vi.fn(async () => {})
+    vi.doMock("../src/console/runtime/client/account.ts", async importOriginal => ({ ...await importOriginal<object>(), switchConsoleTeam }))
+    const module = await import("../src/console/runtime/client/project-session.ts")
+    const navigate = vi.fn()
+    const address = await module.startConsoleAccount({ boot: "app", home: "/", navigate, pageOrigin: "https://console.example.com", pathname: "/mcp-client/callback", search: query, showPath: () => {} })
+    return { address, calls, module, navigate, switchConsoleTeam }
+  }
+
+  it.each([
+    ["a team with a ready app", [appB]],
+    ["a team without apps", []],
+  ])("finishes a sign-in of team A after a switch to %s, then opens the connection in team A", async (_, projects) => {
+    const { address, calls, module, navigate, switchConsoleTeam } = await boot({ teamId: "t-b", projects }, connected)
+    expect(address).toBe("/mcp-client/callback")
+    expect(module.useConsoleProjects().gate.value).toEqual({ kind: "mcp-callback", search })
+
+    await module.finishConsoleMcpSignIn()
+    expect(calls).toEqual([{ url: "/p/p-a/mcp-client", operation: "mcp-client.complete", input: { code: "abc", iss: "https://auth.example.com", state: "p-a.random" } }])
+    expect(switchConsoleTeam).toHaveBeenCalledWith("t-a")
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith("/mcp-client?connection=mcp_1&app=p-a"))
+  })
+
+  it("opens the connection without a team switch when the team of the sign-in is active", async () => {
+    const { module, navigate, switchConsoleTeam } = await boot({ teamId: "t-a", projects: [appA] }, connected)
+    await module.finishConsoleMcpSignIn()
+    expect(switchConsoleTeam).not.toHaveBeenCalled()
+    expect(navigate).toHaveBeenCalledWith("/mcp-client?connection=mcp_1&app=p-a")
+  })
+
+  it("says why the sign-in did not finish, with the way back", async () => {
+    const refused = { ok: false, code: "CONSOLE_MCP_AUTHORIZATION_FAILED", message: "This sign-in is not known.", status: 404 }
+    const { module, navigate } = await boot({ teamId: "t-b", projects: [appB] }, refused)
+    await module.finishConsoleMcpSignIn()
+    expect(module.useConsoleProjects().gate.value).toMatchObject({ kind: "mcp-callback", problem: { title: "Couldn't finish the sign-in", message: expect.stringContaining("This sign-in is not known.") } })
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it("sends nothing for a state that names no project", async () => {
+    const { calls, module } = await boot({ teamId: "t-b", projects: [appB] }, connected, "?code=abc&state=random")
+    await module.finishConsoleMcpSignIn()
+    expect(calls).toEqual([])
+    expect(module.useConsoleProjects().gate.value).toMatchObject({ kind: "mcp-callback", problem: { title: "Couldn't finish the sign-in" } })
   })
 })
 

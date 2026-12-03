@@ -65,6 +65,7 @@ cloudflare({ accountId, gatewayId, token: tenant.gatewayToken, typesafeApiKey: t
 ```
 
 - An `apiKey` or header value can be a sealed Server Env value or a per-request function.
+- `apiKey` can be a list of keys. Each Agent Invocation uses the next usable key and keeps it. A key that resolves to nothing is skipped. A provider Driver that fails on a key with an exhausted quota, rejected credentials, or a rate limit, before any output or tool call, rests that key until the error's reset time (one hour without one) and runs once more on the next key. The usage record names the key in `credentialSource.label`, such as `anthropic#2`.
 - `undefined` fails the request instead of falling back to the variable.
 - `cloudflare()` reads `typesafeApiKey` for `ask()` and an optional `providerApiKey` for models ([Cloudflare AI Gateway](#cloudflare-ai-gateway)).
 - `typesafe()`, `vercel()`, and `cloudflare()` also take `model` and `fetch` for `ask()`.

@@ -15,6 +15,7 @@ import {
   startAgentInvocation,
   streamAgentTrigger,
 } from "../index.ts"
+import { channelDriverAgents } from "../internal/channel-driver.ts"
 import { runAgentInline, runAgentWithContext, streamAgentInline } from "../internal/agent-run.ts"
 import { awaitAgentInvocationResult } from "../agent-invocation.ts"
 import type { AgentInvocationController } from "../agent-invocation.ts"
@@ -643,10 +644,12 @@ function getAgentChatOptions(agent: unknown): AgentChatOptions | undefined {
 }
 
 function getChannelChatOptions(agent: unknown, channelId: string | undefined, options: AgentChatOptions | undefined): AgentChatOptions | undefined {
-  const driverKind = isRecord(agent) ? Reflect.get(agent, baseAgentDriverKind) : undefined
-  if (!channelId || !isRecord(agent) || !isRecord(agent.channels)) return withDriverTriggerHistoryDefaults(options, driverKind)
+  const agentDriverKind = isRecord(agent) ? Reflect.get(agent, baseAgentDriverKind) : undefined
+  if (!channelId || !isRecord(agent) || !isRecord(agent.channels)) return withDriverTriggerHistoryDefaults(options, agentDriverKind)
   const channel = agent.channels[channelId]
-  if (!isRecord(channel)) return withDriverTriggerHistoryDefaults(options, driverKind)
+  if (!isRecord(channel)) return withDriverTriggerHistoryDefaults(options, agentDriverKind)
+  const channelAgent = channel.driver ? channelDriverAgents(agent).find(found => found.channel === channelId)?.agent : undefined
+  const driverKind = channelAgent ? Reflect.get(channelAgent, baseAgentDriverKind) : agentDriverKind
   const merged = isRecord(channel.messages) ? { ...options, ...channel.messages } : options
   // `channels.<name>.transcripts` sets the transcripts of this Channel only.
   return withDriverTriggerHistoryDefaults(

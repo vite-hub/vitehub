@@ -1351,26 +1351,28 @@ describe("agent Vite plugin", () => {
     }
   }, netlifyBuildTestTimeout)
 
-  it("publishes retained folder Agent Workspace sources before generation cleanup", async () => {
+  it.each(["folder", "flat"])("publishes retained %s Agent Workspace sources before generation cleanup", async (layout) => {
     vi.stubEnv("VITEHUB_HOST", "netlify")
     const { hubAgent } = await import("../src/vite.ts")
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-netlify-workspace-sources-"))
-    const agentRoot = join(root, "server", "agents", "support")
+    const agentPath = layout === "folder" ? "server/agents/support/agent.ts" : "server/agents/support.ts"
+    const docsRoot = join(root, layout === "folder" ? "server/agents/support/workspace" : "", "docs")
+    const sourcePath = layout === "folder" ? "0/server/agents/support/workspace" : "agent-sources/server/agents/support"
     // Bound this consumer independently of Git metadata above the temporary root.
     await mkdir(join(root, ".git"))
     try {
-      await mkdir(join(agentRoot, "workspace"), { recursive: true })
+      await mkdir(dirname(join(root, agentPath)), { recursive: true })
+      await mkdir(docsRoot, { recursive: true })
       await Promise.all([
-        writeFile(join(agentRoot, "agent.ts"), [
+        writeFile(join(root, agentPath), [
           "export default {",
           "  workspace: {",
-          "    sources: { context: 'context.md', docs: { include: '*.md' } },",
+          "    sources: { docs: { cwd: 'docs', include: '*.md' } },",
           "  },",
           "}",
           "",
         ].join("\n"), "utf8"),
-        writeFile(join(agentRoot, "workspace", "context.md"), "Retained Workspace context.\n", "utf8"),
-        writeFile(join(agentRoot, "workspace", "guide.md"), "Retained Workspace guide.\n", "utf8"),
+        writeFile(join(docsRoot, "context.md"), "Retained Workspace context.\n", "utf8"),
       ])
       const plugin = hubAgent({ providers: { state: { driver: "memory" } } })
       const configResolvedHook: unknown = plugin.configResolved
@@ -1390,37 +1392,35 @@ describe("agent Vite plugin", () => {
 
       await runProviderOutputHooks(plugin)
 
-      const publishedAgentRoot = join(root, ".vitehub", "agent", "sources", "0", "server", "agents", "support", "workspace")
-      const deployedAgentRoot = join(root, ".netlify", "v1", "agent", "sources", "0", "server", "agents", "support", "workspace")
-      await expect(readFile(join(publishedAgentRoot, "context.md"), "utf8")).resolves.toBe("Retained Workspace context.\n")
-      await expect(readFile(join(publishedAgentRoot, "guide.md"), "utf8")).resolves.toBe("Retained Workspace guide.\n")
-      await expect(readFile(join(deployedAgentRoot, "context.md"), "utf8")).resolves.toBe("Retained Workspace context.\n")
-      await expect(readFile(join(deployedAgentRoot, "guide.md"), "utf8")).resolves.toBe("Retained Workspace guide.\n")
+      const publishedAgentRoot = join(root, ".vitehub", "agent", "sources", sourcePath)
+      const deployedAgentRoot = join(root, ".netlify", "v1", "agent", "sources", sourcePath)
+      await expect(readFile(join(publishedAgentRoot, "docs/context.md"), "utf8")).resolves.toBe("Retained Workspace context.\n")
+      await expect(readFile(join(deployedAgentRoot, "docs/context.md"), "utf8")).resolves.toBe("Retained Workspace context.\n")
       const wrapper = await readFile(join(root, ".vitehub", "agent", "netlify-function.mjs"), "utf8")
       const generatedFunction = join(root, ".netlify", "v1", "functions", "vitehub-agent.mjs")
       const generated = await readFile(generatedFunction, "utf8")
       expect(wrapper).toContain(publishedAgentRoot)
-      expect(generated).toContain(".netlify/v1/agent/sources/0/server/agents/support/workspace")
+      expect(generated).toContain(relative(root, deployedAgentRoot))
       const includedFiles = generated.match(/"includedFiles":\s*\[\s*"([^"]+)"\s*\]/)?.[1]
       expect(includedFiles).toBe("../agent/sources/**")
       if (!includedFiles) throw new TypeError("Expected the Netlify Agent includedFiles glob")
       const packagedFiles: string[] = []
       for await (const file of glob(includedFiles, { cwd: dirname(generatedFunction) })) packagedFiles.push(file)
-      expect(packagedFiles).toEqual(expect.arrayContaining([
-        "../agent/sources/0/server/agents/support/workspace/context.md",
-        "../agent/sources/0/server/agents/support/workspace/guide.md",
-      ]))
+      expect(packagedFiles).toContain(relative(dirname(generatedFunction), join(deployedAgentRoot, "docs/context.md")))
       expect(generated).not.toContain(publishedAgentRoot)
       expect(wrapper).not.toContain("agent-generations")
       expect(generated).not.toContain("agent-generations")
       const retainedCatalog = await readFile(join(root, ".vitehub", "agent", "sources", "0", ".vitehub", "agent", "registry-agents.mjs"), "utf8")
       expect(retainedCatalog).toContain(publishedAgentRoot)
       expect(retainedCatalog).not.toContain("agent-generations")
-      expect(retainedCatalog).not.toContain(agentRoot)
       await rm(join(root, "server"), { recursive: true })
+      if (layout === "flat") await rm(docsRoot, { recursive: true })
       const retainedSourceRoot = retainedCatalog.match(/withWorkspaceSourceRoot\(agentWithColocatedInstructions\(resolveAgentModule\(agent0\), undefined\), "([^"]+)"/)?.[1]
       expect(retainedSourceRoot).toBe(publishedAgentRoot)
-      await expect(readFile(join(retainedSourceRoot!, "context.md"), "utf8")).resolves.toBe("Retained Workspace context.\n")
+      await expect(readFile(join(retainedSourceRoot!, "docs/context.md"), "utf8")).resolves.toBe("Retained Workspace context.\n")
+      const deployedFiles: string[] = []
+      for await (const path of glob("*.md", { cwd: join(deployedAgentRoot, "docs") })) deployedFiles.push(path)
+      expect(deployedFiles).toEqual(["context.md"])
     }
     finally {
       await rm(root, { force: true, recursive: true })
@@ -3550,7 +3550,7 @@ export default defineAgent({
       )
       expect(denoServer).toContain("workspaceDefinitionFromOptions")
       expect(denoServer).toContain(
-        "const workspaceOptions = { ...options, workspace: { ...workspace, ...(resolvedSources ? { sources: resolvedSources } : {}), sourceRootDir: resolvedSourceRootDir } }",
+        "const workspaceOptions = { ...options, workspace: { ...workspace, ...(resolvedSources ? { sources: resolvedSources } : {}), sourceRootDir: authoredSourceRootDir ?? sourceRootDir, ...(authoredSourceRootDir === undefined ? sourceRootDefaults : {}) } }",
       )
       expect(denoServer).toContain(
         "const decoratedAgent = { ...resolvedAgent, ...workspaceDefinitionFromOptions(workspaceOptions), __vitehubWorkspaceAgentOptions: workspaceOptions }",
@@ -22967,6 +22967,7 @@ describe("server helpers", () => {
     const adapter = createTestChatAdapter()
     const driverStarted = deferred<void>()
     const streamStarted = deferred<void>()
+    const waitUntilTasks: Promise<unknown>[] = []
     const driverDelay = 10_000
     let invocationTimeout = 28_000
     const run = vi.fn(async ({ input }) => {
@@ -23005,18 +23006,19 @@ describe("server helpers", () => {
     try {
       const responseError = handler(chatWebhookRequest(98_121), "telegram", {
         cloudflare: { env: {} },
-        waitUntil: () => undefined,
+        waitUntil: (task) => waitUntilTasks.push(task),
       }).catch((error) => error)
       await driverStarted.promise
       await vi.advanceTimersByTimeAsync(driverDelay)
       await streamStarted.promise
       expect(run).toHaveBeenCalledOnce()
 
-      await vi.advanceTimersByTimeAsync(invocationTimeout - driverDelay)
+      vi.advanceTimersByTime(invocationTimeout - driverDelay)
 
       await expect(responseError).resolves.toMatchObject({
         message: `Chat invocation timed out after ${invocationTimeout}ms.`,
       })
+      await Promise.all(waitUntilTasks)
       expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", timeoutFallbackText)
     } finally {
       consoleError.mockRestore()
