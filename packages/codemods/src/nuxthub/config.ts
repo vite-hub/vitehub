@@ -46,10 +46,9 @@ interface HubPlan {
 }
 
 interface EnvHub {
-  features: HubFeatures
+  scope: string[]
   notes: ConfigNote[]
-  property: ObjectProperty
-  moved?: { hub: ObjectExpression, options: Array<[string, string]> }
+  moved?: { features: HubFeatures, property: ObjectProperty, hub: ObjectExpression, options: Array<[string, string]> }
 }
 
 /** Only bindings proven by the original options may select an existing resource. */
@@ -212,7 +211,7 @@ function readHubObject(config: NuxtConfigFile, hub: ObjectExpression | undefined
   return { features, notes, bindings, redisKV, off }
 }
 
-function environmentScopes(root: ObjectExpression): Array<{ scope: string[], value: Node }> {
+function environmentScopes(root: ObjectExpression): Array<{ scope: string[], value?: Node }> {
   return root.properties.flatMap((item) => {
     const name = item.type === "ObjectProperty" ? keyName(item.key, item.computed) : undefined
     if (item.type !== "ObjectProperty" || !name?.startsWith("$")) return []
@@ -220,27 +219,34 @@ function environmentScopes(root: ObjectExpression): Array<{ scope: string[], val
     if (name !== "$env" || object.type !== "ObjectExpression") return [{ scope: [name], value: object }]
     return object.properties.flatMap((entry) => {
       const key = entry.type === "ObjectProperty" ? keyName(entry.key, entry.computed) : undefined
-      return entry.type === "ObjectProperty" && key ? [{ scope: [name, key], value: unwrapExpression(entry.value) }] : []
+      return entry.type === "ObjectProperty" && key !== undefined ? { scope: [name, key], value: unwrapExpression(entry.value) } : { scope: [name] }
     })
   })
 }
 
-function readEnvHubs(config: NuxtConfigFile, root: HubFeatures): EnvHub[] {
+function readEnvHubs(config: NuxtConfigFile, root: HubFeatures, redisSource?: RedisKVSource): EnvHub[] {
   return environmentScopes(config.root).flatMap(({ scope, value }): EnvHub[] => {
-    const property = value.type === "ObjectExpression" ? findProperty(value, "hub") : undefined
-    if (!property || value.type !== "ObjectExpression") return []
-    const name = `${scope.join(".")}.hub`
-    const hub = unwrapExpression(property.value)
-    const kept = hub.type !== "ObjectExpression" ? "it is an expression" : findProperty(value, "vitehub") ? `${scope.join(".")} has vitehub too` : undefined
-    if (kept || hub.type !== "ObjectExpression") {
-      return [{ features: { kv: false, blob: false, cache: false }, property, notes: [{ path: [], at: [...scope, "hub"], message: `${name} is still in ${config.fileName}, because ${kept}. ViteHub does not read it. Move its options to ${scope.join(".")}.vitehub by hand, as the codemod did for hub.` }] }]
+    const scopeName = scope.join(".")
+    const object = value?.type === "ObjectExpression" ? value : undefined
+    const property = object && findProperty(object, "hub")
+    const opaque = !object || !staticOptionsObject(object)
+    if (!object || !property) {
+      return opaque ? [{ scope, notes: [{ path: [], at: scope, message: `${scopeName} has settings the codemod cannot read. Check for legacy hub options and move them to vitehub by hand.` }] }] : []
     }
-    const { features, notes, off } = readHubObject(config, hub, name, undefined, root)
-    if (features.database && root.database && features.database !== root.database) {
-      notes.push({ path: ["database"], message: `${name}.db uses ${features.database}, and hub.db uses ${root.database}. ViteHub has one Database Definition for every environment, server/databases/default/index.ts, and the codemod wrote it for ${root.database}. Set the dialect and the connection of ${scope.join(".")} there by hand. See https://vitehub.dev/docs/database/configure.` })
+    const name = `${scopeName}.hub`
+    const hub = unwrapExpression(property.value)
+    const kept = hub.type !== "ObjectExpression" ? "it is an expression" : findProperty(object, "vitehub") ? `${scopeName} has vitehub too` : opaque ? `the codemod cannot rule out existing ${scopeName}.vitehub settings` : undefined
+    if (kept || hub.type !== "ObjectExpression") {
+      return [{ scope, notes: [{ path: [], at: [...scope, "hub"], message: `${name} is still in ${config.fileName}, because ${kept}. ViteHub does not read it. Move its options to ${scopeName}.vitehub by hand, as the codemod did for hub.` }] }]
+    }
+    const { features, notes, off, redisKV } = readHubObject(config, hub, name, redisSource, root)
+    if (redisKV?.from === "env") {
+      const { source } = redisKV
+      const url = source.variable === "KV_URL" ? ", url: 'env:KV_URL'" : ""
+      notes.push({ path: ["kv"], message: `${name}.kv was true, and ${source.file} references ${source.variable}, which NuxtHub can use to select Redis. If this environment used Redis, keep it before deploying by setting ${scopeName}.vitehub.kv to { driver: 'redis'${url} } on a host that supports Redis. See https://vitehub.dev/docs/kv/configure.` })
     }
     const options = (["database", ...featureKeys] as const).flatMap((key): Array<[string, string]> => features[key] ? [[key, "true"]] : off.includes(key) ? [[key, "false"]] : [])
-    return [{ features, property, moved: { hub, options }, notes: notes.map(note => ({ ...note, at: [...scope, "vitehub"] })) }]
+    return [{ scope, moved: { features, property, hub, options }, notes: notes.map(note => ({ ...note, at: [...scope, "vitehub"] })) }]
   })
 }
 
@@ -252,12 +258,14 @@ export function readHub(config: NuxtConfigFile, redisSource?: RedisKVSource): Hu
     throw codemodError(`${config.fileName} sets hub to an expression. Make it an object literal, then run the codemod again.`)
   }
   const { features, notes, bindings, redisKV } = readHubObject(config, value, "hub", redisSource)
-  return { features, notes, bindings, redisKV, env: readEnvHubs(config, features) }
+  return { features, notes, bindings, redisKV, env: readEnvHubs(config, features, redisSource) }
 }
 
 export function appFeatures(plan: HubPlan): HubFeatures {
   const all = { ...plan.features }
-  for (const { features } of plan.env) {
+  for (const { moved } of plan.env) {
+    if (!moved) continue
+    const { features } = moved
     all.database ??= features.database
     for (const feature of featureKeys) all[feature] ||= features[feature]
   }
@@ -316,9 +324,17 @@ export function editConfig(config: NuxtConfigFile, plan: HubPlan, wranglerFile: 
   // On Cloudflare, keep the namespaces and the bucket that the Wrangler config names. The IDs are not secrets.
   const written: CloudflareResourceOptions = {}
   const options: Array<[string, string]> = []
-  const followUps: ConfigNote[] = [...plan.notes, ...plan.env.flatMap(env => env.notes)]
-  for (const env of plan.env) {
-    if (env.moved) replaceHub(editor, config, env.property, env.moved.hub, env.moved.options)
+  const followUps: ConfigNote[] = [...plan.notes]
+  const selectedDialect = appFeatures(plan).database
+  for (const { scope, notes, moved } of plan.env) {
+    followUps.push(...notes)
+    if (!moved) continue
+    replaceHub(editor, config, moved.property, moved.hub, moved.options)
+    const dialect = moved.features.database
+    if (dialect && dialect !== selectedDialect) {
+      const scopeName = scope.join(".")
+      followUps.push({ path: ["database"], at: [...scope, "vitehub"], message: `${scopeName}.hub.db uses ${dialect}, but the codemod selected ${selectedDialect} for the shared Database Definition (server/databases/default/index.ts). Set the dialect and the connection for ${scopeName} there by hand before deploying. See https://vitehub.dev/docs/database/configure.` })
+    }
   }
   // Workers have no Redis TCP client, so the Cloudflare host keeps its KV binding.
   const redisKV = plan.redisKV && hostChoice.host !== "cloudflare" ? redisKVOption(plan.redisKV, style) : undefined
