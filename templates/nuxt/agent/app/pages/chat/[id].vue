@@ -28,12 +28,17 @@ const chat = new Chat({
   }),
   onFinish: () => refreshNuxtData("chats"),
   onError: (error) => {
-    let message = error.message
+    let body: unknown
     try {
-      const body: unknown = JSON.parse(message)
-      if (body && typeof body === "object" && "message" in body && typeof body.message === "string") message = body.message
+      body = JSON.parse(error.message)
     }
-    catch {}
+    catch {
+      toast.error(error.message)
+      return
+    }
+    const message = body && typeof body === "object" && "message" in body && typeof body.message === "string"
+      ? body.message
+      : error.message
     toast.error(message)
   },
 })
