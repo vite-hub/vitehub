@@ -202,6 +202,86 @@ describe("nuxt-better-auth", () => {
     expect(await detectCodemods(cwd)).toEqual([])
   })
 
+  it.each([
+    ["$production: { routeRules: { '/**': { headers: { 'x-frame-options': 'DENY' } } } }"],
+    ["$env: { staging: { nitro: { routeRules: { '/**': { headers: { 'x-frame-options': 'DENY' } } } }, devtools: { enabled: true } } }"],
+  ])("migrates an app whose environment override holds no Auth settings: %s", async (override) => {
+    const cwd = await createApp({ "nuxt.config.ts": `export default defineNuxtConfig({ modules: ['@nuxtjs/better-auth'], ${override} })\n`, "server/auth.config.ts": serverConfig })
+    const run = await runCodemod("nuxt-better-auth", { cwd, dryRun: true })
+    expect(run.result.summary).toContain("moved 1 Auth config")
+    expect(run.result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).toContain(override)
+  })
+
+  it.each([
+    ["$production: { auth: { redirects: { login: '/other' } } }", "$production sets auth"],
+    ["$development: { modules: [] }", "$development sets modules"],
+    ["$test: { nitro: { routeRules: { '/admin': { auth: false } } } }", "$test sets nitro.routeRules"],
+    ["$production: { routeRules: sharedRules }", "$production cannot be read completely"],
+    ["$production: { ...shared }", "$production cannot be read completely"],
+    ["$env: environments", "$env cannot be read completely"],
+  ])("leaves the app unchanged for the environment override %s", async (override, message) => {
+    const source = `export default defineNuxtConfig({ modules: ['@nuxtjs/better-auth'], ${override} })\n`
+    const cwd = await createApp({ "nuxt.config.ts": source, "server/auth.config.ts": serverConfig })
+    await expect(runCodemod("nuxt-better-auth", { cwd })).rejects.toThrow(`Nuxt environment override ${message}`)
+    expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toBe(source)
+  })
+
+  const packageLayer = (files: Record<string, string>) => Object.fromEntries(Object.entries({
+    "package.json": JSON.stringify({ name: "@acme/ui-layer", main: "./nuxt.config.ts" }),
+    "nuxt.config.ts": "export default defineNuxtConfig({ $production: { routeRules: { '/**': { headers: { 'x-frame-options': 'DENY' } } } } })\n",
+    ...files,
+  }).map(([file, code]) => [`node_modules/@acme/ui-layer/${file}`, code]))
+
+  it("migrates an app that extends a package layer without Auth settings, and leaves the layer unchanged", async () => {
+    const page = "<template><div /></template>\n"
+    const cwd = await createApp({
+      "nuxt.config.ts": "export default defineNuxtConfig({ extends: ['@acme/ui-layer'], modules: ['@nuxtjs/better-auth'], routeRules: { '/admin': { auth: 'user' } } })\n",
+      "server/auth.config.ts": serverConfig,
+      "app/pages/admin.vue": page,
+      ...packageLayer({ "app/pages/about.vue": page, "server/api/ping.ts": "export default defineEventHandler(() => 'pong')\n" }),
+    })
+    const run = await runCodemod("nuxt-better-auth", { cwd })
+    expect(run.result.summary).toContain("moved 1 Auth config to server/auth.ts and 1 auth route rule")
+    expect(run.result.edits.map(edit => edit.path).filter(path => path.includes("node_modules"))).toEqual([])
+    const migration = await runMigration({ cwd: await createApp({
+      "nuxt.config.ts": "export default defineNuxtConfig({ extends: ['@acme/ui-layer'], modules: ['@nuxtjs/better-auth'] })\n",
+      "package.json": JSON.stringify({ dependencies: { "@nuxtjs/better-auth": "^0.0.10", "nuxt": "^4.7.1", "nitro": "^3.0.0" } }),
+      "server/auth.config.ts": serverConfig,
+      ...packageLayer({}),
+    }), dryRun: true })
+    expect(migration.steps.map(step => `${step.codemod.name}: ${step.error ?? "ok"}`)).toContain("nuxt-better-auth: ok")
+  })
+
+  it.each([
+    ["nuxt.config.ts", "export default defineNuxtConfig({ modules: ['@nuxtjs/better-auth'] })\n", "node_modules/@acme/ui-layer: This layer holds Auth settings or code that the migration changes (node_modules/@acme/ui-layer/nuxt.config.ts)"],
+    ["nuxt.config.ts", "export default defineNuxtConfig({ routeRules: { '/admin': { auth: false } } })\n", "node_modules/@acme/ui-layer/nuxt.config.ts)"],
+    ["nuxt.config.ts", "export default defineNuxtConfig({ $production: { vitehub: { auth: false } } })\n", "node_modules/@acme/ui-layer/nuxt.config.ts:1: Nuxt environment override $production sets vitehub"],
+    ["nuxt.config.ts", "export default defineNuxtConfig({ extends: ['@acme/missing'] })\n", "cannot verify the Auth configuration of the extends entry \"@acme/missing\""],
+    ["nuxt.config.ts", "export default defineNuxtConfig(options)\n", "could not read this layer config"],
+    ["app/pages/admin.vue", "<template><div /></template>\n", "This layer holds Auth settings or code that the migration changes (node_modules/@acme/ui-layer/app/pages/admin.vue)"],
+    ["server/api/me.ts", "export default defineEventHandler(event => requireUserSession(event))\n", "node_modules/@acme/ui-layer/server/api/me.ts)"],
+    ["server/auth.config.ts", serverConfig, "Multiple source server configs"],
+  ])("leaves the app unchanged when a package layer has Auth settings in %s", async (file, source, message) => {
+    const config = "export default defineNuxtConfig({ extends: ['@acme/ui-layer'], modules: ['@nuxtjs/better-auth'], routeRules: { '/admin': { auth: 'user' } } })\n"
+    const cwd = await createApp({ "nuxt.config.ts": config, "server/auth.config.ts": serverConfig, "app/pages/admin.vue": "<template><div /></template>\n", ...packageLayer({ [file]: source }) })
+    await expect(runCodemod("nuxt-better-auth", { cwd })).rejects.toThrow(message)
+    expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toBe(config)
+    expect(await readFile(join(cwd, "node_modules/@acme/ui-layer", file), "utf8")).toBe(source)
+  })
+
+  it("names every blocker in one run", async () => {
+    const cwd = await createApp({
+      "nuxt.config.ts": "export default defineNuxtConfig({\n  extends: ['@acme/missing'],\n  modules: ['@nuxtjs/better-auth'],\n  hooks: {},\n  $production: { auth: {} },\n  routeRules: { '/api/billing/*': { auth: 'user' } },\n})\n",
+      "server/auth.config.ts": "export default defineServerAuth({ ...options })\n",
+    })
+    const error = await runCodemod("nuxt-better-auth", { cwd }).catch((error: Error) => error.message)
+    expect(error).toContain("The codemod found 5 blockers and changed nothing:")
+    for (const [index, blocker] of ["nuxt.config.ts:2: The codemod cannot verify the Auth configuration", "nuxt.config.ts:5: Nuxt environment override $production sets auth", "custom Nuxt directories or hooks", "nuxt.config.ts:6: Found an unsupported auth path", "without spreads"].entries()) {
+      expect(error).toContain(`  ${index + 1}. `)
+      expect(error).toContain(blocker)
+    }
+  })
+
   it("detects the module in a local layer only", async () => {
     const cwd = await createApp({
       "nuxt.config.ts": "export default defineNuxtConfig({\n  extends: ['./feature'],\n})\n",
