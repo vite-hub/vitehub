@@ -1,5 +1,5 @@
 import { viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-shared"
-import { CommentLayer, CommentPanel, CommentSelectionBar, CommentSend } from "@vite-hub/ui/comments"
+import { CommentLayer, CommentPanel, CommentSelectionBar } from "@vite-hub/ui/comments"
 import { useComments } from "@vite-hub/ui/headless"
 import { createMotionList, installMotion, rollNumber } from "@vite-hub/ui/motion"
 import { registerStandaloneUI, UButton, UIcon } from "@vite-hub/ui/standalone/nuxt-ui"
@@ -11,10 +11,9 @@ import { createAnchor, fieldAttribute, fieldElementOf, selectorOf } from "../anc
 import { anchorRange, createCommentsClient } from "../client.ts"
 import { commentsApiCan } from "../api-can.ts"
 import { commentsAgentPrompt, commentsPagePrompt, commentsT3CodeLink } from "../agent-prompt.ts"
-import { createCommentSend } from "../client-send.ts"
 import { commentNoticeRoom, commentRoom, commentsApiRoute, commentsNoticeDefinition, commentsRealtimeDefinition, commentsRoute, normalizeCommentPage } from "../page.ts"
 import { readCommentsGuest, saveCommentsGuest } from "../guest.ts"
-import { api, createOverlaySendTransport, createOverlayTransport, onOverlayBackendChange, overlayOutboxNamespace } from "./api.ts"
+import { api, createOverlayTransport, onOverlayBackendChange, overlayOutboxNamespace } from "./api.ts"
 import { captureContext } from "./context.ts"
 import { createInlineEdit } from "./edit.ts"
 import { usePillClearance } from "./island-top.ts"
@@ -412,10 +411,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     roomRefresh = setTimeout(refresh, 100)
   }
   const stopBackendChanges = onOverlayBackendChange(refreshFromRoom)
-  const send = computed(() => {
-    const path = page.value
-    return session?.send ? createCommentSend(createOverlaySendTransport(() => path)) : undefined
-  })
   const fileUrls = (key: string) => {
     const url = transport.attachmentUrl(key)
     return url ? [new URL(url, location.href).href] : []
@@ -858,7 +853,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       onMounted(moveCursors)
       onUpdated(moveCursors)
       onBeforeUnmount(() => cursorList?.motion.destroy())
-      if (session?.send) watch(() => state.threads.value, () => void send.value?.refresh().catch(() => undefined))
       watch(panelStatus, (status) => {
         state.filters.resolved = status === "resolved"
       })
@@ -1031,7 +1025,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
           : null,
       ]),
       commenting ? h("button", { "aria-expanded": String(panelOpen.value), onClick: togglePanel, title: "All comments on this page", type: "button" }, [listIcon(), "All comments", badge(!panelOpen.value)]) : null,
-      send.value && canComment.value ? h(CommentSend, { client: send.value, key: `send:${page.value}` }) : null,
       canCopyPagePrompt.value
         ? h("button", {
             "data-action": "copy-page-prompt",
