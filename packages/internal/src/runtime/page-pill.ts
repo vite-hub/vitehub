@@ -61,7 +61,9 @@ function between(from: ClipPoints, to: ClipPoints, amount: number): string {
 }
 /** The ViteHub mark, a hexagon with soft corners, in a 20 by 18 box. */
 export const viteHubPageMarkPath = "M19.734 8.156 15.576.844A1.66 1.66 0 0 0 14.135 0H5.819C5.226 0 4.677.32 4.38.844L.222 8.156a1.71 1.71 0 0 0 0 1.688l4.158 7.312c.297.523.846.844 1.439.844h8.316c.593 0 1.142-.32 1.438-.844l4.158-7.312c.3-.523.3-1.165.003-1.688Z"
-const hexagonRing = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 18"><path d="${viteHubPageMarkPath}" fill="none" stroke="#9e9e9e" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`)}")`
+const markImage = (paint: string) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 18"><path d="${viteHubPageMarkPath}" ${paint}/></svg>`)}") center/var(--vitehub-hex-w) var(--vitehub-hex-h) no-repeat`
+const hexagonRing = markImage(`fill="none" stroke="#9e9e9e" stroke-width="2" vector-effect="non-scaling-stroke"`)
+const hexagonMask = markImage("")
 const pillBar = polygon(barPoints)
 const pillHexagon = polygon(hexagonPoints)
 const pillMarkBox = polygon(markBoxPoints)
@@ -86,7 +88,7 @@ export const viteHubPagePillStyles: string = `:host{all:initial;position:fixed;z
 div{position:relative;box-sizing:border-box;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);overflow:auto;scrollbar-width:none;display:flex;flex-direction:var(--vitehub-pill-flow);align-items:center;gap:8px;padding:4px;border:1px solid var(--vitehub-pill-line);border-radius:12px;background:rgb(17 17 17/92%);pointer-events:auto;clip-path:${pillBar};transition:background-color 150ms ease-out}
 :host(:is([edge=left],[edge=right])) div{display:grid;grid-template-columns:auto 1fr;align-items:stretch;gap:8px 2px}
 :host([collapsed]) div{clip-path:${pillHexagon};background-color:rgb(32 32 32/94%)}
-:host([collapsed]:not([folding],[fold=mark])) div{background:${hexagonRing} center/var(--vitehub-hex-w) var(--vitehub-hex-h) no-repeat,rgb(32 32 32/94%)}
+:host([collapsed]:not([folding],[fold=mark])) div{clip-path:${pillMarkBox};mask:${hexagonMask};background:${hexagonRing},rgb(32 32 32/94%)}
 @media(hover:hover){:host([collapsed]) div:hover{background-color:rgb(52 52 52/94%)}}
 :host([dragging]) div{transition:none}
 ::slotted(*){flex-shrink:0;display:flex;flex-direction:var(--vitehub-pill-flow);align-items:center;gap:2px;transition:var(--vitehub-pill-fade)}
@@ -329,7 +331,7 @@ function createPillFold(pill: HTMLElement, toolbar: HTMLElement, mark: HTMLEleme
     }
     const collapsed = pill.hasAttribute("collapsed")
     const amount = folded.value
-    writeMotionStyle(toolbar, { "clip-path": between(barPoints, collapsedPoints(), amount) })
+    writeMotionStyle(toolbar, { "clip-path": holding || folded.active ? between(barPoints, collapsedPoints(), amount) : null })
     writeMotionStyle(pill, { translate: `${x.value.toFixed(2)}px ${y.value.toFixed(2)}px` })
     // The stylesheet puts the collapsed mark at the center. The spring draws the way from where the stylesheet puts it now.
     const rest = collapsed ? markPlace : { x: 0, y: 0 }
