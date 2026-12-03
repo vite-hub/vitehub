@@ -51,11 +51,9 @@ async function toolErrorText(error: Error): Promise<unknown> {
         },
       },
     }],
-    // SAFETY: This object implements the AI SDK LanguageModelV3 methods that the Driver calls.
     driver: { model: lookupThenAnswerModel as never },
     runtime: false,
   })
-  // SAFETY: A ui-message-stream output is a ReadableStream of UI message chunks.
   const output = await streamAgentInline(agent, { memo: (_key, create) => create(), runtime: "unknown", waitUntil: () => {} }, { prompt: "Look it up." }, { output: "ui-message-stream" }) as ReadableStream<{ errorText?: unknown, type?: unknown }>
   const chunks = []
   for await (const chunk of output) chunks.push(chunk)

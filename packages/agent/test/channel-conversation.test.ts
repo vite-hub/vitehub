@@ -58,7 +58,6 @@ function telegramAdapter(options: { cache?: boolean, name?: string, window?: num
       messages: messages.filter(message => message.threadId === threadId).slice(Math.max(0, messages.filter(message => message.threadId === threadId).length - (options.window ?? 1000))),
     })),
     handleWebhook: vi.fn(async (request: Request, webhookOptions?: WebhookOptions) => {
-      // SAFETY: The test sends the Telegram update shape that this fake reads.
       const body = await request.json() as { message?: TelegramMessage }
       const raw = body.message
       if (!raw || !chat) return Response.json({ ok: true })
@@ -78,7 +77,6 @@ function telegramAdapter(options: { cache?: boolean, name?: string, window?: num
         threadId: `telegram:${raw.chat.id}`,
       })
       messages.push(message)
-      // SAFETY: The fake implements the adapter methods that ChatInstance calls.
       await chat.processMessage(adapter as unknown as Adapter, message.threadId, message, webhookOptions)
       return Response.json({ ok: true })
     }),
@@ -178,7 +176,6 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   const webhook = { adapter: "telegram", secretHeader: "x-test-secret", secret: options.secretToken ?? (() => "history-secret") }
   const capabilities: AgentCapabilityDefinition[] = [
     defineChatCapability({
-      // SAFETY: The fake implements the Adapter methods that the chat route calls.
       platforms: { telegram: () => adapter as unknown as Adapter },
       stream: false,
       ...(options.concurrency ? { concurrency: options.concurrency } : {}),
@@ -195,13 +192,11 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   if (options.authority === "workspace-write") capabilities.push(defineCapability({ id: "files", requires: [{ primitive: "workspace", workspace: { mode: "write" } }] }))
   const agent = defineAgent({
     ...(options.webhookIds ? { capabilities: options.resolveCapabilities ?? options.baseCapabilities, channels: { [channel]: telegram({
-      // SAFETY: The fake implements the Adapter methods that the chat route calls.
       adapter: () => adapter as unknown as Adapter,
       capabilities: options.channelCapabilities,
       messages: { stream: false },
       webhooks: options.webhookIds.map(id => ({ ...webhook, id, provider: `custom-${id}`, stateScope: id })),
     }), ...(options.otherChannelCapabilities ? { other: telegram({
-      // SAFETY: The inactive Channel uses the same fake Adapter contract.
       adapter: () => telegramAdapter({ name: "other" }) as unknown as Adapter,
       capabilities: options.otherChannelCapabilities,
       webhooks: false,
@@ -211,7 +206,6 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
     name: "support",
     runtime: false,
   })
-  // SAFETY: The test agent has the shape that the route handler reads.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const routeOptions = { agentIdentity: { name: "support" }, ...(state ? { state } : {}) }
   installChannelsConsoleHost({
@@ -311,12 +305,10 @@ function operation<Name extends keyof Operations>(name: Name, overrides: Partial
   const found = operations[name]
   return async (input: OperationRequest<Name>): Promise<Awaited<ReturnType<Operations[Name]["run"]>>> => {
     const parsed = await parseOperationInput(found, input)
-    // SAFETY: The matching operation schema validates input; the named operation owns its result type.
     return await found.run(parsed as never, adminContext(overrides)) as Awaited<ReturnType<Operations[Name]["run"]>>
   }
 }
 
-// SAFETY: The operation and signed history route return this archive; tests assert its fields below.
 const parseArchive = (text: string) => JSON.parse(text) as ReturnType<typeof channelConversationArchive>
 
 const conversation = (thread = "telegram:456", overrides: Partial<OperationContext> = {}) => operation("channels.conversation", overrides)({ agent: "support", channel: "telegram", thread })
@@ -1008,7 +1000,6 @@ describe("conversations.export", () => {
     await chat.say(1, "hello", { photo: [{ file_id: "photo-1", file_name: "meal.jpg", file_size: 3 }] })
     const response = await chat.history("telegram:456")
     expect(response.status).toBe(200)
-    // SAFETY: The route answers with the archive that the test reads below.
     const signed = parseArchive(await response.text())
     // `channels history` keeps the attachment data in the answer, and the CLI moves it into files.
     expect(signed.messages[0].attachments[0]).toMatchObject({ data: photo.toString("base64"), name: "meal.jpg" })
@@ -1057,7 +1048,6 @@ describe("Channel addresses", () => {
     const options = (name: string) => ({ agentIdentity: { name } })
     installChannelsConsoleHost({
       agents: { support, ...extra },
-      // SAFETY: The stubs implement the handler methods that these operations call.
       handlers: { "channel-builds": handler([info("builds", "webhook")]), "support": handler([info("slack", "telegram")]), ...Object.fromEntries(Object.keys(extra).map(name => [name, handler([info("slack", "telegram")])])) } as never,
       chatHandlers: { support: chat },
       options,

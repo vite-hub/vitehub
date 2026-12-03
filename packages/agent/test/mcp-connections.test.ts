@@ -58,7 +58,6 @@ it.each([undefined, true, false])("discovers MCP tools only with immediate Conne
 })
 
 function mcpEndpointConnection(): ConnectionOAuthDefinition {
-  // SAFETY: The helper narrows the typed Mail API to the runtime definition shape, like mailConnection().
   return defineConnection({
     access: { "agent:agent": { read: true, write: ["fetch"], approve: false } },
     provider: { ...testProvider(), mcp: "https://mcp.example.com/mcp" },
