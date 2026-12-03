@@ -30,7 +30,6 @@ function primitive() {
 
 async function tools(capability: AgentCapabilityDefinition, handle: unknown): Promise<Record<string, AgentToolDefinition>> {
   if (!(capability.tools instanceof Function)) throw new Error("i18n() must resolve tools from the Invocation context")
-  // SAFETY: The i18n tools read only the fields that this context sets.
   return await capability.tools({ invoker: { id: "user-1", label: "Ana" }, capabilities: { i18n: handle }, context: new Map() } as never) as Record<string, AgentToolDefinition>
 }
 

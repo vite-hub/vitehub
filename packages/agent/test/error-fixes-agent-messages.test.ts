@@ -23,7 +23,6 @@ it("reports an unsupported serialized messages payload with a code and a fix", (
 })
 
 it("reports a message with an unknown role with a code and a fix", () => {
-  // SAFETY: The test passes an invalid value to check the runtime error.
   expect(() => validateMessage({ id: "m1", role: "robot", parts: [] } as never)).toThrow(expect.objectContaining({
     code: "AGENT_R0652",
     fix: expect.stringContaining("\"tool\""),
@@ -31,7 +30,6 @@ it("reports a message with an unknown role with a code and a fix", () => {
 })
 
 it("reports an image part without an image media type with a code and a fix", () => {
-  // SAFETY: The test passes an invalid value to check the runtime error.
   expect(() => validateMessage({ id: "m1", role: "user", parts: [{ type: "image", mediaType: "text/plain", data: "x" }] } as never)).toThrow(expect.objectContaining({
     code: "AGENT_R0661",
     fix: expect.stringContaining("image/*"),

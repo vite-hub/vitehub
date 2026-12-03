@@ -27,12 +27,10 @@ const resolveWorkspaceAutoCommit = vi.fn()
 const workspaceSourceRequestDescriptorPath = vi.fn((source: string) => `.vitehub/sources/${source}.json`)
 const tempRoots: string[] = []
 function writableWorkspaceFixture(value: object): WritableWorkspaceFacade {
-  // SAFETY: Test fixtures deliberately implement only the contract exercised by each test.
   return value as WritableWorkspaceFacade
 }
 
 function readonlyWorkspaceTestFixture(value: object): ReadonlyWorkspaceFacade {
-  // SAFETY: Test fixtures deliberately implement only the contract exercised by each test.
   return value as ReadonlyWorkspaceFacade
 }
 

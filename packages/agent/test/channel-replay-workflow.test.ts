@@ -42,7 +42,6 @@ it.each(["openworkflow", "vercel"] as const)("loads the cold host before reconci
   const getRun = vi.fn(async (id: string) => [undefined, { id, provider, status: "queued" }])
   const workflowLoader = async () => ({
     ...await import("@vite-hub/workflow"),
-    // SAFETY: Reconciliation only reads an existing provider run.
     createWorkflow: () => ({ getRun }) as never,
   })
   const staleState = vi.fn(async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => false as const }))
@@ -97,7 +96,6 @@ it("reserves concurrent Workflow replays before activity and hands the journal t
     state: async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }) }),
     workflow: async () => ({
       ...await import("@vite-hub/workflow"),
-      // SAFETY: The fixture only uses the Workflow handle's run operation.
       createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({ getRun: async (id: string) => [undefined, { id, provider: "openworkflow", status: "unknown" }], start: providerRun }) as never,
     }),
   })
@@ -163,7 +161,6 @@ it.each([true, false])("recovers an expired Workflow reservation only when no di
   setAgentWorkflowRuntimeLoaders({
     state: async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }) }),
     workflow: async () => ({ ...await import("@vite-hub/workflow"),
-      // SAFETY: The test only needs the Workflow run operation.
       createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({ getRun: async (id: string) => [undefined, { id, provider: "openworkflow", status: "unknown" }], start: providerRun }) as never,
     }),
   })
@@ -283,7 +280,6 @@ it.each(["queued", "unknown", "unavailable-marker"] as const)("reconciles an acc
   setAgentWorkflowRuntimeLoaders({
     state: async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }) }),
     workflow: async () => ({ ...await import("@vite-hub/workflow"),
-      // SAFETY: This fixture implements the run and lookup operations used by replay recovery.
       createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({ getRun, start: providerRun }) as never,
     }),
   })
@@ -346,7 +342,6 @@ it.each(["rejected", "timeout", "committed-timeout"] as const)("prevents provide
   setAgentWorkflowRuntimeLoaders({
     state: async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }) }),
     workflow: async () => ({ ...await import("@vite-hub/workflow"),
-      // SAFETY: This fixture implements the run and lookup operations used by replay recovery.
       createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({ getRun: async (id: string) => [undefined, { id, provider: "openworkflow", status: "unknown" }], start: providerRun }) as never,
     }),
   })
@@ -383,7 +378,6 @@ it.each(["provider", "preparation"] as const)("retains terminal journaling for a
   setAgentWorkflowRuntimeLoaders({
     state: async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }) }),
     workflow: async () => ({ ...await import("@vite-hub/workflow"),
-      // SAFETY: This fixture implements the run and lookup operations used by replay recovery.
       createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({ getRun, start: providerRun }) as never,
     }),
   })

@@ -26,7 +26,6 @@ async function setup(ownership: (deliveryId: string) => AgentWebhookInvocationOw
         triggers: {
           webhook: {
             invoke: (_context, input) => {
-              // SAFETY: The GitHub Channel supplies the delivery header as github.deliveryId.
               const deliveryId = (input as { github: { deliveryId: string } }).github.deliveryId
               return { input: { prompt: "check" }, webhook: ownership(deliveryId) }
             },
@@ -37,7 +36,6 @@ async function setup(ownership: (deliveryId: string) => AgentWebhookInvocationOw
     },
     driver: { run },
   })
-  // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
   const handler = createChannelWebhookRouteHandler(agent as never)
   const stop = handler.resume({ agentName: "review", webhookState: state })
   cleanups.push(async () => {
@@ -122,7 +120,6 @@ describe("webhook.response", () => {
     const { enqueue, run, send } = await setup(deliveryId => ({
       concurrencyLimit: 1,
       deliveryId,
-      // SAFETY: The types reject this value. The test checks the runtime guard for untyped callers.
       response: { status: 200 } as never,
     }))
 

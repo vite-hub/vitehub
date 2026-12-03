@@ -114,7 +114,6 @@ it("reports createProcessAgentCapacity() without a positive concurrency with a c
 })
 
 it("reports defineAgentRunEvents() without a store with a code and a fix", () => {
-  // SAFETY: The test passes an invalid value to check the runtime error.
   expect(() => defineAgentRunEvents({} as never)).toThrow(expect.objectContaining({
     code: "AGENT_R0730",
     fix: expect.stringContaining("defineAgentRunEvents()"),

@@ -279,7 +279,6 @@ describe("provider inspection", () => {
         child.stderr.end(`Cannot run sh: locale C, value ${secret}`)
         child.stderr.once("end", () => child.emit("close", 2))
       })
-      // SAFETY: The lookup only uses these ChildProcess streams and lifecycle events.
       return child as never
     })
     inspectProvider.mockResolvedValue(ready())
@@ -457,7 +456,6 @@ process.exit(result.status ?? 1)
     const spawn = vi.mocked(childProcess.spawn).mockImplementation((_command, args) => {
       const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
       queueMicrotask(() => child.emit("close", args?.[0] === "missing" ? 1 : 0))
-      // SAFETY: The lookup only uses these ChildProcess streams and lifecycle events.
       return child as never
     })
     inspectProvider.mockResolvedValue(ready())
