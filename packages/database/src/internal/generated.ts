@@ -88,11 +88,16 @@ function createTableExports(parts: SchemaPart[]) {
   }))
 }
 
+function renderCasingOfLastLayerThatSetsIt(sourceVariables: readonly string[]) {
+  return sourceVariables.toReversed().map(variable => `${variable}.casing`).join(" ?? ")
+}
+
 function renderGeneratedDrizzleSchema(file: string, definition: DiscoveredDatabaseDefinition, parts: SchemaPart[], contributions: ResolvedDatabaseContribution[]) {
   const sourceVariables = schemaSourceVariables(definition, "databaseDefinition", "schemaSource_")
   const layered = sourceVariables.length > 1
   const relationContributions = contributions.flatMap((contribution, index) => contribution.relations ? [{ contribution, variable: `contributedRelations_${index}` }] : [])
   return [
+    `import { applyDatabaseCasing } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule(packageDir, "runtime/casing")))}`,
     `import { mergeDatabaseRelations } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule(packageDir, "runtime/relations")))}`,
     ...definition.schemaSources.map((source, index) => `import ${sourceVariables[index]} from ${JSON.stringify(createImportPath(file, source.handler))}`),
     ...contributions.map((contribution, index) => renderContributionImport(file, contribution, `contributedSchema_${index}`)),
@@ -101,7 +106,7 @@ function renderGeneratedDrizzleSchema(file: string, definition: DiscoveredDataba
     // Nuxt layers merge in order, so the application wins a key.
     ...layered ? [`const definitionSchema = { ${sourceVariables.map(variable => `...${variable}.schema`).join(", ")} }`] : [],
     ...createTableExports(parts),
-    `export const schema = ${parts.length > 1 ? `{ ${parts.map(part => `...${part.expression}`).join(", ")} }` : parts[0]!.expression}`,
+    `export const schema = applyDatabaseCasing(${renderCasingOfLastLayerThatSetsIt(sourceVariables)}, ${parts.length > 1 ? `{ ${parts.map(part => `...${part.expression}`).join(", ")} }` : parts[0]!.expression})`,
     `export const relations = ${renderMergedRelations(definition.name, "schema", relationContributions.map(({ variable }) => variable), sourceVariables)}`,
     "export default schema",
     "",

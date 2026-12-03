@@ -119,6 +119,12 @@ export interface DatabaseDefinitionOptions<
   TSchema extends Record<string, unknown> = Record<string, unknown>,
   TRelations extends AnyRelations = SchemaRelations<TSchema>,
 > {
+  /**
+   * Names the columns of every table of this database that have no explicit name: `snake_case` stores `displayName` as
+   * `display_name`. It covers contributed tables too. A column with an explicit name, such as `text('displayName')`, and a
+   * table declared with `snakeCase.table()` or `camelCase.table()`, keep their names.
+   */
+  casing?: DatabaseCasing
   cloudflare?: CloudflareD1BindingConfig
   connection?: DatabaseConnectionConfig
   dialect?: "sqlite"
@@ -161,6 +167,8 @@ export interface PostgresConnectionConfig {
   replicas?: Array<DatabaseConfigValue | undefined>
 }
 
+export type DatabaseCasing = "camelCase" | "snake_case"
+
 /**
  * The client of a Postgres Database. Without `driver`, ViteHub uses postgres.js.
  *
@@ -178,6 +186,8 @@ export interface PostgresDatabaseDefinitionOptions<
   TSchema extends Record<string, unknown> = Record<string, unknown>,
   TRelations extends AnyRelations = SchemaRelations<TSchema>,
 > {
+  /** See `DatabaseDefinitionOptions.casing`. */
+  casing?: DatabaseCasing
   cloudflare?: CloudflareHyperdriveConfig
   connection?: PostgresConnectionConfig
   dialect: "postgresql"
@@ -200,6 +210,7 @@ export interface PostgresDatabaseDefinition<
   TSchema extends Record<string, unknown> = Record<string, unknown>,
   TRelations extends AnyRelations = SchemaRelations<TSchema>,
 > {
+  casing?: DatabaseCasing
   cloudflare?: CloudflareHyperdriveConfig
   connection?: PostgresConnectionConfig
   dialect: "postgresql"
@@ -257,6 +268,7 @@ export interface DatabaseDefinition<
   TSchema extends Record<string, unknown> = Record<string, unknown>,
   TRelations extends AnyRelations = SchemaRelations<TSchema>,
 > {
+  casing?: DatabaseCasing
   cloudflare?: CloudflareD1BindingConfig
   connection?: DatabaseConnectionConfig
   name: string

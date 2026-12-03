@@ -219,7 +219,7 @@ The database has migrations that it has not applied, so the seed could write to 
 
 ### DATABASE_DRIZZLE_OPTION_REMOVED
 
-The Definition sets `drizzle`. Drizzle 1.0 has no `casing` option on the database, so ViteHub removed the `drizzle` option. Declare each table with `snakeCase.table()` from `drizzle-orm/sqlite-core` or `drizzle-orm/pg-core` to map camelCase keys to snake_case columns.
+The Definition sets `drizzle`. Drizzle 1.0 has no `casing` option on the database, so ViteHub removed the `drizzle` option. Set [`casing: 'snake_case'`](/docs/database/configure#name-columns-in-snake_case) on `defineDatabase()` to map camelCase keys to snake_case columns.
 
 ### DATABASE_INVALID_DIALECT
 

@@ -105,7 +105,7 @@ describe("Database Definitions in Nuxt layers", () => {
     expect(schema).toMatch(/const (table_\d+) = schemaSource_1\.schema\["users"\]\nexport \{ \1 as users \}/)
     expect(schema).toMatch(/const (table_\d+) = schemaSource_0\.schema\["posts"\]\nexport \{ \1 as posts \}/)
     expect(schema).toContain("const definitionSchema = { ...schemaSource_0.schema, ...schemaSource_1.schema }")
-    expect(schema).toContain("export const schema = definitionSchema")
+    expect(schema).toContain("export const schema = applyDatabaseCasing(schemaSource_1.casing ?? schemaSource_0.casing, definitionSchema)")
     const types = await readFile(join(app.appDir, ".vitehub/types/database.d.ts"), "utf8")
     expect(types).toContain("type DefaultDatabaseSchema = Omit<typeof database_0_0.schema, keyof typeof database_0_1.schema> & typeof database_0_1.schema")
   }, 60_000)

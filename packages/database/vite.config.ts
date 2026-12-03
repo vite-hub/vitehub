@@ -6,6 +6,7 @@ import { normalizePackageExports, packDefaults } from "@vite-hub/internal/packag
 const privateEntries = new Set([
   "./internal/schema-worker",
   "./runtime/agent",
+  "./runtime/casing",
   "./runtime/chunk-parameters",
   "./runtime/d1",
   "./runtime/default-database",
@@ -60,6 +61,7 @@ export default defineConfig({
       "src/connect/node.ts",
       "src/internal/schema-worker.ts",
       "src/runtime/agent.ts",
+      "src/runtime/casing.ts",
       "src/runtime/chunk-parameters.ts",
       "src/runtime/d1.ts",
       "src/runtime/default-database.ts",

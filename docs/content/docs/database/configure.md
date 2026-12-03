@@ -77,15 +77,16 @@ export default defineEventHandler(() => {
 
 ### Name columns in snake_case
 
-Drizzle 1.0 sets column casing per table. `snakeCase.table()` stores camelCase keys as snake_case columns, here `display_name`.
+Set `casing` to store camelCase keys as snake_case columns, here `display_name`. Queries still return `displayName`.
 
 ```ts [server/databases/default/index.ts]
 import { defineDatabase } from 'vite-hub/database'
-import { integer, snakeCase, text } from 'drizzle-orm/sqlite-core'
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 export default defineDatabase({
+  casing: 'snake_case',
   schema: {
-    users: snakeCase.table('users', {
+    users: sqliteTable('users', {
       id: integer().primaryKey(),
       displayName: text().notNull(),
     }),
@@ -93,7 +94,12 @@ export default defineDatabase({
 })
 ```
 
-Postgres imports it from `drizzle-orm/pg-core`. A `drizzle` option throws `DATABASE_DRIZZLE_OPTION_REMOVED`.
+- `casing` is `snake_case` or `camelCase`. It applies to every table of the Database, contributed tables and layer tables included.
+- A column with an explicit name, such as `text('legacyId')`, keeps that name.
+- A table from `snakeCase.table()` or `camelCase.table()` keeps the casing of that table.
+- In Nuxt layers, the `casing` of the app wins over the `casing` of a layer.
+- `generate` and queries use the same names. Adding `casing` to a Database that has migrations changes its column names in the next `generate`.
+- Drizzle 1.0 has no database `casing`, so a `drizzle` option throws `DATABASE_DRIZZLE_OPTION_REMOVED`.
 
 ## Named databases
 

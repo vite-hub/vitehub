@@ -66,7 +66,7 @@ export interface HubDatabaseOptions {
   hyperdriveId?: StaticValue
   /** NuxtHub's `driver: 'd1-http'`, with its `connection.databaseId`. */
   d1Http?: { databaseId?: StaticValue }
-  /** NuxtHub's Drizzle `casing`, which Drizzle 1.0 sets per table. */
+  /** NuxtHub's Drizzle `casing`, which moves to `defineDatabase().casing`. */
   casing?: string
   /** NuxtHub applied migrations during the build, the `applyMigrationsDuringBuild` default. */
   migrationsDuringBuild: boolean

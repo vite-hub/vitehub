@@ -106,6 +106,7 @@ export async function moveSchema(cwd: string, dialect: Dialect, options: HubData
   const skipped = () => {
     const value = (item: StaticValue) => item.kind === "env" ? `process.env[${JSON.stringify(item.name)}]` : JSON.stringify(item.value)
     if (options.hyperdriveId) result.followUps.push({ file: definitionFile, message: `No Definition was generated. Move hub.db.connection.hyperdriveId to cloudflare.hyperdriveId: ${value(options.hyperdriveId)} in your Database Definition. Keep cloudflare.binding: "POSTGRES" or rename the Hyperdrive binding to HYPERDRIVE.` })
+    if (options.casing) result.followUps.push({ file: definitionFile, message: `No Definition was generated. Move hub.db.casing to casing: ${JSON.stringify(options.casing)} in your Database Definition. Without it, the column names change. See https://vitehub.dev/docs/database/configure#name-columns-in-snake_case.` })
     if (options.d1Http) result.followUps.push({ file: definitionFile, message: `No Definition was generated. Move hub.db.driver: "d1-http" to cloudflare: { http: true, databaseId: ${options.d1Http.databaseId ? value(options.d1Http.databaseId) : "process.env.CLOUDFLARE_D1_DATABASE_ID"} } in your Database Definition. Rename NUXT_HUB_CLOUDFLARE_ACCOUNT_ID to CLOUDFLARE_ACCOUNT_ID, NUXT_HUB_CLOUDFLARE_API_TOKEN to CLOUDFLARE_API_TOKEN, and NUXT_HUB_CLOUDFLARE_DATABASE_ID to CLOUDFLARE_D1_DATABASE_ID if using the implicit ID.` })
     return result
   }
@@ -217,6 +218,7 @@ export async function moveSchema(cwd: string, dialect: Dialect, options: HubData
           `${style.indent}},`,
         ]
       : []),
+    ...(options.casing ? [`${indent}casing: ${quoteString(options.casing, style)},`] : []),
     `${style.indent}schema,`,
     `})${semicolon}`,
     "",
@@ -254,11 +256,4 @@ export async function findLayerSchemas(cwd: string, config: NuxtConfigFile, dial
     })
   }
   return followUps
-}
-
-/** Drizzle 1.0 has no casing for a database, so NuxtHub's `hub.db.casing` moves to each table. */
-export function casingFollowUp(options: HubDatabaseOptions, dialect: Dialect): FollowUp[] {
-  if (!options.casing) return []
-  const helper = options.casing === "camelCase" ? "camelCase" : "snakeCase"
-  return [{ file: definitionFile, message: `hub.db.casing was "${options.casing}". Drizzle 1.0 has no casing for a database, so declare each table with ${helper}.table() from drizzle-orm/${dialect === "postgresql" ? "pg-core" : "sqlite-core"}. Without it, the column names change. See https://vitehub.dev/docs/database/configure#name-columns-in-snake_case.` }]
 }

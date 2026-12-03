@@ -5,7 +5,7 @@ import type { AnyRelations } from "drizzle-orm"
 import type { DatabaseDefinition, DatabaseDefinitionOptions, PostgresDatabaseDefinition, PostgresDatabaseDefinitionOptions, SchemaRelations } from "./types.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 
-const allowedDefinitionKeys = new Set(["cloudflare", "connection", "name", "relations", "remote", "schema"])
+const allowedDefinitionKeys = new Set(["casing", "cloudflare", "connection", "name", "relations", "remote", "schema"])
 const allowedOptionKeys = new Set([...allowedDefinitionKeys, "dialect", "driver", "migrationsSchema"])
 const allowedPostgresKeys = {
   cloudflare: new Set(["binding", "hyperdriveId"]),
@@ -34,7 +34,6 @@ export function defineDatabase<TSchema extends Record<string, unknown>, TRelatio
 ): DatabaseDefinition<TSchema, TRelations> | PostgresDatabaseDefinition<TSchema, TRelations> {
   assertPlainObject(options, "defineDatabase()")
 
-  // Drizzle 1.0 has no database-wide casing, so a `drizzle.casing` that ViteHub ignored would map columns wrongly.
   if ("drizzle" in options) {
     throw databaseErrorDiagnostics.DATABASE_DRIZZLE_OPTION_REMOVED()
   }
@@ -42,6 +41,10 @@ export function defineDatabase<TSchema extends Record<string, unknown>, TRelatio
   const unknownKey = Object.keys(options).find(key => !allowedOptionKeys.has(key))
   if (unknownKey) {
     throw databaseErrorDiagnostics.DATABASE_UNKNOWN_OPTION({ option: unknownKey })
+  }
+
+  if (options.casing !== undefined && options.casing !== "snake_case" && options.casing !== "camelCase") {
+    throw databaseErrorDiagnostics.DATABASE_INVALID_CASING()
   }
 
   const dialect = options.dialect ?? "sqlite"
@@ -113,6 +116,7 @@ export function defineDatabase<TSchema extends Record<string, unknown>, TRelatio
       relations,
       schema: options.schema,
     }
+    if (options.casing) postgresDefinition.casing = options.casing
     if (options.cloudflare) postgresDefinition.cloudflare = options.cloudflare
     if (options.connection) postgresDefinition.connection = options.connection
     if (options.driver) postgresDefinition.driver = options.driver
@@ -121,6 +125,7 @@ export function defineDatabase<TSchema extends Record<string, unknown>, TRelatio
   }
 
   return {
+    ...(options.casing ? { casing: options.casing } : {}),
     ...(options.cloudflare ? { cloudflare: options.cloudflare } : {}),
     ...(options.connection ? { connection: options.connection } : {}),
     name,

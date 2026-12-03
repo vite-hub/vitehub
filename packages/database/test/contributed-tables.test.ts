@@ -379,7 +379,7 @@ describe("contributed tables in generated artifacts", () => {
     const generated = await readFile(config.generatedSchemaFilesByDatabase.default!, "utf8")
     expect(generated).toContain("import { listedSchema as contributedSchema_0 } from \"listed-tables/schema\"")
     expect(generated).toMatch(/export \{ table_\d+ as listedRefs \}/)
-    expect(generated).toContain("export const schema = { ...databaseDefinition.schema, ...contributedSchema_0 }")
+    expect(generated).toContain("export const schema = applyDatabaseCasing(databaseDefinition.casing, { ...databaseDefinition.schema, ...contributedSchema_0 })")
   })
 
   it("adds contributed tables to the generated schema, types, and a real drizzle-kit migration", async () => {
@@ -396,7 +396,7 @@ describe("contributed tables in generated artifacts", () => {
     expect(generated).toContain("import contributedSchema_1 from \"../../../vendor/audit.ts\"")
     expect(generated).toContain("export { table_1 as historyRefs }")
     expect(generated).toContain("export { table_3 as auditLog }")
-    expect(generated).toContain("export const schema = { ...databaseDefinition.schema, ...contributedSchema_0, ...contributedSchema_1 }")
+    expect(generated).toContain("export const schema = applyDatabaseCasing(databaseDefinition.casing, { ...databaseDefinition.schema, ...contributedSchema_0, ...contributedSchema_1 })")
 
     const types = await readFile(join(rootDir, ".vitehub/types/database.d.ts"), "utf8")
     expect(types).toContain("import type { historySchema as contribution_0_0 } from \"history-tables/schema\"")
@@ -423,7 +423,7 @@ describe("contributed tables in generated artifacts", () => {
     const rootDir = await createProject()
     const config = await generate(rootDir, [])
 
-    await expect(readFile(config.generatedSchemaFilesByDatabase.default!, "utf8")).resolves.toContain("export const schema = databaseDefinition.schema\n")
+    await expect(readFile(config.generatedSchemaFilesByDatabase.default!, "utf8")).resolves.toContain("export const schema = applyDatabaseCasing(databaseDefinition.casing, databaseDefinition.schema)\n")
   })
 
   it("adds tables only to the targeted named Database", async () => {

@@ -487,7 +487,7 @@ describe("nuxthub", () => {
       expect(layers[0]?.message).toContain("layers/blog/server/databases/default.ts")
     })
 
-    it("reports where callbacks and the Drizzle casing", async () => {
+    it("reports where callbacks and moves the Drizzle casing to the Definition", async () => {
       const result = await migrate("query-callbacks", {
         "nuxt.config.ts": nuxtConfig("{ dialect: 'sqlite', casing: 'snake_case' }"),
         "server/db/schema.ts": "export const tables = {}\n",
@@ -504,8 +504,8 @@ describe("nuxthub", () => {
         ["server/api/users.get.ts", 2],
         ["server/api/users.get.ts", 4],
       ])
-      expect(messages(result)).toContainEqual(expect.stringContaining("snakeCase.table() from drizzle-orm/sqlite-core"))
-      expect(messages(result).join("\n")).not.toContain("hub.db also set")
+      expect(definitionOf(result)).toContain('  casing: "snake_case",\n  schema,\n')
+      expect(messages(result).join("\n")).not.toMatch(/hub\.db also set|casing/)
     })
   })
 })

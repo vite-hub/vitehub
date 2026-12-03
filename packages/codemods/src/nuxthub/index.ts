@@ -5,7 +5,7 @@ import { nuxtServerLayout } from "../shared/nuxt-server-layout.ts"
 import { allowsNuxt5 } from "../shared/nuxt-version.ts"
 import { editPackageJson } from "../shared/package-json.ts"
 import { editConfig, moduleName, readDatabaseOptions, readHub } from "./config.ts"
-import { casingFollowUp, findLayerSchemas, moveSchema } from "./database.ts"
+import { findLayerSchemas, moveSchema } from "./database.ts"
 import { findRedisKVSource } from "./kv-env.ts"
 import { rewriteSources } from "./sources.ts"
 import { findNuxtHubModuleFollowUps } from "./modules.ts"
@@ -90,7 +90,7 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
   const run = runner(packageResult.installCommand)
 
   const databaseCodeFollowUps = database
-    ? [...casingFollowUp(database, database.dialect), ...await findLayerSchemas(cwd, config, database.dialect)]
+    ? await findLayerSchemas(cwd, config, database.dialect)
     : []
 
   const edits: FileEdit[] = [{ path: config.fileName, before: config.code, after: configResult.code }]

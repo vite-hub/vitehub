@@ -373,7 +373,11 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     // Definition errors. `defineDatabase()` throws them.
     DATABASE_DRIZZLE_OPTION_REMOVED: {
       why: "`defineDatabase()` has no `drizzle` option. Drizzle 1.0 removed the database `casing` option.",
-      fix: "Remove `drizzle`. To map camelCase keys to snake_case columns, declare each table with `snakeCase.table()` from `drizzle-orm/sqlite-core` or `drizzle-orm/pg-core`.",
+      fix: "Remove `drizzle`. To store camelCase keys as snake_case columns, set `casing: 'snake_case'` on `defineDatabase()`.",
+    },
+    DATABASE_INVALID_CASING: {
+      why: "`defineDatabase().casing` must be `snake_case` or `camelCase`.",
+      fix: "Set `casing: 'snake_case'` or `casing: 'camelCase'`, or remove `casing` to name each column after its key.",
     },
     DATABASE_INVALID_DIALECT: {
       why: ({ file }: { file?: string }) => file
