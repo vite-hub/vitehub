@@ -5977,9 +5977,9 @@ describe("Agent Invocations", () => {
     const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-retention-"))
     const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
     const unboundedStore = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
-    const store = createLibsqlAgentInvocationStore({ client, maxAge: 1_000, maxRecords: 2 })
+    const store = createLibsqlAgentInvocationStore({ client, maxAge: 60_000, maxRecords: 2 })
     const recent = new Date().toISOString()
-    const expired = new Date(Date.now() - 2_000).toISOString()
+    const expired = new Date(Date.now() - 120_000).toISOString()
     const record = (id: string, status: "completed" | "running", updatedAt = recent) => ({
       createdAt: updatedAt,
       id,
