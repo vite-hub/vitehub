@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { join, relative } from "node:path"
 
 import { definePlugin, defineRule } from "vite-plus/lint/plugins"
@@ -22,8 +23,12 @@ const guardFixes = {
   readString: "Narrow the value with isRecord from \"@vite-hub/internal/object\" and check the field with typeof at the call site.",
 }
 
-export function lineCount(text) {
+function lineCount(text) {
   return text.split("\n").length - (text.endsWith("\n") ? 1 : 0)
+}
+
+export function fileLineCount(file) {
+  return lineCount(readFileSync(join(repoRoot, file), "utf8"))
 }
 
 export function lineCeiling(lines) {
@@ -71,7 +76,7 @@ const maxFileLinesRule = defineRule({
     if (!file) return {}
     return {
       Program() {
-        const lines = lineCount(context.sourceCode.text)
+        const lines = file.endsWith(".vue") ? fileLineCount(file) : lineCount(context.sourceCode.text)
         const allowed = baselines["max-file-lines"][file] ?? maxFileLines
         if (lines <= allowed) return
         context.report({ loc: { start: { line: 1, column: 0 }, end: { line: 1, column: 0 } }, messageId: "tooLong", data: { lines: String(lines), allowed: String(allowed) } })
@@ -107,14 +112,19 @@ function isName(node, name) {
   return node?.type === "Identifier" && node.name === name
 }
 
+function memberName(node) {
+  if (!node.computed && node.property.type === "Identifier") return node.property.name
+  if (node.computed && node.property.type === "Literal") return node.property.value
+}
+
 function isStaticMember(node, object, property) {
-  return node?.type === "MemberExpression" && !node.computed && isName(node.property, property)
+  return node?.type === "MemberExpression" && memberName(node) === property
     && (typeof object === "string" ? isName(node.object, object) : object(node.object))
 }
 
 function definesKey(node) {
   const parent = node.parent
-  return parent?.key === node && parent.computed
+  return parent?.key === node && parent.computed && parent.parent?.type !== "ObjectPattern"
     && ["MethodDefinition", "Property", "PropertyDefinition", "TSMethodSignature", "TSPropertySignature"].includes(parent.type)
 }
 
@@ -130,7 +140,7 @@ const noRealmProbes = defineRule({
     collect(found) {
       return {
         MemberExpression(node) {
-          if ((isName(node.property, "call") || isName(node.property, "apply")) && !node.computed
+          if (["call", "apply"].includes(memberName(node))
             && isStaticMember(node.object, object => isStaticMember(object, "Object", "prototype"), "toString")) {
             found.push({ node, messageId: "probe", data: { probe: "Object.prototype.toString tag" } })
           }
