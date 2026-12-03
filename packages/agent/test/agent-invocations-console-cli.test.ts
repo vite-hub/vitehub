@@ -39,7 +39,6 @@ function deployedConsole(reply: (call: ConsoleCall) => unknown) {
     const value = reply(call)
     return value instanceof Response ? value : operationRpcResponse(init?.body, { ok: true, value })
   })
-  // SAFETY: The mock implements the fetch call shape that the CLI uses.
   return { calls, fetch: fetch as unknown as typeof globalThis.fetch }
 }
 

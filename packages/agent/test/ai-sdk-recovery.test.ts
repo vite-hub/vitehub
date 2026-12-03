@@ -105,7 +105,6 @@ const toolInputSchema = {
 }
 
 function languageModel(fakeModel: ReturnType<typeof model>) {
-  // SAFETY: This test double implements the AI SDK language model methods exercised by Agent generation.
   return fakeModel as never
 }
 

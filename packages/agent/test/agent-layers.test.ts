@@ -330,7 +330,6 @@ describe("Agent instruction layers", () => {
     const dynamicChild = defineAgent({ extends: dynamic, driver: { instructions: extend } })
     const templateChild = defineAgent({ extends: template, driver: { instructions: extend } })
     const context = { context: new Map([["customer", "Ada"]]) }
-    // SAFETY: Instruction callbacks in this test read only the Invocation context.
     const resolve = (agent: typeof dynamicChild) => resolveAgentInstructions(agent.__vitehubWorkspaceAgentOptions.driver.instructions, context as never)
     await expect(resolve(dynamicChild)).resolves.toBe("Base rules.\n\nReply to Ada.\n\nChild rules.")
     expect(parentCallback).toHaveBeenCalledWith(context)
@@ -345,7 +344,6 @@ describe("Agent instruction layers", () => {
     const middle = defineAgent({ extends: preset, driver: { instructions: "Middle" } })
     const child = defineAgent({ extends: middle, driver: { instructions: { extend: inherited => `${inherited}\nChild` } } })
     const replaced = defineAgent({ extends: child, driver: { instructions: "Replaced" } })
-    // SAFETY: These instructions read no Invocation context.
     const resolve = (agent: typeof child) => resolveAgentInstructions(agent.__vitehubWorkspaceAgentOptions.driver.instructions, { context: new Map() } as never)
     await expect(resolve(middle)).resolves.toBe("Before\nMiddle\nAfter")
     await expect(resolve(child)).resolves.toBe("Before\nMiddle\nAfter\nChild")
