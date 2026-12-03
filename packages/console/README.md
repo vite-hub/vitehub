@@ -4,6 +4,8 @@ The ViteHub Console as its own app. You deploy it once, people sign in, and each
 
 This package is private and in progress. `vitehub console deploy` comes next.
 
+To run the Console from the published Docker image, follow [Self-host the Console](https://vitehub.dev/docs/console/self-host).
+
 ## How it works
 
 1. A person signs in with GitHub or a passkey. A new account gets a personal team. People can make more teams and invite others.
