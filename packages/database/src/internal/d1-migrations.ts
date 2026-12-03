@@ -4,12 +4,11 @@ import { copyFile, mkdir } from "node:fs/promises"
 import { join } from "pathe"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-import { applyD1MigrationFiles, createD1QueryAt, d1MigrationNamesFile, defaultD1MigrationsTable, readD1LedgerOf } from "./d1-ledger.ts"
+import { applyD1MigrationFiles, createD1QueryAt, d1MigrationNamesFile, defaultD1MigrationsTable, hasObjectTag, readD1LedgerOf } from "./d1-ledger.ts"
 import { numberMigrationFolders } from "./migration-ledger.ts"
 
 import type { AdoptedMigration, D1Ledger, D1Query } from "./d1-ledger.ts"
 import type { MigrationEntry } from "./migration-journal.ts"
-import { hasObjectTag } from "./object-tag.ts"
 
 export { d1MigrationNamesFile, defaultD1MigrationsTable }
 export type { AdoptedMigration, D1Ledger, D1Query }

@@ -9,7 +9,7 @@ import { readOldMigrationsLayout } from "./migrations-layout.ts"
 
 import type { DatabaseDialect } from "../types.ts"
 import type { DataLossStatement, ReferencingKey, TableColumns, TableReferences } from "./migration-sql.ts"
-import { hasObjectTag } from "./object-tag.ts"
+import { hasObjectTag } from "./d1-ledger.ts"
 
 /** A migration in the migrations folder that the database has not applied. */
 export interface PendingMigration {

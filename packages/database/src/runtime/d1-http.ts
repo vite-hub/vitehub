@@ -6,13 +6,12 @@ import { createSqlProxyExecutors, sqliteProxyCodecs, toSqlRow } from "./sqlite-p
 
 import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-import { createD1QueryAt, defaultD1MigrationsTable } from "../internal/d1-ledger.ts"
+import { createD1QueryAt, defaultD1MigrationsTable, hasObjectTag } from "../internal/d1-ledger.ts"
 
 import type { AnyRelations } from "drizzle-orm"
 import type { D1Query } from "../internal/d1-ledger.ts"
 import type { RuntimeDrizzleDatabase, RuntimeDrizzleDatabaseConfig } from "../types.ts"
 import type { SqlQuery, SqlResult } from "./sqlite-proxy.ts"
-import { hasObjectTag } from "../internal/object-tag.ts"
 
 interface D1HttpPayload {
   errors?: D1HttpErrorInfo[]
