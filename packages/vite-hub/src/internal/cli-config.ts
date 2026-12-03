@@ -46,10 +46,14 @@ type NuxtKit = {
   writeTypes: (nuxt: Awaited<ReturnType<LoadNuxt>>) => Promise<void>
 }
 
-export async function resolveNuxtKit(rootDir: string): Promise<NuxtKit> {
+export function resolveNuxtKitUrl(rootDir: string): string {
   const require = createRequire(join(rootDir, "package.json"))
+  return pathToFileURL(require.resolve("nuxt/kit")).href
+}
+
+export async function resolveNuxtKit(rootDir: string): Promise<NuxtKit> {
   // SAFETY: nuxt/kit owns these public config loaders and require.resolve selects that installed module.
-  return await import(pathToFileURL(require.resolve("nuxt/kit")).href) as NuxtKit
+  return await import(resolveNuxtKitUrl(rootDir)) as NuxtKit
 }
 
 async function defaultResolveViteConfig(

@@ -10,6 +10,7 @@ import { vitehub } from "../src/index.ts"
 const roots: string[] = []
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await Promise.all(roots.splice(0).map(root => rm(root, { force: true, maxRetries: 3, recursive: true })))
 })
 
@@ -60,6 +61,29 @@ describe("vitehub() in a config that Nuxt does not load", () => {
     expect(await app.generated("types/database.d.ts")).toContain("layers/extra/server/databases/default")
     expect(await app.generated("queue.d.ts")).toContain("layers/extra/server/queues/welcome-email")
     expect(await app.generated("schedule.d.ts")).toContain("daily-report")
+  }, 120_000)
+
+  it.each([
+    [".env", `export default { extends: process.env.VITEHUB_TEST_EXTRA_LAYER === "1" ? ["./extra"] : [] }\n`],
+    ["$production", `export default { $production: { extends: ["./extra"] } }\n`],
+  ])("retains the layer selected by %s during Nuxt prepare", async (_source, nuxtConfig) => {
+    vi.stubEnv("VITEHUB_TEST_EXTRA_LAYER", undefined)
+    vi.stubEnv("VITEHUB_TEST_NUXT_CONFIG_LOADED", undefined)
+    const root = await createApp({
+      ".env": "VITEHUB_TEST_EXTRA_LAYER=1\n",
+      "package.json": appFiles["package.json"],
+      "nuxt.config.ts": `process.env.VITEHUB_TEST_NUXT_CONFIG_LOADED = "1"\n${nuxtConfig}`,
+      "server/databases/default.ts": definition("appNotes"),
+      "extra/nuxt.config.ts": "export default {}\n",
+      "extra/server/databases/default.ts": definition("layerItems"),
+    })
+
+    const app = await resolveAsVitest(root, { database: true, host: "node" })
+
+    expect(process.env.VITEHUB_TEST_NUXT_CONFIG_LOADED).toBeUndefined()
+    expect(process.env.NODE_ENV).toBe("test")
+    expect(app.serverDirs).toEqual([join(root, "server"), join(root, "extra/server")])
+    expect(await app.generated("types/database.d.ts")).toContain("extra/server/databases/default")
   }, 120_000)
 
   it("fails when only a layer has the Definition files of a feature whose key is unset", async () => {

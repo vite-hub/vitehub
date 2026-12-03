@@ -1,14 +1,46 @@
+/**
+ * Finds Nuxt layer directories for Vite configs that Nuxt does not load.
+ * The worker uses the default Nuxt prepare environment without changing the Vite process environment.
+ * It reads config files, but does not initialize Nuxt or its modules.
+ */
+import { Worker } from "node:worker_threads"
+
 import { resolveNuxtServerDirs, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 
-import { hasConfig, resolveNuxtKit } from "./cli-config.ts"
+import { hasConfig, resolveNuxtKitUrl } from "./cli-config.ts"
 
+import type { NuxtServerDirOptions } from "@vite-hub/internal/build/vite"
 import type { Plugin } from "vite"
 
-/**
- * A Nuxt app can use `vitehub()` in a config file that Nuxt does not load, such as `vitest.config.ts`. The Nuxt module
- * is not there to give the server directories of the app and its layers, so this plugin reads them from the Nuxt
- * config. It loads the config files only, not Nuxt or its modules, which takes about 0.2 s.
- */
+const configWorker = new URL(`data:text/javascript,${encodeURIComponent(`
+  import { parentPort, workerData } from "node:worker_threads"
+
+  const { loadNuxtConfig } = await import(workerData.kitUrl)
+  const directoryOptions = ({ rootDir, srcDir, serverDir }) => ({ rootDir, srcDir, serverDir })
+  const options = await loadNuxtConfig({ cwd: workerData.root, envName: "production" })
+  parentPort.postMessage({
+    ...directoryOptions(options),
+    _layers: options._layers?.map(({ cwd, config }) => ({ cwd, config: config && directoryOptions(config) })),
+  })
+`)}`)
+
+async function loadNuxtDirectoryOptions(root: string) {
+  const worker = new Worker(configWorker, {
+    env: { ...process.env, NODE_ENV: "production" },
+    workerData: { root, kitUrl: resolveNuxtKitUrl(root) },
+  })
+  try {
+    return await new Promise<NuxtServerDirOptions>((resolve, reject) => {
+      worker.once("message", resolve)
+      worker.once("error", reject)
+      worker.once("exit", code => reject(new Error(`Nuxt config worker exited before resolving layers (code ${code}).`)))
+    })
+  }
+  finally {
+    await worker.terminate()
+  }
+}
+
 export function nuxtLayersPlugin(): Plugin {
   return {
     name: "vite-hub/nuxt-layers",
@@ -19,8 +51,7 @@ export function nuxtLayersPlugin(): Plugin {
         if (Reflect.get(config, VITEHUB_PROJECT_ROOT) || Reflect.get(config, VITEHUB_SERVER_DIRS)) return
         const root = resolveViteHubProjectRoot(config.root ?? process.cwd())
         if (!hasConfig(root, "nuxt")) return
-        const { loadNuxtConfig } = await resolveNuxtKit(root)
-        const serverDirs = resolveNuxtServerDirs(await loadNuxtConfig({ cwd: root, dotenv: false }))
+        const serverDirs = resolveNuxtServerDirs(await loadNuxtDirectoryOptions(root))
         if (serverDirs) Reflect.set(config, VITEHUB_SERVER_DIRS, serverDirs)
       },
     },
