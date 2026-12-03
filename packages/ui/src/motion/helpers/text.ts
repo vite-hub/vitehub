@@ -22,8 +22,12 @@ export function diffText(from: string, to: string): TextDiff {
 }
 
 const blur = 6;
-const leave = { duration: 200, stagger: 30 };
-const type = { duration: 240, lead: 30, stagger: 55 };
+const leave = { duration: 200, stagger: 30, spread: 120 };
+const type = { duration: 240, lead: 30, stagger: 55, spread: 240 };
+
+function staggerOf(gap: number, spread: number, count: number): number {
+  return count > 1 ? Math.min(gap, spread / (count - 1)) : gap;
+}
 const crossfade = 150;
 
 interface Letter {
@@ -177,6 +181,7 @@ export function morph(element: HTMLElement, text: string, from: string | undefin
   const start = width.value;
   let step = end - typing.reduce((sum, letter) => sum + letter.node.offsetWidth, 0);
   const slow = getMotionSlowFactor();
+  const stagger = staggerOf(type.stagger, type.spread, typing.length);
   typing.forEach((letter, index) => {
     step += letter.node.offsetWidth;
     const target = index === typing.length - 1 ? end : Math.max(step, index === 0 ? Math.min(start, end) : 0);
@@ -185,7 +190,7 @@ export function morph(element: HTMLElement, text: string, from: string | undefin
       letter.waiting = false;
       width.to(target);
       fadeIn(element, state, letter, letter.shown, type.duration, false);
-    }, (type.lead + index * type.stagger) * slow);
+    }, (type.lead + index * stagger) * slow);
     state.timers.add(timer);
   });
 }
@@ -202,6 +207,7 @@ function fadeIn(element: HTMLElement, state: Morph, letter: Letter, from: number
 function leaveLetters(state: Morph, letters: Letter[], reducedMotion: boolean): void {
   const element = state.frame.element;
   const placed = letters.map(letter => ({ letter, left: letter.node.offsetLeft, top: letter.node.offsetTop }));
+  const stagger = staggerOf(leave.stagger, leave.spread, placed.length);
   let order = 0;
   for (const { letter, left, top } of placed) {
     letter.fade?.stop();
@@ -216,7 +222,7 @@ function leaveLetters(state: Morph, letters: Letter[], reducedMotion: boolean): 
     state.leaving.add(letter);
     letter.fade = tween(letter.shown, 0, {
       duration: reducedMotion ? crossfade : leave.duration,
-      delay: reducedMotion ? 0 : order++ * leave.stagger,
+      delay: reducedMotion ? 0 : order++ * stagger,
       ease: reducedMotion ? easeOut : easeIn,
     }, value => paint(letter, value, reducedMotion), () => {
       letter.fade = undefined;

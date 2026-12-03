@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto"
+import { createViteHubConsoleActionError } from "@vite-hub/internal/console"
+import { contentDraftSessionKey } from "@vite-hub/internal/runtime/page-tools-shared"
 import { createContentPreview, defineContentPreviewPlugin } from "../../content/src/preview.ts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -21,7 +24,7 @@ const key = await consoleTestKey("CONSOLE_PREVIEW")
 const root = "/work/console-site-preview"
 const target = { collection: "posts", id: "hello", section: "content" }
 
-function contentSection(url = "/blog/hello") {
+function contentSection(url = "/blog/hello", options: { readDraft?: boolean } = {}) {
   const preview = createContentPreview({ enabled: true })
   const users: unknown[] = []
   const actions = {
@@ -33,8 +36,9 @@ function contentSection(url = "/blog/hello") {
     },
     preview: async (input: unknown, context: { user: unknown }) => {
       users.push(context.user)
+      if (options.readDraft === false) throw createViteHubConsoleActionError({ code: "CONTENT_FORBIDDEN", message: "You may not read this draft.", status: 403 })
       const { token } = await preview.sign({ collection: String(Reflect.get(Object(input), "collection")), id: String(Reflect.get(Object(input), "id")) })
-      return { parameter: "vitehub-content-preview", token, expiresAt: new Date().toISOString() }
+      return { parameter: "vitehub-content-preview", token, expiresAt: new Date().toISOString(), etag: "W/\"sha256-draft\"" }
     },
   } as unknown as ConsoleDocumentActions
   installConsoleDocuments(root, { content: { actions: () => actions, load: async () => ({}) } })
@@ -45,10 +49,11 @@ async function operation(input: Record<string, unknown>, rpc = `${origin}/_viteh
   return await handleConsoleRpcRequest(await signedRpcRequest({ caller: { user: ada, via: "console" }, input, key: key.key, operation: "documents.preview", url: rpc }))
 }
 
-function previewForm(page: string): { action: string | undefined, value: string | undefined } {
+function previewForm(page: string): { action: string | undefined, value: string | undefined, draft: string | undefined } {
   return {
-    action: /<form method="post" action="([^"]+)">/.exec(page)?.[1]?.replaceAll("&#38;", "&"),
+    action: /<form method="post" action="([^"]+)"/.exec(page)?.[1]?.replaceAll("&#38;", "&"),
     value: /name="vitehub-content-preview" value="([^"]+)"/.exec(page)?.[1]?.replaceAll("&#34;", "\""),
+    draft: /data-draft="([^"]+)"/.exec(page)?.[1]?.replaceAll("&#34;", "\""),
   }
 }
 
@@ -76,8 +81,13 @@ describe("Content preview with a signed Site access token", () => {
     expect(page.headers.get("cache-control")).toBe("no-store")
     expect(page.headers.get("content-security-policy")).toMatch(/script-src 'sha256-[\w+/=]+'; form-action 'self'/)
     expect(page.headers.getSetCookie()).toEqual([expect.stringContaining(`__Host-vitehub-site-state-${visit.intent}=; Path=/; Max-Age=0`)])
-    const { action, value } = previewForm(await page.text())
-    expect(action).toBe(`${origin}/blog/hello?vitehub-content-preview=`)
+    const text = await page.text()
+    const { action, value, draft } = previewForm(text)
+    expect(action).toBe(`${origin}/blog/hello?vitehub=content&vitehub-content-preview=`)
+    expect(JSON.parse(draft!)).toEqual({ token: JSON.parse(value!).token, etag: "W/\"sha256-draft\"", collection: "posts", id: "hello" })
+    const script = /<script>(.*)<\/script>/.exec(text)![1]!
+    expect(script).toContain(`sessionStorage.setItem("${contentDraftSessionKey}",form.dataset.draft)`)
+    expect(page.headers.get("content-security-policy")).toContain(`'sha256-${createHash("sha256").update(script).digest("base64")}'`)
     expect(users).toEqual([expect.objectContaining({ id: "console-ada" }), expect.objectContaining({ id: "console-ada", email: "ada@example.com" })])
 
     const nitroApp: { fetch: (request: Request) => Promise<Response>, hooks: { hook(): void } } = {
@@ -119,7 +129,17 @@ describe("Content preview with a signed Site access token", () => {
     const app = `${origin}/portal`
     const visit = await siteActionBrowser(siteActionRoute, app)
     const page = await visit.open(await visit.token({ key: key.key, kind: "preview", target, claims: { ...adaClaims, aud: app, path: "/blog/hello?draft=1" } }))
-    expect(previewForm(await page.text()).action).toBe(`${origin}/portal/blog/hello?draft=1&vitehub-content-preview=`)
+    expect(previewForm(await page.text()).action).toBe(`${origin}/portal/blog/hello?draft=1&vitehub=content&vitehub-content-preview=`)
+  })
+
+  it("gives a person without draft access no frame token and no draft session for the page to check", async () => {
+    contentSection("/blog/hello", { readDraft: false })
+    const visit = await siteActionBrowser(siteActionRoute, origin)
+    const page = await visit.open(await visit.token({ key: key.key, kind: "preview", target, claims: { ...adaClaims, path: "/blog/hello" } }))
+    expect(page.status).toBe(403)
+    const text = await page.text()
+    expect(previewForm(text)).toEqual({ action: undefined, value: undefined, draft: undefined })
+    expect(text).not.toContain("sessionStorage")
   })
 
   it("refuses a document whose page is on another site", async () => {

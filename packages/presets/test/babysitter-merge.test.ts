@@ -161,6 +161,33 @@ describe("Babysitter merge evidence", () => {
     expect(directMergeReadiness(s, "passed", { reviewedEvidenceKey: key }).ready).toBe(false);
   });
 
+  it.each([false, true])("preserves an assessment after thread authors are loaded (legacy base key: %s)", (legacy) => {
+    const current = snapshot();
+    current.checks.optional = { id: 5, name: "optional", head_sha: head, status: "completed", conclusion: "failure", output: { summary: "runner unavailable" } };
+    current.threads = [
+      { id: "resolved", isResolved: true, comments: [{ id: "comment" }] },
+      { id: "bot-only", isResolved: false, comments: [{ id: "reply", databaseId: 7 }] },
+    ];
+    const assessment = { reviewedEvidenceKey: mergeReviewEvidenceKey(current, {}, legacy), ignoreAssessedBotThreads: true };
+    const maintainerComment = { id: "comment", user: { login: "maintainer", type: "User" } };
+    current.threads = [
+      { ...current.threads[0]!, comments: [maintainerComment] },
+      { ...current.threads[1]!, comments: [{ id: "reply", databaseId: 7, author: { login: "review", __typename: "Bot" } }] },
+    ];
+    expect(directMergeReadiness(current, "passed", assessment)).toEqual({ ready: true, head });
+
+    const resolved = current.threads[0]!;
+    current.threads[0] = { ...resolved, comments: [{ ...maintainerComment, body: "New finding" }] };
+    expect(directMergeReadiness(current, "passed", assessment)).toEqual({ ready: false, reason: "current-head failures need assessment" });
+    current.threads[0] = resolved;
+    current.checks.optional.output = { summary: "assertion failed" };
+    expect(directMergeReadiness(current, "passed", assessment)).toEqual({ ready: false, reason: "current-head failures need assessment" });
+    current.checks.optional.output = { summary: "runner unavailable" };
+
+    current.threads[1] = { ...current.threads[1]!, comments: [{ id: "reply", databaseId: 7, author: { login: "maintainer", __typename: "User" } }] };
+    expect(directMergeReadiness(current, "passed", assessment)).toEqual({ ready: false, reason: "unresolved review threads" });
+  });
+
   const feedbackPolicy = {
     workerAuthors: new Set(["repair[bot]"]),
     ignoreFeedbackAuthors: new Set(["preview[bot]"]),

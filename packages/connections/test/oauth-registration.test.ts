@@ -9,7 +9,7 @@ import type { ConnectionStore } from "../src/store.ts"
 
 const REDIRECT = "https://app.example.com/_vitehub/connections/callback"
 
-function authorizationServer(options: { challengeOnly?: boolean, registration?: boolean, secretTtl?: number } = {}) {
+function authorizationServer(options: { challengeOnly?: boolean, now?: () => number, registration?: boolean, secretTtl?: number } = {}) {
   const log: string[] = []
   const registrations: Array<Record<string, unknown>> = []
   const tokenRequests: URLSearchParams[] = []
@@ -40,7 +40,7 @@ function authorizationServer(options: { challengeOnly?: boolean, registration?: 
       registrations.push(JSON.parse(String(init?.body)))
       await new Promise(resolve => setTimeout(resolve, 5))
       const id = `${url.hostname}-client-${++registered}`
-      const secret = options.secretTtl ? { client_secret: `${id}-secret`, client_secret_expires_at: Math.floor(Date.now() / 1000) + options.secretTtl } : {}
+      const secret = options.secretTtl ? { client_secret: `${id}-secret`, client_secret_expires_at: Math.floor((options.now?.() ?? Date.now()) / 1000) + options.secretTtl } : {}
       return Response.json({ client_id: id, client_id_issued_at: 1, ...secret }, { status: 201 })
     }
     if (url.pathname === "/api/auth/oauth2/token") {
@@ -78,6 +78,22 @@ async function connect(runtime: ReturnType<typeof runtimeOf>, name: string): Pro
 }
 
 describe("client registration", () => {
+  it("replaces a pending Console link when its registered client expires", async () => {
+    const now = { value: Date.now() }
+    const server = authorizationServer({ now: () => now.value, secretTtl: 120 })
+    const runtime = runtimeOf(server, createStore(), now)
+    const input = { actor: "user:owner", name: "portal:acme", redirectUri: REDIRECT, via: "console" } as const
+    const first = await runtime.authorize(input)
+    expect(await runtime.authorize(input)).toEqual(first)
+
+    now.value += 120_000
+    expect(await runtime.pendingSignIn(input)).toBeUndefined()
+    expect(server.registrations).toHaveLength(1)
+    const replacement = await runtime.authorize(input)
+    expect(new URL(replacement.url).searchParams.get("client_id")).toBe("acme.example.com-client-2")
+    expect(await runtime.authorize(input)).toEqual(replacement)
+  })
+
   it("registers a public client on the first Connect, stores it, and reuses it after a restart", async () => {
     const server = authorizationServer()
     const store = createStore()

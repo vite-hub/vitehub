@@ -93,8 +93,6 @@ export interface CommentsRuntime {
   rateLimit?: SharedRateLimit
   /** Work that runs after the answer, such as `onMention`. `flush()` of the server API waits for it. */
   background?: (task: Promise<unknown>) => void
-  /** Runs after someone opens a thread again. With Send, it puts back the sends that carried the thread. */
-  reopened?: (thread: CommentThread) => Promise<unknown>
   /** Tells the open pages of a thread that it changed, such as through a Realtime notice to its page room. */
   changed?: (thread: CommentThread) => Promise<void>
 }
@@ -202,7 +200,9 @@ function peopleOf(runtime: CommentsRuntime, reader: CommentsUser | null, gate?: 
 
 /** People that `@` suggests to `user`, without the ones that may not be mentioned in the thread. */
 export async function suggest(runtime: CommentsRuntime, input: { query: string, limit: number, user: CommentsUser | null, thread?: CommentThread, subject?: CommentSubject, gate?: CommentsPolicyGate, console?: boolean }): Promise<CommentUser[]> {
-  const found = await peopleOf(runtime, input.user, input.gate, input.console).search(input.query, input.limit * 2)
+  const subject = input.subject ?? input.thread?.subject
+  const context = { user: input.user, ...(input.thread ? { thread: input.thread } : {}), ...(subject ? { subject } : {}) }
+  const found = await peopleOf(runtime, input.user, input.gate, input.console).search(input.query, input.limit * 2, context)
   // Accents and case do not count, as in the menu, so an app's `search` that finds "José" for "jose" keeps him.
   const needle = foldName(input.query.trim())
   const people: CommentUser[] = []

@@ -4,7 +4,7 @@ import { isRecordOrFunction as isPlainObject } from "@vite-hub/internal/object"
 import { parseCronExpression } from "cron-schedule"
 
 import { parseScheduledAt } from "./runtime/date.ts"
-import { getStartedScheduleRuntime } from "./runtime/state.ts"
+import { getStartedScheduleRuntime, waitForProcessScheduleRuntime } from "./runtime/state.ts"
 import { startedScheduleErrors } from "./started-errors.ts"
 
 import type { Result } from "@vite-hub/runtime"
@@ -126,6 +126,12 @@ export function startSchedule(name: StartableScheduleName, options: StartSchedul
 /** Starts the Schedule Definition without `cron` with a name that the code reads at runtime. */
 export function startSchedule<TName extends string>(name: DynamicScheduleName<TName>, options: StartScheduleOptions): Promise<Result<StartedSchedule, StartedScheduleErrorCode>>
 export async function startSchedule(name: string, options: StartScheduleOptions): Promise<Result<StartedSchedule, StartedScheduleErrorCode>> {
+  try {
+    await waitForProcessScheduleRuntime()
+  }
+  catch (cause) {
+    return [startedScheduleErrors.SCHEDULE_RUNTIME_INSTALL_FAILED({ cause }), undefined]
+  }
   const [missing, runtime] = requireRuntime()
   if (missing) return [missing, undefined]
   if (!isString(name) || !Object.hasOwn(runtime.registry, name)) {

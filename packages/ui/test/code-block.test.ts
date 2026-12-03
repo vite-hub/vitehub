@@ -69,7 +69,7 @@ describe("CodeBlock", () => {
     await flushPromises();
     expect(writeText).toHaveBeenCalledWith("pnpm test");
     expect(wrapper.get("[data-slot=copy-button]").attributes("data-copied")).toBe("");
-    expect(wrapper.get("[data-slot=copy-button-icon]").classes()).toContain("lucide-check");
+    expect(wrapper.findAll("[data-slot=copy-button-icon]").at(-1)?.classes()).toContain("lucide-check");
     await vi.waitFor(() => expect(document.querySelector("[data-slot=live-announcer]")?.textContent).toBe("Copied"));
     wrapper.unmount();
   });

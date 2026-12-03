@@ -87,7 +87,7 @@ import {
   toDurableRequestReply,
   workerDurableObjects,
 } from "../request.ts"
-import type { DurableSockets, LocalRequestOptions, RealtimeDurableObjectNamespace, RealtimeRoomRequestResult } from "../request.ts"
+import type { DurableSockets, LocalNotify, LocalRequestOptions, RealtimeDurableObjectNamespace, RealtimeRoomRequestResult } from "../request.ts"
 import { hasNativeCloudflareSql } from "../cloudflare-sql.ts"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
@@ -1750,16 +1750,18 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
 
   const pendingRequests = new Map<string, { peer: string, settle: (result: RealtimeRoomRequestResult) => void }>()
 
+  function durableTargets(keys: readonly string[], durable: DurableSockets): Array<{ id: string, send: (frame: Uint8Array) => void }> {
+    const channels = new Set(keys.map(key => `vitehub:realtime:${key}`))
+    return durable.getWebSockets().flatMap((socket) => {
+      const state = socket.deserializeAttachment()
+      if (!state || typeof state !== "object" || !("i" in state) || typeof state.i !== "string" || !("t" in state)) return []
+      const topics = state.t
+      return topics instanceof Set && [...topics].some(topic => channels.has(topic)) ? [{ id: state.i, send: (frame: Uint8Array) => socket.send(frame) }] : []
+    })
+  }
+
   function requestTargets(key: string, durable: DurableSockets | undefined): Array<{ id: string, send: (frame: Uint8Array) => void }> {
-    const channel = `vitehub:realtime:${key}`
-    if (durable) {
-      return durable.getWebSockets().flatMap((socket) => {
-        const state = socket.deserializeAttachment()
-        if (!state || typeof state !== "object" || !("i" in state) || typeof state.i !== "string" || !("t" in state)) return []
-        const topics = state.t
-        return topics instanceof Set && topics.has(channel) ? [{ id: state.i, send: (frame: Uint8Array) => socket.send(frame) }] : []
-      })
-    }
+    if (durable) return durableTargets([key], durable)
     const room = openRooms.get(key)
     return room ? [...room.peers].map(peer => ({ id: peer.id, send: (frame: Uint8Array) => peer.send(frame) })) : []
   }
@@ -1809,23 +1811,30 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   }
   localRequesters().add(new WeakRef(requestRoom))
 
-  async function notifyRoom(definitionName: string, documentId: string, body: unknown, user: string | null | undefined, durable?: DurableSockets): Promise<void> {
+  async function notifyRoom(definitionName: string, documentId: string, body: unknown, user: Parameters<LocalNotify>[3], durable?: DurableSockets): Promise<void> {
     const definition = await getDefinition(definitionName).catch(() => undefined)
-    if (definition?.document !== false || (definition.scope === "user" && user === undefined)) return
-    const key = realtimeRoomKey(definitionName, documentId, roomScope(definition, user ?? null))
+    if (definition?.document !== false) return
+    const users = typeof user === "string" || user === null || user === undefined
+      ? definition.scope === "user" && user === undefined ? [] : [user ?? null]
+      : definition.scope === "user" ? [...new Set(user)] : []
+    if (users.length === 0) return
+    const keys = users.map(recipient => realtimeRoomKey(definitionName, documentId, roomScope(definition, recipient)))
     const frame = encodeRealtimeRequestFrame({ kind: "notice", body })
-    for (const target of requestTargets(key, durable)) {
+    const targets = durable ? durableTargets(keys, durable) : keys.flatMap(key => requestTargets(key, undefined))
+    for (const target of targets) {
       try {
         target.send(frame)
       }
       catch {}
     }
     if (durable) return
-    try {
-      await (await sharedBus())?.publish({ type: "frame", room: key, epoch: eventsEpoch, data: frame })
-    }
-    catch (error) {
-      logRealtime("warn", "Realtime could not send a notice to the other instances.", { ...realtimeRoomFields(key, true), failed: "bus-publish" }, error, { privateRoom: true })
+    for (const key of keys) {
+      try {
+        await (await sharedBus())?.publish({ type: "frame", room: key, epoch: eventsEpoch, data: frame })
+      }
+      catch (error) {
+        logRealtime("warn", "Realtime could not send a notice to the other instances.", { ...realtimeRoomFields(key, true), failed: "bus-publish" }, error, { privateRoom: true })
+      }
     }
   }
   localNotifiers().add(new WeakRef(notifyRoom))
@@ -2273,7 +2282,9 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       const user = field("user")
       const context = resolveCloudflare(event)?.context
       if (searchParams.has("notice")) {
-        await notifyRoom(definitionName, documentId, field("body"), typeof user === "string" || user === null ? user : undefined, isDurableSockets(context) ? context : undefined)
+        if (user === undefined || typeof user === "string" || user === null || (Array.isArray(user) && user.every(value => typeof value === "string" || value === null))) {
+          await notifyRoom(definitionName, documentId, field("body"), user, isDurableSockets(context) ? context : undefined)
+        }
         return { ok: true }
       }
       return toDurableRequestReply(await requestRoom(definitionName, documentId, field("body"), {

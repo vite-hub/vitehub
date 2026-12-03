@@ -498,10 +498,6 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
           "  onShutdown(nitroApp, 'schedule', () => runtimeInstallation.then(async (result) => {",
           "    if ('controller' in result) await result.controller.close()",
           "  }).catch(captureRuntimeError))",
-          "  nitroApp.hooks.hook('request', async () => {",
-          "    const result = await runtimeInstallation",
-          "    if ('error' in result) throw result.error",
-          "  })",
         ]
       : []),
     "})",

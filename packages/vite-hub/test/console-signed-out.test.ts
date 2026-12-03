@@ -27,15 +27,10 @@ import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import { loadConsoleNavigation } from "../src/console/runtime/client/sections"
 import ConsoleHome from "../src/console/runtime/components/console-home.vue"
 import ConsoleRail from "../src/console/runtime/components/console-rail.vue"
+import { buttonLabel } from "./console-button"
 
 const slot = defineComponent({ setup: (_props, { slots }) => () => h("div", slots.default?.()) })
 const stubs: Record<string, Component> = {
-  UButton: defineComponent({
-    props: { label: String, loading: Boolean, onClick: Function, to: String },
-    setup: props => () => props.to
-      ? h("a", { href: props.to }, props.label)
-      : h("button", { "data-button": props.label, "data-loading": props.loading, onClick: props.onClick }, props.label),
-  }),
   UDashboardNavbar: defineComponent({ props: { title: String }, setup: props => () => h("h1", props.title) }),
   UEmpty: defineComponent({
     props: { description: String, title: String },
@@ -65,8 +60,8 @@ function mount(component: Component, props: Record<string, unknown>) {
   for (const [name, stub] of Object.entries(stubs)) app.component(name, stub)
   app.config.warnHandler = () => {}
   app.mount(root)
-  const buttons = () => [...root.querySelectorAll("button")].map(button => button.getAttribute("data-button") ?? button.getAttribute("aria-label") ?? button.querySelector(".vitehub-sidebar__label")?.textContent ?? null)
-  const click = (label: string) => root.querySelector(`[data-button="${label}"]`)?.dispatchEvent(new view.MouseEvent("click"))
+  const buttons = () => [...root.querySelectorAll("button")].map(button => button.getAttribute("data-button") ?? buttonLabel(button) ?? button.getAttribute("aria-label") ?? button.querySelector(".vitehub-sidebar__label")?.textContent ?? null)
+  const click = (label: string) => [...root.querySelectorAll("button")].find(button => (button.getAttribute("data-button") ?? buttonLabel(button)) === label)?.dispatchEvent(new view.MouseEvent("click"))
   return { app, buttons, click, root }
 }
 
@@ -74,7 +69,7 @@ const signedOut = () => Promise.reject(new ConsoleRequestError(401))
 
 function stubDocument() {
   const target = new EventTarget()
-  const document = Object.assign(target, { querySelector: () => null, visibilityState: "hidden" })
+  const document = Object.assign(target, { querySelector: () => null, querySelectorAll: () => [], visibilityState: "hidden" })
   vi.stubGlobal("document", document)
   return {
     document,
