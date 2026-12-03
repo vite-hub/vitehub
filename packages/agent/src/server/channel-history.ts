@@ -1,3 +1,25 @@
+/*
+ * Channel history: the bounded export of a Channel's history and the parts that the conversation reader uses.
+ *
+ * This module owns:
+ * - the signed history export for a Channel that declares a history collection, with an optional Invocation join.
+ * - the message and attachment records of an export, with attachment data as base64.
+ * - the threads and the Invocations that the Invocation journal knows for a Channel.
+ * - the retention of a Channel: thread history limits and whether transcripts are kept and durable.
+ * - the public `AgentChannelRetention`, `AgentChannelInfo`, `AgentChannelThread` and `AgentChannelConversation` types.
+ *
+ * Callers rely on these invariants:
+ * - One attachment is at most 25 MiB, and all attachments share one byte budget. An attachment that does not fit,
+ *   that cannot be read, or that takes more than 30 seconds is marked `unavailable` with its URL. It does not fail
+ *   the export.
+ * - An archive larger than 35 MiB is refused with status 400. A size check stops as soon as the limit is passed.
+ * - An invalid request or query gets status 400 before a collection page is read.
+ * - A journal that cannot be read gives no Invocations to a conversation. `channelJournalThreads` throws instead.
+ * - Transcripts are kept only with a durable State or an explicit `transcripts` config. `false` turns them off.
+ *
+ * This module does not read a thread from the chat provider, check the caller, or resolve the Chat State. The routes
+ * module does that and then uses these parts.
+ */
 import { isDurableAgentState } from "../internal/state-lock.ts"
 import type { Adapter, Attachment, Message as ChatSdkMessage, StateAdapter, TranscriptsConfig } from "chat"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"

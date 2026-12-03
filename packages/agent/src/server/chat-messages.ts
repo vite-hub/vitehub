@@ -1,3 +1,26 @@
+/*
+ * Chat messages: converts Chat SDK messages into the UI messages that a chat trigger sends to the Driver.
+ *
+ * This module owns:
+ * - the parts of one message: text, image and file attachments, text attachments read as text, and reply context.
+ * - the selection of trigger messages: the current message, the queued messages, and thread history.
+ * - the header part that gives the model the time, the sender and the attachments of each user message.
+ * - the trigger input and the access input for one Chat SDK message.
+ *
+ * Callers rely on these invariants:
+ * - A text attachment larger than 8 MiB is left out. For the current and queued messages it is refused with a
+ *   diagnostic instead.
+ * - The current and queued messages keep every attachment. History keeps only the newest `triggerHistory.maxImages`
+ *   images within `triggerHistory.maxAgeMs`, and the header names each attachment that it left out and why.
+ * - Only a UI message made here gets a header. A message from an earlier selection keeps its header and is not
+ *   decorated again.
+ * - The selection holds each message ID once, and a later copy replaces an earlier one. With steer concurrency or
+ *   `historyThroughCurrent`, the selection ends at the current message.
+ * - A history read that fails gives fewer messages. It does not fail the trigger.
+ * - The current message always has an ID in the trigger input.
+ *
+ * This module does not post or deliver messages, read the webhook queue, start Invocations, or decide access.
+ */
 import type { Adapter, Attachment, Message as ChatSdkMessage, MessageContext, Thread } from "chat"
 import type { AgentChatMessageTriggerInput } from "../chat-trigger.ts"
 import { chatTriggerHistoryImages, chatTriggerHistoryLimit, resolveChatTriggerHistory, type UIMessageLike } from "../chat-message-input.ts"
