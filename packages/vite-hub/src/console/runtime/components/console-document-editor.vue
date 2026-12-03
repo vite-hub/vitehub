@@ -2,6 +2,7 @@
 import { consoleTimeOfDay } from "../client/format";
 import { Time, today } from "@internationalized/date";
 import { Button } from "@ui-sdk/vue/button";
+import { contentDraftShareUrl } from "@vite-hub/content/client";
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { AvatarStack, ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel, CopyButton, Status, StatusIndicator, StatusLabel, useCopy } from "@vite-hub/ui";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
@@ -46,7 +47,7 @@ import { splitConsoleFrontmatter } from "../client/editor";
 import { useConsoleLiveDocument } from "../client/live";
 import { isRemoteProject, resolveProjectUrl } from "../client/project";
 import { consoleLiveDefinition, consoleLiveLabel, consoleLiveUnavailable, consoleTabSession, useConsoleDocumentPresence } from "../client/presence";
-import { clearConsoleLocalDraft, consoleDraftShareUrl, consolePreviewUrl, consolePreviewWidth, consolePublishPreviewUrl, readConsoleLocalDraft, writeConsoleLocalDraft } from "../client/preview";
+import { clearConsoleLocalDraft, consolePreviewUrl, consolePreviewWidth, consolePublishPreviewUrl, readConsoleLocalDraft, writeConsoleLocalDraft } from "../client/preview";
 import { useConsoleToast } from "../client/toast";
 import ConsoleDocumentDiff from "./console-document-diff.vue";
 import ConsoleDocumentHistory from "./console-document-history.vue";
@@ -2053,7 +2054,7 @@ onBeforeUnmount(() => {
 });
 
 function copyShareLink(): void {
-  const link = base.value?.url ? consoleDraftShareUrl(resolveProjectUrl(base.value.url), remote ? undefined : window.location.origin) : undefined;
+  const link = base.value?.url ? contentDraftShareUrl(resolveProjectUrl(base.value.url), remote ? undefined : window.location.origin) : undefined;
   if (link) void copyMenuValue(link, "Share link");
   else toast.error("Couldn't build the share link of this page.");
 }

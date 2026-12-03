@@ -88,7 +88,7 @@ div{position:relative;box-sizing:border-box;max-width:calc(100vw - 32px);max-hei
 @media(hover:hover){:host([collapsed]) div:hover{background-color:rgb(52 52 52/94%)}}
 :host([collapsed]:not([folding],[fold=mark])) div{clip-path:${pillMarkBox};background-color:transparent;border-color:transparent}
 .pill-hexagon{display:none;position:absolute;left:50%;top:50%;translate:-50% -50%;width:var(--vitehub-hex-w);height:var(--vitehub-hex-h);pointer-events:none;fill:rgb(32 32 32/94%)}
-.pill-hexagon path{clip-path:path("${viteHubPageMarkPath}");stroke:#9e9e9e}
+.pill-hexagon path{clip-path:path("${viteHubPageMarkPath}") view-box;stroke:#9e9e9e}
 :host([collapsed]:not([folding],[fold=mark])) .pill-hexagon{display:block}
 @media(hover:hover){div:hover>.pill-hexagon{fill:rgb(52 52 52/94%)}}
 :host([dragging]) div{transition:none}
