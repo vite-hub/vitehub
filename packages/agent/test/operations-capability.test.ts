@@ -66,7 +66,6 @@ const auth = { user: async (value: AgentInvoker | undefined) => value?.meta?.aut
 
 async function tools(capability: AgentCapabilityDefinition): Promise<Record<string, AgentToolDefinition>> {
   if (!(capability.tools instanceof Function)) throw new Error("operations() must resolve tools from the Invocation context")
-  // SAFETY: The tools read only the fields that this context sets.
   return await capability.tools({ invoker: actor, agentIdentity: { name: "editor" }, capabilities: { auth }, context: new Map() } as never) as Record<string, AgentToolDefinition>
 }
 
@@ -103,7 +102,6 @@ describe("operations capability", () => {
     expect(await read({})).toEqual({ conversations: null })
     expect(await read({ conversations: "participant" })).toEqual({ conversations: "participant" })
     expect(await read({ conversations: "all" })).toEqual({ conversations: "all" })
-    // SAFETY: The test passes a value that the types do not allow.
     expect(() => operations({ conversations: "everyone" as never, include: ["conversations.export"], registry })).toThrow()
   })
 

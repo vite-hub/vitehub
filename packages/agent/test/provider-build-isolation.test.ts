@@ -40,7 +40,6 @@ it.each([
     const server = join(root, `backend-${name}`)
     await mkdir(join(server, "agents"), { recursive: true })
     await writeFile(join(server, "agents", `${name}.ts`), "export default {}\n")
-    // SAFETY: This fixture supplies the resolved fields read by Agent output generation.
     const config = {
       root, command: "build", plugins: [], build: { outDir: "dist" },
       resolve: { alias: [] }, [VITEHUB_SERVER_DIRS]: [server],

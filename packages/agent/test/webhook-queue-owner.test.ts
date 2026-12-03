@@ -22,7 +22,6 @@ function delivery(id: string, attempts = 0): AgentWebhookQueueLease {
 
 function queueState(claims: AgentWebhookQueueLease[] = []) {
   const queued = [...claims]
-  // SAFETY: The queue owner only exercises the webhook queue methods supplied by this focused fixture.
   const state = {
     claimWebhookDelivery: vi.fn(async () => queued.shift() ?? null),
     claimWebhookSteering: vi.fn(async () => true),

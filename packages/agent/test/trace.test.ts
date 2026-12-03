@@ -9,7 +9,6 @@ import { type AgentTraceContext, createAgentStreamEventTracer, createToolDuratio
 describe("Agent stream trace", () => {
   it("passes malformed chunks through without interrupting tracing valid events", async () => {
     const traceLog = createTraceEventLog({ content: "content" })
-    // SAFETY: Stream tracing only reads the context store and runtime trace fields.
     const context = { context: createAgentInvocationContextStore(), runtime: { traceLog } } as AgentTraceContext
     const chunks: unknown[] = [null, undefined, false, 42, "text", {}, { type: 42 },
       { id: "tool-1", name: "shell", type: "tool-call" },
@@ -28,7 +27,6 @@ describe("Agent stream trace", () => {
 
   it("ignores stream event types inherited from the trace name map", async () => {
     const traceLog = createTraceEventLog({ content: "content" })
-    // SAFETY: Stream tracing only reads the context store and runtime trace fields.
     const context = { context: createAgentInvocationContextStore(), runtime: { traceLog } } as AgentTraceContext
 
     const yielded: unknown[] = []
@@ -86,7 +84,6 @@ describe("tool timing with telemetry backpressure", () => {
         now += 5_000
       },
     })
-    // SAFETY: Stream tracing only reads the context store and runtime trace fields.
     const context = { context: createAgentInvocationContextStore(), runtime: { traceLog } } as AgentTraceContext
     const result: StreamEvent = { durationMs: 0, id: "tool-1", name: "shell", type: "tool-result" }
     async function* events(): AsyncIterable<StreamEvent> {

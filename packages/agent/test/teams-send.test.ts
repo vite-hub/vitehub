@@ -54,7 +54,6 @@ beforeEach(() => {
 async function setup() {
   const adapter = createAdapter()
   const { teams } = await import("../src/channels.ts")
-  // SAFETY: The fake implements the Teams adapter methods that the connector calls.
   return { adapter, connector: teams({ adapter: adapter as never }) }
 }
 
@@ -277,7 +276,6 @@ describe("teams() send", () => {
     const reply = encode({ conversationId: "19:general@thread.tacv2;messageid=5", serviceUrl: "https://smba.example" })
     await expect(connector.send("x", { recipient: reply, thread: { key: "k" } })).rejects.toThrow("channel recipient without a message ID")
     await expect(connector.send("x", { recipient: "user:1", thread: { key: "k" } })).rejects.toThrow("channel recipient without a message ID")
-    // SAFETY: The test checks the runtime guard for an untyped caller.
     await expect(connector.send("x", { recipient: "" } as never)).rejects.toThrow("requires a recipient")
   })
 
