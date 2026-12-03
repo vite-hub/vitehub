@@ -76,7 +76,6 @@ function list(value: unknown): Props[] {
   return Array.isArray(value) ? value.filter((item): item is Props => typeof item === "object" && item !== null) : []
 }
 
-// SAFETY: the registry passes `fields` from `formFields()` of @vite-hub/forms (see `catalogPart`).
 const formFieldList = (value: unknown): FormField[] => Array.isArray(value) ? value.filter((item): item is FormField => typeof item === "object" && item !== null && "name" in item && "type" in item) : []
 
 const record = (value: unknown): Props => typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : {}

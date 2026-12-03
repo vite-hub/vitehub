@@ -356,7 +356,6 @@ function partitionProviderSessionStore(
 
 const providerCleanupTimeoutMs = 10_000
 
-// SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
 const providerHostEnvironmentKeys = [
   "APPDATA",
   "ComSpec",
@@ -481,7 +480,6 @@ function normalizedProviderLaunch(value: unknown): AgentProviderLaunchCommand {
     launch.prepare = value.prepare as AgentProviderLaunchCommand["prepare"]
   }
   if (typeof value.onExit === "function") {
-    // SAFETY: Runtime validation establishes a callable host-supplied lifecycle hook.
     launch.onExit = value.onExit as AgentProviderLaunchCommand["onExit"]
   }
   if (value.args !== undefined) launch.args = [...value.args]
@@ -1645,7 +1643,6 @@ async function acquireProviderSessionLock(locks: Map<string, Promise<void>>, key
   return releaseLock
 }
 
-// SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
 const emptyToolInputSchema = { additionalProperties: false, properties: {}, type: "object" } as const
 
 function toolJsonSchema(schema: AgentToolSchema | undefined): Record<string, unknown> {
@@ -1665,7 +1662,6 @@ async function validateToolInput(tool: AgentToolDefinition, input: unknown): Pro
     return "value" in result ? result.value : input
   }
   const { Validator } = await import("@cfworker/json-schema")
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   const result = new Validator({ ...tool.inputSchema } as never, "7").validate(input)
   if (!result.valid) throw agentDiagnostics.AGENT_R0698({ message: `[vitehub] Invalid input for Agent tool "${tool.name}": ${result.errors.map(error => error.error).join("; ")}` })
   return input
@@ -1688,7 +1684,6 @@ async function validateToolInputUntilCanceled(tool: AgentToolDefinition, input: 
 
 function toolResult(value: unknown) {
   const text = typeof value === "string" ? value : JSON.stringify(value) ?? String(value)
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   return { content: [{ text, type: "text" as const }] }
 }
 
@@ -1710,7 +1705,6 @@ async function startToolServer(
   mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: Object.entries(tools).map(([name, tool]) => ({
       description: tool.description,
-      // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
       inputSchema: toolJsonSchema(tool.inputSchema) as never,
       name,
     })),
@@ -1729,7 +1723,6 @@ async function startToolServer(
         let toolError = error
         const shape = getViteHubErrorShape(error)
         const approvalRequest = shape?.code === "APPROVAL_REQUIRED" && error instanceof Error && error.cause && typeof error.cause === "object"
-          // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
           ? error.cause as { capability?: unknown, id?: unknown, input?: unknown, reason?: unknown }
           : undefined
         if (approvalRequest && typeof approvalRequest.id === "string") {
@@ -1744,9 +1737,7 @@ async function startToolServer(
           let abortApproval: (() => void) | undefined
           const approved = await new Promise<boolean>((resolve) => {
             abortApproval = () => resolve(false)
-            // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
             approvals.set(approvalRequest.id as string, (approved) => {
-              // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
               approvals.delete(approvalRequest.id as string)
               if (executionSignal.aborted) {
                 resolve(false)
@@ -1759,7 +1750,6 @@ async function startToolServer(
             if (executionSignal.aborted) abortApproval()
           }).finally(() => {
             executionSignal.removeEventListener("abort", abortApproval!)
-            // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
             approvals.delete(approvalRequest.id as string)
           })
           if (approved) {
@@ -1834,7 +1824,6 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
     files: {
       async exists(path, options) {
         options?.signal?.throwIfAborted()
-        // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
         const exists = await lstat(path).then(() => true, error => (error as NodeJS.ErrnoException).code === "ENOENT" ? false : Promise.reject(error))
         options?.signal?.throwIfAborted()
         return exists
@@ -1869,7 +1858,6 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
         options?.signal?.throwIfAborted()
       },
       async read(path, options) {
-        // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
         return await readFile(path, { signal: options?.signal }).then(value => new Uint8Array(value), error => (error as NodeJS.ErrnoException).code === "ENOENT" ? null : Promise.reject(error))
       },
       async remove(path, options) {
@@ -1894,7 +1882,6 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
           cwd,
           detached: true,
           env: withPathPrefix({
-            // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
             ...providerEnvironment(options.env as Record<string, string> | undefined),
             INIT_CWD: cwd,
             OLDPWD: cwd,
@@ -1956,9 +1943,7 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
 
 function workspaceSessionStarter(workspace: ReadonlyWorkspaceFacade) {
   type StartSession = (options?: WorkspaceSessionOptions) => Promise<WorkspaceSession>
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   const facade = workspace as ReadonlyWorkspaceFacade & { startSession?: StartSession }
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   const files = workspace.fs as typeof workspace.fs & { startSession?: StartSession }
   const startSession = facade.startSession || files.startSession
   if (!startSession) throw agentDiagnostics.AGENT_R0700({ message: "[vitehub] Provider Agent Driver workspace requires Workspace Session support." })
@@ -1987,11 +1972,9 @@ function workspaceSetupObserverOptions(context: AgentAdapterRunContext) {
 
 async function materializeWorkspaceSources(context: AgentAdapterRunContext, paths: readonly string[] | undefined) {
   const workspace = context.workspaceMaterializationSource || context.workspace
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   const materialize = (workspace as ReadonlyWorkspaceFacade & { materializeSources?: ReadonlyWorkspaceFacade["fs"]["materializeSources"] } | undefined)?.materializeSources
     || workspace?.fs.materializeSources
   if (!materialize || (paths && !paths.length)) return
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   const owner = (workspace as { materializeSources?: unknown } | undefined)?.materializeSources ? workspace : workspace?.fs
   const observers = createWorkspaceSetupObservers(workspaceSetupObserverOptions(context))
   const results = await Promise.allSettled((paths || [""]).map(path => materialize.call(owner, {
@@ -2353,7 +2336,6 @@ async function prepareAttachments(runtime: ProviderRuntime, context: AgentAdapte
       mimeType: mediaType,
       name: part.name || basename(`${id}${extension}`),
       sizeBytes: bytes.byteLength,
-      // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
       type: "image" as const,
     })
   }
@@ -2374,16 +2356,13 @@ async function respondToInput(runtime: ProviderRuntime, threadId: ThreadId, mess
       }
       else if (!capabilityApprovalIds.has(part.id)) {
         responded = true
-        // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
         await runtime.respondToRequest(threadId, part.id as never, approvalDecision(part.approved))
       }
     }
     if (part.type === "data-agent-input" && part.data && typeof part.data === "object") {
-      // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
       const data = part.data as { answers?: unknown, requestId?: unknown }
       if (typeof data.requestId === "string" && data.answers && typeof data.answers === "object") {
         responded = true
-        // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
         await runtime.respondToUserInput(threadId, data.requestId as never, data.answers as ProviderUserInputAnswers)
       }
     }
@@ -2645,7 +2624,6 @@ function terminalUsageEvent(event: Extract<ProviderRuntimeEvent, { type: "turn.c
 }
 
 function providerDataEvent(event: ProviderRuntimeEvent): StreamEvent {
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   const payload = event.payload as Record<string, unknown>
   const id = event.itemId
     || (typeof payload.toolUseId === "string" ? payload.toolUseId : undefined)
@@ -2663,7 +2641,6 @@ function isProviderToolItem(itemId: string | undefined, itemType: string): itemI
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
@@ -2729,7 +2706,6 @@ function providerToolActivity(
   tools: AgentToolSet | undefined,
 ) {
   const name = providerToolName(event)
-  // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
   return name && tools?.[name]?.activity ? tools[name].activity : { kind: "tool" as const }
 }
 
@@ -3929,7 +3905,6 @@ async function* runProvider<
       }
       const raced = await Promise.race([
         nextEvent.then(result => ({ provider: result })),
-        // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
         waitForToolEvent().then(() => ({ tool: true as const })),
         aborted,
       ])

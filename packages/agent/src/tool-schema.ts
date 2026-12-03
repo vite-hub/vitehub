@@ -59,7 +59,6 @@ export function agentToolJsonSchema(schema: AgentToolSchema | undefined, directi
   // SAFETY: The own Standard Schema marker is checked above; optional conversion metadata is checked below.
   const standard = (normalized as JsonStandardSchema)["~standard"]
   if (!Object.hasOwn(standard, "jsonSchema") || !standard.jsonSchema) return
-  // SAFETY: Runtime feature detection checks the Standard JSON Schema method before calling it.
   const jsonSchema = standard.jsonSchema[direction]
   return typeof jsonSchema === "function" ? jsonSchema({ target: "draft-07" }) : undefined
 }
