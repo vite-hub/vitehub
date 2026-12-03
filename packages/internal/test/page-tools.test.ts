@@ -634,6 +634,7 @@ describe("the session in the page", () => {
     ["throws", async () => { throw new Error("down") }],
     ["answers 500", async () => Response.json({}, { status: 500 })],
     ["answers 202", async () => Response.json({ tools: [comments, pill] }, { status: 202 })],
+    ["answers without a completion header", async () => Response.json({ tools: [{ id: "comments", label: "COMMENTS", icon: "i-lucide-comments", script: "/comments.js" }] })],
     ["answers no JSON", async () => new Response("<html>", { headers: { "content-type": "text/html" } })],
   ])("sends the whole page without the session when the session route %s", async (_case, answer) => {
     const app = sessionApp({ answer })
