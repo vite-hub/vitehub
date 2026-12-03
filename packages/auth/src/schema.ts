@@ -36,7 +36,6 @@ interface Dialect<TColumn, TTable> {
   table(name: string, columns: Record<string, ColumnChain<TColumn>>, extras: (table: Record<string, TColumn>) => unknown[]): TTable
   index(name: string, unique: boolean, columns: TColumn[]): unknown
   foreignKey(name: string, columns: TColumn[], foreignColumns: TColumn[], actions: { onDelete: ForeignKeyAction, onUpdate: ForeignKeyAction }): unknown
-  id(): ColumnChain<TColumn>
 }
 
 const sameColumns = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((column, index) => column === right[index])
@@ -53,7 +52,7 @@ function buildTables<TColumn, TTable>(dialect: Dialect<TColumn, TTable>, specs: 
   for (const [model, spec] of Object.entries(specs)) {
     // A table that the Database has already keeps what only a table rebuild could change. See `existing-tables.ts`.
     const current = existing && Object.hasOwn(existing, authSqlName(model)) ? existing[authSqlName(model)] : undefined
-    const columns: Record<string, ColumnChain<TColumn>> = { id: dialect.id() }
+    const columns: Record<string, ColumnChain<TColumn>> = {}
     const indexed: { name: string, unique: boolean, fields: readonly string[] }[] = []
     const foreignKeys: { name: string, fields: readonly string[], model: string, foreignFields: readonly string[], onDelete: ForeignKeyAction, onUpdate: ForeignKeyAction }[] = []
     // The name of an index that the table has on the same columns, so that the index is not dropped and created again.
@@ -296,14 +295,13 @@ const sqliteDialect: Dialect<SQLiteColumn, AuthSqliteTable> = {
             : text(name, { mode: "json" })
     return builder as unknown as ColumnChain<SQLiteColumn>
   },
-  id: () => text("id").primaryKey() as unknown as ColumnChain<SQLiteColumn>,
   index: (name, unique, columns) => (unique ? uniqueIndex(name) : index(name)).on(...columns as [SQLiteColumn, ...SQLiteColumn[]]),
   foreignKey: (name, columns, foreignColumns, actions) => sqliteForeignKey({ name, columns: columns as [SQLiteColumn, ...SQLiteColumn[]], foreignColumns: foreignColumns as [SQLiteColumn, ...SQLiteColumn[]] }).onDelete(actions.onDelete).onUpdate(actions.onUpdate),
   now: sql`(cast(unixepoch('subsecond') * 1000 as integer))`,
   nowMs: sql`(cast(unixepoch('subsecond') * 1000 as integer))`,
   raw: sqlText => sql.raw(sqlText),
   // SAFETY: Drizzle builds columns from runtime specs; the shared dialect erases builder types and schema tests verify the resulting tables.
-  table: (name, columns, extras) => sqliteTable(name, columns as never, table => extras(table as unknown as Record<string, SQLiteColumn>) as never) as unknown as AuthSqliteTable,
+  table: (name, columns, extras) => sqliteTable(name, { id: text("id").primaryKey(), ...columns } as never, table => extras(table as unknown as Record<string, SQLiteColumn>) as never) as unknown as AuthSqliteTable,
 }
 
 const postgresDialect = (uuidIds: boolean): Dialect<PgColumn, AuthPostgresTable> => ({
@@ -323,14 +321,13 @@ const postgresDialect = (uuidIds: boolean): Dialect<PgColumn, AuthPostgresTable>
                 : jsonb(name)
     return builder as unknown as ColumnChain<PgColumn>
   },
-  id: () => (uuidIds ? uuid("id").defaultRandom().primaryKey() : pgText("id").primaryKey()) as unknown as ColumnChain<PgColumn>,
   index: (name, unique, columns) => (unique ? pgUniqueIndex(name) : pgIndex(name)).on(...columns as [PgColumn, ...PgColumn[]]),
   foreignKey: (name, columns, foreignColumns, actions) => pgForeignKey({ name, columns: columns as [PgColumn, ...PgColumn[]], foreignColumns: foreignColumns as [PgColumn, ...PgColumn[]] }).onDelete(actions.onDelete).onUpdate(actions.onUpdate),
   now: sql`now()`,
   nowMs: sql`(extract(epoch from now()) * 1000)::bigint`,
   raw: sqlText => sql.raw(sqlText),
   // doctor-disable-next-line typescript/evidence/no-chained-type-assertions -- Drizzle builds columns from runtime specs; the shared dialect erases builder types and schema tests verify the resulting tables.
-  table: (name, columns, extras) => pgTable(name, columns as never, table => extras(table as unknown as Record<string, PgColumn>) as never) as unknown as AuthPostgresTable,
+  table: (name, columns, extras) => pgTable(name, { id: uuidIds ? uuid("id").defaultRandom().primaryKey() : pgText("id").primaryKey(), ...columns } as never, table => extras(table as unknown as Record<string, PgColumn>) as never) as unknown as AuthPostgresTable,
 })
 
 // SAFETY: `buildTables()` builds each table of `authTableSpecs` with the columns that `AuthSqliteSchema` types.

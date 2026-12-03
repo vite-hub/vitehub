@@ -17,7 +17,8 @@ export type { AuthAppDatabase } from "./types.ts"
 
 /**
  * Compares the tables and fields that the options need, with the plugins and additional fields, against the Drizzle
- * tables of the Database, and the ID columns of a Postgres Database against the ID strategy, before the adapter opens it.
+ * tables of the Database. On Postgres, it compares the declared ID column type against the ID strategy. It does not
+ * query the live database.
  */
 function assertAuthDatabaseSchema(options: BetterAuthOptions, schema: Readonly<Record<string, unknown>>, database: string, postgres: boolean): void {
   const uuidIds = options.advanced?.database?.generateId === "uuid"
