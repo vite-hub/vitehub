@@ -106,7 +106,7 @@ On libSQL, pass `{ dialect: 'sqlite', query: async (sql, args) => (await client.
 - `acquire(key, { ttl, owner? })` returns `[error, lease]`. `lease` is `null` when another caller holds the key. `ttl` is in seconds, as in KV, and can be a fraction. Leases are not reentrant: the same `owner` also gets `null`.
 - Each acquire gets a new random `id`. `lease.release()` and `lease.renew({ ttl? })` act only while the stored `id` is still this one.
 - `lease.release()` returns `[error, released]`. `released` is `false` when another caller holds the key now.
-- `lease.renew({ ttl? })` returns `[error, renewed]`. `renewed` is `false` when the lease expired and another caller took it. On `true`, it updates `lease.expiresAt`.
+- `lease.renew({ ttl? })` returns `[error, renewed]`. `renewed` is `false` when the lease expired, also when no other caller took the key. On `true`, it updates `lease.expiresAt`.
 - `get(key)` returns `[error, record]`. `record` is the live lease with its `owner` and `expiresAt`, or `null`.
 - `owner` is a label for inspection. Acquire does not compare it.
 - Errors: `RUNTIME_LEASE_INVALID_TTL` when `ttl` is not a positive number, and `RUNTIME_LEASE_FAILED` when the store fails. Read `error.cause` for the Database error.

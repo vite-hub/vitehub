@@ -44,6 +44,11 @@ CREATE TABLE "vitehub_agent_invocations" (
 	"claim_expires_at" timestamp with time zone
 );
 --> statement-breakpoint
+CREATE TABLE "notes" (
+	"id" serial PRIMARY KEY,
+	"title" text NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "workspace_history_metadata" (
 	"workspace" text,
 	"key" text,
