@@ -1,6 +1,6 @@
 # Templates
 
-Starter apps that developers copy. Each template is a full Nuxt app on ViteHub that works on every host.
+Starter apps that developers copy. Each template is a full Nuxt app on ViteHub.
 
 | Template | Path | App |
 | --- | --- | --- |
@@ -9,6 +9,8 @@ Starter apps that developers copy. Each template is a full Nuxt app on ViteHub t
 | Jobs | `templates/nuxt/jobs` | A nightly repository reviewer that runs on a schedule. |
 
 `template.json` in each template lists the primitives that it claims, with the package ids of this repository (`rate-limit`, `markdown-template`).
+
+Jobs supports dev, Node with Docker, Cloudflare, and Vercel. It keeps repositories, runs and digests in the default Database (SQLite, D1, or Turso), and only its owner can use it. See [jobs/README.md](nuxt/jobs/README.md).
 
 ## Stack
 
