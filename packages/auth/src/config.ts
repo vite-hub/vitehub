@@ -729,7 +729,8 @@ export function resolveAuthViteConfig(
 ): ResolvedAuthViteConfig | undefined {
   if (options === false) return
 
-  const found = discoverProjectAuthDefinition({ projectRoot: discovery.projectRoot ?? rootDir, viteRoot: rootDir, serverDirs: discovery.serverDirs })
+  const projectRoot = discovery.projectRoot ?? rootDir
+  const found = discoverProjectAuthDefinition({ projectRoot, viteRoot: rootDir, serverDirs: discovery.serverDirs })
   if (!found) return
   const { definition } = found
   rootDir = found.rootDir
@@ -757,6 +758,7 @@ export function resolveAuthViteConfig(
     basePath,
     ...(components ? { components } : {}),
     definition,
+    projectRoot,
     rootDir,
     route: readAuthRouteConfig(body),
     tables: readAuthTablesConfig(definitionObject),

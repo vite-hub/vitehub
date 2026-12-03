@@ -99,8 +99,8 @@ export type AuthVitePlugin = Plugin & {
 export const authSchemaSpecifiers = ["@vite-hub/auth/schema", "vite-hub/auth/schema"] as const
 
 /** The generated module of the Auth tables, which `authSchemaSpecifiers` resolve to when the Definition uses `authDatabase()`. */
-export function authSchemaModule(config: Pick<ResolvedAuthViteConfig, "rootDir">): string {
-  return resolve(config.rootDir, generatedAuthSchema)
+export function authSchemaModule(config: Pick<ResolvedAuthViteConfig, "projectRoot">): string {
+  return resolve(config.projectRoot, generatedAuthSchema)
 }
 
 /**

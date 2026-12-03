@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process"
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { promisify } from "node:util"
 
 import { createClient } from "@libsql/client"
 import { runViteHubCli } from "@vite-hub/cli"
@@ -7,7 +9,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { createServer, resolveConfig, type InlineConfig } from "vite"
 import { afterEach, describe, expect, it } from "vitest"
 
-import { vitehub } from "../src/index.ts"
+import { vitehub } from "vite-hub"
 
 import type { hubDatabase } from "@vite-hub/database/vite"
 import type { AnyRelations } from "drizzle-orm"
@@ -49,7 +51,7 @@ export default defineAuth({ database: authDatabase(), emailAndPassword: { enable
 async function createProject(auth: string) {
   const root = await mkdtemp(join(import.meta.dirname, ".auth-relations-"))
   roots.push(root)
-  const files = { "package.json": "{}\n", "server/auth.ts": auth, "server/databases/default.ts": databaseDefinition }
+  const files = { "package.json": JSON.stringify({ private: true, type: "module" }), "server/auth.ts": auth, "server/databases/default.ts": databaseDefinition }
   for (const [file, content] of Object.entries(files)) {
     await mkdir(join(root, file, ".."), { recursive: true })
     await writeFile(join(root, file), content)
@@ -82,6 +84,55 @@ const admin = "plugins: [admin()]"
 const language = "user: { additionalFields: { language: { type: \"string\", required: false } } }"
 
 describe("a relation from an app table to the Auth user table", () => {
+  it("loads the same Auth tables in a clean Nuxt production build with separate Vite and source roots", async () => {
+    const root = await createProject(authDefinition([admin, language]))
+    const files = {
+      "nuxt.config.ts": `export default defineNuxtConfig({
+  modules: ["vite-hub/nuxt"],
+  srcDir: "app/",
+  vite: { root: ${JSON.stringify(root)} },
+  vitehub: { auth: true, database: true, env: false, host: "node" },
+  nitro: { preset: "node-server", entry: "./server/entry.ts" },
+})`,
+      "app/app.vue": "<template><div>Orders</div></template>",
+      "server/entry.ts": `import { useNitroApp } from "nitro/app"
+export default { fetch: useNitroApp().fetch }`,
+      "server/api/orders.get.ts": `import { defineHandler } from "nitro"
+import { db } from "vite-hub/database"
+export default defineHandler(() => db.query.order.findMany({ with: { user: true } }))`,
+      "probe.mjs": `import assert from "node:assert/strict"
+import server from "./.output/server/index.mjs"
+const response = await server.fetch(new Request("http://localhost/api/orders"))
+assert.equal(response.status, 200, await response.clone().text())
+assert.deepEqual(await response.json(), [])`,
+    }
+    for (const [file, content] of Object.entries(files)) {
+      await mkdir(join(root, file, ".."), { recursive: true })
+      await writeFile(join(root, file), content)
+    }
+
+    let output = ""
+    const exitCode = await runViteHubCli({
+      args: ["database", "generate"],
+      cwd: root,
+      stderr: { write: chunk => (output += String(chunk), true) },
+      stdout: { write: chunk => (output += String(chunk), true) },
+    })
+    expect(exitCode, output).toBe(0)
+    for (const dir of [".vitehub", "app/.vitehub", ".nuxt"]) await rm(join(root, dir), { force: true, recursive: true })
+
+    const { build, loadNuxt } = await import("nuxt")
+    const nuxt = await loadNuxt({ cwd: root, overrides: { dev: false, logLevel: "silent" } })
+    try {
+      await build(nuxt)
+    }
+    finally {
+      await nuxt.close()
+    }
+
+    await promisify(execFile)(process.execPath, ["probe.mjs"], { cwd: root, timeout: 15_000 })
+  }, 240_000)
+
   it.each([
     ["admin()", [admin], { role: "user" }],
     ["additionalFields", [language], { language: "en" }],

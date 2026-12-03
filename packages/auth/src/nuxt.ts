@@ -208,11 +208,11 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
 
   const resolveAuthOptions = () => options.auth
   const resolveAuthConfig = () => {
-    const configRoot = resolve(viteRoot)
-    const serverDirs = resolveNuxtServerDirs(nuxt.options)
-    const authOptions = resolveAuthOptions()
-    return resolveAuthViteConfig(authOptions, configRoot, { serverDirs })
-      ?? resolveAuthViteConfig(authOptions, resolveViteHubProjectRoot(configRoot), { serverDirs })
+    const root = resolve(nuxt.options.rootDir || process.cwd())
+    return resolveAuthViteConfig(resolveAuthOptions(), resolve(root, viteRoot), {
+      projectRoot: resolveViteHubProjectRoot(root),
+      serverDirs: resolveNuxtServerDirs(nuxt.options),
+    })
   }
 
   if (options.nitro !== false && !nitroRegistered.has(nuxt)) {
