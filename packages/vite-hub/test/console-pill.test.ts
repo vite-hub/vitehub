@@ -17,7 +17,7 @@ import { installConsoleSections } from "../src/console/runtime/server/sections.t
 import { consolePillScript, installConsolePill } from "../src/console/runtime/server/pill.ts"
 import { consoleVitePlugin } from "../src/console/vite.ts"
 import { consoleDocumentPath, consolePageLink, consoleScriptSource } from "../src/page/console-link.ts"
-import { asksForPublished, contentDraftUrl, contentPageView, contentPublishedUrl } from "../src/page/content-view.ts"
+import { asksForPublished, contentDraftUrl, contentPageView, contentPublishedUrl, readContentDraftCheck, readContentDraftSession } from "../src/page/content-view.ts"
 import { vitehub } from "../src/index.ts"
 import { readViteHubVersion } from "../src/version.ts"
 
@@ -106,6 +106,29 @@ describe("the Content tool views", () => {
     expect(contentDraftUrl("https://app.example.com", "", [])).toBeUndefined()
     expect(contentDraftUrl("https://app.example.com", "", ["posts:a#title", "posts:b#title"])).toBeUndefined()
     expect(contentDraftUrl("http://192.168.0.38:3000", "", ["posts:hello#title"])).toBeUndefined()
+  })
+})
+
+describe("the live draft view of the Content tool", () => {
+  const session = { token: "f1.1.abc.sig", etag: "W/\"sha256-a\"", collection: "posts", id: "guides/hello" }
+
+  it("checks only the draft session that the Console stored for the document on the page", () => {
+    expect(readContentDraftSession(JSON.stringify(session), ["posts:guides/hello#title"])).toEqual(session)
+    expect(readContentDraftSession(JSON.stringify(session), ["posts:other#title"])).toBeUndefined()
+    expect(readContentDraftSession(JSON.stringify(session), [])).toBeUndefined()
+    expect(readContentDraftSession(null, ["posts:guides/hello#title"])).toBeUndefined()
+    expect(readContentDraftSession("{", ["posts:guides/hello#title"])).toBeUndefined()
+    expect(readContentDraftSession(JSON.stringify({ ...session, token: 1 }), ["posts:guides/hello#title"])).toBeUndefined()
+  })
+
+  it("shows a new draft only for a page with another tag, and stops on an expired token", () => {
+    expect(readContentDraftCheck(304, session.etag, session.etag)).toEqual({ kind: "same" })
+    expect(readContentDraftCheck(200, "W/\"sha256-b\"", session.etag)).toEqual({ kind: "changed", etag: "W/\"sha256-b\"" })
+    expect(readContentDraftCheck(200, session.etag, session.etag)).toEqual({ kind: "same" })
+    expect(readContentDraftCheck(200, null, session.etag)).toEqual({ kind: "unknown" })
+    expect(readContentDraftCheck(403, null, session.etag)).toEqual({ kind: "expired" })
+    expect(readContentDraftCheck(0, null, session.etag)).toEqual({ kind: "unknown" })
+    expect(readContentDraftCheck(500, "W/\"sha256-b\"", session.etag)).toEqual({ kind: "unknown" })
   })
 })
 

@@ -29,8 +29,12 @@ export function consoleDocumentPath(fields: readonly string[]): string {
   const all = [...documents.values()]
   const withId = all.filter(document => document.id !== undefined)
   const document = all.length === 1 ? all[0] : withId.length === 1 ? withId[0] : undefined
-  if (!document) return "/"
-  const segments = [document.collection, ...document.id?.split("/") ?? []]
+  return document ? contentDocumentPath(document.collection, document.id) : "/"
+}
+
+/** The Console path of one Content document, such as `/content/posts/hello`, or of a singleton without `id`. */
+export function contentDocumentPath(collection: string, id?: string): string {
+  const segments = [collection, ...id?.split("/") ?? []]
   return `/content/${segments.map(encodeURIComponent).join("/")}`
 }
 

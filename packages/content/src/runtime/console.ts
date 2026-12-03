@@ -44,6 +44,7 @@ import { contentErrorDiagnostics } from "../error-diagnostics.ts"
 import { contentDefinitionErrorCodes, contentInputErrorCodes } from "../input-errors.ts"
 import { contentLive } from "../live.ts"
 import { contentPreviewFrameParameter } from "../preview.ts"
+import { contentDraftTag } from "../preview-parameters.ts"
 
 type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "unschedule">
   & Partial<Pick<ContentDocumentsRuntime, "hasPolicy" | "live" | "preview" | "sessions">>
@@ -647,8 +648,8 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       const preview = content.preview
       return await attempt(async () => {
         // A short token for this document only: the editor asks again before it expires. The rest of the page reads published.
-        const { token, expiresAt } = await preview.sign({ collection: collection.name, id, maxAge: previewMaxAge })
-        return { parameter: contentPreviewFrameParameter, token, expiresAt: expiresAt.toISOString() }
+        const [{ token, expiresAt }, status] = await Promise.all([preview.sign({ collection: collection.name, id, maxAge: previewMaxAge }), collection.status(id)])
+        return { parameter: contentPreviewFrameParameter, token, expiresAt: expiresAt.toISOString(), etag: contentDraftTag(status?.draft ?? null) }
       })
     },
 

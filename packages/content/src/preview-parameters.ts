@@ -5,6 +5,14 @@
 export const contentPreviewFrameParameter = "vitehub-content-preview"
 
 /**
+ * The entity tag of the stored draft of a document, such as `W/"sha256-…"`, from its draft digest. A preview frame
+ * response has it as `ETag`, and a frame form with `If-None-Match` of the same tag gets `304` without the page.
+ */
+export function contentDraftTag(digest: string | null): string {
+  return `W/"${digest ?? "none"}"`
+}
+
+/**
  * Marks a request that reads `published` only, such as the Published view of the Console side browser: a page URL with
  * `?vitehub-content-published`, or a request whose same-origin `Referer` has it. A preview cookie on that request does
  * not change its reads. The parameter only takes draft access away, so it needs no token.

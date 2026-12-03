@@ -16,6 +16,7 @@ import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { shouldBypassCache } from "@vite-hub/internal/runtime/cache-bypass"
 
+import { contentDraftTag } from "../src/client.ts"
 import { documents } from "../src/collections.ts"
 import { contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContent, defineContentHandler, defineContentPreviewPlugin } from "../src/index.ts"
 
@@ -338,6 +339,47 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect(await (await frame({ token })).json()).toMatchObject({ get: "Draft", list: ["Draft"] })
     expect((await posts.get("hello", { ref: "draft" }))?.data.title).toBe("Draft")
     expect((await posts.get("hello"))?.data.title).toBe("Published")
+  })
+
+  it("tags a frame with its stored draft, answers 304 while it stays the same, and tells a forged token nothing", async () => {
+    const { content, posts } = await setup()
+    const handler = vi.fn(async () => ({ title: (await posts.get("hello"))?.data.title }))
+    const app = new H3().get("/blog/hello", handler)
+    const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
+    defineContentPreviewPlugin(content)(nitroApp)
+    const { token } = await content.preview.sign({ collection: "posts", id: "hello", maxAge: 120 })
+    const check = (form: unknown, ifNoneMatch?: string) => nitroApp.fetch(new Request(`https://site.test/blog/hello?${contentPreviewFrameParameter}`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin", origin: "https://site.test", ...ifNoneMatch ? { "if-none-match": ifNoneMatch } : {} },
+      body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify(form) }),
+    }))
+    const draft = contentDraftTag((await posts.status("hello"))!.draft)
+
+    const page = await check({ token })
+    expect(page.status).toBe(200)
+    expect(page.headers.get("etag")).toBe(draft)
+    expect(handler).toHaveBeenCalledTimes(1)
+    const same = await check({ token }, draft)
+    expect(same.status).toBe(304)
+    expect(same.headers.get("etag")).toBe(draft)
+    expect(same.headers.get("cache-control")).toBe("private, no-store")
+    expect(handler).toHaveBeenCalledTimes(1)
+
+    await posts.save("hello", { data: { title: "Saved again" }, body: "# Hello" })
+    const changed = await check({ token }, draft)
+    expect(changed.status).toBe(200)
+    expect(changed.headers.get("etag")).not.toBe(draft)
+    expect(await changed.json()).toEqual({ title: "Saved again" })
+
+    const [version, expires, scope, signature] = token.split(".")
+    for (const forged of [`${version}.${Number(expires) + 600}.${scope}.${signature}`, "garbage"]) {
+      const denied = await check({ token: forged }, draft)
+      expect(denied.status).toBe(403)
+      expect(denied.headers.get("etag")).toBeNull()
+    }
+    const posted = await check({ token, document: { collection: "posts", id: "hello", data: { title: "On screen" } } }, changed.headers.get("etag")!)
+    expect(posted.status).toBe(200)
+    expect(posted.headers.get("etag")).toBeNull()
   })
 
   it("answers a same-origin redirect of a Nitro 3 preview frame with a 307 that posts the same form to the next page", async () => {

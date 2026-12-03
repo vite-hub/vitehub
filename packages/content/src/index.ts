@@ -670,7 +670,10 @@ export function defineContent<
     else if (heads.github(name)) snapshotTargets.push({ name, instance, keys: async () => [], commit: () => heads.snapshot(name) })
     return instance
   })
-  const preview = createContentPreview({ enabled: collectionEntries.length > 0 })
+  const preview = createContentPreview({
+    enabled: collectionEntries.length > 0,
+    draftDigest: async (collection, id) => (await documentsRuntime?.collection(collection).status(id))?.draft ?? null,
+  })
   /** The preview of the current request: the ref of its URL, and the commit that `allow()` checked. */
   /**
    * The ref of a preview request, its commit view, held open for the whole request, and the query that internal links
