@@ -208,3 +208,22 @@ test('forge thread reader keeps comment authors, so a bot-only thread does not b
  assert.deepEqual(directMergeReadiness(ready, 'passed', { ignoreAssessedBotThreads: true }), { ready: true, head })
  assert.deepEqual(directMergeReadiness({ ...ready, threads: [botThread!, personThread!] }, 'passed', { ignoreAssessedBotThreads: true }), { ready: false, reason: 'unresolved review threads' })
 })
+
+test('reconcile wakes a pull request whose stored threads predate comment authors, and its bot-only thread no longer blocks', async t => {
+ let now = 1000
+ const inbox = new PullRequestInbox({path: ':memory:', repositories: [repo], clock: () => now}); t.onTestFinished(() => inbox.close()); await inbox.seed(repo, pr)
+ const claim = (await inbox.claim(1))[0]!
+ const authorless = [{ id: 'PRRT_bot', node_id: 'PRRT_bot', isResolved: false, isOutdated: false, comments: [{ id: 'c1' }], resolutionSource: 'forge' }]
+ assert.equal(await hydrateSnapshot(inbox, claim, read, async () => authorless), true)
+ assert.equal(hasHumanComment(claim.snapshot.threads[0]!), true)
+ await inbox.finish(claim, { text: 'Same-head repair budget is exhausted' })
+ const authored = [{ ...authorless[0]!, comments: [{ id: 'c1', user: { login: 'chatgpt-codex-connector', type: 'Bot' } }] }]
+ await reconcileOneSnapshot(inbox, read, now, async () => authored)
+ now += 15 * 60_000; await reconcileOneSnapshot(inbox, read, now, async () => authored)
+ const woken = (await inbox.claim(1))[0]
+ assert.ok(woken, 'the refreshed authors wake the parked pull request without a webhook')
+ assert.equal(hasHumanComment(woken.snapshot.threads[0]!), false)
+ await inbox.finish(woken, { text: 'merged' })
+ now += 15 * 60_000; await reconcileOneSnapshot(inbox, read, now, async () => authored)
+ assert.equal((await inbox.claim(1)).length, 0)
+})
