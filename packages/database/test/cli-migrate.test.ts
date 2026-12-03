@@ -1278,6 +1278,16 @@ describe("vitehub database migrate with an existing migrations table", () => {
 })
 
 describe("readMigrationPlan", () => {
+  it.each(["drizzle-postgres", "node-postgres"] as const)("returns a missing connection result for driver %s", async (driver) => {
+    const project = await createProject()
+    Object.assign(project.database, { connection: undefined, dialect: "postgresql", driver })
+
+    const [error, plan] = await readMigrationPlan(project.database, { env: {}, projectRoot: project.rootDir })
+
+    expect(error?.code).toBe("DATABASE_MISSING_CONNECTION")
+    expect(plan).toBeUndefined()
+  })
+
   async function d1Project() {
     const project = await createProject()
     await project.writeSchema(["title"])
