@@ -204,7 +204,7 @@ function stringifyToolOutput(output: unknown): string {
   }
 }
 
-function readString(record: Record<string, unknown>, ...keys: string[]): string | undefined {
+function firstStringField(record: Record<string, unknown>, ...keys: string[]): string | undefined {
   for (const key of keys) {
     const value = record[key]
     if (typeof value === "string" && value) return value
@@ -218,8 +218,8 @@ function readValue(record: Record<string, unknown>, ...keys: string[]): unknown 
 }
 
 function readToolName(record: Record<string, unknown>, toolNames: Map<string, string>): string | undefined {
-  const id = readString(record, "toolCallId", "id")
-  const name = readString(record, "toolName", "name") ?? (id ? toolNames.get(id) : undefined)
+  const id = firstStringField(record, "toolCallId", "id")
+  const name = firstStringField(record, "toolName", "name") ?? (id ? toolNames.get(id) : undefined)
   if (!name) return
   const normalized = name === "bash" ? "shell" : name
   if (id) toolNames.set(id, normalized)
@@ -232,7 +232,7 @@ function appendToolStepItem(items: AgentToolStepItem[], value: unknown, toolName
   if (!toolName) return
   const input = readValue(value, "input", "args")
   const output = readValue(value, "output", "result")
-  const toolCallId = readString(value, "toolCallId", "id")
+  const toolCallId = firstStringField(value, "toolCallId", "id")
   items.push({
     ...(toolCallId ? { toolCallId } : {}),
     ...(input !== undefined ? { input } : {}),

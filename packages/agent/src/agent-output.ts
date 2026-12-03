@@ -272,7 +272,7 @@ function readNumber(record: Record<string, unknown>, ...keys: string[]): number 
   }
 }
 
-function readString(record: Record<string, unknown> | undefined, ...keys: string[]): string | undefined {
+function firstStringField(record: Record<string, unknown> | undefined, ...keys: string[]): string | undefined {
   if (!record) return
   for (const key of keys) {
     const value = readableRecordValue(record, key)
@@ -408,8 +408,8 @@ function modelMetadataFromResult(result: unknown): Pick<AgentUsageRecord, "model
   if (!isRuntimeRecord(result)) return
   const responseValue = usageMetadataValue(result, "response")
   const response = isRuntimeRecord(responseValue) ? responseValue : undefined
-  const rawModel = readString(response, "modelId", "model") ?? readString(result, "modelId", "model")
-  const provider = readString(result, "provider")
+  const rawModel = firstStringField(response, "modelId", "model") ?? firstStringField(result, "modelId", "model")
+  const provider = firstStringField(result, "provider")
   if (rawModel === undefined && provider !== "gateway") return
   const scope = rawModel && provider && provider !== "gateway" ? modelVendorScope(provider) : undefined
   const model = scope && rawModel && !rawModel.includes("/")
@@ -451,7 +451,7 @@ function responseFromResult(result: unknown): AgentUsageRecord["response"] | und
   if (!isRuntimeRecord(result)) return
   const responseValue = usageMetadataValue(result, "response")
   const response = isRuntimeRecord(responseValue) ? responseValue : undefined
-  const id = readString(response, "id")
+  const id = firstStringField(response, "id")
   const timestamp = response ? readableRecordValue(response, "timestamp") : undefined
   const finishReason = usageMetadataValue(result, "finishReason")
   if (id === undefined && timestamp === undefined) return
