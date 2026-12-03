@@ -115,11 +115,11 @@ type CloudflareArtifactsWranglerConfig = {
 type ConfiguredCloudflareArtifact = Record<string, unknown> & { binding: string }
 
 function hasCloudflareArtifactBinding(value: unknown): value is ConfiguredCloudflareArtifact {
-  return isRecord(value) && typeof value.binding === "string"
+  return isNonNullObject(value) && typeof value.binding === "string"
 }
 
 function configuredCloudflareArtifacts(wranglerConfig: unknown): ConfiguredCloudflareArtifact[] {
-  if (!isRecord(wranglerConfig) || !Array.isArray(wranglerConfig.artifacts)) return []
+  if (!isNonNullObject(wranglerConfig) || !Array.isArray(wranglerConfig.artifacts)) return []
   return wranglerConfig.artifacts.filter(hasCloudflareArtifactBinding)
 }
 
@@ -456,12 +456,12 @@ async function collectPluginWorkspaceContributions(plugins: readonly unknown[] |
   return await collectWorkspaceContributions(plugins, { plugins, projectRoot: roots.projectRoot, root: roots.viteRoot, serverDirs })
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isNonNullObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
 }
 
 function isWorkspaceRegistry(value: unknown): value is Record<string, () => Promise<{ default?: unknown }>> {
-  return isRecord(value) && Object.values(value).every(item => typeof item === "function")
+  return isNonNullObject(value) && Object.values(value).every(item => typeof item === "function")
 }
 
 function workspaceDefinitionLoaderAliases(aliases: AliasOptions): Record<string, string> {
@@ -600,7 +600,7 @@ async function handleWorkspaceDevRequest(server: ViteDevServer, req: IncomingMes
   catch {
     return new Response("Malformed Workspace Dev payload.", { status: 400 })
   }
-  const command = isRecord(body) && isRecord(body.workspaceCommand) ? body.workspaceCommand : undefined
+  const command = isNonNullObject(body) && isNonNullObject(body.workspaceCommand) ? body.workspaceCommand : undefined
   if (!command || typeof command.workspace !== "string" || typeof command.command !== "string") {
     return new Response("Missing Workspace Dev command.", { status: 400 })
   }
@@ -632,7 +632,7 @@ async function handleWorkspaceDevRequest(server: ViteDevServer, req: IncomingMes
     ...(args ? { args } : {}),
     command: command.command,
     host,
-    ...(isRecord(definition) ? { definition: normalizeWorkspaceDefinition(command.workspace, definition as never) } : {}),
+    ...(isNonNullObject(definition) ? { definition: normalizeWorkspaceDefinition(command.workspace, definition as never) } : {}),
     ...(paths?.length ? { paths } : {}),
     ...(timeout ? { timeout } : {}),
     workspace: command.workspace,
@@ -648,7 +648,7 @@ async function handleWorkspaceDevRequest(server: ViteDevServer, req: IncomingMes
 
 function hasNitroPlugin(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(hasNitroPlugin)
-  return isRecord(value) && typeof value.name === "string" && value.name.startsWith("nitro:")
+  return isNonNullObject(value) && typeof value.name === "string" && value.name.startsWith("nitro:")
 }
 
 function hasNitroConfig(config: UserConfig): boolean {
@@ -671,7 +671,7 @@ function shouldInstallNitroWorkspacePlugin(
 }
 
 function mergeNitroWorkspaceConfig(value: unknown, root: string, dev: boolean): NitroConfig {
-  const nitro: NitroConfig = isRecord(value) ? { ...value } : {}
+  const nitro: NitroConfig = isNonNullObject(value) ? { ...value } : {}
   const kit = createNitroServerKit(nitro)
   // Nitro resolves a relative plugin from its own rootDir, which is not the project root when `projectRoot` is set.
   const pluginFile = resolve(root, generatedNitroWorkspacePlugin)
@@ -719,7 +719,7 @@ function configureCloudflareNitroRuntime(nitro: NitroConfig): void {
   nitro.cloudflare ??= {}
   nitro.cloudflare.wrangler ??= {}
   nitro.cloudflare.nodeCompat = true
-  const rollupConfig = isRecord(nitro.rollupConfig) ? { ...nitro.rollupConfig } : {}
+  const rollupConfig = isNonNullObject(nitro.rollupConfig) ? { ...nitro.rollupConfig } : {}
   nitro.rollupConfig = { ...rollupConfig, external: mergeNitroExternal(rollupConfig.external, "cloudflare:workers") }
 }
 
@@ -740,7 +740,7 @@ function renderRuntimeValue(value: unknown, depth = 0): string {
     const closingIndent = "  ".repeat(depth)
     return `[\n${value.map(item => `${indent}${renderRuntimeValue(item, depth + 1)}`).join(",\n")}\n${closingIndent}]`
   }
-  if (isRecord(value)) {
+  if (isNonNullObject(value)) {
     const entries = Object.entries(value).filter(([, entry]) => entry !== undefined)
     if (!entries.length) return "{}"
     const indent = "  ".repeat(depth + 1)

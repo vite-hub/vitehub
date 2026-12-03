@@ -16,7 +16,7 @@ const manifest = v.object({ packageManager: v.optional(v.string()) });
 const systemError = v.object({ errno: v.pipe(v.number(), v.integer(), v.maxValue(-1)) });
 const exists = async (path: string) => await access(path).then(() => true, () => false);
 const isSystemError = (error: unknown) => v.safeParse(systemError, error).success;
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+const isNonNullObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
 /** What kind of failure a frozen install had. */
 export type GitHubWorkspaceInstallFailureKind = "capacity" | "prerequisite" | "input" | "command" | "filesystem";
@@ -48,9 +48,9 @@ export function isGitHubLockfileDefect(error: unknown): boolean {
   const collect = (value: unknown): void => {
     if (value === null || value === undefined || seen.has(value)) return;
     if (typeof value === "object" || typeof value === "function") seen.add(value);
-    parts.push(value instanceof Error ? value.message : isRecord(value) && typeof value.message === "string" ? value.message : String(value));
+    parts.push(value instanceof Error ? value.message : isNonNullObject(value) && typeof value.message === "string" ? value.message : String(value));
     if (value instanceof Error) collect(value.cause);
-    if (isRecord(value)) {
+    if (isNonNullObject(value)) {
       collect(value.cause);
       collect(value.stderr);
     }
@@ -370,9 +370,9 @@ export async function readGitHubDependencyStatus(target: string): Promise<GitHub
   try { fingerprint = await validateGitHubInstallInputs(target, undefined, inputs); }
   catch (error) { return { current: false, changedInputs: [], reason: error instanceof Error ? error.message : String(error) }; }
   const record: unknown = await readFile(join(target, ".git", "vitehub-install.json"), "utf8").then(JSON.parse, () => ({}));
-  const installed = isRecord(record) ? record : {};
+  const installed = isNonNullObject(record) ? record : {};
   if (installed.status === "installed" && installed.fingerprint === fingerprint) return { current: true, changedInputs: [] };
-  const previous = isRecord(installed.inputs) ? installed.inputs : {};
+  const previous = isNonNullObject(installed.inputs) ? installed.inputs : {};
   const changedInputs = [...new Set([...Object.keys(previous), ...Object.keys(inputs)])].filter(path => previous[path] !== inputs[path]).sort();
   const reason = installed.status === "failed" && typeof installed.reason === "string"
     ? installed.reason

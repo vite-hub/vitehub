@@ -59,13 +59,13 @@ function validateD1HttpUrl(value: string, name: string) {
 }
 
 function isD1HttpPayload(value: unknown): value is D1HttpPayload {
-  if (!isRecord(value)) return false
+  if (!hasObjectTag(value)) return false
   const result = "result" in value ? value.result : undefined
   return result === undefined
-    || (Array.isArray(result) && result.every(item => isRecord(item)))
+    || (Array.isArray(result) && result.every(item => hasObjectTag(item)))
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function hasObjectTag(value: unknown): value is Record<string, unknown> {
   return Object.prototype.toString.call(value) === "[object Object]"
 }
 
@@ -157,7 +157,7 @@ export function createCloudflareD1HttpDb<TSchema extends Record<string, unknown>
         throw cloudflareD1HttpError(response, `query ${index + 1}`, result, payload)
       }
       if (query.method === "run" && result.results === undefined) return []
-      if (!isRecord(result.results)) throw cloudflareD1HttpError(response, `query ${index + 1}`, result, payload)
+      if (!hasObjectTag(result.results)) throw cloudflareD1HttpError(response, `query ${index + 1}`, result, payload)
       if (!("rows" in result.results) || result.results.rows === undefined) {
         if (query.method === "run") return []
         throw cloudflareD1HttpError(response, `query ${index + 1}`, result, payload)

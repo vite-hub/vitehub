@@ -51,18 +51,18 @@ export interface ValidationOptions<TValue = unknown> {
   onError?: (context: ValidationErrorContext<TValue>) => unknown
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
+function isNonNullObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object'
 }
 
 function hasStandardValidator<TInput, TOutput>(
   value: unknown,
 ): value is StandardSchemaValidator<TInput, TOutput> {
-  if (!isObject(value))
+  if (!isNonNullObject(value))
     return false
 
   const standard = value['~standard']
-  return Object.hasOwn(value, '~standard') && isObject(standard) && typeof standard.validate === 'function'
+  return Object.hasOwn(value, '~standard') && isNonNullObject(standard) && typeof standard.validate === 'function'
 }
 
 function isErrorWithHttpMetadata(error: unknown): error is Error & ValidationErrorLike {
@@ -73,20 +73,20 @@ function isErrorWithHttpMetadata(error: unknown): error is Error & ValidationErr
 }
 
 function readIssues(value: unknown): readonly ValidationIssue[] | undefined {
-  if (!isObject(value))
+  if (!isNonNullObject(value))
     return undefined
 
   if (Array.isArray(value.issues))
     return value.issues as readonly ValidationIssue[]
 
-  if (isObject(value.data) && Array.isArray(value.data.issues))
+  if (isNonNullObject(value.data) && Array.isArray(value.data.issues))
     return value.data.issues as readonly ValidationIssue[]
 
   return undefined
 }
 
 function readStatusCode(value: unknown): number {
-  if (!isObject(value))
+  if (!isNonNullObject(value))
     return 400
 
   if (typeof value.statusCode === 'number')
@@ -98,7 +98,7 @@ function readStatusCode(value: unknown): number {
 }
 
 function readStatusText(value: unknown): string {
-  if (!isObject(value))
+  if (!isNonNullObject(value))
     return VALIDATION_FAILED
 
   if (typeof value.statusMessage === 'string' && value.statusMessage)
@@ -112,14 +112,14 @@ function readStatusText(value: unknown): string {
 function readMessage(value: unknown): string {
   if (value instanceof Error)
     return value.message || VALIDATION_FAILED
-  if (isObject(value) && typeof value.message === 'string' && value.message)
+  if (isNonNullObject(value) && typeof value.message === 'string' && value.message)
     return value.message
 
   return VALIDATION_FAILED
 }
 
 function readData(value: unknown, issues: readonly ValidationIssue[] | undefined): ValidationErrorData {
-  const base = isObject(value) && isObject(value.data) ? { ...value.data } : {}
+  const base = isNonNullObject(value) && isNonNullObject(value.data) ? { ...value.data } : {}
   const message = value instanceof Error
     ? VALIDATION_FAILED
     : (typeof base.message === 'string' && base.message) || readMessage(value)

@@ -29,7 +29,7 @@ export interface MigrationEntry {
   when: number
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function hasObjectTag(value: unknown): value is Record<string, unknown> {
   return Object.prototype.toString.call(value) === "[object Object]"
 }
 
@@ -76,11 +76,11 @@ function readSnapshotTables(migrationsDir: string, tag: string): { columns: Tabl
   catch {
     return
   }
-  if (!isRecord(snapshot) || !Array.isArray(snapshot.ddl)) return
+  if (!hasObjectTag(snapshot) || !Array.isArray(snapshot.ddl)) return
   const tables = new Map<string, string[]>()
   const references = new Map<string, ReferencingKey[]>()
   for (const entity of snapshot.ddl) {
-    if (!isRecord(entity) || typeof entity.name !== "string") continue
+    if (!hasObjectTag(entity) || typeof entity.name !== "string") continue
     if (entity.entityType === "tables" && !tables.has(entity.name.toLowerCase())) tables.set(entity.name.toLowerCase(), [])
     if (entity.entityType === "columns" && typeof entity.table === "string") {
       const columns = tables.get(entity.table.toLowerCase()) ?? []

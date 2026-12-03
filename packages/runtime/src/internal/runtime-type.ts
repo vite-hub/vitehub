@@ -1,5 +1,6 @@
 import { invariantError } from "@vite-hub/internal/invariant"
 import { runtimeErrorDiagnostics } from "../error-diagnostics.ts"
+import { isPlainRecord } from "@vite-hub/internal/object"
 
 export { runtimeErrorDiagnostics }
 type RuntimeTypeMap = {
@@ -41,11 +42,6 @@ export function asUnknownBoundary(value: unknown): unknown {
 
 export function isRuntimeObject(value: unknown): value is object {
   return value !== null && Object(value) === value
-}
-
-function isPlainRecord(value: object): boolean {
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
 }
 
 function captureResponseChecks() {

@@ -15,6 +15,7 @@ import type { ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { SetupAddArgs, SetupAddPlan, SetupAddPlanned } from "./add.ts"
 import type { SetupCatalog } from "./catalog.ts"
 import type { PlannedRemove, SetupRemoveArgs, SetupRemovePlan } from "./remove.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 /**
  * Runs the package manager with an argument array and no shell. `onOutput` gets its stdout and stderr as they arrive.
@@ -95,10 +96,6 @@ function invalid(message: string): Error {
   return cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] ${message}` })
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value)
-}
-
 function readStrings(value: unknown, field: string): string[] {
   if (value === undefined) return []
   if (!Array.isArray(value) || !value.every(item => typeof item === "string")) throw invalid(`\`${field}\` must be a list of strings.`)
@@ -112,7 +109,7 @@ function readFlag(value: unknown, field: string): boolean | undefined {
 
 /** The CLI arguments of a request. Every value goes inline after `=`, so no value can become another flag. */
 export function setupRequestArgs(request: unknown): { action: "add" | "remove", argv: string[] } {
-  if (!isObject(request)) throw invalid("The request must be a JSON object.")
+  if (!isRecord(request)) throw invalid("The request must be a JSON object.")
   const action = request.action
   if (action !== "add" && action !== "remove") throw invalid("`action` must be \"add\" or \"remove\".")
   const allowed = action === "add" ? ["action", "features", "options", "name", "install"] : ["action", "features", "force", "keepFiles", "uninstall"]

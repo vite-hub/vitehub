@@ -33,29 +33,29 @@ interface RateLimitRequestScope {
   headers: RateLimitRequest["headers"]
 }
 
-function isObject(value: unknown): value is object {
+function isNonNullObject(value: unknown): value is object {
   return value !== null && typeof value === "object"
 }
 
 function isWebRequest(value: unknown): value is Request {
   if (value instanceof Request) return true
-  if (!isObject(value)) return false
+  if (!isNonNullObject(value)) return false
   const headers: unknown = Reflect.get(value, "headers")
   return typeof Reflect.get(value, "url") === "string"
     && typeof Reflect.get(value, "method") === "string"
-    && isObject(headers)
+    && isNonNullObject(headers)
     && typeof Reflect.get(headers, "get") === "function"
 }
 
 function isRequestEvent(input: RateLimitRequestEvent): input is ViteHubContext {
   if ("~standard" in input) {
     const standard: unknown = input["~standard"]
-    return isObject(standard)
+    return isNonNullObject(standard)
       && typeof Reflect.get(standard, "vendor") === "string"
       && isWebRequest(Reflect.get(standard, "req"))
-      && isObject(Reflect.get(standard, "res"))
+      && isNonNullObject(Reflect.get(standard, "res"))
   }
-  return Object.hasOwn(input, "req") && isWebRequest(Reflect.get(input, "req")) && isObject(Reflect.get(input, "res"))
+  return Object.hasOwn(input, "req") && isWebRequest(Reflect.get(input, "req")) && isNonNullObject(Reflect.get(input, "res"))
 }
 
 function getRequestScope(input: RateLimitRequestEvent): RateLimitRequestScope {

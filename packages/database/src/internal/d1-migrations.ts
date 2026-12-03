@@ -61,7 +61,7 @@ export function readD1MigrationNames(migrationsDir: string): Record<string, stri
     // For example the markers of a merge conflict.
     throw databaseErrorDiagnostics.DATABASE_D1_MIGRATION_INVALID({ problem: `${file} is not valid JSON. Fix the JSON. ${shape}` })
   }
-  const valid = isRecord(value) && !Array.isArray(value) && Object.values(value).every(name => typeof name === "string" && name.endsWith(".sql"))
+  const valid = hasObjectTag(value) && !Array.isArray(value) && Object.values(value).every(name => typeof name === "string" && name.endsWith(".sql"))
   if (!valid) throw databaseErrorDiagnostics.DATABASE_D1_MIGRATION_INVALID({ problem: shape })
   return value as Record<string, string>
 }
@@ -127,9 +127,9 @@ function readLegacyJournal(migrationsDir: string) {
   const file = join(migrationsDir, "meta", "_journal.json")
   if (!existsSync(file)) return []
   const journal: unknown = JSON.parse(readFileSync(file, "utf8"))
-  if (!isRecord(journal) || !Array.isArray(journal.entries)) throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ problem: `Invalid migration journal: ${file}.` })
+  if (!hasObjectTag(journal) || !Array.isArray(journal.entries)) throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ problem: `Invalid migration journal: ${file}.` })
   return journal.entries.map((entry: unknown) => {
-    if (!isRecord(entry) || typeof entry.tag !== "string" || typeof entry.when !== "number" || !Number.isSafeInteger(entry.when) || entry.when < 0 || entry.when >= Date.UTC(10000, 0, 1)) {
+    if (!hasObjectTag(entry) || typeof entry.tag !== "string" || typeof entry.when !== "number" || !Number.isSafeInteger(entry.when) || entry.when < 0 || entry.when >= Date.UTC(10000, 0, 1)) {
       throw databaseErrorDiagnostics.DATABASE_MIGRATION_CONVERSION_FAILED({ problem: `Invalid migration journal entry: ${file}.` })
     }
     return { tag: entry.tag, when: entry.when }
@@ -213,6 +213,6 @@ export async function applyD1Migrations(
   await applyD1MigrationFiles(query, ledger, batches, onApplied, onAdopted)
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function hasObjectTag(value: unknown): value is Record<string, unknown> {
   return Object.prototype.toString.call(value) === "[object Object]"
 }

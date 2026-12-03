@@ -37,7 +37,7 @@ async function loadAdvocaat(): Promise<Advocaat> {
   }
 }
 
-function isObject(value: unknown): value is Record<PropertyKey, unknown> {
+function isNonNullObject(value: unknown): value is Record<PropertyKey, unknown> {
   return typeof value === "object" && value !== null
 }
 
@@ -83,7 +83,7 @@ function validateQuestionCriteria(name: string, question: AskQuestion): void {
     throw gatewayDiagnostics.GATEWAYS_R0007({ message: `[vitehub] Jev question "${name}" threshold must be a finite number between 0 and 1.` })
   }
   if (question.type === "choice" || question.type === "switch") {
-    const count = isObject(question.criteria) && !Array.isArray(question.criteria)
+    const count = isNonNullObject(question.criteria) && !Array.isArray(question.criteria)
       ? Object.keys(question.criteria).length
       : 0
     if (count < 2 || count > 255) {
@@ -99,9 +99,9 @@ function validateQuestionCriteria(name: string, question: AskQuestion): void {
 }
 
 export function hasValidChoiceAnswer<T extends AskChoiceCriteria>(question: AskChoiceQuestion<T>, answer: unknown): answer is Record<string, unknown> {
-  if (!isObject(answer) || answer.type !== "choice" || typeof answer.choice !== "string" || !isObject(answer.probabilities)) return false
+  if (!isNonNullObject(answer) || answer.type !== "choice" || typeof answer.choice !== "string" || !isNonNullObject(answer.probabilities)) return false
   if (typeof answer.confidence !== "number" || !Number.isFinite(answer.confidence) || answer.confidence < 0 || answer.confidence > 1) return false
-  if (!isObject(question.criteria) || !Object.hasOwn(question.criteria, answer.choice)) return false
+  if (!isNonNullObject(question.criteria) || !Object.hasOwn(question.criteria, answer.choice)) return false
   const probabilities = answer.probabilities
   const labels = Object.keys(question.criteria)
   const probabilityLabels = Object.keys(probabilities)
@@ -153,7 +153,7 @@ function jevResponseMetadata(body: { model?: unknown, usage?: unknown }): Omit<J
   const { model, usage } = body
   return {
     ...(typeof model === "string" && model ? { model } : {}),
-    ...(isObject(usage)
+    ...(isNonNullObject(usage)
       ? { usage: { inputTokens: finiteNumber(usage.input_tokens), outputTokens: finiteNumber(usage.output_tokens) } }
       : {}),
   }
@@ -163,11 +163,11 @@ const retryableJevStatuses = new Set([408, 429, 500, 502, 503, 504])
 const jevAttempts = 3
 
 function errorStatus(error: unknown): number | undefined {
-  return isObject(error) && Number.isInteger(error.status) ? Number(error.status) : undefined
+  return isNonNullObject(error) && Number.isInteger(error.status) ? Number(error.status) : undefined
 }
 
 function errorRequestId(error: unknown): string | undefined {
-  return isObject(error) && typeof error.requestId === "string" && error.requestId ? error.requestId : undefined
+  return isNonNullObject(error) && typeof error.requestId === "string" && error.requestId ? error.requestId : undefined
 }
 
 function waitForRetry(attempt: number, signal?: AbortSignal): Promise<void> {
@@ -204,7 +204,7 @@ async function requestJevWithRetry(
         return [Object.assign(gatewayDiagnostics.GATEWAYS_R0008({ provider, status, env: options.keyEnv, option: options.keyOption, cause: error }), { ...details, providerStatus: status, status: 503 } as const), undefined]
       }
       const transient = status === undefined
-        ? error instanceof TypeError && isObject(error) && "cause" in error
+        ? error instanceof TypeError && isNonNullObject(error) && "cause" in error
         : retryableJevStatuses.has(status)
       if (!transient) throw error
       if (attempt + 1 >= jevAttempts) {
@@ -231,7 +231,7 @@ function jevUsageRecord(provider: string, response: JevResponse): AiGatewayUsage
 }
 
 function jevAnswerValue(answer: unknown): unknown {
-  if (!isObject(answer)) return answer
+  if (!isNonNullObject(answer)) return answer
   if (answer.type === "choice") return answer.choice
   if (answer.type === "score") return answer.score
   if (answer.type === "chance") return answer.chance
@@ -287,8 +287,8 @@ async function observeJevBatch(
       settled.add(name)
       if (!observe) return
       const value = jevAnswerValue(answer)
-      const confidence = isObject(answer) ? finiteNumber(answer.confidence) : undefined
-      const probabilities = isObject(answer) && isObject(answer.probabilities) ? { ...answer.probabilities } : undefined
+      const confidence = isNonNullObject(answer) ? finiteNumber(answer.confidence) : undefined
+      const probabilities = isNonNullObject(answer) && isNonNullObject(answer.probabilities) ? { ...answer.probabilities } : undefined
       await emit({
         attributes: {
           ...questionAttributes(name),
@@ -307,7 +307,7 @@ async function observeJevBatch(
     async failed(error: unknown) {
       if (!observe) return
       const message = error instanceof Error ? error.message : String(error)
-      const status = isObject(error) && Number.isInteger(error.providerStatus) ? error.providerStatus : errorStatus(error)
+      const status = isNonNullObject(error) && Number.isInteger(error.providerStatus) ? error.providerStatus : errorStatus(error)
       const requestId = errorRequestId(error)
       for (const name of names) {
         if (settled.has(name)) continue
@@ -397,11 +397,11 @@ function jevQuestionBatches(state: AdvocaatEntry, wire: Record<string, AdvocaatQ
 
 /** Runs independent keyed questions in bounded Jev requests; empty questions require no credentials or API call. */
 export async function askJev<const Q extends AskQuestions>(context: JevRequestContext, state: unknown, questions: Q): Promise<AiGatewayAskResult<Q>> {
-  if (!isObject(questions) || Array.isArray(questions)) {
+  if (!isNonNullObject(questions) || Array.isArray(questions)) {
     throw gatewayDiagnostics.GATEWAYS_R0007({ message: "[vitehub] Jev questions must be an object of questions built with ask." })
   }
   const wire = Object.fromEntries(Object.entries(questions).map(([name, question]) => {
-    if (!isObject(question)) throw invalidQuestion(name)
+    if (!isNonNullObject(question)) throw invalidQuestion(name)
     return [name, toAdvocaatQuestion(name, question)]
   }))
   if (!Object.keys(wire).length) {
@@ -433,7 +433,7 @@ export async function askJev<const Q extends AskQuestions>(context: JevRequestCo
         if (question.type === "choice" && !hasValidChoiceAnswer(question, answer)) {
           throw gatewayDiagnostics.GATEWAYS_JEV_RESPONSE_INVALID({ name, problem: "choice" })
         }
-        const scoreAnswer: Record<string, unknown> | undefined = isObject(answer) && answer.type === "score" ? answer : undefined
+        const scoreAnswer: Record<string, unknown> | undefined = isNonNullObject(answer) && answer.type === "score" ? answer : undefined
         output[name] = question?.type === "score" && scoreAnswer
           ? { ...scoreAnswer, legend: Object.fromEntries(question.criteria.map((level, index) => [String(index), level])) }
           : answer

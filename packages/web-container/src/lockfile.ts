@@ -12,12 +12,12 @@ export function withoutAliases(dependencies: Record<string, string> = {}): Recor
 /** The aliases that the root of a lockfile depends on: optional dependencies, or regular ones in an older lockfile. */
 export function lockedAliases(lockfile: string): Record<string, string> {
   const lock: unknown = JSON.parse(lockfile)
-  const root = isObject(lock) && isObject(lock.packages) && isObject(lock.packages[""]) ? lock.packages[""] : {}
-  const entries = [root.dependencies, root.optionalDependencies].flatMap(field => isObject(field) ? Object.entries(field) : [])
+  const root = isNonNullObject(lock) && isNonNullObject(lock.packages) && isNonNullObject(lock.packages[""]) ? lock.packages[""] : {}
+  const entries = [root.dependencies, root.optionalDependencies].flatMap(field => isNonNullObject(field) ? Object.entries(field) : [])
   return Object.fromEntries(entries.filter((entry): entry is [string, string] => entry[0].startsWith(aliasPrefix) && typeof entry[1] === "string"))
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
+function isNonNullObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object"
 }
 
@@ -41,8 +41,8 @@ export function withoutTarballIntegrity(lockfile: string): string {
 /** The `file:` paths that the lockfile installs, such as `tarballs/vite-hub-forge-0.1.0.tgz`, relative to the app. */
 export function lockedFiles(lockfile: string): string[] {
   const lock: unknown = JSON.parse(lockfile)
-  const packages = isObject(lock) && isObject(lock.packages) ? Object.values(lock.packages) : []
-  return packages.flatMap(entry => isObject(entry) && typeof entry.resolved === "string" && entry.resolved.startsWith("file:") ? [entry.resolved.slice("file:".length)] : [])
+  const packages = isNonNullObject(lock) && isNonNullObject(lock.packages) ? Object.values(lock.packages) : []
+  return packages.flatMap(entry => isNonNullObject(entry) && typeof entry.resolved === "string" && entry.resolved.startsWith("file:") ? [entry.resolved.slice("file:".length)] : [])
 }
 
 /**

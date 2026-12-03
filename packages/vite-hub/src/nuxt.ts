@@ -26,7 +26,7 @@ import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { nitroCacheBypass } from "@vite-hub/internal/build/nitro-cache-bypass"
 import { hostFromNitroPreset, normalizeNitroPreset, resolveBuildHost, resolveDeploymentPlan } from "@vite-hub/internal/deployment"
 import { cloudflareExportConditions } from "./deployment.ts"
-import { isPlainObject as isRecord } from "@vite-hub/internal/object"
+import { isPlainObject as isRecord, isPlainRecord } from "@vite-hub/internal/object"
 import { nuxtPageRoutes } from "@vite-hub/bundle/vite"
 import { createEnvImportAliases } from "@vite-hub/env/vite"
 import { mergeGeneratedSourceNitroConfig, type GeneratedSourceHandler } from "@vite-hub/source/vite"
@@ -939,19 +939,13 @@ function assertSupportedNuxt(nuxt: NuxtLike): void {
   })
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null) return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
-}
-
 /** Merges `inline` into `config` one leaf at a time. The inline value wins; arrays and other values are replaced. */
 function mergeOptionLeaves(inline: Record<string, unknown>, config: Record<string, unknown>): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...config }
   for (const [key, value] of Object.entries(inline)) {
     if (value === undefined) continue
     const current = merged[key]
-    merged[key] = isPlainObject(value) && isPlainObject(current) ? mergeOptionLeaves(value, current) : value
+    merged[key] = isPlainRecord(value) && isPlainRecord(current) ? mergeOptionLeaves(value, current) : value
   }
   return merged
 }
@@ -962,9 +956,9 @@ function mergeOptionLeaves(inline: Record<string, unknown>, config: Record<strin
  * options object that the other form gives. Deeper `true` values, such as Env values, replace like any other leaf.
  */
 function mergeNuxtModuleOptions(inline: unknown, config: unknown): Record<string, unknown> {
-  const configured = isPlainObject(config) ? config : {}
-  if (!isPlainObject(inline)) return { ...configured }
-  const features = Object.fromEntries(Object.entries(inline).filter(([key, value]) => !(value === true && supportsViteHubOptionTrueWithObject(key) && isPlainObject(configured[key]))))
+  const configured = isPlainRecord(config) ? config : {}
+  if (!isPlainRecord(inline)) return { ...configured }
+  const features = Object.fromEntries(Object.entries(inline).filter(([key, value]) => !(value === true && supportsViteHubOptionTrueWithObject(key) && isPlainRecord(configured[key]))))
   return mergeOptionLeaves(features, configured)
 }
 

@@ -171,13 +171,13 @@ function resolveSchedulePluginRoots(root: string, options: Pick<ScheduleOptions,
   return { projectRoot: resolvedProjectRoot, viteRoot: resolvedViteRoot }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isNonNullObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
 }
 
 function resolveProcessRuntimeOptions(value: unknown): ScheduleProcessRuntimeOptions | undefined {
   if (value === undefined) return
-  if (!isRecord(value) || value.driver !== "process") {
+  if (!isNonNullObject(value) || value.driver !== "process") {
     throw scheduleErrorDiagnostics.SCHEDULE_B0001({ message: "Schedule Process Runtime driver must be \"process\"." })
   }
   if (value.prefix !== undefined && typeof value.prefix !== "string") {
@@ -222,7 +222,7 @@ function resolveScheduleRetention(value: unknown, processRuntime: ScheduleProces
 const databaseVitePluginName = "@vite-hub/database/vite"
 
 function hasVitePlugin(plugins: readonly unknown[] | undefined, name: string): boolean {
-  return (plugins ?? []).some(plugin => Array.isArray(plugin) ? hasVitePlugin(plugin, name) : isRecord(plugin) && plugin.name === name)
+  return (plugins ?? []).some(plugin => Array.isArray(plugin) ? hasVitePlugin(plugin, name) : isNonNullObject(plugin) && plugin.name === name)
 }
 
 function resolveCronOverrides(
@@ -231,7 +231,7 @@ function resolveCronOverrides(
   options: Pick<ScheduleOptions, "providerOutput" | "runtime">,
 ): ScheduleCronOverrides | undefined {
   if (value === undefined) return
-  if (!isRecord(value) || Array.isArray(value)) {
+  if (!isNonNullObject(value) || Array.isArray(value)) {
     throw scheduleErrorDiagnostics.SCHEDULE_B0008({ message: "Schedule `cron` must map Schedule names to cron strings, such as `{ cleanup: \"0 0 * * *\" }`." })
   }
   const names = definitions && new Set(definitions.map(definition => definition.name))
@@ -262,15 +262,15 @@ function moduleImportSpecifier(fromFile: string, targetFile: string): string {
 }
 
 function cloneNitroConfig(value: unknown): NitroConfig {
-  const nitro = isRecord(value) ? { ...value } : {}
+  const nitro = isNonNullObject(value) ? { ...value } : {}
   if (Array.isArray(nitro.plugins)) {
     nitro.plugins = [...nitro.plugins]
   }
-  if (isRecord(nitro.cloudflare)) {
+  if (isNonNullObject(nitro.cloudflare)) {
     const cloudflare = { ...nitro.cloudflare }
-    if (isRecord(cloudflare.wrangler)) {
+    if (isNonNullObject(cloudflare.wrangler)) {
       const wrangler = { ...cloudflare.wrangler }
-      if (isRecord(wrangler.triggers)) {
+      if (isNonNullObject(wrangler.triggers)) {
         const triggers = { ...wrangler.triggers }
         if (Array.isArray(triggers.crons)) {
           triggers.crons = triggers.crons.filter((cron): cron is string => typeof cron === "string")
@@ -309,7 +309,7 @@ function mergeNitroScheduleConfig(value: unknown, options: { crons: string[], mo
   configured.cloudflare ||= {}
   configured.cloudflare.wrangler ||= {}
   const wrangler = configured.cloudflare.wrangler
-  const existingTriggers = isRecord(wrangler.triggers) ? wrangler.triggers : {}
+  const existingTriggers = isNonNullObject(wrangler.triggers) ? wrangler.triggers : {}
   const existingCrons = Array.isArray(existingTriggers.crons)
     ? existingTriggers.crons.filter((cron): cron is string => typeof cron === "string")
     : []
@@ -326,11 +326,11 @@ function mergeNitroVercelCrons(
   crons: Map<string, string>,
 ): NitroConfig {
   const nitro = cloneNitroConfig(value)
-  const vercel = isRecord(nitro.vercel) ? { ...nitro.vercel } : {}
-  const config = isRecord(vercel.config) ? { ...vercel.config } : {}
+  const vercel = isNonNullObject(nitro.vercel) ? { ...nitro.vercel } : {}
+  const config = isNonNullObject(vercel.config) ? { ...vercel.config } : {}
   const generatedPaths = new Set(definitions.map(definition => getVercelSchedulePath(definition.name)))
   const existing = Array.isArray(config.crons)
-    ? config.crons.filter(cron => isRecord(cron) && typeof cron.path === "string" && !generatedPaths.has(cron.path))
+    ? config.crons.filter(cron => isNonNullObject(cron) && typeof cron.path === "string" && !generatedPaths.has(cron.path))
     : []
   config.crons = [
     ...existing,
@@ -860,7 +860,7 @@ function shouldEmitStandaloneProviderOutput(definitions: DiscoveredScheduleDefin
 }
 
 function readNitroPreset(nitro: unknown): string {
-  return isRecord(nitro) && typeof nitro.preset === "string"
+  return isNonNullObject(nitro) && typeof nitro.preset === "string"
     ? nitro.preset
     : process.env.NITRO_PRESET || process.env.SERVER_PRESET || process.env.VITEHUB_HOST || ""
 }

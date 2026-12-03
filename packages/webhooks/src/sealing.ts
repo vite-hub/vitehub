@@ -15,7 +15,7 @@ export function serverEnv(): Record<string, unknown> {
   return { ...(typeof process === "object" && process?.env ? process.env : {}), ...getActiveCloudflareEnv(), ...getViteHubTestMode()?.env }
 }
 
-export function readString(env: Record<string, unknown>, name: string): string | undefined {
+export function readTrimmedString(env: Record<string, unknown>, name: string): string | undefined {
   const value = env[name]
   return typeof value === "string" && value.trim() ? value.trim() : undefined
 }
@@ -35,7 +35,7 @@ function testKey(): string | undefined {
 }
 
 async function endpointKey(developmentKey: string | undefined): Promise<[KeyError, undefined] | [undefined, SealKey]> {
-  const value = readString(serverEnv(), webhooksKeyVariable) ?? testKey() ?? developmentKey
+  const value = readTrimmedString(serverEnv(), webhooksKeyVariable) ?? testKey() ?? developmentKey
   if (!value) return [webhooksErrors.WEBHOOKS_KEY_UNSET(), undefined]
   if (cached?.value !== value) {
     const raw = decodeViteHubBase64Key(value)

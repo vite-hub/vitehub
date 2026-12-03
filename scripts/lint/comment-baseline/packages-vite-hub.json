@@ -249,7 +249,6 @@
   "packages/vite-hub/src/skills/operations.ts": 3,
   "packages/vite-hub/src/skills/runtime.ts": 3,
   "packages/vite-hub/src/stale-chunk-reload.ts": 1,
-  "packages/vite-hub/src/standard-context-vite.ts": 1,
   "packages/vite-hub/src/storage-config.ts": 1,
   "packages/vite-hub/src/systemd.ts": 7,
   "packages/vite-hub/src/task/operations.ts": 4,
