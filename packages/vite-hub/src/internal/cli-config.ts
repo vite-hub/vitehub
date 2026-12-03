@@ -18,7 +18,7 @@ type ResolveViteConfig = (
   inlineConfig: InlineConfig,
   command: ConfigEnv["command"],
   mode: string,
-) => Promise<Pick<ResolvedConfig, "plugins" | "root">>
+) => Promise<Pick<ResolvedConfig, "plugins" | "root"> & Partial<Pick<ResolvedConfig, "configFileDependencies">>>
 
 type LoadNuxt = (options: {
   cwd: string
@@ -30,6 +30,7 @@ type LoadNuxt = (options: {
 }) => Promise<{
   close?: () => Promise<void> | void
   options: {
+    _layers?: readonly { config: { rootDir?: string } }[]
     rootDir?: string
     vite?: InlineConfig
   }
@@ -53,7 +54,7 @@ async function defaultResolveViteConfig(
   inlineConfig: InlineConfig,
   command: ConfigEnv["command"],
   mode: string,
-): Promise<Pick<ResolvedConfig, "plugins" | "root">> {
+): Promise<Pick<ResolvedConfig, "configFileDependencies" | "plugins" | "root">> {
   const { resolveConfig } = await import("vite").catch((error: unknown) => rethrowCliViteImportError(error, import.meta.filename))
   const nitro = createCliDiscoveryNitroCloser()
   try {
@@ -78,16 +79,14 @@ export async function loadViteHubCliConfig(
     prepareNuxtTypes?: boolean
     nodeTest?: boolean
   } = {},
-): Promise<Pick<ResolvedConfig, "plugins" | "root"> & { vitehubConfigResolved: true }> {
+): Promise<Pick<ResolvedConfig, "plugins" | "root"> & { inputs: string[], vitehubConfigResolved: true }> {
   const resolvedMode = mode ?? (command === "build" ? "production" : "development")
   const markers = dependencies.nodeTest ? { vitehubCliDiscovery: true, vitehubNodeTest: true } as const : { vitehubCliDiscovery: true } as const
   const resolveViteConfig = dependencies.resolveViteConfig ?? defaultResolveViteConfig
   if (!hasConfig(rootDir, "nuxt")) {
-    return {
-      // SAFETY: vitehubCliDiscovery is an internal marker consumed by ViteHub's plugin before Vite reads the config.
-      ...await resolveViteConfig({ root: rootDir, ...markers } as InlineConfig, command, resolvedMode),
-      vitehubConfigResolved: true,
-    }
+    // SAFETY: vitehubCliDiscovery is an internal marker consumed by ViteHub's plugin before Vite reads the config.
+    const config = await resolveViteConfig({ root: rootDir, ...markers } as InlineConfig, command, resolvedMode)
+    return { ...config, inputs: config.configFileDependencies ?? [], vitehubConfigResolved: true }
   }
 
   const loadNuxt = dependencies.loadNuxt ?? (await resolveNuxtKit(rootDir)).loadNuxt
@@ -116,16 +115,15 @@ export async function loadViteHubCliConfig(
     if (dependencies.prepareNuxtTypes) await (await resolveNuxtKit(rootDir)).writeTypes(nuxt)
     const nuxtRoot = nuxt.options.rootDir || rootDir
     const viteRoot = resolve(nuxtRoot, typeof nuxt.options.vite?.root === "string" ? nuxt.options.vite.root : nuxtRoot)
-    return {
-      // SAFETY: vitehubCliDiscovery is an internal marker consumed by ViteHub's plugin before Vite reads the config.
-      ...await resolveViteConfig({
-        ...nuxt.options.vite,
-        configFile: false,
-        root: viteRoot,
-        ...markers,
-      } as InlineConfig, command, resolvedMode),
-      vitehubConfigResolved: true,
-    }
+    // SAFETY: vitehubCliDiscovery is an internal marker consumed by ViteHub's plugin before Vite reads the config.
+    const config = await resolveViteConfig({
+      ...nuxt.options.vite,
+      configFile: false,
+      root: viteRoot,
+      ...markers,
+    } as InlineConfig, command, resolvedMode)
+    const layers = (nuxt.options._layers ?? []).flatMap(layer => layer.config.rootDir ? [layer.config.rootDir] : [])
+    return { ...config, inputs: [...layers, ...config.configFileDependencies ?? []], vitehubConfigResolved: true }
   }
   finally {
     await nuxt.close?.()

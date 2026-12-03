@@ -6,12 +6,9 @@ import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { loadOperationContributions } from "@vite-hub/internal/operations-vite"
 import { callOperation, collectOperationContributions, createOperationRegistry, operationCall, operationCliOptions, operationCliPath, operationInputJsonSchema, parseOperationInput } from "@vite-hub/internal/operations"
-import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { resolve } from "pathe"
 
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
-import { consoleClient } from "./setup/console-apps.ts"
-import { selectConsole } from "./setup/console-auth.ts"
 
 import type { ViteHubCliCommandNamespace, ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
 import type { AnyOperation, OperationFailure } from "@vite-hub/internal/operations"
@@ -47,7 +44,7 @@ export async function loadCliOperations(plugins: readonly unknown[], resolution:
       continue
     }
     const reason = result.reason instanceof Error ? result.reason.message : String(result.reason)
-    stderr.write(`${formatRuntimeDiagnosticError(cliErrorDiagnostics.CLI_OPERATIONS_LOAD_FAILED({ export: contribution.export, module: contribution.module, plugin: contribution.plugin, reason }))}\n`)
+    stderr.write(`${(await import("@vite-hub/runtime")).formatRuntimeDiagnosticError(cliErrorDiagnostics.CLI_OPERATIONS_LOAD_FAILED({ export: contribution.export, module: contribution.module, plugin: contribution.plugin, reason }))}\n`)
   }
   return createOperationRegistry(sources).list()
 }
@@ -351,6 +348,7 @@ export async function throughConsole(url: string, context: Pick<ViteHubCliContex
     context.stderr.write("Warning: Console discovery failed. The CLI will call the app directly if time remains.\n")
   }
   try {
+    const [{ selectConsole }, { consoleClient }] = await Promise.all([import("./setup/console-auth.ts"), import("./setup/console-apps.ts")])
     const { credential } = await selectConsole(context, undefined, signal)
     if (!credential) return
     const { body } = await consoleClient(context, credential, signal).request("/api/projects")
