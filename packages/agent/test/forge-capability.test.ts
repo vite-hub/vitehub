@@ -94,7 +94,6 @@ async function tools(
   context: Partial<AgentCapabilityContext> = {},
 ): Promise<AgentToolSet> {
   if (typeof capability.tools !== "function") throw new Error("Expected tool resolver")
-  // SAFETY: Forge reads only the context fields provided by this fixture.
   return (await capability.tools({ context: new Map(), ...context } as AgentCapabilityContext)) as AgentToolSet
 }
 async function run(set: AgentToolSet, name: string, input: unknown, execution?: Parameters<NonNullable<AgentToolSet[string]["execute"]>>[1]) {
@@ -174,7 +173,6 @@ describe("Forge capability", () => {
   })
 
   it("rejects invalid definitions and duplicate capabilities", () => {
-    // SAFETY: This test supplies an invalid JavaScript configuration.
     expect(() => forge({ operations: ["merge"] } as never)).toThrow("forge() requires valid")
     expect(() => forge({ repositories: [] })).toThrow("forge() requires valid")
     expect(() => forge({ repositories: ["acme/../app"] })).toThrow("forge() requires valid")

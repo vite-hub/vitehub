@@ -2302,7 +2302,8 @@ describe("Babysitter preset runtime", () => {
     try {
       await f.reconcile();
       expect(JSON.stringify(f.operationResults[0])).toContain("evidence changed");
-      expect(f.events).toHaveBeenCalledWith("babysitter.pass.evidence_changed", expect.objectContaining({ head_sha: f.pr().head.sha }));
+      expect(f.events).toHaveBeenCalledWith("babysitter.pass.evidence_changed", expect.objectContaining({ head_sha: f.pr().head.sha, changes: ["reviews:602"] }));
+      expect(f.events).toHaveBeenCalledWith("babysitter.owner.cancelled", expect.objectContaining({ cause: "Pull request evidence changed.", evidence_changes: ["reviews:602"] }));
       const current = (await f.runtime.inbox.get("acme/app", 12))!;
       expect(current.status).toBe("ready");
       expect(current.lastResult).toBe("Pass interrupted; current webhook state retained.");
@@ -2310,6 +2311,36 @@ describe("Babysitter preset runtime", () => {
       cancellation.mockRestore();
       await f.runtime.inbox.close();
     }
+  });
+
+  it.each([
+    ["a push to the base branch", "push", { ref: "refs/heads/main", after: "c".repeat(40) }],
+    ["a bot editing its panel comment", "issue_comment", { action: "edited", issue: { number: 12, pull_request: {} },
+      comment: { id: 800, body: "Preview ready.", user: { login: "pkg-pr-new[bot]", type: "Bot" }, updated_at: "2026-12-03T10:00:00Z" } }],
+  ] as const)("keeps the pass running when %s moves the generation but not its evidence", async (_name, event, payload) => {
+    const f = await fixture(false, false, { merge: false, result: {
+      disposition: "park", text: "Needs a maintainer", wait: { kind: "external", reason: "Needs a maintainer" },
+    } });
+    await f.runtime.inbox.ingest("panel-created", "issue_comment", { repository: { full_name: "acme/app" }, action: "created", issue: { number: 12, pull_request: {} },
+      comment: { id: 800, body: "Preview building.", user: { login: "pkg-pr-new[bot]", type: "Bot" }, updated_at: "2026-12-03T09:00:00Z" } });
+    f.choose("updatePullRequest", { title: "Fix value now" });
+    f.onRepair(async () => {
+      const before = (await f.runtime.inbox.get("acme/app", 12))!.generation;
+      await f.runtime.inbox.ingest("mid-pass-event", event, { repository: { full_name: "acme/app" }, ...payload });
+      expect((await f.runtime.inbox.get("acme/app", 12))!.generation).toBeGreaterThan(before);
+    });
+    try {
+      await f.reconcile();
+      expect(JSON.stringify(f.operationResults[0])).not.toContain("evidence changed");
+      expect(f.events).not.toHaveBeenCalledWith("babysitter.pass.evidence_changed", expect.anything());
+      expect(f.events).not.toHaveBeenCalledWith("babysitter.owner.cancelled", expect.anything());
+      const parked = await f.runtime.inbox.get("acme/app", 12);
+      expect(parked).toMatchObject({ status: "waiting", wait: { kind: "external", reason: "Needs a maintainer", headSha: f.pr().head.sha } });
+      expect(parked!.generation).toBeGreaterThan(parked!.handled);
+      await f.reconcile();
+      expect(f.passes).toHaveLength(1);
+      expect((await f.runtime.inbox.get("acme/app", 12))?.status).toBe("waiting");
+    } finally { await f.runtime.inbox.close(); }
   });
 
   it("gives back the worker slot before the install when the PR changed while the pass waited for it", async () => {

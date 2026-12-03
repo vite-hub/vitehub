@@ -105,14 +105,12 @@ function harness(scope: "off" | "process" | "shared") {
       defineChatCapability(),
       { id: "refunds", tools: { notify: approvalTool("notify", notify), refund: approvalTool("refund", refund) } },
     ],
-    // SAFETY: This object implements the AI SDK LanguageModelV3 methods that the Driver calls.
     driver: { execution: { workspaceFallback: false }, model: model as never },
     invoker: { resolve: () => ({ id: "user-1", kind: "user" }) },
     ...(invocations ? { invocations } : {}),
     runtime: false,
   })
   const handler = createChannelChatRouteHandler(
-    // SAFETY: The test passes only the route options that these chat actions read.
     agent as never,
     {
       admission: {

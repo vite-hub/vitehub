@@ -1,8 +1,9 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { type ActionBinding, getByPath, type PropResolutionContext, type RepeatStatePath, resolveElementProps, resolveRepeatStatePath, type Spec, type UIElement } from "@json-render/core"
 import { schema } from "@json-render/vue/schema"
 import { formFields, toChatModal, toElicitation } from "@vite-hub/forms"
 
-import { type Catalog, type CatalogEntry, type CatalogSurface, isRecord, propsJsonSchema, surfaceEntries } from "./define.ts"
+import { type Catalog, type CatalogEntry, type CatalogSurface, propsJsonSchema, surfaceEntries } from "./define.ts"
 import { asyncProps, type CatalogDiagnostic, diagnostic, pointerSegment } from "./diagnostics.ts"
 import { viteHubCatalog } from "./entries.ts"
 

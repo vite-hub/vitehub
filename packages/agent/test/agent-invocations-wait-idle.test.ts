@@ -38,7 +38,6 @@ function appConsole(poll: (index: number) => Summary[] | { cursor?: string, invo
     if (page === "unavailable") return operationRpcResponse(init?.body, { code: "UNAVAILABLE", message: "unavailable", ok: false, status: 503 })
     return operationRpcResponse(init?.body, { ok: true, value: Array.isArray(page) ? { invocations: page } : page })
   })
-  // SAFETY: The mock implements the fetch call shape that the CLI uses.
   return { fetch: fetch as unknown as typeof globalThis.fetch, inputs }
 }
 
@@ -138,7 +137,6 @@ describe("vitehub agent invocations wait-idle", () => {
       methods.push(operationRpcRequest(init?.body).operation)
       return operationRpcResponse(init?.body, { ok: true, value: { invocations: [summary("a", "completed"), summary("b", "running")] } })
     })
-    // SAFETY: The mock implements the fetch call shape that the CLI uses.
     const result = await waitIdle(["--timeout", "1s", "--json"], fetch as unknown as typeof globalThis.fetch)
 
     expect(result.exitCode).toBe(1)
@@ -168,7 +166,6 @@ describe("vitehub agent invocations wait-idle", () => {
   ])("rejects %j", async (args, message) => {
     const stderr = stream()
     const fetch = vi.fn()
-    // SAFETY: The mock is never called; the arguments fail first.
     const exitCode = await runAgentInvocationsCli(args, { env: {}, stderr, stdout: stream() }, { fetch: fetch as unknown as typeof globalThis.fetch })
     expect(exitCode).toBe(1)
     expect(stderr.output()).toContain(message)

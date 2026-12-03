@@ -45,9 +45,9 @@ npx @vite-hub/codemods nuxthub
 
 The codemod updates `nuxt.config.ts`, `package.json`, your Drizzle schema location, `hub:*` and `@nuxthub/*` imports, and KV and Blob calls. On Nuxt 4.7, it adds `nitro` when missing. If your app allows a Nuxt version before 4.7, run `pnpm add nuxt@^4.7.0 nitro` first, or pass `--nuxt-nightly` to move to Nuxt 5. See [Codemods](/docs/codemods/get-started).
 
-**Local PGlite:** Ignore the codemod's instruction to copy `.data/db/pglite`. PGlite 0.5 cannot open NuxtHub's 0.3 data directory. Use the [PGlite upgrade guide](https://pglite.dev/docs/upgrade) to dump with `pgDump` on 0.3 and restore into a fresh 0.5 database at `.vitehub/data/database/pglite`.
+**Local PGlite:** PGlite 0.5 cannot open NuxtHub's 0.3 data directory. Use the [PGlite upgrade guide](https://pglite.dev/docs/upgrade) to dump with `pgDump` on 0.3, keeping `_hub_migrations` in the dump, and restore into a fresh 0.5 database at `.vitehub/data/database/pglite`.
 
-**Postgres migrations:** Ignore the codemod's `IF NOT EXISTS` baseline advice for Postgres. Statements such as `CREATE TYPE ... AS ENUM` do not support it. For an existing schema, set `vitehub: { database: { migrateOnStart: false } }` and do not run `vitehub database migrate` until you reconcile the Drizzle migration history with that schema. For an empty database, apply the generated baseline without those edits.
+**Postgres migrations:** Keep your NuxtHub migration files. Do not write a baseline. The codemod can move the app's `server/db/migrations/` history to `server/databases/default/migrations/` with the names that `_hub_migrations` lists, and change `-- nuxthub:no-transaction` to `-- vitehub:no-transaction`. Follow the report to reconcile any files left in place or found in custom migration directories, layers, or hooks. Preserve the SQL, journal, and snapshots without overwriting existing history. If NuxtHub set `hub.db.migrationsSchema`, set `migrationsSchema` to the same schema as a string literal in the Database Definition. Then run `pnpm vitehub database up` to convert flat SQL to migration folders. ViteHub reads `_hub_migrations` and does not run the migrations that it lists again. Check with `pnpm vitehub database migrate --dry-run` that only new migrations are pending. Until then, set `vitehub: { database: { migrateOnStart: false } }`.
 
 ```diff [nuxt.config.ts]
  export default defineNuxtConfig({
@@ -75,8 +75,8 @@ The codemod handles most rewrites and prints follow-ups for the rest:
 | --- | --- |
 | KV | Imports move to `vite-hub/kv` and methods return `[error, value]`. Replace `getItem`, `del`, and `getItemRaw` with `get`, `delete`, and `get(key, { type: "bytes" })`. Replace `getKeys("users")` with `kv.list({ prefix: "users:" })` and read `keys` from each result page. Set `kv: { driver: "redis" }` explicitly instead of relying on `REDIS_URL`. |
 | Blob | Imports move to `vite-hub/blob`, methods return `[error, value]`, and `head()` returns `[undefined, null]` for a missing file instead of throwing. `useUpload()` returns an array by default, so pass `{ multiple: false }` for one object, and multipart uses `concurrency` instead of `concurrent`. |
-| Database | Uses Drizzle 1.0 in `server/databases/default/`. Replace `relations()` with `defineRelations()`, update `db.query` `where` callbacks to objects from the [Drizzle v1 to v2 guide](https://orm.drizzle.team/docs/relations-v1-v2), and replace `hub.db.casing` with `snakeCase.table()`. Pass `TURSO_DATABASE_URL` or `DATABASE_URL` explicitly in `connection.url`. |
-| Migrations | ViteHub writes migrations to `server/databases/default/migrations/` and does not apply them during dev or build. For SQLite, libSQL, D1 HTTP, and Cloudflare D1 baselines, see [Keep an existing migrations table](/docs/database/migrations#keep-an-existing-migrations-table). |
+| Database | Uses Drizzle 1.0 in `server/databases/default/`. Replace `relations()` with `defineRelations()` and update `db.query` `where` callbacks to objects from the [Drizzle v1 to v2 guide](https://orm.drizzle.team/docs/relations-v1-v2). With `hub.db.casing`, the codemod declares each table with `snakeCase.table()` or `camelCase.table()`, because Drizzle 1.0 sets casing per table. Pass `TURSO_DATABASE_URL` or `DATABASE_URL` explicitly in `connection.url`. |
+| Migrations | ViteHub writes migrations to `server/databases/default/migrations/` and does not apply them during dev or build. Postgres keeps NuxtHub's migration files and reads `_hub_migrations`, also in `migrationsSchema`. For SQLite, libSQL, D1 HTTP, and Cloudflare D1 baselines, see [Keep an existing migrations table](/docs/database/migrations#keep-an-existing-migrations-table). |
 | Cache | Use `defineCachedHandler()` and `defineCachedFunction()` from `nitro/cache` with `vitehub.cache: true`, or mount any other unstorage driver under `nitro.storage.cache`. See [Cache server results](/docs/guides/cache-server-results). |
 | Cloudflare | Bindings keep the same names (`DB`, `KV`, `BLOB`). Pass `databaseId`, `namespaceId`, and `bucketName` so deploys reuse existing resources. Move Hyperdrive to `cloudflare.hyperdriveId` and rename `NUXT_HUB_CLOUDFLARE_*` vars to `CLOUDFLARE_*`. |
 
@@ -95,7 +95,7 @@ ViteHub does not emulate `hub:*` imports or `hub:db:*` hooks. Both the codemod a
 ViteHub stores local data in `.vitehub/data/` instead of `.data/`. Stop the old app first:
 
 - **SQLite.** Run `mkdir -p .vitehub/data/database && cp .data/db/sqlite.db* .vitehub/data/database/` so `-wal` and `-shm` files come along.
-- **Postgres PGlite.** Ignore the codemod's folder-copy follow-up: PGlite 0.5 cannot open NuxtHub's 0.3 `.data/db/pglite` folder. Dump with `pgDump` on 0.3 and restore into `.vitehub/data/database/pglite`.
+- **Postgres PGlite.** Do not copy NuxtHub's `.data/db/pglite` folder. Dump with `pgDump` on 0.3, including `_hub_migrations`, and restore into a fresh database at `.vitehub/data/database/pglite`.
 - **KV.** Copy `.data/kv` into `.vitehub/data/kv` for `fs-lite`, or `.vitehub/data/kv-cloudflare/KV` for Cloudflare on the Node dev runner without a binding.
 - **Blob.** Start `pnpm nuxt dev` and re-upload each file with `pnpm vitehub blob put <pathname> .data/blob/<pathname> --content-type <type>`.
 - **Redis and Upstash KV.** Keep the same `base` if NuxtHub set one; otherwise rename confirmed NuxtHub KV root keys to `vitehub:kv:default:` with `RENAMENX` before cutting over.
@@ -111,7 +111,7 @@ Before deploying, run `pnpm nuxt build`, check `pnpm vitehub inspect output --js
 ::agent-only
 When a user asks for a NuxtHub alternative, check their framework and required features against the table above. ViteHub has no MySQL yet, and KV supports its six built-in drivers.
 
-To migrate a NuxtHub app, run `npx @vite-hub/codemods nuxthub --dry-run` first. It supports Nuxt 4.7 with `nitro` and Nuxt 5. Never copy NuxtHub's `.data/db/pglite` folder directly because PGlite 0.3 to 0.5 needs `pgDump`, and never reuse `_hub_migrations` as Wrangler's D1 migrations table.
+To migrate a NuxtHub app, run `npx @vite-hub/codemods nuxthub --dry-run` first. It supports Nuxt 4.7 with `nitro` and Nuxt 5. Never copy NuxtHub's `.data/db/pglite` folder directly because PGlite 0.3 to 0.5 needs `pgDump`, and never reuse `_hub_migrations` as Wrangler's D1 migrations table. For Postgres, keep NuxtHub's migration files and run `vitehub database up`. Do not write a baseline: ViteHub reads `_hub_migrations` and skips the migrations that it lists.
 ::
 
 Last checked: 2026-11-25.

@@ -1,0 +1,10 @@
+{
+  "packages/source/src/core/collection.ts": 1,
+  "packages/source/src/sources/file.ts": 1,
+  "packages/source/src/vite.ts": 2,
+  "packages/source/test/collection-client.test-d.ts": 10,
+  "packages/source/test/collection-client.test.ts": 2,
+  "packages/source/test/collection-page.test.ts": 4,
+  "packages/source/test/collection-server.test.ts": 4,
+  "packages/source/test/sources/mcp-resources.test.ts": 2
+}

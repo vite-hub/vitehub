@@ -64,6 +64,10 @@ export default defineConfig({
 
 If you keep a separate `vitest.config.ts`, add the same `vitehub()` plugin there. It needs only the options that the tests use. For example, it can leave out `agent` when `server/agents/` has Agents, because the tests import the Agent Definitions that they check.
 
+In a Nuxt app, `vitehub()` in `vitest.config.ts` reads `nuxt.config.ts` to find the server directories of the app and its [layers](https://nuxt.com/docs/getting-started/layers). The tests and the generated files in `.vitehub/` then include the layer Definitions, such as Database tables. This uses the default `nuxt prepare` environment: Nuxt loads the app's `.env` and applies `$production` overrides, not `$test` overrides. ViteHub loads only the Nuxt config files in a worker. It does not initialize Nuxt or its modules, and it does not change the test process environment.
+
+When only a layer has the Definition files of a feature, such as `layers/billing/server/queues/`, set the key of that feature in `vitest.config.ts`: `queue: true` to use it in the tests, or `queue: false`. The run stops with `VITE_HUB_DEFINITION_ROOT_MISMATCH` and the names of the keys when one is not set.
+
 ## Run with Node's test runner
 
 Import the test functions from `node:test` in place of `vitest`, and start Node with `vite-hub/test/register`:

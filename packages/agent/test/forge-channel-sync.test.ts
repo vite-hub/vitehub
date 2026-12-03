@@ -81,7 +81,6 @@ const token = "private-access-token"
 const secret = "private-hook-secret"
 const url = "https://app.example.com/_vitehub/agents/reviewer/webhooks/code"
 const fetcher = vi.fn<typeof fetch>(async () => { throw new Error("Unexpected network request") })
-// SAFETY: Sync resolution needs only runtime settings and request-scoped memoization in this fixture.
 const context = createRuntimeContext({ capabilities: {}, runtime: "unknown", runtimeConfig: {} }) as AgentCallbackContext
 const events: EventKind[] = ["comment", "review", "review_comment", "state_change"]
 // Forgejo options are the subset that both Channels accept.
@@ -303,7 +302,6 @@ it.each(hosts)("round trips %s subscriptions through the real client and CLI tra
     const request = new Request(input, init)
     requests.push(request.clone())
     if (request.method === "GET") return Response.json(stored ? [stored] : [])
-    // SAFETY: The client sends a JSON webhook object to this fixture transport.
     const body = await request.json() as Record<string, unknown>
     // GitLab enables push events by default when the create request does not set the flag.
     const defaults = host === "gitlab" && request.method === "POST" ? { push_events: true } : {}

@@ -10,7 +10,6 @@ import type { AgentChannelMessage } from "../src/index.ts"
 import type { AgentRuntimeContext } from "../src/types.ts"
 
 function runtimeContext(traceLog = createTraceEventLog()): AgentRuntimeContext {
-  // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
   return { memo: vi.fn(), runtime: "unknown" as const, traceLog, waitUntil: vi.fn() } as AgentRuntimeContext
 }
 
@@ -151,7 +150,6 @@ describe("Channel message handle", () => {
     const agent = defineAgent({
       channels: {
         portal: channelAdapter("portal", {
-          // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
           adapter: { channelIdFromThreadId: () => "channel-1", postMessage } as never,
           messages: { delivery: "manual" },
           triggers: {
@@ -167,7 +165,6 @@ describe("Channel message handle", () => {
       driver: { run: () => "ok" },
       hooks: {
         async "agent:finish"(event) {
-          // SAFETY: A custom Chat SDK Channel kind has no static reply type; the runtime handle provides it.
           await (event.message as AgentChannelMessage<"portal", "portal", unknown, { reply: (input: string) => Promise<void> }>).reply("from hook")
         },
       },
@@ -191,7 +188,6 @@ describe("Channel message handle", () => {
     const agent = defineAgent({
       channels: {
         support: channelAdapter("teams", {
-          // SAFETY: The fixture implements the Chat SDK methods exercised by reply delivery.
           adapter: { channelIdFromThreadId, postMessage, ...(mode === "unsupported stream" ? {} : { stream }) } as never,
           messages: { delivery: "manual" },
           triggers: {
@@ -239,7 +235,6 @@ describe("Channel message handle", () => {
     const agent = defineAgent({
       channels: {
         support: channelAdapter("telegram", {
-          // SAFETY: The fixture implements the Chat SDK methods exercised by reply delivery.
           adapter: { channelIdFromThreadId: () => "channel-1", postMessage, reply, stream: async () => null } as never,
           messages: { delivery: "manual" },
           triggers: {
@@ -287,7 +282,6 @@ describe("Channel message handle", () => {
     const agent = defineAgent({
       channels: {
         support: channelAdapter("teams", {
-          // SAFETY: The fixture implements the Chat SDK methods exercised by reply delivery.
           adapter: adapter as never,
           messages: { delivery: "manual" },
           triggers: {

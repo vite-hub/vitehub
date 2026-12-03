@@ -20,7 +20,6 @@ type MockMcpClient = MCPClient & {
 }
 
 function createClient(tools: Record<string, unknown>): MockMcpClient {
-  // SAFETY: This deliberately partial external SDK fixture implements every member exercised by the MCP Capability.
   return {
     close: vi.fn(async () => undefined),
     serverInfo: { name: "test", version: "1.0.0" },
@@ -847,7 +846,6 @@ describe("mcp capability", () => {
         "> ⚠️ analytics, search tools were temporarily unavailable. I answered with the remaining context.",
       ])
       const inspection = getAgentTelemetryConfiguration(context)?.value.capabilities?.find(item => item.id === "mcp")?.inspection
-      // SAFETY: mcp() publishes its inspection state as a list of server records.
       const servers = (inspection?.state as { servers: Array<{ name: string, status: string }> } | undefined)?.servers ?? []
       expect(Object.fromEntries(servers.map(server => [server.name, server.status]))).toEqual({
         oauth: "Needs reconnecting",
@@ -981,7 +979,6 @@ describe("mcp capability", () => {
     await expect(resolveAgentCapabilities({
       capabilities: [mcp({
         servers: {
-          // SAFETY: This deliberately bypasses the public type to prove runtime validation.
           broken: (() => ({ url: "https://example.com/mcp" })) as never,
           optional: null,
         },
@@ -996,7 +993,6 @@ describe("mcp capability", () => {
     await expect(resolveAgentCapabilities({
       capabilities: [mcp({
         servers: {
-          // SAFETY: This deliberately bypasses the public type to prove runtime validation.
           broken: (() => ({ connection: "executor", transport: null })) as never,
         },
       })],

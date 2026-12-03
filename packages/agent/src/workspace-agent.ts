@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { agentDefinitionSourceSymbol } from "./internal/agent-definition-source.ts"
 import { inheritAgentLayerOptions } from "./agent-layers.ts"
 import { declaredAgentWorkspace, registeredWorkspaceAgentNames } from "./internal/workspace-agent-registration.ts"
@@ -719,10 +720,6 @@ function capabilityMetadataTools(
     .map(capability => capabilityMetadataTool(capability, options))
     .filter((tool): tool is AgentInspectionToolDefinition => Boolean(tool))
     .sort((left, right) => left.name.localeCompare(right.name))
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value)
 }
 
 function staticDriverExecutionAuthority(driver: { credentials?: unknown, gateway?: unknown, kind: AgentDriverKind }): ExecutionAuthority {
