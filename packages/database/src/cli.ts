@@ -380,7 +380,7 @@ async function resolveCommandTarget(parsed: TargetArgs, context: ViteHubCliConte
     const { loadEnv } = await import("vite")
     env = { ...loadEnv(parsed.stage, config.rootDir, ""), ...env }
   }
-  return { database, env, projectRoot: config.rootDir }
+  return { config, database, env, projectRoot: config.rootDir }
 }
 
 /** Asks on the terminal through stderr. Only `y` or `yes`, in any case, is a yes. */
@@ -474,7 +474,7 @@ async function runReset(args: string[], context: ViteHubCliContext, getConfig: R
   }
   const resolved = await resolveCommandTarget(parsed, context, getConfig)
   if (!resolved) return 1
-  const { database, env, projectRoot } = resolved
+  const { config, database, env, projectRoot } = resolved
   const fail = (problem: string, cause?: unknown) => {
     context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_DROP_FAILED({ cause, command: "reset", database: database.name, problem }))}\n`)
     return 1
@@ -496,10 +496,10 @@ async function runReset(args: string[], context: ViteHubCliContext, getConfig: R
     }
     return fail(`Its migrations cannot be read, so nothing was dropped. ${error instanceof Error ? error.message : String(error)}`, error)
   }
-  const dropped = await dropTables("reset", parsed, resolved, context, io)
-  if (dropped !== 0) return dropped
-  // The tables are gone, so a migration that drops a column or deletes rows loses nothing.
-  return await runDrizzleKit("migrate", ["--allow-data-loss"], { ...context, env }, getConfig, database.name)
+  return await runDrizzleKit("migrate", ["--allow-data-loss"], { ...context, env }, () => config, {
+    database: database.name,
+    drop: () => dropTables("reset", parsed, resolved, context, io),
+  })
 }
 
 /** Drops every table of the target after the person confirms, or with `--yes`. Returns the exit code. */
@@ -625,8 +625,7 @@ async function runDrizzleKit(
   args: string[],
   context: ViteHubCliContext,
   getConfig?: ResolvedDBViteConfigProvider,
-  /** Runs only this database, such as the one that `reset` dropped. */
-  only?: string,
+  reset?: { database: string, drop: () => Promise<number> },
 ): Promise<number> {
   if (feature === "generate" && args.includes("--non-interactive")) {
     context.stderr.write("[vitehub] --non-interactive was removed. Without a terminal, or with CI set, `vitehub database generate` never asks. Run it with CI=1 to never ask in a terminal.\n")
@@ -638,6 +637,7 @@ async function runDrizzleKit(
     return 1
   }
   const config = await getConfig?.({ strict: feature === "generate" })
+  const only = reset?.database
   // Drizzle Kit 1.0 cannot generate or migrate next to a 0.x journal, so stop before it changes anything.
   if (config && !writeOldLayoutDiagnostics(config, context, only, feature)) return 1
   // Drizzle Kit resolves `out` and the SQLite URL from its working directory, and the Database writes them relative to its
@@ -722,6 +722,10 @@ async function runDrizzleKit(
   if (drizzleKitBin === undefined) {
     context.stderr.write(`[vitehub] Cannot find drizzle-kit in the dependencies of ${projectRoot}. Install it, for example with \`pnpm add -D ${formatInstallArgument(installSpecifier("drizzle-kit"))}\`.\n`)
     return 1
+  }
+  if (reset) {
+    const dropped = await reset.drop()
+    if (dropped !== 0) return dropped
   }
   let postgresMigrated = false
   for (const run of runs) {
