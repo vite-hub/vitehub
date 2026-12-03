@@ -64,14 +64,14 @@ function fileDialect(file: string): string | undefined {
  * Finds the schema files of an app or a layer as NuxtHub does: `server/db/schema.ts`, `server/db/schema.<dialect>.ts`,
  * and the top-level files of `server/db/schema/`. Files for another dialect are in `others`. Subfolders hold no schema.
  */
-async function findSchemaFiles(root: string, dialect: Dialect): Promise<{ single: string[], folder: string[], others: string[] }> {
+async function findSchemaFiles(root: string, dialect: Dialect | undefined): Promise<{ single: string[], folder: string[], others: string[] }> {
   const prefix = "server/db/schema"
   const single = await glob([`${prefix}.{ts,mts,js,mjs}`, `${prefix}.*.{ts,mts,js,mjs}`], { cwd: root })
   const folder = (await glob([`${prefix}/*.{ts,mts,js,mjs}`], { cwd: root })).sort()
   const module = (file: string) => file.replace(scriptExtension, "")
   // `schema.ts` comes before `schema.<dialect>.ts`.
-  const read = single.filter(file => module(file) === prefix).concat(single.filter(file => module(file) === `${prefix}.${dialect}`))
-  const readFolder = folder.filter(file => !fileDialect(file) || fileDialect(file) === dialect)
+  const read = single.filter(file => module(file) === prefix).concat(single.filter(file => dialect ? module(file) === `${prefix}.${dialect}` : Boolean(fileDialect(file))))
+  const readFolder = folder.filter(file => !dialect || !fileDialect(file) || fileDialect(file) === dialect)
   return { single: read, folder: readFolder, others: [...single, ...folder].filter(file => !read.includes(file) && !readFolder.includes(file)) }
 }
 
@@ -266,16 +266,16 @@ export async function findLayerSchemas(cwd: string, config: NuxtConfigFile, dial
 }
 
 /** The schema follow-ups of one layer. `layer` is its path from the app, and `name` is how the report names it. */
-export async function layerSchemaFollowUps(directory: string, layer: string, name: string, dialect: Dialect, casing?: string): Promise<FollowUp[]> {
+export async function layerSchemaFollowUps(directory: string, layer: string, name: string, dialect: Dialect | undefined, casing?: string): Promise<FollowUp[]> {
   const { single, folder } = await findSchemaFiles(directory, dialect)
   const files = [...single, ...folder].map(file => posix.join(layer, file))
   if (!files.length) return []
   return [
     {
       file: files[0]!,
-      message: `NuxtHub merged the schema of the layer ${name} into the app Database: ${files.join(", ")}. ViteHub does not read server/db/ in a layer. Export these tables from ${layer}/server/databases/default.ts with defineDatabase({ schema }), and ViteHub merges them into the app Database. See https://vitehub.dev/docs/database/layers-and-packages#tables-from-nuxt-layers.`,
+      message: `${dialect ? "NuxtHub merged the schema" : "Check the schema"} of the layer ${name} ${dialect ? "into the app Database" : "for the app Database"}: ${files.join(", ")}. ${dialect ? "" : "Check the inherited database dialect and casing before you move the schema. "}ViteHub does not read server/db/ in a layer. Export these tables from ${layer}/server/databases/default.ts with defineDatabase({ schema }), and ViteHub merges them into the app Database. See https://vitehub.dev/docs/database/layers-and-packages#tables-from-nuxt-layers.`,
     },
-    ...(casing ? [casingFollowUp(casing, dialect, files[0]!, `The codemod did not move the schema of the layer ${name}.`)] : []),
+    ...(dialect && casing ? [casingFollowUp(casing, dialect, files[0]!, `The codemod did not move the schema of the layer ${name}.`)] : []),
   ]
 }
 

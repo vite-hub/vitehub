@@ -9,7 +9,7 @@ import { findLayerSchemas, moveSchema } from "./database.ts"
 import { findRedisKVSource } from "./kv-env.ts"
 import { rewriteSources } from "./sources.ts"
 import { findNuxtHubModuleFollowUps } from "./modules.ts"
-import { findPackageLayerFollowUps } from "./package-layers.ts"
+import { inspectPackageLayers } from "./package-layers.ts"
 import { findGlobalH3Overrides } from "./overrides.ts"
 import { findWranglerFile, planWrangler, readCloudflareResourceOptions } from "./wrangler.ts"
 
@@ -77,9 +77,10 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
 
   let schema: SchemaMove | undefined
   const database: DatabasePlan | undefined = features.database ? { dialect: features.database, ...readDatabaseOptions(config, features.database) } : undefined
+  const packageLayers = await inspectPackageLayers(dependencyRoot, config, database)
   if (database) schema = await moveSchema(cwd, database.dialect, database)
   const skip = new Set([config.fileName, ...(schema?.moved.values() ?? [])])
-  const sources = await rewriteSources({ cwd, features, schema, skip, layout: await nuxtServerLayout(cwd, config) })
+  const sources = await rewriteSources({ cwd, features, schema, skip, packageLayers: packageLayers.directories, layout: await nuxtServerLayout(cwd, config) })
 
   const enabled = (["database", "kv", "blob", "cache"] as const).filter(id => Boolean(features[id]))
   const packageResult = await editPackageJson(cwd, packageJson.version, {
@@ -111,7 +112,7 @@ async function migrate({ cwd, dependencyRoot = cwd }: CodemodContext): Promise<C
     summary: `moved ${enabled.length ? enabled.join(", ") : "no features"} from hub to vitehub${configResult.host ? ` with host "${configResult.host}"` : ""}, rewrote ${sources.imports} import${sources.imports === 1 ? "" : "s"} and ${sources.calls} KV and Blob call${sources.calls === 1 ? "" : "s"}${schema?.moved.size ? `, and moved the schema to server/databases/default/` : ""}.`,
     edits,
     requiresNitro3: true,
-    followUps: [...configResult.followUps, ...await findGlobalH3Overrides(cwd), ...await findNuxtHubModuleFollowUps(cwd, config, dependencyRoot), ...wrangler.followUps, ...(schema?.followUps ?? []), ...databaseCodeFollowUps, ...await findPackageLayerFollowUps(dependencyRoot, config, database), ...sources.followUps, ...dataFollowUps(run, { database, d1: wrangler.d1, kv: features.kv && !configResult.redisKV, blob: features.blob, cloudflare, kvBinding: configResult.written.kv?.binding ?? "KV" })],
+    followUps: [...configResult.followUps, ...await findGlobalH3Overrides(cwd), ...await findNuxtHubModuleFollowUps(cwd, config, dependencyRoot), ...wrangler.followUps, ...(schema?.followUps ?? []), ...databaseCodeFollowUps, ...packageLayers.followUps, ...sources.followUps, ...dataFollowUps(run, { database, d1: wrangler.d1, kv: features.kv && !configResult.redisKV, blob: features.blob, cloudflare, kvBinding: configResult.written.kv?.binding ?? "KV" })],
     notes,
     nextSteps: [
       `Run \`${packageResult.installCommand}\` to install ${packageResult.installs} and remove ${moduleName}.`,

@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -517,6 +517,66 @@ describe("nuxthub", () => {
       expect(result.followUps.find(followUp => followUp.file === expected[0]![0])?.message).toContain("../../packages/layer/server/databases/default.ts")
       const migration = await runMigration({ cwd, dryRun: true })
       expect(found(migration.steps.flatMap(step => step.result?.followUps ?? []))).toEqual(expected.map(() => true))
+    })
+
+    it("resolves conditional and extensionless package entries and reports inherited schemas", async () => {
+      const cwd = await app("package-entries", {
+        "package.json": JSON.stringify({ dependencies: { "@nuxthub/core": "0.10.13" } }),
+        "nuxt.config.ts": "export default defineNuxtConfig({\n  extends: ['example-layer', 'example-layer/secondary', 'example-layer/missing'],\n  modules: ['@nuxthub/core'],\n})\n",
+        "node_modules/example-layer/package.json": JSON.stringify({ exports: { ".": { import: "./dist/nuxt.config.mjs" }, "./secondary": "./secondary/config", "./missing": "./secondary/missing.mjs" } }),
+        "node_modules/example-layer/dist/nuxt.config.mjs": "export default { hub: { db: 'sqlite' } }\n",
+        "node_modules/example-layer/dist/server/db/schema.sqlite.ts": "export const notes = 1\n",
+        "node_modules/example-layer/dist/server/api/notes.get.mjs": "import { db } from '@nuxthub/db'\n",
+        "node_modules/example-layer/secondary/config": "export default {}\n",
+        "node_modules/example-layer/secondary/server/db/schema.ts": "export const notes = 1\n",
+      })
+      const { result } = await runCodemod("nuxthub", { cwd, dryRun: true })
+      expect(result.followUps.map(({ file }) => file)).toEqual(expect.arrayContaining([
+        "node_modules/example-layer/dist/server/db/schema.sqlite.ts",
+        "node_modules/example-layer/secondary/server/db/schema.ts",
+      ]))
+      expect(result.followUps).toContainEqual(expect.objectContaining({ file: "nuxt.config.ts", line: 2, message: expect.stringContaining("example-layer/missing") }))
+      expect(result.followUps).toContainEqual(expect.objectContaining({ file: "node_modules/example-layer/dist/server/api/notes.get.mjs", line: 1, message: expect.stringContaining('@nuxthub/db') }))
+      expect(result.followUps.some(({ message }) => message.includes("dialect and casing"))).toBe(true)
+    })
+
+    it("reports actual module references without rewriting a linked package layer below the app", async () => {
+      const layerFile = "packages/layer/server/api/notes.get.ts"
+      const cwd = await app("linked-layer", {
+        "package.json": JSON.stringify({ dependencies: { "@nuxthub/core": "0.10.13" } }),
+        "nuxt.config.ts": "export default defineNuxtConfig({ extends: [{ source: `example-layer` as const, options: {} }], modules: ['@nuxthub/core'], hub: { db: 'sqlite' } })\n",
+        "packages/layer/package.json": JSON.stringify({ name: "example-layer", main: "./nuxt.config.ts" }),
+        "packages/layer/nuxt.config.ts": "export default {}\n",
+        [layerFile]: "// 'hub:comment'\nconst hook = 'hub:db:schema:extend'; import { db } from '@nuxthub/db'; export { kv } from 'hub:kv'\n",
+        "packages/layer/app.vue": "<template>hub:not-an-import</template>\n<script setup lang=\"ts\">\nimport { db } from '@nuxthub/db'\n</script>\n",
+        "server/api/app.get.ts": "import { db } from '@nuxthub/db'\n",
+      })
+      await mkdir(join(cwd, "node_modules"))
+      await symlink(join(cwd, "packages/layer"), join(cwd, "node_modules/example-layer"), "junction")
+      const { result } = await runCodemod("nuxthub", { cwd, dryRun: true })
+      const migration = await runMigration({ cwd, dryRun: true })
+      for (const run of [result, { edits: migration.edits, followUps: migration.steps.flatMap(step => step.result?.followUps ?? []) }]) {
+        expect(run.edits.map(edit => edit.path)).not.toContain(layerFile)
+        expect(run.edits.map(edit => edit.path)).toContain("server/api/app.get.ts")
+        expect(run.followUps.filter(item => item.file?.startsWith("packages/layer/")).map(({ file, line, message }) => [file, line, /uses "([^"]+)"/.exec(message)?.[1]])).toEqual([
+          ["packages/layer/app.vue", 3, "@nuxthub/db"],
+          [layerFile, 2, "@nuxthub/db"],
+          [layerFile, 2, "hub:kv"],
+        ])
+      }
+    })
+
+    it("finds the pnpm workspace root package before install", async () => {
+      const root = await app("root-package-layer", {
+        "pnpm-workspace.yaml": "packages:\n  - apps/*\n",
+        "package.json": JSON.stringify({ name: "root-layer" }),
+        "nuxt.config.ts": "export default {}\n",
+        "server/db/schema.ts": "export const notes = 1\n",
+        "apps/web/package.json": JSON.stringify({ dependencies: { "@nuxthub/core": "0.10.13" } }),
+        "apps/web/nuxt.config.ts": "export default defineNuxtConfig({ extends: ['root-layer' as const], modules: ['@nuxthub/core'], hub: { db: 'sqlite' } })\n",
+      })
+      const { result } = await runCodemod("nuxthub", { cwd: join(root, "apps/web"), dryRun: true })
+      expect(result.followUps).toContainEqual(expect.objectContaining({ file: "../../server/db/schema.ts" }))
     })
 
     it("reports where callbacks and the Drizzle casing", async () => {
