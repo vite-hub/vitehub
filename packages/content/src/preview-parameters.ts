@@ -13,6 +13,19 @@ export function contentDraftTag(digest: string | null): string {
 }
 
 /**
+ * The draft digest that `contentDraftTag()` takes for one document. In a collection with `locales` it joins the draft
+ * digest of each locale, so a save in a translation changes the tag of the document.
+ */
+export async function contentDraftDigest(
+  collection: { readonly locales?: readonly string[], status: (id: string, options?: { locale?: string }) => Promise<{ draft: string | null } | null> },
+  id: string,
+): Promise<string | null> {
+  if (!collection.locales) return (await collection.status(id))?.draft ?? null
+  const digests = await Promise.all(collection.locales.map(async locale => (await collection.status(id, { locale }))?.draft ?? null))
+  return digests.some(digest => digest !== null) ? digests.map(digest => digest ?? "none").join(".") : null
+}
+
+/**
  * Marks a request that reads `published` only, such as the Published view of the Console side browser: a page URL with
  * `?vitehub-content-published`, or a request whose same-origin `Referer` has it. A preview cookie on that request does
  * not change its reads. The parameter only takes draft access away, so it needs no token.

@@ -35,7 +35,7 @@ import { collectionPathsOverlap, contentDocumentUrl, documentsRuntimeOf, isConte
 import { resolveContentPreset } from "./presets.ts"
 import type { ContentPresetSelection } from "./presets.ts"
 import { createContentPreview, createRequestScope } from "./preview.ts"
-import { contentRefTokenParameter } from "./preview-parameters.ts"
+import { contentDraftDigest, contentRefTokenParameter } from "./preview-parameters.ts"
 import { parseContentPreviewPath, previewLink, previewLinkQuery, previewResponse, requestWithUrl, rewriteContentLinks } from "./ref-routes.ts"
 import type { ContentPreviewLink, ContentPreviewLinkAccess, ContentSourcePreview, ContentSourcePreviewRoutes } from "./ref-routes.ts"
 import { contentLabel, contentMarkdownCopy, contentMarkdownCopyExists, contentMarkdownCopyPage, contentRoutedPages, contentSitemapEntries, markdownPrefix, normalizeSeoOptions, renderContentRobots, renderContentSitemap, renderMarkdownCopy, siteOrigin } from "./sitemap.ts"
@@ -672,7 +672,7 @@ export function defineContent<
   })
   const preview = createContentPreview({
     enabled: collectionEntries.length > 0,
-    draftDigest: async (collection, id) => (await documentsRuntime?.collection(collection).status(id))?.draft ?? null,
+    draftDigest: async (collection, id) => documentsRuntime ? await contentDraftDigest(documentsRuntime.collection(collection), id) : null,
   })
   /** The preview of the current request: the ref of its URL, and the commit that `allow()` checked. */
   /**
