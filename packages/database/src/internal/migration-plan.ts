@@ -329,7 +329,8 @@ export async function readPostgresMigrationPlans(databases: ResolvedDrizzleDatab
           PGlite = requireProjectPglite(options.projectRoot)
         }
         catch (error) {
-          throw databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ cause: error, database: database.name, problem: "It runs on PGlite, but the project cannot load `@electric-sql/pglite`. Install PGlite with `pnpm add -D @electric-sql/pglite`, or use a server driver and set `connection.url` to migrate a Postgres server." })
+          const serverFix = database.driver === "pglite" ? 'Remove `driver: "pglite"` and set `connection.url`' : "Set `connection.url`"
+          throw databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ cause: error, database: database.name, problem: `It runs on PGlite, but the project cannot load \`@electric-sql/pglite\`. ${serverFix} to migrate a Postgres server, or install PGlite with \`pnpm add -D @electric-sql/pglite\`.` })
         }
         if (!existsSync(target.path)) {
           planEmpty()
@@ -400,7 +401,7 @@ export async function readMigrationPlan(
       const problem = url
         ? "It uses an in-memory SQLite URL, which a separate migration process cannot inspect. Use a file-backed SQLite URL."
         : "It has no `connection.url`."
-      return [fail(problem), undefined]
+      return [databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem }), undefined]
     }
     const entries = readMigrations(database.migrationsDir, database.name, { flat: target.kind === "d1-http" })
     if (target.kind === "d1-http") {

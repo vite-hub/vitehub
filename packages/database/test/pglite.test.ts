@@ -271,7 +271,10 @@ describe("a Postgres Database without a server in development", () => {
     }
   }, 60_000)
 
-  it("names the fix when `vitehub database migrate` cannot load PGlite", async () => {
+  it.each([
+    [undefined, "Set `connection.url`"],
+    ["pglite", 'Remove `driver: "pglite"` and set `connection.url`'],
+  ] as const)("names the fix when `vitehub database migrate` cannot load PGlite with driver %s", async (driver, serverFix) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-pglite-"))
     roots.push(root)
     // pnpm puts the workspace packages on NODE_PATH, so give the project a PGlite package that does not load.
@@ -279,13 +282,13 @@ describe("a Postgres Database without a server in development", () => {
     await writeFile(join(root, "node_modules/@electric-sql/pglite/package.json"), "{\"name\":\"@electric-sql/pglite\",\"main\":\"missing.js\"}")
     await mkdir(join(root, "migrations/20260101000000_notes"), { recursive: true })
     await writeFile(join(root, "migrations/20260101000000_notes/migration.sql"), "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY NOT NULL);\n")
-    const database = { dialect: "postgresql" as const, generatedSchemaFile: "", migrationsDir: join(root, "migrations"), mode: "default" as const, name: "default", orm: "drizzle" as const }
+    const database = { dialect: "postgresql" as const, driver, generatedSchemaFile: "", migrationsDir: join(root, "migrations"), mode: "default" as const, name: "default", orm: "drizzle" as const }
 
     const [error] = await readMigrationPlan(database, { env: serverlessEnv(), projectRoot: root })
 
     expect(error).toMatchObject({
       code: "DATABASE_MIGRATION_CHECK_FAILED",
-      message: expect.stringContaining("Set `connection.url` to migrate a Postgres server, or install PGlite with `pnpm add -D @electric-sql/pglite`."),
+      message: expect.stringContaining(`${serverFix} to migrate a Postgres server, or install PGlite with \`pnpm add -D @electric-sql/pglite\`.`),
     })
     // The check fails before Drizzle Kit runs, and creates no folder.
     expect(existsSync(join(root, ".vitehub"))).toBe(false)
