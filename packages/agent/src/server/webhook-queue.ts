@@ -15,7 +15,8 @@
  * - A delivery that is being steered is retried later, and its attempts do not increase.
  * - Only JSON-safe Invocation input is stored. A queued dispatch admits items in order and stops at the first item
  *   that it cannot admit.
- * - A late Invocation keeps its concurrency fence for at most 60 seconds.
+ * - A delivery that times out keeps its concurrency fence until its startup returns a controller. After that, the
+ *   late Invocation is reconciled for at most 60 seconds, and then the fence is released.
  *
  * This module does not verify webhook signatures, handle the webhook HTTP route, or post chat messages.
  */
