@@ -185,7 +185,6 @@ it("installs configured workspace dependency loaders in the retained polling hos
     await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
     await mkdir(join(root, "server/agents"), { recursive: true })
     await writeFile(join(root, "server/agents/poller.ts"), "export default {}\n")
-    // SAFETY: Framework integrations supply these internal import options to hubAgent.
     const plugin = hubAgent({
       providers: { state: { driver: "libsql", url: "libsql://state.example.com" } },
       workspaceDependencyRuntimeImports: {

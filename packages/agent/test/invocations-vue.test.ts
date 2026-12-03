@@ -105,7 +105,6 @@ describe("Agent Invocation Vue composables", () => {
     vi.stubGlobal("fetch", fetchMock);
     const scope = effectScope();
     const requestUnknown = (path: string, options: { signal?: AbortSignal }): Promise<unknown> => fetch(path, options).then(response => response.json());
-    // SAFETY: This fixture controls the response body and supplies the exact list shape consumed by the composable.
     const request = requestUnknown as AgentInvocationRequester;
     const resource = scope.run(() => useAgentInvocations({ immediate: false, request }))!;
 
@@ -870,7 +869,6 @@ describe("Agent Invocation Vue composables", () => {
 
   it("polls after completion and stop cancels future work", async () => {
     vi.useFakeTimers();
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const requestMock = vi.fn(async () => ({
       cursor: "next",
       invocations: [record("inv-1")],

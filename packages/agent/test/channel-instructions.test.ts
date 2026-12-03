@@ -44,7 +44,6 @@ const outputSchema = {
       output: () => ({ type: "object" }),
     },
     validate: (value: unknown) => {
-      // SAFETY: This test schema receives the fixed JSON object returned by generateResult above.
       return { value: value as { title: string } }
     },
     vendor: "vitehub-test",
@@ -125,7 +124,6 @@ async function modelCallFor(channel: "discord" | "teams" | "telegram", messages 
     },
     driver: {
       instructions: agentInstructions,
-      // SAFETY: createModel implements the AI SDK methods exercised by this test.
       model: model as never,
       output: { schema: outputSchema },
     },
@@ -163,7 +161,6 @@ describe("Channel instructions", () => {
         discord: discord(),
         support: telegram(),
       },
-      // SAFETY: Inspection reads Agent metadata without invoking the placeholder model.
       driver: { model: {} as never },
     })
     const inspected = [`Channel "support" instructions:\n\n${telegramInstructions}`]
@@ -183,11 +180,9 @@ describe("Channel instructions", () => {
   })
 
   it("retains Channel guidance for opaque adapter definitions", async () => {
-    // SAFETY: createModel implements the AI SDK methods exercised by this test.
     const agent = {
       channels: { support: telegram() },
       async resolve() {
-        // SAFETY: createModel implements the AI SDK methods exercised by this test.
         return createAiSdkAdapter({ model: createModel() as never })
       },
     } as never
@@ -198,13 +193,10 @@ describe("Channel instructions", () => {
   })
 
   it("retains consumer classification when an opaque definition decorates an adapter", async () => {
-    // SAFETY: createModel implements the AI SDK methods exercised by this test.
     const agent = {
       channels: { support: telegram() },
       async resolve() {
-        // SAFETY: createModel implements the AI SDK methods exercised by this test.
         return {
-          // SAFETY: createModel implements the AI SDK methods exercised by this test.
           ...createAiSdkAdapter({ model: createModel() as never }),
           decorated: true,
         }
@@ -217,7 +209,6 @@ describe("Channel instructions", () => {
   })
 
   it("omits guidance for opaque custom adapters that do not consume it", async () => {
-    // SAFETY: Inspection treats this intentionally partial object as an opaque Agent definition.
     const agent = {
       channels: { support: telegram() },
       async resolve() {
@@ -235,7 +226,6 @@ describe("Channel instructions", () => {
       resolved = true
       throw new Error("resolver must not run")
     }
-    // SAFETY: Inspection does not resolve this intentionally opaque Agent definition.
     const agent = { channels: { discord: discord() }, resolve } as never
 
     expect(await resolveAgentInspectionMetadata(agent)).not.toHaveProperty("instructions")
@@ -301,7 +291,6 @@ describe("Channel instructions", () => {
       channels: { support: telegram() },
       driver: {
         instructions: agentInstructions,
-        // SAFETY: createModel implements the AI SDK methods exercised by this test.
         model: model as never,
       },
       invoker: {
@@ -363,7 +352,6 @@ describe("Channel instructions", () => {
     const agent = defineAgent({
       driver: {
         instructions: agentInstructions,
-        // SAFETY: createModel implements the AI SDK methods exercised by this test.
         model: model as never,
       },
     })
@@ -394,7 +382,6 @@ describe("Channel instructions", () => {
 
   it("selects guidance from trusted trigger context when run metadata is omitted", async () => {
     const model = createModel()
-    // SAFETY: createModel implements the AI SDK methods exercised by this test.
     const agent = defineAgent({
       channels: {
         support: telegram({
@@ -411,7 +398,6 @@ describe("Channel instructions", () => {
       },
       driver: {
         instructions: agentInstructions,
-        // SAFETY: createModel implements the AI SDK methods exercised by this test.
         model: model as never,
       },
     })
@@ -427,12 +413,10 @@ describe("Channel instructions", () => {
     const model = createModel()
     const adapter = createAiSdkAdapter({
       instructions: "Configured Agent instructions.",
-      // SAFETY: createModel implements the AI SDK methods exercised by this test.
       model: model as never,
     })
     const invoker = { id: "channel-test", kind: "user" }
 
-    // SAFETY: The test supplies every invocation field read by the adapter path under test.
     await adapter.generate({
       context: createAgentInvocationContextStore({
         "agent.channelInstructions": "Injected Channel instructions.",
@@ -461,7 +445,6 @@ describe("Channel instructions", () => {
     try {
       const controlModel = createModel(false)
       const controlAdapter = createAiSdkAdapter({
-        // SAFETY: createModel implements the AI SDK methods exercised by this test.
         model: controlModel as never,
       })
       const model = createModel()
@@ -497,14 +480,12 @@ describe("Channel instructions", () => {
     const model = createModel()
     const adapter = createAiSdkAdapter({
       instructions: "Generate one short title.",
-      // SAFETY: createModel implements the AI SDK methods exercised by this test.
       model: model as never,
     })
     const context = createAgentInvocationContextStore()
     bindMessageChannelInstructions(context, telegram())
     const invoker = { id: "channel-test", kind: "user" }
 
-    // SAFETY: The test supplies every invocation field read by the auxiliary adapter path.
     await adapter.generate(markAuxiliaryMessageChannelInstructionContext({
       context,
       input: {},
@@ -538,7 +519,6 @@ describe("Channel instructions option", () => {
       },
       driver: {
         instructions: agentInstructions,
-        // SAFETY: createModel implements the AI SDK methods exercised by this test.
         model: model as never,
       },
     })
@@ -555,7 +535,6 @@ describe("Channel instructions option", () => {
     const model = createModel()
     const agent = defineAgent({
       channels: { tickets: channelAdapter("tickets", { instructions: ticketRules, messages: false }) },
-      // SAFETY: createModel implements the AI SDK methods exercised by this test.
       driver: { instructions: agentInstructions, model: model as never },
     })
 
@@ -568,14 +547,12 @@ describe("Channel instructions option", () => {
   it("adds the app instructions after the built-in guidance of a Channel", () => {
     const agent = defineAgent({
       channels: { support: telegram({ instructions: ticketRules }) },
-      // SAFETY: Inspection reads Agent metadata without invoking the placeholder model.
       driver: { model: {} as never },
     })
     expect(createAgentInspectionMetadata(agent).instructions).toEqual([`Channel "support" instructions:\n\n${telegramInstructions}\n\n${ticketRules}`])
   })
 
   it.each(["", "  ", 1])("rejects the instructions value %j", (instructions) => {
-    // SAFETY: The test passes invalid runtime values on purpose.
     expect(() => channelAdapter("tickets", { instructions: instructions as never })).toThrow("instructions must be a non-empty string")
   })
 })

@@ -81,7 +81,6 @@ describe("tool approval grants", () => {
 
     expect(approveAgentToolRequest({ ...(request as object) })).toBeUndefined()
     expect(approveAgentToolRequest(undefined)).toBeUndefined()
-    // SAFETY: The cast models a caller that forges the grant shape at runtime.
     const forged = Object.freeze({ requestId: "approval_email_send_forged", toolName: "email_send" }) as unknown as AgentToolApprovalGrant
     await expect(executeApprovedAgentTool(tool, forged)).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" })
     await expect(tool.execute!({ recipient: "team@example.com" }, { toolCallId: "call-1" })).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" })

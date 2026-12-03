@@ -17,13 +17,11 @@ describe("thread transcript ownership", () => {
       })
       const remove = vi.fn(async () => {})
       const adapter = { name: "telegram" }
-      // SAFETY: The stand-in implements the Thread methods exercised by fallback delivery.
       const raw = { adapter, id: "source", post: async () => ({ delete: remove, id: "fallback" }) } as unknown as Thread
       const thread = recordTranscriptsOfThread(raw, { inbound: async () => {}, outbound }, "account:alice")
       const delivered = postChatErrorFallback(
         new Error("failed"),
         thread,
-        // SAFETY: Error fallback delivery reads only the triggering message id and thread id.
         { id: "inbound", threadId: "source" } as never,
         { errorFallbackText: "Fallback" },
         undefined,
@@ -53,7 +51,6 @@ describe("thread transcript ownership", () => {
         return { id: "streamed" }
       },
     }
-    // SAFETY: The stand-ins implement the Thread and Adapter methods exercised by these deliveries.
     const raw = { adapter: adapter as unknown as Adapter, id: "source" } as Thread
     const recorder = { inbound: async () => {}, outbound }
     const alice = recordTranscriptsOfThread(raw, recorder, "account:alice")
