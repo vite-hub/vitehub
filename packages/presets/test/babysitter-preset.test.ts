@@ -2933,6 +2933,22 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  it("names the closed merge gate when an exhausted head parks", async () => {
+    const f = await fixture(false, false, { merge: { strategy: "direct", ready: () => "approval pending" },
+      result: { disposition: "park", text: "Ready to merge" }, options: { noProgressBudget: 1 } });
+    try {
+      await f.reconcile();
+      const waiting = await f.runtime.inbox.get("acme/app", 12);
+      expect(waiting?.progressBudget?.exhausted).toBe(true);
+      const now = vi.spyOn(Date, "now").mockReturnValue(Math.max(waiting!.nextAt, waiting!.wait?.retryAt ?? 0) + 1);
+      try { await f.reconcile(); } finally { now.mockRestore(); }
+      expect(f.passes).toHaveLength(1);
+      const parked = await f.runtime.inbox.get("acme/app", 12);
+      expect(parked?.lastResult).toBe("CI reconciliation completed; the same-head repair budget is exhausted. It does not merge yet: approval pending.");
+      expect(parked?.wait?.retryAt).toBeGreaterThan(Date.now());
+    } finally { await f.runtime.inbox.close(); }
+  });
+
   it("defers a pass while a review check runs, unless deferral is disabled", async () => {
     for (const deferWhilePending of [true, false]) {
       const f = await fixture(false, false, { options: { reviewChecks: ["review-bot"], deferWhilePending } });
