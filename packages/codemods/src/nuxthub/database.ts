@@ -257,21 +257,26 @@ async function localLayers(cwd: string, config: NuxtConfigFile): Promise<string[
 
 /**
  * NuxtHub merged `server/db/schema*` of every layer into one Database. The codemod moves only the app schema, so it lists
- * the schema files of each local layer. Layers from npm keep their NuxtHub schema until they move to ViteHub.
+ * the schema files of each local layer.
  */
 export async function findLayerSchemas(cwd: string, config: NuxtConfigFile, dialect: Dialect, casing?: string): Promise<FollowUp[]> {
   const followUps: FollowUp[] = []
-  for (const layer of await localLayers(cwd, config)) {
-    const { single, folder } = await findSchemaFiles(join(cwd, layer), dialect)
-    const files = [...single, ...folder].map(file => posix.join(layer, file))
-    if (!files.length) continue
-    followUps.push({
-      file: files[0]!,
-      message: `NuxtHub merged the schema of the layer ${layer} into the app Database: ${files.join(", ")}. ViteHub does not read server/db/ in a layer. Export these tables from ${layer}/server/databases/default.ts with defineDatabase({ schema }), and ViteHub merges them into the app Database. See https://vitehub.dev/docs/database/layers-and-packages#tables-from-nuxt-layers.`,
-    })
-    if (casing) followUps.push(casingFollowUp(casing, dialect, files[0]!, `The codemod did not move the schema of the layer ${layer}.`))
-  }
+  for (const layer of await localLayers(cwd, config)) followUps.push(...await layerSchemaFollowUps(join(cwd, layer), layer, layer, dialect, casing))
   return followUps
+}
+
+/** The schema follow-ups of one layer. `layer` is its path from the app, and `name` is how the report names it. */
+export async function layerSchemaFollowUps(directory: string, layer: string, name: string, dialect: Dialect, casing?: string): Promise<FollowUp[]> {
+  const { single, folder } = await findSchemaFiles(directory, dialect)
+  const files = [...single, ...folder].map(file => posix.join(layer, file))
+  if (!files.length) return []
+  return [
+    {
+      file: files[0]!,
+      message: `NuxtHub merged the schema of the layer ${name} into the app Database: ${files.join(", ")}. ViteHub does not read server/db/ in a layer. Export these tables from ${layer}/server/databases/default.ts with defineDatabase({ schema }), and ViteHub merges them into the app Database. See https://vitehub.dev/docs/database/layers-and-packages#tables-from-nuxt-layers.`,
+    },
+    ...(casing ? [casingFollowUp(casing, dialect, files[0]!, `The codemod did not move the schema of the layer ${name}.`)] : []),
+  ]
 }
 
 function casingFollowUp(casing: string, dialect: Dialect, file: string, reason: string, at?: number): FollowUp {
