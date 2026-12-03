@@ -16,7 +16,7 @@ export { viteHubPageToolsEdgeAt } from "./page-pill.ts"
  * This file runs only in the browser. The package's Node program does not include it, because the DOM types conflict
  * with the Node stream types: `tsconfig.browser.json` checks it.
  */
-import { readViteHubPageSession, viteHubPageSessionUrl, viteHubPageToolsQuery, viteHubPageToolsWanted, viteHubPillAttribute, viteHubPillButtonStyles } from "./page-tools-shared.ts"
+import { readViteHubPageSession, viteHubPageSessionUrl, viteHubPageToolsMarker, viteHubPageToolsQuery, viteHubPageToolsWanted, viteHubPillAttribute, viteHubPillButtonStyles } from "./page-tools-shared.ts"
 
 import type { ViteHubPageSession, ViteHubPageToolInfo } from "./page-tools-shared.ts"
 
@@ -108,6 +108,34 @@ const accountSlot = "vitehub-account"
 function storedOff(key: string): boolean {
   try { return localStorage.getItem(key) === "1" }
   catch { return false }
+}
+
+function startedScripts(key: string): string[] {
+  try {
+    const scripts: unknown = JSON.parse(localStorage.getItem(key) ?? "[]")
+    return Array.isArray(scripts) ? scripts.filter(script => typeof script === "string") : []
+  }
+  catch {
+    return []
+  }
+}
+
+/**
+ * Fetches a script without evaluating it, so that the import after the session answer finds it in the module map. The
+ * link takes the nonce of the page tools script, for a Content Security Policy with nonces.
+ */
+function preloadScript(script: string): void {
+  const link = document.createElement("link")
+  link.rel = "modulepreload"
+  link.href = script
+  const nonce = document.querySelector<HTMLScriptElement>(`script[${viteHubPageToolsMarker}]`)?.nonce
+  if (nonce) link.nonce = nonce
+  document.head.append(link)
+}
+
+function rememberStartedScripts(key: string, tools: readonly ViteHubPageToolInfo[]): void {
+  try { localStorage.setItem(key, JSON.stringify(tools.filter(tool => !tool.lazy).map(tool => tool.script))) }
+  catch {}
 }
 
 function rememberOff(key: string, off: boolean): void {
@@ -384,16 +412,19 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
     crowded = pageControlAtPillPlace()
   }
   const load = options.load ?? ((script: string) => import(/* @vite-ignore */ script))
+  const scriptsKey = `vitehub-tools-scripts:${sessionRoute}`
   let session: ViteHubPageSession
   try {
     if (given) session = await given()
     else {
+      if (!storedOff(controls.off)) for (const script of startedScripts(scriptsKey)) preloadScript(script)
       const sessionUrl = new URL(sessionRoute, location.href)
       sessionUrl.searchParams.set("page", location.pathname)
       if (activation) sessionUrl.searchParams.set("open", activation)
       const response = await fetch(sessionUrl.origin === location.origin ? `${sessionUrl.pathname}${sessionUrl.search}` : sessionUrl.href, { credentials: "same-origin", headers: { accept: "application/json" } })
       if (!response.ok) return []
       session = readViteHubPageSession(await response.json())
+      rememberStartedScripts(scriptsKey, session.tools)
     }
   }
   catch {
