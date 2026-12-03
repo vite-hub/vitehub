@@ -38,10 +38,8 @@ describe("Agent inbound request bodies", () => {
     const body = JSON.stringify({ messages: [{ id: "message-1", parts: [{ text: "hello", type: "text" }], role: "user" }] })
     const run = vi.fn(() => "unused")
     const handler = createChannelChatRouteHandler(
-      // SAFETY: The test's minimal Agent definition exercises only the route's pre-invocation body boundary.
       defineAgent({ driver: { run } }) as never,
     )
-    // SAFETY: Each matrix value is a supported route runtime option shape accepted by the cross-host route contract.
     const options = { agentName: "support", maxBodyBytes: body.length - 1, ...runtimeOptions } as never
     const response = await handler(new Request("https://example.com/_vitehub/agents/support/chat", {
       body,
@@ -161,10 +159,8 @@ describe("Agent inbound request bodies", () => {
 
   it("rejects malformed JSON after the bounded capture", async () => {
     const handler = createChannelChatRouteHandler(
-      // SAFETY: The test's minimal Agent definition exercises only the route's pre-invocation body boundary.
       defineAgent({ driver: { run: () => "unused" } }) as never,
     )
-    // SAFETY: This test supplies the one runtime option consumed before Agent invocation.
     const options = { maxBodyBytes: 100 } as never
     const response = await handler(new Request("https://example.com/_vitehub/agents/support/chat", {
       body: "{not-json",

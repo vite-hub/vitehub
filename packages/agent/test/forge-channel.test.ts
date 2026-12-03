@@ -11,7 +11,6 @@ import type { AgentChannelDeliveryEffectContext, AgentChannelDeliveryEffectInten
 const target: ForgeTarget = { forge: "github", instance: "github.com", repository: "acme/app", number: 42, commentId: 1 }
 
 function effectContext(effect: AgentChannelDeliveryEffectIntent, input = { context: {} }): AgentChannelDeliveryEffectContext {
-  // SAFETY: These fixtures supply all callback fields that delivery effects use.
   return { effect, input } as AgentChannelDeliveryEffectContext
 }
 
@@ -169,7 +168,6 @@ describe("Forge Channel core", () => {
       return Response.json({ id })
     }
     const channel = github({ app: { token: "token", fetch: fetcher }, activity: true })
-    // SAFETY: This fixture supplies all fields consumed by the activity callback.
     await channel.activity?.update({ activity: { links: [], runId: "core-ownership", status: "running", tasks: [] }, channel, memo: vi.fn(), run: { runId: "core-ownership" }, runtime: "unknown", target: { repository: "acme/app", issue: 42 }, waitUntil: vi.fn() } as never)
     expect(writes.map(write => write.id)).toEqual([1])
     expect(writes[0]?.body).toMatch(/^<!-- vitehub-agent-activity:/)
