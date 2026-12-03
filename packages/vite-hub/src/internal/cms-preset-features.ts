@@ -1,6 +1,6 @@
 import { relative, resolve } from "node:path"
 
-import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, type resolveNuxtAuthDiscovery } from "@vite-hub/internal/build/vite"
 import { flattenPluginOptions as resolvePluginOptions } from "@vite-hub/internal/contributions"
 import { hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
 import { parseAst } from "vite"
@@ -20,7 +20,18 @@ interface CmsPresetFeatureOptions {
   workspace?: unknown
 }
 
-type CmsPresetConfig = UserConfig & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[] }
+type CmsPresetConfig = UserConfig & {
+  [VITEHUB_PROJECT_ROOT]?: string
+  [VITEHUB_SERVER_DIRS]?: string[]
+  [VITEHUB_NUXT_AUTH_DISCOVERY]?: ReturnType<typeof resolveNuxtAuthDiscovery>
+}
+
+interface DiscoveryProject {
+  projectRoot: string
+  viteRoot?: string
+  serverDirs?: string[]
+  layerAliases?: Readonly<Record<string, string>>
+}
 
 // An app without the CMS or Comments package cannot select their presets.
 function cmsStore(project: { projectRoot: string, serverDirs?: readonly string[] }) {
@@ -39,7 +50,7 @@ function usesSync(project: { projectRoot: string, serverDirs?: readonly string[]
   return ownerModules.syncVite?.usesSync(project) ?? false
 }
 
-function usesAuthDatabase(auth: unknown, project: { projectRoot: string, viteRoot?: string, serverDirs?: readonly string[] }) {
+function usesAuthDatabase(auth: unknown, project: DiscoveryProject) {
   return auth !== false && (ownerModules.authVite?.usesAuthDatabase(project) ?? false)
 }
 
@@ -53,7 +64,7 @@ function projectOf(config: CmsPresetConfig) {
   const projectRoot = config[VITEHUB_PROJECT_ROOT]
     ? resolve(config[VITEHUB_PROJECT_ROOT])
     : resolveViteHubProjectRoot(viteRoot)
-  return { projectRoot, serverDirs: config[VITEHUB_SERVER_DIRS], viteRoot }
+  return { projectRoot, serverDirs: config[VITEHUB_SERVER_DIRS], viteRoot, layerAliases: config[VITEHUB_NUXT_AUTH_DISCOVERY]?.layerAliases }
 }
 
 /** Options whose features a framework integration already resolved, for example Nuxt with a known root. */
@@ -73,7 +84,7 @@ function hasUnsetCmsPresetFeature(options: CmsPresetFeatureOptions): boolean {
  * Turn on the `cms` preset features for a known project root, as the Nuxt module does before it installs features.
  * It also turns on `kv` when it is unset and `server/content.ts` imports `github()`. Pass the final options to `markCmsPresetFeaturesResolved()` so `vitehub()` builds one plugin list.
  */
-export function resolveCmsPresetFeatures<T extends CmsPresetFeatureOptions>(options: T, project: { projectRoot: string, serverDirs?: string[], viteRoot?: string }): T {
+export function resolveCmsPresetFeatures<T extends CmsPresetFeatureOptions>(options: T, project: DiscoveryProject): T {
   const resolved = resolveStorageFeatures(options, project)
   // Without `@vite-hub/kv`, the app keeps no KV, and Content logs `CONTENT_R0021`.
   return resolved.kv === undefined && ownerModules.kvVite && usesGitHubSources(project) ? { ...resolved, kv: true } : resolved

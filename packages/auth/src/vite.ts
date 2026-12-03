@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises"
 import { dirname, relative, resolve } from "node:path"
 
-import { createNoExternalAddition, generatedViteHubWatchIgnoredAddition, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, generatedViteHubWatchIgnoredAddition, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, type resolveNuxtAuthDiscovery } from "@vite-hub/internal/build/vite"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
@@ -162,11 +162,13 @@ export function createAuthNitroConfig(plugin: AuthVitePlugin, options: {
   nitro: Record<string, unknown>
   projectRoot: string
   serverDirs?: string[]
+  nuxtDiscovery?: ReturnType<typeof resolveNuxtAuthDiscovery>
 }): Record<string, unknown> {
   const viteConfig: UserConfig & { nitro: Record<string, unknown> } = {
     root: options.projectRoot,
     nitro: options.nitro,
     ...(options.serverDirs ? { [VITEHUB_SERVER_DIRS]: options.serverDirs } : {}),
+    ...(options.nuxtDiscovery ? { [VITEHUB_NUXT_AUTH_DISCOVERY]: options.nuxtDiscovery } : {}),
   }
   // SAFETY: This hook mutates the supplied Nitro config because Vite concatenates returned arrays.
   if (plugin.config && typeof plugin.config === "function") {
@@ -179,6 +181,7 @@ export function createAuthNitroConfig(plugin: AuthVitePlugin, options: {
 interface InternalAuthModuleOptions {
   databaseDisabled?: boolean
   importBase?: string
+  layerAliases?: Readonly<Record<string, string>>
 }
 
 function renderAuthDefinitionModule(config: ResolvedAuthViteConfig | undefined, options: { importBase?: string, runtimeServer?: string, serverEnv: boolean, testMode?: boolean } = { serverEnv: false }): string {
@@ -463,6 +466,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
   let clientSources: AuthSourceSummary[] = []
   const clientExtensions = () => clientSources.filter(source => source.file !== clientFile)
   let serverDirs: string[] | undefined
+  let nuxtDiscovery: ReturnType<typeof resolveNuxtAuthDiscovery> | undefined
   let serverEnv = false
 
   function readViteAuthConfig(config: Pick<UserConfig, "root"> & { [VITEHUB_PROJECT_ROOT]?: string }) {
@@ -471,6 +475,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
     return resolveAuthViteConfig(options, root, {
       projectRoot: projectRoot ? resolve(projectRoot) : resolveViteHubProjectRoot(root),
       serverDirs,
+      layerAliases: nuxtDiscovery?.layerAliases ?? internalOptions.layerAliases,
     })
   }
 
@@ -497,6 +502,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
         const config = resolveAuthViteConfig(authOptions, context.root, {
           projectRoot: context.projectRoot ?? resolveViteHubProjectRoot(context.root),
           serverDirs: context.serverDirs ?? serverDirs,
+          layerAliases: nuxtDiscovery?.layerAliases ?? internalOptions.layerAliases,
         })
         if (!config?.tables) return []
         const { database, schema } = config.tables
@@ -535,7 +541,12 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
     },
     config(config, env) {
       const configRoot = config.root || process.cwd()
-      serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
+      const discovery = config as typeof config & {
+        [VITEHUB_SERVER_DIRS]?: string[]
+        [VITEHUB_NUXT_AUTH_DISCOVERY]?: ReturnType<typeof resolveNuxtAuthDiscovery>
+      }
+      serverDirs = discovery[VITEHUB_SERVER_DIRS] ?? serverDirs
+      nuxtDiscovery = discovery[VITEHUB_NUXT_AUTH_DISCOVERY] ?? nuxtDiscovery
       const authConfig = readViteAuthConfig(config)
       if (authConfig?.tables && internalOptions.databaseDisabled) {
         throw authErrorDiagnostics.AUTH_DATABASE_DISABLED({ definition: relative(configRoot, authConfig.definition.handler) })
@@ -578,8 +589,9 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       serverEnv = hasServerEnvIntegration(config)
       const runtimeConfig = refreshRuntimeConfig()
       const projectRoot = resolveViteHubProjectRoot(config.root)
-      clientFile = options === false ? undefined : discoverAuthClient(config.root, { serverDirs })
-      clientSources = options === false ? [] : readAuthClientSources(clientFile, discoverAuthClientExtensions(config.root, { serverDirs }), projectRoot)
+      const appDir = nuxtDiscovery?.appDir ?? config.root
+      clientFile = options === false ? undefined : discoverAuthClient(appDir, nuxtDiscovery)
+      clientSources = options === false ? [] : readAuthClientSources(clientFile, discoverAuthClientExtensions(appDir, nuxtDiscovery), projectRoot)
       await refreshAuthGeneratedFiles(projectRoot, runtimeConfig, { client: clientFile, clientExtensions: clientExtensions(), importBase, serverEnv })
     },
     configureServer(server) {

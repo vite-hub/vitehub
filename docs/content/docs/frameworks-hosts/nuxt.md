@@ -151,7 +151,7 @@ The app wins over its layers:
   Definition must keep the plugins and the fields that add tables and columns
   in a layer Definition, or the build fails with
   `AUTH_LAYER_DEFINITION_REPLACED`.
-- Auth loads one `app/auth.client.ts`. Without an app file, one layer can
+- Auth looks for `auth.client.ts` in the app and each layer's `srcDir` (`app/` by default). Without an app file, one layer can
   supply it. A layer file that Auth would not load fails the build with
   `AUTH_LAYER_CLIENT_IGNORED`.
 - A layer that does not own the Auth Definition adds server plugins and

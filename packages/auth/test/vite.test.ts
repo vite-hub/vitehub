@@ -7,7 +7,7 @@ import ts from "typescript"
 import { afterEach, describe, expect, it } from "vitest"
 import { createServer, mergeConfig, optimizeDeps, resolveConfig } from "vite"
 import { ownModule } from "@vite-hub/internal/build/paths"
-import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 
 import { AUTH_ABILITIES_ID, AUTH_CLIENT_ID, AUTH_DEFINITION_ID, AUTH_SERVER_ID, createAuthNitroConfig, hubAuth, usesAuthDatabase } from "../src/vite.ts"
 
@@ -454,7 +454,11 @@ describe("hubAuth", () => {
     await mkdir(appRoot)
 
     const plugin = hubAuth()
-    ;(plugin.config as (config: object) => unknown)({ root: appRoot, [VITEHUB_SERVER_DIRS]: [join(root, "server"), join(layer, "server")] })
+    ;(plugin.config as (config: object) => unknown)({
+      root: appRoot,
+      [VITEHUB_SERVER_DIRS]: [join(root, "server"), join(layer, "server")],
+      [VITEHUB_NUXT_AUTH_DISCOVERY]: { appDir: appRoot, layerAppDirs: [join(layer, "app")], layerAliases: {} },
+    })
     await resolvePluginConfig(plugin, appRoot)
     const load = (id: string) => (plugin.load as { handler: (id: string) => string | undefined }).handler(id)
 
