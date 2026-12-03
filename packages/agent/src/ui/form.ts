@@ -1,6 +1,6 @@
 import { checkForm, formFields } from "@vite-hub/forms"
 
-import { isRecord } from "./define.ts"
+import { isRecord } from "@vite-hub/internal/object"
 import { notAForm } from "./diagnostics.ts"
 import { viteHubCatalog } from "./entries.ts"
 
