@@ -1,4 +1,4 @@
-import { asUnknownBoundary, isRuntimeRecord } from "./internal/runtime-type.ts"
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { defineInternalTool } from "./capabilities/internal.ts"
 import { defineCapability } from "./capability-runtime.ts"
 import { createChatMessageTriggerInput } from "./chat-message-input.ts"
@@ -25,7 +25,6 @@ import type {
   AgentInvoker,
   AgentRunMetadata,
   AgentRuntimeConfig,
-  AgentRuntimeContext,
   AgentTriggerDefinition,
   AgentWebhookRegistrationDefinition,
 } from "./types.ts"
@@ -212,12 +211,15 @@ export async function resolveDurableChatErrorFallbackIntents<TRuntimeConfig exte
   return intents
 }
 
+function isWorkflowExecution(context: object): boolean {
+  return agentWorkflowExecutionContextKey in context && Boolean(context[agentWorkflowExecutionContextKey])
+}
+
 function durableChatErrorFallback<TRuntimeConfig extends AgentRuntimeConfig>(
   options: AgentChatOptions<TRuntimeConfig>,
 ) {
   const effect = defineFinishEffect<TRuntimeConfig>(async (context) => {
-    // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
-    if (context.error === undefined || !(asUnknownBoundary(context) as AgentRuntimeContext & { [agentWorkflowExecutionContextKey]?: boolean })[agentWorkflowExecutionContextKey]) return
+    if (context.error === undefined || !isWorkflowExecution(context)) return
     const chat = getAgentChatContext(context.context)
     const channel = context.context.get("channel")
     if (!chat && !channel) return
@@ -232,8 +234,7 @@ function durableChatErrorFallback<TRuntimeConfig extends AgentRuntimeConfig>(
   })
   effect.active = context => options.errorFallbackText !== null
     && context.error !== undefined
-    // SAFETY: Chat Capability normalization establishes the asserted trigger and delivery contract.
-    && Boolean((asUnknownBoundary(context) as AgentRuntimeContext & { [agentWorkflowExecutionContextKey]?: boolean })[agentWorkflowExecutionContextKey])
+    && isWorkflowExecution(context)
     && (Boolean(getAgentChatContext(context.context)) || context.context.has("channel"))
   effect.kind = "chat.error-fallback"
   return effect

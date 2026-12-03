@@ -5,7 +5,7 @@ import { markCapabilityInspection } from "./internal/capability-inspection.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import { agentStreamErrorSymbol } from "./agent-output.ts"
 import { hostObservability, isHostObservabilityCapability } from "./internal/observability-host.ts"
-import { asUnknownBoundary, isRuntimeRecord } from "./internal/runtime-type.ts"
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { isSourceSkillsOf } from "./internal/source-skills.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
@@ -54,7 +54,9 @@ import type {
   AgentFinishEvent,
   AgentFinishExtensionProvider,
   AgentHookObserverHooks,
+  AgentFinishExtensionValues,
   AgentInvocationExtensions,
+  AgentOutputExtensionValues,
   AgentOutputExtensions,
   AgentOutputExtensionProvider,
   AgentInvocationContextStore,
@@ -1971,8 +1973,7 @@ export async function resolveStaticCapabilityTools<
     // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
     await validateCapabilityRuntimeRequirement(capability as AgentCapabilityDefinition, workspace, workspaceMode)
     if (!capability.tools) continue
-    // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
-    const capabilityContext = asUnknownBoundary({
+    const capabilityContext = {
       ...agentInvocationCallbackContextValues(invocationContext),
       ...runtimeContext,
       context: invocationContext,
@@ -1981,7 +1982,7 @@ export async function resolveStaticCapabilityTools<
       mode: capability.mode,
       runtimeContext: runtime,
       workspace,
-    }) as AgentCapabilityContext<TRuntimeConfig, Name>
+    }
     // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
     const resolved = await resolveRuntimeValue(capability.tools as never, capabilityContext as never) as unknown
     if (isToolSet(resolved)) tools = { ...tools, ...resolved }
@@ -2091,8 +2092,7 @@ export async function applyOutputRenderers(
   let current = result
   let rendered = false
   let providerIndex = 0
-  // SAFETY: Output extension providers own the declared capability IDs and values stored in this reader.
-  const extensions = asUnknownBoundary(createAgentExtensionReader(values)) as AgentOutputExtensions
+  const extensions = createAgentExtensionReader<AgentOutputExtensionValues>(values)
   const delayedRenderers: Array<{ extensions: AgentOutputExtensions, renderer: ResolvedAgentOutputRenderer }> = []
   for (const renderer of renderers) {
     while (providerIndex < renderer.providerCount) {
@@ -2120,8 +2120,8 @@ export async function applyOutputRenderers(
   return current
 }
 
-function createAgentExtensionReader(values: Map<string, unknown>): AgentInvocationExtensions {
-  return {
+function createAgentExtensionReader<TValues extends object>(values: Map<string, unknown>): AgentInvocationExtensions<TValues> {
+  const reader: AgentInvocationExtensions = {
     entries() {
       return Array.from(values.entries())
     },
@@ -2136,6 +2136,8 @@ function createAgentExtensionReader(values: Map<string, unknown>): AgentInvocati
       return Object.fromEntries(values.entries())
     },
   }
+  // SAFETY: Each provider stores only the value of its own Capability ID, which is the key that TValues declares for it.
+  return reader as AgentInvocationExtensions<TValues>
 }
 
 export async function createAgentInvocationExtensions(
@@ -2143,8 +2145,7 @@ export async function createAgentInvocationExtensions(
   providers: ResolvedAgentFinishExtensionProvider[] = [],
 ): Promise<AgentFinishEvent["extensions"]> {
   const values = new Map<string, unknown>()
-  // SAFETY: Finish extension providers own the declared capability IDs and values stored in this reader.
-  const extensions = asUnknownBoundary(createAgentExtensionReader(values)) as AgentFinishEvent["extensions"]
+  const extensions = createAgentExtensionReader<AgentFinishExtensionValues>(values)
   // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.
   const finishEvent = { ...event, extensions } as AgentFinishEvent
   for (const provider of providers) {
