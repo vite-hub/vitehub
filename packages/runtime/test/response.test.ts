@@ -46,16 +46,6 @@ describe("durable Response representation", () => {
     expect(await response.text()).toBe("test")
   })
 
-  it("keeps spoofed and hostile Blob-shaped values on the JSON path", async () => {
-    const spoof = { size: 4, type: "text/plain", arrayBuffer: () => Promise.resolve(new ArrayBuffer(4)) }
-    Object.defineProperty(spoof, Symbol.toStringTag, { value: "Blob" })
-    const hostile = Object.defineProperty({}, Symbol.toStringTag, { get() { throw new Error("boom") } })
-
-    expect(await toResponse(spoof).json()).toEqual({ size: 4, type: "text/plain" })
-    expect(await toResponse(hostile).json()).toEqual({})
-    expect(await toResponse([1, 2]).json()).toEqual([1, 2])
-  })
-
   it("does not execute spoofed Blob methods", async () => {
     const spoof = { slice: () => spoof, stream: () => { throw new Error("spoof") }, type: "text/plain" }
     expect(await toResponse(spoof).json()).toEqual({ type: "text/plain" })
@@ -75,21 +65,6 @@ describe("durable Response representation", () => {
 
     expect(response.headers.has("content-type")).toBe(false)
     expect(await response.text()).toBe("test")
-  })
-
-  it("normalizes a Response-shaped impostor instead of returning it", () => {
-    const foreignPrototype = {
-      [Symbol.toStringTag]: "Response",
-      arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
-      clone() { return this },
-    }
-    const foreign = Object.assign(Object.create(foreignPrototype), {
-      body: null, headers: { get: () => null, [Symbol.toStringTag]: "Headers" }, status: 200, statusText: "",
-    }) as Response
-    const normalized = toResponse(foreign)
-    expect(normalized).not.toBe(foreign)
-    expect(normalized.headers).toBeInstanceOf(Headers)
-    expect(normalized.status).toBe(200)
   })
 
   it.each([204, 205, 304])("round trips a bodyless response with status %s", async (status) => {

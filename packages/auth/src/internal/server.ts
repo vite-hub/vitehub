@@ -2,6 +2,7 @@ import { createAuthConsole, type AuthConsole } from "../console-runtime.ts";
 import type { AuthConsoleHostOptions, AuthConsoleOptions } from "../console-types.ts";
 import abilities from "#vitehub/auth/abilities"
 import { toResultError } from "@vite-hub/runtime"
+import { isRequest } from "@vite-hub/runtime/internal/response"
 import { isRuntimeResponse } from "@vite-hub/runtime/internal/runtime-type"
 import { betterAuth } from "better-auth"
 import { parseUserOutput } from "better-auth/db"
@@ -78,123 +79,6 @@ interface RequestInitWithDuplex extends RequestInit {
   duplex?: "half"
 }
 
-function hasHappyDomRequestState(value: object): boolean {
-  const ownSymbols = Object.getOwnPropertySymbols(value)
-  const prototypeSymbols = Object.getOwnPropertySymbols(Object.getPrototypeOf(value) ?? {})
-  // Happy DOM stores its Request state in a fixed set of private symbols.
-  // Partial lookalikes must stay on the normalization path.
-  return [
-    "method", "body", "mode", "headers", "redirect", "referrerPolicy",
-    "signal", "bodyUsed", "credentials", "aborted", "error", "contentLength",
-    "contentType", "referrer", "url", "bodyBuffer",
-  ].every(name => ownSymbols.some(symbol => symbol.description === name))
-    && prototypeSymbols.some(symbol => symbol.description === "window")
-}
-
-function isRequestLike(value: AuthRequest): value is Request {
-  try {
-    const isBrandCheckError = (error: unknown): boolean => {
-      if ((typeof error !== "object" && typeof error !== "function") || error === null) return false
-      // A caller-controlled object can imitate the name and message of a
-      // Web-IDL exception. Require an actual Error value as well; this remains
-      // safe across realms because Object#toString uses the Error brand.
-      try {
-        if (Object.prototype.toString.call(error) !== "[object Error]") return false
-      }
-      catch {
-        return false
-      }
-      let name: unknown
-      let message: unknown
-      try {
-        name = Reflect.get(error, "name")
-        message = Reflect.get(error, "message")
-      }
-      catch {
-        return false
-      }
-      return name === "TypeError"
-        && typeof message === "string"
-        && /illegal invocation|invalid (this|receiver)|brand|cannot read properties of (?:null|undefined)|must be (?:an? )?instance/i.test(message)
-    }
-    // Independent Fetch implementations do not share native brands or prototype
-    // layouts. This checks the API used by Better Auth, not the object's origin:
-    // host-provided implementations are trusted code, not an authenticity boundary.
-    if (Object.prototype.toString.call(value) !== "[object Request]") return false
-    const hasPrototypeTag = (target: object, tag: string): boolean => {
-      let prototype: object | null = Object.getPrototypeOf(target)
-      while (prototype) {
-        const descriptor = Object.getOwnPropertyDescriptor(prototype, Symbol.toStringTag)
-        if (descriptor) {
-          if (typeof descriptor.get === "function") return descriptor.get.call(target) === tag
-          return "value" in descriptor && descriptor.value === tag
-        }
-        prototype = Object.getPrototypeOf(prototype)
-      }
-      return false
-    }
-    const hasBrandedAccessor = (target: object, property: string): boolean => {
-      let current: object | null = Object.getPrototypeOf(target)
-      while (current) {
-        const descriptor = Object.getOwnPropertyDescriptor(current, property)
-        if (descriptor) {
-          if (typeof descriptor.get !== "function") return false
-          try {
-            descriptor.get.call(Object.create(null))
-            // An invalid receiver must not produce a usable value. Accepting
-            // an empty result lets a structural prototype spoof opt out of
-            // the brand check and reach Better Auth unchanged.
-            if (target !== value) return false
-            return hasHappyDomRequestState(value)
-          }
-          catch (error) {
-            if (!isBrandCheckError(error)) return false
-            // A genuine Request implementation from another realm or loaded
-            // copy reports the same Web-IDL brand failure. Do not tie this
-            // compatibility path to Auth's particular Undici constructor.
-            return true
-          }
-        }
-        current = Object.getPrototypeOf(current)
-      }
-      return false
-    }
-    if (!hasPrototypeTag(value, "Request")) return false
-    const hasMethods = (target: object, methods: string[]): boolean => methods.every((method) => {
-      return typeof Reflect.get(target, method) === "function"
-    })
-    if (hasHappyDomRequestState(value)) {
-      // The private-symbol fingerprint identifies Happy DOM, but still verify
-      // the interface Better Auth consumes before preserving the value.
-      if (!hasMethods(value, ["clone", "arrayBuffer", "blob", "formData", "json", "text"])) return false
-      if (!value.headers || !hasMethods(value.headers, ["get", "has", "set", "append", "delete", "entries", "forEach"])) return false
-      if (!value.signal || typeof value.signal.aborted !== "boolean") return false
-      return true
-    }
-    if (!["body", "bodyUsed", "headers", "method", "signal", "url"].every(property => hasBrandedAccessor(value, property))) return false
-    if (!hasMethods(value, ["clone", "arrayBuffer", "blob", "formData", "json", "text"])) return false
-    // Body methods alone are insufficient: structural host inputs can expose
-    // them while lacking the Headers and AbortSignal APIs of a Web Request.
-    if (!value.headers || Object.prototype.toString.call(value.headers) !== "[object Headers]" || !hasPrototypeTag(value.headers, "Headers") || !hasMethods(value.headers, ["get", "has", "set", "append", "delete", "entries", "forEach"])) return false
-    if (["get", "has", "set", "append", "delete", "entries", "forEach"].some(method => Object.prototype.hasOwnProperty.call(value.headers, method))) return false
-    const headersGet = Reflect.get(value.headers, "get")
-    if (typeof headersGet !== "function") return false
-    try {
-      headersGet.call(Object.create(null), "")
-      return false
-    }
-    catch (error) {
-      if (!isBrandCheckError(error)) return false
-    }
-    if (!value.signal || Object.prototype.toString.call(value.signal) !== "[object AbortSignal]" || !hasPrototypeTag(value.signal, "AbortSignal") || typeof value.signal.aborted !== "boolean") return false
-    if (Object.prototype.hasOwnProperty.call(value.signal, "aborted")) return false
-    return true
-  }
-  catch {
-    return false
-  }
-}
-
 function isAbortSignalLike(value: unknown): value is AbortSignal {
   if (!value || (typeof value !== "object" && typeof value !== "function")) return false
   try {
@@ -246,7 +130,7 @@ function headersInit(headers: AuthRequest["headers"]): HeadersInput {
 }
 
 function toRequest(request: AuthRequest): Request {
-  if (request instanceof Request || isRequestLike(request)) return request
+  if (isRequest(request)) return request
   const init: RequestInitWithDuplex = {
     method: request.method,
   }

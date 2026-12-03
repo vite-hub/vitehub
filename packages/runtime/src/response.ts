@@ -160,20 +160,20 @@ function errorResponse(error: Error): Response {
   })
 }
 
-/** Recognize Responses created by another realm from their standard tag and surface. */
+/**
+ * Return whether `value` is a Response of this runtime, of another realm, or of another Fetch implementation such as
+ * `undici` or Happy DOM. A value from another realm fails `instanceof`, so the check also accepts the `Response` tag.
+ */
 export function isResponse(value: unknown): value is Response {
-  if (value instanceof Response) return true
-  if (!isRuntimeObject(value)) return false
-  try {
-    if (Object.prototype.toString.call(value) !== "[object Response]") return false
-    const headers = Object.getOwnPropertyDescriptor(Response.prototype, "headers")?.get?.call(value)
-    if (!headers) return false
-    Array.from(Headers.prototype.entries.call(headers))
-    return true
-  }
-  catch {
-    return false
-  }
+  return value instanceof Response || Object.prototype.toString.call(value) === "[object Response]"
+}
+
+/**
+ * Return whether `value` is a Request of this runtime, of another realm, or of another Fetch implementation such as
+ * `undici` or Happy DOM. A value from another realm fails `instanceof`, so the check also accepts the `Request` tag.
+ */
+export function isRequest(value: unknown): value is Request {
+  return value instanceof Request || Object.prototype.toString.call(value) === "[object Request]"
 }
 
 /** Convert a native Response into a JSON-safe record. The body is fully buffered. */
