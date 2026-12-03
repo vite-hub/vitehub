@@ -1125,11 +1125,11 @@ export function requireAuthorization<TInput extends AuthRequestInput>(
 }
 
 /**
- * Route middleware that checks the caller before H3 validates the request. A caller without access gets `401` or
- * `403`, never a `400` that shows the schema of the route. Put it in `middleware` of `defineHandler()` or
- * `defineValidatedHandler()`: H3 runs route middleware before `validate.params`, `validate.query`, and
- * `validate.headers`. It returns nothing when the check passes, so the route answers with its handler.
+ * Route middleware that checks access before H3 applies `validate.query` and `validate.headers`.
+ * Put it in `middleware` of `defineHandler()` or `defineValidatedHandler()`.
+ * It returns nothing when the check passes, so the route answers with its handler.
  * Without `authorize`, it rejects like `requireAuth()`. With `authorize`, it rejects like `requireAuthorization()`.
+ * For path parameters, call H3's `getValidatedRouterParams(event, schema)` in the handler after checking access.
  *
  * ```ts [server/api/inbox.get.ts]
  * export default defineValidatedHandler({

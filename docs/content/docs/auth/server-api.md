@@ -188,7 +188,7 @@ export default defineHandler(async (event) => {
 
 ### Check access before validation
 
-H3 validates `validate.params`, `validate.query`, and `validate.headers` before your handler runs. A guard inside the handler, such as `requireAuth(event)` or `withAuth()`, comes too late: a guest who sends a bad query gets `400`, and the error shows the values that your schema allows. Put `authMiddleware()` in `middleware`. H3 runs route middleware first, so the guest gets `401`:
+H3 applies `validate.query` and `validate.headers` before your handler runs. A guard inside the handler, such as `requireAuth(event)` or `withAuth()`, comes too late: a guest who sends a bad query gets `400`, and the error shows the values that your schema allows. Put `authMiddleware()` in `middleware`. H3 runs route middleware first, so the guest gets `401`:
 
 ```ts [server/api/inbox.get.ts]
 import { defineValidatedHandler } from 'h3'
@@ -208,6 +208,7 @@ export default defineValidatedHandler({
 - `authMiddleware()` rejects like `requireAuth()`: `401`, or the `access.signIn` redirect for an HTML request. `authMiddleware(authorize)` rejects like `requireAuthorization()`: `401` without a session, and `403` when `authorize` returns `false`.
 - It returns nothing when the check passes, so the route answers with its handler. Do not put `requireAuth` itself in `middleware`: H3 sends what a middleware returns, so a signed-in user gets the session object as the answer.
 - `requireAuth(event)` in the handler gives you the user. It uses the session that the middleware read, so the request reads the session once.
+- For path parameters, call H3's `getValidatedRouterParams(event, schema)` in the handler after checking access.
 - `validate.body` and `readValidatedBody()` read the body only when your handler asks for it, so a guard on the first line of the handler runs before them. Call the guard before you read the body.
 - `access.routes` also runs before validation, for every route that it matches.
 

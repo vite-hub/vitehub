@@ -283,7 +283,7 @@ export const removePost = defineHandler(async (event) => {
 });
 ```
 
-H3 validates `validate.params`, `validate.query`, and `validate.headers` before the handler runs, so a guard in the handler answers a guest with the `400` of the schema. Put `authMiddleware(authorize?)` in the route's `middleware`: H3 runs it before validation, so the guest gets `401` or `403`. It returns nothing when the check passes, and rejects like `requireAuth()`, or like `requireAuthorization()` when you pass `authorize`. Do not put `requireAuth` itself in `middleware`: H3 sends what a middleware returns, which is the session. A `requireAuth(event)` in the handler reuses the session that the middleware read.
+H3 applies `validate.query` and `validate.headers` before the handler runs, so a guest who sends a bad query can get `400` before a guard in the handler runs. Put `authMiddleware(authorize?)` in the route's `middleware` to check access first. It returns nothing when the check passes, and rejects like `requireAuth()`, or like `requireAuthorization()` when you pass `authorize`. Do not put `requireAuth` itself in `middleware`: H3 sends what a middleware returns, which is the session. A `requireAuth(event)` in the handler reuses the session that the middleware read.
 
 ```ts fragment
 import { authMiddleware, requireAuth } from "@vite-hub/auth/server";
@@ -299,6 +299,8 @@ export const inbox = defineValidatedHandler({
   },
 });
 ```
+
+For path parameters, call H3's `getValidatedRouterParams(event, schema)` in the handler after checking access.
 
 ### Better Auth instance
 
