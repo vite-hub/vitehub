@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { adapterDefinition } from "./adapter-definition.ts"
 
-// SAFETY: The Evalite mock records the library's dynamically shaped options so each test can inspect only the fields it configures.
 const evaliteCalls = vi.hoisted(() => [] as Array<{ name: string, opts: any, variants?: Array<{ input: unknown, name: string }> }>)
 
 vi.mock("evalite", () => {
@@ -22,10 +21,8 @@ const readFile = vi.fn()
 const list = vi.fn()
 const inspectTools = vi.fn(() => ({}))
 const registerWorkspace = vi.hoisted(() => vi.fn())
-// SAFETY: The Agent mock records normalized settings as string-keyed objects for field-level assertions.
 const agentSettings = vi.hoisted(() => [] as Record<string, unknown>[])
 const agentGenerate = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<{ finishReason: string, text: string, usage?: unknown, warnings?: unknown }>>(async () => ({ finishReason: "stop", text: "ok" })))
-// SAFETY: The provider mock records start options as string-keyed objects and controls every value written to the array.
 const providerStarts = vi.hoisted(() => [] as Record<string, unknown>[])
 
 vi.mock("@t3tools/provider-runtime", () => ({
@@ -49,7 +46,6 @@ vi.mock("@t3tools/provider-runtime", () => ({
       }),
       startSession: vi.fn(async (options: Record<string, unknown>) => {
         providerStarts.push(options)
-        // SAFETY: Provider Agent startup supplies the required non-empty threadId string exercised by this mock.
         threadId = options.threadId as string
         return { threadId }
       }),
@@ -208,7 +204,6 @@ describe("agent eval", () => {
 
     const output = await evaliteCalls[0]!.opts.task(evaliteCalls[0]!.opts.data[0].input)
     const score = await evaliteCalls[0]!.opts.scorers[0].scorer({ output })
-    // SAFETY: This fixture registers a Workspace Agent whose private normalized options are the subject of this assertion.
     const registeredAgent = registerWorkspace.mock.calls[0]?.[1] as any
 
     expect(registeredAgent.__vitehubWorkspaceAgentOptions.workspace.sourceRootDir)
@@ -492,7 +487,6 @@ describe("agent eval", () => {
       agent: defineAgent({
         driver: {
           instructions: "Base instructions.",
-          // SAFETY: This fixture uses a minimal model descriptor because the mocked Agent boundary only reads its id.
           model: baseModel as never,
         },
         workspace: {},
@@ -520,7 +514,6 @@ describe("agent eval", () => {
       agent: defineAgent({
         driver: {
           instructions: "Base instructions.",
-          // SAFETY: This fixture uses a minimal model descriptor because the mocked Agent boundary only reads its id.
           model: baseModel as never,
         },
       }),
@@ -547,7 +540,6 @@ describe("agent eval", () => {
       agent: defineAgent({
         driver: {
           instructions: "Base instructions.",
-          // SAFETY: This fixture uses a minimal model descriptor because the mocked Agent boundary only reads its id.
           model: baseModel as never,
         },
       }),
@@ -591,7 +583,6 @@ describe("agent eval", () => {
       agent: defineAgent({ driver: codexDriver() }),
       name: "support",
       scenarios: [{ input: { prompt: "hello" }, name: "hello" }],
-      // SAFETY: These deliberately ambiguous model fixtures exercise the runtime rejection path.
       variants: [{ model: model as never, name: "variant" }],
     })
 

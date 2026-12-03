@@ -115,7 +115,6 @@ it("reports title() with an empty model with a code and a fix", () => {
 })
 
 it("reports inputCommands() with a debug value that is not a boolean with a code and a fix", () => {
-  // SAFETY: The test passes an invalid value to check the runtime error.
   expect(() => inputCommands({ debug: "yes" } as never)).toThrow(expect.objectContaining({
     code: "AGENT_R1034",
     fix: expect.stringContaining("inputCommands({ debug })"),
