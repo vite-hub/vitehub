@@ -152,7 +152,7 @@ describe("hubComments", () => {
     const config: Record<string, unknown> = { nitro: { plugins: [] }, root }
     await configHook(plugin)(config)
     const file = join(root, ".vitehub/nitro/comments/plugin.mjs")
-    expect(config.nitro).toMatchObject({ plugins: [file] })
+    expect(config.nitro).toMatchObject({ plugins: [ownModule(import.meta.url, "runtime/client-request-plugin"), file] })
     const source = await readFile(file, "utf8")
     expect(source).toContain("const comments = commentsDefinitionOf(definitionModule,")
     expect(source).toContain("users: commentsAuthUsers")

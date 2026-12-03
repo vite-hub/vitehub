@@ -3,10 +3,8 @@ import { Diagnostic } from "nostics"
 
 import { readCommentsGuest } from "../guest.ts"
 import { createCommentsRestRequest, createRestTransport } from "../rest-transport.ts"
-import { createCommentSendTransport } from "../send-transport.ts"
 
 import type { CommentsAgentAccess } from "../agent-prompt.ts"
-import type { CommentSendTransport } from "../client-send.ts"
 
 import type { CommentsRestAnswer, RestTransport } from "../rest-transport.ts"
 import type { CommentsGitHubAccess, CommentSubject, CommentUser } from "../types.ts"
@@ -29,8 +27,6 @@ export interface CommentsSession {
   /** `false` when the app shows its own presence, so the overlay shows no faces and no cursors. */
   presence?: false
   content: boolean
-  /** Send is on, and this person may hand the waiting comments to their agent. */
-  send?: true
   agent?: CommentsAgentAccess
   /** The GitHub repository of the app, `owner/name`, that "Open in T3 Code" opens. */
   repository?: string
@@ -103,6 +99,8 @@ export interface CommentsOverlayBackend {
   namespace: string
   session: (page: string) => Promise<ApiResult<CommentsSession>>
   transport: (onAnswer: (answer: CommentsRestAnswer<unknown>) => void) => RestTransport
+  /** Runs `listener` each time the threads changed elsewhere, such as through the Console. Returns a function that stops it. */
+  changes?: (listener: () => void) => () => void
 }
 
 let backend: CommentsOverlayBackend | undefined
@@ -110,6 +108,11 @@ let backend: CommentsOverlayBackend | undefined
 /** Sends the session and thread requests of the overlay to `next`. Call it before the overlay starts. */
 export function useCommentsOverlayBackend(next: CommentsOverlayBackend): void {
   backend = next
+}
+
+/** Runs `listener` each time the backend says that the threads changed. Returns a function that stops it. */
+export function onOverlayBackendChange(listener: () => void): () => void {
+  return backend?.changes?.(listener) ?? (() => undefined)
 }
 
 const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) })
@@ -150,9 +153,4 @@ export function createOverlayTransport(options: OverlayTransportOptions): RestTr
     resolve: changed(rest.resolve),
     reopen: changed(rest.reopen),
   }
-}
-
-/** The transport of Send in the pill, over the Send routes of the page's Comments API. */
-export function createOverlaySendTransport(page: () => string): CommentSendTransport {
-  return createCommentSendTransport({ base: route.slice(0, -commentsRoute.length), page })
 }

@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { CalendarDate, parseDate, Time } from "@internationalized/date";
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref } from "vue";
+
+import Icon from "./console-icon.vue";
 
 /** The control of a schema form date field: a date, or a UTC date and time with `kind: "date-time"`. */
 const props = defineProps<{
@@ -66,7 +69,7 @@ const calendarOpen = ref(false);
     >
       <template #trailing>
         <UPopover v-model:open="calendarOpen" :content="{ align: 'start' }">
-          <UButton variant="ghost" size="xs" icon="i-lucide-calendar" :aria-label="`Pick ${label.toLowerCase()} from a calendar`" :disabled="disabled" />
+          <Button :aria-label="`Pick ${label.toLowerCase()} from a calendar`" data-variant="ghost" data-size="xs" data-square :disabled="disabled"><Icon name="i-lucide-calendar" data-slot="leadingIcon" /></Button>
           <template #content>
             <UCalendar v-model="date" class="p-2 tabular-nums" @update:model-value="calendarOpen = false" />
           </template>

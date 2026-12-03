@@ -1,4 +1,4 @@
-import type { CommentSendClient, CommentStatus, CommentThread, CommentUser } from "@vite-hub/comments/client";
+import type { CommentStatus, CommentThread, CommentUser } from "@vite-hub/comments/client";
 import type { CommentsState } from "@vite-hub/ui/headless";
 import type { AvatarStackPerson } from "../avatar-stack/types.ts";
 import type { VNode } from "vue";
@@ -33,10 +33,6 @@ export interface CommentSelectionBarEmits {
 export interface CommentSelectionBarSlots {
   "comment-icon"?: () => unknown;
   "suggest-icon"?: () => unknown;
-}
-
-export interface CommentSendProps {
-  client: CommentSendClient;
 }
 
 export interface CommentRowSlotScope {
