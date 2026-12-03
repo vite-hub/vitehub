@@ -14,7 +14,6 @@ const execFileAsync = promisify(execFile)
 const packageRoot = resolve(import.meta.dirname, "..")
 const workspaceRoot = resolve(packageRoot, "../..")
 const childProcessTimeout = 60_000
-// SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
 const packedPackages = await packedWorkspacePackages(workspaceRoot, [
   "agent",
   "sandbox",
@@ -41,7 +40,6 @@ async function runPnpm(args: string[], cwd: string, timeout = childProcessTimeou
     })
   }
   catch (error) {
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const output = error as Error & { stderr?: string, stdout?: string }
     throw new Error([output.message, output.stdout, output.stderr].filter(Boolean).join("\n"), { cause: error })
   }
