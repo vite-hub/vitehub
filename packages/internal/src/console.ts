@@ -812,6 +812,12 @@ export interface ViteHubConsoleDocumentPreview {
   token: string
   /** ISO timestamp. */
   expiresAt: string
+  /**
+   * The entity tag of the stored draft, such as `W/"sha256-…"`. A frame form with `If-None-Match` of this tag gets `304`
+   * while the draft stays the same and `204` with a new tag when it changes.
+   */
+  etag?: string
+  singleton?: true
 }
 
 /** The document that a page of the site shows, from the `resolve` action. */

@@ -1,16 +1,116 @@
-import { viteHubPillButtonStyles } from "@vite-hub/internal/runtime/page-tools-shared"
+import { contentPreviewFrameParameter } from "@vite-hub/content/client"
+import { contentDraftSessionKey, viteHubPillButtonStyles } from "@vite-hub/internal/runtime/page-tools-shared"
 
 import { consoleScriptSource } from "./console-link.ts"
-import { asksForPublished, contentDraftUrl, contentPageView, contentPublishedUrl } from "./content-view.ts"
+import { asksForPublished, contentDraftUrl, contentPageView, contentPublishedUrl, readContentDraftCheck, readContentDraftSession } from "./content-view.ts"
 
 import type { ViteHubPageToolModule } from "@vite-hub/internal/runtime/page-tools-loader"
-import type { ContentPageView } from "./content-view.ts"
+import type { ContentDraftSession, ContentPageView } from "./content-view.ts"
 
 const tabStyles = `:host{display:flex;flex-direction:var(--vitehub-pill-flow,row);gap:2px}${viteHubPillButtonStyles}`
 
 const labels: Record<ContentPageView, { text: string, title: string }> = {
   draft: { text: "Draft", title: "Show the saved draft of this page. Only people with access to the draft see it." },
   published: { text: "Published", title: "Show this page as guests see it." },
+}
+
+const checkInterval = 3000
+const scrollKey = `${contentDraftSessionKey}-scroll`
+
+function stored(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key)
+  }
+  catch {
+    return null
+  }
+}
+
+function store(key: string, value: string): void {
+  try {
+    sessionStorage.setItem(key, value)
+  }
+  catch {}
+}
+
+function keepScroll(): void {
+  store(scrollKey, JSON.stringify({ path: location.pathname, x: scrollX, y: scrollY }))
+}
+
+function restoreScroll(): void {
+  const value = stored(scrollKey)
+  if (value === null) return
+  try {
+    sessionStorage.removeItem(scrollKey)
+  }
+  catch {}
+  let scroll: unknown
+  try {
+    scroll = JSON.parse(value)
+  }
+  catch {
+    return
+  }
+  const [path, x, y] = ["path", "x", "y"].map((name): unknown => Reflect.get(Object(scroll), name))
+  if (path === location.pathname && typeof x === "number" && typeof y === "number") scrollTo(x, y)
+}
+
+function frameForm(session: ContentDraftSession): URLSearchParams {
+  return new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token: session.token }) })
+}
+
+function showDraft(session: ContentDraftSession, etag: string): void {
+  store(contentDraftSessionKey, JSON.stringify({ ...session, etag }))
+  keepScroll()
+  const form = document.createElement("form")
+  form.method = "post"
+  form.action = location.href
+  form.hidden = true
+  for (const [name, value] of frameForm(session)) {
+    const input = document.createElement("input")
+    input.type = "hidden"
+    input.name = name
+    input.value = value
+    form.append(input)
+  }
+  document.body.append(form)
+  form.submit()
+}
+
+function watchDraft(session: ContentDraftSession, reopen: string): void {
+  let accepted = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let running = false
+  const check = async () => {
+    timer = undefined
+    if (running || document.hidden) return
+    running = true
+    const response = await fetch(location.href, {
+      method: "POST",
+      body: frameForm(session),
+      headers: { "if-none-match": session.etag },
+      cache: "no-store",
+      credentials: "same-origin",
+      redirect: "manual",
+    }).catch(() => undefined)
+    running = false
+    response?.body?.cancel().catch(() => undefined)
+    const result = response ? readContentDraftCheck(response.status, response.headers.get("etag"), session.etag) : { kind: "unknown" as const }
+    if (result.kind === "changed") return showDraft(session, result.etag)
+    if (result.kind === "expired") {
+      if (!accepted) return
+      keepScroll()
+      return location.replace(reopen)
+    }
+    if (result.kind === "same") accepted = true
+    else if (response?.status === 200) return
+    timer = setTimeout(check, checkInterval)
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || timer !== undefined || running) return
+    void check()
+  })
+  timer = setTimeout(check, checkInterval)
 }
 
 const start: ViteHubPageToolModule["default"] = ({ createTab, linked }) => {
@@ -22,6 +122,11 @@ const start: ViteHubPageToolModule["default"] = ({ createTab, linked }) => {
   if (linked && view === "published" && !asksForPublished(location.search)) {
     location.assign(draft)
     return
+  }
+  const session = view === "draft" ? readContentDraftSession(stored(contentDraftSessionKey), fields) : undefined
+  if (session) {
+    restoreScroll()
+    watchDraft(session, draft)
   }
   const tab = createTab()
   const shadow = tab.attachShadow({ mode: "open" })
