@@ -345,7 +345,6 @@ it('updates the generated helper local Skills without wrapping its inherited get
   const start = catalog.indexOf('function withWorkspaceSourceRoot(')
   const end = catalog.indexOf('\n}', start) + 2
   expect(start).toBeGreaterThan(-1)
-  // SAFETY: Execute only the helper emitted by this fixture's registry generator.
   const decorate = new Function(`${catalog.slice(start, end)}; return withWorkspaceSourceRoot`)() as (agent: object, root: string, instructions: undefined, skills: Record<string, { content: string, workspacePath: string }> | undefined) => object
   const symbol = Symbol.for('vitehub.agent.colocatedSkills')
   const inherited = { base: { content: 'Base', workspacePath: '.agents/skills/base/SKILL.md' } }

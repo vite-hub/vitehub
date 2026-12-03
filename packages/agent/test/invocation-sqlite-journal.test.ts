@@ -50,7 +50,6 @@ function recordingClient(client: Client, protocol = client.protocol) {
       }
     },
   })
-  // SAFETY: The proxy forwards every Client member and only records statements.
   const proxy = new Proxy(client, {
     get(target, property) {
       if (property === "protocol") return protocol

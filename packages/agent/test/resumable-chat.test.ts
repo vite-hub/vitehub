@@ -42,7 +42,6 @@ function chatBody(messageId = "message-1", submissionId = messageId.replace("mes
 
 function resumableHandler(run: (context: AgentRunContext) => Response | Promise<Response>) {
   return createChannelChatRouteHandler(
-    // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
     defineAgent({ capabilities: [defineChatCapability()], driver: { run } }) as never,
     {
       admission: { authenticate: ({ request }) => request.headers.get("x-user") || false },
@@ -432,7 +431,6 @@ describe("resumable Agent chat routes", () => {
     const cancelled = vi.fn()
     const run = vi.fn(() => new Response(new ReadableStream<Uint8Array>({ cancel: cancelled })))
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({ capabilities: [defineChatCapability()], driver: { run } }) as never,
       {
         admission: { authenticate: ({ request }) => request.headers.get("x-user") || false },
@@ -497,7 +495,6 @@ describe("resumable Agent chat routes", () => {
   it("rejects resumable routes that do not name their process scope", async () => {
     const run = vi.fn(() => new Response("done"))
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture deliberately bypasses types to verify the JavaScript runtime boundary.
       defineAgent({ capabilities: [defineChatCapability()], driver: { run } }) as never,
       {
         admission: { authenticate: ({ request }) => request.headers.get("x-user") || false },
@@ -538,7 +535,6 @@ describe("resumable Agent chat routes", () => {
 
   it("keeps non-resumable chat routes POST-only", async () => {
     const handler = createChannelChatRouteHandler(
-      // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
       defineAgent({ capabilities: [defineChatCapability()], driver: { run: () => "done" } }) as never,
     )
 

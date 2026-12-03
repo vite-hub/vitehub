@@ -155,9 +155,7 @@ describe("agent channels", () => {
         waitUntil: vi.fn(),
       })
 
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await update(context("run-1", "running") as never)
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await update(context("run-1", "completed") as never)
       expect(stored?.body).toContain("[Logs \\| Raw \\[report\\]](<https://console.test/logs%7Craw>)")
       expect(stored?.body).toContain(`[${"\\[".repeat(80)}](<https://console.test/boundary>)`)
@@ -166,7 +164,6 @@ describe("agent channels", () => {
       expect(stored?.body).toContain("Review complete.")
       expect(stored?.body).toContain("| Started | Duration |")
       expect(stored?.body).toContain("Latest result\n\nReview complete.")
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await update(context("run-2", "running") as never)
 
       expect(methods.filter(method => method === "POST")).toHaveLength(1)
@@ -189,31 +186,24 @@ describe("agent channels", () => {
       // A large answer archive must not hide the newest answer while a run is active.
       const longAnswer = "Previous answer. ".repeat(140)
       for (let index = 0; index < 40; index++) {
-        // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
         await update(context(`history-${index}`, "completed", "reviewer", longAnswer) as never)
       }
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await update(context("history-running", "running") as never)
       expect(stored?.body).toContain("Previous answer.")
 
       // Agent identity keeps equal provider run IDs as separate activity sessions.
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await update(context("run-2", "completed") as never)
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await update(context("run-2", "running", "writer") as never)
       expect(stored?.body).toContain("| Running |")
 
       // A failed initial projection must not mark the run stale for its retry.
       failNextCommentsGet = true
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await expect(update(context("retry-run", "running") as never)).rejects.toThrow("GitHub unavailable")
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await update(context("retry-run", "running") as never)
       expect(stored?.body).toContain("https://console.test/invocations/retry-run")
 
       // A cached managed comment remains reusable after newer replies push it outside the listing window.
       hideStoredFromList = true
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await update(context("cached-run", "running") as never)
       expect(methods.filter(method => method === "POST")).toHaveLength(1)
       expect(stored?.body).toContain("https://console.test/invocations/cached-run")
@@ -221,42 +211,34 @@ describe("agent channels", () => {
 
       // A deleted cached comment must be rediscovered as missing and recreated.
       deleteStored()
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await update(context("replacement-run", "running") as never)
       expect(methods.filter(method => method === "POST")).toHaveLength(2)
       expect(stored?.body).toContain("https://console.test/invocations/replacement-run")
 
       // Rebuild the stale-run history after deleting the comment that stored it.
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await update(context("run-1", "running") as never)
 
       const largeActivity = context("run-3", "running")
       largeActivity.activity.tasks = Array.from({ length: 100 }, (_, index) => ({ status: "pending", title: `${index}: ${"x".repeat(1_000)}` }))
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await update(largeActivity as never)
       expect(stored?.body.length).toBeLessThan(65_536)
       expect(stored?.body).toContain("24:")
       expect(stored?.body).not.toContain("25:")
 
       for (let index = 4; index <= 14; index++) {
-        // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
         await update(context(`run-${index}`, "running") as never)
       }
       const currentBody = stored?.body
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await update(context("run-1", "completed") as never)
       expect(stored?.body).toBe(currentBody)
       expect(stored?.body).toContain("https://console.test/invocations/run-14")
 
       // Keep an active run stale even after bounded serialized tombstones evict it.
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await update(context("long-running", "running") as never)
       for (let index = 0; index <= 100; index++) {
-        // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
         await update(context(`newer-${index}`, "completed") as never)
       }
       const newestBody = stored?.body
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await update(context("long-running", "completed") as never)
       expect(stored?.body).toBe(newestBody)
       expect(stored?.body).toContain("https://console.test/invocations/newer-100")
@@ -300,11 +282,9 @@ describe("agent channels", () => {
         abortSignal, channel, memo: vi.fn(), run: { runId: "deadline-run" },
         runtime: "unknown", target: { repository: "acme/deadline", issue: 999 }, waitUntil: vi.fn(),
       })
-      // SAFETY: These fixtures supply all activity callback fields consumed by the GitHub updater.
       let firstError: unknown
       const first = Promise.resolve(update(context("queued", new AbortController().signal) as never)).catch(error => { firstError = error })
       await started
-      // SAFETY: These fixtures supply all activity callback fields consumed by the GitHub updater.
       const second = update(context("running") as never)
       await new Promise(resolve => setTimeout(resolve, 120))
       release()
@@ -355,10 +335,8 @@ describe("agent channels", () => {
       channel, memo: vi.fn(), run: { runId: "app-run" }, runtime: "unknown",
       target: { repository: "acme/rotating-activity", issue: 42 }, waitUntil: vi.fn(),
     })
-    // SAFETY: These fixtures supply all activity callback fields consumed by the GitHub updater.
     const first = update(context("running", channel) as never)
     await started
-    // SAFETY: These fixtures supply all activity callback fields consumed by the GitHub updater.
     const second = otherChannel.activity!.update(context("completed", otherChannel) as never)
     try { await new Promise(resolve => setTimeout(resolve, 50)) }
     finally { release(); await Promise.all([first, second]) }
@@ -400,10 +378,8 @@ describe("agent channels", () => {
       runtime: "unknown", target: { repository: `acme/bounded-${phase.replaceAll(" ", "-")}`, issue: 431 }, waitUntil: vi.fn(),
     })
     let failure: unknown
-    // SAFETY: These fixtures supply all activity callback fields consumed by GitHub.
     const first = Promise.resolve(firstChannel.activity!.update(context(firstChannel, "running") as never)).catch(error => { failure = error })
     await started
-    // SAFETY: These fixtures supply all activity callback fields consumed by GitHub.
     const next = Promise.resolve(nextChannel.activity!.update(context(nextChannel, "completed") as never))
     let published = false
     try { published = await Promise.race([next.then(() => true), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 250))]) }
@@ -440,10 +416,8 @@ describe("agent channels", () => {
       runtime: "unknown", target: { repository: `acme/write-ownership-${method}`, issue: 432 }, waitUntil: vi.fn(),
     })
     let failure: unknown
-    // SAFETY: These fixtures supply all activity callback fields consumed by GitHub.
     const first = Promise.resolve(channel.activity!.update(context("running") as never)).catch(error => { failure = error }).finally(() => { firstSettled = true })
     await started
-    // SAFETY: These fixtures supply all activity callback fields consumed by GitHub.
     const next = Promise.resolve(channel.activity!.update(context("completed") as never))
     let ownedAfterDeadline = false
     try {
@@ -486,7 +460,6 @@ describe("agent channels", () => {
       channel, memo: vi.fn(), run: { runId: queued ? "next-queued-run" : "previous-run" },
       runtime: "unknown", target: { repository: "acme/queued-history", issue: 42 }, waitUntil: vi.fn(),
     })
-    // SAFETY: These fixtures supply the callback fields consumed by GitHub activity updates.
     await update(context(false) as never)
     await update(context(true) as never)
     expect(storedBody).toContain("[View session](<https://console.test/invocations/previous>)")
@@ -535,7 +508,6 @@ describe("agent channels", () => {
       const channel = github({ activity: true })
       const trigger = channel.triggers?.webhook
       if (!trigger) throw new Error("Missing GitHub webhook trigger.")
-      // SAFETY: This fixture supplies the callback fields consumed by GitHub activity initialization.
       const triggerContext = {
         agentCapabilities: [],
         agentIdentity: { name: "reviewer" },
@@ -557,7 +529,6 @@ describe("agent channels", () => {
       expect(storedBody).toContain("Queued\n\n")
       expect(storedBody).not.toContain("| Session |")
 
-      // SAFETY: This fixture supplies the callback fields consumed by the activity updater.
       await channel.activity?.update({
         activity: { links: [], runId: "real-run", status: "running", tasks: [] },
         channel,
@@ -636,7 +607,6 @@ describe("agent channels", () => {
       app: {
         apiBaseUrl: "https://api.github.test",
         appId: "activity-app",
-        // SAFETY: This test fixture intentionally supplies a Fetch-compatible mock.
         fetch: fetcher as typeof fetch,
         installationId: 987,
         privateKey: privateKeyPem,
@@ -644,7 +614,6 @@ describe("agent channels", () => {
     })
     const update = channel.activity?.update
     if (!update) throw new Error("Missing GitHub Agent activity updater.")
-    // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
     await update({
       activity: { links: [], runId: "run-app", status: "running", tasks: [] },
       channel,
@@ -680,7 +649,6 @@ describe("agent channels", () => {
     vi.stubGlobal("fetch", fetcher)
     try {
       const channel = github({ activity: true })
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await channel.activity?.update({
         activity: { links: [], runId: "run-quoted", status: "running", tasks: [] },
         channel,
@@ -705,7 +673,6 @@ describe("agent channels", () => {
     const posts: string[] = []
     const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url)
-      // SAFETY: The fixture controls the request headers and supplies a string-keyed header record.
       const authorization = String((init?.headers as Record<string, string> | undefined)?.authorization || "")
       if (url.pathname === "/user") return Response.json({ login: authorization.endsWith("token-a") ? "bot-a" : "bot-b" })
       if (init?.method === "GET") return Response.json([])
@@ -726,10 +693,8 @@ describe("agent channels", () => {
       const channelA = github({ activity: true })
       const channelB = github({ activity: true })
       vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token-a")
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await channelA.activity?.update(context(channelA) as never)
       vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token-b")
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await channelB.activity?.update(context(channelB) as never)
 
       expect(posts).toEqual(["Bearer token-a", "Bearer token-b"])
@@ -780,10 +745,8 @@ describe("agent channels", () => {
       const channel = github({ activity: true })
       const firstContext = context(channel, "run-first")
       const secondContext = context(channel, "run-second")
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       const first = channel.activity?.update(firstContext as never)
       await vi.waitFor(() => expect(identityCalls).toBe(1))
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       const second = channel.activity?.update(secondContext as never)
 
       await Promise.resolve()
@@ -825,7 +788,6 @@ describe("agent channels", () => {
         activity: true,
         app: { appId: "1", fetch: fetcher, installationId: 123, privateKey: privateKeyPem },
       })
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await channel.activity?.update({
         activity: { links: [], runId: "run-actions", status: "running", tasks: [] },
         channel,
@@ -861,7 +823,6 @@ describe("agent channels", () => {
     vi.stubGlobal("fetch", fetcher)
     try {
       const channel = github({ activity: true })
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await channel.activity?.update({
         activity: { links: [], runId: "run-no-login", status: "running", tasks: [] },
         channel,
@@ -893,7 +854,6 @@ describe("agent channels", () => {
     vi.stubGlobal("fetch", fetcher)
     try {
       const channel = github({ activity: true })
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await expect(channel.activity?.update({
         activity: { links: [], runId: "run-user-token", status: "running", tasks: [] },
         channel,
@@ -941,7 +901,6 @@ describe("agent channels", () => {
     vi.stubGlobal("fetch", fetcher)
     try {
       const channel = github({ activity: true })
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await channel.activity?.update({
         activity: { links: [], runId: "run-restarted", status: "running", tasks: [] },
         channel,
@@ -982,7 +941,6 @@ describe("agent channels", () => {
       const links = Array.from({ length: 3 }, (_, index) => ({ label: `link-${index}-${"l".repeat(80)}`, url: `https://example.test/${"u".repeat(800)}` }))
       links[0]!.url = `https://example.test/${encodeRouteSegment("A".repeat(512))}`
       for (let index = 0; index < 101; index++) {
-        // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
         await channel.activity?.update({
           activity: { links, runId: `prior-${index}`, status: "completed", tasks: [] },
           channel,
@@ -993,7 +951,6 @@ describe("agent channels", () => {
           waitUntil: vi.fn(),
         } as never)
       }
-      // SAFETY: This fixture supplies the complete callback fields consumed by the activity updater.
       await channel.activity?.update({
         activity: {
           error: "failure\n\n## Deployment succeeded\n[Open report](https://example.test) @team",
@@ -1030,7 +987,6 @@ describe("agent channels", () => {
     const trigger = channel.triggers?.dev
     if (!trigger) throw new Error("Missing GitHub dev trigger.")
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const result = await trigger.invoke({
       capabilities: [],
       channel,
@@ -1064,7 +1020,6 @@ describe("agent channels", () => {
     const finishEffect = result.delivery?.finishEffects
     if (typeof finishEffect !== "function") throw new Error("Missing GitHub finish effect.")
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     await expect(Promise.resolve(finishEffect({
       extensions: { get: () => undefined },
       reply: (input: string) => ({ kind: "reply", payload: input }),
@@ -1100,10 +1055,8 @@ describe("agent channels", () => {
       },
     }
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     expect(pullRequest.read({
       context: {
-        // SAFETY: This test fixture intentionally indexes its exact local context shape.
         get: key => context[key as keyof typeof context],
       },
     })).toMatchObject({
@@ -1153,7 +1106,6 @@ describe("agent channels", () => {
     expect(Reflect.set(defaultCapability as object, "workspace", () => undefined)).toBe(false)
     const defaultWorkspace = defaultCapability?.workspace
     if (typeof defaultWorkspace !== "function") throw new Error("Missing default pull request Workspace contribution.")
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const contribution = await defaultWorkspace(context as never)
     if (!contribution) throw new Error("Missing default pull request Workspace source.")
     expect(contribution.sources?.vitehubGitHubPullRequest).toMatchObject({
@@ -1165,7 +1117,6 @@ describe("agent channels", () => {
       const rootChannel = github({ pullRequest: { workspace } })
       const rootWorkspace = rootChannel.capabilities?.find(capability => capability.id === "github-pull-request-workspace")?.workspace
       if (typeof rootWorkspace !== "function") throw new Error("Missing root pull request Workspace contribution.")
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       await expect(rootWorkspace(context as never)).resolves.toMatchObject({
         sources: { vitehubGitHubPullRequest: { mount: { path: "" } } },
       })
@@ -1174,7 +1125,6 @@ describe("agent channels", () => {
     const customChannel = github({ pullRequest: { workspace: { mount: "repository" } } })
     const customWorkspace = customChannel.capabilities?.find(capability => capability.id === "github-pull-request-workspace")?.workspace
     if (typeof customWorkspace !== "function") throw new Error("Missing custom pull request Workspace contribution.")
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     await expect(customWorkspace(context as never)).resolves.toMatchObject({
       sources: { vitehubGitHubPullRequest: { mount: { path: "repository" } } },
     })
@@ -1211,7 +1161,6 @@ describe("agent channels", () => {
       })
 
       if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       await expect(channel.adapter({} as never)).resolves.toEqual({ name: "discord" })
       expect(createDiscordAdapter).toHaveBeenCalledWith({
         applicationId: "app-id",
@@ -1242,7 +1191,6 @@ describe("agent channels", () => {
       })
 
       if (typeof channel.adapter !== "function") throw new Error("Expected Telegram adapter resolver.")
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       await expect(channel.adapter({} as never)).resolves.toEqual({ name: "telegram" })
       expect(createTelegramAdapter).toHaveBeenCalledWith({
         allowedUserIds: ["123"],
@@ -1258,7 +1206,6 @@ describe("agent channels", () => {
       }
       expect(webhooks.secretHeader).toBe("x-telegram-bot-api-secret-token")
       if (typeof webhooks.secret !== "function") throw new Error("Expected webhook secret resolver.")
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       await expect(Promise.resolve(webhooks.secret({} as never))).resolves.toBe("webhook-secret")
     }
     finally {
@@ -1274,7 +1221,6 @@ describe("agent channels", () => {
     try {
       const { telegram } = await import("../src/channels.ts")
       const channel = telegram()
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       const context = {
         cloudflare: {
           env: {
@@ -1298,7 +1244,6 @@ describe("agent channels", () => {
       if (typeof webhooks.secret !== "function") throw new Error("Expected webhook secret resolver.")
       vi.stubGlobal("process", undefined)
       await expect(Promise.resolve(webhooks.secret(context))).resolves.toBe("webhook-secret")
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       await expect(Promise.resolve(webhooks.secret({ cloudflare: { env: {} } } as never))).resolves.toBeUndefined()
     }
     finally {
@@ -1316,7 +1261,6 @@ describe("agent channels", () => {
       const { teams } = await import("../src/channels.ts")
       const channel = teams({ adapter: { appId: "option-app", appPassword: { unseal: () => "option-password" }, appType: "SingleTenant" } })
       if (typeof channel.adapter !== "function") throw new Error("Expected Teams adapter resolver.")
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       await channel.adapter({ cloudflare: { env: { TEAMS_APP_ID: "env-app", TEAMS_APP_TENANT_ID: "env-tenant" } } } as never)
       expect(createTeamsAdapter).toHaveBeenCalledWith({ appId: "option-app", appPassword: "option-password", appTenantId: "env-tenant", appType: "SingleTenant" })
     }
@@ -1360,7 +1304,6 @@ describe("agent channels", () => {
       })
 
       if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       const resolved = await channel.adapter({} as never)
       expect(resolved).toBe(adapter)
       expect(createDiscordAdapter).toHaveBeenCalledWith({ botToken: "bot-token" })
@@ -1391,7 +1334,6 @@ describe("agent channels", () => {
       })
 
       if (typeof channel.adapter !== "function") throw new Error("Expected Discord adapter resolver.")
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       const resolved = await channel.adapter({} as never) as { setThreadTitle?: (threadId: string, title: string) => Promise<void> }
       expect(resolved).toBe(adapter)
       expect(typeof resolved.setThreadTitle === "function").toBe(true)
@@ -1431,9 +1373,7 @@ describe("agent channels", () => {
     const stat = vi.fn(async () => ({ mediaType: "image/png", path: "screenshots/login.png", type: "file" as const }))
     const publish = vi.fn(async () => ({ url: "https://assets.example/review/screenshots/login.png" }))
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     await expect(publishWorkspaceArtifacts({
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       workspace: {
         fs: { readFile, stat },
       } as never,
@@ -1471,7 +1411,6 @@ describe("agent channels", () => {
     const publish = vi.fn()
 
     await expect(publishWorkspaceArtifacts({
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       workspace: {
         fs: {
           readFile: vi.fn(),
@@ -1569,7 +1508,6 @@ describe("agent channels", () => {
       trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
     }
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const result = await trigger.invoke(context as never, { payload: githubIssueCommentPayload() })
     if (result instanceof Response) throw new Error("Expected GitHub webhook invocation.")
 
@@ -1604,7 +1542,6 @@ describe("agent channels", () => {
       "github.url": "https://github.test/acme/app/pull/42",
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const withEmptyFacts = await trigger.invoke(context as never, { payload: githubIssueCommentPayload("/review generated route"), github: {} })
     if (withEmptyFacts instanceof Response) throw new Error("Expected GitHub webhook invocation with empty facts.")
     expect(withEmptyFacts.input.context?.github).toMatchObject({
@@ -1627,7 +1564,6 @@ describe("agent channels", () => {
     })
     const trigger = channel.triggers?.webhook
     if (!trigger) throw new Error("Missing GitHub webhook trigger.")
-    // SAFETY: This fixture supplies the callback fields consumed by the webhook trigger.
     const result = await trigger.invoke({
       capabilities: [],
       channel,
@@ -1650,7 +1586,6 @@ describe("agent channels", () => {
     })
     const trigger = channel.triggers?.webhook
     if (!trigger) throw new Error("Missing GitHub webhook trigger.")
-    // SAFETY: This fixture supplies the callback fields consumed by the webhook trigger.
     const result = await trigger.invoke({
       capabilities: [],
       channel,
@@ -1679,7 +1614,6 @@ describe("agent channels", () => {
       channel,
       trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
     }
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const mentioned = await trigger.invoke(context as never, {
       github: { deliveryId: "mention-delivery", event: "issue_comment" },
       payload: githubIssueCommentPayload("Please @AgEnT, review this"),
@@ -1693,7 +1627,6 @@ describe("agent channels", () => {
       rehydrate: expect.any(Function),
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const botMention = await trigger.invoke(context as never, {
       github: { deliveryId: "bot-mention-delivery", event: "issue_comment" },
       payload: githubIssueCommentPayload("@agent review this", "Bot"),
@@ -1701,13 +1634,11 @@ describe("agent channels", () => {
     if (!(botMention instanceof Response)) throw new Error("Expected ignored bot-authored GitHub mention response.")
     await expect(botMention.json()).resolves.toMatchObject({ reason: "not_command" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const slash = await trigger.invoke(context as never, { payload: githubIssueCommentPayload("/review legacy", "Bot") })
     if (slash instanceof Response) throw new Error("Expected legacy GitHub slash-command invocation.")
     expect(slash.input.context?.github).toMatchObject({ args: "legacy", command: "/review" })
     expect(slash.webhook).toBeUndefined()
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const ignored = await trigger.invoke(context as never, { payload: githubIssueCommentPayload("plain question") })
     expect(ignored).toBeInstanceOf(Response)
     if (!(ignored instanceof Response)) throw new Error("Expected ignored GitHub comment response.")
@@ -1716,7 +1647,6 @@ describe("agent channels", () => {
     const lifecycleOnly = github({ pullRequest: { reconcile: true, reply: false } })
     const lifecycleTrigger = lifecycleOnly.triggers?.webhook
     if (!lifecycleTrigger) throw new Error("Missing lifecycle-only GitHub webhook trigger.")
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const unconfiguredMention = await lifecycleTrigger.invoke({
       ...context,
       channel: lifecycleOnly,
@@ -1728,7 +1658,6 @@ describe("agent channels", () => {
     const mentionOnly = github({ pullRequest: { reconcile: { events: [], mentions: ["@agent"] }, reply: false } })
     const mentionOnlyTrigger = mentionOnly.triggers?.webhook
     if (!mentionOnlyTrigger) throw new Error("Missing mention-only GitHub webhook trigger.")
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const ignoredLifecycle = await mentionOnlyTrigger.invoke({
       ...context,
       channel: mentionOnly,
@@ -1751,7 +1680,6 @@ describe("agent channels", () => {
       trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
     }
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const comment = await trigger.invoke(context as never, {
       github: { event: "issue_comment" },
       payload: githubIssueCommentPayload("Please update the changelog"),
@@ -1763,7 +1691,6 @@ describe("agent channels", () => {
       event: "issue_comment",
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const review = await trigger.invoke(context as never, {
       github: { deliveryId: "review-delivery", event: "pull_request_review" },
       payload: {
@@ -1878,12 +1805,10 @@ describe("agent channels", () => {
       },
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const clean = await trigger.invoke(context as never, review(57, "> ✅ No new issues found.\n\n**Reviewed changes**"))
     expect(clean).toBeInstanceOf(Response)
     expect(fetcher).not.toHaveBeenCalled()
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const finding = await trigger.invoke(context as never, review(58, "> [!IMPORTANT]\n> The new type drops a field."))
     if (finding instanceof Response) throw new Error("Expected GitHub review invocation for a finding.")
     expect(fetcher).toHaveBeenCalled()
@@ -1905,7 +1830,6 @@ describe("agent channels", () => {
           const payload = githubPullRequestPayload("reopened")
           payload.number = issueNumber
           payload.pull_request.number = issueNumber
-          // SAFETY: This test fixture constructs the channel invocation context.
           const result = await trigger.invoke({
             capabilities: [{ metadata: { commands: { review: {} }, trigger: "/" } }],
             channel,
@@ -1959,7 +1883,6 @@ describe("agent channels", () => {
       channel,
       trigger: { channelId: "github", id: "github.webhook", name: "webhook", source: "channel" },
     }
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const result = await trigger.invoke(context as never, {
       github: { deliveryId: "delivery-1", event: "pull_request", installationId: 123 },
       payload: githubPullRequestPayload("reopened"),
@@ -1983,7 +1906,6 @@ describe("agent channels", () => {
     const concurrentChannel = github({ pullRequest: { reconcile: { concurrencyLimit: 4 }, reply: false } })
     const concurrentTrigger = concurrentChannel.triggers?.webhook
     if (!concurrentTrigger) throw new Error("Missing GitHub webhook trigger.")
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const concurrent = await concurrentTrigger.invoke({ ...context, channel: concurrentChannel } as never, {
       github: { deliveryId: "delivery-2", event: "pull_request", installationId: 123 },
       payload: githubPullRequestPayload("reopened"),
@@ -2000,7 +1922,6 @@ describe("agent channels", () => {
     const configuredReaction = deliveryChannel[channelDeliveryHandlers]?.reaction
     const reaction = Array.isArray(configuredReaction) ? configuredReaction[0] : configuredReaction
     if (!reaction) throw new Error("Missing GitHub reaction effect.")
-    // SAFETY: This test fixture supplies the complete lifecycle delivery effect context.
     await reaction({
       channel: deliveryChannel,
       effect: { kind: "reaction", payload: "eyes" },
@@ -2015,7 +1936,6 @@ describe("agent channels", () => {
       expect.objectContaining({ body: JSON.stringify({ content: "eyes" }), method: "POST" }),
     )
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const botUpdate = await trigger.invoke(context as never, {
       github: { deliveryId: "delivery-2", event: "pull_request" },
       payload: githubPullRequestPayload("synchronize", "Bot"),
@@ -2123,14 +2043,12 @@ describe("agent channels", () => {
         })
       })
       const channel = github({
-        // SAFETY: This test fixture intentionally supplies a Fetch-compatible mock.
         app: { fetch: fetcher as typeof fetch },
         pullRequest: { reply: false },
       })
       const trigger = channel.triggers?.webhook
       if (!trigger) throw new Error("Missing GitHub webhook trigger.")
 
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       const result = await trigger.invoke({
         capabilities: [],
         channel,
@@ -2172,11 +2090,9 @@ describe("agent channels", () => {
     })
     const invoke = async (workspace: false | undefined, queuedInvocation?: unknown) => {
       const channel = github({
-        // SAFETY: This test fixture intentionally supplies a Fetch-compatible mock.
         app: { fetch: fetcher as typeof fetch, token },
         pullRequest: { reply: false, workspace },
       })
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       return await channel.triggers!.webhook!.invoke({
         capabilities: [],
         channel,
@@ -2233,7 +2149,6 @@ describe("agent channels", () => {
       const channel = github({
         app: {
           apiBaseUrl,
-          // SAFETY: This test fixture intentionally supplies a Fetch-compatible mock.
           fetch: fetcher as typeof fetch,
         },
         pullRequest: { reply: false },
@@ -2244,7 +2159,6 @@ describe("agent channels", () => {
       const payload = githubIssueCommentPayload()
       payload.issue.pull_request.url = `${webhookBaseUrl}/repos/acme/app/pulls/42`
 
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       const result = await trigger.invoke({
         capabilities: [],
         channel,
@@ -2334,7 +2248,6 @@ describe("agent channels", () => {
       })
       const trigger = channel.triggers?.webhook
       if (!trigger) throw new Error("Missing GitHub webhook trigger.")
-      // SAFETY: This fixture supplies the callback context used by filtering.
       const result = await trigger.invoke({ capabilities: [], channel } as never, { payload: githubIssueCommentPayload() })
       expect(result).toBeInstanceOf(Response)
       expect(await (result as Response).json()).toEqual({ reason: "filtered" })
@@ -2350,7 +2263,6 @@ describe("agent channels", () => {
     const { github } = await import("../src/channels.ts")
     const channel = github({
       app: {
-        // SAFETY: This test fixture intentionally supplies a Fetch-compatible mock.
         fetch: (async () => Response.json({
           base: { ref: "main", repo: { full_name: "acme/app" }, sha: "base-sha" },
           head: { ref: "feature", repo: { full_name: "acme/fork" }, sha: "head-sha" },
@@ -2361,7 +2273,6 @@ describe("agent channels", () => {
     const trigger = channel.triggers?.webhook
     if (!trigger) throw new Error("Missing GitHub webhook trigger.")
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const result = await trigger.invoke({
       capabilities: [],
       channel,
@@ -2424,7 +2335,6 @@ describe("agent channels", () => {
     }
     const devRun = { origin: "dev", runId: "dev:from-loop", threadId: "dev:agent" }
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const fromContext = await trigger.invoke(context as never, { pullRequest, run: devRun })
     if (fromContext instanceof Response) throw new Error("Expected GitHub context invocation.")
     if (!fromContext.run) throw new Error("Expected GitHub run metadata.")
@@ -2465,7 +2375,6 @@ describe("agent channels", () => {
       ...pullRequest,
       trigger: { ...pullRequest.trigger, action: "reopened", args: "reopened", command: "/reconcile", event: "pull_request" },
     }
-    // SAFETY: This test fixture intentionally round-trips the complete public GitHub command context.
     const fromLifecycleContext = await trigger.invoke(context as never, {
       github: {
         action: "reopened",
@@ -2489,7 +2398,6 @@ describe("agent channels", () => {
       pullRequest: { trigger: { action: "reopened" } },
     })
 
-    // SAFETY: This test fixture proves lifecycle context replays bypass slash-command declarations.
     const fromDeclaredLifecycleContext = await trigger.invoke({
       ...context,
       agentCapabilities: [{ metadata: { commands: { review: { channels: ["other"] } }, trigger: "/" } }],
@@ -2501,7 +2409,6 @@ describe("agent channels", () => {
       event: "pull_request",
     })
 
-    // SAFETY: A caller-supplied GitHub view must not override the owning pull request trigger when enforcing commands.
     const fromMismatchedContext = await trigger.invoke({
       ...context,
       agentCapabilities: [{ metadata: { commands: { review: { channels: ["other"] } }, trigger: "/" } }],
@@ -2551,7 +2458,6 @@ describe("agent channels", () => {
       "github.url": "https://github.test/acme/app/pull/42",
     })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const blocked = await trigger.invoke({
       ...context,
       agentCapabilities: [{ metadata: { commands: { review: { channels: ["other"] } }, trigger: "/" } }],
@@ -2559,7 +2465,6 @@ describe("agent channels", () => {
     if (!(blocked instanceof Response)) throw new Error("Expected blocked GitHub context response.")
     await expect(blocked.json()).resolves.toMatchObject({ reason: "not_command" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const fromPayload = await trigger.invoke(context as never, { ...githubIssueCommentPayload("/review raw payload"), run: devRun })
     if (fromPayload instanceof Response) throw new Error("Expected GitHub payload invocation.")
     expect(fromPayload.input.context?.github).toMatchObject({
@@ -2594,7 +2499,6 @@ describe("agent channels", () => {
     const reconcileTrigger = reconcileChannel.triggers?.dev
     if (!reconcileTrigger) throw new Error("Missing GitHub reconciliation dev trigger.")
     const reconcileContext = { ...context, channel: reconcileChannel }
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const fromLifecyclePayload = await reconcileTrigger.invoke(reconcileContext as never, {
       ...githubPullRequestPayload("reopened"),
     })
@@ -2604,7 +2508,6 @@ describe("agent channels", () => {
     })
     expect(fromLifecyclePayload.input.prompt).toContain("Request: Keep this pull request healthy.")
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const ignoredLifecyclePayload = await reconcileTrigger.invoke(reconcileContext as never, {
       github: { event: "pull_request" },
       payload: githubPullRequestPayload("opened"),
@@ -2612,7 +2515,6 @@ describe("agent channels", () => {
     if (!(ignoredLifecyclePayload instanceof Response)) throw new Error("Expected ignored GitHub lifecycle dev response.")
     await expect(ignoredLifecyclePayload.json()).resolves.toMatchObject({ reason: "not_command" })
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const fromMentionPayload = await reconcileTrigger.invoke(reconcileContext as never, {
       github: { event: "issue_comment" },
       payload: githubIssueCommentPayload("@agent review this"),
@@ -2639,7 +2541,6 @@ describe("agent channels", () => {
       app: {
         apiBaseUrl: "https://api.github.test",
         appId: "1",
-        // SAFETY: This test fixture intentionally supplies a Fetch-compatible mock.
         fetch: fetcher as typeof fetch,
         installationId: 123,
         privateKey: privateKeyPem,
@@ -2650,7 +2551,6 @@ describe("agent channels", () => {
     const updateEffect = channel[channelDeliveryHandlers]?.update
     if (typeof updateEffect !== "function") throw new Error("Missing GitHub update effect.")
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     const reviewContext = {
       channel,
       effect: {
@@ -2687,10 +2587,8 @@ describe("agent channels", () => {
       runtime: "unknown",
       waitUntil: vi.fn(),
     }
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     await reviewEffect(reviewContext as never)
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     expect(messageChannelDeliveredReplyBody(reviewContext as never)).toBe(
       "Review body\n\n![Login badge](<https://assets.example/review/screenshots/login.png>)",
     )
@@ -2715,10 +2613,8 @@ describe("agent channels", () => {
         payload: { body: "Updated body\n\n![Login badge](/workspace/codex-session/screenshots/login.png)" },
       },
     }
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     await updateEffect(updateContext as never)
 
-    // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
     expect(messageChannelDeliveredReplyBody(updateContext as never)).toBe(
       "Updated body\n\n![Login badge](<https://assets.example/review/screenshots/login.png>)",
     )
@@ -2745,7 +2641,6 @@ describe("agent channels", () => {
         },
       },
     }
-    // SAFETY: This test fixture intentionally constructs a lifecycle delivery effect context.
     await expect(updateEffect(lifecycleUpdateContext as never)).rejects.toThrow(
       "GitHub pull request lifecycle invocations cannot update a triggering comment",
     )
@@ -2778,7 +2673,6 @@ describe("agent channels", () => {
       app: {
         apiBaseUrl: "https://api.github.test",
         appId: "1",
-        // SAFETY: This test fixture intentionally supplies a Fetch-compatible mock.
         fetch: fetcher as typeof fetch,
         installationId: 123,
         privateKey: privateKeyPem,
@@ -2869,7 +2763,6 @@ describe("agent channels", () => {
         apiBaseUrl: "https://api.github.test",
         appId: "2",
         artifacts: { branch: "review-assets", pathPrefix: "review-output" },
-        // SAFETY: This test fixture intentionally supplies a Fetch-compatible mock.
         fetch: fetcher as typeof fetch,
         installationId: 456,
         privateKey: privateKeyPem,
@@ -2882,7 +2775,6 @@ describe("agent channels", () => {
       kind: "reply" as const,
       payload: { body: "Screenshot: screenshots/login.png\nAngled: ![login](<screenshots/login.png>)\nRoot: result.png\nLink: [result](result.png)\nAngle link: [result](<result.png>)\nInline: ![result](result.png)\nQuery: ![query](screenshots/login.png?raw=1)\nFragment: ![fragment](result.png#v1)\nHTML: <img src=\"screenshots/login.png\" width=\"400\">\nCode: `unused.png`" },
     }
-    // SAFETY: The fixture supplies the complete delivery context consumed by the GitHub reply effect.
     const deliveryContext = {
       channel,
       effect,
@@ -2965,7 +2857,6 @@ describe("agent channels", () => {
       if (href.endsWith("/git/ref/heads/review-assets")) return Response.json({ object: { sha: "branch-sha" } })
       if (href.includes("/contents/")) return Response.json({ content: { sha: "content-sha" } }, { status: 201 })
       if (href.endsWith("/issues/42/comments")) {
-        // SAFETY: This mocked GitHub endpoint receives the JSON comment body created by the reply effect.
         const body = JSON.parse(String(init?.body)).body as string
         postedBodies.push(body)
         if (postedBodies.length === 1) {
@@ -2981,7 +2872,6 @@ describe("agent channels", () => {
         apiBaseUrl: "https://api.github.test",
         appId: "2",
         artifacts: { branch: "review-assets", pathPrefix: "review-output" },
-        // SAFETY: This test fixture intentionally supplies a Fetch-compatible mock.
         fetch: fetcher as typeof fetch,
         installationId: 457,
         privateKey: privateKeyPem,
@@ -2994,7 +2884,6 @@ describe("agent channels", () => {
       kind: "reply" as const,
       payload: { body: "Result: result.png" },
     }
-    // SAFETY: The fixture supplies the complete delivery context consumed by the GitHub reply effect.
     const deliveryContext = (runId: string) => ({
       channel,
       effect,
@@ -3069,7 +2958,6 @@ describe("agent channels", () => {
         app: {
           apiBaseUrl: "https://api.github.test",
           appId: "4",
-          // SAFETY: This test fixture intentionally supplies a Fetch-compatible mock.
           fetch: fetcher as typeof fetch,
           installationId: 789,
           privateKeyPath,
@@ -3079,7 +2967,6 @@ describe("agent channels", () => {
       const statusEffect = channel[channelDeliveryHandlers]?.status
       if (typeof statusEffect !== "function") throw new Error("Missing GitHub status effect.")
 
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       await statusEffect({
         channel,
         effect: {
@@ -3125,7 +3012,6 @@ describe("agent channels", () => {
     const channel = github({
       app: {
         appId: "3",
-        // SAFETY: This test fixture intentionally supplies a Fetch-compatible mock.
         fetch: vi.fn() as typeof fetch,
       },
     })
@@ -3133,7 +3019,6 @@ describe("agent channels", () => {
     for (const kind of ["reply", "update", "review"] as const) {
       const effect = channel[channelDeliveryHandlers]?.[kind]
       if (typeof effect !== "function") throw new Error(`Missing GitHub ${kind} effect.`)
-      // SAFETY: This test fixture intentionally constructs the exact asserted channel contract.
       await expect(effect({
         channel,
         effect: { kind, payload: { body: "No GitHub context" } },

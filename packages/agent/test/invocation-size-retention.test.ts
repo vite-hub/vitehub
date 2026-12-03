@@ -188,7 +188,6 @@ describe("SQLite Agent Invocation size retention", () => {
   it("checks the size after writes on a cadence, not after every write", async () => {
     let measurements = 0
     const base = client()
-    // SAFETY: The proxy forwards every Client member and only counts size measurements.
     const counting = new Proxy(base, {
       get(target, property) {
         const value = Reflect.get(target, property)
