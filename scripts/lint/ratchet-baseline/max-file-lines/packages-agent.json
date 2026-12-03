@@ -15,7 +15,7 @@
   "packages/agent/src/invocations.ts": 3400,
   "packages/agent/src/invocations/sqlite.ts": 1300,
   "packages/agent/src/provider-agent.ts": 4500,
-  "packages/agent/src/server/routes.ts": 11200,
+  "packages/agent/src/server/routes.ts": 9900,
   "packages/agent/src/sessions.ts": 1100,
   "packages/agent/src/state/sqlite.ts": 1300,
   "packages/agent/src/types.ts": 3600,
