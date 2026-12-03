@@ -111,7 +111,6 @@
   "packages/vite-hub/src/console/runtime/components/console-mcp-content.vue": 2,
   "packages/vite-hub/src/console/runtime/components/console-mcp-items.vue": 7,
   "packages/vite-hub/src/console/runtime/components/console-media-browser.vue": 36,
-  "packages/vite-hub/src/console/runtime/components/console-media-crops.vue": 2,
   "packages/vite-hub/src/console/runtime/components/console-media-detail.vue": 5,
   "packages/vite-hub/src/console/runtime/components/console-media-dialog.vue": 2,
   "packages/vite-hub/src/console/runtime/components/console-media-field.vue": 2,

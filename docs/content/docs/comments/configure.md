@@ -108,7 +108,7 @@ Use the project ID from the Console. `data-vitehub-repo` is optional: it is the 
 
 For automatic injection, also authorize the inline loader. ViteHub uses the page's script nonce when one is available. Without a nonce, add `'sha256-QN3vOPFNF4N34TjoyRt7mEGXSq1o76L7o2kIzzmWCUA='` to the directive that governs script elements (`script-src-elem` if set, otherwise `script-src`). If you cannot add a nonce or hash, use the explicit script tag above. That tag does not need the inline loader.
 
-Open the site with `?vitehub` and choose **Comments** to sign in. Team members can start threads, reply, and resolve them. Hosted Comments starts with its own thread history. Confirming an unlink permanently deletes that project's hosted threads and replies.
+Open the site with `?vitehub` and choose **Comments** to sign in. Team members can start threads, reply, and resolve them. Open pages show new threads, replies, and resolved threads at once. On a self-hosted Console on Vercel, they load threads again on tab focus and every 30 seconds while visible. Hosted Comments starts with its own thread history. Confirming an unlink permanently deletes that project's hosted threads and replies.
 
 Owners and admins of the team use **Guest access** below the script to create a one-time invite. They can revoke an invite or a guest's access from the same menu.
 
@@ -515,6 +515,10 @@ ViteHub reads the name without running the file, so write it as a string literal
 
 `vitehub({ comments: { database: 'team' } })` names it without the file. Run `vitehub database generate` and `vitehub database migrate` after you add `server/comments.ts`, turn on the `comments` option, or change `database`. See [Apply migrations](/docs/database/migrations#apply-migrations).
 
+## Upgrade from Comments Send
+
+Comments no longer uses the `vitehub_comment_sends` table. Upgrading and running plain `vitehub database generate` both leave the table and its data in place. If you no longer need the old Send data, follow [Tables that ViteHub owns](/docs/database/migrations#tables-that-vitehub-owns) to write an explicit `DROP TABLE vitehub_comment_sends` in a custom migration.
+
 ## Upgrade to one model
 
 The overlay and the comment operations used to have separate tables. The overlay's live-site model used `vitehub_comment_threads` (with `number`, `page`, and `created_by`), `vitehub_comments`, and `vitehub_comment_scope_counters`. Now both share one model, so a Database with live-site tables must move them once, in place:
@@ -912,8 +916,6 @@ Files: https://app.example.com/_vitehub/comments/files/f_8k2
 In the ViteHub MCP (https://console.vitehub.dev/mcp/account), use list_apps to verify team team-1 and app https://app.example.com/portal (id: app-1). If the team is different, ask me to switch to that team in the Console; if the app is missing, ask me to check the link. Only after both match, call read_operation with the app id, operation "comments.get", and input { threadId } for thread thread-1.
 When the fix is live, use run_operation with the app id, operation "comments.resolve", and input { threadId, reply }. In the reply, say what you changed.
 ```
-
-To hand the comments over without a paste, turn on [Send](/docs/comments/send): it posts them to your Agent's thread through a signed webhook.
 
 Your own MCP server can register the same tools. `commentsMcpTools(comments)` from `vite-hub/comments/runtime` returns them, each with a JSON Schema and a `call(input, { user })` function. Pass the answer of a call to `mcpToolResult()` from the same import to get the MCP result. `comments_get_thread` sends the images attached to the thread as `image` blocks, so the Agent sees the screenshots, up to 4 MB in one answer.
 

@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, shallowRef } from "vue";
 
 import { consoleErrorMessage } from "../client/documents";
 import { consoleMediaAccepts, consoleFolderName, rememberedConsoleMediaFolder } from "../client/media-library";
 import { useConsoleMediaUploads } from "../client/media-uploads";
 import { useConsoleToast } from "../client/toast";
+import Icon from "./console-icon.vue";
 import ConsoleMediaBrowser from "./console-media-browser.vue";
 
 import type { ConsoleMediaItem, ConsoleMediaRequest } from "../client/media";
@@ -187,8 +189,8 @@ defineExpose({ pick });
           {{ picked.length ? `${picked.length} selected` : single ? "Nothing selected" : "Select images, or Shift-click a range" }}
         </p>
         <div class="flex shrink-0 gap-2">
-          <UButton variant="ghost" label="Cancel" @click="finish([])" />
-          <UButton :label="request?.kind === 'file' || single ? 'Choose' : 'Insert'" :disabled="!picked.length" :loading="inserting" @click="insert" />
+          <Button data-variant="ghost" data-size="sm" @click="finish([])"><span data-slot="label">Cancel</span></Button>
+          <Button data-variant="solid" data-size="sm" :disabled="!picked.length || inserting" :aria-busy="inserting || undefined" @click="insert"><Icon v-if="inserting" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ request?.kind === 'file' || single ? 'Choose' : 'Insert' }}</span></Button>
         </div>
       </div>
     </template>

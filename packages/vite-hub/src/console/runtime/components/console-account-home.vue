@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { useMediaQuery } from "@vueuse/core";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 
@@ -196,7 +197,7 @@ async function link(): Promise<void> {
 
     <section v-if="setupDone" class="grid grid-cols-1 gap-4" aria-labelledby="vitehub-account-title">
       <Teleport v-if="manage" defer to="#vitehub-account-actions">
-        <UButton icon="i-lucide-plus" label="Link app" @click="projects.linkOpen.value = true" />
+        <Button data-variant="solid" data-size="sm" @click="projects.linkOpen.value = true"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Link app</span></Button>
       </Teleport>
       <UInput v-if="apps.length >= 8 || query" v-model="filter" type="search" icon="i-lucide-search" placeholder="Filter apps" aria-label="Filter apps" class="w-full sm:w-64" />
       <div v-if="shownRows.length" class="overflow-x-auto rounded-lg border border-default">
@@ -249,14 +250,15 @@ async function link(): Promise<void> {
                 <span class="vitehub-apps__actions">
                   <span v-if="!phone" class="vitehub-apps__hover">
                     <UTooltip v-if="commentsOf(row)" :text="commentLabel(row)">
-                      <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-message-square-plus" :to="commentsOf(row)?.url" target="_blank" rel="noreferrer" :aria-label="commentLabel(row)">
+                      <a data-slot="button" data-size="sm" data-variant="ghost" :href="commentsOf(row)?.url" target="_blank" rel="noreferrer" :aria-label="commentLabel(row)">
+                        <Icon name="i-lucide-message-square-plus" data-slot="leadingIcon" />
                         <span v-if="commentsOf(row)?.open" class="vitehub-apps__count">{{ commentsOf(row)?.open }}</span>
-                      </UButton>
+                      </a>
                     </UTooltip>
-                    <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-external-link" label="Visit" :to="siteEntry(row.app)" target="_blank" rel="noopener" :aria-label="`Visit ${row.identity.host}`" />
+                    <a data-slot="button" data-size="sm" data-variant="ghost" :href="siteEntry(row.app)" target="_blank" rel="noopener" :aria-label="`Visit ${row.identity.host}`"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit</span></a>
                   </span>
                   <UDropdownMenu :items="appActions(row)" :content="{ align: 'end' }">
-                    <UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" size="sm" class="justify-center pointer-coarse:size-11" :aria-label="`More actions for ${row.identity.name}`" />
+                    <Button class="justify-center pointer-coarse:size-11" :aria-label="`More actions for ${row.identity.name}`" data-variant="ghost" data-size="sm" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
                   </UDropdownMenu>
                 </span>
               </td>
@@ -302,7 +304,7 @@ async function link(): Promise<void> {
                     <UInput id="vitehub-home-link-url" v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="w-full" :ui="{ base: 'pointer-coarse:h-11' }" />
                     <p v-if="problem" id="vitehub-home-link-problem" role="alert" class="text-[13px] text-error">{{ problem }}</p>
                   </div>
-                  <UButton type="submit" icon="i-lucide-link" :label="kind === 'site' ? 'Register site' : 'Link app'" class="justify-center justify-self-start max-sm:w-full pointer-coarse:h-11" :loading="busy" />
+                  <Button class="justify-center justify-self-start max-sm:w-full pointer-coarse:h-11" data-variant="solid" data-size="sm" type="submit" :disabled="busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-link" data-slot="leadingIcon" /><span data-slot="label">{{ kind === 'site' ? 'Register site' : 'Link app' }}</span></Button>
                 </form>
               </div>
             </template>
@@ -320,7 +322,7 @@ async function link(): Promise<void> {
               <template v-else-if="kind === 'site'">Add the Comments script to your pages.</template>
               <template v-else>Set one environment variable on the app, then redeploy.</template>
             </p>
-            <UButton v-if="active === 'connect' && setupApp" class="justify-self-start" icon="i-lucide-key-round" :label="status[setupApp.id] === 'setup' ? `Show the variable for ${name(setupApp)}` : `Open ${name(setupApp)}`" @click="openAccountProject(setupApp.id)" />
+            <Button v-if="active === 'connect' && setupApp" class="justify-self-start" data-variant="solid" data-size="sm" @click="openAccountProject(setupApp.id)"><Icon name="i-lucide-key-round" data-slot="leadingIcon" /><span data-slot="label">{{ status[setupApp.id] === 'setup' ? `Show the variable for ${name(setupApp)}` : `Open ${name(setupApp)}` }}</span></Button>
           </div>
         </li>
 
@@ -329,7 +331,7 @@ async function link(): Promise<void> {
       <div v-if="!shared" class="vitehub-account-invite">
         <Icon name="i-lucide-user-plus" class="vitehub-account-icon shrink-0 text-muted" aria-hidden="true" />
         <p class="min-w-0 flex-1 text-[13px] leading-5 text-muted"><span class="font-medium text-highlighted">Invite your team.</span> People in {{ teamName }} open the same apps.</p>
-        <UButton size="sm" color="neutral" variant="outline" label="Invite people" @click="showConsoleAccountPage('team', 'invite')" />
+        <Button data-variant="outline" data-size="sm" @click="showConsoleAccountPage('team', 'invite')"><span data-slot="label">Invite people</span></Button>
       </div>
     </section>
   </div>

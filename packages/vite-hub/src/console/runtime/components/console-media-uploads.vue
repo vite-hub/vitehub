@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { MotionList, Progress } from "@vite-hub/ui";
 import { computed } from "vue";
 
@@ -33,7 +34,7 @@ const title = computed(() => {
   <section v-if="entries.length" class="vitehub-media-uploads" aria-label="Uploads">
     <header class="flex h-10 items-center gap-2 border-b border-default ps-3 pe-1.5">
       <p class="min-w-0 flex-1 truncate text-[13px] font-medium text-highlighted" aria-live="polite">{{ title }}</p>
-      <UButton v-if="!uploads.pending.value" variant="ghost" size="xs" icon="i-lucide-x" aria-label="Close uploads" @click="uploads.clear()" />
+      <Button v-if="!uploads.pending.value" aria-label="Close uploads" data-variant="ghost" data-size="xs" data-square @click="uploads.clear()"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
     </header>
     <MotionList class="max-h-64 overflow-y-auto py-1">
       <template #render="{ props, children }">
@@ -53,8 +54,8 @@ const title = computed(() => {
           </span>
           <span v-else-if="entry.state === 'done'" class="shrink-0 text-xs text-dimmed tabular-nums">{{ consoleBytes(entry.file.size) }}</span>
           <template v-else>
-            <UButton variant="ghost" size="xs" label="Retry" @click="uploads.retry(entry.id)" />
-            <UButton variant="ghost" size="xs" icon="i-lucide-x" :aria-label="`Dismiss ${entry.file.name}`" @click="uploads.dismiss(entry.id)" />
+            <Button data-variant="ghost" data-size="xs" @click="uploads.retry(entry.id)"><span data-slot="label">Retry</span></Button>
+            <Button :aria-label="`Dismiss ${entry.file.name}`" data-variant="ghost" data-size="xs" data-square @click="uploads.dismiss(entry.id)"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
           </template>
         </div>
         <Progress v-if="entry.state !== 'failed'" :value="barValue(entry)" :done="entry.state === 'done'" :label="`Upload ${entry.file.name}`" />
