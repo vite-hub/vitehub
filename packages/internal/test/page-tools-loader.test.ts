@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { loadViteHubPageTools, stopViteHubPageTools, viteHubPageToolsEdgeAt } from "../src/runtime/page-tools-loader.ts"
-import { readViteHubPageSession, viteHubPageSessionUrl } from "../src/runtime/page-tools-shared.ts"
+import { readViteHubPageSession, viteHubPageSessionHandoffKey, viteHubPageSessionHandoffScript, viteHubPageSessionUrl } from "../src/runtime/page-tools-shared.ts"
+
+import type { ViteHubPageSessionHandoff } from "../src/runtime/page-tools-shared.ts"
 
 import type { ViteHubPageToolContext, ViteHubPageToolModule } from "../src/runtime/page-tools-loader.ts"
 
@@ -128,6 +130,65 @@ describe("loadViteHubPageTools", () => {
     expect(fetch).toHaveBeenCalledWith("/_vitehub/page/tools?page=%2Fpricing", { credentials: "same-origin", headers: { accept: "application/json" } })
     expect(load.mock.calls).toEqual([["/comments.js"]])
     expect(started.map(context => [context.tool.id, context.open, context.signal.aborted])).toEqual([["comments", false, false]])
+  })
+
+  describe("the session that the page hands over", () => {
+    function handOver(handoff: ViteHubPageSessionHandoff) {
+      new Function(/<script>(.*)<\/script>/.exec(viteHubPageSessionHandoffScript(handoff))![1]!)()
+    }
+
+    afterEach(() => {
+      Reflect.deleteProperty(globalThis, Symbol.for(viteHubPageSessionHandoffKey))
+      for (const element of document.querySelectorAll("[data-forged]")) element.remove()
+    })
+
+    it("starts the eager tools of the handed session without asking the session route", async () => {
+      page("/pricing")
+      const cookies = vi.spyOn(document, "cookie", "set")
+      handOver({ route: "/_vitehub/page/tools", page: "/pricing", session: { tools: [comments, { ...consoleTool, lazy: true }] } })
+      const fetch = session({ tools: [] })
+      const { load, started } = modules()
+      await expect(loadViteHubPageTools({ load })).resolves.toEqual([comments, { ...consoleTool, lazy: true }])
+      expect(fetch).not.toHaveBeenCalled()
+      expect(load.mock.calls).toEqual([["/comments.js"]])
+      expect(started.map(context => context.tool.id)).toEqual(["comments"])
+      expect(cookies.mock.calls.map(([cookie]) => cookie.split(";")[0])).toContain("vitehub-tools=1")
+      expect(Reflect.has(globalThis, Symbol.for(viteHubPageSessionHandoffKey))).toBe(false)
+    })
+
+    it("ignores markup in the page that looks like a session, and imports only what the real session allows", async () => {
+      page("/pricing")
+      const forged = JSON.stringify({ route: "/_vitehub/page/tools", page: "/pricing", session: { tools: [consoleTool] } })
+      document.body.insertAdjacentHTML("beforeend", `<script data-forged type="application/json" id="${viteHubPageSessionHandoffKey}">${forged}</script><div data-forged id="${viteHubPageSessionHandoffKey}" data-session='${forged}'></div><form data-forged name="${viteHubPageSessionHandoffKey}"></form>`)
+      handOver({ route: "/_vitehub/page/tools", page: "/pricing", session: { tools: [comments] } })
+      const fetch = session({ tools: [consoleTool] })
+      const { load } = modules()
+      await expect(loadViteHubPageTools({ load })).resolves.toEqual([comments])
+      expect(fetch).not.toHaveBeenCalled()
+      expect(load.mock.calls).toEqual([["/comments.js"]])
+
+      stopViteHubPageTools()
+      for (const element of document.querySelectorAll("vitehub-pill")) element.remove()
+      const denied = session({ tools: [] })
+      const second = modules()
+      await expect(loadViteHubPageTools({ load: second.load })).resolves.toEqual([])
+      expect(denied).toHaveBeenCalledOnce()
+      expect(second.load).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      { route: "/_vitehub/page/tools", page: "/other" },
+      { route: "/portal/_vitehub/page/tools", page: "/pricing" },
+      { route: "/_vitehub/page/tools", page: "/pricing", open: "console" },
+    ])("asks the session route when the handed session is for another page, route, or activation (%j)", async (target) => {
+      page("/pricing")
+      handOver({ ...target, session: { tools: [comments, consoleTool] } })
+      const fetch = session({ tools: [] })
+      const { load } = modules()
+      await expect(loadViteHubPageTools({ load })).resolves.toEqual([])
+      expect(fetch).toHaveBeenCalledOnce()
+      expect(load).not.toHaveBeenCalled()
+    })
   })
 
   it("preloads the tools that started on the last load while it asks the session route, and imports them after", async () => {

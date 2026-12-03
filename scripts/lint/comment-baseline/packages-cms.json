@@ -1,0 +1,5 @@
+{
+  "packages/cms/src/build.ts": 1,
+  "packages/cms/test/access.test.ts": 2,
+  "packages/cms/test/cms.test.ts": 3
+}

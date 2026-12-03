@@ -1,0 +1,9 @@
+{
+  "packages/email/test/client.test.ts": 2,
+  "packages/email/test/drivers.test.ts": 14,
+  "packages/email/test/log-driver.test.ts": 1,
+  "packages/email/test/outbox-vite.test.ts": 4,
+  "packages/email/test/template-send.test.ts": 2,
+  "packages/email/test/vite.test.ts": 19,
+  "packages/email/test/vue-template-send.test.ts": 2
+}

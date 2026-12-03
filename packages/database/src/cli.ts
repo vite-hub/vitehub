@@ -762,6 +762,9 @@ async function runDrizzleKit(
       // A folder that `drizzle-kit up` or an older ViteHub converted still lists each `.unique()` column as an index.
       await recordConvertedUniques(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), database: run.database.name, migrationsDir, projectRoot })
     }
+    if (feature === "generate" && migrationsDir && run.database?.dialect === "postgresql") {
+      await markConvertedCasedUniques(context, run.database.name, migrationsDir)
+    }
     const foldersBefore = feature === "generate" && migrationsDir ? await listMigrationFolders(migrationsDir) : []
     const kit = { bin: drizzleKitBin, configFile: toConfigPath(projectRoot, configFile), database: run.database?.name ?? "default", projectRoot }
     const protectedResult = feature === "generate" && migrationsDir && !args.includes("--custom")
@@ -899,6 +902,9 @@ async function runUp(args: string[], context: ViteHubCliContext, getConfig?: Res
     context.stdout.write(`[vitehub] Database "${database.name}": converted ${folder} to the layout of Drizzle Kit 1.0. Commit the new folders.\n`)
     if (dialect === "sqlite") {
       await recordConvertedUniques(context, { bin, configFile: resolve(projectRoot, configFile), database: database.name, migrationsDir: dir, projectRoot })
+    }
+    else {
+      await markConvertedCasedUniques(context, database.name, dir)
     }
   }
   return 0
@@ -1295,6 +1301,21 @@ async function generateWithKeptTables(
   finally {
     if (dir) await rm(dir, { force: true, recursive: true })
   }
+}
+
+async function markConvertedCasedUniques(context: ViteHubCliContext, database: string, migrationsDir: string): Promise<void> {
+  const { markKit0CasedUniqueNames } = await import("./internal/snapshot-uniques.ts")
+  const names = new Set<string>()
+  for (const folder of await listMigrationFolders(migrationsDir)) {
+    const file = join(migrationsDir, folder, "snapshot.json")
+    if (!existsSync(file)) continue
+    const snapshot: unknown = JSON.parse(await readFile(file, "utf8"))
+    const marked = markKit0CasedUniqueNames(snapshot)
+    if (!marked.length) continue
+    for (const name of marked) names.add(name)
+    await writeFile(file, JSON.stringify(snapshot, null, 2))
+  }
+  if (names.size) context.stdout.write(`[vitehub] Database "${database}": the snapshots mark ${names.size} unique constraint ${names.size === 1 ? "name" : "names"} of Drizzle Kit 0.x as generated, so \`generate\` does not rename ${names.size === 1 ? "it" : "them"}: ${[...names].join(", ")}. The database keeps the names.\n`)
 }
 
 /** Reports whether the newest snapshot of a SQLite folder lists a `.unique()` column of Drizzle Kit 0.x as an index. */
