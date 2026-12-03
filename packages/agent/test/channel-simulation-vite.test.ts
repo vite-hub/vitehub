@@ -27,9 +27,7 @@ async function pluginFixture(simulate: boolean) {
   const root = await mkdtemp(join(tmpdir(), "vitehub-channel-simulation-vite-"))
   roots.push(root)
   const plugin = hubAgent({ channels: { simulate } })
-  // SAFETY: These fixtures provide the config fields read by the plugin hooks.
   const configResolved = plugin.configResolved as (config: unknown) => Promise<void>
-  // SAFETY: closeBundle is an object hook and needs no build context for a serve config.
   const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }
   const close = () => closeBundle.handler.call({})
   closers.push(close)

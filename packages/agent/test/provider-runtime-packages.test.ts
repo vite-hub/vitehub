@@ -136,7 +136,6 @@ describe("Provider runtime packages", () => {
     await writeFile(join(rootDir, "package.json"), "{}\n")
     const ambientModules = join(rootDir, "ambient-modules")
     await symlink(join(store.rootDir, "node_modules"), ambientModules, "junction")
-    // SAFETY: Module._initPaths is the CommonJS loader hook that rereads NODE_PATH.
     const loader = Module as typeof Module & { _initPaths: () => void }
     const nodePath = process.env.NODE_PATH
     process.env.NODE_PATH = ambientModules

@@ -38,7 +38,6 @@ function ndjson(events: unknown[]): Response {
   })
 }
 
-// SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
 const unknownExecutionAuthorityFixture = {
   credentials: "unknown",
   environment: "unknown",
@@ -95,7 +94,6 @@ describe("agent CLI", () => {
   })
 
   it("leaves custom Telegram adapter registration application-owned", () => {
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const channel = telegram({ adapter: () => ({}) as never })
     expect(getAgentChannelSyncDefinition(channel)).toBeUndefined()
   })
@@ -104,7 +102,6 @@ describe("agent CLI", () => {
     const channel = { ...telegram({ botToken: "bot-token" }), capabilities: [] }
     const definition = getAgentChannelSyncDefinition(channel)
     expect(definition).toMatchObject({ provider: "telegram" })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(definition!.resolve({} as never, channel)).resolves.toMatchObject({
       mode: "webhook",
     })
@@ -114,10 +111,8 @@ describe("agent CLI", () => {
     const base = telegram({ botToken: "bot-token", webhookSecret: "old-secret" })
     const channel = {
       ...base,
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       webhooks: { ...base.webhooks as object, secret: () => "new-secret" },
     }
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const sync = await getAgentChannelSyncDefinition(channel)!.resolve({} as never, channel)
     const bodies: Record<string, unknown>[] = []
     const fetcher = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
@@ -129,7 +124,6 @@ describe("agent CLI", () => {
       action: "create",
       current: { url: "" },
       desired: { url: "https://example.com/webhook" },
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, fetcher as never)
 
     expect(bodies[0]).toMatchObject({ secret_token: "new-secret" })
@@ -137,11 +131,9 @@ describe("agent CLI", () => {
 
   it("drops inherited Telegram synchronization when decoration replaces the adapter", async () => {
     const base = telegram({ botToken: "bot-token" })
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const channel = { ...base, adapter: () => ({}) as never }
 
     await expect(
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       getAgentChannelSyncDefinition(channel)!.resolve({} as never, channel),
     ).resolves.toBeUndefined()
   })
@@ -169,7 +161,6 @@ describe("agent CLI", () => {
       stderr,
       stdout,
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: fetcher as never,
       loadTargets: async () => [{
         agent: "calories",
@@ -248,7 +239,6 @@ describe("agent CLI", () => {
         stderr,
         stdout,
       }, {
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         fetch: fetcher as never,
         loadTargets: async () => [{
           agent: "calories",
@@ -342,7 +332,6 @@ describe("agent CLI", () => {
 
       expect(exitCode).toBe(0)
       expect(verified).toMatchObject({ verified: true })
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await expect(channelRegistration("support", { kind: "http", webhooks: { id: "productlane", secretHeader: "x-test-signature", secret: () => "webhook-secret", signature: { type: "stripe", tolerance: "10m" } } } as never, {}, "productlane"))
         .resolves.toMatchObject({ secretToken: "webhook-secret", signature: "stripe" })
     }
@@ -380,7 +369,6 @@ describe("agent CLI", () => {
 
       expect(exitCode).toBe(0)
       expect(verified).toMatchObject({ verified: true })
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       await expect(channelRegistration("support", { kind: "http", webhooks: { id: "airtable", secretHeader: "x-airtable-content-mac", secret: () => secretToken, signature } } as never, {}, "airtable"))
         .resolves.toMatchObject({ signature })
     }
@@ -394,7 +382,6 @@ describe("agent CLI", () => {
     const loadTargets = vi.fn(async () => [{
       agent: "calories",
       channel: "telegram",
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       mode: "webhook" as const,
       provider: "telegram",
       registration: { id: "secondary", secretHeader: "x-test-secret", secretToken: "webhook-secret" },
@@ -462,7 +449,6 @@ describe("agent CLI", () => {
   })
 
   it("uses deployed webhook IDs when selecting Channel history registrations", async () => {
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const channel = {
       kind: "http",
       webhooks: [
@@ -478,10 +464,8 @@ describe("agent CLI", () => {
     })
     await expect(channelRegistration("support", channel, {}, "support"))
       .rejects.toThrow("no unique webhook registration named support")
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(channelRegistration("support", { kind: "http", webhooks: { id: "primary" } } as never, {}, "other"))
       .rejects.toThrow("no unique webhook registration named other")
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     await expect(channelRegistration("support", { kind: "http", webhooks: { id: "primary" } } as never, {}, "other", true))
       .resolves.toBeUndefined()
   })
@@ -495,7 +479,6 @@ describe("agent CLI", () => {
       agent: "calories",
       channel: "telegram",
       defaultThreadId: "telegram:123",
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       mode: "webhook" as const,
       provider: "telegram",
       registration: { id: "telegram", secretHeader: "x-test-secret", secretToken: "webhook-secret" },
@@ -513,7 +496,6 @@ describe("agent CLI", () => {
       stderr,
       stdout,
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: fetcher as never,
       loadTargets,
     })
@@ -540,7 +522,6 @@ describe("agent CLI", () => {
       agent: "calories",
       channel: "telegram",
       defaultThreadId: "telegram:123",
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       mode: "webhook" as const,
       provider: "telegram",
       registration: { id: "telegram", secretHeader: "x-test-secret", secretToken: "webhook-secret" },
@@ -603,7 +584,6 @@ describe("agent CLI", () => {
       stderr,
       stdout: stream(),
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: (async (_input: string | URL | Request, init?: RequestInit) => init?.method === "HEAD"
         ? new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
         : Response.json({ description: "bot-secret and webhook-secret are invalid", ok: false }, { status: 401 })) as never,
@@ -640,7 +620,6 @@ describe("agent CLI", () => {
       stderr: stream(),
       stdout,
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: (async (_input: string | URL | Request, init?: RequestInit) => init?.method === "HEAD"
         ? new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
         : Response.json({ ok: true, result: { pending_update_count: 0, url: "https://example.com/legacy/secret-token?key=query-secret" } })) as never,
@@ -673,7 +652,6 @@ describe("agent CLI", () => {
       stderr: stream(),
       stdout,
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: (async (_input: string | URL | Request, init?: RequestInit) => init?.method === "HEAD"
         ? new Response(null, { headers: { "x-vitehub-channel-provider": "telegram" }, status: 204 })
         : Response.json({ ok: true, result: { pending_update_count: 0, url: "" } })) as never,
@@ -705,7 +683,6 @@ describe("agent CLI", () => {
       stderr,
       stdout: stream(),
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: (async () => new Response(null, { status: 404 })) as never,
       loadTargets: async () => [{
         agent: "support",
@@ -737,7 +714,6 @@ describe("agent CLI", () => {
       stderr,
       stdout: stream(),
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: (async () => new Response(null, {
         headers: { "x-vitehub-channel-provider": "telegram" },
         status: 204,
@@ -911,7 +887,6 @@ describe("agent CLI", () => {
       stderr: stream(),
       stdout,
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: fetcher as never,
       loadTargets: async () => [{
         agent: "support",
@@ -958,7 +933,6 @@ describe("agent CLI", () => {
       stderr,
       stdout: stream(),
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: fetcher as never,
       loadTargets: async () => [{
         agent: "support",
@@ -997,7 +971,6 @@ describe("agent CLI", () => {
       stderr,
       stdout: stream(),
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: fetcher as never,
       loadTargets: async () => [{
         agent: "support",
@@ -1039,7 +1012,6 @@ describe("agent CLI", () => {
       stderr,
       stdout: stream(),
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: fetcher as never,
       loadTargets: async () => [
         {
@@ -1089,7 +1061,6 @@ describe("agent CLI", () => {
       stderr,
       stdout: stream(),
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: fetcher as never,
       loadTargets: async () => [{
         agent: "support",
@@ -1121,7 +1092,6 @@ describe("agent CLI", () => {
       stderr,
       stdout: stream(),
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: fetcher as never,
       loadTargets: async () => [
         {
@@ -1180,7 +1150,6 @@ describe("agent CLI", () => {
       stderr: stream(),
       stdout,
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: fetcher as never,
       loadTargets: async () => [{
         agent: "support",
@@ -1257,7 +1226,6 @@ describe("agent CLI", () => {
         rootDir,
         stderr: stream(),
         stdout,
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }, { fetch: fetcher as never })
 
       expect(exitCode).toBe(0)
@@ -1312,7 +1280,6 @@ describe("agent CLI", () => {
         rootDir,
         stderr: historyStderr,
         stdout: stream(),
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }, { fetch: historyFetch as never })
       expect(historyStderr.output()).toBe("")
       expect(historyExitCode).toBe(0)
@@ -1359,7 +1326,6 @@ describe("agent CLI", () => {
         stderr: stream(),
         stdout: stream(),
       }, {
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         fetch: (async (input: string | URL | Request, init?: RequestInit) => {
           requests.push(String(input))
           return init?.method === "HEAD"
@@ -1482,7 +1448,6 @@ describe("agent CLI", () => {
         stderr: stream(),
         stdout: stream(),
       }, {
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         fetch: (async (input: string | URL | Request, init?: RequestInit) => {
           requests.push(String(input))
           return init?.method === "HEAD"
@@ -1551,7 +1516,6 @@ describe("agent CLI", () => {
       rootDir: "/repo",
       stderr: stream(),
       stdout,
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: fetchAgentInfo as never })
 
     expect(exitCode).toBe(0)
@@ -1630,7 +1594,6 @@ describe("agent CLI", () => {
       rootDir: "/repo",
       stderr: stream(),
       stdout,
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: fetchAgentInfo as never })
 
     expect(exitCode).toBe(0)
@@ -1759,7 +1722,6 @@ describe("agent CLI", () => {
       const run = async (args: string[]) => {
         const stdout = stream()
         const stderr = stream()
-        // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
         const exitCode = await runAgentInvocationsCli(args, { env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, rootDir, stderr, stdout }, { fetch: fetchCancel as never })
         return { exitCode, stderr: stderr.output(), stdout: stdout.output() }
       }
@@ -1835,7 +1797,6 @@ describe("agent CLI", () => {
       const fetchCancel = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => init?.method === "POST"
         ? Response.json({ error: { message: "No Agent invocation journal is configured." } }, { status: 404 })
         : Response.json({ root: rootDir, runtime: "nitro", workspaceDevTokenServerId: serverId }))
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       const exitCode = await runAgentInvocationsCli(["cancel", "invocation-1"], { env: { ...devServerEnv }, rootDir, stderr, stdout: stream() }, { fetch: fetchCancel as never })
       expect(exitCode).toBe(1)
       expect(stderr.output()).toMatch(/^\[AGENT_R0972\] No Agent invocation journal is configured\.\n.*fix: /s)
@@ -1858,7 +1819,6 @@ describe("agent CLI", () => {
     try {
       const stderr = stream()
       const fetchCancel = vi.fn(async () => Response.json({ message: "Nuxt and plain Vite are not supported.", root: rootDir, runtime: "unavailable" }))
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       const exitCode = await runAgentInvocationsCli(["cancel", "invocation-1", "--json"], { env: { ...devServerEnv }, rootDir, stderr, stdout: stream() }, { fetch: fetchCancel as never })
       expect(exitCode).toBe(1)
       expect(stderr.output()).toBe("Nuxt and plain Vite are not supported.\n")
@@ -1888,7 +1848,6 @@ describe("agent CLI", () => {
       env: { ...devServerEnv },
       stderr: stream(),
       stdout,
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: fetchInvocations as never })
 
     expect(exitCode).toBe(0)
@@ -1933,7 +1892,6 @@ describe("agent CLI", () => {
       env: { ...devServerEnv },
       stderr,
       stdout,
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: fetchInvocations as never, sleep: async () => {} })
 
     expect(exitCode).toBe(1)
@@ -1955,7 +1913,6 @@ describe("agent CLI", () => {
       stderr: stream(),
       stdout,
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: vi.fn(async () => Response.json({
         inspection: {
           config: { driver: { executionAuthority: unknownExecutionAuthorityFixture, kind: "unknown" } },
@@ -1985,7 +1942,6 @@ describe("agent CLI", () => {
       stderr: stream(),
       stdout,
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: vi.fn(async () => Response.json({ inspection: { name: "legacy" } })) as never,
     })
 
@@ -2006,7 +1962,6 @@ describe("agent CLI", () => {
       stderr: stream(),
       stdout,
     }, {
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       fetch: vi.fn(async () => Response.json({
         inspection: {
           config,
@@ -2029,7 +1984,6 @@ describe("agent CLI", () => {
       rootDir: "/repo",
       stderr,
       stdout: stream(),
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: fetchAgentInfo as never })
 
     expect(exitCode).toBe(1)
@@ -2044,7 +1998,6 @@ describe("agent CLI", () => {
       rootDir: "/repo",
       stderr,
       stdout: stream(),
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: vi.fn(async () => new Response("not json")) as never })
 
     expect(exitCode).toBe(1)
@@ -2066,7 +2019,6 @@ describe("agent CLI", () => {
       rootDir: "/repo",
       stderr,
       stdout: stream(),
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: fetchAgentInfo as never, timeout: 1 })
 
     expect(exitCode).toBe(1)
@@ -2081,7 +2033,6 @@ describe("agent CLI", () => {
       rootDir: "/repo",
       stderr,
       stdout: stream(),
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: vi.fn(async () => Response.json({ inspection: { name: "support" }, root: "/other-repo" })) as never })
 
     expect(exitCode).toBe(1)
@@ -2112,7 +2063,6 @@ describe("agent CLI", () => {
       spawn: vi.fn(),
       stderr: stream(),
       stdout,
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(0)
@@ -2178,7 +2128,6 @@ describe("agent CLI", () => {
       spawn: vi.fn(),
       stderr: stream(),
       stdout: stream(),
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(0)
@@ -2217,7 +2166,6 @@ describe("agent CLI", () => {
       spawn: vi.fn(),
       stderr: stream(),
       stdout,
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(0)
@@ -2258,7 +2206,6 @@ describe("agent CLI", () => {
       spawn: vi.fn(),
       stderr: stream(),
       stdout,
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(0)
@@ -2336,7 +2283,6 @@ describe("agent CLI", () => {
         spawn: vi.fn(),
         stderr,
         stdout,
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }, { fetch: fetchAgentStream as never })
 
       expect(exitCode).toBe(0)
@@ -2391,7 +2337,6 @@ describe("agent CLI", () => {
         spawn: vi.fn(),
         stderr: stream(),
         stdout,
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }, { fetch: fetchAgentStream as never })
 
       expect(exitCode).toBe(0)
@@ -2450,7 +2395,6 @@ describe("agent CLI", () => {
         spawn: vi.fn(),
         stderr,
         stdout,
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }, { fetch: fetchAgentStream as never })
 
       expect(exitCode).toBe(0)
@@ -2495,7 +2439,6 @@ describe("agent CLI", () => {
       spawn: vi.fn(),
       stderr,
       stdout: stream(),
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(0)
@@ -2527,7 +2470,6 @@ describe("agent CLI", () => {
       spawn: vi.fn(),
       stderr,
       stdout: stream(),
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(0)
@@ -2560,7 +2502,6 @@ describe("agent CLI", () => {
       spawn: vi.fn(),
       stderr,
       stdout: stream(),
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(0)
@@ -2605,7 +2546,6 @@ describe("agent CLI", () => {
         spawn: vi.fn(),
         stderr: stream(),
         stdout,
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }, { fetch: fetchAgentStream as never })
 
       expect(exitCode).toBe(0)
@@ -2635,7 +2575,6 @@ describe("agent CLI", () => {
 
   it("keeps payload-only chat runs interactive unless messages are in the payload", async () => {
     const rootDir = await mkdtemp(join(tmpdir(), "vitehub-agent-dev-payload-interactive-"))
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     const stdin = process.stdin as { isTTY?: boolean }
     const originalIsTTY = process.stdin.isTTY
     stdin.isTTY = false
@@ -2659,7 +2598,6 @@ describe("agent CLI", () => {
         spawn: vi.fn(),
         stderr,
         stdout,
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }, { fetch: fetchAgentStream as never })
 
       expect(exitCode).toBe(1)
@@ -2686,7 +2624,6 @@ describe("agent CLI", () => {
         spawn: vi.fn(),
         stderr,
         stdout: stream(),
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }, { fetch: fetchAgentStream as never })
 
       expect(exitCode).toBe(1)
@@ -2701,7 +2638,6 @@ describe("agent CLI", () => {
         spawn: vi.fn(),
         stderr: inlineStderr,
         stdout: stream(),
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }, { fetch: fetchAgentStream as never })
       expect(inlineExitCode).toBe(1)
       expect(fetchAgentStream).not.toHaveBeenCalled()
@@ -2736,7 +2672,6 @@ describe("agent CLI", () => {
       spawn: vi.fn(),
       stderr,
       stdout: stream(),
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(1)
@@ -2797,7 +2732,6 @@ describe("agent CLI", () => {
       spawn: vi.fn(),
       stderr,
       stdout,
-    // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
     }, { fetch: fetchAgentStream as never })
 
     expect(exitCode).toBe(0)
@@ -2876,7 +2810,6 @@ describe("agent CLI", () => {
         spawn: vi.fn(),
         stderr,
         stdout,
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }, { fetch: fetchAgentStream as never })
 
       expect(exitCode).toBe(0)
@@ -2923,7 +2856,6 @@ describe("agent CLI", () => {
         spawn: vi.fn(),
         stderr,
         stdout,
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }, { fetch: fetchAgentStream as never })
 
       expect(exitCode).toBe(0)
@@ -2976,7 +2908,6 @@ describe("agent CLI", () => {
         spawn: vi.fn(),
         stderr,
         stdout: stream(),
-      // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
       }, { fetch: fetchAgentStream as never })
 
       return { exitCode, stderr: stderr.output() }

@@ -30,7 +30,6 @@ async function availablePort() {
   await once(server, "listening")
 
   const address = server.address()
-  // SAFETY: a TCP server listening on an IP address returns AddressInfo; the port guard rejects other shapes.
   const portAddress = address as AddressInfo | null
   if (!portAddress || !Number.isInteger(portAddress.port)) throw new Error("Could not allocate an Agent example test port")
 
@@ -68,7 +67,6 @@ describe("offline Agent Vite example", () => {
 
   it("builds a request route from public package imports", async () => {
     const moduleUrl = pathToFileURL(join(exampleRoot, "dist/server.js")).href
-    // SAFETY: the example build emits its default H3 app from src/server.ts.
     const { default: app } = await import(moduleUrl) as { default: { request: (path: string, init?: RequestInit) => Promise<Response> } }
     const response = await app.request("/greet", {
       body: JSON.stringify({ name: "Ada" }),
