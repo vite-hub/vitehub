@@ -636,7 +636,22 @@ export const comments = defineComments({
 
 The server has checked each person in `users`. `link` is the app path that opens the thread, such as `/pricing?comment=3` for a page, or what the [subject's `link`](#comments-in-your-own-ui) returns.
 
-`onComment({ thread, message, mentions })` runs after each new thread or reply saves, before the response. Keep it short, or send the work to a [Queue](/docs/queue). Comments logs its errors and still returns the saved comment.
+`onComment({ thread, message, mentions, waitUntil })` runs after each new thread or reply saves, before the response. Give slow work to `waitUntil`, so the writer does not wait for it:
+
+```ts [server/comments.ts] fragment
+import { defineComments } from 'vite-hub/comments'
+
+export const comments = defineComments({
+  onComment: ({ thread, message, waitUntil }) => {
+    waitUntil(fetch('https://hooks.example.com/comments', {
+      method: 'POST',
+      body: JSON.stringify({ thread: thread.id, body: message.body }),
+    }))
+  },
+})
+```
+
+`waitUntil(promise)` keeps the promise running after the response, through the host's `waitUntil` where available. On Node.js the process keeps it. Comments logs an error of `onComment`, or a rejection of that promise, and still returns the saved comment. For work that must survive a restart, send it to a [Queue](/docs/queue).
 
 ## Attach files
 
