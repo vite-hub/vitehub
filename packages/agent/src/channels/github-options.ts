@@ -7,7 +7,7 @@
  * `githubPullRequestTriggerOptionsOf()` reads them back.
  * Does not: call a forge or read Server Env.
  */
-import type { ForgeProvider } from "@vite-hub/forge"
+import type { ForgeProvider } from "forges"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import type { ForgeKind } from "../internal/forge-kind.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
