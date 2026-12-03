@@ -156,7 +156,7 @@ describe("migration data loss", () => {
     }
 
     function runPostgresLosses(...migrations: string[][]) {
-      const run = migrations.map(statements => ({ dataLoss: findDataLoss(statements, new Map()), statements }))
+      const run = migrations.map(statements => ({ dataLoss: findDataLoss(statements, new Map(), undefined, "postgresql"), statements }))
       return withoutNewTableDataLoss(run, "postgresql").flatMap(migration => migration.dataLoss.map(loss => loss.reason))
     }
 
@@ -291,6 +291,36 @@ describe("migration data loss", () => {
       expect(runPostgresLosses(createAccount, ['CREATE INDEX "account_issuer" ON "account" ("issuer");'], ['DROP TABLE "account";'])).toEqual([])
       expect(runPostgresLosses(['ALTER TABLE "account" DROP COLUMN "issuer";'])).toEqual(['drops column "issuer" from "account"'])
       expect(runPostgresLosses(['CREATE TABLE IF NOT EXISTS "account" ("id" serial);'], ['ALTER TABLE "account" DROP COLUMN "issuer";'])).toEqual(['drops column "issuer" from "account"'])
+    })
+
+    it.each([
+      'ALTER TABLE public."account" RENAME TO staging;',
+      'DROP TABLE public."account";',
+      'INSERT INTO public."account" SELECT * FROM public.legacy;',
+      'UPDATE public."account" SET issuer = (SELECT max(issuer) FROM public.legacy);',
+    ])("retains an unqualified PostgreSQL loss after a possible alias is changed: %s", (statement) => {
+      const dropColumn = 'ALTER TABLE account DROP COLUMN issuer;'
+      const losses = runPostgresLosses(['CREATE TABLE "account" (issuer text);'], [statement], [dropColumn])
+      expect(losses).toContain('drops column "issuer" from "account"')
+    })
+
+    it.each([
+      ["account", "public.account"],
+      ["public.account", "account"],
+    ])("retains PostgreSQL losses on %s with a foreign key referencing %s", (table, parent) => {
+      const create = [`CREATE TABLE ${table} (id integer PRIMARY KEY);`]
+      const reference = [`ALTER TABLE public.legacy ADD FOREIGN KEY (account_id) REFERENCES ${parent}(id) ON DELETE CASCADE;`]
+      expect(runPostgresLosses(create, reference, [`DELETE FROM ${table};`])).toEqual(['deletes every row of "account"'])
+      const renamed = table.replace("account", "staging")
+      expect(runPostgresLosses(create, reference, [`ALTER TABLE ${table} RENAME TO staging;`, `DELETE FROM ${renamed};`]))
+        .toEqual(['deletes every row of "staging"'])
+    })
+
+    it("does not track a PostgreSQL table that can disappear at commit", () => {
+      const dropColumn = 'ALTER TABLE account DROP COLUMN issuer;'
+      expect(runPostgresLosses(["CREATE TABLE account (id integer) ON COMMIT DROP;"], [dropColumn]))
+        .toEqual(['drops column "issuer" from "account"'])
+      expect(runPostgresLosses([`CREATE TABLE account (issuer text DEFAULT 'ON COMMIT DROP');`], [dropColumn])).toEqual([])
     })
 
     it.each([

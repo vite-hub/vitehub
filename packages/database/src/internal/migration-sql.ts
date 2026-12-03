@@ -24,7 +24,7 @@ export type TableReferences = ReadonlyMap<string, readonly ReferencingKey[]>
 
 const identifier = String.raw`(?:"(?:[^"]|"")+"|'(?:[^']|'')+'|\x60(?:[^\x60]|\x60\x60)+\x60|\[[^\]]+\]|[\w$]+)`
 const qualifiedName = String.raw`(?:${identifier}\s*\.\s*)?${identifier}`
-const schemaQualifiedTable = new RegExp(String.raw`^${identifier}\.${identifier}$`)
+const schemaQualifiedTable = new RegExp(String.raw`^${identifier}\.(${identifier})$`)
 
 /** Splits SQL into statements at semicolons outside of quotes, Postgres dollar quotes, and comments. Comments are removed. */
 export function splitSqlStatements(sql: string, dialect: DatabaseDialect = "sqlite"): string[] {
@@ -462,6 +462,19 @@ function referenceKey(name: string, { dialect }: NewTables): string {
   return dialect === "sqlite" ? unquote(name).toLowerCase() : name
 }
 
+function couldAlias(name: string, other: string): boolean {
+  return name.match(schemaQualifiedTable)?.[1] === other || other.match(schemaQualifiedTable)?.[1] === name
+}
+
+function* possibleReferenceChildren(key: string, { dialect, referencedBy }: NewTables): Iterable<string> {
+  yield* referencedBy.get(key) ?? []
+  if (dialect === "postgresql") {
+    for (const [parent, children] of referencedBy) {
+      if (couldAlias(key, parent)) yield* children
+    }
+  }
+}
+
 function trackReferences(statement: string, owner: string, tables: NewTables) {
   const { referencedBy } = tables
   for (const index of keywordIndexes(statement, "REFERENCES")) {
@@ -476,8 +489,8 @@ function renameReferences(from: string, to: string, tables: NewTables) {
   const { referencedBy } = tables
   const oldKey = referenceKey(from, tables)
   const newKey = referenceKey(to, tables)
-  const children = referencedBy.get(oldKey)
-  if (children) {
+  const children = [...possibleReferenceChildren(oldKey, tables)]
+  if (children.length) {
     referencedBy.set(newKey, new Set([...referencedBy.get(newKey) ?? [], ...children]))
     if (tables.dialect !== "sqlite") referencedBy.delete(oldKey)
   }
@@ -493,7 +506,7 @@ function holdsNoOlderRows(table: string, tables: NewTables, dropped: ReadonlySet
     visited.add(name)
     const key = referenceKey(name, tables)
     if (dropped && (tables.unknownTriggerSeen || (!dropped.has(key) && tables.deleteOrUpdateTriggers.has(key)))) return false
-    return tables.noOlderRows.has(name) && [...tables.referencedBy.get(key) ?? []].every(visit)
+    return tables.noOlderRows.has(name) && [...possibleReferenceChildren(key, tables)].every(visit)
   }
   return visit(table)
 }
@@ -540,6 +553,11 @@ function trackNewTables(statement: string, tables: NewTables) {
     }
   }
   const readsOnlyNewRows = (query = statement) => readTables(query)?.every(table => noOlderRows.has(table)) ?? false
+  const forgetUnqualifiedAlias = (table: string) => {
+    if (tables.dialect !== "postgresql") return
+    const alias = table.match(schemaQualifiedTable)?.[1]
+    if (alias !== undefined) noOlderRows.delete(alias)
+  }
   const add = (table: string) => {
     if (unqualified(table) && tables.searchPathChanged) return
     if (!tables.fedByTrigger.has(table)) noOlderRows.add(table)
@@ -547,13 +565,17 @@ function trackNewTables(statement: string, tables: NewTables) {
   // The name is free after a drop or a rename. An unqualified PostgreSQL name can then mean an older table in a later
   // schema of the search path.
   const release = (table: string) => {
+    forgetUnqualifiedAlias(table)
     if (unqualified(table)) noOlderRows.delete(table)
     else add(table)
   }
   const forget = (table: string) => {
     // An unqualified target may refer to any tracked schema's table.
     if (unqualified(table)) noOlderRows.clear()
-    else noOlderRows.delete(table)
+    else {
+      forgetUnqualifiedAlias(table)
+      noOlderRows.delete(table)
+    }
   }
   let match = statement.match(createTable) ?? statement.match(alterTable)
   if (match) trackReferences(statement, tableKey(match[2] ?? match[1]!), tables)
@@ -569,7 +591,11 @@ function trackNewTables(statement: string, tables: NewTables) {
     // With IF NOT EXISTS, an older table keeps its rows. A table that this run dropped is new again.
     if (!match[1]) {
       const table = tableKey(match[2]!)
-      if (readsOnlyNewRows(statement.slice(match[0].length))) add(table)
+      const body = statement.slice(match[0].length)
+      const dropsAtCommit = tables.dialect === "postgresql" && keywordIndexes(body, "ON")
+        .some(index => /^ON\s+COMMIT\s+DROP\b/i.test(body.slice(index)))
+      forgetUnqualifiedAlias(table)
+      if (!dropsAtCommit && readsOnlyNewRows(body)) add(table)
       else forget(table)
     }
     return
@@ -579,6 +605,7 @@ function trackNewTables(statement: string, tables: NewTables) {
     const target = tableKey(match[2]!)
     const schema = from.match(new RegExp(String.raw`^(${identifier})\.`))?.[1]
     const to = schema && !schemaQualifiedTable.test(target) ? `${schema}.${target}` : target
+    forgetUnqualifiedAlias(to)
     if (noOlderRows.has(from)) add(to)
     else forget(to)
     release(from)
@@ -608,7 +635,8 @@ function trackNewTables(statement: string, tables: NewTables) {
  * a table with older rows references with a foreign key that this run declares, because a drop runs its ON DELETE
  * action. SQLite triggers on affected tables can also change older rows. A foreign key from before the run counts
  * when the snapshot lists it, see `findDataLoss()`. An unqualified PostgreSQL name means the table that the run created
- * only until the run drops or renames it, or runs a statement that can change the search path.
+ * only while its identity is stable. A qualified statement may affect that same table, but it does not prove that the
+ * two spellings name the same table.
  */
 export function withoutNewTableDataLoss<T extends DataLossMigration>(migrations: readonly T[], dialect: DatabaseDialect = "sqlite"): T[] {
   const tables: NewTables = { deleteOrUpdateTriggers: new Set(), dialect, fedByTrigger: new Set(), inTrigger: false, noOlderRows: new Set(), referencedBy: new Map(), searchPathChanged: false, temporaryTableSeen: false, unknownTriggerSeen: false }
