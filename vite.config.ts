@@ -16,6 +16,7 @@ export default defineConfig({
       "vitehub/catch-reason": "error",
       "vitehub/no-comments": "error",
       "vitehub-ratchet/max-file-lines": "error",
+      "vitehub-ratchet/max-vi-mocks": "error",
       "vitehub-ratchet/no-local-guards": "error",
       "vitehub-ratchet/no-realm-probes": "error",
     },

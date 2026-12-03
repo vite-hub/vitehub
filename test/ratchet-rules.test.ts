@@ -26,6 +26,8 @@ function baselined(rule: string): [string, number] {
 }
 const [baselinedLong, ceiling] = baselined("max-file-lines")
 const [baselinedGuards, guards] = baselined("no-local-guards")
+const [baselinedMocks, mocks] = baselined("max-vi-mocks")
+const viMocks = (count: number) => Array.from({ length: count }, (_, index) => `vi.mock("./module${index}")`).join("\n")
 const guardDefinitions = (count: number) => Array.from({ length: count }, (_, index) => `function scope${index}() { function isRecord() {} }`).join("\n")
 
 new RuleTester().run("vitehub-ratchet/max-file-lines", plugin.rules["max-file-lines"], {
@@ -107,5 +109,19 @@ new RuleTester().run("vitehub-ratchet/no-realm-probes", plugin.rules["no-realm-p
     { filename: source, code: "const { [Symbol.toStringTag]: tag } = value", errors: [{ messageId: "probe" }] },
     { filename: source, code: "const tag = Reflect.get(value, Symbol.toStringTag)", errors: [{ messageId: "probe" }] },
     { filename: windowsSource, code: "const tagged = Symbol.toStringTag in value", errors: [{ messageId: "probe" }] },
+  ],
+})
+
+new RuleTester().run("vitehub-ratchet/max-vi-mocks", plugin.rules["max-vi-mocks"], {
+  valid: [
+    { filename: tests, code: "vi.fn()\nvi.spyOn(console, \"log\")\nmock(\"./module\")" },
+    { filename: source, code: viMocks(1) },
+    { filename: resolve(repoRoot, "packages/example/test/fixtures/app/server.ts"), code: viMocks(1) },
+    { filename: baselinedMocks, code: viMocks(mocks) },
+  ],
+  invalid: [
+    { filename: tests, code: viMocks(1), errors: [{ messageId: "mock" }] },
+    { filename: sourceTest, code: viMocks(1), errors: [{ messageId: "mock" }] },
+    { filename: baselinedMocks, code: viMocks(mocks + 1), errors: Array.from({ length: mocks + 1 }, () => ({ messageId: "ratchet", data: { count: String(mocks + 1), allowed: String(mocks) } })) },
   ],
 })

@@ -6,7 +6,7 @@ import { definePlugin, defineRule } from "vite-plus/lint/plugins"
 import { normalizePath, readBaseline, repoRoot } from "./comments.mjs"
 
 export const ratchetBaselineDir = join(import.meta.dirname, "ratchet-baseline")
-export const ratchetRules = ["max-file-lines", "no-local-guards", "no-realm-probes"]
+export const ratchetRules = ["max-file-lines", "max-vi-mocks", "no-local-guards", "no-realm-probes"]
 const maxFileLines = 1000
 
 const baselines = Object.fromEntries(ratchetRules.map(rule => [
@@ -35,18 +35,30 @@ export function lineCeiling(lines) {
   return Math.ceil(lines / 100) * 100
 }
 
-function sourceFile(context) {
+const testFolder = /\/(?:test|tests|__tests__)\//
+const fixtureFolder = /\/(?:fixtures|__fixtures__)\//
+const testName = /\.(?:test|spec|bench)\.[cm]?[jt]sx?$/
+
+function packageFile(context) {
   const file = normalizePath(relative(repoRoot, context.filename))
-  if (!/^packages\/[^/]+\/src\//.test(file)) return undefined
-  if (/\/(?:test|tests|__tests__|fixtures|__fixtures__)\//.test(file)) return undefined
-  if (/\.(?:test|spec|bench)\.[cm]?[jt]sx?$/.test(file)) return undefined
+  return /^packages\/[^/]+\//.test(file) && !fixtureFolder.test(file) ? file : undefined
+}
+
+function sourceFile(context) {
+  const file = packageFile(context)
+  if (!file || !/^packages\/[^/]+\/src\//.test(file) || testFolder.test(file) || testName.test(file)) return undefined
   return file
 }
 
-function countRule(rule, { isExempt, collect }) {
+function testFile(context) {
+  const file = packageFile(context)
+  return file && (testFolder.test(file) || testName.test(file)) ? file : undefined
+}
+
+function countRule(rule, { files = sourceFile, isExempt = () => false, collect }) {
   return {
     create(context) {
-      const file = sourceFile(context)
+      const file = files(context)
       if (!file || isExempt(file)) return {}
       const found = []
       return {
@@ -153,10 +165,32 @@ const noRealmProbes = defineRule({
   }),
 })
 
+const mockFix = "Use a real implementation, pass a fake as an argument, or use a test helper. If a mock is truly necessary, run node scripts/lint/update-baseline.mjs --allow-raise and get the reviewer to agree."
+
+const maxViMocks = defineRule({
+  meta: {
+    messages: {
+      mock: `Do not add vi.mock to this test file. ${mockFix}`,
+      ratchet: `This test file has {{count}} vi.mock calls, and scripts/lint/ratchet-baseline allows {{allowed}}. ${mockFix}`,
+    },
+  },
+  ...countRule("max-vi-mocks", {
+    files: testFile,
+    collect(found) {
+      return {
+        CallExpression(node) {
+          if (isStaticMember(node.callee, "vi", "mock")) found.push({ node, messageId: "mock" })
+        },
+      }
+    },
+  }),
+})
+
 export default definePlugin({
   meta: { name: "vitehub-ratchet" },
   rules: {
     "max-file-lines": maxFileLinesRule,
+    "max-vi-mocks": maxViMocks,
     "no-local-guards": noLocalGuards,
     "no-realm-probes": noRealmProbes,
   },
