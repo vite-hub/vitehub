@@ -450,6 +450,7 @@ function createScope<T>(enabled: boolean): Scope<T> {
 
 /** Create the preview grant and request scope for one Content runtime. */
 export function createContentPreview(options: { enabled: boolean, draftDigest?: (collection: string, id: string) => Promise<string | null> }): ContentPreview {
+  const tagFor = (collection: string, id: string) => draftTag(options.draftDigest, collection, id)
   // Proof that one request carried a valid token. Only this runtime issues and checks it.
   const previewGrant = defineGrant("vitehub.content.preview", (expires: number) => expires)
   type Grant = ReturnType<typeof previewGrant.issue>
@@ -584,6 +585,7 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
     },
   }
   frames.set(preview, {
+    tagFor,
     published() {
       const state = scope.getStore()
       return state !== undefined && "published" in state
@@ -595,8 +597,10 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
       const { grant, collection, id } = verified
       // The token signs one document: a form that posts any other document is refused, not partly applied.
       if (form.document && (form.document.collection !== collection || form.document.id !== id)) return
-      const tag = await draftTag(form.document ? undefined : options.draftDigest, collection, id)
-      if (tag && ifNoneMatch && matchesTag(ifNoneMatch, tag)) return { unchanged: tag }
+      const tag = form.document ? undefined : await tagFor(collection, id)
+      if (!form.document && ifNoneMatch !== null) {
+        return { result: new Response(null, { status: tag && matchesTag(ifNoneMatch, tag) ? 304 : 204 }), ...(tag ? { tag } : {}) }
+      }
       const frame: ContentPreviewFrame = form.document ? { collection, id, document: form.document } : { collection, id }
       return { result: await scope.run({ grant, frame }, callback), ...(tag ? { tag } : {}) }
     },
@@ -610,13 +614,14 @@ interface ContentPreviewFrameForm {
 }
 
 interface ContentPreviewFrames {
+  tagFor(collection: string, id: string): Promise<string | undefined>
   /** Whether the current request reads `published` only. */
   published(): boolean
   /**
    * Runs a preview frame request with the grant of its token. Undefined when the token is not valid. A form without a
-   * posted document gets the `tag` of the stored draft, and `unchanged` instead of a result when `ifNoneMatch` has it.
+   * posted document gets the `tag` of the stored draft. A conditional form does not run the page.
    */
-  run<TResult>(form: ContentPreviewFrameForm, callback: () => TResult | Promise<TResult>, ifNoneMatch?: string | null): Promise<{ result: Awaited<TResult>, tag?: string } | { unchanged: string } | undefined>
+  run<TResult>(form: ContentPreviewFrameForm, callback: () => TResult | Promise<TResult>, ifNoneMatch: string | null): Promise<{ result: Awaited<TResult> | Response, tag?: string } | undefined>
 }
 
 async function draftTag(draftDigest: ((collection: string, id: string) => Promise<string | null>) | undefined, collection: string, id: string): Promise<string | undefined> {
@@ -634,6 +639,10 @@ function matchesTag(ifNoneMatch: string, tag: string): boolean {
 }
 
 const frames = new WeakMap<ContentPreview, ContentPreviewFrames>()
+
+export async function contentPreviewDraftTag(preview: ContentPreview, collection: string, id: string): Promise<string | undefined> {
+  return await frames.get(preview)?.tagFor(collection, id)
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!isObject(value) || Array.isArray(value)) return false
@@ -963,7 +972,6 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
       const frame = preview && frames.get(preview)
       const ran = form && frame ? await frame.run(form, next, ifNoneMatch) : undefined
       if (!ran) return forbidden("The preview expired. Open the preview again.")
-      if ("unchanged" in ran) return taggedResponse(privateResponse(new Response(null, { status: 304 })), ran.unchanged)
       return ran.tag ? taggedResponse(privateResponse(ran.result), ran.tag) : privateResponse(ran.result)
     }
     // The Web fetch entry that every preset and internal fetch calls.

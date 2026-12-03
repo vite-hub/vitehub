@@ -104,7 +104,7 @@ A frame token reads the draft of its one document only:
 - An explicit `{ ref: 'draft' }` or `{ revision }` in server code is trusted and reads what it names. Do not pass it from request input.
 - A form that posts another document, or a token changed in any part, gets `403`. Frame tokens and preview cookie tokens are not interchangeable. Use `enable()` to preview the whole site.
 - Nested requests, such as `/api/content/**` during SSR, keep the frame scope. A preview cookie does not widen it.
-- A form without `document` gets an `ETag` of the stored draft, such as `W/"sha256-…"`. The same form with `If-None-Match` of that tag gets `304` and does not run the page while the draft stays the same. A token that is not valid gets `403` and no tag. In a collection with `locales`, the tag covers the draft of each locale, so a saved translation changes it. `contentDraftTag()` from `vite-hub/content/client` makes the tag from a draft digest.
+- A form without `document` gets an `ETag` of the stored draft, such as `W/"sha256-…"`. With `If-None-Match`, it gets `304` if the draft did not change, or `204` with the new tag if it did. Neither check runs the page. A token that is not valid gets `403` and no tag. In a collection with `locales`, the tag covers the draft of each locale, so a saved translation changes it. `contentDraftTag()` from `vite-hub/content/client` makes the tag from a draft digest.
 - Nothing is stored. The response is `private, no-store` and `noindex`, and skips Nitro's cache. In Nuxt, the page keeps its payload in the HTML, even with a `cache`, `swr`, or `isr` rule. A later `_payload.json` request cannot carry the form, so it would read `published`.
 - A form without a valid token, or with a cross-site `Sec-Fetch-Site` or `Origin`, gets `403`. `Origin` must match the page URL and protocol, which comes from `x-forwarded-proto` behind a proxy or from the Web request URL. The parameter on a `GET` grants nothing. The token is in the form body, never the URL. A cross-site form is refused before its body is read. The body is at most 1 MiB. The plugin counts bytes as they arrive, ignores `Content-Length`, and answers `403` at the first byte over.
 
@@ -143,7 +143,7 @@ In an app with Comments and a [ViteHub Console](/docs/console), the page tools p
 
 The Draft view is live. When the stored draft changes, from a save in the Console, from an Agent through the CLI or the MCP, or from a Realtime room, the page loads the new draft and keeps its scroll position. Your app does not change:
 
-- The Console keeps the frame token of the document in `sessionStorage` of the tab. The Content tool sends it with the tag of the draft on screen every 3 seconds, as a frame form with `If-None-Match`. A same draft gets `304`. A new draft makes the tool post the form to the page again.
+- The Console keeps the frame token of the document in `sessionStorage` of the tab. The Content tool sends it with the tag of the draft on screen every 3 seconds, as a frame form with `If-None-Match`. The check does not run the page. An unchanged draft gets `304`. A new tag in a `204` response makes the tool post the form again to load the page.
 - The tool does not check while the tab is hidden. It checks again when the tab shows.
 - The token works for 15 minutes. After that, the tool opens the draft through the Console again, which checks the access of the person again.
 - A person who may not read the draft gets no token, so there is no check and no signal that the draft changed. The Published view never checks.

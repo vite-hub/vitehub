@@ -43,8 +43,7 @@ import type { ContentDocumentSessions, ContentSession } from "../sessions.ts"
 import { contentErrorDiagnostics } from "../error-diagnostics.ts"
 import { contentDefinitionErrorCodes, contentInputErrorCodes } from "../input-errors.ts"
 import { contentLive } from "../live.ts"
-import { contentPreviewFrameParameter } from "../preview.ts"
-import { contentDraftDigest, contentDraftTag } from "../preview-parameters.ts"
+import { contentPreviewDraftTag, contentPreviewFrameParameter } from "../preview.ts"
 
 type ContentRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "publish" | "resolve" | "revisions" | "supportsScheduling" | "schedule" | "schedules" | "unschedule">
   & Partial<Pick<ContentDocumentsRuntime, "hasPolicy" | "live" | "preview" | "sessions">>
@@ -648,8 +647,8 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       const preview = content.preview
       return await attempt(async () => {
         // A short token for this document only: the editor asks again before it expires. The rest of the page reads published.
-        const [{ token, expiresAt }, digest] = await Promise.all([preview.sign({ collection: collection.name, id, maxAge: previewMaxAge }), contentDraftDigest(collection, id)])
-        return { parameter: contentPreviewFrameParameter, token, expiresAt: expiresAt.toISOString(), etag: contentDraftTag(digest) }
+        const [{ token, expiresAt }, etag] = await Promise.all([preview.sign({ collection: collection.name, id, maxAge: previewMaxAge }), contentPreviewDraftTag(preview, collection.name, id)])
+        return { parameter: contentPreviewFrameParameter, token, expiresAt: expiresAt.toISOString(), ...(etag ? { etag } : {}), ...(collection.kind === "singleton" ? { singleton: true as const } : {}) }
       })
     },
 

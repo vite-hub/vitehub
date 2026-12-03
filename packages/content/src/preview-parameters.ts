@@ -6,23 +6,10 @@ export const contentPreviewFrameParameter = "vitehub-content-preview"
 
 /**
  * The entity tag of the stored draft of a document, such as `W/"sha256-…"`, from its draft digest. A preview frame
- * response has it as `ETag`, and a frame form with `If-None-Match` of the same tag gets `304` without the page.
+ * response has it as `ETag`. A check with `If-None-Match` gets `304` or `204` without running the page.
  */
 export function contentDraftTag(digest: string | null): string {
   return `W/"${digest ?? "none"}"`
-}
-
-/**
- * The draft digest that `contentDraftTag()` takes for one document. In a collection with `locales` it joins the draft
- * digest of each locale, so a save in a translation changes the tag of the document.
- */
-export async function contentDraftDigest(
-  collection: { readonly locales?: readonly string[], status: (id: string, options?: { locale?: string }) => Promise<{ draft: string | null } | null> },
-  id: string,
-): Promise<string | null> {
-  if (!collection.locales) return (await collection.status(id))?.draft ?? null
-  const digests = await Promise.all(collection.locales.map(async locale => (await collection.status(id, { locale }))?.draft ?? null))
-  return digests.some(digest => digest !== null) ? digests.map(digest => digest ?? "none").join(".") : null
 }
 
 /**

@@ -2251,6 +2251,16 @@ const defaultProviderAttachmentMaxBytes = 25 * 1024 * 1024
 // The image types that the provider runtime sends to the model as image input
 // (`isProviderSendTurnSupportedImageMimeType` in `@t3tools/contracts`).
 const providerInlineImageMediaTypes = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"])
+
+function imageMediaTypeFromBytes(declared: string, bytes: Uint8Array): string {
+  const starts = (offset: number, ...signature: number[]) => signature.every((byte, index) => bytes[offset + index] === byte)
+  if (starts(0, 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)) return "image/png"
+  if (starts(0, 0xFF, 0xD8, 0xFF)) return "image/jpeg"
+  if (starts(0, 0x47, 0x49, 0x46, 0x38)) return "image/gif"
+  if (starts(0, 0x52, 0x49, 0x46, 0x46) && starts(8, 0x57, 0x45, 0x42, 0x50)) return "image/webp"
+  return declared.toLowerCase()
+}
+
 // `attachmentBytes` raises these when an attachment does not fit in the remaining bytes.
 const overBudgetAttachmentCodes = new Set(["AGENT_R0702", "AGENT_R0705", "AGENT_R0706", "AGENT_R0707"])
 
@@ -2290,7 +2300,7 @@ async function prepareAttachments(runtime: ProviderRuntime, context: AgentAdapte
     const reason = !includeHistory
       ? "sandbox"
       : part.type !== "image" ? "not-image"
-      : provider === "claude-code" && !providerInlineImageMediaTypes.has(part.mediaType.toLowerCase()) ? "not-inline"
+      : provider === "claude-code" && part.mediaType.toLowerCase() in imageExtensions && !providerInlineImageMediaTypes.has(part.mediaType.toLowerCase()) ? "not-inline"
       : part.data === undefined && typeof part.fetchData !== "function" ? "no-data" : undefined
     if (reason) report.skipped.push({ ...entry(part, "history"), reason })
     else history.push(part)
@@ -2325,23 +2335,29 @@ async function prepareAttachments(runtime: ProviderRuntime, context: AgentAdapte
   for (const part of [...history, ...current]) {
     const bytes = resolved.get(part)
     if (!bytes) continue
+    const mediaType = imageMediaTypeFromBytes(part.mediaType, bytes)
+    const inline = providerInlineImageMediaTypes.has(mediaType)
+    const staged = { ...entry(part, currentParts.has(part) ? "current" : "history"), bytes: bytes.byteLength, mediaType }
+    if (!inline && provider === "claude-code") {
+      report.skipped.push({ ...staged, reason: "not-inline" })
+      continue
+    }
     const id = attachmentId(threadId)
-    const extension = imageExtensions[part.mediaType.toLowerCase()] || extname(part.name || "").toLowerCase() || ".bin"
+    const extension = imageExtensions[mediaType] || extname(part.name || "").toLowerCase() || ".bin"
     await writeFile(join(runtime.attachmentsDirectory, `${id}${extension}`), bytes)
-    const staged = { ...entry(part, currentParts.has(part) ? "current" : "history"), bytes: bytes.byteLength }
     // The provider runtime gives the model only the saved path of other image types.
-    if (providerInlineImageMediaTypes.has(part.mediaType.toLowerCase())) report.sent.push(staged)
+    if (inline) report.sent.push(staged)
     else report.skipped.push({ ...staged, reason: "not-inline" })
     attachments.push({
       id,
-      mimeType: part.mediaType,
+      mimeType: mediaType,
       name: part.name || basename(`${id}${extension}`),
       sizeBytes: bytes.byteLength,
       // SAFETY: Provider driver normalization establishes the asserted provider runtime contract.
       type: "image" as const,
     })
   }
-  return { attachments, report }
+  return attachments.length ? { attachments, report } : { report }
 }
 
 function approvalDecision(approved: boolean): ProviderApprovalDecision {

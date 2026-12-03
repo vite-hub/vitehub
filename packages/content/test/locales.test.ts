@@ -7,7 +7,7 @@ import { lineageDigest, staleDerivedFiles } from "@vite-hub/workspace/lineage"
 import { documents } from "../src/collections.ts"
 import { contentHead } from "../src/head.ts"
 import { defineContent } from "../src/index.ts"
-import { contentDraftDigest } from "../src/preview-parameters.ts"
+import { contentPreviewDraftTag } from "../src/preview.ts"
 import { historyWorkspace } from "./history-workspace.ts"
 
 import type { DefineContentSeoOptions } from "../src/sitemap.ts"
@@ -78,16 +78,18 @@ describe("documents() with locales", () => {
   })
 
   it("changes the draft digest of a document when a translation is saved", async () => {
-    const { docs } = await setup()
-    expect(await contentDraftDigest(docs, "guide")).toBeNull()
+    const { content, docs } = await setup()
+    const tag = () => contentPreviewDraftTag(content.preview, "docs", "guide")
+    expect(await tag()).toBe('W/"none"')
     await docs.save("guide", { data: { title: "Guide" }, body: "Hello.\n" })
-    const source = await contentDraftDigest(docs, "guide")
+    const source = await tag()
     expect(source).toContain((await docs.status("guide"))!.draft)
     await docs.save("guide", { data: { title: "Guía" }, body: "Hola.\n" }, { locale: "es" })
-    const translated = await contentDraftDigest(docs, "guide")
+    const translated = await tag()
     expect(translated).not.toBe(source)
     expect((await docs.status("guide"))!.draft).toBe((await docs.status("guide", { locale: "en" }))!.draft)
-    expect(await contentDraftDigest(docs, "guide")).toBe(translated)
+    await docs.save("other", { data: { title: "Other" }, body: "Other.\n" })
+    expect(await tag()).toBe(translated)
   })
 
   it("keeps ids across locales and falls back to the source locale", async () => {

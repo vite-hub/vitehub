@@ -5,7 +5,7 @@ export const viteHubPageToolsQuery = "vitehub"
 export const contentPageToolId = "content"
 
 /**
- * The `sessionStorage` key of the draft view that the Console opened in this tab: `{ token, etag, collection, id }` as
+ * The `sessionStorage` key of the draft view that the Console opened in this tab: `{ token, etag, collection, id, singleton? }` as
  * JSON. The Content tool checks the stored draft with it and shows each new save.
  */
 export const contentDraftSessionKey = "vitehub-content-draft"

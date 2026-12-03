@@ -341,9 +341,9 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect((await posts.get("hello"))?.data.title).toBe("Published")
   })
 
-  it("tags a frame with its stored draft, answers 304 while it stays the same, and tells a forged token nothing", async () => {
+  it("reports changes without running the page and tells a rejected token nothing", async () => {
     const { content, posts } = await setup()
-    const handler = vi.fn(async () => ({ title: (await posts.get("hello"))?.data.title }))
+    const handler = vi.fn(async () => Response.json({ title: (await posts.get("hello"))?.data.title }))
     const app = new H3().get("/blog/hello", handler)
     const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
     defineContentPreviewPlugin(content)(nitroApp)
@@ -354,6 +354,7 @@ describe("content preview", { timeout: 30_000 }, () => {
       body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify(form) }),
     }))
     const draft = contentDraftTag((await posts.status("hello"))!.draft)
+    const status = vi.spyOn(posts, "status")
 
     const page = await check({ token })
     expect(page.status).toBe(200)
@@ -366,10 +367,22 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect(handler).toHaveBeenCalledTimes(1)
 
     await posts.save("hello", { data: { title: "Saved again" }, body: "# Hello" })
+    handler.mockImplementationOnce(async () => Response.redirect("https://site.test/blog/moved"))
     const changed = await check({ token }, draft)
-    expect(changed.status).toBe(200)
+    expect(changed.status).toBe(204)
     expect(changed.headers.get("etag")).not.toBe(draft)
-    expect(await changed.json()).toEqual({ title: "Saved again" })
+    expect(await changed.text()).toBe("")
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect((await check({ token })).status).toBe(307)
+
+    await posts.remove("hello")
+    handler.mockImplementationOnce(async () => new Response(null, { status: 404 }))
+    const deleted = await check({ token }, changed.headers.get("etag")!)
+    expect(deleted.status).toBe(204)
+    expect(deleted.headers.get("etag")).toBe(contentDraftTag(null))
+    expect(handler).toHaveBeenCalledTimes(2)
+    expect((await check({ token })).status).toBe(404)
+    expect(status).not.toHaveBeenCalled()
 
     const [version, expires, scope, signature] = token.split(".")
     for (const forged of [`${version}.${Number(expires) + 600}.${scope}.${signature}`, "garbage"]) {
@@ -590,6 +603,49 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect((await frame({ token: moved })).status).toBe(403)
     // A frame token in the preview cookie previews nothing.
     expect(await titleOf(await contentApi.request("/api/content/get/posts/a", { headers: { cookie: `${contentPreviewCookieName}=${token}` } }))).toBe("A published")
+  })
+
+  it("resolves the shared draft URL in a scoped preview without resolving other drafts", async () => {
+    vi.stubEnv("VITEHUB_CONTENT_KEY", key)
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      collections: { posts: documents({ path: "posts/*.md", fields: { slug: z.string() }, url: "/blog/:slug" }) },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const posts = content.collection("posts")
+    await posts.save("moved", { data: { slug: "old" } })
+    await posts.save("published", { data: { slug: "published" } })
+    await content.publish()
+    await posts.save("moved", { data: { slug: "new" } })
+    await posts.save("unpublished", { data: { slug: "unpublished" } })
+    await posts.save("private", { data: { slug: "private" } })
+    const app = new H3().get("/blog/:slug", async (event) => {
+      const path = event.url.pathname
+      const page = await content.resolve(path)
+      if (!page) return new Response(null, { status: 404 })
+      return {
+        id: page.id,
+        slug: (await posts.get(page.id, { locale: page.locale }))?.data.slug,
+        published: await content.resolve(path, { ref: "published" }),
+        otherDraft: await content.resolve("/blog/private"),
+        otherPublished: await content.resolve("/blog/published"),
+      }
+    })
+    const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
+    defineContentPreviewPlugin(content)(nitroApp)
+    for (const [id, slug] of [["moved", "new"], ["unpublished", "unpublished"]] as const) {
+      const url = `https://site.test/blog/${slug}`
+      expect((await nitroApp.fetch(new Request(url))).status).toBe(404)
+      const { token } = await content.preview.sign({ collection: "posts", id })
+      const response = await nitroApp.fetch(new Request(`${url}?${contentPreviewFrameParameter}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://site.test" },
+        body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token }) }),
+      }))
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({ id, slug, published: null, otherDraft: null, otherPublished: { collection: "posts", id: "published" } })
+    }
   })
 
   it("refuses preview frames without a valid token or from another site", async () => {

@@ -10,12 +10,9 @@ const slide = { stiffness: 480, damping: 36 };
 const rise = { stiffness: 380, damping: 26 };
 const widen = { stiffness: 440, damping: 32 };
 const narrow = 30;
-const widenAfter = 120;
-const labelAfterRise = 70;
 const labelAfterSlide = 40;
-const sinkAfter = 90;
-const goneAfter = 520;
-const labelIn = 0.24;
+const tipPace = { widenAfter: 120, labelAfterRise: 70, labelIn: 0.24, sinkAfter: 90, goneAfter: 520 };
+const appearPace = { widenAfter: 60, labelAfterRise: 40, labelIn: 0.18, sinkAfter: 50, goneAfter: 320 };
 const labelOutOnSlide = 0.15;
 const labelOutOnLeave = 0.14;
 const crossfade = 0.15;
@@ -242,6 +239,10 @@ function createBox(element: HTMLElement, rest: DOMRect, trigger: DOMRect | undef
   return box;
 }
 
+function paceOf(box: Box): typeof tipPace {
+  return box.handoff ? tipPace : appearPace;
+}
+
 function later(box: Box, ms: number, step: () => void): void {
   const timer = after(ms, () => {
     box.timers.delete(timer);
@@ -349,7 +350,7 @@ function start(element: HTMLElement, tip: Tip): void {
     box.x.to(rest.left + rest.width / 2, { preset: slide, velocity: values.x[1] });
     box.y.to(rest.top + rest.height / 2, { preset: slide, velocity: values.y[1] });
     box.width.to(rest.width, { preset: widen, velocity: values.width[1] });
-    later(box, labelAfterSlide, () => box.label.to(1, { tween: labelIn }));
+    later(box, labelAfterSlide, () => box.label.to(1, { tween: tipPace.labelIn }));
     box.holding = false;
     draw(box);
     return;
@@ -359,9 +360,10 @@ function start(element: HTMLElement, tip: Tip): void {
   box.label.set(0);
   draw(box);
   along(box).to(vertical(box.side) ? rest.top + rest.height / 2 : rest.left + rest.width / 2, { preset: rise });
-  later(box, widenAfter, () => {
+  const pace = paceOf(box);
+  later(box, pace.widenAfter, () => {
     box.width.to(rest.width, { preset: widen });
-    later(box, labelAfterRise, () => box.label.to(1, { tween: labelIn }));
+    later(box, pace.labelAfterRise, () => box.label.to(1, { tween: pace.labelIn }));
   });
   box.holding = false;
 }
@@ -378,11 +380,12 @@ function leaveGhost(box: Box, reduced: boolean): void {
   if (box.old) box.old.spring.to(0, { tween: labelOutOnLeave });
   box.label.to(0, { tween: labelOutOnLeave });
   box.width.to(Math.min(narrow, box.rest.width), { preset: widen });
-  later(box, sinkAfter, () => {
+  const pace = paceOf(box);
+  later(box, pace.sinkAfter, () => {
     if (handoff === box) handoff = undefined;
     along(box).to(hiddenCenter(box), { preset: rise });
   });
-  later(box, goneAfter, () => removeGhost(box));
+  later(box, pace.goneAfter, () => removeGhost(box));
 }
 
 function leave(element: HTMLElement, tip: Tip): void {
@@ -518,7 +521,7 @@ function checkMoves(): void {
       box.old?.element.remove();
       blurOutOld(box, old, box.label.value);
       box.label.set(0);
-      later(box, labelAfterSlide, () => box.label.to(1, { tween: labelIn }));
+      later(box, labelAfterSlide, () => box.label.to(1, { tween: paceOf(box).labelIn }));
     }
   }
 }

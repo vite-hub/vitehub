@@ -33,7 +33,7 @@ export function contentPublishedUrl(href: string): string {
  * single document, or the Console cannot open the page origin.
  */
 export function contentDraftUrl(origin: string, base: string, fields: readonly string[], consoleOrigin?: string): string | undefined {
-  const path = consoleDocumentPath(fields)
+  const path = consoleDocumentPath(fields, { requireSingle: true })
   if (path === "/") return undefined
   try {
     return hostedConsoleUrl(`${origin}${base}`, `${path}?draft`, consoleOrigin)
@@ -49,6 +49,7 @@ export interface ContentDraftSession {
   etag: string
   collection: string
   id: string
+  singleton?: true
 }
 
 /**
@@ -65,22 +66,23 @@ export function readContentDraftSession(stored: string | null, fields: readonly 
     return undefined
   }
   const value = Object(parsed)
-  const [token, etag, collection, id] = ["token", "etag", "collection", "id"].map((name): unknown => Reflect.get(value, name))
+  const [token, etag, collection, id, singleton] = ["token", "etag", "collection", "id", "singleton"].map((name): unknown => Reflect.get(value, name))
   if (typeof token !== "string" || typeof etag !== "string" || typeof collection !== "string" || typeof id !== "string") return undefined
-  if (contentDocumentPath(collection, id) !== consoleDocumentPath(fields)) return undefined
-  return { token, etag, collection, id }
+  const path = consoleDocumentPath(fields, { requireSingle: true })
+  if (path !== contentDocumentPath(collection, id) && !(singleton === true && path === contentDocumentPath(collection))) return undefined
+  return { token, etag, collection, id, ...(singleton === true ? { singleton } : {}) }
 }
 
 /** What a check of the stored draft found: the same draft, a new one with its tag, an expired token, or no answer. */
 export type ContentDraftCheck = { kind: "same" } | { kind: "changed", etag: string } | { kind: "expired" } | { kind: "unknown" }
 
 /**
- * Reads the answer of a frame form with `If-None-Match`: `304` keeps the draft, a page with another `ETag` has a new
- * draft, and `403` means the token expired. A page without an `ETag` comes from a server that cannot check the draft.
+ * Reads the answer of a frame form with `If-None-Match`: `304` keeps the draft, `204` with another tag signals a
+ * new draft, and `403` means the token expired.
  */
 export function readContentDraftCheck(status: number, etag: string | null, current: string): ContentDraftCheck {
   if (status === 304) return { kind: "same" }
   if (status === 403) return { kind: "expired" }
-  if (status !== 200 || etag === null) return { kind: "unknown" }
+  if (status !== 204 || etag === null) return { kind: "unknown" }
   return etag === current ? { kind: "same" } : { kind: "changed", etag }
 }
