@@ -1,4 +1,5 @@
 import { ownModule } from "@vite-hub/internal/build/paths"
+import { VITEHUB_NUXT_HINTS } from "@vite-hub/internal/hints"
 import { generatedNitroPlugin } from "./generated-nitro-plugin.ts"
 
 import type { Plugin } from "vite"
@@ -22,18 +23,34 @@ export function renderStandardContextNitroPlugin(): string {
   ].join("\n")
 }
 
-/** Add `~standard` to the app's H3Event type. */
-const standardContextTypes = [
-  `import type {} from ${JSON.stringify(ownModule(import.meta.url, "_internal/runtime/internal/h3"))}`,
-  "",
-  "export {}",
-  "",
-].join("\n")
+/**
+ * Add `~standard` to the app's request event types: the H3Event, and in a Nuxt app the `RequestEvent` that a
+ * `nuxt/server` handler receives. Nuxt does not derive it from the H3Event.
+ */
+export function renderStandardContextTypes(nuxt: boolean): string {
+  const runtime = JSON.stringify(ownModule(import.meta.url, "_internal/runtime/internal/h3"))
+  return [
+    ...nuxt
+      ? [
+          `import type { ViteHubStandardProps } from ${runtime}`,
+          "",
+          `declare module "nuxt/schema" {`,
+          "  interface RequestEvent {",
+          `    readonly "~standard": ViteHubStandardProps`,
+          "  }",
+          "}",
+        ]
+      : [`import type {} from ${runtime}`],
+    "",
+    "export {}",
+    "",
+  ].join("\n")
+}
 
 /** Register the generated Nitro plugin first, so request hooks of other plugins can read `event["~standard"]`. */
 export function standardContextVitePlugin(): Plugin {
   return generatedNitroPlugin("vite-hub/standard-context", "standard-context.mjs", renderStandardContextNitroPlugin, {
     position: "start",
-    types: standardContextTypes,
+    types: config => renderStandardContextTypes(Boolean(Reflect.get(config, VITEHUB_NUXT_HINTS))),
   })
 }
