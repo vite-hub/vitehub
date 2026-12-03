@@ -32,7 +32,8 @@ interface CacheFile {
   version: number
 }
 
-const cacheVersion = 2
+const cacheVersion = 3
+const configExtensions = ["js", "mjs", "cjs", "ts", "mts", "cts"]
 const maxProjectFiles = 10_000
 const generatedDirs = new Set([".git", ".cache", ".data", ".netlify", ".nitro", ".nuxt", ".output", ".vercel", ".vitehub", ".wrangler", "coverage", "dist", "node_modules"])
 const workspaceFiles = ["bun.lock", "bun.lockb", "npm-shrinkwrap.json", "package-lock.json", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock"]
@@ -43,8 +44,9 @@ function cacheFile(rootDir: string): string {
   return join(rootDir, ".vitehub/cli/help.json")
 }
 
-function hasProjectConfig(rootDir: string): boolean {
-  return ["vite", "nuxt"].some(name => ["js", "mjs", "cjs", "ts", "mts", "cts"].some(extension => existsSync(join(rootDir, `${name}.config.${extension}`))))
+function hasCacheableProjectConfig(rootDir: string): boolean {
+  return configExtensions.some(extension => existsSync(join(rootDir, `vite.config.${extension}`)))
+    && !configExtensions.some(extension => existsSync(join(rootDir, `nuxt.config.${extension}`)))
 }
 
 function statLine(path: string): string {
@@ -127,7 +129,7 @@ function isDirectory(path: string): boolean {
 }
 
 export function readHelpCache(rootDir: string, env: NodeJS.ProcessEnv): CachedHelp | undefined {
-  if (!hasProjectConfig(rootDir)) return
+  if (!hasCacheableProjectConfig(rootDir)) return
   let cached: Partial<CacheFile>
   try {
     cached = JSON.parse(readFileSync(cacheFile(rootDir), "utf8"))
@@ -147,7 +149,7 @@ export interface HelpCacheRecording {
 }
 
 export function recordHelpCache(rootDir: string, env: NodeJS.ProcessEnv): HelpCacheRecording | undefined {
-  if (!hasProjectConfig(rootDir)) return
+  if (!hasCacheableProjectConfig(rootDir)) return
   const startEnv = { ...env }
   const before = projectLines(rootDir, startEnv)
   if (!before) return
