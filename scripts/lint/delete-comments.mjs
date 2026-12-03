@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { normalizePath } from "./comments.mjs"
+import { normalizePath, safetyRewriteMessage } from "./comments.mjs"
 
 const repoRoot = resolve(import.meta.dirname, "../..")
 const vp = fileURLToPath(new URL("./bin/vp", import.meta.resolve("vite-plus/package.json")))
@@ -23,15 +23,23 @@ export function lintSpans(paths) {
     const byFile = byRule.get(rule) ?? new Map()
     const file = normalizePath(diagnostic.filename)
     const spans = byFile.get(file) ?? []
-    spans.push(diagnostic.labels[0].span)
+    const span = diagnostic.labels[0].span
+    spans.push(diagnostic.message.startsWith(safetyRewriteMessage) ? { ...span, manual: true } : span)
     byFile.set(file, spans)
     byRule.set(rule, byFile)
   }
   return byRule
 }
 
-export function bannedComments(paths) {
-  return lintSpans(paths).get("no-comments") ?? new Map()
+export function bannedComments(paths, { includeManual = false } = {}) {
+  const byFile = lintSpans(paths).get("no-comments") ?? new Map()
+  if (includeManual) return byFile
+  for (const [file, spans] of byFile) {
+    const deletable = spans.filter(span => !span.manual)
+    if (deletable.length) byFile.set(file, deletable)
+    else byFile.delete(file)
+  }
+  return byFile
 }
 
 export function fileSpans(text, spans) {
@@ -78,7 +86,7 @@ function main() {
   const args = process.argv.slice(2)
   const list = args.includes("--list")
   const paths = args.filter(arg => arg !== "--list")
-  const byFile = bannedComments(paths.length ? paths : ["."])
+  const byFile = bannedComments(paths.length ? paths : ["."], { includeManual: list })
   let count = 0
   for (let [file, spans] of [...byFile].sort(([a], [b]) => a.localeCompare(b))) {
     const path = join(repoRoot, file)
@@ -87,7 +95,7 @@ function main() {
     count += spans.length
     if (list) {
       for (const span of spans.sort((a, b) => a.offset - b.offset)) {
-        console.log(`${file}:${span.line}: ${text.slice(span.offset, span.offset + span.length).replace(/\s*\n\s*/g, " ⏎ ")}`)
+        console.log(`${file}:${span.line}: ${span.manual ? "[manual review] " : ""}${text.slice(span.offset, span.offset + span.length).replace(/\s*\n\s*/g, " ⏎ ")}`)
       }
     }
     else {

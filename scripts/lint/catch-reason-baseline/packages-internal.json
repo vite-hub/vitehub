@@ -7,5 +7,6 @@
   "packages/internal/src/runtime/page-pill.ts": 2,
   "packages/internal/src/runtime/page-tools-loader.ts": 6,
   "packages/internal/src/runtime/page-tools-window.ts": 1,
+  "packages/internal/src/runtime/page-tools.ts": 2,
   "packages/internal/src/runtime/request-log.ts": 2
 }

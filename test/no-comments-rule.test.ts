@@ -1,10 +1,13 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 
+import { noChainedTypeAssertions } from "vite-doctor/rule-packs/typescript/rules"
+import { runRuleFixture } from "vite-doctor/testkit"
 import { RuleTester } from "vite-plus/lint/plugins-dev"
 import { describe, expect, it } from "vitest"
 
 import plugin from "../scripts/lint/comments.mjs"
-import { deleteSpans } from "../scripts/lint/delete-comments.mjs"
+import { bannedComments, deleteSpans, fileSpans } from "../scripts/lint/delete-comments.mjs"
 
 RuleTester.describe = describe
 RuleTester.it = it
@@ -67,13 +70,13 @@ new RuleTester().run("vitehub/no-comments", plugin.rules["no-comments"], {
     { filename: source, code: "try {\n  close()\n}\ncatch {\n  close()\n  // Not an empty catch.\n}", errors: [{ messageId: "banned" }] },
     { filename: tests, code: "// SAFETY: the test built the value.\nconst t = value as Shape", errors: [{ messageId: "banned" }] },
     { filename: sourceTest, code: "// SAFETY: the test built the value.\nconst u = value as Shape", errors: [{ messageId: "banned" }] },
-    { filename: source, code: "// SAFETY: the caller checked the shape.\nconst v = value as Shape\n// SAFETY: the caller checked the shape.\nconst w = other as Shape", errors: [{ messageId: "banned" }] },
-    { filename: source, code: "// SAFETY: the caller checked the shape,\n// and nothing changed it.\nconst x = value as Shape\n// SAFETY: the caller checked the shape,\n// and nothing changed it.\nconst y = other as Shape", errors: [{ messageId: "banned" }, { messageId: "banned" }] },
-    { filename: source, code: "// SAFETY: nothing is asserted.\nconst z = value", errors: [{ messageId: "banned" }] },
-    { filename: source, code: "// SAFETY: const is not an assertion.\nconst aa = [1] as const", errors: [{ messageId: "banned" }] },
-    { filename: source, code: "// SAFETY: satisfies is checked.\nconst ab = value satisfies Shape", errors: [{ messageId: "banned" }] },
-    { filename: source, code: "// SAFETY: the assertion is in the statement after.\nconst ac = 1\nconst ad = value as Shape", errors: [{ messageId: "banned" }] },
-    { filename: source, code: "// SAFETY: the assertion is in a nested statement.\nfunction ae() {\n  return value as Shape\n}", errors: [{ messageId: "banned" }] },
+    { filename: source, code: "// SAFETY: the caller checked the shape.\nconst v = value as Shape\n// SAFETY: the caller checked the shape.\nconst w = other as Shape", errors: [{ messageId: "safetyRewrite" }] },
+    { filename: source, code: "// SAFETY: the caller checked the shape,\n// and nothing changed it.\nconst x = value as Shape\n// SAFETY: the caller checked the shape,\n// and nothing changed it.\nconst y = other as Shape", errors: [{ messageId: "safetyRewrite" }, { messageId: "safetyRewrite" }] },
+    { filename: source, code: "// SAFETY: nothing is asserted.\nconst z = value", errors: [{ messageId: "safetyRewrite" }] },
+    { filename: source, code: "// SAFETY: const is not an assertion.\nconst aa = [1] as const", errors: [{ messageId: "safetyRewrite" }] },
+    { filename: source, code: "// SAFETY: satisfies is checked.\nconst ab = value satisfies Shape", errors: [{ messageId: "safetyRewrite" }] },
+    { filename: source, code: "// SAFETY: the assertion is in the statement after.\nconst ac = 1\nconst ad = value as Shape", errors: [{ messageId: "safetyRewrite" }] },
+    { filename: source, code: "// SAFETY: the assertion is in a nested statement.\nfunction ae() {\n  return value as Shape\n}", errors: [{ messageId: "safetyRewrite" }] },
   ],
 })
 
@@ -101,3 +104,28 @@ describe("deleteSpans", () => {
     expect(deleteSpans(before + comment + after, [{ offset: before.length, length: comment.length }])).toBe(expected)
   })
 })
+
+it("keeps Doctor's SAFETY notes during cleanup but still lists lint violations", async () => {
+  const dir = mkdtempSync("scripts/lint/cleanup-probe-")
+  const path = `${dir}/probe.ts`
+  const testPath = `${dir}/probe.test.ts`
+  const reason = "// SAFETY:\n// The caller checked the shape."
+  const text = `// Ordinary comment.\n${reason}\nconst first = input as object as Shape\n${reason}\nconst second = input as object as Shape\n/* SAFETY: verified by the fallback. */\nconst third = input as object as Shape\n`
+  let cleaned: string
+  try {
+    writeFileSync(path, text)
+    writeFileSync(testPath, `${reason}\nconst test = input as object as Shape\n`)
+    const listed = bannedComments([path, testPath], { includeManual: true })
+    expect(listed.get(path)?.filter(span => span.manual)).toHaveLength(3)
+    const deletable = bannedComments([path, testPath])
+    expect(deletable.get(path)).toHaveLength(1)
+    expect(deletable.get(testPath)).toHaveLength(2)
+    cleaned = deleteSpans(text, fileSpans(text, deletable.get(path) ?? []))
+    expect(cleaned).toBe(text.replace("// Ordinary comment.\n", ""))
+  }
+  finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  const result = await runRuleFixture({ rule: noChainedTypeAssertions, files: { "src/probe.ts": cleaned } })
+  expect(result.diagnostics).toEqual([])
+}, 30_000)
