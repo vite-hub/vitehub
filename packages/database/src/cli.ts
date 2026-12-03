@@ -1309,7 +1309,7 @@ async function markConvertedCasedUniques(context: ViteHubCliContext, database: s
   for (const folder of await listMigrationFolders(migrationsDir)) {
     const file = join(migrationsDir, folder, "snapshot.json")
     if (!existsSync(file)) continue
-    const snapshot = JSON.parse(await readFile(file, "utf8")) as Parameters<typeof markKit0CasedUniqueNames>[0]
+    const snapshot: unknown = JSON.parse(await readFile(file, "utf8"))
     const marked = markKit0CasedUniqueNames(snapshot)
     if (!marked.length) continue
     for (const name of marked) names.add(name)

@@ -3,6 +3,11 @@ import { describe, expect, it } from "vitest"
 import { markKit0CasedUniqueNames } from "../src/internal/snapshot-uniques.ts"
 
 describe("markKit0CasedUniqueNames", () => {
+  it("ignores snapshots without a DDL or delta array", () => {
+    expect(markKit0CasedUniqueNames(null)).toEqual([])
+    expect(markKit0CasedUniqueNames({ ddl: {}, deltas: "invalid" })).toEqual([])
+  })
+
   it("marks only the unique names that Drizzle Kit 0.x made from a cased key", () => {
     const unique = (name: string, columns: string[]) => ({ entityType: "uniques", table: "users", name, nameExplicit: true, columns })
     const snapshot = { ddl: [
