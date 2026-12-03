@@ -2337,6 +2337,21 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await application.runCloseHook()
   })
 
+  it("reports an orphan Auth extension in a Nuxt layer", async () => {
+    const layer = await mkdtemp(resolve(tmp, "auth-extension-layer-"))
+    const serverDir = resolve(layer, "backend")
+    await mkdir(serverDir)
+    await writeFile(resolve(serverDir, "auth.extend.ts"), "export default extendAuth({})\n")
+    try {
+      const { nuxt } = createNuxt(false)
+      Object.assign(nuxt.options, { _layers: [{ config: { rootDir: layer, serverDir }, cwd: layer }] })
+      await expect(viteHubNuxtModule({}, nuxt)).rejects.toMatchObject({ code: "AUTH_EXTENSION_WITHOUT_DEFINITION" })
+    }
+    finally {
+      await rm(layer, { force: true, recursive: true })
+    }
+  })
+
   it("names the default D1 from the package of the Vite root like the Worker", async () => {
     await mkdir(`${tmp}/vitehub-nuxt/frontend`, { recursive: true })
     await writeFile(`${tmp}/vitehub-nuxt/frontend/package.json`, JSON.stringify({ name: "frontend-name" }))
@@ -4641,7 +4656,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(mocks.vitehub).toHaveBeenCalledWith({
       env: { projectRoot: "apps/api", server: { githubToken } },
       host: "node",
-    })
+    }, true, {})
     expect(nuxt.options.vite).not.toHaveProperty("env")
     expect(nuxt.options.alias).toMatchObject({
       "#vitehub/env/server": `${tmp}/vitehub-nuxt/apps/api/.vitehub/env/server.mjs`,
@@ -6085,7 +6100,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(mocks.vitehub).toHaveBeenCalledWith({
       agent: true,
       host: "cloudflare",
-    })
+    }, true, {})
   })
 
   it.each([undefined, "custom-output"])(

@@ -219,6 +219,50 @@ const billingPlugin = [
 const extension = (options: string[], imports: string[] = []) => ["import { extendAuth } from '@vite-hub/auth'", ...imports, "export default extendAuth({", ...options, "})"]
 
 describe("parts of the Auth Definition", () => {
+  it("does not scan unregistered plugin objects or known factory calls", () => {
+    const { rootDir, serverDirs, write } = createLayeredProject(["payments"])
+    write("server/auth.ts", definition(["  plugins: [admin()],"], ["import { admin } from 'better-auth/plugins'"]))
+    write("layers/payments/server/auth.extend.ts", extension(["  plugins: [],"], [
+      "import { admin } from 'better-auth/plugins'",
+      "const unusedAdmin = admin()",
+      "const unusedPlugin = { id: 'unused', schema: { user: { fields: { ignored: { type: 'string' } } } } }",
+    ]))
+    expect(resolveAuthViteConfig(undefined, rootDir, { serverDirs })?.tables).toEqual({ database: "default", schema: { plugins: ["admin"] } })
+  })
+
+  it("rejects a registered local factory whose control flow hides its schema", () => {
+    const { rootDir, serverDirs, write } = createLayeredProject(["payments"])
+    write("server/auth.ts", definition([]))
+    write("layers/payments/server/auth.extend.ts", extension(["  plugins: [billing(key)],"], ["import { billing } from './billing'"]))
+    write("layers/payments/server/billing.ts", [
+      "export function billing(key) {",
+      "  if (!key) throw new Error('Missing configuration')",
+      "  return { id: 'billing', schema: { user: { fields: { customerId: { type: 'string' } } } } }",
+      "}",
+    ])
+    expect(() => resolveAuthViteConfig(undefined, rootDir, { serverDirs })).toThrow(expect.objectContaining({ code: "AUTH_PLUGIN_SCHEMA_UNREADABLE", why: expect.stringContaining("billing.ts") }))
+  })
+
+  it.each(["returned", "input"])("compares %s on registered plugin fields before projecting SQL", (attribute) => {
+    const { rootDir, serverDirs, write } = createLayeredProject(["payments"])
+    write("server/auth.ts", definition([`  plugins: [{ id: 'first', schema: { user: { fields: { plan: { type: 'string', ${attribute}: false } } } } }],`]))
+    write("layers/payments/server/auth.extend.ts", extension(["  plugins: [{ id: 'second', schema: { user: { fields: { plan: { type: 'string' } } } } }],"]))
+    expect(() => resolveAuthViteConfig(undefined, rootDir, { serverDirs })).toThrow(expect.objectContaining({ code: "AUTH_FIELD_CONFLICT", why: expect.stringContaining(attribute) }))
+  })
+
+  it("rejects a plugin constraint that would be discarded on an existing core column", () => {
+    const { rootDir, write } = createLayeredProject([])
+    write("server/auth.ts", definition([]))
+    write("server/auth.extend.ts", extension(["  plugins: [{ id: 'profile', schema: { user: { fields: { image: { type: 'string', unique: true } } } } }],"]))
+    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "AUTH_PLUGIN_SCHEMA_UNREADABLE", why: expect.stringContaining("user.image") }))
+  })
+
+  it("compares plugin fields with additionalFields at runtime for other adapters", () => {
+    const part = extendAuth({ plugins: [{ id: "profile", schema: { user: { fields: { plan: { type: "string", returned: false } } } } }] })
+    const options = { database: "memory", user: { additionalFields: { plan: { type: "string" } } } } as const
+    expect(() => applyAuthExtensions({ options }, "server/auth.ts", [{ file: "server/auth.extend.ts", extension: part }])).toThrow(expect.objectContaining({ code: "AUTH_FIELD_CONFLICT", why: expect.stringContaining("returned") }))
+  })
+
   it("adds the plugins and user fields of each part to the Definition of a layer, the app first", () => {
     const { rootDir, serverDirs, write } = createLayeredProject(["accounts", "payments"])
     const accounts = write("layers/accounts/server/auth.ts", definition(["  plugins: [admin()],"], ["import { admin } from 'better-auth/plugins'"]))

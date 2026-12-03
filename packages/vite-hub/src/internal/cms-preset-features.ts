@@ -6,7 +6,7 @@ import { hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-cata
 import { parseAst } from "vite"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
-import { checkDefinitionPackages, findAuthDefinitionFile } from "./definition-features.ts"
+import { checkDefinitionPackages, findAuthActivationFile } from "./definition-features.ts"
 import { ownerModules } from "./owner-modules.ts"
 
 import type { ConfigEnv, Plugin, PluginOption, UserConfig } from "vite"
@@ -179,7 +179,7 @@ export function withAuthDefinitionPlugins<T extends CmsPresetFeatureOptions>(opt
     const selected = discovery.get(env)
     if (selected !== undefined) return selected
     const project = projectOf(config)
-    const file = findAuthDefinitionFile(project)
+    const file = findAuthActivationFile(project)
     if (file) checkDefinitionPackages(new Map([["auth", relative(project.projectRoot, file)]]))
     discovery.set(env, Boolean(file))
     return Boolean(file)

@@ -62,8 +62,22 @@ export function assertUniquePluginIds(sources: readonly AuthPluginSource[]): voi
 
 /** The attributes that two declarations of one field do not share. */
 export function differentFieldAttributes(left: object, right: object): string[] {
-  const same = (a: unknown, b: unknown) => Object.is(a, b) || (typeof a === "object" && typeof b === "object" && JSON.stringify(a) === JSON.stringify(b))
-  return [...new Set([...Object.keys(left), ...Object.keys(right)])].filter(key => !same(Reflect.get(left, key), Reflect.get(right, key)))
+  return [...new Set([...Object.keys(left), ...Object.keys(right)])].filter(key => !sameAttribute(Reflect.get(left, key), Reflect.get(right, key)))
+}
+
+function sameAttribute(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (Array.isArray(left) && Array.isArray(right)) return left.length === right.length && left.every((value: unknown, index) => sameAttribute(value, right[index]))
+  return isRecord(left) && isRecord(right) && Object.getPrototypeOf(left) === Object.prototype && Object.getPrototypeOf(right) === Object.prototype
+    && differentFieldAttributes(left, right).length === 0
+}
+
+export const authCoreModels = ["user", "session", "account", "verification"] as const
+
+export function effectiveFieldAttributes(attributes: object): Record<string, unknown> {
+  const resolved: Record<string, unknown> = { ...attributes }
+  for (const [key, fallback] of Object.entries({ required: false, unique: false, index: false, bigint: false, returned: true, input: true })) resolved[key] ??= fallback
+  return resolved
 }
 
 /** One declaration of a field, with the file that declares it. */
@@ -75,7 +89,7 @@ export interface AuthFieldDeclaration<TField extends object = object> {
 }
 
 /** The fields of each model, with the first declaration of each. A later declaration must have the same attributes. */
-export function mergeFieldDeclarations<TField extends object>(declarations: readonly AuthFieldDeclaration<TField>[]): Record<string, Record<string, TField>> {
+export function mergeFieldDeclarations<TField extends object>(declarations: readonly AuthFieldDeclaration<TField>[], compare: (left: TField, right: TField) => string[] = differentFieldAttributes): Record<string, Record<string, TField>> {
   const first = new Map<string, AuthFieldDeclaration<TField>>()
   const merged: Record<string, Record<string, TField>> = {}
   for (const declaration of declarations) {
@@ -86,18 +100,32 @@ export function mergeFieldDeclarations<TField extends object>(declarations: read
       ;(merged[declaration.model] ??= {})[declaration.field] = declaration.attributes
       continue
     }
-    const attributes = differentFieldAttributes(existing.attributes, declaration.attributes)
+    const attributes = compare(existing.attributes, declaration.attributes)
     if (attributes.length) throw authErrorDiagnostics.AUTH_FIELD_CONFLICT({ model: declaration.model, field: declaration.field, files: [existing.file, declaration.file], attributes })
   }
   return merged
 }
 
-type MergeableOptions = { plugins?: readonly unknown[], user?: { additionalFields?: object } }
+type MergeableOptions = { plugins?: readonly unknown[] } & Partial<Record<typeof authCoreModels[number], { additionalFields?: object }>>
 
 const pluginIds = (options: MergeableOptions): string[] => (options.plugins ?? []).flatMap(plugin => isRecord(plugin) && typeof plugin.id === "string" ? [plugin.id] : [])
 
-const userFields = (file: string, options: MergeableOptions): AuthFieldDeclaration[] => Object.entries(options.user?.additionalFields ?? {})
-  .map(([field, attributes]) => ({ model: "user", field, file, attributes: Object(attributes) as object }))
+const optionFields = (file: string, options: MergeableOptions): AuthFieldDeclaration[] => authCoreModels.flatMap(model => Object.entries(options[model]?.additionalFields ?? {})
+  .map(([field, attributes]) => ({ model, field, file, attributes: Object(attributes) as object })))
+
+function pluginFields(file: string, options: MergeableOptions): AuthFieldDeclaration[] {
+  return (options.plugins ?? []).flatMap(plugin => {
+    if (!isRecord(plugin) || !isRecord(plugin.schema)) return []
+    const schema = plugin.schema
+    return authCoreModels.flatMap(model => {
+      const table = schema[model]
+      if (!isRecord(table) || !isRecord(table.fields)) return []
+      return Object.entries(table.fields).flatMap(([field, attributes]) => isRecord(attributes) ? [{ model, field, file, attributes }] : [])
+    })
+  })
+}
+
+const compareEffectiveFields = (left: object, right: object) => differentFieldAttributes(effectiveFieldAttributes(left), effectiveFieldAttributes(right))
 
 /**
  * The Auth Definition with the plugins and `user` fields of its parts: the Definition first, then each part in the
@@ -108,7 +136,9 @@ export function applyAuthExtensions(definition: AuthDefinition, file: string, ex
   const merge = <TOptions extends MergeableOptions>(options: TOptions): TOptions => {
     const sources = [{ file, options: options as MergeableOptions }, ...parts]
     assertUniquePluginIds(sources.map(source => ({ file: source.file, ids: pluginIds(source.options) })))
-    const fields = mergeFieldDeclarations(sources.flatMap(source => userFields(source.file, source.options))).user
+    const additional = sources.flatMap(source => optionFields(source.file, source.options))
+    mergeFieldDeclarations([...additional, ...sources.flatMap(source => pluginFields(source.file, source.options))], compareEffectiveFields)
+    const fields = mergeFieldDeclarations(additional.filter(field => field.model === "user"), compareEffectiveFields).user
     return {
       ...options,
       plugins: sources.flatMap(source => source.options.plugins ?? []),

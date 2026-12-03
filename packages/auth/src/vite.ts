@@ -33,7 +33,7 @@ import type {
 } from "./types.ts"
 
 export { resolveAuthViteConfig, usesAuthDatabase }
-export { discoverProjectAuthDefinition } from "./discovery.ts"
+export { discoverAuthExtensions, discoverProjectAuthDefinition } from "./discovery.ts"
 
 export const AUTH_ABILITIES_ID = "#vitehub/auth/abilities"
 export const AUTH_CLIENT_ID = "#vitehub/auth/client"
