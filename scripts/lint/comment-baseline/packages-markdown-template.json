@@ -1,0 +1,5 @@
+{
+  "packages/markdown-template/src/bindings.ts": 1,
+  "packages/markdown-template/test/file-output.test.ts": 1,
+  "packages/markdown-template/test/vite.test.ts": 5
+}
