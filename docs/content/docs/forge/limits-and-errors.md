@@ -26,10 +26,6 @@ The GitHub App is not installed on the repository. Install the App on it, or map
 
 A GitHub request failed. `error.cause` has the Forge error. A 401 means that the App ID, the private key, or the token is wrong. Retry after a 5xx or a network error.
 
-### FORGE_USER_AUTH_FAILED
-
-GitHub refused to authorize a person, or refused their refresh token. Send them through `forge.user.authorizeUrl()` again. See [`FORGE_USER_AUTH_FAILED`](/docs/forge/diagnostics/forge_user_auth_failed).
-
 ### Configuration errors
 
 ### FORGE_MISSING_ENV
@@ -84,4 +80,4 @@ A GitHub-only helper got a provider for another Forge.
 
 A GitHub-only helper got a reference that is not a numbered pull request, or an empty input.
 
-See the dedicated pages for [`FORGE_ARCHIVE_LIMIT_INVALID`](/docs/forge/diagnostics/forge_archive_limit_invalid), [`FORGE_ARCHIVE_TOO_LARGE`](/docs/forge/diagnostics/forge_archive_too_large), [`FORGE_RESPONSE_INVALID`](/docs/forge/diagnostics/forge_response_invalid) and [`FORGE_UNSUPPORTED`](/docs/forge/diagnostics/forge_unsupported).
+See the dedicated pages for [`FORGE_ARCHIVE_LIMIT_INVALID`](/docs/forge/diagnostics/forge_archive_limit_invalid), [`FORGE_ARCHIVE_TOO_LARGE`](/docs/forge/diagnostics/forge_archive_too_large), [`FORGE_RESPONSE_INVALID`](/docs/forge/diagnostics/forge_response_invalid), [`FORGE_UNSUPPORTED`](/docs/forge/diagnostics/forge_unsupported), and [`FORGE_USER_AUTH_FAILED`](/docs/forge/diagnostics/forge_user_auth_failed).
