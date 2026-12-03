@@ -11,6 +11,7 @@ import {
   normalizeSuffixDefinitionName,
 } from "@vite-hub/internal/definition-catalog"
 import { argumentExpression, exportNames, findProperty, moduleTokens, objectProperties, scanModule, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
+import { flatAgentProjectSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
 
 import type { CallExpression, Expression, Node, ObjectExpression, Program, ScannedModule } from "@vite-hub/internal/build/scan-module"
 
@@ -743,11 +744,12 @@ export async function assertAgentDefaultExport(definition: Pick<DiscoveredAgentD
 
 export function discoverAgentDefinitions(options:
   | { mode?: "vite-suffix", rootDir: string, scanDirs?: string[] }
-  | { mode: "server-agents", scanDirs: string[] }
+  | { mode: "server-agents", rootDir?: string, scanDirs: string[] }
 ): DiscoveredAgentDefinition[] {
   if (options.mode === "server-agents") {
     const folderDefinitions = discoverFolderAgentDefinitions(options.scanDirs)
     const folderAgentDirs = new Set(folderDefinitions.map(definition => dirname(definition.handler)))
+    const applicationServerDir = options.scanDirs[0]
     const directoryDefinitions = discoverDefinitions("agent", [
       createDirectoryDefinitionSource<DiscoveredAgentDefinition>("server-agents", options.scanDirs, "agents", {
         normalizeName(directory, file) {
@@ -762,10 +764,12 @@ export function discoverAgentDefinitions(options:
           return normalizeDiscoveredAgentName(relative(directory, file).replace(/\.(?:c|m)?[jt]s$/i, "").replace(/\/index$/i, ""))
         },
         createDefinition({ file, name }) {
+          const sourceRootDir = flatAgentProjectSourceRoot(file, applicationServerDir, options.rootDir)
           return {
             handler: file,
             name,
             source: "server-agents",
+            ...(sourceRootDir ? { sourceRootDir } : {}),
           }
         },
       }),

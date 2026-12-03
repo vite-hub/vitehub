@@ -100,9 +100,14 @@ Replace `vite-hub` with a manifest package name, such as `@vite-hub/agent`, and 
 | Console styles that must not move pixels | `node packages/vite-hub/test/console-pixels.browser.mjs capture <dir>` on the base and on the branch, then `compare <base> <head>` (see the [Console playground](playground/console/README.md)). CI runs it on a pull request that changes the Console, its playground, the kit styles, or `packages/ui/theme.css`. Add the `console-pixels:expected` label when pixels change on purpose |
 | Headless UI parts, such as Tabs, Collapsible, Toast, or Dialog | `corepack pnpm --filter @vite-hub/ui test:parity` (needs Chromium as above, not in CI) |
 | What the Console adds to an app | `corepack pnpm exec vp run console:weight` after `vp run build` (not in CI, see below) |
+| Test time or speed of a command | `corepack pnpm exec vp run bench test-time --packages <name> --runs 2` or `vp run bench --runs 10 -- <command>` (not in CI, see below) |
 | Repository-wide impact | `corepack pnpm exec vp run verify` |
 
 `console:weight` builds a small app with the Console off and on, on Cloudflare and Node, and prints what the Console adds: startup code, page HTML, public files, server size, tables, Auth schema, env and memory. It fails while any row misses its target, so it is not a CI job; add `--json <file>` for machine output.
+
+`vp run bench` runs a command in N fresh processes and prints JSON with the median, min, p95, spread, and the machine: CPU model, cores, Node version, and load average at start. Run it through `heavy` and report the median and min. `vp run bench <script>` runs `scripts/bench/<script>.mjs`, and new benches import `scripts/bench/lib.mjs`. `test-time` runs the test script of each package with the Vitest JSON reporter and records wall time and the time of each test file in `test-results/test-time.json` (`--out <file>`). The time of a file comes from the JSON reporter: it runs from the start of its first test to the end of its last test, so it does not count import, collection, or a `beforeAll` hook that runs before the first test. Give a package the heap that its CI shard sets, such as `NODE_OPTIONS=--max-old-space-size=6144` for `vite-hub`. `--report <file>` prints the package wall times and the slowest test files as Markdown tables.
+
+A fix for a bug gets a property test when the bug has a rule that holds for many inputs. Name the file `test/<area>.property.test.ts`, put the pull request number in the test title, such as `(#6045)`, and build inputs from the shared arbitraries in [`packages/internal/test-utils/property.ts`](packages/internal/test-utils/property.ts): hostile JSON, values from another realm, hostile paths, and durations. Pass `propertyRuns()` to `fc.assert()`. CI uses seed 6099 and 100 runs; `VITEHUB_PROPERTY_SEED` and `VITEHUB_PROPERTY_RUNS` replay a counterexample or run more cases. Prove the test: reverse the fix with `git show <sha> -- packages/<pkg>/src | git apply -R --3way`, or write the smallest mutant that puts the bug back when the patch does not apply, run only the property file and see it fail with a counterexample, then restore the source and see it pass with `VITEHUB_PROPERTY_RUNS=1000` on 3 seeds.
 
 A package test that needs a real Postgres or Redis reads `VITEHUB_TEST_POSTGRES_URL` or `VITEHUB_TEST_REDIS_URL` and skips when the variable is not set. The `postgres and redis tests` CI job finds these files by the variable they read and runs them against `postgres:17` and `redis:8` service containers, so a new file needs no CI change.
 
@@ -118,9 +123,7 @@ Report the observed user result, exact commands, failures, and unverified parts.
 
 ## Load relevant guidance
 
-Use the [ViteHub Dev skill](.agents/skills/vitehub-dev/SKILL.md) for every change to this repository. It holds the judgment behind these rules: when to add a primitive, how to keep the public API small, when to break a contract, and what proof a pull request needs. Agents find it in `.agents/skills/`, Claude Code through the `.claude/skills` link, and every agent through `AGENTS.md`. Add repository skills to `.agents/skills/` only.
-
-For package-specific contracts, read the affected package README and [user reference](docs/content/docs/reference/index.md). Do not copy those contracts into contributor instructions. Keep skill purposes separate from repository rules and from Skills loaded by product Agents.
+For package-specific contracts, read the affected package README and [user reference](docs/content/docs/reference/index.md). Do not copy those contracts into contributor instructions.
 
 ## Design and implementation
 
@@ -259,6 +262,8 @@ ViteHub publishes all public packages at one version. The checked-in root and pu
 A release PR is always open. We release every Friday when we merge it. Never push commits to a `release/v*` branch. uppt owns these branches and rebuilds them from `main` on each push. It does not rebuild a branch that has other commits, so the PR stops updating. For the same reason, a workspace package names another ViteHub package with a `workspace:` range, or with `*` when a `workspace:` range makes a build cycle. Never use a version range. The release workflow writes the exact version when it packs, and `.github/scripts/check-release-candidate.mjs` fails on a version range.
 
 Review the version, package changes, CI result, and release notes before merging the release PR. After merge, the release workflow verifies the exact merge commit, creates its tag, and dispatches `release.yml` on that tag. The existing package workflow builds and tests immutable tarballs, publishes to npm, verifies the registry, and then creates the GitHub release. A manual dispatch on a branch remains a dry run. A manual dispatch on a `v*` tag resumes publication for that tag.
+
+After the GitHub release is created, `release.yml` publishes the Console image from the same tag. The first image push (normally from `main`) creates the Console package in GHCR as private. A package admin must change its visibility to Public in the package settings. The publish job signs out of GHCR before checking the manifest, so it reports a failure until anonymous access works. Verify that `docker pull ghcr.io/vite-hub/console:main` works without credentials before announcing the image.
 
 Before the publish job publishes a package, it checks each package that npm does not yet show at the release version. The package must exist on npm, and npm must accept the identity of `release.yml` in a trusted publisher OIDC exchange. The job discards the token. If a check fails, the job lists each failed package and publishes nothing. The exchange checks identity, not permission to publish directly: a stage-only publisher can pass preflight and fail later, after other packages have published.
 

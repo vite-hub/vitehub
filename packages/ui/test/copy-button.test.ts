@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { readFileSync } from "node:fs";
 import { flushPromises, mount } from "@vue/test-utils";
 import { h } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -17,9 +18,9 @@ function mountButton(props: CopyButtonProps & Listeners, slots: Record<string, (
 }
 
 const announcement = () => document.querySelector("[data-slot=live-announcer]");
-/** The Lucide icon that the button shows, such as `copy`, `check`, or `loader-circle`. */
+/** The Lucide icon that the button shows, such as `copy`, `check`, or `loader-circle`. The old icon stays while it leaves. */
 const icon = (wrapper: ReturnType<typeof mountButton>) =>
-  wrapper.get("[data-slot=copy-button-icon]").classes().find((name) => name.startsWith("lucide-"))?.slice("lucide-".length);
+  wrapper.findAll("[data-slot=copy-button-icon]").at(-1)?.classes().find((name) => name.startsWith("lucide-"))?.slice("lucide-".length);
 
 afterEach(() => {
   vi.useRealTimers();
@@ -205,6 +206,26 @@ describe("CopyButton", () => {
     await flushPromises();
     expect(icon(wrapper)).toBe("check");
     expect(wrapper.get("button").attributes("data-copied")).toBe("");
+  });
+
+  it("spins only the loader while the outgoing copy icon is still mounted", async () => {
+    useClipboard(() => Promise.resolve());
+    const wrapper = mountButton({ value: () => new Promise<string>(() => {}) });
+    const style = document.createElement("style");
+    const css = readFileSync(`${import.meta.dirname}/../registry/copy-button/copy-button.css`, "utf8");
+    style.textContent = css.trim().replace(/^@layer components\s*\{|\}$/g, "");
+    document.head.append(style);
+    try {
+      await wrapper.get("button").trigger("click");
+      const copy = wrapper.get(".lucide-copy").element;
+      const loader = wrapper.get(".lucide-loader-circle").element;
+      expect(getComputedStyle(loader).animation).toContain("copy-button-spin");
+      expect(getComputedStyle(copy).animation).not.toContain("copy-button-spin");
+    }
+    finally {
+      style.remove();
+      wrapper.unmount();
+    }
   });
 
   it("loads the text on pointerenter with `preload`, then writes it on click", async () => {

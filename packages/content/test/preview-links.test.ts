@@ -15,7 +15,7 @@ import { runContentCli } from "../src/cli.ts"
 import { documents } from "../src/collections.ts"
 import { contentRefTokenParameter, contentSource, defineContent, defineContentPreset, registerContentKV } from "../src/index.ts"
 import { contentOperations } from "../src/operations.ts"
-import { contentPreviewComment, contentPreviewCommentMarker } from "../src/preview-comment.ts"
+import { contentPreviewComment, contentPreviewCommentMarker, postContentPreviewComment } from "../src/preview-comment.ts"
 
 import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
 import type { ContentPreviewLinks } from "../src/index.ts"
@@ -309,6 +309,14 @@ describe("vitehub content previews comment", { timeout: 30_000 }, () => {
     const writes = fake.requests.filter(request => request.path.includes("/comments") && request.method !== "GET").map(request => request.method)
     expect(writes).toEqual(["POST", "PATCH"])
     for (const request of fake.requests.filter(entry => entry.path.includes("/comments"))) expect(request.headers.get("authorization")).toBe("Bearer token")
+  })
+
+  it("fails with CONTENT_R0078 when GitHub refuses the comment", async () => {
+    const refused = vi.fn(async () => Response.json({ message: "Resource not accessible by integration" }, { status: 403 }))
+    await expect(postContentPreviewComment("body", { repo: "acme/docs", pull: 2, token: "token", fetch: refused })).rejects.toMatchObject({
+      code: "CONTENT_R0078",
+      message: expect.stringContaining("GitHub answered 403 when Content tried to list the preview comment of acme/docs#2."),
+    })
   })
 
   it("needs VITEHUB_GITHUB_TOKEN to post", async () => {

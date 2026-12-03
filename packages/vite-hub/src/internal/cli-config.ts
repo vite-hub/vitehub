@@ -25,7 +25,7 @@ type LoadNuxt = (options: {
   dev: boolean
   dotenv?: false
   envName?: string
-  overrides: { dev?: boolean, devtools: { enabled: false }, vite?: { mode: string }, vitehubCliDiscovery: true }
+  overrides: { dev?: boolean, devtools: { enabled: false }, vite?: { mode: string }, vitehubCliDiscovery: true, vitehubNodeTest?: true }
   ready: true
 }) => Promise<{
   close?: () => Promise<void> | void
@@ -76,14 +76,16 @@ export async function loadViteHubCliConfig(
     loadNuxtConfig?: LoadNuxtConfig
     resolveViteConfig?: ResolveViteConfig
     prepareNuxtTypes?: boolean
+    nodeTest?: boolean
   } = {},
 ): Promise<Pick<ResolvedConfig, "plugins" | "root"> & { vitehubConfigResolved: true }> {
   const resolvedMode = mode ?? (command === "build" ? "production" : "development")
+  const markers = dependencies.nodeTest ? { vitehubCliDiscovery: true, vitehubNodeTest: true } as const : { vitehubCliDiscovery: true } as const
   const resolveViteConfig = dependencies.resolveViteConfig ?? defaultResolveViteConfig
   if (!hasConfig(rootDir, "nuxt")) {
     return {
       // SAFETY: vitehubCliDiscovery is an internal marker consumed by ViteHub's plugin before Vite reads the config.
-      ...await resolveViteConfig({ root: rootDir, vitehubCliDiscovery: true } as InlineConfig, command, resolvedMode),
+      ...await resolveViteConfig({ root: rootDir, ...markers } as InlineConfig, command, resolvedMode),
       vitehubConfigResolved: true,
     }
   }
@@ -95,7 +97,7 @@ export async function loadViteHubCliConfig(
     // Nuxt reads `$development` and `$production` from NODE_ENV, which `nuxt dev` and `nuxt build` set and a CLI command
     // does not. Without it, discovery would resolve another config than the dev server and rewrite its generated files.
     envName: resolvedMode,
-    overrides: { devtools: { enabled: false }, ...(mode ? { vite: { mode } } : {}), vitehubCliDiscovery: true },
+    overrides: { devtools: { enabled: false }, ...(mode ? { vite: { mode } } : {}), ...markers },
     ready: true,
   }
   if (mode) {
@@ -120,7 +122,7 @@ export async function loadViteHubCliConfig(
         ...nuxt.options.vite,
         configFile: false,
         root: viteRoot,
-        vitehubCliDiscovery: true,
+        ...markers,
       } as InlineConfig, command, resolvedMode),
       vitehubConfigResolved: true,
     }

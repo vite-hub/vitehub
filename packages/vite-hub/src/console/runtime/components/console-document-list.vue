@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { RollNumber, Status } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -25,6 +26,7 @@ import {
 import { describeConsoleSchemaFields, humanizeConsoleFieldIssues } from "../client/schema-form";
 import { useConsoleDocumentSessions } from "../client/presence";
 import { useConsoleToast } from "../client/toast";
+import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsolePresenceAvatars from "./console-presence-avatars.vue";
@@ -337,11 +339,17 @@ onBeforeUnmount(() => {
     <template #right>
       <Status v-if="publishing" label="Publishing…" pulse />
       <UPopover v-if="collection.access.publish && pendingChanges" v-model:open="publishOpen">
-        <UButton variant="outline" label="Publish" :loading="publishing" :disabled="loading" :aria-label="`Publish ${pendingChanges} ${pendingChanges === 1 ? 'change' : 'changes'}`">
-          <template #trailing>
-            <UBadge size="sm" class="tabular-nums"><RollNumber :value="pendingChanges" /></UBadge>
-          </template>
-        </UButton>
+        <Button
+          :aria-label="`Publish ${pendingChanges} ${pendingChanges === 1 ? 'change' : 'changes'}`"
+          data-variant="outline"
+          data-size="sm"
+          :disabled="loading || publishing"
+          :aria-busy="publishing || undefined"
+        >
+          <Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" />
+          <span data-slot="label">Publish</span>
+          <UBadge size="sm" class="tabular-nums"><RollNumber :value="pendingChanges" /></UBadge>
+        </Button>
         <template #content>
           <div class="grid max-w-72 gap-3 p-3">
             <p class="text-[13px] text-muted">
@@ -350,13 +358,13 @@ onBeforeUnmount(() => {
               <template v-if="blockedChanges"> {{ blockedChanges === 1 ? "1 draft with field issues stays" : `${blockedChanges} drafts with field issues stay` }} unpublished.</template>
             </p>
             <div class="flex justify-end gap-2">
-              <UButton variant="ghost" label="Cancel" @click="publishOpen = false" />
-              <UButton label="Publish all" :loading="publishing" @click="publish(publishableChanges)" />
+              <Button data-variant="ghost" data-size="sm" @click="publishOpen = false"><span data-slot="label">Cancel</span></Button>
+              <Button data-variant="solid" data-size="sm" :disabled="publishing" :aria-busy="publishing || undefined" @click="publish(publishableChanges)"><Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Publish all</span></Button>
             </div>
           </div>
         </template>
       </UPopover>
-      <UButton v-if="collection.access.write" icon="i-lucide-plus" label="New" @click="create" />
+      <Button v-if="collection.access.write" data-variant="solid" data-size="sm" @click="create"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">New</span></Button>
     </template>
   </ConsolePageHeader>
 
@@ -381,20 +389,21 @@ onBeforeUnmount(() => {
       aria-label="Search documents"
     />
     <div v-if="activeFilters.length" class="flex flex-wrap items-center gap-1.5">
-      <UButton
+      <Button
         v-for="filter in activeFilters"
         :key="filter.name"
-        variant="outline"
-        size="xs"
-        trailing-icon="i-lucide-x"
-        :label="`${filter.label}: ${filter.value}`"
         :aria-label="`Remove filter ${filter.label}: ${filter.value}`"
+        data-variant="outline"
+        data-size="xs"
         @click="removeFilter(filter.name)"
-      />
+      >
+        <span data-slot="label">{{ `${filter.label}: ${filter.value}` }}</span>
+        <Icon name="i-lucide-x" data-slot="trailingIcon" />
+      </Button>
     </div>
     <div class="ms-auto flex items-center gap-2">
       <UPopover v-if="facetFields.length" :content="{ align: 'end' }">
-        <UButton variant="outline" icon="i-lucide-list-filter" label="Filter" />
+        <Button data-variant="outline" data-size="sm"><Icon name="i-lucide-list-filter" data-slot="leadingIcon" /><span data-slot="label">Filter</span></Button>
         <template #content>
           <div class="grid w-64 gap-3 p-3">
             <UFormField v-for="field in facetFields" :key="field.name" :label="field.label">
@@ -415,7 +424,7 @@ onBeforeUnmount(() => {
                 :placeholder="`Any ${field.label.toLowerCase()}`"
               />
             </UFormField>
-            <UButton v-if="activeFilters.length" class="justify-self-start" variant="ghost" size="xs" label="Clear filters" @click="filters = {}" />
+            <Button v-if="activeFilters.length" class="justify-self-start" data-variant="ghost" data-size="xs" @click="filters = {}"><span data-slot="label">Clear filters</span></Button>
           </div>
         </template>
       </UPopover>
@@ -425,15 +434,18 @@ onBeforeUnmount(() => {
 
   <div v-if="collection.access.publish && selected.size" class="flex items-center gap-3 border-b border-default px-4 py-1.5">
     <p class="min-w-0 flex-1 text-[13px] text-muted tabular-nums">{{ selected.size }} selected</p>
-    <UButton variant="ghost" size="xs" label="Clear" @click="selected = new Set()" />
-    <UButton
+    <Button data-variant="ghost" data-size="xs" @click="selected = new Set()"><span data-slot="label">Clear</span></Button>
+    <Button
       v-if="selectedPublishable.length"
-      variant="outline"
-      size="xs"
-      :loading="publishing"
-      :label="`Publish ${selectedPublishable.length}`"
+      data-variant="outline"
+      data-size="xs"
+      :disabled="publishing"
+      :aria-busy="publishing || undefined"
       @click="publish(selectedPublishable)"
-    />
+    >
+      <Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" />
+      <span data-slot="label">{{ `Publish ${selectedPublishable.length}` }}</span>
+    </Button>
   </div>
 
   <p class="sr-only" role="status">{{ publishing ? 'Publishing changes…' : loading ? 'Loading documents…' : error ? 'Documents could not be loaded.' : `${page?.total ?? 0} documents` }}</p>
@@ -561,7 +573,7 @@ onBeforeUnmount(() => {
       </tbody>
     </table>
     <div v-if="page?.nextCursor" class="flex justify-center p-4">
-      <UButton variant="outline" label="Load more" :loading="loadingMore" @click="load(true)" />
+      <Button data-variant="outline" data-size="sm" :disabled="loadingMore" :aria-busy="loadingMore || undefined" @click="load(true)"><Icon v-if="loadingMore" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Load more</span></Button>
     </div>
     <p v-if="loading || items.length" class="flex flex-wrap gap-x-3 px-4 py-3 text-xs text-muted">
       <span v-if="loading">{{ items.length ? 'Updating documents…' : 'Loading documents…' }}</span>

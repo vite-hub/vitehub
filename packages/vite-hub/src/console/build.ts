@@ -154,7 +154,7 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     if (!entries.includes("forms")) entries.push("forms")
   }
   // `server/webhooks/` and member endpoints run the webhooks operations, so the Console section lists webhooks, member
-  // endpoints, and deliveries through them. A plugin such as Comments with `send: true` turns on member endpoints.
+  // endpoints, and deliveries through them. A Vite plugin turns on member endpoints with `vitehub.webhooks`.
   const webhooksVite = ownerModules.webhooksVite
   const webhooksContext = { projectRoot, ...(serverDirs ? { serverDirs } : {}) }
   if (webhooksVite && (webhooksVite.usesWebhooks(webhooksContext) || (await webhooksVite.collectWebhooksUses(options.plugins, { ...webhooksContext, root: projectRoot })).length > 0)) {

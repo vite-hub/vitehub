@@ -1,6 +1,15 @@
 /** The query that turns the page tools on for a page. `?vitehub=<tool id>` also opens that tool. */
 export const viteHubPageToolsQuery = "vitehub"
 
+/** The id of the Content page tool. A page link with `?vitehub=content` opens the tool and shows the draft of the page. */
+export const contentPageToolId = "content"
+
+/**
+ * The `sessionStorage` key of the draft view that the Console opened in this tab: `{ token, etag, collection, id, singleton? }` as
+ * JSON. The Content tool checks the stored draft with it and shows each new save.
+ */
+export const contentDraftSessionKey = "vitehub-content-draft"
+
 /**
  * Query parameters of links into a tool, such as `?comment=3` of Comments. Like `?vitehub`, they load the page tools,
  * so a person who follows a link sees what it points at. The tool with that `param` opens.
@@ -66,7 +75,7 @@ export const viteHubPageSessionPath = "/_vitehub/page/tools"
  * The URL of the loader script, below the app base. Its version query changes when the loader changes, so caches keep
  * it 5 minutes.
  */
-export const viteHubPageToolsLoader = "/_vitehub/page/assets/loader.js?v=25"
+export const viteHubPageToolsLoader = "/_vitehub/page/assets/loader.js?v=27"
 
 /**
  * The buttons of the pill and of each tool's segment. The pill is always the dark review toolbar of Drop, so it reads

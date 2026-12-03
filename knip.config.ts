@@ -213,6 +213,7 @@ const config: KnipConfiguration = {
     ".": {
       entry: [
         "scripts/*.mjs",
+        "scripts/bench/*.mjs",
         "scripts/bench-vercel-runtime-packages/*.mjs",
         "scripts/lint/delete-comments.mjs",
         "scripts/lint/update-comment-baseline.mjs",
@@ -225,6 +226,7 @@ const config: KnipConfiguration = {
       ignoreDependencies: [
         "oxlint",
         "@vercel/blob",
+        "@vite-hub/source",
         "sharp",
       ],
       vitest: { config: ["vitest.config.ts", "test/consumer/vitest.config.ts", "test/output/vitest.config.ts", "test/templates/vitest.config.ts"] },

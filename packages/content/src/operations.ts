@@ -1,10 +1,14 @@
+import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 import { defineOperation } from "@vite-hub/internal/operations"
-import { ViteHubError } from "@vite-hub/runtime"
+import { hostedConsoleUrl, ViteHubError } from "@vite-hub/runtime"
+import { normalizeConsoleProjectUrl } from "@vite-hub/runtime/internal/console"
 import * as v from "valibot"
 
 import { compileDocumentsPath, parseDocumentFile, renderDocumentFile } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentInputErrorCodes } from "./input-errors.ts"
+import { contentDraftShareUrl } from "./share-link.ts"
+import { siteOrigin } from "./sitemap.ts"
 import { contentSourceHeadsRuntime } from "./source-heads.ts"
 
 import type { AnyOperation, OperationContext } from "@vite-hub/internal/operations"
@@ -39,6 +43,7 @@ import type {
   ContentDevRevisionsResult,
   ContentDevSaveResult,
   ContentDevSchedulesResult,
+  ContentDevShareResult,
   ContentDevShowResult,
   ContentDevSitemapResult,
   ContentDevStatusResult,
@@ -46,7 +51,7 @@ import type {
 } from "./results.ts"
 
 /** The parts of a `defineContent()` runtime that the operations use. */
-type ContentOperationsRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "hasPolicy" | "head" | "publish" | "revisions" | "schedule" | "schedules" | "sitemap" | "unschedule"> & Partial<Pick<ContentDocumentsRuntime, "preview">>
+type ContentOperationsRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "hasPolicy" | "head" | "publish" | "revisions" | "schedule" | "schedules" | "sitemap" | "unschedule"> & Partial<Pick<ContentDocumentsRuntime, "preview" | "seo">>
 
 const runtimeMembers = ["can", "collection", "collections", "publish", "revisions", "schedule", "schedules", "sitemap", "unschedule"]
 
@@ -528,6 +533,56 @@ const diff = defineOperation({
   section: "content",
 })
 
+function requestSite(request: Request | undefined): string | undefined {
+  if (!request) return undefined
+  const { origin, pathname } = new URL(request.url)
+  const mount = pathname.endsWith(operationRpcPath) ? pathname.slice(0, -operationRpcPath.length) : ""
+  return `${origin}${mount}`
+}
+
+function sharePageUrl(path: string, site: string | undefined): string | undefined {
+  if (!site || !path.startsWith("/") || path.startsWith("//")) return contentDraftShareUrl(path, site && `${site}/`)
+  const { origin, pathname } = new URL(site)
+  const mount = pathname === "/" ? "" : pathname
+  const pagePath = path.split(/[?#]/, 1)[0]
+  return contentDraftShareUrl(pagePath === mount || pagePath.startsWith(`${mount}/`) ? `${origin}${path}` : `${site}${path}`)
+}
+
+const share = defineOperation({
+  cli: { command: "share", positional: ["collection", "id"] },
+  description: "Return a token-free link to the draft of one document. It opens the Content tool on the published page, or opens the Console preview directly for an unpublished or moved page. The person who opens it must have draft read access. Omit the id for a singleton.",
+  input: v.strictObject({ collection: text, id: optionalText }),
+  kind: "read",
+  name: "content.share",
+  run: async (input, context): Promise<ContentDevShareResult> => attempt(async () => {
+    const content = await contentRuntime()
+    const access = guard(content, context)
+    const collection = content.collection(input.collection)
+    const id = documentId(collection, input.id, "share")
+    await access.allow("read-draft", collection.name, id)
+    const state = await collection.status(id)
+    if (!state) throw notFound(collection.name, id)
+    if (state.state === "deleted") throw withStatus(new ViteHubError("CONTENT_NOT_FOUND", `Content document ${JSON.stringify(`${collection.name}/${id}`)} has no draft, because it is deleted on the draft.`), 404, "Restore the document with `vitehub content restore`, or share a document that has a draft.")
+    const draft = await collection.get(id, { ref: "draft" })
+    if (!draft) throw notFound(collection.name, id)
+    const document = `${collection.name}/${id}`
+    if (typeof draft.url !== "string" || !draft.url) throw withStatus(contentErrorDiagnostics.CONTENT_PAGE_URL_MISSING({ document }), 409)
+    const requestBase = requestSite(context.request)
+    const configuredSite = content.seo?.site
+    const site = configuredSite === undefined ? requestBase : siteOrigin(configuredSite)
+    const url = sharePageUrl(draft.url, site)
+    if (url === undefined) throw withStatus(contentErrorDiagnostics.CONTENT_PAGE_URL_MISSING({ document, path: draft.url }), 409)
+    if (state.state === "published") return { url }
+    const published = state.state === "changed" ? await collection.get(id, { ref: "published" }) : undefined
+    if (typeof published?.url === "string" && sharePageUrl(published.url, site) === url) return { url }
+    const project = (requestBase && normalizeConsoleProjectUrl(requestBase)) || (site && normalizeConsoleProjectUrl(site))
+    if (!project) throw withStatus(contentErrorDiagnostics.CONTENT_PAGE_URL_MISSING({ document, path: draft.url, preview: true }), 409)
+    const segments = collection.kind === "singleton" ? [collection.name] : [collection.name, ...id.split("/")]
+    return { url: hostedConsoleUrl(project, `/content/${segments.map(encodeURIComponent).join("/")}?draft`) }
+  }),
+  section: "content",
+})
+
 const revisions = defineOperation({
   cli: { command: "revisions", positional: ["collection", "id"] },
   description: "List the revisions that saved, removed, restored, or published one document, newest first.",
@@ -911,4 +966,4 @@ const check = defineOperation({
 })
 
 /** The Content operations. The Console, `vitehub content`, and agents call them. `content.can()` is the policy. */
-export const contentOperations: readonly AnyOperation[] = [collections, list, resolveDocument, show, status, diff, revisions, save, remove, restore, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check]
+export const contentOperations: readonly AnyOperation[] = [collections, list, resolveDocument, show, status, diff, share, revisions, save, remove, restore, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check]

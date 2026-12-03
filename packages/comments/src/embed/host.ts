@@ -2,7 +2,7 @@ import { viteHubPageToolsWanted } from "@vite-hub/internal/runtime/page-tools-sh
 
 import { gitHubRepositoryOf } from "../agent-prompt.ts"
 import { commentsAnswerError, commentsUnansweredError } from "../client-diagnostics.ts"
-import { embedChannelName, embedCodeParam, embedConnectType, embedPath } from "./protocol.ts"
+import { embedChangedEvent, embedChannelName, embedCodeParam, embedConnectType, embedPath } from "./protocol.ts"
 
 import type { EmbedAnswer, EmbedFrame, EmbedRelay } from "./protocol.ts"
 
@@ -60,6 +60,7 @@ function connect(consoleOrigin: string, projectId: string): Promise<EmbedFrame> 
   iframe.setAttribute("data-comments-ui", "")
   const channel = new MessageChannel()
   const pending = new Map<number, (answer: EmbedAnswer) => void>()
+  const changeListeners = new Set<() => void>()
   let next = 0
   const frame: EmbedFrame = {
     call: (method, input) => new Promise((resolve, reject) => {
@@ -75,6 +76,10 @@ function connect(consoleOrigin: string, projectId: string): Promise<EmbedFrame> 
       })
       channel.port1.postMessage({ id, method, input })
     }),
+    onChange(listener) {
+      changeListeners.add(listener)
+      return () => changeListeners.delete(listener)
+    },
   }
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(commentsUnansweredError(0)), frameTimeout)
@@ -84,6 +89,9 @@ function connect(consoleOrigin: string, projectId: string): Promise<EmbedFrame> 
       if (event === "ready") {
         clearTimeout(timer)
         resolve(frame)
+      }
+      else if (event === embedChangedEvent) {
+        for (const listener of changeListeners) listener()
       }
       else {
         const id: unknown = Reflect.get(data, "id")
@@ -117,6 +125,10 @@ async function relayed(channel: BroadcastChannel, code: string): Promise<boolean
   })
 }
 
+function importTools(): Promise<typeof import("./tools.ts")> {
+  return import(/* @vite-ignore */ new URL("hosted-comments/tools.js", import.meta.url).href)
+}
+
 async function start(projectId: string, consoleOrigin: string, repository: string | undefined, wanted: boolean = viteHubPageToolsWanted(location.search, document.cookie), consoleUrl?: string): Promise<void> {
   const code = takeCode(consoleUrl !== undefined)
   const hint = `${hintPrefix}${projectId}`
@@ -125,7 +137,7 @@ async function start(projectId: string, consoleOrigin: string, repository: strin
   const channel = new BroadcastChannel(embedChannelName(projectId))
   const frame = connect(consoleOrigin, projectId)
   const redeem = async (value: string) => (await (await frame).call("redeem", value)).value === true
-  const tools = import("./tools.ts")
+  const tools = importTools()
   const project = { id: projectId, console: consoleOrigin, ...(repository ? { repository } : {}), ...(consoleUrl ? { consoleUrl } : {}) }
   channel.addEventListener("message", ({ data }: MessageEvent<EmbedRelay>) => {
     if (data.type !== "code") return
@@ -173,7 +185,7 @@ async function startLinked(keys: readonly string[], consoleOrigin: string, base:
     projects.length === 1 ? projects[0] : rememberedProjects.length === 1 ? rememberedProjects[0] : undefined
   if (chosen) return await open(chosen.id)
   if (returning) takeCode(true)
-  const { mountHostedProjectChoice } = await import("./tools.ts")
+  const { mountHostedProjectChoice } = await importTools()
   await mountHostedProjectChoice(consoleUrl(), projects.map(project => ({ team: project.team, choose: () => void open(project.id) })))
 }
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, nextTick, onMounted, ref, shallowRef, watchPostEffect } from "vue";
 
 import type { ConsoleSignInMethods, ConsoleTeamDetails, ConsoleTeamMember } from "../client/account";
@@ -139,7 +140,7 @@ async function copy(link: string): Promise<void> {
             <span class="vitehub-account-label">Role</span>
             <USelect v-model="role" :items="roles" size="md" class="w-full" :content="{ align: 'start' }" :ui="{ content: 'min-w-72' }" />
           </label>
-          <UButton type="submit" icon="i-lucide-user-plus" label="Create link" size="md" class="justify-center max-sm:flex-1" :loading="inviting" />
+          <Button class="justify-center max-sm:flex-1" data-variant="solid" data-size="md" type="submit" :disabled="inviting" :aria-busy="inviting || undefined"><Icon v-if="inviting" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-user-plus" data-slot="leadingIcon" /><span data-slot="label">Create link</span></Button>
         </div>
         <p v-if="inviteProblem" id="vitehub-team-invite-help" role="alert" class="text-sm text-error">{{ inviteProblem }}</p>
         <p v-else id="vitehub-team-invite-help" class="text-xs text-muted">
@@ -171,7 +172,7 @@ async function copy(link: string): Promise<void> {
             <span class="truncate text-xs text-muted"><span class="capitalize">{{ member.role }}</span><template v-if="visibleEmail(member.user.email)"> · {{ visibleEmail(member.user.email) }}</template></span>
           </span>
           <UTooltip v-if="manage && member.role !== 'owner' && member.user.id !== account?.user.id" text="Remove from team">
-            <UButton icon="i-lucide-user-minus" size="xs" color="neutral" variant="ghost" class="vitehub-account-row-action" :aria-label="`Remove ${member.user.name}`" @click="removing = member" />
+            <Button class="vitehub-account-row-action" :aria-label="`Remove ${member.user.name}`" data-variant="ghost" data-size="xs" data-square @click="removing = member"><Icon name="i-lucide-user-minus" data-slot="leadingIcon" /></Button>
           </UTooltip>
         </li>
       </ul>
@@ -189,10 +190,10 @@ async function copy(link: string): Promise<void> {
             <span class="text-xs text-muted"><span class="capitalize">{{ invitation.role }}</span> · {{ expires(invitation.expiresAt) }}</span>
           </span>
           <UTooltip text="Copy link">
-            <UButton icon="i-lucide-copy" size="xs" color="neutral" variant="ghost" class="vitehub-account-row-action" :aria-label="`Copy the invite link for ${invitation.email}`" @click="copy(invitation.link)" />
+            <Button class="vitehub-account-row-action" :aria-label="`Copy the invite link for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="copy(invitation.link)"><Icon name="i-lucide-copy" data-slot="leadingIcon" /></Button>
           </UTooltip>
           <UTooltip v-if="manage" text="Cancel invite">
-            <UButton icon="i-lucide-x" size="xs" color="neutral" variant="ghost" class="vitehub-account-row-action" :aria-label="`Cancel the invite for ${invitation.email}`" @click="cancel(invitation.id)" />
+            <Button class="vitehub-account-row-action" :aria-label="`Cancel the invite for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="cancel(invitation.id)"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
           </UTooltip>
         </li>
       </ul>
@@ -211,8 +212,8 @@ async function copy(link: string): Promise<void> {
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <UButton color="neutral" variant="outline" label="Cancel" :disabled="removeBusy" @click="removing = undefined; removeProblem = undefined" />
-          <UButton color="error" :label="`Remove ${removing?.user.name ?? ''}`" :loading="removeBusy" @click="remove" />
+          <Button data-variant="outline" data-size="sm" :disabled="removeBusy" @click="removing = undefined; removeProblem = undefined"><span data-slot="label">Cancel</span></Button>
+          <Button data-variant="solid" data-color="error" data-size="sm" :disabled="removeBusy" :aria-busy="removeBusy || undefined" @click="remove"><Icon v-if="removeBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ `Remove ${removing?.user.name ?? ''}` }}</span></Button>
         </div>
       </template>
     </UModal>

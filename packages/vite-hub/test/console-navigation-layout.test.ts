@@ -32,6 +32,7 @@ describe("shared Console navigation layout", () => {
     const compactLabel = phone.match(/\[data-compact\] > \[data-slot="label"\] \{([^}]*)\}/)?.[1] ?? ""
     expect(compactLabel).toContain("clip-path: inset(50%);")
     expect(compactLabel).not.toMatch(/display:\s*none|visibility:\s*hidden/)
+    expect(phone).toContain('[data-compact]:has(> :is([data-slot="leadingIcon"], [data-slot="spinner"]))')
   })
 
   it("loads only the requested syntax grammar for workspace previews", () => {
@@ -58,8 +59,9 @@ describe("shared Console navigation layout", () => {
     const dashboard = readFileSync(new URL("../src/console/runtime/components/console-document-dashboard.vue", import.meta.url), "utf8")
     const site = readFileSync(new URL("../src/console/runtime/components/console-site.vue", import.meta.url), "utf8")
     expect(dashboard).toMatch(/<ConsolePageHeader\b[^>]*:toggle="!setup\?\.sourceHeadsOnly"/)
-    const linkPhone = site.match(/<UButton\b[^>]*label="Link phone"[^>]*>/)?.[0]
+    const linkPhone = site.match(/<Button\b[^>]*@click="linkPhone"[^>]*>[\s\S]*?<\/Button>/)?.[0]
     expect(linkPhone).toContain("data-compact")
+    expect(linkPhone).toContain('<span data-slot="label">Link phone</span>')
     expect(linkPhone).not.toMatch(/hidden/)
   })
 })
