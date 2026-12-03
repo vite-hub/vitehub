@@ -2165,7 +2165,7 @@ const menuItems = computed(() => [[
           data-square
           :disabled="!base.url || openingPreview"
           :aria-busy="openingPreview || undefined"
-          @click="openPreviewTab"
+          @click="openPreviewTab()"
         >
           <Icon v-if="openingPreview" name="i-lucide-loader-circle" data-slot="spinner" />
           <Icon v-else name="i-lucide-external-link" data-slot="leadingIcon" />
