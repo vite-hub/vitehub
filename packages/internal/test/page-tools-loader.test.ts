@@ -1327,6 +1327,24 @@ describe("the account item", () => {
     expect(account().host.hasAttribute("hidden")).toBe(true)
   })
 
+  it.each([
+    ["top", 0, 68, 284], ["bottom", 0, 68, 284],
+    ["left", 40, 40, 312], ["right", 280, 36, 316],
+  ] as const)("bounds the menu to the space available at the %s dock", async (edge, buttonTop, inset, maxHeight) => {
+    page("/?vitehub")
+    localStorage.setItem("vitehub-tools-dock", JSON.stringify({ edge, at: 50 }))
+    session({ tools: [comments], account: ada })
+    await loadViteHubPageTools({ load: modules().load })
+    const { button, menu } = account()
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(820)
+    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(360)
+    vi.spyOn(document.querySelector("vitehub-pill")!, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 16, y: edge === "bottom" ? 300 : 16, width: 240, height: 44 }))
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 160, y: buttonTop, width: 44, height: 44 }))
+    button.click()
+    expect(edge === "bottom" || edge === "right" ? menu.style.bottom : menu.style.top).toBe(`${inset}px`)
+    expect(menu.style.maxHeight).toBe(`${maxHeight}px`)
+  })
+
   it("shows the items that tools set, one group for each tool in session order, and takes them away with the tool", async () => {
     page("/?vitehub")
     session({ tools: [comments, consoleTool] })

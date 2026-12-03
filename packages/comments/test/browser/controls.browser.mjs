@@ -272,11 +272,48 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     assert.equal(await windowHost.isHidden(), true)
   })
 
-  await t.test("All comments opens with a cached loader that lacks theme sync", async () => {
+  await t.test("a cached loader without menu or theme sync still exposes Comments actions", async () => {
     await page.goto(`http://127.0.0.1:${port}/?legacy-loader`)
     await tool.getByTitle("Comment on the page (C)").waitFor({ timeout: 5000 })
-    await (await menuItem(page, "All comments")).click({ timeout: 5000 })
-    await panel.getByRole("radio", { name: /Open/ }).waitFor({ timeout: 5000 })
+    const more = tool.getByRole("button", { name: "More" })
+    await more.click({ timeout: 5000 })
+    await tool.getByRole("menuitem", { name: "Hide comments" }).click({ timeout: 5000 })
+    await tool.getByRole("button", { name: "Show comments" }).click({ timeout: 5000 })
+    await more.click({ timeout: 5000 })
+    await tool.getByRole("menuitem", { name: "All comments" }).click({ timeout: 5000 })
+    await panel.getByRole("radio", { name: /Resolved/ }).click({ timeout: 5000 })
+    await panel.getByText("Fix the bus count").waitFor({ timeout: 5000 })
+  })
+
+  await t.test("sign-out is reachable on a short touch screen at every dock", async () => {
+    const touch = await browser.newContext({ viewport: { width: 820, height: 360 }, hasTouch: true })
+    try {
+      await touch.addInitScript(() => {
+        const edge = new URLSearchParams(location.search).get("dock")
+        if (edge) localStorage.setItem("controls-test-dock", JSON.stringify({ edge, at: 50 }))
+      })
+      const touchPage = await touch.newPage()
+      await touchPage.route("**/sign-out", route => route.fulfill({ status: 204 }))
+      for (const edge of ["top", "bottom", "left", "right"]) {
+        await touchPage.goto(`http://127.0.0.1:${port}/?signed-in&dock=${edge}`)
+        await touchPage.locator("vitehub-tool").getByRole("button", { name: /^Comments/ }).waitFor({ timeout: 5000 })
+        assert.equal(await touchPage.locator("vitehub-pill").getAttribute("edge"), edge)
+        const account = touchPage.locator("vitehub-account")
+        await account.getByRole("button", { name: /^More/ }).tap({ timeout: 5000 })
+        const menu = account.getByRole("menu")
+        const bounds = await menu.boundingBox()
+        assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 360, `${edge}: ${JSON.stringify(bounds)}`)
+        if (edge === "top") assert.ok(await menu.evaluate(element => element.scrollHeight > element.clientHeight))
+        await Promise.all([
+          touchPage.waitForRequest(request => request.url().endsWith("/sign-out") && request.method() === "POST", { timeout: 5000 }),
+          touchPage.waitForEvent("domcontentloaded", { timeout: 5000 }),
+          menu.getByRole("menuitem", { name: /^Sign out/ }).tap({ timeout: 5000 }),
+        ])
+      }
+    }
+    finally {
+      await touch.close()
+    }
   })
 
   await t.test("the pill receives pointer input above native modals and fullscreen", async () => {

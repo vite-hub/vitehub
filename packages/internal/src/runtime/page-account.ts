@@ -39,6 +39,8 @@ export interface ViteHubPageAccountOptions {
   account?: ViteHubPageAccount
   /** The menu segment of the pill, such as `<vitehub-account slot="vitehub-account">`, a child of the pill. */
   bar: HTMLElement
+  /** The pill when the menu is mounted inside a tool's bar rather than in its own slot. */
+  pill?: HTMLElement | null
   /** The items of the tools, one group for each tool, in the order of the tools. The menu asks each time it opens. */
   items: () => ReadonlyArray<readonly ViteHubPageMenuItem[]>
   /** Removes the menu when it aborts. */
@@ -51,9 +53,10 @@ export interface ViteHubPageMenu {
   update: () => void
 }
 
-const menuStyles = `[role=menu]{position:fixed;inset:auto;box-sizing:border-box;width:max-content;min-width:220px;max-width:min(300px,calc(100vw - 16px));margin:0;padding:6px;overflow:visible;border:1px solid var(--vitehub-pill-line);border-radius:12px;background:#171717;color:var(--vitehub-pill-text);font:500 13px/1.3 ui-sans-serif,system-ui,sans-serif;box-shadow:0 16px 40px rgb(0 0 0/30%);color-scheme:dark;pointer-events:auto}
+const menuStyles = `[role=menu]{position:fixed;inset:auto;box-sizing:border-box;width:max-content;min-width:min(220px,var(--menu-width));max-width:min(300px,var(--menu-width));margin:0;padding:6px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--vitehub-pill-line);border-radius:12px;background:#171717;color:var(--vitehub-pill-text);font:500 13px/1.3 ui-sans-serif,system-ui,sans-serif;box-shadow:0 16px 40px rgb(0 0 0/30%);color-scheme:dark;pointer-events:auto}
 [role=menuitem]{display:flex;width:100%;height:32px;justify-content:flex-start;gap:8px;font-size:13px}
-[role=menuitem] svg{width:15px;height:15px;color:var(--vitehub-pill-muted)}
+[role=menuitem] svg{width:15px;height:15px;flex:none;color:var(--vitehub-pill-muted)}
+[role=menuitem] span{overflow:hidden;text-overflow:ellipsis}
 [role=menuitem][hidden]{display:none}
 [role=menuitem][aria-disabled=true]{cursor:progress}
 [role=menuitem] kbd{margin-left:auto;padding-left:16px;font:inherit;font-size:11px;color:var(--vitehub-pill-muted)}
@@ -124,8 +127,7 @@ function pageWithoutTools(): URL {
  * clears the `vitehub_session` marker and the `vitehub-tools` hint, so the page reloads without the pill.
  */
 export function mountViteHubPageAccount(options: ViteHubPageAccountOptions): ViteHubPageMenu {
-  const { account, bar, signal } = options
-  const pill = bar.parentElement
+  const { account, bar, pill = bar.parentElement, signal } = options
   const shadow = bar.attachShadow({ mode: "open" })
   // The motion layer watches the states inside the segment, such as its menu button.
   signal.addEventListener("abort", installMotion(shadow, viteHubPillMotion), { once: true })
@@ -246,24 +248,32 @@ function wireMenu(options: { menu: HTMLElement, button: HTMLButtonElement, pill:
   }
   const items = () => [...menu.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].filter(item => !item.hidden)
   // Place the menu next to the pill, toward the page, then clamp its measured width on horizontal docks once it shows.
+  const dock = () => pill?.getAttribute("edge") ?? "bottom"
   const place = (edge: string) => {
     const width = document.documentElement.clientWidth
     const height = document.documentElement.clientHeight
     const around = (pill ?? button).getBoundingClientRect()
     const box = button.getBoundingClientRect()
     const place = { top: "auto", right: "auto", bottom: "auto", left: "auto" }
+    let verticalInset: number
+    let availableWidth = width - 16
     if (edge === "bottom" || edge === "top") {
       place.right = `${Math.max(8, width - box.right)}px`
-      if (edge === "bottom") place.bottom = `${height - around.top + 8}px`
-      else place.top = `${around.bottom + 8}px`
+      verticalInset = edge === "bottom" ? height - around.top + 8 : around.bottom + 8
+      place[edge] = `${verticalInset}px`
     }
     else {
-      if (box.top < height / 2) place.top = `${Math.max(8, box.top)}px`
-      else place.bottom = `${Math.max(8, height - box.bottom)}px`
-      if (edge === "left") place.left = `${around.right + 8}px`
-      else place.right = `${width - around.left + 8}px`
+      const vertical = box.top < height / 2 ? "top" : "bottom"
+      verticalInset = Math.max(8, vertical === "top" ? box.top : height - box.bottom)
+      place[vertical] = `${verticalInset}px`
+      const horizontal = edge === "left" ? "left" : "right"
+      const horizontalInset = horizontal === "left" ? around.right + 8 : width - around.left + 8
+      place[horizontal] = `${horizontalInset}px`
+      availableWidth = width - horizontalInset - 8
     }
     Object.assign(menu.style, place)
+    menu.style.maxHeight = `${Math.max(0, height - verticalInset - 8)}px`
+    menu.style.setProperty("--menu-width", `${Math.max(0, availableWidth)}px`)
   }
   const clamp = (edge: string) => {
     if (edge !== "bottom" && edge !== "top") return
@@ -280,7 +290,7 @@ function wireMenu(options: { menu: HTMLElement, button: HTMLButtonElement, pill:
       return
     }
     options.beforeOpen?.()
-    const edge = pill?.getAttribute("edge") ?? "bottom"
+    const edge = dock()
     place(edge)
     // The menu shows right after this event, and before the next frame.
     requestAnimationFrame(() => clamp(edge))
@@ -288,7 +298,16 @@ function wireMenu(options: { menu: HTMLElement, button: HTMLButtonElement, pill:
   menu.addEventListener("toggle", (event) => {
     const opened = event.newState === "open"
     button.setAttribute("aria-expanded", String(opened))
-    if (opened) items()[0]?.focus({ preventScroll: true })
+    if (opened) {
+      menu.scrollTop = 0
+      items()[0]?.focus({ preventScroll: true })
+    }
+  }, { signal })
+  window.addEventListener("resize", () => {
+    if (button.getAttribute("aria-expanded") !== "true") return
+    const edge = dock()
+    place(edge)
+    clamp(edge)
   }, { signal })
   menu.addEventListener("keydown", (event) => {
     const list = items()
