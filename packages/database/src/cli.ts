@@ -380,7 +380,7 @@ async function resolveCommandTarget(parsed: TargetArgs, context: ViteHubCliConte
     const { loadEnv } = await import("vite")
     env = { ...loadEnv(parsed.stage, config.rootDir, ""), ...env }
   }
-  return { database, env, projectRoot: config.rootDir }
+  return { config, database, env, projectRoot: config.rootDir }
 }
 
 /** Asks on the terminal through stderr. Only `y` or `yes`, in any case, is a yes. */
@@ -465,7 +465,7 @@ async function runDrop(args: string[], context: ViteHubCliContext, getConfig: Re
   return await dropTables("drop", parsed, resolved, context, io)
 }
 
-async function runReset(args: string[], context: ViteHubCliContext, getConfig: ResolvedDBViteConfigProvider | undefined, io: DbCliIo): Promise<number> {
+async function runReset(args: string[], context: ViteHubCliContext, getConfig: ResolvedDBViteConfigProvider | undefined, io: DbCliIo, getAlias?: () => Record<string, string> | undefined): Promise<number> {
   const parsed = parseTargetArgs(args, ["--yes"])
   if (typeof parsed === "string" || parsed.positionals.length) {
     context.stderr.write(`[vitehub] ${typeof parsed === "string" ? parsed : `Unknown argument: ${parsed.positionals[0]}`}\n`)
@@ -484,7 +484,8 @@ async function runReset(args: string[], context: ViteHubCliContext, getConfig: R
   if (parsed.remote && !database.cloudflare?.http && resolveExportTarget(database, { env, projectRoot, remote: true }).kind === "d1") {
     return fail(`\`vitehub database migrate\` does not apply migrations to the deployed D1 database of a binding. Run \`vitehub database drop --remote\`, then \`wrangler d1 migrations apply ${database.cloudflare?.databaseName ?? "<database>"} --remote\`.`)
   }
-  // Read the migrations before the drop, so a broken migrations folder does not leave an empty database.
+  // Read the migrations before the drop, so a missing or broken migrations folder does not leave an empty database.
+  if (!await writeMissingMigrationsDiagnostics(resolved.config, [database], context, getAlias?.())) return 1
   const { readMigrations } = await import("./internal/migration-journal.ts")
   try {
     readMigrations(resolve(projectRoot, database.migrationsDir), database.name, { flat: isD1Http(database) })
@@ -499,7 +500,7 @@ async function runReset(args: string[], context: ViteHubCliContext, getConfig: R
   const dropped = await dropTables("reset", parsed, resolved, context, io)
   if (dropped !== 0) return dropped
   // The tables are gone, so a migration that drops a column or deletes rows loses nothing.
-  return await runDrizzleKit("migrate", ["--allow-data-loss"], { ...context, env }, getConfig, database.name)
+  return await runDrizzleKit("migrate", ["--allow-data-loss"], { ...context, env }, getConfig, database.name, getAlias)
 }
 
 /** Drops every table of the target after the person confirms, or with `--yes`. Returns the exit code. */
@@ -627,6 +628,7 @@ async function runDrizzleKit(
   getConfig?: ResolvedDBViteConfigProvider,
   /** Runs only this database, such as the one that `reset` dropped. */
   only?: string,
+  getAlias?: () => Record<string, string> | undefined,
 ): Promise<number> {
   if (feature === "generate" && args.includes("--non-interactive")) {
     context.stderr.write("[vitehub] --non-interactive was removed. Without a terminal, or with CI set, `vitehub database generate` never asks. Run it with CI=1 to never ask in a terminal.\n")
@@ -650,6 +652,7 @@ async function runDrizzleKit(
 
   if (feature === "migrate") {
     const env = context.env ?? process.env
+    if (config && !await writeMissingMigrationsDiagnostics(config, runs.flatMap(run => run.database ?? []), context, getAlias?.())) return 1
     const pgliteDatabases = runs.flatMap(({ database }) =>
       database?.dialect === "postgresql" && runsOnPglite(database.driver, resolveConfigValue(database.connection?.url, env), env) ? [database] : [],
     )
@@ -818,6 +821,29 @@ function listOldLayoutFolders(config: ResolvedDBViteConfig) {
     if (layout) folders.set(dir, { database, layout })
   }
   return [...folders].map(([dir, folder]) => ({ ...folder, dir }))
+}
+
+async function listTablesWithoutMigrations(config: ResolvedDBViteConfig, database: ResolvedDrizzleDatabaseConfig, alias: Record<string, string> | undefined): Promise<string[]> {
+  const entries = await readdir(resolve(config.rootDir, database.migrationsDir), { withFileTypes: true }).catch(() => [])
+  if (entries.some(entry => entry.isDirectory() || (isD1Http(database) && entry.name.endsWith(".sql")))) return []
+  const { loadContributedDatabaseSchema, loadDefinitionSchemas } = await import("./internal/schema-tables.ts")
+  const options = { alias, onFallback: () => {} }
+  const schemas = await Promise.all([
+    ...config.definitions.filter(definition => definition.name === database.name).map(definition => loadDefinitionSchemas(definition, options)),
+    ...(config.tableContributionsByDatabase[database.name] ?? []).map(async contribution => [await loadContributedDatabaseSchema(contribution, config.generatedSchemaFilesByDatabase[database.name]!, options)]),
+  ])
+  return [...new Set(schemas.flat().flatMap(schema => schema.tableNames))]
+}
+
+async function writeMissingMigrationsDiagnostics(config: ResolvedDBViteConfig, databases: ResolvedDrizzleDatabaseConfig[], context: ViteHubCliContext, alias: Record<string, string> | undefined): Promise<boolean> {
+  let complete = true
+  for (const database of databases) {
+    const tables = await listTablesWithoutMigrations(config, database, alias)
+    if (!tables.length) continue
+    context.stderr.write(`${formatRuntimeDiagnosticError(databaseErrorDiagnostics.DATABASE_MIGRATIONS_MISSING({ database: database.name, dir: resolve(config.rootDir, database.migrationsDir), tables }))}\n`)
+    complete = false
+  }
+  return complete
 }
 
 /** D1 HTTP applies flat SQL itself, as Wrangler does. Drizzle Kit skips it everywhere else. */
@@ -1625,7 +1651,7 @@ export function createDbCliContributor(
           writeMigrateUsage(context)
           return 0
         }
-        return await runDrizzleKit("migrate", args, context, getConfig)
+        return await runDrizzleKit("migrate", args, context, getConfig, undefined, getAlias)
       },
       usage: "vitehub database migrate [--dry-run] [--allow-data-loss]",
     })
@@ -1700,7 +1726,7 @@ export function createDbCliContributor(
           writeResetUsage(context)
           return 0
         }
-        return await runReset(args, context, getConfig, io)
+        return await runReset(args, context, getConfig, io, getAlias)
       },
       usage: resetUsage,
     })
