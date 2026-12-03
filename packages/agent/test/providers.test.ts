@@ -18124,7 +18124,7 @@ describe("server helpers", () => {
       title: "bounds a fallback post that never settles and keeps it reserved for retry",
     },
   ] as const)("$title", async ({ boundary, deliveryFailure, firstDeliveryCount, finalDeliveryCount }) => {
-    const { deliverDurableSteerErrorFallbacks } = await import("../src/server/routes.ts")
+    const { deliverDurableSteerErrorFallbacks } = await import("../src/server/durable-steer.ts")
     const { postChatErrorFallback } = await import("../src/server/chat-delivery.ts")
     const { recordTranscriptsOfThread } = await import("../src/server/chat-transcripts.ts")
     const { createLibsqlAgentState } = await import("../src/state/sqlite.ts")
