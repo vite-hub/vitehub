@@ -42,7 +42,6 @@ class TeamsFixture extends TeamsAdapter {
   }
 
   override async handleWebhook(request: Request, options?: { waitUntil?: (task: Promise<unknown>) => void }) {
-    // SAFETY: Test-only access to the adapter's Teams SDK app, to skip JWT validation.
     const self = this as unknown as { app: { process: (event: unknown) => Promise<unknown> }, bridgeAdapter: { getWebhookOptions: () => unknown } }
     self.bridgeAdapter.getWebhookOptions = () => options
     await self.app.process({ body: await request.json(), token: { appId, serviceUrl, from: "azure", fromId: appId, isExpired: () => false, toString: () => "test-token" } })
@@ -56,7 +55,6 @@ class TeamsFixture extends TeamsAdapter {
   override async deleteMessage() {}
   override async editMessage(threadId: string, id: string) { return { id, raw: {}, threadId } }
   override async postMessage(threadId: string, message: unknown) {
-    // SAFETY: The route posts a string or a postable message with markdown.
     this.posts.push(typeof message === "string" ? message : String((message as { markdown?: string }).markdown ?? ""))
     return { id: `sent-${this.posts.length}`, raw: {}, threadId }
   }
@@ -106,7 +104,6 @@ function teamsAgent() {
     capabilities: [lookup],
     channels: {
       teams: teams({
-        // SAFETY: The fixture is the real TeamsAdapter with network calls stubbed.
         adapter: () => adapter as never,
         messages: { concurrency: "steer", durable: false, loading: { text: "Thinking…" }, lockScope: "thread", steerFromParticipants: true, stream: false },
       }),
