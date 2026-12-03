@@ -1,0 +1,6 @@
+{
+  "packages/database/src/internal/d1-ledger.ts": 1,
+  "packages/database/src/internal/d1-migrations.ts": 1,
+  "packages/database/src/internal/migration-journal.ts": 1,
+  "packages/database/src/runtime/d1-http.ts": 1
+}
