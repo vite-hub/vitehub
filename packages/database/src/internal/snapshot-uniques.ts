@@ -110,6 +110,38 @@ function generatedNames(entity: Record<string, unknown>): string[] {
   }
 }
 
+const nameWords = /[\d\p{Ll}\p{Lo}]+|\p{Lu}+(?![\p{Ll}\p{Lo}])|\p{Lu}[\d\p{Ll}\p{Lo}]+/gu
+
+function wordsOf(name: string): string {
+  return (name.match(nameWords) ?? []).join("_").toLowerCase()
+}
+
+function isKit0CasedUniqueName(entity: Record<string, unknown>): boolean {
+  const columns = Array.isArray(entity.columns) && columnNames({ columns: entity.columns })
+  const { name, table } = entity
+  if (entity.entityType !== "uniques" || typeof table !== "string" || typeof name !== "string" || !columns) return false
+  const prefix = `${table}_`
+  if (!name.startsWith(prefix) || !name.endsWith("_unique")) return false
+  return wordsOf(name.slice(prefix.length, -"_unique".length)) === wordsOf(columns.join("_"))
+}
+
+/**
+ * `drizzle-kit up` keeps a 0.x `.unique()` constraint name that came from the key as an explicit name, so the next
+ * `generate` asks to rename it to the name of Drizzle Kit 1.0. This marks these names as generated and returns them.
+ */
+export function markKit0CasedUniqueNames(snapshot: unknown): string[] {
+  if (!isPlainObject(snapshot)) return []
+  const rows: unknown[] = Array.isArray(snapshot.ddl) ? snapshot.ddl : []
+  const additions: unknown[] = Array.isArray(snapshot.deltas) ? snapshot.deltas : []
+  const marked: string[] = []
+  for (const entity of [...rows, ...additions.flatMap(delta => isPlainObject(delta) && delta.op === "create" ? [delta.row] : [])]) {
+    if (!isPlainObject(entity) || entity.nameExplicit !== true || typeof entity.name !== "string" || !isKit0CasedUniqueName(entity)) continue
+    entity.nameExplicit = false
+    marked.push(entity.name)
+  }
+  return marked
+}
+
 /**
  * `drizzle-kit pull` marks every constraint and index name as explicit. This marks the names that Postgres, Drizzle Kit
  * 0.x, or Drizzle Kit 1.0 generate as not explicit, as `drizzle-kit up` does for a Drizzle Kit 0.x snapshot. `generate` then keeps these

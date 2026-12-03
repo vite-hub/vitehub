@@ -1,7 +1,6 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
-
-import { isRuntimeRecord } from "./runtime-type.ts"
 
 /** One Server Env value that a built-in Channel or gateway reads when its options omit the value. */
 export interface BuiltInEnvField {
@@ -25,10 +24,6 @@ export interface BuiltInEnvContext {
 }
 
 const serverEnvModuleId = "#vitehub/env/server"
-
-function isRecord(value: unknown): value is Record<PropertyKey, unknown> {
-  return isRuntimeRecord(value) && !Array.isArray(value)
-}
 
 interface ServerEnvModule {
   loadServerEnv?: (event?: undefined, options?: { signal?: AbortSignal }) => Promise<unknown>

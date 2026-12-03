@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { copyAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
 import { supportsSkillPersistence } from "./internal/skill-persistence.ts"
 import { markCapabilityInspection } from "./internal/capability-inspection.ts"
@@ -517,10 +518,6 @@ function compactWorkspacePaths(paths: readonly string[]): string[] {
 
 function pathsConflict(left: string, right: string): boolean {
   return pathContains(left, right) || pathContains(right, left)
-}
-
-function isPlainRecord(input: unknown): input is Record<string, unknown> {
-  return !!input && typeof input === "object" && !Array.isArray(input)
 }
 
 const builtinTags = [
@@ -1147,9 +1144,9 @@ function assertStaticWorkspaceContributionSourcesInScope(
 
 function withInvocationReadableSource(input: WorkspaceSourceInput): WorkspaceSourceInput {
   if (typeof input === "string") return { source: input, materialize: "lazy" }
-  if (!isPlainRecord(input)) return input
+  if (!isRecord(input)) return input
   const mount = input.mount
-  if (input.materialize !== undefined || input.sync !== undefined || isPlainRecord(mount) && mount.materialize !== undefined) {
+  if (input.materialize !== undefined || input.sync !== undefined || isRecord(mount) && mount.materialize !== undefined) {
     return input
   }
   // SAFETY: Capability registration and resolution establish the asserted internal Capability contract.

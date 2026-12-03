@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import type { StateAdapter } from "chat"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -93,10 +94,6 @@ export interface DrainDeferredWebhookAdmissionsResult {
   pending: number
   /** Admissions still running when the drain stopped. The next process replays them from the inbox. */
   unsettled: number
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 /** Resolves the `ackTimeoutMs` of a webhook registration. `undefined` means the route waits for admission. */

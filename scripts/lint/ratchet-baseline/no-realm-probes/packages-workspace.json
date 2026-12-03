@@ -1,0 +1,8 @@
+{
+  "packages/workspace/src/build/assets.ts": 1,
+  "packages/workspace/src/core/path.ts": 1,
+  "packages/workspace/src/providers/github/store.ts": 1,
+  "packages/workspace/src/sources/github-ignore.ts": 1,
+  "packages/workspace/src/sources/materialization.ts": 1,
+  "packages/workspace/src/storage/memory-fs.ts": 1
+}

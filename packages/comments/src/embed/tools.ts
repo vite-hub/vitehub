@@ -1,5 +1,4 @@
 import { loadViteHubPageTools, stopViteHubPageTools } from "@vite-hub/internal/runtime/page-tools-loader"
-import { viteHubPillButtonStyles } from "@vite-hub/internal/runtime/page-tools-shared"
 
 import { commentsUnansweredError } from "../client-diagnostics.ts"
 import { apiError, useCommentsOverlayBackend } from "../overlay/api.ts"
@@ -126,15 +125,13 @@ export async function mountHostedComments(frame: Promise<EmbedFrame>, project: H
   })
 }
 
+const newTabIcon = "M7 7h10v10M7 17 17 7"
+
 function consoleLink(url: string): ViteHubPageToolModule {
-  return { default({ bar, onOpen }) {
-    const link = document.createElement("a")
-    link.href = url
-    link.textContent = "Console"
-    const style = document.createElement("style")
-    style.textContent = viteHubPillButtonStyles.replaceAll("button", "a")
-    bar.attachShadow({ mode: "open" }).append(style, link)
-    onOpen(() => { link.click(); return true })
+  return { default({ menu, onOpen }) {
+    const open = () => { window.open(url, "_blank", "noopener") }
+    onOpen(open)
+    menu([{ id: "console", label: "Open in the Console", icon: newTabIcon, press: open }])
   } }
 }
 
