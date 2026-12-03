@@ -73,7 +73,6 @@ interface World {
   table: string
 }
 
-const tables: string[] = []
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 function startEngine(world: World, slot: number): PostgresQueueEngine {
@@ -276,9 +275,7 @@ const { numRuns, seed } = propertyRuns()
 const runs = process.env.VITEHUB_PROPERTY_RUNS ? numRuns : 15
 
 afterAll(async () => {
-  if (!sql) return
-  for (const table of tables) await sql`drop table if exists ${sql(table)}`
-  await sql.end({ timeout: 5 })
+  await sql?.end({ timeout: 5 })
 })
 
 describe.skipIf(!url)("the postgres Queue provider conforms to QueueJobs.tla with VITEHUB_TEST_POSTGRES_URL", () => {
@@ -287,7 +284,6 @@ describe.skipIf(!url)("the postgres Queue provider conforms to QueueJobs.tla wit
     vi.spyOn(console, "warn").mockImplementation(() => {})
     await fc.assert(fc.asyncProperty(fc.constantFrom(0, 1), fc.array(command, { minLength: 1, maxLength: 12 }), async (limit, commands) => {
       const table = `q_${randomUUID().replaceAll("-", "").slice(0, 12)}`
-      tables.push(table)
       const world: World = { engines: [], gens: new Map(), handlers: [], limit, restarts: 0, sent: [], starts: new Map(), stores: [], succeeded: new Set(), table }
       try {
         for (const slot of [0, 1]) {
@@ -306,6 +302,7 @@ describe.skipIf(!url)("the postgres Queue provider conforms to QueueJobs.tla wit
       }
       finally {
         await Promise.all(world.engines.map(engine => engine.close()))
+        await sql!`drop table if exists ${sql!(table)}`
       }
     }), { examples: [[0, retryOfDeadWhileKeyIsHeld], [1, pausedHolderLosesItsClaim], [1, freedWorkerMarksTheReclaimDead], [0, revivedJobStartsBeforeOrAfterTheReturn]], numRuns: runs, seed })
     vi.restoreAllMocks()
