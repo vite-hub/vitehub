@@ -59,16 +59,27 @@ describe("the Comments page tool", () => {
     const serve = fetch
     let respond!: (response: Response) => void
     const pending = new Promise<Response>((resolve) => { respond = resolve })
-    const request = vi.fn((input: string) => String(input).startsWith(`/_vitehub/comments/${stage}`) ? pending : serve(input))
+    const request = vi.fn((input: string, init?: RequestInit) => {
+      if (!input.startsWith(`/_vitehub/comments/${stage}`)) return serve(input)
+      if (stage === "session" || !init?.signal) return pending
+      return new Promise<Response>((resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
+        void pending.then(resolve)
+      })
+    })
     vi.stubGlobal("fetch", request)
     const originalPush = history.pushState
     const originalReplace = history.replaceState
     const { pill, bar } = await start()
     await vi.waitFor(() => expect(request.mock.calls.some(([path]) => path.startsWith(`/_vitehub/comments/${stage}`))).toBe(true))
+    if (stage === "threads") await vi.waitFor(() => expect(comment(bar)).toBeTruthy())
     if (action === "exit") pill.shadowRoot!.querySelector<HTMLButtonElement>("button.exit")!.click()
     else document.querySelector("vitehub-comments")!.remove()
     // Let the pill finish its exit before watching for work from the stopped overlay.
     await new Promise(resolve => setTimeout(resolve, 0))
+    const threads = () => request.mock.calls.filter(([path]) => path.startsWith("/_vitehub/comments/threads"))
+    expect(threads()).toHaveLength(1)
+    expect(threads()[0]?.[1]?.signal?.aborted).toBe(true)
 
     const documentListeners = vi.spyOn(document, "addEventListener")
     const windowListeners = vi.spyOn(window, "addEventListener")
@@ -89,11 +100,8 @@ describe("the Comments page tool", () => {
     expect(poll).not.toHaveBeenCalled()
     expect(connectRealtimeRoom).not.toHaveBeenCalled()
     expect(document.querySelector("vitehub-comments")).toBeNull()
-    if (stage === "session") {
-      expect(bar.hidden).toBe(true)
-      const threads = request.mock.calls.filter(([path]) => path.startsWith("/_vitehub/comments/threads")) as unknown as [string, RequestInit | undefined][]
-      expect(threads.every(([, init]) => init?.signal?.aborted)).toBe(true)
-    }
+    expect(threads()).toHaveLength(1)
+    if (stage === "session") expect(bar.hidden).toBe(true)
   })
 
   it("keeps the launch button's place, busy, until the session answers, so the pill does not shrink first", async () => {

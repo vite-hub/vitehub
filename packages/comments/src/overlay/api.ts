@@ -120,13 +120,16 @@ const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.strin
 const firstListPageSize = 200
 
 /** The first page of a page's threads, which the overlay asks for next to `/session`. */
-export type PageThreads = Promise<CommentsRestAnswer<RestCommentThread[]>>
+export interface PageThreads {
+  answer: Promise<CommentsRestAnswer<RestCommentThread[]>>
+  signal: AbortSignal
+}
 
 function pageThreads(page: string, signal: AbortSignal): PageThreads | undefined {
   if (backend) return undefined
   const answer = send<RestCommentThread[]>(`/threads?page=${encodeURIComponent(page)}&limit=${firstListPageSize}`, { signal })
   answer.catch(() => undefined)
-  return answer
+  return { answer, signal }
 }
 
 /** The routes that are not comment threads: who the person is on a page, and the Content fields of inline edits. */
@@ -143,7 +146,7 @@ export interface OverlayTransportOptions {
   /** After each change, so the other people on the page read the threads again. */
   onChange: () => void
   /** The threads of `subject` that the overlay asked for next to `/session`. They answer the first list of that subject. */
-  pageThreads?: { subject: CommentSubject, answer: PageThreads }
+  pageThreads?: PageThreads & { subject: CommentSubject }
 }
 
 function isFirstList(query: CommentListQuery, subject: CommentSubject): boolean {
@@ -161,9 +164,11 @@ export function createOverlayTransport(options: OverlayTransportOptions): RestTr
   const rest = backend ? backend.transport(onAnswer) : createRestTransport({ base: route.slice(0, -commentsRoute.length), guest: readCommentsGuest, onAnswer })
   let pageThreads = options.pageThreads
   const list: RestTransport["list"] = async (query) => {
+    options.pageThreads?.signal.throwIfAborted()
     const asked = pageThreads
     pageThreads = undefined
     const answer = asked && isFirstList(query, asked.subject) ? await asked.answer.catch(() => undefined) : undefined
+    asked?.signal.throwIfAborted()
     if (!answer) return await rest.list(query)
     onAnswer(answer)
     return answer.data

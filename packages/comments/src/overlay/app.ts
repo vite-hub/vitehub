@@ -373,7 +373,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       known.value = [...next.values()]
     },
     onChange: () => room?.setLocal("commentsChange", crypto.randomUUID()),
-    ...(options.pageThreads && session?.can.read ? { pageThreads: { subject: subject.value, answer: options.pageThreads } } : {}),
+    ...(options.pageThreads && session?.can.read ? { pageThreads: { ...options.pageThreads, subject: subject.value } } : {}),
   })
   function createClient(user: CommentUser | undefined) {
     const namespace = overlayOutboxNamespace()

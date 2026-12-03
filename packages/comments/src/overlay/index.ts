@@ -65,6 +65,7 @@ class CommentsOverlay extends HTMLElement {
 
     const page = normalizeCommentPage(location.pathname)
     const threadsRequest = new AbortController()
+    this.cleanups.push(() => threadsRequest.abort())
     const pageThreads = api.pageThreads(page, threadsRequest.signal)
     const [error, session] = await api.session(page)
     const allowed = this.active && !error && session.can.read

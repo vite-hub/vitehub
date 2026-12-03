@@ -129,22 +129,32 @@ describe("loadViteHubPageTools", () => {
     expect(started.map(context => [context.tool.id, context.open, context.signal.aborted])).toEqual([["comments", false, false]])
   })
 
-  it("imports the tools that started on the last load while it asks the session route", async () => {
+  it.each([
+    { access: "denied", tools: [] },
+    { access: "lazy", tools: [{ ...comments, lazy: true }] },
+  ])("waits for the current page before importing a tool ($access)", async ({ tools }) => {
     page("/pricing")
-    session({ tools: [comments, { ...consoleTool, lazy: true }] })
+    session({ tools: [comments] })
     await loadViteHubPageTools({ load: modules().load })
     stopViteHubPageTools()
     for (const element of document.querySelectorAll("vitehub-pill, vitehub-window")) element.remove()
 
+    page("/private")
     const answer = Promise.withResolvers<Response>()
     vi.stubGlobal("fetch", vi.fn(() => answer.promise))
     const { load, started } = modules()
     const loading = loadViteHubPageTools({ load })
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
-    expect(load.mock.calls).toEqual([["/comments.js"]])
-    answer.resolve(Response.json({ tools: [comments] }))
-    await expect(loading).resolves.toEqual([comments])
-    expect(started.map(context => context.tool.id)).toEqual(["comments"])
+    expect(load).not.toHaveBeenCalled()
+    answer.resolve(Response.json({ tools }))
+    await expect(loading).resolves.toEqual(tools)
+    expect(load).not.toHaveBeenCalled()
+    expect(started).toHaveLength(0)
+    if (tools.length) {
+      lazyControl().click()
+      await vi.waitFor(() => expect(started).toHaveLength(1))
+      expect(load).toHaveBeenCalledExactlyOnceWith(comments.script)
+    }
   })
 
   it("asks the session route below the app base of the loader", async () => {
