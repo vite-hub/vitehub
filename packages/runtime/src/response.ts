@@ -103,15 +103,35 @@ function isArrayBufferValue(value: unknown): value is ArrayBuffer {
 
 const jsonHeaders = { "content-type": "application/json; charset=utf-8" }
 
+function hasWebBody(response: Response): boolean {
+  const body: unknown = response.body
+  return body === null || body instanceof ReadableStream || Object.prototype.toString.call(body) === "[object ReadableStream]"
+}
+
+function isAsyncIterable(value: unknown): value is AsyncIterable<Uint8Array> {
+  return typeof value === "object" && value !== null && Symbol.asyncIterator in value
+}
+
+function copyResponseWithNodeStreamBody(response: Response): Response {
+  const body: unknown = response.body
+  const nullBody = response.status === 204 || response.status === 205 || response.status === 304
+  return new Response(!nullBody && isAsyncIterable(body) ? ReadableStream.from(body) : null, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  })
+}
+
 /**
  * Normalize a primitive value into the native Web Response contract.
+ * A Response whose body is not a Web stream, such as a `node-fetch` Response, is copied into a native Response.
  * An error answers with `{ code, why, fix }` and never with its `stack`, `cause`, or `data`:
  * - A ResultError or other Nostics diagnostic answers its `status`, or 500, so a route can `return toResponse(error)`.
  * - A `ViteHubError` answers its `status`, or 500, with its `code` and its message as `why`.
  * - Any other `Error` answers 500 with `RUNTIME_HIDDEN_ERROR`, because its message can hold server details.
  */
 export function toResponse(value: unknown): Response {
-  if (isResponse(value)) return value
+  if (isResponse(value)) return hasWebBody(value) ? value : copyResponseWithNodeStreamBody(value)
   if (isNativeError(value)) return errorResponse(value)
   if (value === undefined) return new Response(null, { status: 204 })
   if (typeof value === "string" || value instanceof Blob || isArrayBufferValue(value) || ArrayBuffer.isView(value)) {

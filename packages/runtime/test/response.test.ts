@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { Buffer as NodeBuffer } from "node:buffer"
+import { Readable } from "node:stream"
 import { runInNewContext } from "node:vm"
 import { Diagnostic } from "nostics"
 import { ViteHubError } from "../src/errors.ts"
@@ -225,6 +226,17 @@ describe("durable Response representation", () => {
       expect(deserializeResponse(serialized).body).toBeNull()
       expect(isSerializedResponse({ ...serialized, body: { ...serialized.body, isNull: false } })).toBe(false)
     }
+  })
+})
+
+describe("toResponse with a Response from another Fetch implementation", () => {
+  it("copies a node-fetch style Response with a Node stream body into a native Response", async () => {
+    const nodeFetchStandIn = { [Symbol.toStringTag]: "Response", status: 201, statusText: "Created", headers: new Headers({ "x-job": "1" }), body: Readable.from([NodeBuffer.from("do"), NodeBuffer.from("ne")]) }
+    const response = toResponse(nodeFetchStandIn)
+    expect(response).toBeInstanceOf(Response)
+    expect(response.status).toBe(201)
+    expect(response.headers.get("x-job")).toBe("1")
+    await expect(response.text()).resolves.toBe("done")
   })
 })
 
