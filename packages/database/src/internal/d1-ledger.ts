@@ -2,6 +2,7 @@ import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { findRenumbered, matchLedger, matchRecordedNames, nameLedgerTables, toLedgerRow } from "./migration-ledger.ts"
 
 import type { LedgerMigration, NamedMigration } from "./migration-ledger.ts"
+import { hasObjectTag } from "./object-tag.ts"
 
 // Wrangler's ledger on D1, without the file system: `vitehub database migrate` reads the migrations folder, and a server
 // that migrates on start reads the migrations that its build shipped.
@@ -220,6 +221,3 @@ function describeD1Errors(payload: unknown): string {
   return messages.length ? `: ${messages.join("; ")}` : ""
 }
 
-function hasObjectTag(value: unknown): value is Record<string, unknown> {
-  return Object.prototype.toString.call(value) === "[object Object]"
-}

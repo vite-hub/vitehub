@@ -12,6 +12,7 @@ import type { AnyRelations } from "drizzle-orm"
 import type { D1Query } from "../internal/d1-ledger.ts"
 import type { RuntimeDrizzleDatabase, RuntimeDrizzleDatabaseConfig } from "../types.ts"
 import type { SqlQuery, SqlResult } from "./sqlite-proxy.ts"
+import { hasObjectTag } from "../internal/object-tag.ts"
 
 interface D1HttpPayload {
   errors?: D1HttpErrorInfo[]
@@ -63,10 +64,6 @@ function isD1HttpPayload(value: unknown): value is D1HttpPayload {
   const result = "result" in value ? value.result : undefined
   return result === undefined
     || (Array.isArray(result) && result.every(item => hasObjectTag(item)))
-}
-
-function hasObjectTag(value: unknown): value is Record<string, unknown> {
-  return Object.prototype.toString.call(value) === "[object Object]"
 }
 
 function isRowMatrix(value: unknown): value is unknown[][] {

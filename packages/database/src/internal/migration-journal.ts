@@ -9,6 +9,7 @@ import { readOldMigrationsLayout } from "./migrations-layout.ts"
 
 import type { DatabaseDialect } from "../types.ts"
 import type { DataLossStatement, ReferencingKey, TableColumns, TableReferences } from "./migration-sql.ts"
+import { hasObjectTag } from "./object-tag.ts"
 
 /** A migration in the migrations folder that the database has not applied. */
 export interface PendingMigration {
@@ -27,10 +28,6 @@ export interface MigrationEntry {
   tag: string
   /** The folder timestamp in milliseconds, the `created_at` that Drizzle's ledger stores. */
   when: number
-}
-
-function hasObjectTag(value: unknown): value is Record<string, unknown> {
-  return Object.prototype.toString.call(value) === "[object Object]"
 }
 
 /** The UTC time of the `YYYYMMDDHHmmss` prefix of a migration folder, as Drizzle's migrator reads it. */

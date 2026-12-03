@@ -16,6 +16,7 @@ import type { Diagnostic } from "nostics"
 import type { CloudflareRateLimitBinding } from "./drivers/cloudflare.ts"
 import type { CheckRateLimitErrorCode, CheckRateLimitOptions, RateLimitDecision, RateLimiter, RateLimitPolicy, RateLimitRefundResult, RateLimitRequest, RateLimitRequestEvent, RateLimitRuntimeConfig, RefundRateLimitErrorCode, RequireRateLimitOptions } from "./types.ts"
 import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
+import { isObject } from "@vite-hub/internal/object"
 
 const guardOptionKeys = {
   checkRateLimit: new Set([...rateLimitPolicyKeys, "key"]),
@@ -33,29 +34,25 @@ interface RateLimitRequestScope {
   headers: RateLimitRequest["headers"]
 }
 
-function isNonNullObject(value: unknown): value is object {
-  return value !== null && typeof value === "object"
-}
-
 function isWebRequest(value: unknown): value is Request {
   if (value instanceof Request) return true
-  if (!isNonNullObject(value)) return false
+  if (!isObject(value)) return false
   const headers: unknown = Reflect.get(value, "headers")
   return typeof Reflect.get(value, "url") === "string"
     && typeof Reflect.get(value, "method") === "string"
-    && isNonNullObject(headers)
+    && isObject(headers)
     && typeof Reflect.get(headers, "get") === "function"
 }
 
 function isRequestEvent(input: RateLimitRequestEvent): input is ViteHubContext {
   if ("~standard" in input) {
     const standard: unknown = input["~standard"]
-    return isNonNullObject(standard)
+    return isObject(standard)
       && typeof Reflect.get(standard, "vendor") === "string"
       && isWebRequest(Reflect.get(standard, "req"))
-      && isNonNullObject(Reflect.get(standard, "res"))
+      && isObject(Reflect.get(standard, "res"))
   }
-  return Object.hasOwn(input, "req") && isWebRequest(Reflect.get(input, "req")) && isNonNullObject(Reflect.get(input, "res"))
+  return Object.hasOwn(input, "req") && isWebRequest(Reflect.get(input, "req")) && isObject(Reflect.get(input, "res"))
 }
 
 function getRequestScope(input: RateLimitRequestEvent): RateLimitRequestScope {

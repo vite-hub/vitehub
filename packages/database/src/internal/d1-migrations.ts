@@ -9,6 +9,7 @@ import { numberMigrationFolders } from "./migration-ledger.ts"
 
 import type { AdoptedMigration, D1Ledger, D1Query } from "./d1-ledger.ts"
 import type { MigrationEntry } from "./migration-journal.ts"
+import { hasObjectTag } from "./object-tag.ts"
 
 export { d1MigrationNamesFile, defaultD1MigrationsTable }
 export type { AdoptedMigration, D1Ledger, D1Query }
@@ -213,6 +214,3 @@ export async function applyD1Migrations(
   await applyD1MigrationFiles(query, ledger, batches, onApplied, onAdopted)
 }
 
-function hasObjectTag(value: unknown): value is Record<string, unknown> {
-  return Object.prototype.toString.call(value) === "[object Object]"
-}
