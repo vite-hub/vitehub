@@ -1,0 +1,9 @@
+{
+  "packages/codemods/src/nuxt-safe-runtime-config/schema.ts": 1,
+  "packages/codemods/src/nuxthub/modules.ts": 1,
+  "packages/codemods/src/nuxthub/overrides.ts": 1,
+  "packages/codemods/src/nuxthub/wrangler.ts": 1,
+  "packages/codemods/src/shared/cli-calls.ts": 1,
+  "packages/codemods/src/shared/nuxt-version.ts": 1,
+  "packages/codemods/src/shared/package-json.ts": 1
+}

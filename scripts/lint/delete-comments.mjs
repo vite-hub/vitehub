@@ -8,16 +8,20 @@ import { normalizePath, safetyRewriteMessage } from "./comments.mjs"
 const repoRoot = resolve(import.meta.dirname, "../..")
 const vp = fileURLToPath(new URL("./bin/vp", import.meta.resolve("vite-plus/package.json")))
 
-export function lintSpans(paths) {
+export function lintDiagnostics(paths, env) {
   const result = spawnSync(process.execPath, [vp, "lint", "--ignore-path", ".gitignore", "-f", "json", ...paths], {
     cwd: repoRoot,
     encoding: "utf8",
-    env: { ...process.env, VITEHUB_COMMENT_BASELINE: "off" },
+    env: { ...process.env, ...env },
     maxBuffer: 1024 * 1024 * 1024,
   })
   if (!result.stdout.trim().startsWith("{")) throw new Error(`vp lint failed:\n${result.stderr || result.stdout}`)
+  return JSON.parse(result.stdout).diagnostics
+}
+
+export function lintSpans(paths) {
   const byRule = new Map()
-  for (const diagnostic of JSON.parse(result.stdout).diagnostics) {
+  for (const diagnostic of lintDiagnostics(paths, { VITEHUB_COMMENT_BASELINE: "off" })) {
     const rule = /^vitehub\((.+)\)$/.exec(diagnostic.code)?.[1]
     if (!rule) continue
     const byFile = byRule.get(rule) ?? new Map()
