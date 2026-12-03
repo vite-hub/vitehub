@@ -417,6 +417,7 @@ const setSchema = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:O
 const writeInto = new RegExp(String.raw`^(?:(?:INSERT|REPLACE)(?:\s+OR\s+\w+)?\s+INTO|UPDATE(?:\s+OR\s+\w+)?(?:\s+ONLY)?)\s+(${qualifiedName})`, "i")
 // Statements that cannot put rows of one table into another.
 const keepsRows = /^(?:ALTER\s+TABLE|CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+(?:INDEX|VIEW|TRIGGER|TYPE|SEQUENCE|SCHEMA)|CREATE\s+(?:TYPE|SCHEMA|SEQUENCE|EXTENSION)|DELETE|TRUNCATE|PRAGMA|COMMENT\s+ON|SELECT)\b/i
+const changesSearchPath = /^(?:SET|RESET|SELECT|DO|CALL|(?:CREATE|DROP|ALTER)\s+SCHEMA|CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?TEMP(?:ORARY)?)\b/i
 const sourceTable = new RegExp(String.raw`^\s+(?:ONLY\s+)?(${qualifiedName})(?:\s+(?:AS\s+)?${identifier})?(\s*,)?`, "i")
 
 /**
@@ -453,6 +454,8 @@ interface NewTables {
   unknownTriggerSeen: boolean
   /** Temporary SQLite tables make unqualified names switch schemas after a drop or rename. */
   temporaryTableSeen: boolean
+  /** True after a PostgreSQL statement that can change the search path or add a temporary table, which is first in it. An unqualified name can then mean another table. */
+  searchPathChanged: boolean
 }
 
 function referenceKey(name: string, { dialect }: NewTables): string {
@@ -529,15 +532,27 @@ function trackNewTables(statement: string, tables: NewTables) {
     tables.inTrigger = true
     return
   }
+  const unqualified = (table: string) => tables.dialect === "postgresql" && !schemaQualifiedTable.test(table)
+  if (tables.dialect === "postgresql" && changesSearchPath.test(statement)) {
+    tables.searchPathChanged = true
+    for (const table of noOlderRows) {
+      if (unqualified(table)) noOlderRows.delete(table)
+    }
+  }
   const readsOnlyNewRows = (query = statement) => readTables(query)?.every(table => noOlderRows.has(table)) ?? false
   const add = (table: string) => {
-    // An unqualified PostgreSQL name can resolve to a different table after a drop or rename.
-    if (tables.dialect === "postgresql" && !schemaQualifiedTable.test(table)) return
+    if (unqualified(table) && tables.searchPathChanged) return
     if (!tables.fedByTrigger.has(table)) noOlderRows.add(table)
+  }
+  // The name is free after a drop or a rename. An unqualified PostgreSQL name can then mean an older table in a later
+  // schema of the search path.
+  const release = (table: string) => {
+    if (unqualified(table)) noOlderRows.delete(table)
+    else add(table)
   }
   const forget = (table: string) => {
     // An unqualified target may refer to any tracked schema's table.
-    if (tables.dialect === "postgresql" && !schemaQualifiedTable.test(table)) noOlderRows.clear()
+    if (unqualified(table)) noOlderRows.clear()
     else noOlderRows.delete(table)
   }
   let match = statement.match(createTable) ?? statement.match(alterTable)
@@ -566,13 +581,13 @@ function trackNewTables(statement: string, tables: NewTables) {
     const to = schema && !schemaQualifiedTable.test(target) ? `${schema}.${target}` : target
     if (noOlderRows.has(from)) add(to)
     else forget(to)
-    add(from)
+    release(from)
     renameReferences(from, to, tables)
     if (tables.deleteOrUpdateTriggers.has(referenceKey(from, tables))) tables.deleteOrUpdateTriggers.add(referenceKey(to, tables))
     return
   }
   if ((match = statement.match(dropTable))) {
-    for (const [name] of match[1]!.matchAll(new RegExp(qualifiedName, "g"))) add(tableKey(name))
+    for (const [name] of match[1]!.matchAll(new RegExp(qualifiedName, "g"))) release(tableKey(name))
     return
   }
   if ((match = statement.match(writeInto))) {
@@ -592,11 +607,11 @@ function trackNewTables(statement: string, tables: NewTables) {
  * rows copied from an older table, like a SQLite rebuild of an existing table, keeps its data loss. So does a table that
  * a table with older rows references with a foreign key that this run declares, because a drop runs its ON DELETE
  * action. SQLite triggers on affected tables can also change older rows. A foreign key from before the run counts
- * when the snapshot lists it, see `findDataLoss()`. PostgreSQL names
- * must be schema-qualified because the search path can resolve the same unqualified name to different tables.
+ * when the snapshot lists it, see `findDataLoss()`. An unqualified PostgreSQL name means the table that the run created
+ * only until the run drops or renames it, or runs a statement that can change the search path.
  */
 export function withoutNewTableDataLoss<T extends DataLossMigration>(migrations: readonly T[], dialect: DatabaseDialect = "sqlite"): T[] {
-  const tables: NewTables = { deleteOrUpdateTriggers: new Set(), dialect, fedByTrigger: new Set(), inTrigger: false, noOlderRows: new Set(), referencedBy: new Map(), temporaryTableSeen: false, unknownTriggerSeen: false }
+  const tables: NewTables = { deleteOrUpdateTriggers: new Set(), dialect, fedByTrigger: new Set(), inTrigger: false, noOlderRows: new Set(), referencedBy: new Map(), searchPathChanged: false, temporaryTableSeen: false, unknownTriggerSeen: false }
   return migrations.map((migration) => {
     const losses = [...migration.dataLoss]
     const dataLoss: DataLossStatement[] = []

@@ -273,12 +273,38 @@ describe("migration data loss", () => {
       }])
     })
 
-    it.each(["notes", '"notes"'])("retains unqualified PostgreSQL losses on %s across search_path schemas", (name) => {
+    it.each(["notes", '"notes"'])("retains an unqualified PostgreSQL loss on %s after the run dropped or renamed the table", (name) => {
       // The first drop can expose an older table of the same name in a later search_path schema.
       expect(runPostgresLosses(
         [`CREATE TABLE ${name} (id integer);`],
         [`DROP TABLE ${name};`, `DROP TABLE ${name};`],
-      )).toEqual(['drops table "notes"', 'drops table "notes"'])
+      )).toEqual(['drops table "notes"'])
+      expect(runPostgresLosses(
+        [`CREATE TABLE ${name} (id integer);`],
+        [`ALTER TABLE ${name} RENAME TO posts;`, `DROP TABLE ${name};`, "DROP TABLE posts;"],
+      )).toEqual(['drops table "notes"'])
+    })
+
+    it("accepts PostgreSQL losses on an unqualified table that the run created, as Drizzle Kit writes them", () => {
+      const createAccount = ['CREATE TABLE "account" (\n\t"id" serial PRIMARY KEY,\n\t"issuer" text\n);']
+      expect(runPostgresLosses(createAccount, ['ALTER TABLE "account" DROP COLUMN "issuer";'])).toEqual([])
+      expect(runPostgresLosses(createAccount, ['CREATE INDEX "account_issuer" ON "account" ("issuer");'], ['DROP TABLE "account";'])).toEqual([])
+      expect(runPostgresLosses(['ALTER TABLE "account" DROP COLUMN "issuer";'])).toEqual(['drops column "issuer" from "account"'])
+      expect(runPostgresLosses(['CREATE TABLE IF NOT EXISTS "account" ("id" serial);'], ['ALTER TABLE "account" DROP COLUMN "issuer";'])).toEqual(['drops column "issuer" from "account"'])
+    })
+
+    it.each([
+      "SET search_path TO archive, public;",
+      "SET LOCAL search_path TO archive;",
+      "RESET search_path;",
+      "SELECT set_config('search_path', 'archive', true);",
+      "DO $$ BEGIN PERFORM set_config('search_path', 'archive', true); END $$;",
+      "CREATE SCHEMA archive;",
+      "DROP SCHEMA public CASCADE;",
+      "CREATE TEMP TABLE \"account\" (\"id\" serial);",
+    ])("retains unqualified PostgreSQL losses after a statement that can change the search path: %s", (statement) => {
+      const losses = runPostgresLosses(['CREATE TABLE "account" ("id" serial);'], [statement], ['CREATE TABLE "session" ("id" serial);', 'DROP TABLE "account";', 'DROP TABLE "session";'])
+      expect(losses.filter(loss => loss.startsWith("drops table"))).toEqual(['drops table "account"', 'drops table "session"'])
     })
 
     it("accepts PostgreSQL losses with a stable schema-qualified identity", () => {
@@ -292,7 +318,7 @@ describe("migration data loss", () => {
       expect(runPostgresLosses(
         ['CREATE TABLE "public.notes" (id integer);'],
         ['DROP TABLE "public.notes";', 'DROP TABLE "public.notes";'],
-      )).toEqual(['drops table "public.notes"', 'drops table "public.notes"'])
+      )).toEqual(['drops table "public.notes"'])
     })
 
     it("retains a qualified PostgreSQL copy when its unqualified source can resolve elsewhere", () => {
