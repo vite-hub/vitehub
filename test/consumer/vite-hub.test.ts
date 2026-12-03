@@ -647,9 +647,9 @@ export default {
           })
         `),
         writeFile(join(appDir, "server/api/env.get.ts"), `
-          import { defineHandler } from "nuxt/server"
+          import { defineEventHandler } from "nuxt/server"
 
-          export default defineHandler(event => ({ env: typeof useServerEnv(event) }))
+          export default defineEventHandler(event => ({ env: typeof useServerEnv(event) }))
         `),
         writeFile(join(appDir, "package.json"), JSON.stringify({
           dependencies: {
