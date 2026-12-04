@@ -515,6 +515,34 @@ describe("Agent data and intercept", () => {
     }
   })
 
+  it.each([false, true])("reparses transformed RegExp data only after mutation (%s)", async (mutate) => {
+    const run = vi.fn(() => "ran")
+    const agent = defineAgent({
+      data: v.pipe(v.string(), v.transform((text) => {
+        const pattern = /a/g
+        pattern.exec(text)
+        return pattern
+      })),
+      driver: { run },
+      intercept: ({ data }) => {
+        if (mutate) data.lastIndex = 0
+        return undefined
+      },
+      runtime: false,
+    })
+
+    const [error, result] = await runAgent(agent, { data: "aa" })
+
+    if (mutate) {
+      expect(String(error?.cause)).toContain("Invalid Agent input data")
+      expect(run).not.toHaveBeenCalled()
+    }
+    else {
+      expect(error).toBeUndefined()
+      expect(result?.output).toBe("ran")
+    }
+  })
+
   it("does not reparse unchanged custom class data", async () => {
     class Count {
       constructor(readonly value: number) {}

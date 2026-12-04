@@ -1,3 +1,8 @@
+/*
+ * Resolve Agent Capabilities and apply their contributions to an Invocation.
+ * Track data changes for callers that revalidate Invocation data.
+ */
+
 import { isRecord } from "@vite-hub/internal/object"
 import { copyAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
 import { supportsSkillPersistence } from "./internal/skill-persistence.ts"
@@ -27,6 +32,7 @@ import { runObservedAgentHook } from "./hooks.ts"
 import { nextWithAbort } from "./internal/abortable-stream.ts"
 import { materializeAgentModel } from "./internal/agent-model.ts"
 import { AgentCapabilityScope } from "./internal/capability-scope.ts"
+import { capabilityDataEqual, snapshotCapabilityData } from "./internal/capability-data-snapshot.ts"
 import { agentInvocationTraceIdContextKey } from "./trace.ts"
 import { setAgentCapabilityInspection } from "./internal/agent-telemetry.ts"
 import { inspectMcpToolProvenance } from "./tool-inspection.ts"
@@ -518,76 +524,6 @@ function compactWorkspacePaths(paths: readonly string[]): string[] {
 
 function pathsConflict(left: string, right: string): boolean {
   return pathContains(left, right) || pathContains(right, left)
-}
-
-/**
- * Copy Invocation data so `inputDataChanged()` can find changes made in place.
- * `structuredClone` cannot copy functions, `URL` or `URLSearchParams`. For data that holds them, copy the
- * arrays and records around them, copy URLs, and keep functions by reference.
- */
-export function snapshotCapabilityData(value: unknown): unknown {
-  if (value instanceof URL) return new URL(value.href)
-  if (value instanceof URLSearchParams) return new URLSearchParams(value)
-  try {
-    return structuredClone(value)
-  }
-  catch (error) {
-    if (!(error instanceof DOMException) || error.name !== "DataCloneError") throw error
-  }
-  if (Array.isArray(value)) return value.map(entry => snapshotCapabilityData(entry))
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, snapshotCapabilityData(entry)]))
-  return value
-}
-
-function bytes(value: object): Uint8Array {
-  return ArrayBuffer.isView(value)
-    ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
-    : new Uint8Array(ArrayBuffer.prototype.slice.call(value, 0))
-}
-
-function sameEntries(value: Iterable<unknown>, snapshot: Iterable<unknown>, seen: WeakMap<object, unknown>): boolean {
-  const left = [...value]
-  const right = [...snapshot]
-  return left.length === right.length && left.every((entry, index) => sameCapabilityData(entry, right[index], seen))
-}
-
-/**
- * Compare data with its copy from `snapshotCapabilityData()`. The copy decides the type of each value.
- * Built-in methods such as `Date.prototype.getTime` read data from any realm.
- */
-function sameCapabilityData(value: unknown, snapshot: unknown, seen: WeakMap<object, unknown>): boolean {
-  if (Object.is(value, snapshot)) return true
-  if (!value || !snapshot || typeof value !== "object" || typeof snapshot !== "object") return false
-  if (seen.get(value) === snapshot) return true
-  seen.set(value, snapshot)
-  if (snapshot instanceof Date) return Object.is(Date.prototype.getTime.call(value), snapshot.getTime())
-  if (snapshot instanceof RegExp) return RegExp.prototype.toString.call(value) === String(snapshot) && "lastIndex" in value && value.lastIndex === snapshot.lastIndex
-  if (snapshot instanceof URL) return value instanceof URL && value.href === snapshot.href
-  if (snapshot instanceof URLSearchParams) return value instanceof URLSearchParams && String(value) === String(snapshot)
-  if (snapshot instanceof ArrayBuffer || ArrayBuffer.isView(snapshot)) {
-    const left = bytes(value)
-    const right = bytes(snapshot)
-    return left.length === right.length && left.every((byte, index) => byte === right[index])
-  }
-  if (snapshot instanceof Map) return sameEntries(Map.prototype.entries.call(value), snapshot.entries(), seen)
-  if (snapshot instanceof Set) return sameEntries(Set.prototype.values.call(value), snapshot.values(), seen)
-  const keys = Object.keys(value)
-  const snapshotKeys = Object.keys(snapshot)
-  return Array.isArray(value) === Array.isArray(snapshot)
-    && keys.length === snapshotKeys.length
-    && keys.every((key, index) => key === snapshotKeys[index])
-    && sameEntries(Object.values(value), Object.values(snapshot), seen)
-}
-
-function capabilityDataChanged(value: unknown, snapshot: unknown): boolean {
-  try {
-    return !sameCapabilityData(value, snapshot, new WeakMap())
-  }
-  catch (error) {
-    // A built-in method throws a TypeError when a value changed to another type in place.
-    if (error instanceof TypeError) return true
-    throw error
-  }
 }
 
 function ruleConflictBase(pattern: string): string {
@@ -1263,7 +1199,7 @@ export async function resolveAgentCapabilities<
   const trackInputData = invocationOptions.trackInputData !== false
   let initialInputDataReference = currentInput.data
   let initialInputData = trackInputData ? snapshotCapabilityData(currentInput.data) : undefined
-  const inputDataChanged = () => trackInputData && (currentInput.data !== initialInputDataReference || capabilityDataChanged(currentInput.data, initialInputData))
+  const inputDataChanged = () => trackInputData && (currentInput.data !== initialInputDataReference || !capabilityDataEqual(currentInput.data, initialInputData))
   let tools: AgentToolSet | undefined
   const driverContributions: AgentDriverContribution[] = []
   let capabilityScope: AgentCapabilityScope | undefined
