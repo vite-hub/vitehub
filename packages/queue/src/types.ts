@@ -528,8 +528,19 @@ export interface LocalQueueJobDetail extends LocalQueueJob {
 
 /** Which jobs `jobs()` lists. */
 export interface QueueJobsFilter {
+  /** The `cursor` of the previous page. Without it, the list starts with the newest job. */
+  cursor?: string
+  /** Jobs in one page, 1 to 1,000. Defaults to 1,000. */
+  limit?: number
   queue?: string
   state?: LocalQueueJob["state"]
+}
+
+/** One page of stored jobs, newest first. */
+export interface QueueJobsPage {
+  /** Pass it as `cursor` to read the next page. Missing on the last page. */
+  cursor?: string
+  jobs: LocalQueueJob[]
 }
 
 /** Which jobs `clear()` removes. Running jobs always stay. */
@@ -556,8 +567,13 @@ export interface QueueJobStore {
   clear: (filter?: LocalQueueClearFilter) => Promise<number>
   /** The newest stored job with this message ID, with its payload. */
   job: (id: string) => Promise<LocalQueueJobDetail | undefined>
-  /** The stored jobs, newest first. The postgres provider applies `filter` and returns at most 1,000 jobs. */
+  /** The first page of `jobsPage(filter)`: at most 1,000 stored jobs, newest first. */
   jobs: (filter?: QueueJobsFilter) => Promise<LocalQueueJob[]>
+  /**
+   * One page of the stored jobs that match `filter`, newest first. Jobs created at the same time keep one stable order
+   * across pages. `cursor` is missing on the last page.
+   */
+  jobsPage: (filter?: QueueJobsFilter) => Promise<QueueJobsPage>
   readonly provider: "local" | "postgres"
   /**
    * Runs the newest stored job with this message ID now. A dead job gets a new set of attempts. A pending job keeps

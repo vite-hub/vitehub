@@ -7,7 +7,6 @@ import { startTemplate, templates } from "./templates.ts"
 const notInTemplates: Record<string, string> = {
   bundle: "Reports the size and startup cost of a build. It adds nothing that runs in the app.",
   cli: "The `vitehub` command. Developers run it next to every template.",
-  codemods: "Rewrites app source before it moves to ViteHub. It adds nothing to a new app.",
   console: "The hosted Console that inspects linked apps. It is a separate app, not a part of a template.",
   docs: "The docs-site framework. It adds Nuxt UI, which the templates do not use.",
   runtime: "The shared error and request contracts of every primitive.",

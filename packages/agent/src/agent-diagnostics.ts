@@ -444,6 +444,8 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_DISPATCH_ITEM_ORDER_INVALID",
   "AGENT_DISPATCH_QUEUE_OWNERSHIP_INVALID",
   "AGENT_DRAIN_MS_INVALID",
+  "AGENT_EVAL_VARIANT_REASONING_CONFLICT",
+  "AGENT_EVAL_VARIANT_REASONING_UNSUPPORTED",
   "AGENT_EXTENDS_INVALID",
   "AGENT_EXTERNAL_DRIVER_RUNTIME",
   "AGENT_INSTRUCTIONS_EXTEND_INVALID",
@@ -1951,11 +1953,11 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_R0403: {
       ...dynamicError,
-      fix: "Give the Agent a model-backed Driver, such as driver: { model }, or remove model and instructions from the Agent Evaluation variant.",
+      fix: "Give the Agent a model-backed Driver, such as driver: { model }, or remove model, instructions, and reasoningEffort from the Agent Evaluation variant.",
     },
     AGENT_R0404: {
       ...dynamicError,
-      fix: "Give the Agent a model-backed Driver, such as driver: { model }, or remove model and instructions from the Agent Evaluation variant.",
+      fix: "Give the Agent a model-backed Driver, such as driver: { model }, or remove model, instructions, and reasoningEffort from the Agent Evaluation variant.",
     },
     AGENT_R0406: {
       ...dynamicError,
@@ -1967,7 +1969,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_R0408: {
       ...dynamicError,
-      fix: "Create the Agent with defineAgent(), or remove model and instructions from the Agent Evaluation variant.",
+      fix: "Create the Agent with defineAgent(), or remove model, instructions, capabilities, and reasoningEffort from the Agent Evaluation variant.",
     },
     AGENT_R0409: {
       ...dynamicError,
@@ -4303,6 +4305,14 @@ const agentDiagnosticHandles = defineDiagnostics({
           : "Interrupted chat recovery no longer owns this record.",
       fix: "Nothing to change when it happens once: another server instance recovers the same chat. If it repeats, check that the Agent State can take and keep locks.",
     },
+    AGENT_CODEX_ISOLATION_LAUNCH_ARGS: {
+      why: "[vitehub] Codex launch arguments conflict with isolated mode.",
+      fix: "Remove feature flags that turn on isolated features, unclosed quotes, trailing backslashes, or the end-of-options marker from the launch arguments.",
+    },
+    AGENT_CODEX_ISOLATION_WINDOWS: {
+      why: "[vitehub] Isolated Codex runs cannot hide the Windows user profile from Codex.",
+      fix: "Run the isolated Codex Driver on Linux or macOS, or use a Sandbox.",
+    },
     AGENT_CONFIGURED_OPTIONS_INVALID: {
       why: "[vitehub] A configured Agent requires only options defaults and a configure callback.",
       fix: "Pass only `options` (an object), `configure` (a function), and an optional `configKey` to `defineAgent({ options, configure })`.",
@@ -4449,6 +4459,18 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_EMULATOR_SCOPE_ACTIVE: {
       why: "[vitehub] An emulateModels() scope is already active in this test worker.",
       fix: "Close the active emulator before starting another. Do not use concurrent tests that each call `emulateModels()` in the same worker.",
+    },
+    AGENT_EVAL_CHECKLIST_INVALID: {
+      why: "[vitehub] checklistJudge() requires at least one check, and each check id must be unique.",
+      fix: "Give checklistJudge() at least one check, and give each check a different id.",
+    },
+    AGENT_EVAL_VARIANT_REASONING_CONFLICT: {
+      why: ({ setting, variant }: { setting: string, variant: string }) => `[vitehub] Agent Evaluation variant "${variant}" sets reasoningEffort, but ${setting} can take precedence over it.`,
+      fix: "Remove the named option from driver.execution.callSettings, or remove reasoningEffort from the variant.",
+    },
+    AGENT_EVAL_VARIANT_REASONING_UNSUPPORTED: {
+      why: ({ driver, variant }: { driver: string, variant: string }) => `[vitehub] Agent Evaluation variant "${variant}" sets reasoningEffort, but the ${driver} Driver has no reasoning effort setting.`,
+      fix: "Remove `reasoningEffort` from the variant, or run the variant on a model-backed Driver or a Codex Driver.",
     },
     AGENT_EXECUTION_BUDGET_AI_SDK_UNSUPPORTED: {
       why: "[vitehub] Execution budgets require AI SDK wrapLanguageModel support.",
