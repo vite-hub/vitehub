@@ -12,7 +12,7 @@ export const providerStrikesKey = "provider-quota-strikes";
 export const forgeBlockedKey = "forge-quota-blocked-until";
 
 /** The longest provider or forge cooldown. */
-export const maxQuotaCooldownMs = 60 * 60_000;
+export const maxQuotaCooldownMs: number = 60 * 60_000;
 /** A success removes a strike only this long after the last cooldown ended. */
 const strikeRecoveryMs = 30 * 60_000;
 
