@@ -427,6 +427,21 @@ describe("push", () => {
     expect(await app.rows()).toEqual([])
   })
 
+  it("raises the floor with a statement that older libSQL servers run", async () => {
+    const app = await setup()
+    const alice = await app.start("alice")
+    await app.push("alice", { ...as(alice), mutations: [insert("m1", { id: "a1", title: "Milk" })] })
+    await app.push("alice", { ...as(alice), mutations: [remove("m2", "a1")] })
+    app.clock.now += 31 * day
+    await app.push("alice", { ...as(alice), mutations: [insert("m3", { id: "a2", title: "Eggs" })] })
+
+    const floor = app.sqls.filter(sql => sql.startsWith("INSERT INTO \"vitehub_sync_state\"") && sql.includes("created_at"))
+    expect(floor.length).toBeGreaterThan(0)
+    for (const sql of floor) {
+      expect(sql).toContain("GROUP BY")
+    }
+  })
+
   it("compacts old deletes, raises the floor, and resets older cursors", async () => {
     const app = await setup()
     const alice = await app.start("alice")
