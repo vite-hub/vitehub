@@ -1,7 +1,8 @@
 import type { Adapter, Thread } from "chat"
 import { describe, expect, it, vi } from "vitest"
 
-import { postChatErrorFallback, recordTranscriptsOfThread } from "../src/server/routes.ts"
+import { postChatErrorFallback } from "../src/server/chat-delivery.ts"
+import { recordTranscriptsOfThread } from "../src/server/chat-transcripts.ts"
 
 describe("thread transcript ownership", () => {
   it("accepts an on-time fallback when recording takes past the delivery deadline", async () => {

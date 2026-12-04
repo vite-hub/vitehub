@@ -82,6 +82,7 @@
     "@vercel/queue": "catalog:vercel",
     "@vite-hub/database": "workspace:*",
     "@vite-hub/internal": "workspace:*",
+    "fast-check": "catalog:tooling",
     "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",

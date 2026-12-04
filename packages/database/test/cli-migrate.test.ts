@@ -17,7 +17,7 @@ import { readMigrationPlan } from "../src/internal/migration-plan.ts"
 import { createTestDatabaseClient } from "../src/runtime/test-database.ts"
 
 import type { InArgs } from "@libsql/client"
-import type { ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
+import type { DatabaseSchemaSource, ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
 const tempDirs: string[] = []
 
@@ -124,12 +124,23 @@ async function createProject() {
     migrationsDir: join(rootDir, "migrations"),
     name: "default",
   } as ResolvedDrizzleDatabaseConfig
+  const schemaSources: DatabaseSchemaSource[] = []
   const contributor = createDbCliContributor(undefined, () => ({
     databaseNames: ["default"],
     databases: { default: database },
+    definitions: [{ name: "default", schemaSources }],
     generatedDrizzleConfigFile: join(rootDir, "drizzle.config.ts"),
     rootDir,
+    tableContributionsByDatabase: {},
   }) as unknown as ResolvedDBViteConfig)!
+
+  async function declareNotes() {
+    const handler = join(rootDir, "database.ts")
+    const core = database.dialect === "sqlite" ? "sqlite-core" : "pg-core"
+    const table = database.dialect === "sqlite" ? "sqliteTable" : "pgTable"
+    await writeFile(handler, `import { integer, ${table} } from 'drizzle-orm/${core}'\nexport default { schema: { notes: ${table}('notes', { id: integer('id').primaryKey() }) } }\n`)
+    schemaSources.push({ handler })
+  }
 
   async function run(feature: "generate" | "migrate" | "reset" | "up", args: string[] = [], env: NodeJS.ProcessEnv = process.env, spawn: typeof realSpawn = realSpawn) {
     const stdout = { write: vi.fn() }
@@ -150,7 +161,7 @@ async function createProject() {
     }
   }
 
-  return { columns, database, rootDir, run, writeSchema: (columns: string[]) => writeFile(join(rootDir, "schema.ts"), notesSchema(columns)) }
+  return { columns, database, declareNotes, rootDir, run, writeSchema: (columns: string[]) => writeFile(join(rootDir, "schema.ts"), notesSchema(columns)) }
 }
 
 const drizzleKit0xFixture = join(import.meta.dirname, "fixtures/drizzle-kit-0x-migrations")
@@ -981,6 +992,50 @@ describe("vitehub database migrate", () => {
     await expect(readFile(join(project.database.migrationsDir, pending, "migration.sql"), "utf8")).resolves.toBe(seed)
   }, 120_000)
 
+  it.each([
+    ["PGlite", { connection: undefined, dialect: "postgresql" }],
+    ["a Postgres URL", { connection: { url: "postgres://postgres:test@127.0.0.1:1/postgres" }, dialect: "postgresql" }],
+    ["SQLite", {}],
+    ["D1 over HTTP", { cloudflare: { binding: "DB", databaseId: "database-id", http: true } }],
+  ])("fails on %s when the Definition declares tables and no migration exists", async (_target, options) => {
+    const project = await createProject()
+    Object.assign(project.database, options)
+    await project.declareNotes()
+    const spawn = vi.fn(realSpawn)
+    const request = vi.fn<typeof fetch>()
+    vi.stubGlobal("fetch", request)
+
+    try {
+      for (const args of [[], ["--dry-run"], ["--allow-data-loss"]]) {
+        const missing = await project.run("migrate", args, {}, spawn)
+        expect(missing).toMatchObject({ exitCode: 1, stdout: "" })
+        expect(missing.stderr).toContain("DATABASE_MIGRATIONS_MISSING")
+        expect(missing.stderr).toContain(`${project.database.migrationsDir} has no migrations`)
+        expect(missing.stderr).toContain("\n  - notes")
+        expect(missing.stderr).toContain("Run `vitehub database generate`")
+        if (args.includes("--dry-run")) {
+          const unrelated = join(project.database.migrationsDir, project.database.cloudflare?.http ? "0000_init.sql" : "fixtures")
+          await mkdir(unrelated, { recursive: true })
+          await writeFile(join(unrelated, ".gitkeep"), "")
+        }
+        else await mkdir(project.database.migrationsDir, { recursive: true })
+      }
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+    expect(spawn).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+    expect(existsSync(join(project.rootDir, ".vitehub"))).toBe(false)
+  }, 120_000)
+
+  it("stays a no-op on PGlite when the Definition declares no tables and no migration exists", async () => {
+    const project = await createProject()
+    Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
+
+    await expect(project.run("migrate", [], {})).resolves.toEqual({ exitCode: 0, stderr: "", stdout: "[vitehub] Database \"default\": migrations are up to date.\n" })
+  }, 120_000)
+
   it("migrates PGlite without drizzle-kit", async () => {
     const project = await createProject()
     Object.assign(project.database, { connection: undefined, dialect: "postgresql" })
@@ -1003,6 +1058,23 @@ describe("vitehub database migrate", () => {
     await expect(project.run("migrate", ["--dry-run"], {}, spawn)).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("(PGlite .vitehub/data/database/pglite): no pending migrations.") })
     expect(spawn).not.toHaveBeenCalled()
   }, 120_000)
+
+  it.each(["drizzle-postgres", "node-postgres"] as const)("fails with `driver: \"%s\"` and no URL or PG* variable, and creates no PGlite folder", async (driver) => {
+    const project = await createProject()
+    Object.assign(project.database, { connection: undefined, dialect: "postgresql", driver })
+    await folder(project.database.migrationsDir, "20260101000000_init", "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY NOT NULL);")
+    const spawn = vi.fn(realSpawn)
+
+    for (const args of [[], ["--dry-run"], ["--allow-data-loss"]]) {
+      const result = await project.run("migrate", args, {}, spawn)
+      expect(result.exitCode).toBe(1)
+      expect(result.stderr).toContain("DATABASE_MISSING_CONNECTION")
+      expect(result.stderr).toContain(`\`driver: "${driver}"\` turns the PGlite fallback off`)
+      expect(result.stderr).not.toContain("--allow-data-loss")
+    }
+    expect(spawn).not.toHaveBeenCalled()
+    expect(existsSync(join(project.rootDir, ".vitehub/data/database/pglite"))).toBe(false)
+  })
 
   it("shows and runs a `-- vitehub:no-transaction` migration outside a transaction on PGlite", async () => {
     const project = await createProject()
@@ -1261,6 +1333,16 @@ describe("vitehub database migrate with an existing migrations table", () => {
 })
 
 describe("readMigrationPlan", () => {
+  it.each(["drizzle-postgres", "node-postgres"] as const)("returns a missing connection result for driver %s", async (driver) => {
+    const project = await createProject()
+    Object.assign(project.database, { connection: undefined, dialect: "postgresql", driver })
+
+    const [error, plan] = await readMigrationPlan(project.database, { env: {}, projectRoot: project.rootDir })
+
+    expect(error?.code).toBe("DATABASE_MISSING_CONNECTION")
+    expect(plan).toBeUndefined()
+  })
+
   async function d1Project() {
     const project = await createProject()
     await project.writeSchema(["title"])

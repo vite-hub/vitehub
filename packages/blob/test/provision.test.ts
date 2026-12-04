@@ -306,7 +306,6 @@ describe("blob cloudflare provision step", () => {
       stores: {
         default: { bucketName: "assets", driver: "cloudflare" },
         eu: { binding: "EU", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
-        euAlias: { binding: "EU", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
       },
     })).plan(context(fetchImpl))
 
@@ -321,13 +320,12 @@ describe("blob cloudflare provision step", () => {
       stores: {
         default: { bucketName: "assets", driver: "cloudflare" },
         eu: { binding: "EU", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
-        euAlias: { binding: "EU_ALIAS", bucketName: "assets", driver: "cloudflare", jurisdiction: "eu" },
       },
     })).plan(context(fetchImpl))
 
     await expect(Promise.all(actions.map(action => action.apply()))).resolves.toEqual([
       { ids: { cloudflare: { r2: { default: "default/assets" } } } },
-      { ids: { cloudflare: { r2: { eu: "eu/assets", euAlias: "eu/assets" } } } },
+      { ids: { cloudflare: { r2: { eu: "eu/assets" } } } },
     ])
   })
 
@@ -336,7 +334,7 @@ describe("blob cloudflare provision step", () => {
       stores: {
         default: { driver: "fs" },
         files: { bucketName: "files", driver: "cloudflare" },
-        uploads: { bucketName: "uploads", driver: "cloudflare", jurisdiction: "eu" },
+        uploads: { binding: "UPLOADS", bucketName: "uploads", driver: "cloudflare", jurisdiction: "eu" },
       },
     }))
 
