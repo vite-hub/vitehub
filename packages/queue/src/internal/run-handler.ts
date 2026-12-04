@@ -28,6 +28,7 @@ export function runQueueHandler(definition: QueueDefinition, job: Omit<QueueJob,
 }
 
 async function runWithTimeout(definition: QueueDefinition, job: Omit<QueueJob, "signal">, queue: string, claim?: AbortSignal): Promise<unknown> {
+  claim?.throwIfAborted()
   const timeout = definition.timeout ?? defaultQueueTimeout
   const deadline = performance.now() + Math.ceil(parseDuration(timeout, "timeout"))
   const controller = new AbortController()

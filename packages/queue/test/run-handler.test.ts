@@ -36,6 +36,14 @@ it("aborts the job signal with the claim's reason and fails the attempt", async 
   expect(signal?.reason).toBe(lost)
 })
 
+it("does not call the handler when the claim is already lost", async () => {
+  const reason = new Error("claim lost")
+  const handler = vi.fn()
+
+  await expect(runQueueJob({ handler }, job, "test", AbortSignal.abort(reason))).rejects.toBe(reason)
+  expect(handler).not.toHaveBeenCalled()
+})
+
 it("does not keep Node alive while waiting for a job", async () => {
   const schedule = vi.spyOn(globalThis, "setTimeout")
   try {
