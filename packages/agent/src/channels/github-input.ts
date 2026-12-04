@@ -27,7 +27,7 @@ import { maybeNumber, maybeString } from "./values.ts"
 
 export interface GitHubPullRequestWorkspacePolicy {
   enabled: boolean
-  /** Where the checkout mounts. Unset: at the repository name, such as `api` for `acme/api`. */
+  /** Explicit checkout mount. When unset, the run context sets the default. */
   mount?: string
 }
 
