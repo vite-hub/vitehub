@@ -22362,10 +22362,12 @@ describe("server helpers", () => {
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const adapter = createTestChatAdapter()
     const waitUntilTasks: Promise<unknown>[] = []
-    const run = vi.fn(async () => {
+    const started = Promise.withResolvers<void>()
+    const run = async () => {
+      started.resolve()
       await new Promise((resolve) => setTimeout(resolve, 30_000))
       return { text: "" }
-    })
+    }
     const agent = defineAgent({
       channels: {
         telegram: telegram({
@@ -22393,7 +22395,7 @@ describe("server helpers", () => {
         cloudflare: { env: {} },
         waitUntil: (task) => waitUntilTasks.push(task),
       }).catch((error) => error)
-      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { interval: 0 })
+      await started.promise
       vi.advanceTimersByTime(28_000)
 
       await expect(responseError).resolves.toMatchObject({

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs"
 import { cp, mkdir, readFile, readdir, rename, rm, rmdir, writeFile } from "node:fs/promises"
 import { builtinModules } from "node:module"
 import { dirname, isAbsolute, relative, resolve } from "node:path"
@@ -12,7 +12,7 @@ import { createImportPath, ensureGeneratedDir, ownModule } from "@vite-hub/inter
 import { publishProviderSourcesToDeploymentOutputs, rebasePublishedProviderSourceLinks, removeProviderOutputArtifactDir, rewriteRetainedProviderSourcePaths } from "@vite-hub/internal/build/provider-output-sources"
 import { createNodeFunctionConfig, createVercelConfigJson } from "@vite-hub/internal/build/vercel-config"
 import { writeRuntimeRegistryFile } from "@vite-hub/internal/definition-catalog"
-import { findDefaultExportCall, findProperty, scanModule, staticString } from "@vite-hub/internal/build/scan-module"
+import { findDefaultExportCall, findProperty, scanSourceFile, staticString } from "@vite-hub/internal/build/scan-module"
 
 import { assertStaticScheduleCron, discoverScheduleDefinitions } from "../discovery.ts"
 import { getVercelSchedulePath } from "../integrations/vercel.ts"
@@ -188,7 +188,7 @@ function validateDefinitionProviderCron(cron: string, definition: DiscoveredSche
 
 /** Reads the `cron` option of a `defineSchedule()` call. Returns `undefined` when it is missing or not a static string. */
 export function readStaticScheduleCronOption(file: string): string | undefined {
-  const definition = findDefaultExportCall(scanModule(readFileSync(file, "utf8"), file), ["defineSchedule"])
+  const definition = findDefaultExportCall(scanSourceFile(file), ["defineSchedule"])
   return (definition?.options && staticString(findProperty(definition.options, "cron")?.value)) || undefined
 }
 
@@ -206,7 +206,7 @@ function readStaticScheduleCron(file: string, scheduleName: string): string {
  * when it is present but dynamic.
  */
 export function readStaticScheduleTimeZone(file: string): string | null | undefined {
-  const definition = findDefaultExportCall(scanModule(readFileSync(file, "utf8"), file), ["defineSchedule"])
+  const definition = findDefaultExportCall(scanSourceFile(file), ["defineSchedule"])
   const property = definition?.options && findProperty(definition.options, "timeZone")
   if (!property) return undefined
   return property.value ? staticString(property.value) ?? null : null
@@ -218,7 +218,7 @@ export function readStaticScheduleTimeZone(file: string): string | null | undefi
  */
 export function readStaticScheduleTiming(file: string): { cron: string, timeZone?: string } | undefined {
   if (!existsSync(file)) return undefined
-  const definition = findDefaultExportCall(scanModule(readFileSync(file, "utf8"), file), ["defineSchedule"])
+  const definition = findDefaultExportCall(scanSourceFile(file), ["defineSchedule"])
   if (!definition) return undefined
   const cron = staticString(definition.options && findProperty(definition.options, "cron")?.value)
   const timeZone = definition.options && findProperty(definition.options, "timeZone")
