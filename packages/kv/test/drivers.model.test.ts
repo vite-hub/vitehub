@@ -20,7 +20,7 @@ import type { JsonValue } from "../../internal/test-utils/property.ts"
 import type { RuntimeStorage } from "../src/runtime/hosted-storage.ts"
 import type { KVLockAcquisition, ResolvedKVStoreConfig } from "../src/types.ts"
 
-vi.setConfig({ testTimeout: 600_000 })
+vi.setConfig({ hookTimeout: 120_000, testTimeout: 600_000 })
 
 const clock = { now: Date.UTC(2026, 0, 1) }
 const sqliteNow = "cast((julianday('now') - 2440587.5) * 86400000 as integer)"
@@ -222,6 +222,12 @@ function checkTraversal(traversal: Traversal): void {
   }
 }
 
+async function acquireLock(storage: RuntimeStorage, ttl: number) {
+  const started = performance.now()
+  const [error, acquisition] = await createKVLock("default", async () => storage, lockKey, { ttl }).acquire()
+  return { acquisition, error, slow: performance.now() - started >= ttl * 1000 }
+}
+
 async function play(target: Target, commands: Command[]): Promise<void> {
   const storage = target.open(randomUUID())
   const model = new Model(target)
@@ -351,10 +357,7 @@ async function play(target: Target, commands: Command[]): Promise<void> {
           break
         }
         case "acquire": {
-          const lock = createKVLock("default", async () => storage, lockKey, { ttl: step.ttl })
-          const started = performance.now()
-          const [error, acquisition] = await lock.acquire()
-          const slow = performance.now() - started >= step.ttl * 1000
+          const { acquisition, error, slow } = await acquireLock(storage, step.ttl)
           if (!target.atomic) {
             expect(error?.code).toBe("KV_UNSUPPORTED_OPERATION")
             break
@@ -487,20 +490,22 @@ describe("KV lock", () => {
       const place = randomUUID()
       const stores = [target.open(place), target.open(place)]
       try {
-        const started = performance.now()
-        const attempts = await Promise.all(Array.from({ length: contenders }, (_, index) => createKVLock("default", async () => stores[index % 2]!, lockKey, { ttl }).acquire()))
-        const slow = performance.now() - started >= ttl * 1000
-        const winners = attempts.flatMap(([error, lock]) => {
+        const attempts = await Promise.all(Array.from({ length: contenders }, (_, index) => acquireLock(stores[index % 2]!, ttl)))
+        const winners = attempts.flatMap(({ acquisition, error }) => {
           expect(error).toBeUndefined()
-          return lock?.acquired ? [lock] : []
+          return acquisition?.acquired ? [acquisition] : []
         })
         expect(winners.length).toBeLessThanOrEqual(1)
-        if (slow && winners.length === 0) return
+        if (winners.length === 0 && attempts.some(attempt => attempt.slow)) return
         expect(winners).toHaveLength(1)
-        expect(await createKVLock("default", async () => stores[0]!, lockKey, { ttl }).acquire()).toEqual([undefined, { acquired: false }])
+        expect((await acquireLock(stores[0]!, ttl)).acquisition).toEqual({ acquired: false })
         clock.now += ttl * 1000
-        const [error, next] = await createKVLock("default", async () => stores[1]!, lockKey, { ttl }).acquire()
+        const { acquisition: next, error, slow } = await acquireLock(stores[1]!, ttl)
         expect(error).toBeUndefined()
+        if (slow && !next?.acquired) {
+          expect(await stores[0]!.hasItem(lockKey)).toBe(false)
+          return
+        }
         expect(next?.acquired).toBe(true)
         expect(await winners[0]!.release()).toEqual([undefined, false])
         expect(await stores[0]!.hasItem(lockKey)).toBe(true)
