@@ -7,5 +7,6 @@
   "20261123162439_site_access": "0005_site_access.sql",
   "20261123175540_mcp_client": "0006_mcp_client.sql",
   "20261123194651_hosted_comments": "0007_hosted_comments.sql",
-  "20261124092954_hosted_comments_sessions": "0008_hosted_comments_sessions.sql"
+  "20261124092954_hosted_comments_sessions": "0008_hosted_comments_sessions.sql",
+  "20261204100915_drop_admin_plugin_columns": "0009_drop_admin_plugin_columns.sql"
 }
