@@ -20,12 +20,13 @@ const canonicalInteger = /^(?:0|-?[1-9]\d{0,15})$/
 const lockRetries = { retries: 100, minTimeout: 20, maxTimeout: 100 }
 
 function fileName(key: string): string {
-  return keyPrefix + key.replace(/[%:]/g, encodeURIComponent)
+  const name = keyPrefix + key.replace(/[%:]/g, encodeURIComponent)
+  return name.endsWith("..") ? `${name.slice(0, -1)}%2E` : name
 }
 
 function keyOf(name: string): string | undefined {
   if (!name.startsWith(keyPrefix)) return
-  const key = name.slice(keyPrefix.length).replace(/%(?:25|3A)/g, decodeURIComponent)
+  const key = name.slice(keyPrefix.length).replace(/%(?:25|3A|2E)/g, decodeURIComponent)
   return fileName(key) === name ? key : undefined
 }
 
